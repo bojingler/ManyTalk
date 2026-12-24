@@ -46,7 +46,7 @@
 //! (default [`Limits::causal_depth`]); a longer chain or a cycle (cut by identity) sets
 //! `TRUNCATED` (F-34.3-183). In the outcome of a process (§8.9, slice NF1) `CAUSES` goes on beside
 //! that limit with what the failure contains besides: the child failures of a structured failure
-//! ([`Limits::children`]), and last, for a process whose cancellation was under way, a descriptive
+//! ([`Limits::children`]; at an abort boundary too, the module `children`), and last, for a process whose cancellation was under way, a descriptive
 //! one with `#CancellationDescription` as its tag and class name ([`Limits::cancelled`]).
 //!
 //! Every allocation carries `AllocationClass::Reporting`; when one fails (or the fault hook
@@ -149,7 +149,7 @@ use mt_authority::tm::{Conflict, VerdictEntry, VerdictOp, VerdictOutcome, Verdic
 use mt_authority::{Access, AccessFault, ModeFault};
 use mt_core::layout::{
     class_object, exception_escape_schema as es, exception_object, failure_description as fd,
-    structured_failure, well_known_classes as w,
+    well_known_classes as w,
 };
 use mt_core::{AllocationClass, AttemptId, Branch, FaultOperation, InjectionPoint, Oop, Tag};
 use mt_heap::{AllocRequest, Heap};
@@ -158,6 +158,7 @@ use mt_interp::{Interpreter, NonResumable, PrimCall, PrimResult, VmError};
 use mt_process::{Process, RetryWait};
 
 use crate::carry::{Excess, attempt};
+use crate::children::child_failures;
 use crate::projection::Descriptions;
 use crate::support::{
     Out, Pins, array_class, fail, is_kind_of, is_nil, is_well_known, ret, rt_int,
@@ -195,8 +196,11 @@ pub struct Limits {
     /// slice NF1): the description's `CAUSES` then end with one of the cancellation.
     pub cancelled: bool,
     /// Whether the child failures a structured failure retains, descriptions already, follow its
-    /// own causes in `CAUSES`: an outcome contains them (§8.9), where the exception is gone.
+    /// own causes in `CAUSES` (the module `children`): in an outcome (§8.9) and at a transaction's
+    /// abort boundary (§19.11.9), where the exception is gone.
     pub children: bool,
+    /// The child failures one export describes again, on all levels (§27.6.6).
+    pub child_failures: usize,
 }
 
 impl Default for Limits {
@@ -211,6 +215,7 @@ impl Default for Limits {
             origin: None,
             cancelled: false,
             children: false,
+            child_failures: 1024,
         }
     }
 }
@@ -789,7 +794,7 @@ impl Encoder<'_> {
     /// Encodes one field value under `kind`: `Some(encoded)`, or `None` for a kind violation and
     /// for a value the payload's limits do not admit. `truncated` is set where a limit was met: a
     /// text or a sequence cut, a value left out.
-    fn encode_value(
+    pub(crate) fn encode_value(
         &mut self,
         interp: &mut Interpreter,
         heap: &mut Heap,
@@ -847,7 +852,7 @@ impl Encoder<'_> {
     /// A completed text: itself — copied out of an aborted attempt's chunks at an abort boundary
     /// —, or a fresh copy cut on a character boundary to `text_bytes`, and to what the payload's
     /// bytes leave.
-    fn encode_text(
+    pub(crate) fn encode_text(
         &mut self,
         interp: &mut Interpreter,
         heap: &mut Heap,
@@ -1099,7 +1104,19 @@ pub fn encode_placed(
     // The causes in order: the chain's, the children's, the cancellation.
     let mut causes: Vec<usize> = descriptions.iter().skip(1).copied().collect();
     if limits.children && conflict.is_none() && matches!(outcome, Ok(Ok(()))) {
-        child_failures(interp, heap, &pins, seen[0], &mut causes)?;
+        let mut encoder = Encoder::new(interp, recipient, limits, placement);
+        let left_out = child_failures(
+            interp,
+            heap,
+            process,
+            &pins,
+            &mut encoder,
+            seen[0],
+            &mut causes,
+        );
+        encoder.record_verdicts(process);
+        conflict = encoder.conflict;
+        outcome = left_out.map(|left_out| left_out.map(|cut| chain_truncated |= cut));
     }
     if limits.cancelled && conflict.is_none() && matches!(outcome, Ok(Ok(()))) {
         outcome =
@@ -1166,35 +1183,6 @@ pub fn encode_for_publication(
         // reads, which never ask for either.
         Encoded::Minimal(_) | Encoded::Retry(_) | Encoded::Exhausted => Ok(None),
     }
-}
-
-/// Adds to `causes` the child failures that the exception behind `exception`, when it is a
-/// structured operation's (`mt_core::layout::structured_failure`), retains as descriptions
-/// ([`Limits::children`]); a minimal record in place of one stays the exception's alone.
-fn child_failures(
-    interp: &mut Interpreter,
-    heap: &Heap,
-    pins: &Pins,
-    exception: usize,
-    causes: &mut Vec<usize>,
-) -> Result<(), VmError> {
-    let exception = pins.get(interp, exception);
-    if !is_kind_of(interp, heap, exception, w::STRUCTURED_FAILURE)? {
-        return Ok(());
-    }
-    let failures = rt_slot(heap, exception, structured_failure::FAILURES)?;
-    if is_nil(interp, failures) || !failures.is_reference() {
-        return Ok(());
-    }
-    for k in 0..heap.len(failures) {
-        let child = rt_slot(heap, failures, k)?;
-        if is_well_known(interp, heap, child, w::FAILURE_DESCRIPTION)
-            && heap.tag(child) == Tag::VALUE
-        {
-            causes.push(pins.hold(interp, child));
-        }
-    }
-    Ok(())
 }
 
 /// The description of the process's cancellation among the causes of the failure that ended it
@@ -1271,16 +1259,16 @@ fn finish_chain(
 
 /// A description under construction: every oop as a [`Pins`] handle of the frame of
 /// [`encode_one`], so that allocations in between cannot stale it.
-struct Draft {
-    tag: usize,
-    schema: Option<usize>,
-    class_name: usize,
-    typed: bool,
-    message_text: Option<usize>,
+pub(crate) struct Draft {
+    pub(crate) tag: usize,
+    pub(crate) schema: Option<usize>,
+    pub(crate) class_name: usize,
+    pub(crate) typed: bool,
+    pub(crate) message_text: Option<usize>,
     /// `(name, encoded value)` handle pairs.
-    fields: Vec<(usize, usize)>,
-    omitted: bool,
-    truncated: bool,
+    pub(crate) fields: Vec<(usize, usize)>,
+    pub(crate) omitted: bool,
+    pub(crate) truncated: bool,
 }
 
 /// Encodes one exception of the chain into an unfrozen description whose `CAUSES` slot is `nil`
@@ -1467,7 +1455,7 @@ fn encode_one(
 
 /// Allocates and fills a `FailureDescription` from `draft` (unfrozen; `CAUSES` `nil`) where
 /// `placement` says, naming `origin` as the pid where the failure arose.
-fn build_description(
+pub(crate) fn build_description(
     interp: &mut Interpreter,
     heap: &mut Heap,
     process: &mut Process,

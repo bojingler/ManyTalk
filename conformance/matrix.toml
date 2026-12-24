@@ -2440,9 +2440,8 @@ text = "a grandchild failure escaping its parent child: the child’s whole cont
 source = "spec/foundation_specification.md:14723"
 class = "B"
 stage = 1
-tests = []
-status = "missing"
-notes = "ConformanceNestedChildrenTest>>testAnEscapingGrandchildFailureDiscardsItsMember shows the discarded contribution and an entry that reconstructs a CollectionFailure. Missing: the grandchild's failure among that entry's causes, which a closed child's export leaves out."
+tests = ["Conformance-ClosedChildren.ConformanceNestedChildrenTest>>testAnEscapingGrandchildFailureDiscardsItsMember"]
+status = "planned"
 
 [[requirement]]
 id = "F-34.3-384"

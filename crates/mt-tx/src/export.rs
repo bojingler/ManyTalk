@@ -40,7 +40,9 @@
 //! turn; `Principal::domain`), for a member the invoker's: no reference into the aborted label's
 //! chunks survives, a value it allocated is copied out, after the fault hook
 //! `(DuringFailureEncoding, Reporting, FailureEncode)` (the module documentation of
-//! `mt_facilities::failure`). Its allocations lie outside the attempt at the outer boundary and,
+//! `mt_facilities::failure`). The child failures that a structured failure retains are among the
+//! description's causes (`Limits::children`; §19.11.9): descriptions of the aborted label, so they
+//! are made again under the same rules. Its allocations lie outside the attempt at the outer boundary and,
 //! at a closed child's, in the worker's current allocation frame — the enclosing label's chunks
 //! for a layer, whose own label its boundary detached first, the member's report label for a
 //! member (`Placement::CurrentLabel`). The encoder's minimal record is `Export::Minimal`; a read
@@ -303,7 +305,10 @@ pub fn export(
             process,
             exception,
             recipient,
-            &Limits::default(),
+            &Limits {
+                children: true,
+                ..Limits::default()
+            },
             placement,
         )?;
         // Read afresh: the encoder's allocations may have moved them.

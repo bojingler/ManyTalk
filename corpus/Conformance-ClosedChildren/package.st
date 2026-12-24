@@ -11,8 +11,8 @@ derived cancellation, structured outcomes and callback identity.
   attempt (F-34.3-222, two legs), atomicNested: outside a transaction behaving as atomic:
   (F-34.3-223).
 - ConformanceChildOutcomeTest: parent recovery after mixed child outcomes (F-34.3-004).
-- ConformanceNestedChildrenTest: collections and layers inside a member (F-34.3-380 to F-34.3-382,
-  F-34.3-384 to F-34.3-386, F-34.3-388 and F-34.3-389, F-34.3-383 in part; stage 1, of the
+- ConformanceNestedChildrenTest: collections and layers inside a member (F-34.3-380 to F-34.3-386,
+  F-34.3-388 and F-34.3-389; stage 1, of the
   Foundation's 0.10.0): the recursive construction, the family's logical order over two levels, a
   grandchild's failure handled by its member or escaping it, derived cancellation at depth,
   §16.7.16's example, and a nested failure whose supporting read is invalidated; seven scripted

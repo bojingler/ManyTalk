@@ -796,6 +796,11 @@ F.2, F.5, F.6, G.4; §19.9: "after a child abort, they belong to the parent tran
   hand-in, then in its contribution). The establishment of the failure relabels it into the
   parent's label, and an invalidation or abandonment discards it. A member has no reservation of
   its own, its aggregate entry falling back to the minimal record.
+- **What the failure contains.** The failures that the child's own structured operation retained are
+  among the causes of its description (§19.11.9), at the outer boundary too. They are descriptions in
+  the discarded label, so `mt_facilities`' module `children` makes them again beside the new one, all
+  within one payload, level by level; what does not fit is marked truncated. The same module judges
+  what a process's outcome takes over from its children.
 - **Arming.** The reservation is armed only when it is delivered: the export answers the tag and
   the origin in its `Export`, the boundary frame keeps them across a hold, and `deliver_reserved`
   writes them with the reason and the record, so an export that retries leaves the reservation

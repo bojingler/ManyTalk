@@ -5,9 +5,7 @@ layer, inside a callback of a transactional collection.
 - F-34.3-380: §4.22.11's recursive construction inside atomic:, three levels deep.
 - F-34.3-381: one counter through two levels, unscripted and with later members and grandchildren run
   ahead (order nestedCountersMembersAhead).
-- F-34.3-382: a grandchild's failure handled by its member. One that escapes it, a part of
-  F-34.3-383 without the ID: that the member's entry in the outer aggregate holds the grandchild's
-  failure is not shown yet.
+- F-34.3-382, F-34.3-383: a grandchild's failure handled by its member, and one that escapes it.
 - F-34.3-384: the derived cancellation of a member and its grandchildren (order
   nestedCancellationOfACandidate, and unscripted).
 - F-34.3-385: a failure through layers and collections nested in each other, handled at each level.
@@ -445,13 +443,12 @@ ConformanceNestedChildrenTest >> testAHandledGrandchildFailureStaysInItsMember [
 
 { #category : #tests }
 ConformanceNestedChildrenTest >> testAnEscapingGrandchildFailureDiscardsItsMember [
-	| members grandchildren entry |
-	"A part of F-34.3-383: §34.3 'a grandchild failure escaping its parent child: the child's whole
-	contribution absent, including the accepted contributions of its successful grandchildren, and
-	the outer aggregate's entry for the child being the reconstruction of the nested aggregate'
-	(§19.11.9, §27.6.6). Not shown: 'with the grandchild's failure among its entries within the
-	declared limits': the export of a closed child's failure leaves out the failures that a
-	CollectionFailure holds, which a process's settlement encodes as causes."
+	<conforms: 'F-34.3-383'>
+	| members grandchildren entry nested |
+	"§34.3 'a grandchild failure escaping its parent child: the child's whole contribution absent,
+	including the accepted contributions of its successful grandchildren, and the outer aggregate's
+	entry for the child being the reconstruction of the nested aggregate, with the grandchild's
+	failure among its entries within the declared limits (§19.11.9, §27.6.6)'."
 	members := SharedStorage size: 3 initial: #untouched.
 	grandchildren := SharedStorage size: 9 initial: #untouched.
 	entry := Transaction atomic: [
@@ -467,6 +464,11 @@ ConformanceNestedChildrenTest >> testAnEscapingGrandchildFailureDiscardsItsMembe
 		assert: #(#grandchild #grandchild #grandchild #untouched #untouched #untouched #untouched #untouched #untouched) asArray
 		equals: (self contentsOf: grandchildren).
 	self assert: #CollectionFailure equals: entry className.
+	nested := entry causes detect: [ :each | each className == #ConformanceChildFailure ] ifNone: [ nil ].
+	self assert: nested notNil description: 'the grandchild''s failure is not in the member''s entry'.
+	self assert: 'the grandchild fails' equals: nested messageText.
+	self assert: 7 equals: (nested fieldAt: #payload ifAbsent: [ nil ]).
+	self deny: entry isTruncated
 ]
 
 { #category : #running }

@@ -970,7 +970,9 @@ with the rest of the attempt's structured-invocation state, while an invalid can
 abandoned member's report label is discarded with its contribution. The member's own label, which
 the discard takes, never holds it, and the establishment allocates nothing for it. The discard
 follows the encoding (§18.2 steps 4–5), and the "reconstruction" of a member's failure is the
-aggregate's delivery in the parent's attempt (D.4 condition 6). A layer's failure is reconstructed
+aggregate's delivery in the parent's attempt (D.4 condition 6). *Amended (Foundation 0.10.0,
+2026-12-24): what the failed operation retained of its own children goes with it, see the last
+amendment.* A layer's failure is reconstructed
 as an exception, typed or a `TransactionFailure` (ADR-019 L.4), in the enclosing attempt (G.4).
 
 **F.3 Cancellation of members** (§8.7, §20.7). A member accepting a cancellation runs its in-scope
@@ -5027,3 +5029,43 @@ round; the two of its undoing are turned round in `TransactionLocalGrantTest`, f
 for a nested layer. The first replaces two tests that asserted one thing
 (`TransactionTest >> testALeaseIsNotReturnedInsideATransaction`, `TransactionLocalGrantTest >>
 testAnOrdinaryLeaseIsNotReturnedInsideATransaction`).
+
+## Amendment: a closed child's failure keeps the failures below it (Foundation 0.10.0; slice values, 2026-12-24)
+
+F-34.3-383 asks that the outer aggregate's entry for a child be "the reconstruction of the nested
+aggregate, with the grandchild's failure among its entries within the declared limits" (§19.11.9,
+§27.6.6). The entry was the description of a `CollectionFailure` with no causes, and nothing in it
+said that a failure was missing. The same was true of the description at a layer's boundary and at the
+transaction's own.
+
+**F.2, ADR-019 L.3.** An abort boundary's export sets `Limits::children`, as a settlement's does: the
+descriptions that a structured failure retains follow its own causes in `CAUSES`
+(`mt_facilities`' module `children`). They cannot be referred to as they are. They lie in the member's
+label, into which the grandchildren's report labels were relabelled, and the discard takes them.
+So one that the recipient may not have with all that it holds is **made again** with the export's
+placement: its fields go through the encoder by the kinds its schema declares, its values are copied
+out of the label, its references are judged for the new recipient, and its causes follow in the same
+way. A description that the discard does not take, and which holds nothing the recipient may not have,
+is referred to.
+
+- **The limits** (§19.8, §27.6.6). All descriptions an export makes again are one payload:
+  `payload_nodes` and `payload_bytes` count each distinct value once in all of them, and
+  `Limits::child_failures` (1024) bounds their number. They are made level by level in the aggregate's
+  order, so that the earliest entries of the nearest levels remain. The description whose causes were
+  cut is truncated; a field that does not fit is left out of its description, which is then truncated,
+  omitted and descriptive.
+- **An aggregate that is itself incomplete** — more failures than it retains, or one of which only a
+  minimal record is left — makes its description truncated, in a process's outcome too (§27.6.6: it
+  "must not claim that retained entries are the complete failure set").
+- **An outcome judges what it takes over.** A closed child's description may keep a reference to an
+  object of the process that runs the transaction (§19.4). The outcome of that process is read by
+  others, so the description is made again there without it (§9.4).
+
+No layout changes, and a member's establishment allocates nothing more: the work is the failing
+member's, under its report label. A chain of failures through *n* levels is made again at each of
+them.
+
+**Tests.** F-34.3-383, `ConformanceNestedChildrenTest >>
+testAnEscapingGrandchildFailureDiscardsItsMember`; `ChildFailureExportTest`'s nested failures: three
+levels at a member's, a layer's and the outer boundary, the one payload, the incomplete aggregate,
+the reference in an outcome.

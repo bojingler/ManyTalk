@@ -288,6 +288,15 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
 - **A range specification the holder of a lease may not read is an `OwnershipError`** (§4.11.4,
   §4.23.4), the pair `{ first. count }` like the Array of them. The pair was reported as an
   `InvalidFootprint`, as if it were malformed.
+- **The failure of a nested operation is told with the failures below it, inside a transaction too**
+  (§19.11.9, §27.6.6; F-34.3-383; ADR-020's amendment). When a callback of a parallel collection in a
+  transaction failed because a collection inside it had failed, `failures` of the outer
+  `CollectionFailure` had an entry for the inner one without `causes`, and nothing said that a failure
+  was missing. The inner failures are its causes now, as outside a transaction. The same holds for
+  the `description` of the `TransactionFailure` that a failed collection or reduction leaves
+  behind. They are kept within the limits of one payload and 1024 failures, the nearest levels first;
+  a description that lost some answers true to `isTruncated`. So does now the description of a
+  structured failure that retains fewer failures than there were, in a process's outcome too.
 - **An exception with a deeply shared value leaves a transaction as itself** (§1.4, §19.3). The export
   copied a part once for each path to it, so that a value of thirteen shared levels, built in the
   transaction, exceeded the limit and the program received a `TransactionFailure` in place of its own

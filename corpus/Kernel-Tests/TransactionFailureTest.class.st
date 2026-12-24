@@ -5,7 +5,7 @@ ProtectedSemanticsError (L.5); a TransactionFailure's tag, messageText, reason a
 default action — ending the process for #error, answering nil for #nonError, the transaction
 answering it (L.6) —, a TransactionFailure crossing a future's boundary as itself through its own
 schema; values the attempt built copied out with their class, equality and hash, a value outside
-its chunks kept, a value nested beyond the copy's bound delivered descriptively (L.3); a
+its chunks kept, a value too large for a description delivered descriptively (L.3); a
 projection of the attempt's identity graph whole after a collection; and, in the fault-injection
 build, the reserved TransactionFailure delivered under encoding and reconstruction exhaustion
 (L.7) over owned state — X-27.6.10-03's row tests write a shared cell as well — with the tag, the

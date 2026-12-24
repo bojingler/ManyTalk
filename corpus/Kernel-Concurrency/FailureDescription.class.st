@@ -4,10 +4,11 @@ slot reads — no accessor, printer or equality method of the exception ran (§1
 F-34.3-175). I carry the tag name and the schema object that is the nominal tag identity
 (§19.11.2, ExceptionEscapeSchema >> tagIdentity), the exception class name, the delivery mode
 (#typed, #descriptive or #minimal), the message text, the encoded fields as (name, value) pairs,
-the cause chain bounded by the schema's causalLimit (F-34.3-183) — in the outcome of a process also
-the child failures of a structured failure, and the cancellation of a process that failed while it
-was being cancelled (retainsCancellation, §8.9) —, whether a field was omitted or
-a text, sequence or chain truncated (never claimed faithful, §19.8), and the §27.6.4 reason and
+the cause chain bounded by the schema's causalLimit (F-34.3-183) — in the outcome of a process and
+where a failure leaves a transaction or a callback in one also the child failures of a structured
+failure (§19.11.9), and the cancellation of a process that failed while it was being cancelled
+(retainsCancellation, §8.9) —, whether a field was omitted or a text, a sequence or the causes were
+truncated (never claimed faithful, §19.8), and the §27.6.4 reason and
 origin when I stand for a minimal failure.
 
 My fields hold at most 65536 nodes and 16 MiB (§19.8). Every field and element is a node, and so is
@@ -95,9 +96,10 @@ FailureDescription >> fieldAt: aSymbol ifAbsent: aBlock [
 { #category : #accessing }
 FailureDescription >> causes [
 	"The encoded cause chain: a read-only Array of FailureDescriptions, nearest cause first. In the
-	outcome of a process the failures that a structured failure retained of its children follow
-	(StructuredFailure >> failures), and last, when I retain a cancellation (retainsCancellation),
-	one that stands for it."
+	outcome of a process, and where a failure left a transaction or a callback in one, the failures
+	that a structured failure retained of its children follow (StructuredFailure >> failures), with
+	their own causes, and last, when I retain a cancellation (retainsCancellation), one that stands
+	for it."
 	^ causes
 ]
 
@@ -143,7 +145,8 @@ FailureDescription >> isOmitted [
 
 { #category : #testing }
 FailureDescription >> isTruncated [
-	"Whether a text, a sequence or the cause chain was cut."
+	"Whether a text, a sequence or the causes were cut, a value did not fit, or the structured failure
+	that I describe retained fewer failures than there were (§27.6.6)."
 	^ truncated
 ]
 

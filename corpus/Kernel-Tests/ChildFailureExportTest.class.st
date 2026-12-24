@@ -10,7 +10,10 @@ A family member's FailureDescription, encoded under the member's report label an
 the parent's label when its failure is established; an atomicNested: layer's description, encoded
 into the enclosing label's chunks once the layer's own label is detached; and a layer's reserved
 TransactionFailure, allocated in the enclosing label's chunks at the layer's entry and delivered
-under exhaustion. The reservation's leg injects a fault and skips without the cargo feature
+under exhaustion. What the failed operation retained of its own children goes with it, as the
+causes of the description (§19.11.9, §27.6.6), at a member's, a layer's and the outer boundary: the
+descriptions of the discarded children are made again outside the discarded chunks, within one
+payload's limits, and a reference in one is judged for the new recipient. The reservation's leg injects a fault and skips without the cargo feature
 fault-injection. The Rust side (crates/mt-interp/tests/transactions.rs, crates/mt-tx/tests/
 hooks.rs) checks the chunk labels themselves and that an export which retries leaves the
 reservation unarmed."
@@ -128,4 +131,149 @@ ChildFailureExportTest >> testALayersReservationBelongsToTheEnclosingTransaction
 	self assert: fired.
 	self assert: 1 equals: (self arrivalsAt: #'reservation: encodingExhaustion Error error true').
 	self assertRefusedByTheOuterBoundary: failure
+]
+
+{ #category : #fixture }
+ChildFailureExportTest class >> failingAt: aLevel with: aValue [
+	"A collection of two in a collection of two, aLevel deep. The second callback of the innermost one
+	fails with aValue, and its failure leaves them all."
+	^ #(1 2) parallelCollect: [ :i |
+		i = 1 ifTrue: [ i ] ifFalse: [
+			aLevel = 1
+				ifTrue: [ (TransactionValueFailureFixture new setPayload: aValue; yourself) signal: 'the innermost fails' ]
+				ifFalse: [ self failingAt: aLevel - 1 with: aValue ] ] ]
+]
+
+{ #category : #fixture }
+ChildFailureExportTest class >> sharingLevels: aNumber [
+	"A value of aNumber levels, each of which pairs the level below with itself."
+	^ (1 to: aNumber) inject: 'leaf' into: [ :below :each | below -> below ]
+]
+
+{ #category : #fixture }
+ChildFailureExportTest >> assert: aDescription leadsThrough: aNumber to: aValue [
+	"aDescription is a collection's, with aNumber - 1 further ones below it, each the only cause of the
+	one above, and then the fixture's with aValue; none is cut."
+	| var description |
+	description := aDescription.
+	aNumber timesRepeat: [
+		self assert: #CollectionFailure equals: description className.
+		self deny: description isTruncated.
+		self assert: 1 equals: description causes size.
+		description := description causes first ].
+	self assert: #TransactionValueFailureFixture equals: description className.
+	self assert: 'the innermost fails' equals: description messageText.
+	self assert: description isTyped.
+	self assert: (description fieldAt: #payload ifAbsent: [ nil ]) == aValue.
+	self assert: description causes isEmpty
+]
+
+{ #category : #'tests - nested failures' }
+ChildFailureExportTest >> testEachBoundaryKeepsTheFailuresBelow [
+	"§19.11.9, §20.4: three collections deep in a transaction. The innermost failure crosses two
+	members' boundaries before the handler, a layer's or the transaction's own after them. A
+	collection of the storage afterwards finds nothing of the discarded chunks."
+	| value handled layered failure |
+	value := ChildFailureExportTest sharingLevels: 20.
+	handled := Transaction atomic: [
+		[ ChildFailureExportTest failingAt: 3 with: (ChildFailureExportTest sharingLevels: 20). nil ]
+			on: CollectionFailure
+			do: [ :aggregate | aggregate return: aggregate failures first ] ].
+	layered := Transaction atomic: [
+		[ Transaction atomicNested: [ ChildFailureExportTest failingAt: 3 with: (ChildFailureExportTest sharingLevels: 20) ]. nil ]
+			on: TransactionFailure
+			do: [ :e | e return: e description ] ].
+	failure := [ Transaction atomic: [ ChildFailureExportTest failingAt: 3 with: (ChildFailureExportTest sharingLevels: 20) ]. nil ]
+		on: TransactionFailure
+		do: [ :e | e return: e ].
+	RuntimeDiagnostics collectGarbage.
+	self assert: handled leadsThrough: 2 to: value.
+	self assert: layered leadsThrough: 3 to: value.
+	self assert: #CollectionFailure equals: failure tag.
+	self assert: failure description leadsThrough: 3 to: value
+]
+
+{ #category : #fixture }
+ChildFailureExportTest class >> aggregateOf: descriptions omitting: aNumber [
+	"A collection's failure that retains descriptions, as if so many callbacks had failed, and counts
+	aNumber more. Which callbacks fail before the first failure cancels the others is a matter of the
+	schedule."
+	^ CollectionFailure new
+		instVarNamed: 'failures' put: descriptions asArray;
+		instVarNamed: 'omitted' put: aNumber;
+		yourself
+]
+
+{ #category : #fixture }
+ChildFailureExportTest class >> descriptionOfAMemberFailingWith: aValue [
+	^ [ #(1) parallelCollect: [ :i | (TransactionValueFailureFixture new setPayload: aValue; yourself) signal ] ]
+		on: CollectionFailure
+		do: [ :aggregate | aggregate return: aggregate failures first ]
+]
+
+{ #category : #'tests - nested failures' }
+ChildFailureExportTest >> testTheFailuresBelowShareOneLimit [
+	"§19.8, §1.4: the descriptions made again are one payload. Equal values in two of them count once;
+	of two that differ and do not fit together the first is kept, and the second description says that
+	its value is missing."
+	| fail equal different |
+	fail := [ :leaves |
+		[ Transaction atomic: [
+			(ChildFailureExportTest
+				aggregateOf: (leaves collect: [ :leaf | ChildFailureExportTest descriptionOfAMemberFailingWith: ((1 to: 20000) inject: leaf into: [ :below :each | each -> below ]) ])
+				omitting: 0) signal ].
+		  nil ] on: TransactionFailure do: [ :e | e return: e description ] ].
+	equal := fail value: #(a a).
+	self assert: 2 equals: equal causes size.
+	equal causes do: [ :each |
+		self deny: each isTruncated.
+		self assert: 20000 equals: (each fieldAt: #payload ifAbsent: [ nil ]) key ].
+	different := fail value: #(a b).
+	self assert: 2 equals: different causes size.
+	self assert: 20000 equals: (different causes first fieldAt: #payload ifAbsent: [ nil ]) key.
+	self deny: different causes first isTruncated.
+	self assert: different causes last isTruncated.
+	self assert: different causes last isOmitted.
+	self deny: different causes last isTyped.
+	self assert: #missing equals: (different causes last fieldAt: #payload ifAbsent: [ #missing ])
+]
+
+{ #category : #'tests - nested failures' }
+ChildFailureExportTest >> testAnAggregateThatLeavesFailuresOutSaysSo [
+	"§27.6.6: a structured operation retains sixteen failures and counts the others. Its description
+	does not claim that its causes are all, in a process's outcome as after a transaction."
+	#(0 1) do: [ :omitted |
+		| outcome failure |
+		outcome := [
+			(ChildFailureExportTest aggregateOf: { FailureDescription of: (Error new messageText: 'retained'; yourself) } omitting: omitted) signal ] future awaitOutcome.
+		failure := [ Transaction atomic: [
+				(ChildFailureExportTest aggregateOf: { ChildFailureExportTest descriptionOfAMemberFailingWith: 7 } omitting: omitted) signal ].
+			nil ] on: TransactionFailure do: [ :e | e return: e ].
+		{ outcome failureDescription. failure description } do: [ :description |
+			self assert: 1 equals: description causes size.
+			self assert: omitted > 0 equals: description isTruncated ] ]
+]
+
+{ #category : #'tests - nested failures' }
+ChildFailureExportTest >> testAReferenceBelowIsJudgedForTheRecipient [
+	"§19.4, §9.4: the description of a transaction's failure may keep a reference to an object of the
+	process that ran it. The outcome of that process, which others read, leaves it out and says so."
+	| outcome cause |
+	outcome := [
+		| owned kept |
+		owned := Array with: #owned.
+		"A note that is no text makes the delivery descriptive; the reference stays."
+		kept := [ Transaction atomic: [ (TransactionRegionZeroFailure new setNote: 3 reference: owned; yourself) signal: 'carries' ] ]
+			on: TransactionFailure
+			do: [ :e | e return: e description ].
+		(kept fieldAt: #reference ifAbsent: [ nil ]) == owned
+			ifTrue: [ (ChildFailureExportTest aggregateOf: { kept } omitting: 0) signal ]
+			ifFalse: [ #notKept ] ] future awaitOutcome.
+	self assert: outcome isFailed.
+	self assert: #CollectionFailure equals: outcome failureDescription className.
+	cause := outcome failureDescription causes first.
+	self assert: #TransactionRegionZeroFailure equals: cause className.
+	self assert: 'carries' equals: cause messageText.
+	self assert: cause isOmitted.
+	self assert: #missing equals: (cause fieldAt: #reference ifAbsent: [ #missing ])
 ]

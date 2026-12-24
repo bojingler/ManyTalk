@@ -102,7 +102,8 @@ the window, candidates and promotion (ADR-020 J.2–J.3) with the fixture Transa
 (a candidate's instance-variable access waiting for its turn). WS-X2.1 adds
 ChildFailureExportTest with the fixture ChildFailureCarrierFixture (ADR-020 F.2, F.5, G.4: a
 member's description, a layer's description and a layer's delivered reservation belong to the
-enclosing transaction, whose abort refuses them as surviving references) and to
+enclosing transaction, whose abort refuses them as surviving references; and the failures below a
+failed operation among the causes of its description, §19.11.9) and to
 NestedTransactionTest outer and pass below a layer's boundary, refused inside the layer.
 WS-A10.2 adds TransactionLocalGrantTest (ADR-020 H.5, H.7, I.5, I.6: a member's return of its
 lease refused, in a re-execution and in a nested layer too, the grant kept (§4.16.1); temporary

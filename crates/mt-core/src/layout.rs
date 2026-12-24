@@ -1337,13 +1337,14 @@ pub mod failure_description {
     /// Array of `(field Symbol, encoded value)` pairs in schema order, or `nil`.
     pub const FIELDS: usize = 5;
     /// Array of `FailureDescription`s: the encoded `cause` chain, bounded by the schema's
-    /// `causalLimit` (F-34.3-183); in the outcome of a process beside that limit the child failures
-    /// of a structured failure, and last the cancellation that was under way (§8.9): a descriptive
-    /// one, tag and class name `#CancellationDescription`.
+    /// `causalLimit` (F-34.3-183); in the outcome of a process and at a transaction's abort
+    /// boundary beside that limit the child failures of a structured failure (§19.11.9), and last,
+    /// in an outcome, the cancellation that was under way (§8.9): a descriptive one, tag and class
+    /// name `#CancellationDescription`.
     pub const CAUSES: usize = 6;
     /// Boolean: a declared field was omitted (not read, or found inadmissible; §19.11.6).
     pub const OMITTED: usize = 7;
-    /// Boolean: text, a sequence or the cause chain was cut.
+    /// Boolean: text, a sequence or the causes were cut, or a value did not fit.
     pub const TRUNCATED: usize = 8;
     /// Symbol: the §27.6.4 reason when the description stands for a minimal failure, else `nil`.
     pub const REASON: usize = 9;
