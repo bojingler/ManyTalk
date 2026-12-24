@@ -373,9 +373,10 @@ pub enum NativeKind {
     },
     /// The offer wait of a supervised process (§19.12.8; ADR-041 I.2), pushed at its offer point
     /// above the frame of its signal, which nothing has unwound, its receiver the record of what is
-    /// on offer and then the description made from it: the process parks on `WaitReason::Offer` until the offer has ended. Stepped then,
-    /// the frame goes and the ending decides: the restart of an answer is invoked, a decline or an
-    /// abandonment goes on as unhandled, a withdrawal is the cancellation transfer.
+    /// on offer and then the description made from it: the process parks on `WaitReason::Offer`
+    /// until the offer has ended. Stepped then, the frame goes and the ending decides: the restart
+    /// of an answer is invoked, a decline or an abandonment goes on as unhandled, a withdrawal is
+    /// the cancellation transfer.
     OfferWait {
         /// The offer, once its record is reserved and until the wait has given it up.
         offer: Option<OfferIdx>,

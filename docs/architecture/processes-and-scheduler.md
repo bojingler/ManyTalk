@@ -773,13 +773,17 @@ Two rules hold for everything that ends an offer:
   reads the word under the offers' lock, so no answer is accepted after a request.
 
 A channel opens with the acceptance of what it serves and goes with the child's record or the
-scope's. `RuntimeDiagnostics ledgerCounts` counts channels and offers.
+scope's. One that closes before keeps how (`Closing`): by a withdrawal where the cancellation of its
+children goes with the closing, an abandoned endpoint's or a cancelled scope's. A child that arrives
+afterwards asks one question at each look, `OfferTable::refusal`: such a closing or its own word ends it
+as cancelled outside every cleanup block, and any other closing lets its offer lapse. `RuntimeDiagnostics ledgerCounts` counts channels and offers.
 
 **Posting** (`mt_interp::channels`). The offer point's second step pushes an `OfferWait` frame above
 the signal. The frame has the offer described, posts it, parks on `WaitReason::Offer` (kind `#offer`) and
 reads how the offer ended. Nothing has unwound until then, so an answer is a transfer to a restart that
-is still there. A checkpoint stands before the posting (`#offerPosting`) and one after it
-(`#offerPosted`). A script's error there ends the offer and is not offered itself.
+is still there. A checkpoint stands before the first look at the channel (`#offerPoint`), one before the
+posting (`#offerPosting`) and one after it (`#offerPosted`). A script's error there ends the offer and is
+not offered itself. It is allocated while the frame waits, so a step keeps no reference across it.
 
 **Delivery.** The supervising process is given an offer where it waits for the child, as an ordinary
 send of `LiveOffer >> privateDeliver`, which signals `RestartOffered`. The activation of that method is

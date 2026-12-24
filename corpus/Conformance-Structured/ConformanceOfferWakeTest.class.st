@@ -197,6 +197,45 @@ ConformanceOfferWakeTest >> outcomeOf: aFuture [
 ]
 
 { #category : #tests }
+ConformanceOfferWakeTest >> testTheSignalGoesOnAfterAnErrorOfTheScript [
+	"What the handler of the script's error leaves behind. It may put an exception in its place that is
+	resumed: then the first signal goes on, with its own exception and its own offer, which has lapsed. And
+	it may signal in its turn and choose a restart itself. The error of the script has been allocated in the
+	meantime, so nothing of the waiting signal may be held in the runtime alone."
+	#(#offerPoint #offerPosting #offerPosted) do: [ :point |
+		| log script other |
+		log := self newLog.
+		other := self newLog.
+		script := ScheduleScript named: point.
+		script checkpoint: point.
+		self runSchedule: script during: [
+			| first var second description |
+			first := [ ConformanceOfferTest ask: 'asking' in: log ] futureSupervised.
+			self waitUntil: [ self isProcessNamed: 'asking' waitingOn: #offer ].
+			second := [ [ ConformanceOfferTest askIn: other ]
+				on: InvalidSchedule , Warning
+				do: [ :e |
+					(e isKindOf: Warning) ifTrue: [ e resume: nil ].
+					e resignalAs: (Warning new messageText: 'instead') ] ] futureSupervised.
+			description := (self outcomeOf: second) failureDescription.
+			self assert: #Error equals: description className.
+			self assert: 'no entry' equals: description messageText.
+			self assert: #unanswered equals: description lapsedOffer disposition.
+			self
+				assert: #(#useValue #skip) asArray
+				equals: (description lapsedOffer restarts collect: [ :each | each name ]) asArray.
+			second := [ [ ConformanceOfferTest askIn: other ]
+				on: InvalidSchedule
+				do: [ :e |
+					e return: ([ ConformanceOfferTest askIn: other ]
+						on: Error
+						do: [ :inner | inner invokeRestart: #skip ]) ] ] futureSupervised.
+			self assert: #skipped equals: (self outcomeOf: second) value.
+			first awaitOutcomeOrOffer answer: #skip.
+			self assert: #skipped equals: first value ] ]
+]
+
+{ #category : #tests }
 ConformanceOfferWakeTest >> testAnErrorOfTheScriptAtTheOfferPointIsNotOffered [
 	"A script that names a checkpoint once constrains one process, and the next that arrives there fails
 	with InvalidSchedule. At the checkpoints of an offer the error ends the offer and is not offered in

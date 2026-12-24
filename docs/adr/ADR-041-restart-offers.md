@@ -409,7 +409,7 @@ what the failure carries, costs little.
 
 | Record | Holds |
 |---|---|
-| `OfferChannel` | The supervising process, open or closed, the queue of its pending offers in posting order, whether the supervisor is waiting |
+| `OfferChannel` | The supervising process, open or how it was closed (I.4), the queue of its pending offers in posting order, whether the supervisor is waiting |
 | `OfferRecord` | The channel, the offering process, whether it waits inside a cleanup block, the state, the description, the answer (number of the restart, arguments) |
 
 The states are `Pending`, then exactly one of `Answered`, `Declined`, `Abandoned`, `Withdrawn`. The
@@ -429,12 +429,27 @@ for all its supervised children; an independent future or task has its own.
 3. The description is built and a record reserved. A failure of either is a lapse with the omission
    marked. The fault operation `#offerPost` (`BeforeCompoundAcceptance`, `Reporting`) stands before
    both.
-4. Under the lock, in this order. If the cancellation word is set, nothing is posted: outside a
-   cleanup block the offer wait is a cancellation point, so the process takes the cancellation
-   transfer from its signal point and ends as cancelled, not as a failure; inside one, step 1's rule
-   holds and the offer lapses. If the channel has closed, nothing is posted and the offer lapses.
-   Else the record becomes `Pending`, and the supervisor is woken if it waits. The word comes first
-   because the failure of a scope's body sets it and then closes the channel (I.4).
+4. Under the lock the record becomes `Pending`, and the supervisor is woken if it waits, unless the
+   process is refused.
+
+**Who is refused.** The process looks at the channel three times: before the description, at the
+reservation and at the posting, for the description takes time. Each look asks one question under the
+offers' lock (`Refusal`): is the cancellation word set, or was the channel closed by a withdrawal
+(I.4)?
+
+| Word set, or closed by a withdrawal | Closed otherwise | Outside every cleanup block | Inside one (§8.4) |
+|---|---|---|---|
+| yes | | The cancellation transfer begins at the signal point | The offer lapses |
+| no | yes | The offer lapses | The offer lapses |
+| no | no | The process goes on to its offer | The same |
+
+One of the two is enough because the sites do them in different orders. A scope sets the word and then
+closes; an abandoned endpoint closes, and the word follows (section K). So no process sees the closing
+without the request that went with it, and it ends the same way whether it had posted, was about to, or
+had just arrived. Until this rule the first two looks saw a closed channel and nothing else. A child
+that arrived after its scope had been cancelled then failed, and the failure took the place of the
+scope's outcome, or it did not, as the two happened to meet. The text allows the cancellation there: a
+request may be delivered at any safe point (§8.2), and one lies before the look.
 
 The process then waits in `NativeKind::OfferWait { offer, exception, phase }` with
 `WaitReason::Offer`. It keeps its frames, leases and borrows, and no worker. Woken, it reads the
@@ -451,7 +466,9 @@ process that was answered applies the answer although a request has arrived sinc
 request at its next cancellation point (§19.12.10, "Exactly one takes effect"). A script's error at
 one of the checkpoints (`InvalidSchedule`) ends the offer before it is signalled, and nothing
 signalled above the frame is offered: the error would arrive at the same checkpoint again, without
-end. The arguments of an
+end. No answer plan is asked there either, not even that of a transaction which a handler of the
+error enters; only a script brings a program there. The error is allocated while the frame waits, so
+every step reads the exception and the description from the frame after its checkpoint. The arguments of an
 answer lie in an Array that the answering process has made, empty where there are none, so that the
 offering process allocates nothing between the accepted answer and the restart.
 
@@ -482,7 +499,8 @@ the request is deferred, so it would park again, and nobody would wake it.
 | A task's `cancel`, a cancellation capability, an abandoned endpoint's producer | `Ledger::request_cancel`; the caller wakes |
 | The clean-up of a host after a test | `Ledger::request_cancel_since`, `request_cancel_descendants`; the caller wakes |
 
-An abandoned endpoint ends the offer before the word is set (section K).
+An abandoned endpoint ends the offer before the word is set (section K). Its channel says until then
+that it was closed by a withdrawal (I.2).
 
 **Who wakes an offering process** is whoever ended its offer, also where no cancellation reaches it:
 who answered or declined, and who closed the channel (I.4). The functions of `offers.rs` wake nobody
@@ -509,8 +527,18 @@ the state does so before it wakes.
 The alternative, that the waiting process ends its own offer when it next runs, leaves a gap in
 which an answer given after the request is accepted.
 
-**I.4 Closing.** `close_channel` marks the channel closed and ends each pending offer as
-`Abandoned`. Its caller wakes their processes. Called when:
+**I.4 Closing.** `close_channel` ends each pending offer and marks the channel closed, in one of two
+ways. The channel keeps which for a process that arrives later (I.2), and the first closing stays. The
+caller wakes the processes.
+
+| `Closing` | A pending offer ends as | Used where |
+|---|---|---|
+| `Abandon` | `Abandoned` | The body of a scope ends and nobody has cancelled the scope; the supervising process terminates |
+| `Withdraw` | `Withdrawn`, or `Abandoned` inside a cleanup block | The body of a scope ends whose cancellation was requested before: by the owner's `cancel`, by the owner's own cancellation, by the failure of the body, or for a member that failed. A `Pending` endpoint is abandoned, by `abandon` or by the end of the receiving process |
+
+`Ledger::close_scope_channel` reads the scope's word to choose. The channel of an operation or of a
+single child is not closed when that settles: its record goes, and the index of a channel that has gone
+reads as closed by `Abandon`. Closed when:
 
 | Event | Remark |
 |---|---|
@@ -649,7 +677,9 @@ known deviations of 0.10.0, and R6 shows its part without the ID.)
   in the lock order. So it is set after the endpoint's lock is released and before the producer is
   woken. Nothing can be answered in between, because the offer has ended and the channel is closed.
   A producer that reads `Withdrawn` takes the cancellation transfer from that state alone, whether
-  or not it sees the word yet.
+  or not it sees the word yet. One that has not posted reads the same from the channel, which was
+  closed by a withdrawal (I.2). So no producer sees the closing without the request, and the two are
+  one event for it, as §19.12.12 has them.
 - **Termination of the receiving process** has the same effects (§4.20.4). The sweep of 0.9.2
   (`Ledger::abandon_endpoints_of`) abandoned and did not request the cancellation: the producer ran
   to its end, where an explicit `abandon` cancels it. The request is added for every producer,

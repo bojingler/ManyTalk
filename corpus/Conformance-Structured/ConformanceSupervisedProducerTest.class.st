@@ -312,6 +312,46 @@ ConformanceSupervisedProducerTest >> testAnAnswerBeforeTheAbandonmentTakesEffect
 		self assert: (self endpointsOf: before) equals: (self endpointsOf: self ledgerFootprint) ]
 ]
 
+{ #category : #fixtures }
+ConformanceSupervisedProducerTest class >> endWithAProducerArrivingIn: aLog observation: aCell [
+	"The body of a supervising process that ends while its producer is held at its offer point."
+	aCell at: 1 put: (Task
+		execute: [ ConformanceSupervisedProducerTest ask: 'late' in: aLog ]
+		transferTo: TransferReceiver new
+		under: CapturePlan supervised) observation.
+	ConformanceOfferWakeTest waitUntil: 'late' waitsOn: #checkpoint
+]
+
+{ #category : #tests }
+ConformanceSupervisedProducerTest >> testAProducerThatArrivesAfterTheAbandonmentIsCancelled [
+	"§19.12.12: the abandonment 'closes the offer channel and requests cancellation of the producer in one
+	event'. A producer that has arrived at its offer point and not yet looked at its channel sees both or
+	neither: it ends as cancelled, as one that waited does. After an explicit abandonment and after the end
+	of the receiving process. The script never releases the hold; the request ends it."
+	#(#abandoned #ended) do: [ :each |
+		| log cell script |
+		log := self newLog.
+		cell := SharedStorage size: 1 initial: nil.
+		script := ScheduleScript named: #lateProducer.
+		script checkpoint: #offerPoint for: 'late'.
+		script checkpoint: #afterTheEnd.
+		script order: #afterTheEnd before: #offerPoint.
+		self runSchedule: script during: [
+			each == #abandoned
+				ifTrue: [
+					| receiver |
+					receiver := TransferReceiver new.
+					cell at: 1 put: (self producer: 'late' for: receiver in: log).
+					self waitUntil: [ self isProcessNamed: 'late' waitingOn: #checkpoint ].
+					receiver abandon ]
+				ifFalse: [
+					[ ConformanceSupervisedProducerTest endWithAProducerArrivingIn: log observation: cell ]
+						future value ].
+			self assert: (cell at: 1) awaitOutcome isCancelled.
+			Checkpoint reach: #afterTheEnd ].
+		self assert: #(#asked #unwound) asArray equals: (self entriesOf: log) ]
+]
+
 { #category : #tests }
 ConformanceSupervisedProducerTest >> testAfterTheAbandonmentNoOfferIsMade [
 	<conforms: 'F-34.3-748'>

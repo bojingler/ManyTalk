@@ -576,11 +576,9 @@ impl Interpreter {
                 delivery,
             } => self.step_structured_join(heap, process, index, scope, accepts, delivery),
             // ADR-041 I.2: the offer wait of a supervised process at its offer point.
-            NativeKind::OfferWait {
-                offer,
-                exception,
-                phase,
-            } => self.step_offer_wait(heap, process, index, offer, exception, phase),
+            NativeKind::OfferWait { offer, phase, .. } => {
+                self.step_offer_wait(heap, process, index, offer, phase)
+            }
             // ADR-019 B.4–B.7: a transaction's boundary frame — its body returned, a hold at
             // `#atomicEntered` released, or the exit protocol (`mt_interp::transactions`).
             NativeKind::AtomicBoundary { phase } => {

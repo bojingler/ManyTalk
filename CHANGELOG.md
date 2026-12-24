@@ -127,8 +127,8 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
   other callbacks first. `awaitOutcomeOrOffer` of a future or task answers the outcome or the
   `LiveOffer` as data. An offer that has ended refuses an answer with `OfferStateError`, a name or an
   argument that does not fit is `InvalidAnswer`, another process gets `OwnershipError`. A scope whose
-  body ends without `join` asks nobody, and the waiting child fails. Without supervision nothing
-  changes.
+  body ends without `join` asks nobody, and the waiting child fails, or ends as cancelled where the
+  scope was cancelled before. Without supervision nothing changes.
 - **The producer of a transfer result asks as well** (§19.12.12, §11.9.8; ADR-041 K). Give
   `futureTransferTo:under:`, `Task execute:transferTo:under:` or `parallelCollectTransfer:under:` the plan
   `CapturePlan supervised`. `claim` signals `RestartOffered` while it waits, and the restart builds the

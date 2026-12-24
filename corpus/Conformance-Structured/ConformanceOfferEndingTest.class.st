@@ -35,9 +35,7 @@ ConformanceOfferEndingTest class >> spinThenCleanUpAskingIn: aLog [
 { #category : #fixtures }
 ConformanceOfferEndingTest class >> waitForOfferOf: aString [
 	"Yield until the process named aString waits for an answer."
-	[ RuntimeDiagnostics processes anySatisfy: [ :row |
-		(row at: 2) = aString and: [ (row at: 4) == #waiting and: [ (row at: 5) == #offer ] ] ] ]
-			whileFalse: [ Processor yield ]
+	ConformanceOfferWakeTest waitUntil: aString waitsOn: #offer
 ]
 
 { #category : #fixtures }
@@ -269,6 +267,93 @@ ConformanceOfferEndingTest >> testACleanupBlockOfACancelledChildMakesNoLiveOffer
 			value: CapturePlan supervised , (AnswerPlan on: Error choose: #skip with: #())
 			value: self newLog).
 	self assert: outcome isCancelled
+]
+
+{ #category : #fixtures }
+ConformanceOfferEndingTest class >> forkLateIn: aScope log: aLog [
+	"Fork the child of whileOneArrives: in aScope, and wait until it is held."
+	aScope forkSupervised: [ ConformanceOfferTest ask: 'late' in: aLog ].
+	ConformanceOfferWakeTest waitUntil: 'late' waitsOn: #checkpoint
+]
+
+{ #category : #fixtures }
+ConformanceOfferEndingTest >> whileOneArrives: aBlock [
+	"Evaluate aBlock with a log, and answer its value. The child that it forks with forkLateIn:log: is held
+	where it has arrived at its offer point, past its last cancellation point, and has not looked at its
+	channel. The script never releases it: the request for its cancellation ends the hold."
+	| var result log script |
+	log := self newLog.
+	script := ScheduleScript named: #lateChild.
+	script checkpoint: #offerPoint for: 'late'.
+	script checkpoint: #afterTheEnd.
+	script order: #afterTheEnd before: #offerPoint.
+	self runSchedule: script during: [
+		result := aBlock value: log.
+		Checkpoint reach: #afterTheEnd ].
+	self assert: #(#asked #unwound) asArray equals: (self entriesOf: log).
+	^ result
+]
+
+{ #category : #'tests - cancellation' }
+ConformanceOfferEndingTest >> testAChildThatArrivesAfterItsScopeWasCancelledIsCancelled [
+	"The scope's cancellation is requested, and its body ends and closes the channel, before the child looks
+	at it. It ends as one whose offer was pending does (§19.12.10): as cancelled, not as a failure, which
+	would take the place of the scope's own outcome. After the owner's cancel (§10.5), after its own
+	cancellation, and after the failure of the body."
+	self assert: #left equals: (self whileOneArrives: [ :log |
+		TaskScope run: [ :scope |
+			ConformanceOfferEndingTest forkLateIn: scope log: log.
+			scope cancel.
+			#left ] ]).
+	self assert: (self whileOneArrives: [ :log |
+		| owner |
+		owner := Task execute: [
+			TaskScope run: [ :scope |
+				ConformanceOfferEndingTest forkLateIn: scope log: log.
+				ConformanceStructuredCase spinUntilCancelled ] ].
+		self waitUntil: [ self isProcessNamed: 'late' waitingOn: #checkpoint ].
+		owner cancel.
+		owner awaitOutcome ]) isCancelled.
+	self assert: #('the body') asArray equals: (self whileOneArrives: [ :log |
+		[ TaskScope run: [ :scope |
+			ConformanceOfferEndingTest forkLateIn: scope log: log.
+			Error signal: 'the body' ] ]
+				on: ScopeFailure
+				do: [ :failure |
+					failure return: { failure cause messageText } , (failure failures collect: [ :each | each messageText ]) ] ])
+]
+
+{ #category : #fixtures }
+ConformanceOfferEndingTest class >> threeAskingIn: aScope after: anInteger [
+	"Fork three supervised children of aScope that give way anInteger times and then ask."
+	3 timesRepeat: [
+		aScope forkSupervised: [
+			anInteger timesRepeat: [ Processor yield ].
+			[ Error signal: 'no entry' ] withRestart: #skip offering: #() do: [ #skipped ] ] ]
+]
+
+{ #category : #'tests - cancellation' }
+ConformanceOfferEndingTest >> testChildrenThatAskAsTheirScopeEnds [
+	"The same without a script. The owner and its children give way a few times before the one cancels its
+	scope, or is cancelled, and the others ask, so that the rounds meet the end of the scope at different
+	places. Whichever comes first, no child fails: a cancelled scope ends without a failure (§10.5)."
+	1 to: 30 do: [ :round |
+		| ready owner |
+		self assert: #left equals: (TaskScope run: [ :scope |
+			ConformanceOfferEndingTest threeAskingIn: scope after: round \\ 3.
+			round \\ 7 timesRepeat: [ Processor yield ].
+			scope cancel.
+			#left ]).
+		ready := self newFlag.
+		owner := Task execute: [
+			TaskScope run: [ :scope |
+				ConformanceOfferEndingTest threeAskingIn: scope after: round \\ 3.
+				ready at: 1 put: 1.
+				ConformanceStructuredCase spinUntilCancelled ] ].
+		ConformanceStructuredCase waitForFlag: ready.
+		round \\ 7 timesRepeat: [ Processor yield ].
+		owner cancel.
+		self assert: owner awaitOutcome isCancelled ]
 ]
 
 { #category : #'tests - cancellation' }

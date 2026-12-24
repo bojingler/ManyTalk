@@ -33,7 +33,7 @@ use mt_core::{
     AllocationClass, ChannelIdx, FaultOperation, InjectionPoint, OfferIdx, Oop, Pid, ScopeIdx, Tag,
 };
 use mt_heap::{AllocRequest, Heap};
-use mt_ledger::{Answer, OfferInit, OfferState, PendingOffer, Posting, ScopeKind};
+use mt_ledger::{Answer, OfferInit, OfferState, PendingOffer, Posting, Refusal, ScopeKind};
 use mt_process::{
     Failed, FrameKind, JoinDelivery, Marker, NativeKind, OfferPhase, Pending, Process, Termination,
     WaitReason,
@@ -53,6 +53,30 @@ fn is_live_offer(interp: &Interpreter, heap: &Heap, oop: Oop) -> bool {
     interp.is_instance_of_well_known(heap, oop, w::LIVE_OFFER)
         && heap.len(oop) >= live_offer::SLOT_COUNT
         && heap.tag(oop) == Tag::RUNTIME
+}
+
+/// The exception and the receiver of the offer wait whose frame is at `index`: the record of the
+/// restarts on offer or, once it is made, the description. Every step reads them from the frame, where
+/// the collector follows them, after whatever may allocate: a checkpoint that signals does.
+fn waiting(process: &Process, index: usize) -> (Oop, Oop) {
+    let frame = &process.frames[index];
+    match frame.kind {
+        FrameKind::Native(NativeKind::OfferWait { exception, .. }) => (exception, frame.receiver),
+        _ => unreachable!("the frame of an offer wait"),
+    }
+}
+
+/// The offer wait whose frame is at `index` is in the phase `next` now. The rest of the frame stays,
+/// but a refused one has no offer any more.
+fn enter_phase(process: &mut Process, index: usize, next: OfferPhase) {
+    if let FrameKind::Native(NativeKind::OfferWait { offer, phase, .. }) =
+        &mut process.frames[index].kind
+    {
+        *phase = next;
+        if next == OfferPhase::Refused {
+            *offer = None;
+        }
+    }
 }
 
 /// Pops the frame of the offer wait, which is on top, with the description under it.
@@ -89,18 +113,6 @@ pub(crate) enum LiveOutcome {
 }
 
 impl Interpreter {
-    /// The open channel on which `process` can offer now (§19.12.4, step 2), `None` for an
-    /// unsupervised one, under its own cancellation, and in a cleanup block that has deferred a
-    /// request (§8.4).
-    pub(crate) fn offer_channel(&self, process: &Process) -> Option<ChannelIdx> {
-        let deferred = process.cancel.mask_depth != 0 && process.cancel.is_requested();
-        if process.cancel.is_under_way() || deferred {
-            return None;
-        }
-        let channel = self.channel_of(process)?;
-        self.ledger.channel_is_open(channel).then_some(channel)
-    }
-
     /// The channel of `process`, open or not; `None` for an unsupervised one.
     fn channel_of(&self, process: &Process) -> Option<ChannelIdx> {
         match (process.child, process.invocation) {
@@ -135,9 +147,11 @@ impl Interpreter {
     }
 
     /// Makes the offer of `process` at its offer point (§19.12.8), for `failed`, an exception with the
-    /// record of what is on offer. `Err` with the step that begins the wait; the failure where the
-    /// channel has closed or the offer cannot be made. It says then that an offer was omitted
-    /// (§27.6.4), but where the channel has closed.
+    /// record of what is on offer. `Err` with the step that begins the wait, or the cancellation
+    /// transfer where one is requested or went with the closing of the channel (`Refusal`); the
+    /// failure where the channel has closed otherwise, under a cancellation of the process, in a
+    /// cleanup block that defers a request (§8.4), or where the offer cannot be made. It says of the
+    /// last that an offer was omitted (§27.6.4).
     ///
     /// Nothing is speculative here: a speculative execution signals no exception, and the open chain
     /// of broader Level 0 ends before `unhandledException`, an external effect (ADR-041 I.2).
@@ -147,9 +161,20 @@ impl Interpreter {
         process: &mut Process,
         failed: Failed,
     ) -> Result<Failed, Step> {
-        let Some(channel) = self.offer_channel(process) else {
+        let Some(channel) = self.channel_of(process) else {
             return Ok(failed);
         };
+        if process.cancel.is_under_way() {
+            return Ok(failed);
+        }
+        let in_cleanup = process.cancel.mask_depth != 0;
+        let refusal =
+            (self.ledger).offer_refusal(channel, process.cancel.request_word(), in_cleanup);
+        match refusal {
+            Some(Refusal::Cancelled) => return Err(self.cancel_at_signal_point(heap, process)),
+            Some(Refusal::Lapsed) => return Ok(failed),
+            None => {}
+        }
         let mark = self.scratch.len();
         self.scratch.push(failed.exception);
         let described = self.pending_description(heap, process, failed);
@@ -159,10 +184,17 @@ impl Interpreter {
             let offer = self.true_object;
             return Ok(Failed { exception, offer });
         };
-        let Some(offer) = self.ledger.reserve_offer(channel) else {
-            return self
-                .lapse(heap, process, exception, description, "unanswered")
-                .map_err(Step::Error);
+        // Again: the description took time.
+        let reserved =
+            (self.ledger).reserve_offer(channel, process.cancel.request_word(), in_cleanup);
+        let offer = match reserved {
+            Ok(offer) => offer,
+            Err(Refusal::Cancelled) => return Err(self.cancel_at_signal_point(heap, process)),
+            Err(Refusal::Lapsed) => {
+                return self
+                    .lapse(heap, process, exception, description, "unanswered")
+                    .map_err(Step::Error);
+            }
         };
         process.push_native_fresh(
             NativeKind::OfferWait {
@@ -278,7 +310,6 @@ impl Interpreter {
         process: &mut Process,
         index: usize,
         offer: Option<OfferIdx>,
-        exception: Oop,
         phase: OfferPhase,
     ) -> Step {
         let unmasked = process.cancel.mask_depth == 0;
@@ -286,26 +317,16 @@ impl Interpreter {
         if let Some(step) = self.resume_join_hold(process, cancelled) {
             return step;
         }
-        let at = |phase| {
-            FrameKind::Native(NativeKind::OfferWait {
-                offer: offer.filter(|_| phase != OfferPhase::Refused),
-                exception,
-                phase,
-            })
-        };
-        let receiver = process.frames[index].receiver;
         if phase == OfferPhase::Arrived {
             if !cancelled && let Some(step) = self.frame_checkpoint(heap, process, "offerPoint") {
                 if !matches!(step, Step::Parked(_)) {
-                    process.frames[index].kind = at(OfferPhase::Refused);
+                    enter_phase(process, index, OfferPhase::Refused);
                 }
                 return step;
             }
+            let (exception, offer) = waiting(process, index);
             pop_wait(process);
-            let failed = Failed {
-                exception,
-                offer: receiver,
-            };
+            let failed = Failed { exception, offer };
             return match self.make_offer(heap, process, failed) {
                 Ok(failed) => self.end_unhandled(heap, process, failed),
                 Err(step) => step,
@@ -313,19 +334,16 @@ impl Interpreter {
         }
         if phase == OfferPhase::Refused {
             // A handler has put another signal in the place of the script's error, and it went on.
-            if self.is_instance_of_well_known(heap, receiver, w::OFFER_DESCRIPTION) {
+            let (exception, offer) = waiting(process, index);
+            if self.is_instance_of_well_known(heap, offer, w::OFFER_DESCRIPTION) {
                 let outcome = LiveOutcome::Ended {
                     disposition: "unanswered",
-                    description: receiver,
+                    description: offer,
                 };
-                return self.leave_offer_wait(heap, process, exception, outcome);
+                return self.leave_offer_wait(heap, process, outcome);
             }
             pop_wait(process);
-            let failed = Failed {
-                exception,
-                offer: receiver,
-            };
-            return self.end_unhandled(heap, process, failed);
+            return self.end_unhandled(heap, process, Failed { exception, offer });
         }
         let Some(offer) = offer else {
             return Step::Error(VmError::Layout("an offer wait without its offer"));
@@ -337,7 +355,7 @@ impl Interpreter {
             if !cancelled && let Some(step) = self.frame_checkpoint(heap, process, "offerPosting") {
                 if !matches!(step, Step::Parked(_)) {
                     self.ledger.release_offer(channel, offer);
-                    process.frames[index].kind = at(OfferPhase::Refused);
+                    enter_phase(process, index, OfferPhase::Refused);
                 }
                 return step;
             }
@@ -356,15 +374,17 @@ impl Interpreter {
                     if let Some(supervisor) = wake {
                         self.sched.wake(supervisor);
                     }
-                    process.frames[index].kind = at(OfferPhase::Posted);
+                    enter_phase(process, index, OfferPhase::Posted);
                 }
-                Posting::Cancelled => return self.withdraw_from_offer_wait(heap, process),
-                Posting::Lapsed => {
+                Posting::Refused(Refusal::Cancelled) => {
+                    return self.withdraw_from_offer_wait(heap, process);
+                }
+                Posting::Refused(Refusal::Lapsed) => {
                     let outcome = LiveOutcome::Ended {
                         disposition: "unanswered",
                         description: process.frames[index].receiver,
                     };
-                    return self.leave_offer_wait(heap, process, exception, outcome);
+                    return self.leave_offer_wait(heap, process, outcome);
                 }
             }
         }
@@ -385,40 +405,45 @@ impl Interpreter {
                     description,
                 },
             };
-            return self.leave_offer_wait(heap, process, exception, outcome);
+            return self.leave_offer_wait(heap, process, outcome);
         }
         if phase != OfferPhase::Waiting {
             if let Some(step) = self.frame_checkpoint(heap, process, "offerPosted") {
                 if !matches!(step, Step::Parked(_)) {
                     self.ledger.discard_offer(offer);
-                    process.frames[index].kind = at(OfferPhase::Refused);
+                    enter_phase(process, index, OfferPhase::Refused);
                 }
                 return step;
             }
-            process.frames[index].kind = at(OfferPhase::Waiting);
+            enter_phase(process, index, OfferPhase::Waiting);
         }
         Step::Parked(WaitReason::Offer(offer))
     }
 
     /// The cancellation of `process` is delivered at its offer wait, whose offer is withdrawn or
-    /// was never posted (§8.3, §19.12.10): the wait's frame goes and the transfer begins at the
-    /// signal point.
+    /// was refused at the posting (§8.3, §19.12.10): the wait's frame goes and the transfer begins.
     fn withdraw_from_offer_wait(&mut self, heap: &mut Heap, process: &mut Process) -> Step {
         pop_wait(process);
-        // The word may follow the withdrawal: an abandoned endpoint ends the offer first
-        // (ADR-041 K). The transfer begins all the same.
+        self.cancel_at_signal_point(heap, process)
+    }
+
+    /// The cancellation control transfer of `process` begins at its signal point, on top of which no
+    /// wait stands (§8.3).
+    fn cancel_at_signal_point(&mut self, heap: &mut Heap, process: &mut Process) -> Step {
+        // The word may follow the withdrawal or the closing: an abandoned endpoint ends the offer
+        // first (ADR-041 K). The transfer begins all the same.
         process.accept_cancellation();
         self.unwind(heap, process, Pending::Terminate(Termination::Cancelled))
     }
 
-    /// The offer wait of `process` is over and its signal goes on with `outcome`.
+    /// The offer wait of `process`, on top, is over and its signal goes on with `outcome`.
     fn leave_offer_wait(
         &mut self,
         heap: &mut Heap,
         process: &mut Process,
-        exception: Oop,
         outcome: LiveOutcome,
     ) -> Step {
+        let (exception, _) = waiting(process, process.frames.len() - 1);
         pop_wait(process);
         match outcome {
             LiveOutcome::Answered {

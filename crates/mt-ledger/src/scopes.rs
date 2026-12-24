@@ -1442,14 +1442,24 @@ impl Ledger {
         self.with_scope(idx, |r| r.channel).flatten()
     }
 
-    /// Closes the offer channel of the task scope `idx`, whose body has ended (§19.12.10): what is
-    /// still pending is abandoned, and the caller wakes the processes answered. A body that failed
-    /// or was cancelled has requested its children's cancellation before
-    /// ([`cancel_scope`](Self::cancel_scope)), which ended their offers. Allocates nothing.
+    /// Closes the offer channel of the task scope `idx`, whose body has ended (§19.12.10), and the
+    /// caller wakes the processes answered: with [`Closing::Withdraw`] where the cancellation of the
+    /// children has been requested ([`cancel_scope`](Self::cancel_scope)), by a body that failed or
+    /// was cancelled, by the owner (§10.5) or for a member; else with [`Closing::Abandon`]. Allocates
+    /// nothing.
     pub fn close_scope_channel(&self, idx: ScopeIdx) -> EndedOffers {
-        self.channel_of_scope(idx)
-            .map(|channel| self.close_channel(channel, Closing::Abandon))
-            .unwrap_or_default()
+        let found = self.with_scope(idx, |r| {
+            Some((r.channel?, r.cancel.load(Ordering::Acquire)))
+        });
+        let Some((channel, cancelled)) = found.flatten() else {
+            return EndedOffers::default();
+        };
+        let closing = if cancelled {
+            Closing::Withdraw
+        } else {
+            Closing::Abandon
+        };
+        self.close_channel(channel, closing)
     }
 
     /// Closes scope `idx` (the first join or the exit, §10.2): `Open` becomes `Settling`, and
@@ -2109,7 +2119,9 @@ pub struct ScopeInfo {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{Capacities, OfferIdx, OfferInit, OfferState, Plan, Posting, Reason, flags};
+    use crate::{
+        Capacities, OfferIdx, OfferInit, OfferState, Plan, Posting, Reason, Refusal, flags,
+    };
 
     fn entry(position: u64) -> FailureEntry {
         FailureEntry {
@@ -2376,7 +2388,7 @@ mod tests {
             idx
         });
         let offers = [(20, false), (21, true)].map(|(pid, in_cleanup)| {
-            let offer = ledger.reserve_offer(channel).unwrap();
+            let offer = ledger.reserve_offer(channel, &word, in_cleanup).unwrap();
             let init = OfferInit {
                 process: Pid(pid),
                 in_cleanup,
@@ -2465,6 +2477,19 @@ mod tests {
             ledger.close_scope_channel(scope).is_empty(),
             "a stale index"
         );
+        // ADR-041 I.4: for a child that arrives later the channel says whether the scope was
+        // cancelled before its body ended, whatever its own word says.
+        let word = AtomicBool::new(false);
+        for (cancel, refusal) in [(false, Refusal::Lapsed), (true, Refusal::Cancelled)] {
+            let ledger = Ledger::default();
+            let (scope, ..) = scope_with_two_offers(&ledger);
+            let channel = ledger.channel_of_scope(scope).unwrap();
+            if cancel {
+                ledger.cancel_scope(scope, CancelSource::Scope, |_| {}, |_| {});
+            }
+            assert_eq!(ledger.close_scope_channel(scope).is_empty(), cancel);
+            assert_eq!(ledger.offer_refusal(channel, &word, false), Some(refusal));
+        }
     }
 
     #[test]

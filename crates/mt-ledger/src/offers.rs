@@ -28,8 +28,10 @@
 //! process waits inside a cleanup block, the request is deferred (§8.4) and the offer ends as
 //! `Abandoned`, else as `Withdrawn`.
 //!
-//! **A closed channel** takes no further offer. An index of a channel or an offer whose record is
-//! gone reads as closed or ended: the generation tells a reused slot.
+//! **A closed channel** takes no further offer. It keeps how it was closed ([`Closing`]), so a child
+//! that arrives afterwards ends as one that waited: as cancelled where the cancellation went with the
+//! closing, whichever of the two the runtime did first ([`Refusal`]). An index of a channel or an
+//! offer whose record is gone reads as closed or ended: the generation tells a reused slot.
 
 use std::collections::VecDeque;
 use std::sync::MutexGuard;
@@ -67,15 +69,29 @@ pub struct Answer {
     pub arguments: Oop,
 }
 
-/// What ends every pending offer of a channel at once.
+/// What ends every pending offer of a channel at once. A closed channel keeps it, for a child that
+/// arrives later ([`Refusal`]).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Closing {
     /// The channel closes and nobody requested cancellation (§19.12.10): the offers are abandoned.
     Abandon,
-    /// The closing requests the cancellation of the producers in the same event (§4.20.2, a
-    /// `Pending` endpoint abandoned): the offers are withdrawn, and abandoned inside a cleanup
-    /// block.
+    /// The cancellation of the children goes with the closing: it was requested before (a scope,
+    /// §10.5), or is requested in the same event (§4.20.2, a `Pending` endpoint abandoned). The
+    /// offers are withdrawn, and abandoned inside a cleanup block.
     Withdraw,
+}
+
+/// Why a child cannot offer (§19.12.10; ADR-041 I.2), decided under the offers' lock from the
+/// child's cancellation word and from how its channel was closed. One of the two is enough: the
+/// request of an abandonment sets the word after the closing (ADR-041 K), that of a scope before.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Refusal {
+    /// Cancellation has been requested, and the child is outside every cleanup block. It takes the
+    /// cancellation transfer from its signal point and ends as cancelled.
+    Cancelled,
+    /// The channel has closed, or a cleanup block defers a request (§8.4). The offer point goes on
+    /// with its lapse.
+    Lapsed,
 }
 
 /// What an offer is posted with.
@@ -98,12 +114,8 @@ pub enum Posting {
         /// The supervising process, to be woken.
         wake: Option<Pid>,
     },
-    /// Nothing was posted: cancellation has been requested outside every cleanup block. The process
-    /// takes the cancellation transfer from its signal point and ends as cancelled.
-    Cancelled,
-    /// Nothing was posted: the channel has closed, or a request is deferred by a cleanup block. The
-    /// offer point goes on with its lapse.
-    Lapsed,
+    /// Nothing was posted.
+    Refused(Refusal),
 }
 
 /// A pending offer as the supervising execution finds it ([`Ledger::next_offer`]).
@@ -158,8 +170,8 @@ struct Queued {
 struct OfferChannel {
     /// The process that answers and declines, fixed at creation.
     supervisor: Pid,
-    /// Whether offers may still be posted.
-    open: bool,
+    /// How it was closed first; `None` while offers may still be posted.
+    closed: Option<Closing>,
     /// The pending offers in posting order.
     pending: VecDeque<Queued>,
     /// Offers reserved and not yet posted: `pending` has room for them.
@@ -206,6 +218,30 @@ impl OfferTable {
 
     fn offer(&mut self, idx: OfferIdx) -> Option<&mut OfferRecord> {
         self.offers.get_mut(idx.slot, idx.generation)
+    }
+
+    /// Closes `channel` and ends its pending offers; the first closing stays.
+    fn close(&mut self, channel: ChannelIdx, closing: Closing) -> EndedOffers {
+        if let Some(record) = self.channel(channel) {
+            record.closed.get_or_insert(closing);
+        }
+        self.end_all(channel, closing)
+    }
+
+    /// Why a child of `channel` cannot offer now; `None` where it can. A freed channel has closed.
+    fn refusal(
+        &mut self,
+        channel: ChannelIdx,
+        requested: &AtomicBool,
+        in_cleanup: bool,
+    ) -> Option<Refusal> {
+        let closed = (self.channel(channel)).map_or(Some(Closing::Abandon), |c| c.closed);
+        let cancelled = requested.load(Ordering::Acquire) || closed == Some(Closing::Withdraw);
+        match (cancelled, closed) {
+            (true, _) if !in_cleanup => Some(Refusal::Cancelled),
+            (false, None) => None,
+            _ => Some(Refusal::Lapsed),
+        }
     }
 
     /// Ends the pending offer `idx` as `state` and takes it out of its channel's queue; the process
@@ -284,7 +320,7 @@ impl Ledger {
             .channels
             .insert(OfferChannel {
                 supervisor,
-                open: true,
+                closed: None,
                 pending: VecDeque::new(),
                 reserved: 0,
                 awaited: false,
@@ -295,15 +331,11 @@ impl Ledger {
     }
 
     /// Closes `channel` (§19.12.10): no further offer is posted on it, and the pending ones end as
-    /// `closing` says. Answers whom to wake. Without effect on a channel that is closed or freed.
-    /// Allocates nothing.
+    /// `closing` says, which also decides for a child that arrives later. Answers whom to wake.
+    /// Without effect on a channel that is closed or freed. Allocates nothing.
     pub fn close_channel(&self, channel: ChannelIdx, closing: Closing) -> EndedOffers {
         let _zone = NoAllocZone::enter();
-        let mut table = self.offers();
-        if let Some(record) = table.channel(channel) {
-            record.open = false;
-        }
-        table.end_all(channel, closing)
+        self.offers().close(channel, closing)
     }
 
     /// Closes every channel that `supervisor` answers for and wakes the offering processes through
@@ -324,13 +356,10 @@ impl Ledger {
                     .live_slots()
                     .filter(|&slot| slot >= from)
                     .filter_map(|slot| Some((slot, table.channels.entry_at(slot)?)))
-                    .find(|(_, (_, channel))| channel.supervisor == supervisor && channel.open)
+                    .find(|(_, (_, c))| c.supervisor == supervisor && c.closed.is_none())
                     .map(|(slot, (generation, _))| ChannelIdx::new(slot, generation));
                 let Some(channel) = next else { return };
-                if let Some(record) = table.channel(channel) {
-                    record.open = false;
-                }
-                (channel.slot, table.end_all(channel, Closing::Abandon))
+                (channel.slot, table.close(channel, Closing::Abandon))
             };
             ended.processes().for_each(&mut wake);
             from = slot + 1;
@@ -356,23 +385,44 @@ impl Ledger {
 
     /// Whether `channel` still takes offers.
     pub fn channel_is_open(&self, channel: ChannelIdx) -> bool {
-        self.offers().channel(channel).is_some_and(|c| c.open)
+        (self.offers().channel(channel)).is_some_and(|c| c.closed.is_none())
+    }
+
+    /// Why a child of `channel` cannot offer now, `None` where it can: the look before its offer is
+    /// described. `requested` is its cancellation word, `in_cleanup` says that it is inside a
+    /// cleanup block. [`reserve_offer`](Self::reserve_offer) and [`post_offer`](Self::post_offer)
+    /// look again.
+    pub fn offer_refusal(
+        &self,
+        channel: ChannelIdx,
+        requested: &AtomicBool,
+        in_cleanup: bool,
+    ) -> Option<Refusal> {
+        self.offers().refusal(channel, requested, in_cleanup)
     }
 
     /// Reserves what an offer on `channel` needs until its end, step 3 of §19.12.8: its record and
-    /// its place in the queue. `None` if the channel has closed. The index is that of the offer
-    /// once it is posted; [`release_offer`](Self::release_offer) hands it back where the
-    /// description cannot be built. May allocate.
-    pub fn reserve_offer(&self, channel: ChannelIdx) -> Option<OfferIdx> {
+    /// its place in the queue. The index is that of the offer once it is posted;
+    /// [`release_offer`](Self::release_offer) hands it back where nothing will be. Refuses as
+    /// [`offer_refusal`](Self::offer_refusal) does. May allocate.
+    pub fn reserve_offer(
+        &self,
+        channel: ChannelIdx,
+        requested: &AtomicBool,
+        in_cleanup: bool,
+    ) -> Result<OfferIdx, Refusal> {
         let mut table = self.offers();
-        let record = table.channel(channel).filter(|c| c.open)?;
+        if let Some(refusal) = table.refusal(channel, requested, in_cleanup) {
+            return Err(refusal);
+        }
+        let record = (table.channel(channel)).expect("a channel without a record refuses");
         record.reserved += 1;
         record.pending.reserve(record.reserved);
         table.reserved += 1;
         let needed = table.offers.len() + table.reserved;
         table.offers.ensure_capacity(needed);
         let (slot, generation) = table.offers.take_free().expect("a slot has just been made");
-        Some(OfferIdx::new(slot, generation))
+        Ok(OfferIdx::new(slot, generation))
     }
 
     /// Hands a reservation back: nothing will be posted.
@@ -382,8 +432,7 @@ impl Ledger {
 
     /// Posts the reserved offer (§19.12.8, "Posting linearization") or says why not, and hands the
     /// reservation back then. `requested` is the offering process's cancellation word, read under
-    /// the lock and before the channel's state: a scope whose body fails requests cancellation and
-    /// then closes, and its child ends as cancelled. Allocates nothing.
+    /// the lock with the channel's state ([`Refusal`]). Allocates nothing.
     pub fn post_offer(
         &self,
         channel: ChannelIdx,
@@ -393,18 +442,11 @@ impl Ledger {
     ) -> Posting {
         let _zone = NoAllocZone::enter();
         let mut table = self.offers();
-        if requested.load(Ordering::Acquire) {
+        if let Some(refusal) = table.refusal(channel, requested, init.in_cleanup) {
             table.unreserve(channel, offer);
-            return if init.in_cleanup {
-                Posting::Lapsed
-            } else {
-                Posting::Cancelled
-            };
+            return Posting::Refused(refusal);
         }
-        let Some(record) = table.channel(channel).filter(|c| c.open) else {
-            table.unreserve(channel, offer);
-            return Posting::Lapsed;
-        };
+        let record = (table.channel(channel)).expect("a channel without a record refuses");
         record.reserved -= 1;
         record.pending.push_back(Queued {
             offer,
@@ -446,7 +488,7 @@ impl Ledger {
             .iter()
             .find(|q| process.is_none_or(|p| p == q.process) && !handled.contains(&q.offer))
             .copied();
-        record.awaited = found.is_none() && await_it && record.open;
+        record.awaited = found.is_none() && await_it && record.closed.is_none();
         let Queued { offer, process } = found?;
         let description = table.offer(offer)?.description;
         Some(PendingOffer {
@@ -573,13 +615,10 @@ mod tests {
 
     /// Posts an offer of `process` on `channel`; the cancellation word is clear.
     fn post(ledger: &Ledger, channel: ChannelIdx, process: Pid, in_cleanup: bool) -> OfferIdx {
-        let offer = ledger.reserve_offer(channel).expect("the channel is open");
-        let posting = ledger.post_offer(
-            channel,
-            offer,
-            init(process, in_cleanup),
-            &AtomicBool::new(false),
-        );
+        let word = AtomicBool::new(false);
+        let offer =
+            (ledger.reserve_offer(channel, &word, in_cleanup)).expect("the channel is open");
+        let posting = ledger.post_offer(channel, offer, init(process, in_cleanup), &word);
         assert!(matches!(posting, Posting::Posted { .. }));
         offer
     }
@@ -722,8 +761,8 @@ mod tests {
             for order in &orders {
                 let ledger = Ledger::default();
                 let channel = ledger.open_channel(SUPERVISOR);
-                let offer = ledger.reserve_offer(channel).unwrap();
                 let word = AtomicBool::new(false);
+                let offer = (ledger.reserve_offer(channel, &word, in_cleanup)).unwrap();
                 let (mut posting, mut answered, mut requested) = (None, false, false);
                 for &step in order {
                     match [Step::SetWord, Step::End, Step::Post, Step::Answer][step] {
@@ -757,8 +796,8 @@ mod tests {
                         };
                         assert_eq!(ended.state, expected, "{order:?}");
                     }
-                    Posting::Cancelled => assert!(!in_cleanup, "{order:?}"),
-                    Posting::Lapsed => assert!(in_cleanup, "{order:?}"),
+                    Posting::Refused(Refusal::Cancelled) => assert!(!in_cleanup, "{order:?}"),
+                    Posting::Refused(Refusal::Lapsed) => assert!(in_cleanup, "{order:?}"),
                 }
                 assert_eq!(ledger.offer_counts(), (1, 0), "{order:?}");
             }
@@ -766,31 +805,59 @@ mod tests {
     }
 
     #[test]
-    fn a_closed_channel_takes_no_offer_and_a_request_comes_before_the_closing() {
-        // §19.12.10: a child whose channel has closed makes no further live offers. ADR-041 I.2: the
-        // word is read first, so a child of a scope whose body failed ends as cancelled.
-        for (requested, in_cleanup, expected) in [
-            (false, false, Posting::Lapsed),
-            (false, true, Posting::Lapsed),
-            (true, false, Posting::Cancelled),
-            (true, true, Posting::Lapsed),
-        ] {
-            let ledger = Ledger::default();
-            let channel = ledger.open_channel(SUPERVISOR);
-            let offer = ledger.reserve_offer(channel).unwrap();
-            assert!(ledger.close_channel(channel, Closing::Abandon).is_empty());
-            assert!(!ledger.channel_is_open(channel));
-            let posting = ledger.post_offer(
-                channel,
-                offer,
-                init(CHILD, in_cleanup),
-                &AtomicBool::new(requested),
-            );
-            assert_eq!(posting, expected);
-            assert_eq!(ledger.reserve_offer(channel), None);
-            ledger.free_channel(channel);
-            assert_eq!(ledger.offer_counts(), (0, 0));
-            assert_eq!(ledger.reserve_offer(channel), None, "a stale index");
+    fn a_child_that_comes_after_a_closing_or_a_request_ends_as_one_that_waited() {
+        // §19.12.10: a child whose channel has closed makes no further live offers. ADR-041 I.2: it is
+        // cancelled if the closing was a withdrawal or its word is set, so that nobody sees one
+        // without the other; a cleanup block defers both (§8.4). The three looks of an offer point
+        // decide alike, and the first closing stays.
+        use Closing::{Abandon, Withdraw};
+        let closings = [None, Some(Abandon), Some(Withdraw)];
+        for (first, second) in closings.map(|c| closings.map(|d| (c, d))).concat() {
+            for (requested, in_cleanup) in
+                [(false, false), (false, true), (true, false), (true, true)]
+            {
+                let ledger = Ledger::default();
+                let channel = ledger.open_channel(SUPERVISOR);
+                let word = AtomicBool::new(false);
+                let offer = ledger.reserve_offer(channel, &word, in_cleanup).unwrap();
+                for closing in [first, second].into_iter().flatten() {
+                    assert!(ledger.close_channel(channel, closing).is_empty());
+                }
+                word.store(requested, Ordering::Release);
+                let closed = first.or(second);
+                assert_eq!(ledger.channel_is_open(channel), closed.is_none());
+                let cancelled = requested || closed == Some(Withdraw);
+                let expected = match (cancelled, in_cleanup) {
+                    (true, false) => Some(Refusal::Cancelled),
+                    (false, _) if closed.is_none() => None,
+                    _ => Some(Refusal::Lapsed),
+                };
+                let case = (first, second, requested, in_cleanup);
+                let look = |ledger: &Ledger| ledger.offer_refusal(channel, &word, in_cleanup);
+                assert_eq!(look(&ledger), expected, "{case:?}");
+                let again = ledger.reserve_offer(channel, &word, in_cleanup);
+                assert_eq!(again.err(), expected, "{case:?}");
+                if let Ok(again) = again {
+                    ledger.release_offer(channel, again);
+                }
+                let posting = ledger.post_offer(channel, offer, init(CHILD, in_cleanup), &word);
+                match expected {
+                    Some(refusal) => assert_eq!(posting, Posting::Refused(refusal), "{case:?}"),
+                    None => {
+                        assert_eq!(posting, Posting::Posted { wake: None });
+                        ledger.discard_offer(offer);
+                    }
+                }
+                ledger.free_channel(channel);
+                assert_eq!(ledger.offer_counts(), (0, 0));
+                // A stale index is a channel that has closed.
+                let gone = if requested && !in_cleanup {
+                    Refusal::Cancelled
+                } else {
+                    Refusal::Lapsed
+                };
+                assert_eq!(look(&ledger), Some(gone), "{case:?}");
+            }
         }
     }
 
@@ -798,11 +865,11 @@ mod tests {
     fn a_reservation_that_is_released_leaves_nothing() {
         let ledger = Ledger::default();
         let channel = ledger.open_channel(SUPERVISOR);
-        let first = ledger.reserve_offer(channel).unwrap();
-        let second = ledger.reserve_offer(channel).unwrap();
+        let word = AtomicBool::new(false);
+        let [first, second] =
+            [(); 2].map(|()| ledger.reserve_offer(channel, &word, false).unwrap());
         assert_ne!(first, second);
         ledger.release_offer(channel, first);
-        let word = AtomicBool::new(false);
         let posting = ledger.post_offer(channel, second, init(CHILD, false), &word);
         assert_eq!(posting, Posting::Posted { wake: None });
         assert_eq!(ledger.offer_counts(), (1, 1));
@@ -850,7 +917,7 @@ mod tests {
         let channel = ledger.open_channel(SUPERVISOR);
         let word = AtomicBool::new(false);
         let try_post = |process| {
-            let offer = ledger.reserve_offer(channel).unwrap();
+            let offer = ledger.reserve_offer(channel, &word, false).unwrap();
             let posting = ledger.post_offer(channel, offer, init(process, false), &word);
             (offer, posting)
         };

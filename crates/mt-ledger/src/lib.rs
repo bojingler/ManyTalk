@@ -122,7 +122,7 @@ pub use leases::{
     ReturnStep,
 };
 pub use offers::{
-    Answer, Closing, EndedOffer, EndedOffers, OfferInit, OfferState, PendingOffer, Posting,
+    Answer, Closing, EndedOffer, EndedOffers, OfferInit, OfferState, PendingOffer, Posting, Refusal,
 };
 pub use scopes::{
     AGGREGATE_ENTRIES, Aggregate, CancelInfo, CancelSource, DefaultAllocation, DerivedCancel,
@@ -3560,14 +3560,14 @@ mod tests {
                     let channel = ledger.open_channel(Pid(1));
                     ledger.supervise_child(child, channel);
                     assert_eq!(ledger.channel_of(child), Some(channel));
-                    let offer = ledger.reserve_offer(channel).unwrap();
-                    let word = ledger.with_child(child, |r| Arc::clone(&r.requested));
+                    let word = (ledger.with_child(child, |r| Arc::clone(&r.requested))).unwrap();
+                    let offer = (ledger.reserve_offer(channel, &word, in_cleanup)).unwrap();
                     let init = OfferInit {
                         process: Pid(pid),
                         in_cleanup,
                         description: Oop::NULL,
                     };
-                    let posting = ledger.post_offer(channel, offer, init, &word.unwrap());
+                    let posting = ledger.post_offer(channel, offer, init, &word);
                     assert_eq!(posting, Posting::Posted { wake: None });
                     offer
                 };
@@ -3811,7 +3811,8 @@ mod tests {
                 in_cleanup,
                 description: Oop::NULL,
             };
-            let offer = ledger.reserve_offer(channel).expect("the channel is open");
+            let offer =
+                (ledger.reserve_offer(channel, &word, in_cleanup)).expect("the channel is open");
             let posting = ledger.post_offer(channel, offer, init, &word);
             assert!(matches!(posting, Posting::Posted { .. }));
             let woken = Cell::new(None);
@@ -3822,6 +3823,14 @@ mod tests {
                     assert_eq!(record.state(), EndpointState::Abandoned);
                     assert_eq!(ledger.offer_state(offer), Some(ending), "one event");
                     assert!(!word.load(Ordering::Acquire), "the word follows");
+                    // A producer that arrives here is cancelled as one that waited is.
+                    let refused = if in_cleanup {
+                        Refusal::Lapsed
+                    } else {
+                        Refusal::Cancelled
+                    };
+                    let look = ledger.offer_refusal(channel, &word, in_cleanup);
+                    assert_eq!(look, Some(refused));
                 },
                 |pid| {
                     assert!(
@@ -3833,7 +3842,7 @@ mod tests {
             );
             assert_eq!((abandoned, woken.get()), (1, Some(producer)));
             assert!(!ledger.channel_is_open(channel));
-            assert!(ledger.reserve_offer(channel).is_none());
+            assert!(ledger.reserve_offer(channel, &word, in_cleanup).is_err());
         }
     }
 
