@@ -2832,8 +2832,9 @@ TL2. `tx_grants.rs` moved to the local forms.
   - A doomed transaction registers `Transaction { age }` at its retry point.
 - **Release.**
   - An ordinary waiter's registration is released by the re-executed access: `step_re_execute`
-    runs the instruction in the frame's own step (again on a refill), and a re-issued `Resend`
-    primitive releases it unless it registered anew (`after_reissue`).
+    runs the instruction in the frame's own step (again until it has its verdict), and a re-issued
+    `Resend` primitive releases it unless it is to be issued once more (`after_reissue`; the
+    amendment on whom a regrant waits for, "When a registration ends").
   - It is also released by a cancellation at the frame's safepoint, and by a fatal end
     (`leave_access_waits`).
   - A ticket's registration is released when the ticket leaves. (Since ADR-019's amendment on the
@@ -5186,3 +5187,38 @@ the next transaction and the next lending of the transaction, which runs again i
 registration. In `mt-authority`,
 `a_regrant_waits_only_for_a_waiter_that_no_local_grant_keeps_waiting` and
 `a_regrant_judges_a_queued_access_by_every_grant_over_its_storage`.
+
+**When a registration ends.** The rule above is worth as much as the registrations it reads. An
+ordinary waiter's ends with the verdict of its access, performed or refused for an independent reason,
+or with the process or its wait: a cancellation that is delivered, a fatal end. *A grant that returned
+meanwhile is no verdict.*
+
+That moment exists because a waiter may be woken while the grant it waits for still stands, by a
+further request to cancel it, say, or by a wake that the scheduler remembered for its next park. It
+issues its access again, meets the grant, and then registers for the return under the tables' write
+lock. If the grant returned in between, there is nothing to register for, and the access is issued
+once more. `after_reissue` took that for a verdict and released the registration, in 0.9.2 too. The
+next regrant saw no waiter and passed one by that could go on; it waited for another member, or for
+the next lending. Nothing was lost but its place.
+
+- A primitive parks without a queue and wakes itself (`park_on_local_grant`). It now says that its
+  operation is to be issued again (`pending_renewed`), as one that registers anew does.
+- An instruction leaves its `pc` where it is. `step_re_execute` reads that as "no verdict", whatever
+  the reason, a refill of the authority cache among them, and puts the `ReExecute` frame back. So the
+  next step takes the safepoint and executes the instruction again, as often as it takes. Before, it
+  was executed at most twice. The instruction's own frame has to be on top: one that was refused has
+  the signal's frames above it, and that is a verdict, whatever the handler answers. It comes to an
+  end, since each time took a refill, which the next one hits, or a grant that returned, and no new
+  one is given over the footprint while the process is registered.
+
+In between the process waits for nothing and is registered. A regrant that meets the registration
+waits for it as for any waiter that was woken and has not looked again. A cancellation at the frame's
+safepoint releases it before a cleanup block runs, and a fatal end releases it, too
+(`leave_access_waits`). Debug builds assert after every
+step that a process which goes on keeps no registration without such a frame or a transaction.
+
+*Tests.* In `mt-interp`, a hook lets the grant return between the look and the registration:
+`a_primitives_registration_outlasts_grants_that_returned_too_early`, the same for an instruction,
+`a_refused_access_leaves_no_registration_whatever_its_handler_answers`, and
+`a_process_that_ends_between_two_issues_of_its_access_leaves_no_registration`. `SequentialRegrantTest`
+has a cancelled task that writes in its cleanup block, once and while it is woken again and again.

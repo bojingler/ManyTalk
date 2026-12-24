@@ -769,7 +769,8 @@ Transaction-local grants know their family (ADR-020 I.1, I.3, I.5, I.7, D.3; WS-
 
 - an ordinary waiter's registration holds back every transaction-local establishment over the
   footprint until its re-executed access has its verdict (the `ReExecute` step runs the
-  instruction itself; a re-issued `Resend` primitive releases it after);
+  instruction itself; a re-issued `Resend` primitive releases it after). An access whose grant
+  returned between its look and its registration has none: it stays registered and is issued again;
 - a doomed transaction's registration, made with its age, holds back every younger one's until the
   transaction ends;
 - an establishment held back retries and waits for the count (`RetryWait::Pending`);

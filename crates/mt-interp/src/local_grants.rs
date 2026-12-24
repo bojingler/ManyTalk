@@ -55,9 +55,11 @@
 //!   count (`RetryWait::Pending`). The `ReExecute` frame pops before the instruction re-executes,
 //!   so its exit would release a registration one step too early: `Interpreter::step_re_execute`
 //!   runs the instruction itself, and the `Resend` frame's re-issued send ends the same way
-//!   (`Interpreter::after_reissue`). No transaction waits while it holds a grant, and a wait on
-//!   a count goes from a younger transaction to an older one or to an ordinary waiter, so the
-//!   coordination forms no wait cycle.
+//!   (`Interpreter::after_reissue`). An operation without a verdict after that keeps its
+//!   registration and is issued once more: one that waits again, and one whose grant returned
+//!   between its look and its registration. No transaction waits while it holds a grant, and a
+//!   wait on a count goes from a younger transaction to an older one or to an ordinary waiter, so
+//!   the coordination forms no wait cycle.
 //! - **The witness** (ADR-020 D.3; D35, question 10): every verdict path answers its decider,
 //!   and a closed child's record — a member's — records each verdict its evaluation depends on
 //!   ([`record_verdict`]): the barrier's slow path through the attempt's mode
@@ -86,7 +88,9 @@ use mt_authority::{
 use mt_core::{AccessWaitIdx, AttemptId, LeaseIdx, Oop, Pid};
 use mt_heap::{Heap, SharedHeap};
 use mt_ledger::{GrantClass, Holder, Issuer, LeaseInit, LeaseKind, Plan, WaitList};
-use mt_process::{Attempt, Marker, NativeKind, Process, ReExecuteWait, RetryWait, WaitReason};
+use mt_process::{
+    Attempt, FrameKind, Marker, NativeKind, Process, ReExecuteWait, RetryWait, WaitReason,
+};
 use mt_sched::Scheduler;
 
 use crate::primitives::PrimResult;
@@ -726,6 +730,11 @@ impl Interpreter {
         waiter: PendingWaiter,
     ) -> Option<AccessWaitIdx> {
         let pid = Pid(process.pid);
+        #[cfg(debug_assertions)]
+        if let Some(mut between) = BEFORE_LOCAL_WAITS.take() {
+            between(self, lease);
+            BEFORE_LOCAL_WAITS.set(Some(between));
+        }
         let ((queue, key), mut behind) = {
             let mut tables = self.authority.write();
             let registered = tables.register_local_wait(lease, pid, waiter)?;
@@ -767,8 +776,8 @@ impl Interpreter {
     }
 
     /// The end of a re-executed operation of `process` (ADR-020 I.5): when it registered in a
-    /// pending count as an ordinary waiter before it waited and did not register anew while it
-    /// re-executed ([`pending_renewed`](Interpreter::pending_renewed)), it had its verdict —
+    /// pending count as an ordinary waiter before it waited and is not to be issued again
+    /// ([`pending_renewed`](Interpreter::pending_renewed)), it had its verdict —
     /// performed, or refused for an independent reason — and its registration goes. A
     /// transaction's registration stays until the transaction ends (its boundary frame's drop
     /// hook), whatever its primitives re-issue meanwhile. One load while the process registered
@@ -797,12 +806,30 @@ impl Interpreter {
         }
     }
 
+    /// Whether `process`, which goes on running, keeps no registration that nobody releases any more
+    /// (ADR-020 I.5): one of an ordinary waiter needs the frame that issues its operation again on
+    /// top, a transaction's its boundary frame. For the debug assertion of the run loops.
+    pub(crate) fn keeps_no_registration(process: &Process) -> bool {
+        process.pending.is_none()
+            || matches!(
+                process.frames.last().map(|f| f.kind),
+                Some(FrameKind::Native(
+                    NativeKind::ReExecute { .. } | NativeKind::Resend { .. }
+                ))
+            )
+            || process
+                .frames
+                .iter()
+                .any(|f| matches!(f.kind, FrameKind::Native(NativeKind::AtomicBoundary { .. })))
+    }
+
     /// A `Resend` frame's re-issue of its send (ADR-011 B.2, B.4; ADR-020 I.5) for a process
     /// registered in a pending count (the frame's step re-issues any other send directly): the
     /// send in mode `M`, its primitive validating everything again; when the process waited for a
     /// transaction-local grant as an ordinary waiter, the registration goes once the re-issued
     /// operation has its verdict ([`after_reissue`](Self::after_reissue)) and stays when it waits
-    /// again.
+    /// again, or found a grant that returned meanwhile
+    /// ([`park_on_local_grant`](Self::park_on_local_grant)).
     #[cold]
     #[inline(never)]
     pub(crate) fn reissue<M: Mode>(
@@ -827,8 +854,9 @@ impl Interpreter {
     /// in its pending count (ADR-020 I.5) under the write lock a return takes, pushes a
     /// `ReExecute` frame over a fresh `nil` receiver slot and parks on `WaitReason::Access`, a
     /// managed wait and a cancellation point; when the grant returned meanwhile there is nothing to
-    /// wait for and the instruction executes again at once (`Step::Continue`). Never a refusal:
-    /// the external execution sees no `OwnershipError`.
+    /// wait for and the instruction executes again at once (`Step::Continue`, its `pc` still at it,
+    /// by which [`step_re_execute`](Self::step_re_execute) knows that it had no verdict). Never a
+    /// refusal: the external execution sees no `OwnershipError`.
     #[cold]
     #[inline(never)]
     pub(crate) fn wait_for_local_grant<M: Mode>(
@@ -866,10 +894,13 @@ impl Interpreter {
     /// transaction-local grant still exclude it.
     ///
     /// When the process registered in a pending count before it parked, the instruction executes
-    /// **in this step**, a refill's re-execution included, so that the registration is released by
-    /// the access itself once it has its verdict — performed, or refused for an independent reason
-    /// — and kept when it waits again (I.5: the frame's exit would release it one step too early,
-    /// and a conflicting re-grant could slip in between).
+    /// **in this step**, so that the registration is released by the access itself once it has its
+    /// verdict — performed, or refused for an independent reason — and kept when it waits again
+    /// (I.5: the frame's exit would release it one step too early, and a conflicting re-grant could
+    /// slip in between). An instruction whose `pc` is still at it had no verdict: the barrier
+    /// refilled the cache, or the grant that it met had returned before the process could register
+    /// for it. The registration stays then and the frame comes back, so that the next step does the
+    /// same again, its safepoint first, as often as it takes.
     #[cold]
     #[inline(never)]
     pub(crate) fn step_re_execute<M: Mode>(
@@ -895,19 +926,20 @@ impl Interpreter {
         let below = process
             .top_index()
             .map(|i| (i, process.frames[i].generation, process.frames[i].pc));
-        let mut step = crate::exec::step::<M>(self, heap, process);
-        // A refill answers `Continue` with the instruction not executed (`pc` back at it): it
-        // executes once more, now hitting the cache, so that the access itself has its verdict.
-        if matches!(step, Step::Continue)
-            && below.is_some_and(|(i, generation, pc)| {
-                process
-                    .frames
-                    .get(i)
-                    .is_some_and(|f| f.generation == generation && f.pc == pc)
-                    && process.top_index() == Some(i)
-            })
+        let step = crate::exec::step::<M>(self, heap, process);
+        // Without a verdict the instruction's own frame is on top again with its `pc` at it. One
+        // that was refused has the frames of the signal on top, one that waits again the frame of
+        // its new wait. It comes to an end: each turn took a refill, which the next one hits, or a
+        // grant that returned, and no new one is given over the footprint while the process is
+        // registered.
+        if process
+            .top_index()
+            .map(|i| (i, process.frames[i].generation, process.frames[i].pc))
+            == below
+            && let FrameKind::Native(kind) = frame.kind
         {
-            step = crate::exec::step::<M>(self, heap, process);
+            process.push_native_fresh(kind, frame.marker, self.nil);
+            return step;
         }
         self.after_reissue(process);
         step
@@ -946,6 +978,7 @@ impl Interpreter {
         let queue = self
             .register_local_wait(heap, process, lease, PendingWaiter::Ordinary)
             .unwrap_or_else(|| {
+                self.pending_renewed = true;
                 self.sched.wake(Pid(process.pid));
                 NO_QUEUE
             });
@@ -983,6 +1016,25 @@ impl Interpreter {
         SessionQueues::install(self, heap, process);
         Some(WaitReason::Access(queue))
     }
+}
+
+/// What a test runs between a waiter's look at a grant and its registration.
+#[cfg(debug_assertions)]
+pub type BeforeLocalWait = Box<dyn FnMut(&mut Interpreter, LeaseIdx)>;
+
+#[cfg(debug_assertions)]
+thread_local! {
+    static BEFORE_LOCAL_WAITS: std::cell::Cell<Option<BeforeLocalWait>> =
+        const { std::cell::Cell::new(None) };
+}
+
+/// Debug builds, for the tests: has this thread run `between` — in place of another worker's step,
+/// such as the grant's return — whenever an execution that met a transaction-local grant is about
+/// to register for its return, until it is set anew; `None` for nothing.
+#[cfg(debug_assertions)]
+#[doc(hidden)]
+pub fn before_local_waits(between: Option<BeforeLocalWait>) {
+    BEFORE_LOCAL_WAITS.set(between);
 }
 
 /// Releases every registration of `pid` in the pending counts (ADR-020 I.5), one count at a time:

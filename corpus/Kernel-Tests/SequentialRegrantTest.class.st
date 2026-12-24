@@ -88,6 +88,34 @@ SequentialRegrantTest class >> stranger: aString after: aSymbol do: aBlock [
 	^ #ok
 ]
 
+{ #category : #tasks }
+SequentialRegrantTest class >> writing: anArray upTo: anInteger inTheCleanupAfter: aSymbol [
+	"The process 'stranger': it yields until it is cancelled, and in the cleanup block writes the
+	Integers up to anInteger into anArray, one after the other, once aSymbol has been passed."
+	Processor activeProcess name: 'stranger'.
+	[ self note: #idle. [ true ] whileTrue: [ Processor yield ] ] ensure: [
+		self awaitNote: aSymbol.
+		self note: #strangerBegins.
+		1 to: anInteger do: [ :k | anArray at: 1 put: k ].
+		self note: #strangerDone ]
+]
+
+{ #category : #lending }
+SequentialRegrantTest class >> readInOrder: anInteger from: anArray under: aRequest [
+	"In a transaction: three members, one after the other, each read cell 1 of anArray and note what
+	they read. Each keeps its grant until the stranger waits to write the next Integer, unless that has
+	written anInteger, its last one. A write between two members makes the transaction run again, so in
+	the end all three read anInteger; the notes of the earlier runs stay."
+	^ Transaction atomic: [
+		#(1 2 3)
+			parallelCollect: [ :i | | value |
+				value := anArray at: 1.
+				SequentialRegrantTest note: (#read , value printString) asSymbol; note: #one.
+				value = anInteger ifFalse: [ SequentialRegrantTest member: i sees: #('stranger') ].
+				value ]
+			under: aRequest ]
+]
+
 { #category : #lending }
 SequentialRegrantTest class >> lend: aFootprint mode: aMode delegation: aDelegation for: names [
 	"Inside a transaction: lend aFootprint as aMode to one member, which lends it on in input order."
@@ -758,6 +786,63 @@ SequentialRegrantTest >> testAStrangerCancelledWhileTheMemberWaitsForIt [
 	self assert: 1 equals: (self arrivalsAt: #two).
 	self assert: 0 equals: (self arrivalsAt: #strangerDone).
 	self assert: 0 equals: (shared at: 1)
+]
+
+{ #category : #'tests - a stranger that can go on' }
+SequentialRegrantTest >> testAStrangerInTheCleanupOfACancelledTask [
+	"§8.4, ADR-020 I.5: a cancelled task writes in its cleanup block, where no cancellation is delivered
+	any more. It waits there for the first member's grant, and the second member waits for it: nobody
+	reads the 0 again."
+	| region array whole stranger answer |
+	region := SharedRegion create.
+	array := region allocateDuring: [ Array with: 0 ].
+	whole := region registerSubregionContaining: { array }.
+	stranger := self start: [ SequentialRegrantTest writing: array upTo: 1 inTheCleanupAfter: #one ].
+	SequentialRegrantTest awaitNote: #idle.
+	stranger cancel.
+	answer := SequentialRegrantTest party: [
+		SequentialRegrantTest readInOrder: 1 from: array under: (BorrowRequest sequential: whole) ].
+	self assert: #(1 1 1) asArray equals: answer.
+	self assert: 1 equals: (self arrivalsAt: #read0).
+	self assert: #strangerWaits1 notedBefore: #strangerDone.
+	self assert: stranger awaitOutcome isCancelled
+]
+
+{ #category : #'tests - a stranger that can go on' }
+SequentialRegrantTest >> testAStrangerWokenWhileTheGrantItWaitsForStands [
+	"ADR-020 I.5, its amendment, 'When a registration ends': every further request to cancel the
+	stranger wakes it, whether or not the grant it waits for has returned. It looks again and waits on.
+	With several workers the grant sometimes returns just between the two; the stranger keeps its place
+	all the same, so no member reads again what the one before it has read."
+	| exchange stranger lender answer |
+	exchange := SharedStorage size: 1 initial: nil.
+	lender := self start: [ | region array |
+		region := SharedRegion create.
+		array := region allocateDuring: [ Array with: 0 ].
+		exchange at: 1 put: array.
+		SequentialRegrantTest party: [
+			SequentialRegrantTest awaitNote: #cancelled.
+			(SequentialRegrantTest
+				readInOrder: 10
+				from: array
+				under: (BorrowRequest sequential: (region registerSubregionContaining: { array }))) asReadOnlyCopy ] ].
+	SequentialRegrantTest waitUntil: [ (exchange at: 1) notNil ].
+	stranger := self start: [
+		SequentialRegrantTest writing: (exchange at: 1) upTo: 10 inTheCleanupAfter: #one ].
+	SequentialRegrantTest awaitNote: #idle.
+	stranger cancel.
+	SequentialRegrantTest note: #cancelled.
+	SequentialRegrantTest waitUntil: [
+		1 to: 20 do: [ :k | stranger cancel ].
+		SequentialRegrantTest isNoted: #strangerDone ].
+	answer := lender value.
+	self assert: #(10 10 10) asArray equals: answer asArray.
+	self assert: 1 equals: (self arrivalsAt: #read0).
+	1 to: 9 do: [ :k | | readers |
+		readers := self arrivalsAt: (#read , k printString) asSymbol.
+		self assert: readers <= 1 description: 'the stranger was passed by before it wrote ' , (k + 1) printString ].
+	self assert: #strangerWaits1 notedBefore: #strangerDone.
+	self assert: stranger awaitOutcome isCancelled
 ]
 
 { #category : #'tests - a stranger that can go on' }

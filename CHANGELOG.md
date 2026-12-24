@@ -569,6 +569,12 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
   Now the next member waits for another process's access only if no lending inside a transaction keeps
   that access waiting. An access that is passed by goes before the next lending of the storage or
   object, and before the next member as soon as nothing else keeps it waiting.
+- **An access that waits for a member of such a lending keeps its place when it is woken early**
+  (§4.16.6; the same amendment, "When a registration ends"). With several workers a process that waited
+  to write what a member had been lent could be woken while the member still held it, by a second
+  request to cancel its task, for example. If the member ended in the very moment in which the process
+  looked again, its place was lost: the next member went first, once, and did not see the write. The
+  write itself was never lost. In 0.9.2 and before.
 
 ## [0.9.2] - 2026-12-24
 
