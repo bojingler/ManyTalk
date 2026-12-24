@@ -32,6 +32,11 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
   the declared kind (§19.11.6: descriptive delivery, the field omitted); in a projection it is
   described by the projection's own rule, as itself where it may cross. In 0.9.2 and before; to pass
   an Interval's elements, store `asArray asReadOnlyCopy`.
+- **A `Warning` or `Notification` forwarded inside `atomicNested:` aborts the enclosing transaction**
+  (§18.1; ADR-019 L.1). Forwarded with `pass`, `outer` or `signal` and accepted by no handler of the
+  transaction, it left the nested block alone: the enclosing transaction ran its default action and
+  committed without the nested block's part, and a handler outside was never asked. An `Error` was
+  not concerned, nor a transaction without `atomicNested:`. In 0.9.2 and before.
 - **A cancelled test run loses no running test.** A cancel that arrived after `TestRunner` had spawned
   a test's process and before it held the task ended the run without cancelling the test, which went
   on unnamed by the run (`stillRunning`). A cancel may be delivered at any scheduling safe point
