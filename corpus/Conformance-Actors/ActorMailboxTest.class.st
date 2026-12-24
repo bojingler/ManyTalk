@@ -15,6 +15,7 @@ the unit with the sender, acceptance moves it into the actor.
   back, no record is left. Acceptance first: the script holds the sender at #actorAccepted,
   after the acceptance established the request and moved the unit, while it is cancelled — the
   cancellation is delivered to the sender afterwards, and the accepted message still runs.
+- F-34.3-556: the same two events with neither order scripted end the send in one of the two ways.
 - C-6-009 ('actor closing while senders await capacity'): one sender holds a handed slot,
   held by the script right before acceptance until the closing has passed #actorClosed (the
   runtime's checkpoint after the transition, ADR-018 I), another is parked on the full mailbox,
@@ -358,4 +359,48 @@ ActorMailboxTest >> testActorClosingItselfAnswersEveryWaitingSender [
 	self assert: #(#holdStarted #holdEnded) asArray equals: (self entriesOf: log).
 	self should: [ actor send: #note: with: #late ] raise: ActorUnavailable.
 	self waitUntil: [ self childCount = base ]
+]
+
+{ #category : #scenarios }
+ActorMailboxTest >> raceAnAcceptanceWithACancellationAt: aSymbol [
+	"One round of F-34.3-556: a sender waits for capacity with an envelope. The turn that keeps it
+	waiting is let go, and the sender is cancelled once the log holds aSymbol: #holdEnded, before the
+	slot falls free, or #queued, after it has been handed to the sender."
+	| log flag kept actor accepted envelopeEntry sender |
+	log := self newLog.
+	flag := self newFlag.
+	kept := SharedStorage size: 1 initial: nil.
+	actor := (self spawn: 'race556' log: log capacity: 1 admission: #wait reporter: nil) reference.
+	self settle: actor.
+	actor send: #holdUntil: with: flag.
+	self waitUntil: [ (self entriesOf: log) includes: #holdStarted ].
+	actor send: #note: with: #queued.
+	sender := Task execute: [ | envelope |
+		Processor activeProcess name: 'sender556'.
+		envelope := TransferResult build: [ Array with: #keptBySender ].
+		[ actor request: #receive: with: envelope. [ true ] whileTrue: [ Processor yield ] ]
+			ensure: [ kept at: 1 put: ([ envelope root at: 1 ] on: OwnershipError do: [ :e | e return: #movedToTheActor ]) ] ].
+	self waitUntil: [ self isProcessNamed: 'sender556' waitingOn: #mailbox ].
+	flag at: 1 put: 1.
+	self waitUntil: [ (self entriesOf: log) includes: aSymbol ].
+	sender cancel.
+	self assert: sender awaitOutcome isCancelled.
+	self waitUntil: [ (self entriesOf: log) includes: #queued ].
+	self settle: actor.
+	accepted := (kept at: 1) == #movedToTheActor.
+	accepted ifFalse: [ self assert: #keptBySender equals: (kept at: 1) ].
+	envelopeEntry := accepted ifTrue: [ #(#keptBySender #changedByTheActor) ] ifFalse: [ #() ].
+	self assert: #(#holdStarted #holdEnded #queued) , envelopeEntry equals: (self entriesOf: log).
+	self assert: 0 equals: ((self rowOf: actor) at: 8)
+]
+
+{ #category : #tests }
+ActorMailboxTest >> testAcceptanceAndCancellationRace [
+	<conforms: 'F-34.3-556'>
+	"§34.3 'cancellation racing that acceptance ending the send in exactly one of those two ways':
+	C-6-008's sender, with neither order scripted. It is cancelled as the slot that it waits for
+	falls free, and the executor and its seed decide which comes first. Either the send was not
+	accepted: the unit is the sender's and the message never runs. Or it was: the unit has gone, and
+	the message runs once, with it. The sender ends as cancelled in both."
+	#(#holdEnded #queued) do: [ :mark | self raceAnAcceptanceWithACancellationAt: mark ]
 ]

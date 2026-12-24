@@ -967,8 +967,11 @@ ActorTest >> testRequestsWithEnvelopesWhileOthersAllocate [
 
 { #category : #tests }
 ActorTest >> testEnvelopesAreAllOrNone [
-	"§15.2: multiple transfers are all-or-none — a message whose second envelope no longer
-	seals its region is refused before acceptance, and the first stays the sender's."
+	<conforms: 'F-34.3-559'>
+	"§15.2, §34.3 'a message with two transfer arguments of which one fails validation: neither unit
+	transferred and no message accepted': one of the two envelopes no longer seals its region, the
+	second or the first. The message is refused before acceptance, and both units stay the
+	sender's, which reads and writes them."
 	| log actor good dissolved |
 	log := self newLog.
 	actor := self recorderOn: log named: 'allOrNone'.
@@ -976,6 +979,10 @@ ActorTest >> testEnvelopesAreAllOrNone [
 	dissolved := self newEnvelope: #dissolved.
 	dissolved unit unseal.
 	self should: [ actor send: #receive:and: withArguments: (Array with: good with: dissolved) ] raise: TransferStateError.
+	self should: [ actor send: #receive:and: withArguments: (Array with: dissolved with: good) ] raise: TransferStateError.
+	self assert: good unit isSealed.
+	dissolved root at: 1 put: #writtenByTheSender.
+	self assert: #writtenByTheSender equals: (dissolved root at: 1).
 	self should: [ actor send: #receive: with: good root ] raise: BoundaryViolation.
 	self assert: #kept equals: (good root at: 1).
 	good unit unseal.

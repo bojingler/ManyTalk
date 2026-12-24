@@ -1610,3 +1610,87 @@ CleanupCancellationTest >> testAnActorsTurnsCancellationAsksNoHandler [
 	self assert: #next equals: (control reference request: #next) value.
 	control close
 ]
+
+{ #category : #fixture }
+CleanupCancellationTest >> cancelledProducer [
+	"The observation of an independent task that has ended as cancelled."
+	| producer |
+	producer := Task execute: [ [ true ] whileTrue: [ Processor yield ] ].
+	producer cancel.
+	self assert: producer observation awaitOutcome isCancelled.
+	^ producer observation
+]
+
+{ #category : #tests }
+CleanupCancellationTest >> testACancelledProducersValueInTheCleanup [
+	<conforms: 'F-34.3-551'>
+	"§34.3 'the same observation' — value on a cancelled producer — 'inside a cleanup block, with a
+	request against the observer recorded while the block runs: value signaling the
+	cancelled-producer condition, a handler inside the cleanup block handling it, the rest of the
+	block running, and the request delivered at the first cancellation point after the block'
+	(§8.4, §8.8, §9.3)."
+	| log producer task |
+	log := self newLog.
+	producer := self cancelledProducer.
+	task := Task execute: [
+		CleanupCancellationTest startIn: log.
+		[ CleanupCancellationTest note: 1 in: log ] ensure: [
+			CleanupCancellationTest note: 2 in: log.
+			(log at: 1) cancel.
+			log at: 3 put: ([ producer value ] on: ProducerCancelled do: [ :e |
+				CleanupCancellationTest note: 5 in: log.
+				e return: #handled ]).
+			CleanupCancellationTest note: 3 in: log ].
+		CleanupCancellationTest note: 4 in: log ].
+	self assert: (self outcomeOf: task in: log) isCancelled.
+	self assert: #handled equals: (log at: 3).
+	self assert: 1253 equals: (log at: 2)
+]
+
+{ #category : #tests }
+CleanupCancellationTest >> testACancelledProducersValueFailsACancellationsCleanup [
+	<conforms: 'F-34.3-552'>
+	"§34.3 'an observer whose cancellation is under way and whose cleanup block observes a cancelled
+	producer with value and handles nothing: the rest of that cleanup block not running, the outer
+	cleanup blocks running once each, and the observer ending as a failure and not as cancelled'
+	(§8.3, §8.5, §8.8). The handler outside the cleanup is not asked; the failure is the
+	condition's, and it retains the cancellation (§8.9)."
+	| log producer task |
+	log := self newLog.
+	producer := self cancelledProducer.
+	task := Task execute: [
+		CleanupCancellationTest startIn: log.
+		[ [ [ [ CleanupCancellationTest cancelIn: log ] ensure: [
+				CleanupCancellationTest note: 2 in: log.
+				producer value.
+				CleanupCancellationTest note: 3 in: log ] ]
+			ensure: [ CleanupCancellationTest note: 7 in: log ] ]
+			ensure: [ CleanupCancellationTest note: 8 in: log ] ]
+			on: Error do: [ :e | CleanupCancellationTest note: 5 in: log ].
+		CleanupCancellationTest note: 4 in: log ].
+	self assert: #ProducerCancelled equals: (self failureOf: task in: log) className.
+	self assert: 1278 equals: (log at: 2)
+]
+
+{ #category : #tests }
+CleanupCancellationTest >> testACancelledProducersOutcomeInTheCleanup [
+	<conforms: 'F-34.3-553'>
+	"§34.3 'awaitOutcome on a cancelled producer inside a cleanup block returning a Cancelled
+	description while a request against the observer is deferred, and the cleanup block completing'
+	(§8.4, §8.8 'returns a cancellation description as ordinary data')."
+	| log producer task |
+	log := self newLog.
+	producer := self cancelledProducer.
+	task := Task execute: [
+		CleanupCancellationTest startIn: log.
+		[ CleanupCancellationTest note: 1 in: log. (log at: 1) cancel ] ensure: [
+			| outcome |
+			CleanupCancellationTest note: 2 in: log.
+			outcome := producer awaitOutcome.
+			log at: 3 put: (outcome isCancelled and: [ outcome cancellationDescription notNil ]).
+			CleanupCancellationTest note: 3 in: log ].
+		CleanupCancellationTest note: 4 in: log ].
+	self assert: (self outcomeOf: task in: log) isCancelled.
+	self assert: (log at: 3).
+	self assert: 123 equals: (log at: 2)
+]

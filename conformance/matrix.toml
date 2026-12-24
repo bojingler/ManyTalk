@@ -4919,8 +4919,8 @@ text = "the same observation inside a cleanup block, with a request against the 
 source = "spec/foundation_specification.md:14977"
 class = "B"
 stage = 1
-tests = []
-status = "missing"
+tests = ["Kernel-Tests.CleanupCancellationTest>>testACancelledProducersValueInTheCleanup"]
+status = "planned"
 
 [[requirement]]
 id = "F-34.3-552"
@@ -4929,8 +4929,8 @@ text = "an observer whose cancellation is under way and whose cleanup block obse
 source = "spec/foundation_specification.md:14978"
 class = "B"
 stage = 1
-tests = []
-status = "missing"
+tests = ["Kernel-Tests.CleanupCancellationTest>>testACancelledProducersValueFailsACancellationsCleanup"]
+status = "planned"
 
 [[requirement]]
 id = "F-34.3-553"
@@ -4939,8 +4939,8 @@ text = "`awaitOutcome` on a cancelled producer inside a cleanup block returning 
 source = "spec/foundation_specification.md:14979"
 class = "B"
 stage = 1
-tests = []
-status = "missing"
+tests = ["Kernel-Tests.CleanupCancellationTest>>testACancelledProducersOutcomeInTheCleanup"]
+status = "planned"
 
 [[requirement]]
 id = "F-34.3-113"
@@ -5031,8 +5031,8 @@ text = "cancellation racing that acceptance ending the send in exactly one of th
 source = "spec/foundation_specification.md:14991"
 class = "B"
 stage = 1
-tests = []
-status = "missing"
+tests = ["Conformance-Actors.ActorMailboxTest>>testAcceptanceAndCancellationRace"]
+status = "planned"
 
 [[requirement]]
 id = "F-34.3-557"
@@ -5063,8 +5063,8 @@ text = "a message with two transfer arguments of which one fails validation: nei
 source = "spec/foundation_specification.md:14994"
 class = "B"
 stage = 1
-tests = []
-status = "missing"
+tests = ["Kernel-Tests.ActorTest>>testEnvelopesAreAllOrNone"]
+status = "planned"
 
 [[requirement]]
 id = "F-34.3-560"
