@@ -276,6 +276,18 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
 
 ### Fixed
 
+- **An imitated protocol object carries nothing across a boundary** (§28.2, §8.11.1; ADR-011's
+  amendment). A boundary let every instance of a protocol class pass, a `Future`, an `Outcome` or a
+  `SharedReference` that a program had made itself with `basicNew` too, and with it any reference the
+  program had put into it: to another process, into shared storage, to an actor. The receiver of a
+  transfer unit could take the reference out of it; what it named stayed protected, and an access to it
+  signaled `OwnershipError`. Such an object is its maker's own storage and is refused with
+  `BoundaryViolation`, as any other is. So is an `Outcome` or a `FailureDescription` that the runtime
+  made and that holds an object of its reader's, such as the outcome of a scoped child whose result may
+  not cross itself.
+- **A range specification the holder of a lease may not read is an `OwnershipError`** (§4.11.4,
+  §4.23.4), the pair `{ first. count }` like the Array of them. The pair was reported as an
+  `InvalidFootprint`, as if it were malformed.
 - **An exception with a deeply shared value leaves a transaction as itself** (§1.4, §19.3). The export
   copied a part once for each path to it, so that a value of thirteen shared levels, built in the
   transaction, exceeded the limit and the program received a `TransactionFailure` in place of its own

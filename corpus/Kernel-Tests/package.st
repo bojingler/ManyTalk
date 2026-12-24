@@ -32,7 +32,9 @@ added ReferenceFreeValueTest (reference-free values across futures, shared cells
 encoder) and ExportProjectionTest (export projections and ProjectedDescriptions) with their
 fixtures. PrimitiveBarrierTest, with its keeper actor PrimitiveBarrierTestKeeper, checks that
 primitives receiving application storage meet the access barrier: a retained alias into a unit
-an actor now owns is refused with OwnershipError before any effect (ADR-002, WS-K1). M3 also
+an actor now owns is refused with OwnershipError before any effect (ADR-002, WS-K1).
+ImitatedProtocolObjectTest checks that a protocol object a program made with basicNew crosses no
+boundary, and that the runtime's own cross (§28.2; ADR-011 D.2). M3 also
 added ActorTest with ActorTestRecorder and ActorTestFailingInit (ADR-017), M4's first slice
 ActorReclamationTest (terminated actors' records reclaimed and their slots reused; ADR-017
 amendment 'M4 slice 0'), and the system

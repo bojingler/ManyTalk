@@ -655,6 +655,9 @@ They become invalid when their lease returns and never migrate to an ancestor (�
 F-34.3-137); `aDescriptor release` invalidates an unused one and fails with `BorrowConflict` while
 it is lent. An invalidated temporary footprint's record is freed in the same step, its id
 answering invalid from then on (G.3).
+*Note (0.10.0; §4.11.4).* The holder reads the specifications under its own authority: what it may not
+read, the Array or a pair in it, is an `OwnershipError`, and `InvalidFootprint` says that a
+specification it can read is malformed. An unreadable pair answered `InvalidFootprint` until 0.9.2.
 *Note (M6; ADR-020 H.5, I.6; D35, question 8; slice WS-A10.2).* Inside a transaction temporary
 footprints are established only over an allocation lease of the current transaction — a member's
 transaction-local lease, explicit or default —, as attempt-local runtime bookkeeping: the attempt

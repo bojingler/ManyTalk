@@ -20,7 +20,8 @@ The primitives: ValueObject >> complete; the StringBuilder appends, whose ByteBu
 authorized apart from the builder (§4.4); Exception >> signal; Error >> defaultAction, whose
 report hands the messageText to the host; the host operations netWrite and fileRead and the
 declaration of ValueClass, whose arguments the host reads without an authority context, so the
-primitive authorizes them first; ScheduleScript's install and Checkpoint reach:.
+primitive authorizes them first; ScheduleScript's install and Checkpoint reach:; the range
+specifications of temporary footprints, the Array and each pair in it (§4.23.4).
 testBuilderCountBeyondTheBufferFails covers a malformed builder that the same reflective stores
 can make, which stopped the runtime before. No §34.3 row of stages 1 and 2 asks for this
 behaviour (F-34.3-033 is managed discard, its alias leg a Rust row), so the tests carry no
@@ -225,4 +226,27 @@ PrimitiveBarrierTest >> testScheduleInstallRefusesForeignNames [
 			raise: OwnershipError.
 		self assert: found equals: ScheduleScript installedSerial.
 		self should: [ Checkpoint reach: name ] raise: OwnershipError ]
+]
+
+{ #category : #tests }
+PrimitiveBarrierTest >> testRangeSpecificationsRefuseForeignArrays [
+	"AllocationLease >> temporaryDisjointRangesOf:specifications: reads the Array of specifications
+	and each { first. count } in it. One that belongs to an actor by now is refused for want of
+	authority, the inner pair like the outer Array: OwnershipError. Only a specification that can be
+	read and is no pair is malformed: InvalidFootprint (§4.11.4)."
+	self withKeeper: [ :keeper | | region seen |
+		region := OwnedRegion create.
+		seen := TaskScope run: [ :scope |
+			(scope
+				fork: [ :authority | | lease array pair all |
+					lease := authority allocationNamed: #growth.
+					array := lease allocateDuring: [ Array new: 4 ].
+					pair := PrimitiveBarrierTest new foreign: [ Array with: 1 with: 2 ] keptBy: keeper.
+					all := PrimitiveBarrierTest new foreign: [ Array with: #(1 2) ] keptBy: keeper.
+					{ all. Array with: pair. #(#(1)). #(#(1 #two)) } collect: [ :specifications |
+						[ lease temporaryDisjointRangesOf: array specifications: specifications. #ok ]
+							on: OwnershipError, InvalidFootprint
+							do: [ :e | e return: e class name asSymbol ] ] ]
+				under: (AllocationRequest into: region named: #growth)) value ].
+		self assert: #(#OwnershipError #OwnershipError #InvalidFootprint #InvalidFootprint) asArray equals: seen ]
 ]

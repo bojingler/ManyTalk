@@ -15,18 +15,21 @@
 //!    the ADR-001 amendment) holds no identity reference at any depth, so it passes at once for
 //!    every recipient and mode — as the root, in O(1) whatever its size and depth, and as a part,
 //!    without being visited or pushed.
-//! 1. **Class rules that hold whatever the tag says** ([`BoundaryKinds`], the table of ADR-011
-//!    C.5): a protocol object (`Future`, `CancellationCapability`, `Process`,
-//!    `TransferReceiver`, `SharedReference`, `SafeCallable`, compiled code, descriptors,
-//!    manifests, metaclasses) passes and **stops the walk** — a protocol object is a boundary
-//!    of its own (§7.2) and the engine never looks behind it, so it never needs another
-//!    process's authority; an owner-bound object (`Task`, `TaskScope`, `ScopedResult`,
+//! 1. **Class rules** ([`BoundaryKinds`], the table of ADR-011 C.5). A protocol object
+//!    (`Future`, `CancellationCapability`, `Process`, `TransferReceiver`, `SharedReference`,
+//!    `SafeCallable`, compiled code, metaclasses) that is runtime-protected, `Tag::RUNTIME`,
+//!    passes and **stops the walk** — a protocol object is a boundary of its own (§7.2) and the
+//!    engine never looks behind it, so it never needs another process's authority. The class
+//!    alone passes nothing: what a program makes itself with it, by `basicNew`, bears its owner's
+//!    tag and is judged by rule 5 (§28.2, §8.11.1), and a read-only descriptor, an
+//!    `Outcome` or a `FailureDescription` is judged by rule 2, with what it holds. The refusals
+//!    hold whatever the tag says: an owner-bound object (`Task`, `TaskScope`, `ScopedResult`,
 //!    `ChildAuthority`, `ActorControl`, `SharedStorageControl`, `RegionControl`, `OwnedRegion`,
 //!    `BorrowLease`, `AllocationLease`) fails with [`Violation::OwnerBound`]; an ordinary
 //!    `BlockClosure` fails with [`Violation::OrdinaryClosure`] (F-34.3-143), a `Context` with
 //!    [`Violation::Context`]; a `TransferResult` fails with
 //!    [`Violation::TransferDescriptorOutsidePublication`] unless the mode is [`Mode::Transfer`]
-//!    (§7.5).
+//!    (§7.5), where its tag decides.
 //! 2. **`Tag::VALUE`** (completed values and read-only identity objects such as the Arrays of
 //!    `asReadOnlyCopy`): the object passes and every pointer field is pushed — a value may embed
 //!    restricted identity references (§1.6, §6.8.4), which are judged by their own rules.
@@ -554,9 +557,11 @@ fn classify(
         };
     }
     let class = heap.class_index_of(oop);
-    // 1. Class rules independent of the tag.
+    let tag = heap.tag(oop);
+    // 1. Class rules. Only the runtime makes a runtime-protected object, so the class says what it
+    // is; an instance a program made itself has its owner's tag and hides nothing (§28.2).
     if let Some(class) = class {
-        if kinds.pass.contains(&class) {
+        if tag == Tag::RUNTIME && kinds.pass.contains(&class) {
             return Ok(Next::Stop);
         }
         if kinds.owner_bound.contains(&class) {
@@ -571,14 +576,10 @@ fn classify(
         if Some(class) == kinds.context {
             return Err(Violation::Context);
         }
-        if Some(class) == kinds.transfer_result {
-            return match mode {
-                Mode::Transfer => Ok(Next::Descend),
-                Mode::RepeatedSharing => Err(Violation::TransferDescriptorOutsidePublication),
-            };
+        if Some(class) == kinds.transfer_result && mode == Mode::RepeatedSharing {
+            return Err(Violation::TransferDescriptorOutsidePublication);
         }
     }
-    let tag = heap.tag(oop);
     // 2. Completed values and read-only identity objects: look inside.
     if tag == Tag::VALUE {
         return Ok(Next::Descend);
@@ -1170,8 +1171,8 @@ mod tests {
         assert_eq!(w.shared(future), Ok(()));
         let value = w.value(&[future]);
         assert_eq!(w.shared(value), Ok(()));
-        // A Process object is process-tagged yet passes (non-authorising reference).
-        let process = w.object(PROCESS, tag_a, &[owned]);
+        // A Process object is a non-authorising reference.
+        let process = w.object(PROCESS, Tag::RUNTIME, &[owned]);
         assert_eq!(w.shared(process), Ok(()));
         // Owner-bound: the class decides whatever the tag.
         let task = w.object(TASK, Tag::RUNTIME, &[]);
@@ -1898,6 +1899,50 @@ mod tests {
     }
 
     #[test]
+    fn a_protocol_class_passes_nothing_the_runtime_did_not_protect() {
+        // ADR-011 C.5, D.2 (§28.2, §8.11.1): an instance of a protocol class that a program made
+        // itself bears its owner's tag and crosses as any object of the owner's does; a read-only
+        // one is judged with what it holds.
+        let mut w = World::new();
+        let (tag_a, tag_b) = (w.tag_a(), w.tag_b());
+        let owned = w.object(THING, tag_a, &[]);
+        let refused = Err(Violation::ProcessOwned { tag: tag_a });
+        for protocol in [FUTURE, PROCESS] {
+            let imitation = w.object(protocol, tag_a, &[owned]);
+            let value = w.value(&[imitation]);
+            for recipient in [
+                Recipient::Child(Pid(9)),
+                Recipient::Actor(ActorId::new(2, 0)),
+                Recipient::Shared,
+                Recipient::Repeated,
+                Recipient::Owner(Domain::Process(2)),
+            ] {
+                assert_eq!(
+                    w.check(imitation, recipient, Mode::RepeatedSharing),
+                    refused
+                );
+                assert_eq!(w.check(value, recipient, Mode::RepeatedSharing), refused);
+            }
+            let own = Recipient::Owner(Domain::Process(1));
+            assert_eq!(w.check(imitation, own, Mode::RepeatedSharing), Ok(()));
+            let read_only = w.object(protocol, Tag::VALUE, &[owned]);
+            assert_eq!(w.shared(read_only), refused, "what it holds is judged");
+            let holds_nothing = w.object(protocol, Tag::VALUE, &[]);
+            assert_eq!(w.shared(holds_nothing), Ok(()));
+        }
+        // An envelope outside the unit stays behind with its owner; the runtime's own is read-only.
+        let publication = Recipient::Transfer {
+            unit: w.b,
+            recipient: Domain::Process(9),
+        };
+        let in_unit = w.object(THING, tag_b, &[]);
+        let envelope = w.object(RESULT, Tag::VALUE, &[in_unit]);
+        assert_eq!(w.check(envelope, publication, Mode::Transfer), Ok(()));
+        let imitation = w.object(RESULT, tag_a, &[in_unit]);
+        assert_eq!(w.check(imitation, publication, Mode::Transfer), refused);
+    }
+
+    #[test]
     fn an_abort_boundary_refuses_the_attempts_allocations_and_admits_the_receivers_own() {
         // ADR-019 L.3 (§19.4–19.5, §6.9.10): against the chunks of the aborted attempt, an
         // identity object it allocated fails whatever its class — a protocol object, a read-only
@@ -1911,14 +1956,14 @@ mod tests {
         let one = Oop::small_integer(1).unwrap();
         let before = w.object(THING, tag_a, &[Oop::NULL]);
         let theirs = w.object(THING, tag_b, &[]);
-        let future_before = w.object(FUTURE, tag_a, &[]);
+        let future_before = w.object(FUTURE, Tag::RUNTIME, &[]);
         let block_before = w.object(CLOSURE, tag_a, &[]);
         let context_before = w.object(CONTEXT, tag_a, &[]);
         let value_before = w.value(&[one, before]);
         let attempt = AttemptId(7);
         w.heap.begin_attempt(WorkerId(0), attempt);
         let inside = w.object(THING, tag_a, &[]);
-        let future_inside = w.object(FUTURE, tag_a, &[]);
+        let future_inside = w.object(FUTURE, Tag::RUNTIME, &[]);
         let read_only_inside = w.object(ARRAY, Tag::VALUE, &[one]);
         let value_inside = w.value(&[one, one]);
         let embedding_inside = w.value(&[one, inside]);

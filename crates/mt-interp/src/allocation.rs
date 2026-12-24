@@ -1211,24 +1211,27 @@ enum SpecificationRefusal {
     Fault(mt_authority::AccessFault),
 }
 
-/// The refusal of a specification that `fault` kept from being read: `category` with `reason` for
-/// a missing authority or slot. The other faults say nothing about the specification. A conflict
+/// The refusal of a specification that `fault` kept from being read: `OwnershipError` for want of
+/// authority, the Array of specifications and a pair in it alike (§4.11.4: "missing or revoked
+/// authority"), and `InvalidFootprint` with `malformed` where an element is not there. The other
+/// faults say nothing about the specification. A conflict
 /// is the attempt's own recovery and keeps its kind, never an exception a program can catch
 /// (§16.5; ADR-019 B.6, ADR-020 E.1–E.3); another attempt's transaction-local grant and a
 /// candidate's turn are waited for (§4.16.6; ADR-020 J.3), a guard ends a speculative attempt
 /// (ADR-022 B.1), and an ordinary grant's suspension signals `AccessSuspended` (§4.15.6).
 fn unread_specification(
     fault: mt_authority::AccessFault,
-    category: mt_core::ErrorCategory,
-    reason: &'static str,
+    malformed: &'static str,
 ) -> SpecificationRefusal {
     use mt_authority::AccessFault as F;
+    use mt_core::ErrorCategory as C;
     match fault {
         F::Conflict(_) | F::Coordinate(_) | F::Turn | F::Guard | F::Suspended => {
             SpecificationRefusal::Fault(fault)
         }
-        F::Ownership | F::NoSuchSlot | F::Immutable | F::Boundary(_) | F::TransactionEffect(_) => {
-            SpecificationRefusal::Category(category, reason)
+        F::NoSuchSlot => SpecificationRefusal::Category(C::InvalidFootprint, malformed),
+        F::Ownership | F::Immutable | F::Boundary(_) | F::TransactionEffect(_) => {
+            SpecificationRefusal::Category(C::OwnershipError, "the specifications cannot be read")
         }
     }
 }
@@ -1240,7 +1243,8 @@ fn unread_specification(
 /// descriptors for `{ first. count }` specifications (1-based indexed slots), `#slot`
 /// descriptors for named reference slots (1-based, the `instVarAt:` numbering) — whose hidden
 /// `LEASE` slot names the issuing lease. The holder only, while the lease lives
-/// (`OwnershipError`); a malformed or out-of-range specification, overlapping ones, or an object
+/// (`OwnershipError`), and so is what the holder may not read of the specifications; a malformed
+/// or out-of-range specification, overlapping ones, or an object
 /// outside the lease's current fresh storage are `InvalidFootprint` (§4.23.3: a live descendant's
 /// storage, a sibling's, the destination's members and private objects included); a live grant
 /// over a requested slot `BorrowConflict`; reading the specifications in an attempt may retry it,
@@ -1305,15 +1309,8 @@ pub(crate) fn temporary_footprints(
             .map_or(0, |r| r.instance_size as usize);
         let indexed = interp.logical_len(heap, object).saturating_sub(fixed);
         let n = interp.logical_len(heap, specs);
-        let elements = crate::primitives::read_arguments(interp, heap, process, specs, n).map_err(
-            |fault| {
-                unread_specification(
-                    fault,
-                    C::OwnershipError,
-                    "the specifications cannot be read",
-                )
-            },
-        )?;
+        let elements = crate::primitives::read_arguments(interp, heap, process, specs, n)
+            .map_err(|fault| unread_specification(fault, "the specifications are an Array"))?;
         let mut spans = Vec::with_capacity(n);
         for element in elements {
             if ranges {
@@ -1322,11 +1319,7 @@ pub(crate) fn temporary_footprints(
                 }
                 let pair = crate::primitives::read_arguments(interp, heap, process, element, 2)
                     .map_err(|fault| {
-                        unread_specification(
-                            fault,
-                            C::InvalidFootprint,
-                            "a range specification is { first. count }",
-                        )
+                        unread_specification(fault, "a range specification is { first. count }")
                     })?;
                 let (Some(first), Some(count)) =
                     (pair[0].small_integer_value(), pair[1].small_integer_value())

@@ -727,6 +727,13 @@ amendment of that date): it looks at each object once, values have no limit of d
 - `Tag::VALUE` (completed values, read-only identity objects): pass the object, push every
   pointer field — a value may embed restricted identity references (§1.6, §6.8.4), a read-only
   literal array only literals;
+- *Amended 2026-12-24 (§28.2, §8.11.1).* The class alone passes nothing. Until 0.9.2 the engine
+  asked for the class before the tag, against the two rules around this note, so that what a program
+  makes itself with a protocol class, by `basicNew`, crossed with whatever it held, and so did a
+  read-only `Outcome` or `FailureDescription` that holds an object of its reader's. C.5's
+  **Pass** means: a runtime-protected object of the class passes and stops the walk, a read-only one
+  is judged with what it holds, and an instance of a program's own is its owner's storage. The
+  refusals of C.5 hold for the class, whatever the tag;
 - `Tag::RUNTIME`: decide by class through `BoundaryKinds` (table C.5); `Pass` stops the walk
   (a protocol object is a boundary, §7.2 — the engine never traverses *through* a `Future` or a
   `SharedReference`), `OwnerBound`/`Reject` fail;
