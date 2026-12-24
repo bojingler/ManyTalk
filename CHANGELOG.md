@@ -146,6 +146,12 @@ Found after the release, in 0.9.2 and 0.9.1:
   cleanup leaves unhandled runs the inner `ensure:` blocks on its way out; where one of them signals
   an exception that a handler still inside the cleanup ends with `return:`, the outcome is cancelled
   instead of failed. The error is reported all the same. Handle the error itself in the cleanup.
+- **An access in the cleanup of its own cancelled wait can be passed by longer than it has to**
+  (§4.16.6; ADR-020, whom a regrant waits for). A task that waits for what a lending in input order
+  has lent, is cancelled there, and then writes the same storage or object in its `ensure:` block, is
+  still counted as waiting for the first member's grant. While that grant stands, the next members go
+  before the task, although it could go on. Once that grant has ended, no further member goes before
+  it; one that already did has to end first. No write is lost.
 - **With `--level0`, an allocation that cannot succeed ends the process although a message before it
   has signalled** (§2.6): `'abc' copyFrom: 5 to: 9. Array new: SmallInteger maxVal`, under a handler
   for `SubscriptOutOfBounds`, reaches the handler without the option, and ends with "allocation
