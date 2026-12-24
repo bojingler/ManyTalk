@@ -4,6 +4,8 @@
 
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use mt_trust::keys::{KeyPairs, LOCK_NAME, Secrets};
 use mt_trust::{Scheme, TrustError, verify};
@@ -294,6 +296,31 @@ fn a_directory_is_one_openers() {
     // A file is no directory.
     fs::write(scratch.path("file"), b"").unwrap();
     assert!(KeyPairs::open(&scratch.path("file")).is_err());
+}
+
+/// A process that is being started has, until its program runs, a copy of every open file of the
+/// one that starts it, the lock file among them. A directory given back is free nevertheless.
+#[test]
+fn a_directory_given_back_is_free_while_a_process_is_being_started() {
+    let scratch = Scratch::new("given-back");
+    let path = scratch.path("keys");
+    let done = AtomicBool::new(false);
+    std::thread::scope(|scope| {
+        for _ in 0..4 {
+            scope.spawn(|| {
+                while !done.load(Ordering::Relaxed) {
+                    let started = Command::new(std::env::current_exe().unwrap())
+                        .arg("--list")
+                        .stdout(Stdio::null())
+                        .status();
+                    assert!(started.unwrap().success());
+                }
+            });
+        }
+        let refused = (0..400).find_map(|_| KeyPairs::open(&path).err());
+        done.store(true, Ordering::Relaxed);
+        assert_eq!(refused, None);
+    });
 }
 
 #[cfg(unix)]

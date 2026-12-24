@@ -524,20 +524,32 @@ pub fn data_directory(dir: &Path) -> Result<DataRoot, String> {
 /// name the file — read, replace or delete it — and `dataList` leaves it out.
 pub const DATA_LOCK_NAME: &str = ".manytalk+lock";
 
+/// The lock of a data directory ([`lock_data_directory`]). Dropping it gives the lock back itself,
+/// and does not leave that to the closing of the file: a process that is being started has a copy of
+/// the file until its program runs, and the lock would stay as long.
+#[derive(Debug)]
+pub struct DataLock(std::fs::File);
+
+impl Drop for DataLock {
+    fn drop(&mut self) {
+        let _ = self.0.unlock();
+    }
+}
+
 /// Takes the exclusive lock of the data directory `root`, as [`data_directory`] opened it, for
 /// this process (the branch TESSERA's decision T48): two processes over one voter's state could
 /// vote twice in one term (TESSERA §2.1). The lock file ([`DATA_LOCK_NAME`]) is an entry of the
 /// open directory, made when it is missing and opened for reading and writing, since Windows locks
 /// no file opened for append alone. It is locked without waiting, by `File::try_lock`: `flock` with
 /// `LOCK_EX | LOCK_NB` on Unix (Linux and macOS), `LockFileEx` with
-/// `LOCKFILE_EXCLUSIVE_LOCK | LOCKFILE_FAIL_IMMEDIATELY` on Windows. The lock is held while the
-/// answered file is open — the process's life, when the caller keeps it —, and the operating system
+/// `LOCKFILE_EXCLUSIVE_LOCK | LOCKFILE_FAIL_IMMEDIATELY` on Windows. The lock is held until the
+/// answer is dropped — the process's life, when the caller keeps it —, and the operating system
 /// releases it when the process ends, however it ends: a node killed and restarted over its
 /// directory takes it again, with nothing to clean up. A directory another process holds, by
 /// whatever path, is the command's error; so is a lock file that is a link or no file, and a file
 /// system that cannot lock. Errors name the directory as it was given, `given`, as
 /// [`data_directory`]'s do (a canonical path reads `\\?\C:\…` on Windows).
-pub fn lock_data_directory(root: &DataRoot, given: &Path) -> Result<std::fs::File, String> {
+pub fn lock_data_directory(root: &DataRoot, given: &Path) -> Result<DataLock, String> {
     let refuse = |why: String| format!("--data-dir {}: {why}", given.display());
     let file = root
         .dir()
@@ -549,7 +561,7 @@ pub fn lock_data_directory(root: &DataRoot, given: &Path) -> Result<std::fs::Fil
             })
         })?;
     match file.try_lock() {
-        Ok(()) => Ok(file),
+        Ok(()) => Ok(DataLock(file)),
         Err(std::fs::TryLockError::WouldBlock) => Err(refuse(
             "in use by another process: one process per data directory (TESSERA §2.1)".to_string(),
         )),
@@ -2337,7 +2349,7 @@ mod tests {
         assert!(data_directory(&dir.join("file").join("below")).is_err());
         // The branch TESSERA's decision T48: one holder at a time. Two handles conflict within one
         // process as across processes (`flock` on two opens, `LockFileEx` on two handles), and a
-        // closed one gives the lock back. The lock file is no name of the image's.
+        // dropped one gives the lock back. The lock file is no name of the image's.
         let given = dir.join("node-1").join("data");
         let held = lock_data_directory(&root, &given).unwrap();
         let refused = lock_data_directory(&root, &given).unwrap_err();
@@ -2349,7 +2361,7 @@ mod tests {
         assert!(path.join(DATA_LOCK_NAME).is_file());
         assert!(!mt_net::data::is_data_name(DATA_LOCK_NAME));
         drop(held);
-        drop(lock_data_directory(&root, &given).expect("given back when closed"));
+        drop(lock_data_directory(&root, &given).expect("given back when dropped"));
         #[cfg(unix)]
         {
             std::fs::remove_file(path.join(DATA_LOCK_NAME)).unwrap();

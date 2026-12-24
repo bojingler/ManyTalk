@@ -13,6 +13,9 @@ hood slice, and the decisions T1 onward. What comes next is [ROADMAP.md](ROADMAP
 
 ### The security layer (TM7, in progress)
 
+- **A key or data directory that is given back is free at once** (T48, T69). The lock went with the closing
+  of its file, of which a process that is just being started has a copy. No node was affected: it holds
+  its directories for its whole life.
 - **A voter that comes back over a slow path costs its group nothing** (slice 7p; §2.1). A node that was away
   until its peers had dropped the log it lacks gets a checkpoint. Where that took as long as an election, the
   voter used to depose the leader again and again, and copies of what it had been sent already kept it out.

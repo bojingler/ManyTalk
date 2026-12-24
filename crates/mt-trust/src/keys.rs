@@ -144,7 +144,15 @@ struct Directory {
     dir: Dir,
     /// Held while a key is made, so that two of one name do not both find it free.
     making: Mutex<()>,
-    _lock: File,
+    lock: File,
+}
+
+/// Given back here and not by closing the file: a process that is being started has a copy of it
+/// until its program runs, and the lock would stay as long.
+impl Drop for Directory {
+    fn drop(&mut self) {
+        let _ = self.lock.unlock();
+    }
 }
 
 impl Directory {
@@ -186,7 +194,7 @@ impl Directory {
         let directory = Directory {
             dir,
             making: Mutex::new(()),
-            _lock: lock,
+            lock,
         };
         directory
             .remove_leftovers()
