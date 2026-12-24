@@ -3,17 +3,19 @@
 //! of a group, its identity authority, its journal and its caller, started as an operator starts
 //! them, their lines, and their ends. Where a process listens and whom it connects to are places
 //! ([`Place`]), a port of loopback or an address with its port (decision T70). [`relay`] stands in
-//! the path between two of them.
+//! the path between two of them; [`keys`] looks, when a case ends, for private keys and secrets in
+//! what it wrote (§7.10).
 //! Standard library only (ADR-007). Unix only: the processes are stopped by signals.
 
 // Each test binary takes what it needs.
 #![allow(dead_code)]
 
+pub mod keys;
 pub mod relay;
 
 use std::collections::BTreeSet;
 use std::fs::OpenOptions;
-use std::io::BufRead;
+use std::io::{BufRead, Write};
 use std::net::{IpAddr, SocketAddr};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
@@ -22,6 +24,8 @@ use std::sync::{Arc, Mutex, Weak};
 use std::time::{Duration, Instant};
 
 use crate::common;
+#[allow(unused_imports)] // not every binary of the harness ends its cases so
+pub use keys::case_ends;
 
 /// The tag of the identity authority's lines (the nodes' are 1 to 3, the caller's 0).
 pub const AUTHORITY: usize = 4;
@@ -115,6 +119,12 @@ impl Deployed {
 
     /// The same with other machines, which are the same in every case of a test binary.
     pub fn shared_with(tessera: &Path, corpus: &Path, machines: &[(&str, &str)]) -> Arc<Deployed> {
+        Deployed::shared_as(|name| Deployed::new(tessera, corpus, name, 3, machines))
+    }
+
+    /// The deployment that `make` makes for the first case that asks for it, given its name; every
+    /// case of a test binary gives the same.
+    pub fn shared_as(make: impl Fn(&str) -> Deployed) -> Arc<Deployed> {
         static SHARED: Mutex<(Weak<Deployed>, usize)> = Mutex::new((Weak::new(), 0));
         let mut shared = SHARED
             .lock()
@@ -125,7 +135,7 @@ impl Deployed {
         // Another number each time: the last one's directory may just be going.
         shared.1 += 1;
         let name = format!("deployment-{}", shared.1);
-        let deployed = Arc::new(Deployed::new(tessera, corpus, &name, 3, machines));
+        let deployed = Arc::new(make(&name));
         shared.0 = Arc::downgrade(&deployed);
         deployed
     }
@@ -318,8 +328,10 @@ impl Deployed {
         answer_of(machine, &output)
     }
 
-    /// Copies every machine's directories into `dir`, for one case; the root's stay behind.
+    /// Copies every machine's directories into `dir`, for one case, which [`case_ends`] ends; the
+    /// root's stay behind.
     pub fn equip(&self, dir: &Path) {
+        keys::watch(dir);
         for entry in std::fs::read_dir(&self.dir).expect("the deployment's directory") {
             let from = entry.expect("an entry").path();
             let name = from.file_name().unwrap().to_str().unwrap();
@@ -491,7 +503,11 @@ pub fn with_fresh_ports_on_a_taken_port(name: &str, case: impl Fn(&Path)) {
     for attempt in 1..=3 {
         let dir = scratch(name);
         let run = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| case(&dir)));
+        let unsearched = keys::watched(&dir).is_some();
         let Err(failure) = run else {
+            if unsearched {
+                println!("the case did not look for keys in what it wrote (`case_ends`)");
+            }
             return;
         };
         if attempt < 3 && errors(&dir).contains("cannot listen") {
@@ -508,18 +524,37 @@ pub fn literal(ports: &[u16]) -> String {
     format!("#({})", names.join(" "))
 }
 
-/// Sends every line `child` writes on standard output to `lines`, tagged with `tag`.
-pub fn forward_lines(child: &mut Child, tag: usize, lines: &Sender<(usize, String)>) {
+/// Sends every line that `child`, the process `name` under `dir`, writes on standard output to
+/// `lines`, tagged with `tag`, and appends it to `<dir>/<name>.out`, received or not, behind the
+/// seconds that the test binary has run by then ([`case_ends`]).
+pub fn forward_lines(
+    child: &mut Child,
+    (dir, name, tag): (&Path, &str, usize),
+    lines: &Sender<(usize, String)>,
+) {
+    began();
     let out = child.stdout.take().expect("piped standard output");
+    let mut kept = OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(dir.join(format!("{name}.out")))
+        .expect("a file for the lines");
     let lines = lines.clone();
-    std::thread::spawn(move || {
+    let reader = std::thread::spawn(move || {
         for line in std::io::BufReader::new(out).lines() {
             let Ok(line) = line else { break };
-            if lines.send((tag, line)).is_err() {
-                break;
-            }
+            let at = began().elapsed().as_secs_f64();
+            writeln!(kept, "{at:9.3} {line}").expect("a line is kept");
+            let _ = lines.send((tag, line));
         }
     });
+    keys::reads(dir, reader);
+}
+
+/// When this test binary started its first process.
+fn began() -> Instant {
+    static BEGAN: std::sync::OnceLock<Instant> = std::sync::OnceLock::new();
+    *BEGAN.get_or_init(Instant::now)
 }
 
 /// Standard error of a process, appended to `<dir>/<name>.err` for the failure's message.
@@ -642,12 +677,15 @@ impl Places {
 /// the example's stock, or the replicas of the deployment's homes that a literal array names
 /// (`homes:`, `{ rootName. classNames }` each, TM5's slice 5i1); and, where told, dispatching its
 /// outbox to the non-production journal's process on a port under an outbox quota
-/// (`journal:port:outboxQuota:`, TM6's slice 6k2).
+/// (`journal:port:outboxQuota:`, TM6's slice 6k2); with a gate run's bound on the channels of
+/// callers (`callerChannels:`), and saying each event of its loop (`tellsEvents:`; TM7's slice 7z).
 #[derive(Clone, Copy, Default)]
 pub struct Start<'a> {
     pub scaled: Option<&'a str>,
     pub homes: Option<&'a str>,
     pub dispatch: Option<(u16, u64)>,
+    pub caller_channels: Option<u32>,
+    pub events: bool,
 }
 
 /// Starts the process of `machine` under `dir` on `eval`, granted the ports `connect`, its lines
@@ -695,7 +733,7 @@ pub fn start_at(
         .stderr(error_file(dir, machine))
         .spawn()
         .expect("the manytalk binary runs");
-    forward_lines(&mut child, tag, lines);
+    forward_lines(&mut child, (dir, machine, tag), lines);
     child
 }
 
@@ -768,6 +806,20 @@ pub fn start_node_at(
     how: Start,
     lines: &Sender<(usize, String)>,
 ) -> Child {
+    let machine = format!("node-{id}");
+    start_node_as(deployed, dir, (&machine, id), id, places, how, lines)
+}
+
+/// [`start_node_at`] over the directories of `machine`, its lines tagged `tag`.
+pub fn start_node_as(
+    deployed: &Deployed,
+    dir: &Path,
+    who: (&str, usize),
+    id: usize,
+    places: &Places,
+    how: Start,
+    lines: &Sender<(usize, String)>,
+) -> Child {
     let mut connect: Vec<Place> = Vec::new();
     for (index, place) in places.peers.iter().enumerate() {
         if index + 1 != id {
@@ -794,11 +846,17 @@ pub fn start_node_at(
             "; journal: 'journal' port: {journal} outboxQuota: {quota}"
         ));
     }
+    if let Some(bound) = how.caller_channels {
+        eval.push_str(&format!("; callerChannels: {bound}"));
+    }
+    if how.events {
+        eval.push_str("; tellsEvents: true");
+    }
     eval.push_str("; givesEvidence: true; run");
     start_at(
         deployed,
         dir,
-        (&format!("node-{id}"), id),
+        who,
         (&[places.peers[id - 1], places.clients[id - 1]], &connect),
         &eval,
         lines,
@@ -962,4 +1020,146 @@ pub fn restart_node(
     let child = start_node_at(deployed, dir, id, places, Start::default(), lines);
     processes.0[id - 1] = Some(child);
     wait_until_ready(received, seen, &mut processes.0[id - 1..id], &[id], dir);
+}
+
+/// The lines of a run, each with the moment the harness received it: the clock of the phased
+/// case, whose processes keep clocks of their own.
+pub struct Timed {
+    pub received: Receiver<(usize, String)>,
+    pub lines: Vec<(Instant, usize, String)>,
+}
+
+impl Timed {
+    /// Reads lines until `wanted` accepts one or `limit` passes: when that line came and whose it
+    /// is.
+    pub fn wait_for(
+        &mut self,
+        limit: Duration,
+        wanted: impl Fn(usize, &str) -> bool,
+    ) -> Option<(Instant, usize)> {
+        let deadline = Instant::now() + limit;
+        loop {
+            let left = deadline.checked_duration_since(Instant::now())?;
+            let (tag, line) = self.received.recv_timeout(left).ok()?;
+            let at = Instant::now();
+            let found = wanted(tag, &line);
+            self.lines.push((at, tag, line));
+            if found {
+                return Some((at, tag));
+            }
+        }
+    }
+
+    /// Reads every line that comes within `limit`.
+    pub fn drain(&mut self, limit: Duration) {
+        let _ = self.wait_for(limit, |_, _| false);
+    }
+
+    /// When the caller (tag 0) wrote a line beginning with `prefix`, from `from` to `to`.
+    pub fn caller(&self, prefix: &str, from: Instant, to: Instant) -> Vec<Instant> {
+        self.lines
+            .iter()
+            .filter(|(at, tag, line)| {
+                *tag == 0 && line.starts_with(prefix) && *at >= from && *at <= to
+            })
+            .map(|(at, _, _)| *at)
+            .collect()
+    }
+
+    /// The numbers of the sessions the caller was issued from `from` to `to` (`session <ms> <id>`).
+    pub fn sessions(&self, from: Instant, to: Instant) -> Vec<u64> {
+        self.lines
+            .iter()
+            .filter(|(at, tag, _)| *tag == 0 && *at >= from && *at <= to)
+            .filter_map(|(_, _, line)| line.strip_prefix("session "))
+            .filter_map(|rest| rest.split_whitespace().nth(1)?.parse().ok())
+            .collect()
+    }
+
+    /// The last lines of the run, for a failure's message.
+    pub fn tail(&self) -> String {
+        let from = self.lines.len().saturating_sub(120);
+        self.lines[from..]
+            .iter()
+            .map(|(_, tag, line)| format!("{tag}: {line}\n"))
+            .collect()
+    }
+
+    /// Waits until the processes `children`, whose lines are tagged `tags`, say that they are ready
+    /// ([`wait_for_starts`]): when the last one did.
+    pub fn ready(&mut self, children: &mut [Option<Child>], tags: &[usize], dir: &Path) -> Instant {
+        let mut last = Instant::now();
+        let started = wait_for_starts(children, tags, dir, |limit| {
+            let (at, tag) = self.wait_for(limit, |_, _| true)?;
+            last = at;
+            let (.., line) = self.lines.last()?;
+            Some((tag, line.clone()))
+        });
+        if let Err(why) = started {
+            panic!("{why}\n{}", self.tail());
+        }
+        last
+    }
+
+    /// What the processes said in the longest time between two of the caller's lines that begin with
+    /// `prefix`, from `from` until now, and in the second before it, each line with its time from the
+    /// gap's beginning.
+    pub fn at_longest_gap(&self, prefix: &str, from: Instant) -> String {
+        let now = Instant::now();
+        let mut moments = vec![from];
+        moments.extend(self.caller(prefix, from, now));
+        let gap = |pair: &[Instant]| pair[1] - pair[0];
+        let Some(pair) = moments.windows(2).max_by_key(|pair| gap(pair)) else {
+            return "no commits".to_string();
+        };
+        let mut told = format!("the longest time between two commits, {:?}:\n", gap(pair));
+        for (at, tag, line) in &self.lines {
+            if *at + Duration::from_secs(1) >= pair[0] && *at <= pair[1] {
+                let since = if *at < pair[0] {
+                    -(pair[0] - *at).as_secs_f64()
+                } else {
+                    (*at - pair[0]).as_secs_f64()
+                };
+                told.push_str(&format!("  {since:+.3} s {tag}: {line}\n"));
+            }
+        }
+        told
+    }
+
+    /// Waits for the caller's next commit: when.
+    pub fn next_commit(&mut self, limit: Duration) -> Option<Instant> {
+        self.wait_for(limit, |tag, line| tag == 0 && line.starts_with("commit "))
+            .map(|(at, _)| at)
+    }
+}
+
+/// The longest time between two of `moments`, `from` and `to` counted as moments too.
+pub fn longest_gap(from: Instant, moments: &[Instant], to: Instant) -> Duration {
+    let mut all = vec![from];
+    all.extend_from_slice(moments);
+    all.push(to);
+    all.windows(2)
+        .map(|pair| pair[1].saturating_duration_since(pair[0]))
+        .max()
+        .unwrap_or_default()
+}
+
+/// One process of `machine` under `dir`, granted the authority's port, that evaluates `eval`: what
+/// it answered.
+pub fn ask_authority(
+    deployed: &Deployed,
+    dir: &Path,
+    machine: &str,
+    authority: u16,
+    eval: &str,
+) -> String {
+    let output = deployed
+        .launch(
+            dir,
+            machine,
+            &["--connect", &authority.to_string(), "--eval", eval],
+        )
+        .output()
+        .expect("the manytalk binary runs");
+    answer_of(machine, &output)
 }

@@ -6516,3 +6516,65 @@ fails does.
 rounds of 5 ms at most. A channel that holds what nobody reads ends each of them at once, and 2,000
 are over in about four seconds, less than the five that a refused keeper may rest. The cases above
 one keeper's rest wait by the clock (`TesseraForcedRiseTest>>stepUntil:`).
+
+## Implementation notes of slice 7z, first part, the cases across processes (TM7; 2026-12-24)
+
+§7.10; §6.5.3, §6.5.4, §6.4.3 mechanism 3; Appendix A. The cases stand in
+`crates/manytalk/tests/tessera_gate.rs`, over the harness and the relay of slices 3d and 7l. No rule
+of TESSERA was changed for them. What a run needs beside them:
+
+- **The bound of a node's callers can be given** (`TesseraNodeMain callerChannels:`), since a case
+  cannot open 1,024 channels in a moment; the node reports it in a line (Appendix A). The channels
+  with other voters are counted by the connections of the node's loop, those with callers by the
+  server's, each with pools of its own (`TesseraChannelPools`).
+- **A node tells the events of its loop** where it is asked to (`tellsEvents:`), and a caller says
+  what was delivered for a commit of half a second or more (`TesseraNodeCaller deliveriesSince:`).
+  Without them the pause below had no cause that one could read.
+- **A period below 60 seconds is a test's**, and the authority's process says so
+  (`TesseraAuthorityMain class>>runAuthority:obeying:period:bound:testing:`). `period:bound:` goes on
+  refusing it.
+
+**The search for keys** (`tessera_harness/keys.rs`). It looks for every sixteen bytes in a row, at any
+place, of each private key and secret: as they are, in hex, in base64 at each of the three places a
+byte can have there, and as a ByteArray prints. The public part of a key is left out, as it stands in
+every credential. The keys come from their files, at which a thread looks every 50 ms, for a rotation
+destroys the old one; so a key that lived for less is not looked for. The keys of a channel are in no
+file and cannot be known here. What stands compressed or enciphered would not be found; the journal,
+the files of the store and the image are neither.
+
+**What the cases found.**
+
+- *One count of pending connections stands for a machine*, over all its ports, as §6.5.4 has it. So 80
+  silent connections at the callers' port delay the opening of a voter as those at its own port do:
+  a voter that was cut off had its channel again at its second attempt, once the first silent ones
+  had met their deadline. The commits went on without it.
+- *A machine from a backup* ends before it opens anything towards a peer, and says that it does not
+  hold the key of its credential. With the authority in reach it connects there first, and cannot
+  sign that opening. Before the repair above, that error ended the process, under the words "cannot
+  sign with the key 'node-2'".
+- *A rotation period lasts longer by other clocks where the authority crashed in it*, by the time it
+  was away and by what its clock lost: it begins again at the largest reading that a lease, a
+  session or ACLK recorded, a minute before the crash at most. The reading that begins an epoch
+  (record 99) is not among those, so the clock can stand behind the beginning of the epoch at which
+  it issues: in one run by six seconds, and a period of 12 s took 26. Nothing is refused too early for
+  it. It would cost one line to count that reading too; it was left for a decision.
+- *A voter whose path takes connections and ends them* reads this as a refusal and asks to enroll;
+  the authority away behind a relay looks like that. It enrolls once it reaches the authority, with
+  nobody's help, or finds its credential good.
+- *A voter that was away for a period has to catch up before its vote counts.* The leader sends it
+  eight entries at most with each heartbeat (`TesseraNodeLoop defaultTiming`) and none on its answer:
+  240 entries took 5.2 seconds in one run, 30 rounds of 170 ms, of which the voter wrote for 60. Where
+  another voter is lost in that time, a commit or a strict read waits for as long: 1.7 to 5.7 s with
+  periods of 12 s, 13.7 s in the one run with 60 s, whose rounds took 0.4 s; why was not traced.
+
+**The pause after the authority's own rotation** (slice 7h, "The longest commit took … 2.6 s"). It
+comes again, 3.4 and 4.3 seconds in two runs, and its cause is an election. The floor that refuses the
+authority's old credential refuses the lease that was signed under it (§6.4.3). In the second run the
+leader heard of it 0.38 s after the change, stepped down in the same pass, since a leader without a
+live lease does (`TesseraRaftNode timeout:random:into:`), and had its next lease 0.48 s later. By
+then nobody led, and nobody stood for election before a timeout of 2 to 4 seconds ran out: the same
+node led again 3.5 s after it had stepped down. The caller's machine adds to it: the floor passed its
+credential too, and it was enrolled anew, for about a second. Where a leader without a lease was
+left in its role for up to a second (an experiment, not kept) there was no election, and the longest
+commit there took 2.2 s, about half of it the caller's. No rule was changed: whether a leader may
+wait for its next lease in its role, writing and answering nothing, is a question of its own.

@@ -139,7 +139,7 @@ fn two_processes_exchange_a_request() {
             .stderr(error_file(&dir, "node-1"))
             .spawn()
             .expect("the manytalk binary runs");
-        forward_lines(&mut server, 1, &lines);
+        forward_lines(&mut server, (&dir, "node-1", 1), &lines);
         processes.0.push(Some(server));
         wait_until_ready(
             &received,
@@ -235,7 +235,7 @@ fn two_processes_exchange_a_request() {
             );
         }
         drop(processes);
-        let _ = std::fs::remove_dir_all(&dir);
+        case_ends(&deployed, &dir);
     });
 }
 
@@ -444,105 +444,8 @@ fn the_decisive_case(name: &str, address: Option<IpAddr>) {
             errors(&dir)
         );
         drop(processes);
-        let _ = std::fs::remove_dir_all(&dir);
+        case_ends(&deployed, &dir);
     });
-}
-
-/// The lines of a run, each with the moment the harness received it: the clock of the phased
-/// case, whose processes keep clocks of their own.
-struct Timed {
-    received: Receiver<(usize, String)>,
-    lines: Vec<(Instant, usize, String)>,
-}
-
-impl Timed {
-    /// Reads lines until `wanted` accepts one or `limit` passes: when that line came and whose it
-    /// is.
-    fn wait_for(
-        &mut self,
-        limit: Duration,
-        wanted: impl Fn(usize, &str) -> bool,
-    ) -> Option<(Instant, usize)> {
-        let deadline = Instant::now() + limit;
-        loop {
-            let left = deadline.checked_duration_since(Instant::now())?;
-            let (tag, line) = self.received.recv_timeout(left).ok()?;
-            let at = Instant::now();
-            let found = wanted(tag, &line);
-            self.lines.push((at, tag, line));
-            if found {
-                return Some((at, tag));
-            }
-        }
-    }
-
-    /// Reads every line that comes within `limit`.
-    fn drain(&mut self, limit: Duration) {
-        let _ = self.wait_for(limit, |_, _| false);
-    }
-
-    /// When the caller (tag 0) wrote a line beginning with `prefix`, from `from` to `to`.
-    fn caller(&self, prefix: &str, from: Instant, to: Instant) -> Vec<Instant> {
-        self.lines
-            .iter()
-            .filter(|(at, tag, line)| {
-                *tag == 0 && line.starts_with(prefix) && *at >= from && *at <= to
-            })
-            .map(|(at, _, _)| *at)
-            .collect()
-    }
-
-    /// The numbers of the sessions the caller was issued from `from` to `to` (`session <ms> <id>`).
-    fn sessions(&self, from: Instant, to: Instant) -> Vec<u64> {
-        self.lines
-            .iter()
-            .filter(|(at, tag, _)| *tag == 0 && *at >= from && *at <= to)
-            .filter_map(|(_, _, line)| line.strip_prefix("session "))
-            .filter_map(|rest| rest.split_whitespace().nth(1)?.parse().ok())
-            .collect()
-    }
-
-    /// The last lines of the run, for a failure's message.
-    fn tail(&self) -> String {
-        let from = self.lines.len().saturating_sub(120);
-        self.lines[from..]
-            .iter()
-            .map(|(_, tag, line)| format!("{tag}: {line}\n"))
-            .collect()
-    }
-
-    /// Waits until the processes `children`, whose lines are tagged `tags`, say that they are ready
-    /// ([`wait_for_starts`]): when the last one did.
-    fn ready(&mut self, children: &mut [Option<Child>], tags: &[usize], dir: &Path) -> Instant {
-        let mut last = Instant::now();
-        let started = wait_for_starts(children, tags, dir, |limit| {
-            let (at, tag) = self.wait_for(limit, |_, _| true)?;
-            last = at;
-            let (.., line) = self.lines.last()?;
-            Some((tag, line.clone()))
-        });
-        if let Err(why) = started {
-            panic!("{why}\n{}", self.tail());
-        }
-        last
-    }
-
-    /// Waits for the caller's next commit: when.
-    fn next_commit(&mut self, limit: Duration) -> Option<Instant> {
-        self.wait_for(limit, |tag, line| tag == 0 && line.starts_with("commit "))
-            .map(|(at, _)| at)
-    }
-}
-
-/// The longest time between two of `moments`, `from` and `to` counted as moments too.
-fn longest_gap(from: Instant, moments: &[Instant], to: Instant) -> Duration {
-    let mut all = vec![from];
-    all.extend_from_slice(moments);
-    all.push(to);
-    all.windows(2)
-        .map(|pair| pair[1].saturating_duration_since(pair[0]))
-        .max()
-        .unwrap_or_default()
 }
 
 /// TM4's slice 4f4: the identity authority's outages across processes (§7.2 L2383–L2387), the
@@ -736,7 +639,7 @@ fn leases_carry_the_group_across_the_authoritys_outages() {
             resumed.saturating_duration_since(back)
         );
         drop(processes);
-        let _ = std::fs::remove_dir_all(&dir);
+        case_ends(&deployed, &dir);
     });
 }
 
@@ -868,7 +771,7 @@ fn a_key_retires_across_processes() {
         }
         println!("the history: {} lines", history.len());
         drop(processes);
-        let _ = std::fs::remove_dir_all(&dir);
+        case_ends(&deployed, &dir);
     });
 }
 
@@ -1010,7 +913,7 @@ fn staging_across_homes() {
         }
         println!("the history: {} lines", history.len());
         drop(processes);
-        let _ = std::fs::remove_dir_all(&dir);
+        case_ends(&deployed, &dir);
     });
 }
 
@@ -1201,7 +1104,7 @@ fn the_outbox_drains_across_the_journals_restart() {
         }
         println!("the history: {} lines", history.len());
         drop(processes);
-        let _ = std::fs::remove_dir_all(&dir);
+        case_ends(&deployed, &dir);
     });
 }
 
@@ -1220,26 +1123,6 @@ const FLOOR_MACHINES: [(&str, &str); 8] = [
     ("spare-2", REPLICA),
     ("spare-3", REPLICA),
 ];
-
-/// One process of `machine` under `dir`, granted the authority's port, that evaluates `eval`: what
-/// it answered.
-fn ask_authority(
-    deployed: &Deployed,
-    dir: &Path,
-    machine: &str,
-    authority: u16,
-    eval: &str,
-) -> String {
-    let output = deployed
-        .launch(
-            dir,
-            machine,
-            &["--connect", &authority.to_string(), "--eval", eval],
-        )
-        .output()
-        .expect("the manytalk binary runs");
-    answer_of(machine, &output)
-}
 
 /// Waits until the caller has said `count` times more how many commits it made, as it does at every
 /// twentieth, and prints the last such line under `what`, for the run's report.
@@ -1440,7 +1323,7 @@ fn the_floor_rises_under_load() {
             Err(error) => panic!("the run's history does not read: {error}"),
         }
         drop(processes);
-        let _ = std::fs::remove_dir_all(&dir);
+        case_ends(&deployed, &dir);
     });
 }
 
@@ -1500,8 +1383,13 @@ fn keys_rotate_under_load() {
         let (lines, received) = std::sync::mpsc::channel();
         let mut seen = Vec::new();
         let mut processes = Processes(Vec::new());
+        // The nodes say what befalls them, for a commit that takes long.
+        let telling = Start {
+            events: true,
+            ..Start::default()
+        };
         for id in 1..=3 {
-            let child = start_node(&deployed, &dir, id, group, Start::default(), &lines);
+            let child = start_node(&deployed, &dir, id, group, telling, &lines);
             processes.0.push(Some(child));
         }
         let child = start_obeying_authority(&deployed, &dir, authority, 4, &lines);
@@ -1587,14 +1475,7 @@ fn keys_rotate_under_load() {
         // The new pair is what a start finds.
         kill_slot(&mut processes, 0);
         seen.push("--- node 1 starts again".to_string());
-        processes.0[0] = Some(start_node(
-            &deployed,
-            &dir,
-            1,
-            group,
-            Start::default(),
-            &lines,
-        ));
+        processes.0[0] = Some(start_node(&deployed, &dir, 1, group, telling, &lines));
         wait_until_ready(&received, &mut seen, &mut processes.0[..1], &[1], &dir);
         kill_slot(&mut processes, 1);
         wait_for_commits(
@@ -1605,7 +1486,9 @@ fn keys_rotate_under_load() {
         );
         for wrong in ["contested", "enrolled", "is not changed yet", "refuse"] {
             assert!(
-                !seen.iter().any(|line| line.contains(wrong)),
+                !seen
+                    .iter()
+                    .any(|line| line.contains(wrong) && !line.contains(" ms: ")),
                 "nobody enrolled again, was refused or asked twice ({wrong}): {seen:#?}"
             );
         }
@@ -1651,6 +1534,6 @@ fn keys_rotate_under_load() {
             Err(error) => panic!("the run's history does not read: {error}"),
         }
         drop(processes);
-        let _ = std::fs::remove_dir_all(&dir);
+        case_ends(&deployed, &dir);
     });
 }

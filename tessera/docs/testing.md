@@ -565,6 +565,34 @@ Run them with `cargo test -p manytalk --test tessera_relay`. The cases M1-04 to 
 `TESSERA_NETWORK_ADDRESS` names it. They open listeners that the network can reach, so set it only
 where that is agreed; without it they say that they were skipped.
 
+### The machine-trust gate across processes
+
+`crates/manytalk/tests/tessera_gate.rs` holds the cases of the machine-trust gate (§7.10) that need
+real processes and are no attack on the path (TM7's slice 7z). A relay stands between every two
+processes, to count and to cut; the caller, the logs and the checker judge as in the cases with a
+relay.
+
+| Case | What happens | What holds |
+|---|---|---|
+| Keys are not state | a private key or secret, whole and by halves, is planted in a data directory, an error file and a line, as bytes, hex, base64 and the way a ByteArray prints | the search finds every one, and a case that left one fails |
+| A machine from a backup | a copy of a voter's data without its keys and secrets starts beside the voter, then in its place | the process ends and says why; it opens no channel and enrolls nowhere |
+| Pending connections | 160 connections that say nothing, half at a voter's port for its peers and half at that for callers | commits go on, open channels stay, each connection ends at the opening deadline, and an opening tried again succeeds |
+| The pools are separate | callers fill a voter's pool, scaled to four channels, and the voter starts again | it opens its channels to the other voters and the authority, and its vote counts |
+| Rotation without an operator | three rotation periods, the authority away for a part of each, one voter out of its reach until the floor has passed its credential | commits go on, the epochs advance, the voter is refused and then enrolls by itself |
+
+Run them with `cargo test -p manytalk --test tessera_gate`. The last case takes periods of 12 seconds,
+which show the mechanism and are no gate run, since Appendix A lets one scale the period to no less
+than 60 seconds; `TESSERA_LONG=1` runs it with those, in about five minutes.
+
+**Keys are not state.** Every case here and in `tessera_nodes.rs` ends with a search (`case_ends`,
+`tessera_harness/keys.rs`): no private key and no secret of any machine, those destroyed in the
+meantime included, stands in a data directory, the image, a line or an error file. It knows each key
+from its file, at which it looks every 50 ms while the case runs, so that one which lived for less
+is missed. The keys of a channel are in no file; the search cannot know them.
+
+With `TESSERA_KEEP_LINES` set to a directory, a case that ends well keeps what each process wrote
+there, each line behind the seconds since the tests began.
+
 ## What to assert
 
 - A retry under the same key answers the **same receipt** (§1.4), wherever it is sent.

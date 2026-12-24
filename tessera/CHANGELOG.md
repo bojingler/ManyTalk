@@ -13,6 +13,15 @@ hood slice, and the decisions T1 onward. What comes next is [ROADMAP.md](ROADMAP
 
 ### The security layer (TM7, in progress)
 
+- **Cases of the machine-trust gate across processes** (slice 7z, first part; §7.10). A machine from a
+  backup without its keys opens no channel and enrolls nowhere; 160 connections that say nothing hold
+  up neither commits nor open channels; a voter that starts again gets its channels while callers fill
+  their pool; three rotation periods pass without an operator, the authority away for a part of each
+  and one voter out of its reach ([testing.md](docs/testing.md), "The machine-trust gate across
+  processes"). Every case there and in `tessera_nodes.rs` ends with a search of all that its processes
+  wrote for their private keys and secrets.
+  - *A node takes* `callerChannels:`, a bound of its own on its callers for a gate run, and
+    `tellsEvents:`, a line for each event of its loop ([deploying.md](docs/deploying.md)).
 - **The gate's cases of machine trust, read against the text** (slice 7z, first part; §7.10). Each
   sentence of a case was looked up in the test that asserts it; most of those without one got one. The
   new cases, among others:
