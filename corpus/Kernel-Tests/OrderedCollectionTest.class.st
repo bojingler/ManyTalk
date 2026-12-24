@@ -51,13 +51,13 @@ OrderedCollectionTest >> testPositionalAdds [
 	| collection |
 	collection := OrderedCollection withAll: #(1 2 3).
 	self assert: 9 equals: (collection add: 9 afterIndex: 1).
-	self assert: #(1 9 2 3) equals: collection asArray.
+	self assert: #(1 9 2 3) asArray equals: collection asArray.
 	self assert: 8 equals: (collection add: 8 before: 2).
-	self assert: #(1 9 8 2 3) equals: collection asArray.
+	self assert: #(1 9 8 2 3) asArray equals: collection asArray.
 	self assert: 7 equals: (collection add: 7 after: 3).
-	self assert: #(1 9 8 2 3 7) equals: collection asArray.
+	self assert: #(1 9 8 2 3 7) asArray equals: collection asArray.
 	self assert: 0 equals: (collection add: 0 beforeIndex: 1).
-	self assert: #(0 1 9 8 2 3 7) equals: collection asArray.
+	self assert: #(0 1 9 8 2 3 7) asArray equals: collection asArray.
 	self should: [ collection add: 5 after: 42 ] raise: Error.
 	self should: [ collection add: 5 beforeIndex: 9 ] raise: SubscriptOutOfBounds.
 	self should: [ collection add: 5 afterIndex: -1 ] raise: SubscriptOutOfBounds
@@ -68,16 +68,16 @@ OrderedCollectionTest >> testPositionalAddAlls [
 	| collection |
 	collection := OrderedCollection withAll: #(1 2 3).
 	self assert: #(7 8) equals: (collection addAll: #(7 8) beforeIndex: 2).
-	self assert: #(1 7 8 2 3) equals: collection asArray.
+	self assert: #(1 7 8 2 3) asArray equals: collection asArray.
 	collection addAll: #(5) afterIndex: 5.
-	self assert: #(1 7 8 2 3 5) equals: collection asArray.
+	self assert: #(1 7 8 2 3 5) asArray equals: collection asArray.
 	collection addAll: #(4 4) after: 2.
-	self assert: #(1 7 8 2 4 4 3 5) equals: collection asArray.
+	self assert: #(1 7 8 2 4 4 3 5) asArray equals: collection asArray.
 	collection addAll: #(6) before: 1.
-	self assert: #(6 1 7 8 2 4 4 3 5) equals: collection asArray.
+	self assert: #(6 1 7 8 2 4 4 3 5) asArray equals: collection asArray.
 	collection addAllFirst: #(-1 0).
 	collection addAllLast: (1 to: 3).
-	self assert: #(-1 0 6 1 7 8 2 4 4 3 5 1 2 3) equals: collection asArray.
+	self assert: #(-1 0 6 1 7 8 2 4 4 3 5 1 2 3) asArray equals: collection asArray.
 	collection addAll: #() beforeIndex: 1.
 	self assert: 14 equals: collection size
 ]
@@ -100,14 +100,14 @@ OrderedCollectionTest >> testRemovingByIndexAndCount [
 	| collection |
 	collection := OrderedCollection withAll: #(1 2 3 4 5 6).
 	self assert: 3 equals: (collection removeAtIndex: 3).
-	self assert: #(1 2 4 5 6) equals: collection asArray.
-	self assert: #(1 2) equals: (collection removeFirst: 2).
-	self assert: #(5 6) equals: (collection removeLast: 2).
-	self assert: #(4) equals: collection asArray.
+	self assert: #(1 2 4 5 6) asArray equals: collection asArray.
+	self assert: #(1 2) asArray equals: (collection removeFirst: 2).
+	self assert: #(5 6) asArray equals: (collection removeLast: 2).
+	self assert: #(4) asArray equals: collection asArray.
 	self should: [ collection removeFirst: 2 ] raise: SubscriptOutOfBounds.
 	self should: [ collection removeLast: 2 ] raise: SubscriptOutOfBounds.
-	self assert: #(4) equals: collection asArray.
-	self assert: #() equals: (collection removeFirst: 0)
+	self assert: #(4) asArray equals: collection asArray.
+	self assert: #() asArray equals: (collection removeFirst: 0)
 ]
 
 { #category : #tests }
@@ -115,15 +115,15 @@ OrderedCollectionTest >> testRemoveIndexAtTheEnds [
 	| collection |
 	collection := OrderedCollection withAll: #(1 2 3).
 	self assert: 1 equals: (collection removeIndex: 1).
-	self assert: #(2 3) equals: collection asArray.
+	self assert: #(2 3) asArray equals: collection asArray.
 	self assert: 3 equals: (collection removeIndex: 2).
-	self assert: #(2) equals: collection asArray.
+	self assert: #(2) asArray equals: collection asArray.
 	self assert: 2 equals: (collection removeIndex: 1).
 	self assert: collection isEmpty.
 	self should: [ collection removeIndex: 1 ] raise: SubscriptOutOfBounds.
 	self should: [ OrderedCollection new removeIndex: 0 ] raise: SubscriptOutOfBounds.
 	collection addLast: 7; addFirst: 6.
-	self assert: #(6 7) equals: collection asArray
+	self assert: #(6 7) asArray equals: collection asArray
 ]
 
 { #category : #tests }
@@ -137,7 +137,7 @@ OrderedCollectionTest >> testAnAbortedAttemptRollsBackPositionalInserts [
 		collection addAll: (1 to: 100) beforeIndex: 1.
 		collection removeIndex: 3.
 		1 / 0 ] ] on: ZeroDivide do: [ :e | e return: nil ].
-	self assert: #(1 2 3) equals: collection asArray.
+	self assert: #(1 2 3) asArray equals: collection asArray.
 	collection add: 0 beforeIndex: 1.
-	self assert: #(0 1 2 3) equals: collection asArray
+	self assert: #(0 1 2 3) asArray equals: collection asArray
 ]

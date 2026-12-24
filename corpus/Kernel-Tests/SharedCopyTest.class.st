@@ -274,7 +274,7 @@ SharedCopyTest >> testOwnedAndReadOnlyReceiversAreCopiedWithoutATransaction [
 	dictionary := Dictionary new.
 	dictionary at: #a put: 1.
 	self assert: literal copy == literal.
-	self assert: #(1 2 3) equals: ordered copy asArray.
+	self assert: #(1 2 3) asArray equals: ordered copy asArray.
 	self assert: 10 equals: set copy size.
 	self assert: 1 equals: (dictionary copy at: #a).
 	graph := OrderedCollection with: ordered with: set with: dictionary.
@@ -290,12 +290,12 @@ SharedCopyTest >> testASharedReceiverIsCopiedInOneTransaction [
 	shared := SharedRegion create allocateDuring: [ OrderedCollection withAll: #(1 2 3) ].
 	copy := shared copy.
 	self assert: 1 equals: (self arrivalsAt: #atomicEntered).
-	self assert: #(1 2 3) equals: copy asArray.
+	self assert: #(1 2 3) asArray equals: copy asArray.
 	self assert: (self isCallersOwn: copy).
 	copy addLast: 4.
 	Transaction atomic: [ shared at: 1 put: 9 ].
-	self assert: #(1 2 3 4) equals: copy asArray.
-	self assert: #(9 2 3) equals: shared asArray
+	self assert: #(1 2 3 4) asArray equals: copy asArray.
+	self assert: #(9 2 3) asArray equals: shared asArray
 ]
 
 { #category : #tests }
@@ -307,7 +307,7 @@ SharedCopyTest >> testACopyInsideATransactionIsPartOfIt [
 	copy := Transaction atomic: [
 		shared at: 1 put: 9.
 		shared copy ].
-	self assert: #(9 2 3) equals: copy asArray.
+	self assert: #(9 2 3) asArray equals: copy asArray.
 	self assert: 1 equals: (self arrivalsAt: #atomicEntered)
 ]
 
@@ -326,7 +326,7 @@ SharedCopyTest >> testTheCopyIsAllocatedWhereCopyAllocates [
 	self assert: selected basicIsShared.
 	self assert: (selected instVarNamed: 'array') basicIsShared.
 	self deny: (selected instVarNamed: 'array') == (shared instVarNamed: 'array').
-	self assert: #(1 2 3) equals: selected asArray
+	self assert: #(1 2 3) asArray equals: selected asArray
 ]
 
 { #category : #'tests - contexts' }
@@ -348,13 +348,13 @@ SharedCopyTest >> testCopiesInTheMembersOfAParallelCollect [
 	| shared outside before inside nested |
 	shared := SharedRegion create allocateDuring: [ OrderedCollection withAll: #(1 2 3) ].
 	outside := #(1 2 3) parallelCollect: [ :each | shared copy size + each ].
-	self assert: #(4 5 6) equals: outside asArray.
+	self assert: #(4 5 6) asArray equals: outside asArray.
 	self assert: 3 equals: (self arrivalsAt: #atomicEntered).
 	before := self arrivalsAt: #atomicEntered.
 	inside := Transaction atomic: [ #(1 2 3) parallelCollect: [ :each | shared copy size + each ] ].
-	self assert: #(4 5 6) equals: inside asArray.
+	self assert: #(4 5 6) asArray equals: inside asArray.
 	nested := Transaction atomic: [ Transaction atomicNested: [ shared copy asArray ] ].
-	self assert: #(1 2 3) equals: nested.
+	self assert: #(1 2 3) asArray equals: nested.
 	self assert: before + 2 equals: (self arrivalsAt: #atomicEntered)
 ]
 
@@ -665,7 +665,7 @@ SharedCopyTest >> testSharingAndCyclesAcrossTheOwnedAndTheSharedObjects [
 	self assert: (copy at: 3) first == copiedOuter.
 	self assert: (copiedOuter at: 2) == copiedOuter.
 	self deny: copiedOuter first == inner.
-	self assert: #(1) equals: copiedOuter first asArray.
+	self assert: #(1) asArray equals: copiedOuter first asArray.
 	self deny: (copy at: 4) == zero.
 	self assert: ((Array with: copiedOuter with: copiedOuter first with: (copy at: 3) with: (copy at: 4))
 		allSatisfy: [ :each | self isCallersOwn: each ]).
@@ -694,12 +694,12 @@ SharedCopyTest >> testTheDeepCopyIsAllocatedWhereTheCallerAllocates [
 	self assert: selected basicIsShared.
 	self deny: selected first == shared first.
 	self assert: selected first basicIsShared.
-	self assert: #(1) equals: (Transaction atomic: [ selected first asArray ]).
+	self assert: #(1) asArray equals: (Transaction atomic: [ selected first asArray ]).
 	owned := OwnedRegion create.
 	placed := owned allocateDuring: [ (Array with: (OrderedCollection with: 2)) deepCopy ].
 	self assert: 3 equals: (self arrivalsAt: #atomicEntered).
 	self deny: placed basicIsShared.
-	self assert: #(2) equals: placed first asArray.
+	self assert: #(2) asArray equals: placed first asArray.
 	self
 		should: [ other allocateDuring: [ root deepCopy ] ]
 		raise: BoundaryViolation

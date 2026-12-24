@@ -260,7 +260,7 @@ ConformanceRetryTest >> testConflictRecoveryAcrossALocalGrantIsSilent [
 			on: Exception
 			do: [ :e | e return: #exception ].
 		self assert: #committed equals: second observation value ].
-	self assert: #(0) equals: answers.
+	self assert: #(0) asArray equals: answers.
 	self assert: 1 equals: (storage at: 1).
 	self assert: { #committed } equals: (self entriesOf: log).
 	self assert: 0 equals: (self arrivalsAt: #exception090)

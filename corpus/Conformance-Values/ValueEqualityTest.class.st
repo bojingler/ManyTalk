@@ -126,7 +126,7 @@ ValueEqualityTest >> testDescriptorChangesRejected [
 	self deny: replacement == ConformancePoint.
 	self assert: (Smalltalk at: #ConformancePoint) == ConformancePoint.
 	self assert: existing class == ConformancePoint.
-	self assert: ConformancePoint valueDescriptor fieldNames = #(x y).
+	self assert: ConformancePoint valueDescriptor fieldNames = #(x y) asArray.
 	self assert: existing hash = hashBefore.
 	self assert: existing = (ConformancePoint x: 1 y: 2).
 	self deny: existing = (replacement fromFields: #(1 2 nil))

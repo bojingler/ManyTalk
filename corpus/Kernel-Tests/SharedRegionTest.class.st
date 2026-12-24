@@ -189,7 +189,7 @@ SharedRegionTest >> testBulkPrimitivesReadTheRegionsObjectsSlotBySlot [
 	self assert: 1 equals: (slots at: 1).
 	frozen := slots asReadOnlyCopy.
 	self assert: #two equals: (frozen at: 2).
-	self assert: #(1 #two) equals: (Transaction atomic: [
+	self assert: #(1 #two) asArray equals: (Transaction atomic: [
 		slots at: 1 put: 1. Array with: (slots at: 1) with: (slots shallowCopy at: 2) ]).
 	"The string builder: its counts and its buffer are the region's, written through the mode; a
 	buffer it outgrows is replaced by one allocated in the selected domain, so it grows inside the
@@ -241,14 +241,14 @@ SharedRegionTest >> testACompoundUpdateIsAtomicOnlyInsideATransaction [
 		first at: 1 put: 1.
 		second at: 1 put: 1.
 		holder at: 1 put: (shared allocateDuring: [ Array with: #committed ]) ].
-	self assert: #(1 1) equals: (Array with: (first at: 1) with: (second at: 1)).
+	self assert: #(1 1) asArray equals: (Array with: (first at: 1) with: (second at: 1)).
 	self assert: #committed equals: ((holder at: 1) at: 1).
 	[ Transaction atomic: [
 		first at: 1 put: 2.
 		second at: 1 put: 2.
 		holder at: 1 put: (shared allocateDuring: [ Array with: #discarded ]).
 		Error signal: 'abort' ] ] on: Error do: [ :e | e return: nil ].
-	self assert: #(1 1) equals: (Array with: (first at: 1) with: (second at: 1)).
+	self assert: #(1 1) asArray equals: (Array with: (first at: 1) with: (second at: 1)).
 	self assert: #committed equals: ((holder at: 1) at: 1)
 ]
 
@@ -359,7 +359,7 @@ SharedRegionTest >> testLendingInsideATransactionGrantsTransactionLocally [
 				under: (BorrowRequest exclusiveEach: { footprint })) first.
 		  SharedRegionTest faultOf: [ shared control wholeRegionFootprint ].
 		  SharedRegionTest faultOf: [ TaskScope run: [ :scope | scope join ] ] } ].
-	self assert: #(42 #TransactionEffectError #TransactionEffectError) equals: answers.
+	self assert: #(42 #TransactionEffectError #TransactionEffectError) asArray equals: answers.
 	self assert: 41 equals: (object at: 1).
 	self assert: 2 equals: (object at: 2)
 ]

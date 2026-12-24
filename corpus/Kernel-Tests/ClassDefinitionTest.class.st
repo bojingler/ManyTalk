@@ -77,7 +77,7 @@ ClassDefinitionTest >> testAnIdentityClassIsDefinedInitialisedSealedAndBoundLast
 	self assert: class isClass.
 	self assert: name equals: class name.
 	self assert: class superclass == IdentityObject.
-	self assert: #(#alpha #beta) equals: (class instanceVariableNames collect: [ :each | each asSymbol ]) asArray.
+	self assert: #(#alpha #beta) asArray equals: (class instanceVariableNames collect: [ :each | each asSymbol ]) asArray.
 	self assert: 'a class defined at run time' equals: class comment.
 	self assert: #'Kernel-Tests' equals: class package.
 	self assert: (RuntimeDiagnostics classTableIncludes: class).
@@ -1016,7 +1016,7 @@ ClassDefinitionTest >> testAValueClassIsDefinedThroughTheManager [
 	self assert: #value equals: result classKind.
 	class := Smalltalk at: name.
 	self assert: class isValueClass.
-	self assert: #(#x #y) equals: (class valueDescriptor fieldNames collect: [ :each | each asSymbol ]) asArray.
+	self assert: #(#x #y) asArray equals: (class valueDescriptor fieldNames collect: [ :each | each asSymbol ]) asArray.
 	p := class x: 1 y: 2.
 	q := class x: 1 y: 3.
 	self assert: p isValue.
@@ -1030,7 +1030,7 @@ ClassDefinitionTest >> testAValueClassIsDefinedThroughTheManager [
 		methods: { { #instance. '= other ^ true'. #comparing } }).
 	self assert: #refused equals: refused tag.
 	self assert: #ProtectedSemanticsError equals: refused reason.
-	self assert: #(#=) equals: refused properties.
+	self assert: #(#=) asArray equals: refused properties.
 	self deny: (Smalltalk includesKey: refusedName)
 ]
 
@@ -1105,9 +1105,9 @@ ClassDefinitionTest >> testANewVersionOfAValueClassRetainsTheOldClassDescriptorA
 	self deny: new == old.
 	self assert: name equals: new name.
 	self deny: new valueDescriptor == oldDescriptor.
-	self assert: #(#amount #currency) equals: (new valueDescriptor fieldNames collect: [ :each | each asSymbol ]) asArray.
+	self assert: #(#amount #currency) asArray equals: (new valueDescriptor fieldNames collect: [ :each | each asSymbol ]) asArray.
 	self assert: oldDescriptor == old valueDescriptor.
-	self assert: #(#amount) equals: (old valueDescriptor fieldNames collect: [ :each | each asSymbol ]) asArray.
+	self assert: #(#amount) asArray equals: (old valueDescriptor fieldNames collect: [ :each | each asSymbol ]) asArray.
 	self assert: a class == old.
 	self assert: a = b.
 	self assert: hash equals: a hash.
@@ -1230,23 +1230,23 @@ ClassDefinitionTest >> testRefusedHeaderChangesLeaveTheClassAsItWas [
 	  (', #superclass : #IdentityObject' , keys , ', #package : #NoSuchPackageAnywhere') -> #(#package) } do: [ :each |
 		refusal := self refusalOf: (ClassUpdate className: name definition: (self header: name keys: each key) comment: nil).
 		self assert: #refused equals: refusal tag.
-		self assert: each value equals: refusal properties asArray.
+		self assert: each value asArray equals: refusal properties asArray.
 		self assert: refusal classification isRefused ].
 	refusal := self refusalOf: (ClassUpdate className: name definition: (self header: (self freshName: 'C82Other') keys: ', #superclass : #IdentityObject' , keys) comment: nil).
-	self assert: #(#name) equals: refusal properties asArray.
+	self assert: #(#name) asArray equals: refusal properties asArray.
 	refusal := self refusalOf: (ClassUpdate className: name definition: (self header: name keys: ', #superclass : #IdentityObject, #instVars : [ ''alpha'', ''beta'' ]') comment: nil).
 	self assert: #refused equals: refusal tag.
-	self assert: #(#instanceVariables) equals: refusal properties asArray.
+	self assert: #(#instanceVariables) asArray equals: refusal properties asArray.
 	self assert: refusal classification isDescriptorChanging.
 	self assert: refusal classification newVersionPossible.
 	kernel := (ToolSession on: nil) definitionOf: OrderedCollection.
 	refusal := self refusalOf: (ClassUpdate className: #OrderedCollection definition: (kernel copyFrom: 1 to: kernel size - 1) , ', #package : #''Kernel-Objects'' }' comment: nil).
 	self assert: #refused equals: refusal tag.
-	self assert: #(#package) equals: refusal properties asArray.
+	self assert: #(#package) asArray equals: refusal properties asArray.
 	self assert: #'Kernel-Collections' equals: OrderedCollection package.
 	self assert: epoch equals: RuntimeDiagnostics codeModificationEpoch.
 	self assert: (Smalltalk at: name) == class.
-	self assert: #(#alpha) equals: (class instanceVariableNames collect: [ :each | each asSymbol ]) asArray.
+	self assert: #(#alpha) asArray equals: (class instanceVariableNames collect: [ :each | each asSymbol ]) asArray.
 	result := PackageManager apply: (ClassUpdate className: name definition: (self header: name keys: ', #superclass : #IdentityObject' , keys , ', #category : ''C82-Kept''') comment: 'kept, its category changed').
 	self assert: #classChanged equals: result kind.
 	self assert: epoch < result epoch.

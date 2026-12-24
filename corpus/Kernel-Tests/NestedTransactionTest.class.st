@@ -159,7 +159,7 @@ NestedTransactionTest >> testAMergedLayersWritesCommitWithTheEnclosingTransactio
 	self assert: 2 equals: (cell at: 1).
 	self assert: 2 equals: lexical.
 	RuntimeDiagnostics collectGarbage.
-	self assert: #(#allocatedInTheLayer) equals: (older at: 2)
+	self assert: #(#allocatedInTheLayer) asArray equals: (older at: 2)
 ]
 
 { #category : #'tests - discard' }
@@ -198,7 +198,7 @@ NestedTransactionTest >> testADiscardedLayerLeavesTheStateAtItsEntry [
 			at: 4 put: (cell at: 1); at: 5 put: lexical; at: 6 put: local value;
 			at: 7 put: binding isBound; at: 8 put: Processor activeProcess name = name;
 			yourself ].
-	self assert: #(#outer #before #outer 1 1 #outer false true) equals: report.
+	self assert: #(#outer #before #outer 1 1 #outer false true) asArray equals: report.
 	self assert: Error equals: received class.
 	self assert: 'discarded' equals: received messageText.
 	self assert: #outer equals: (older at: 1).
@@ -289,7 +289,7 @@ NestedTransactionTest >> testTransfersOutOfALayerMergeIt [
 		[ count := count + 1. count < 2 ifTrue: [ ZeroDivide new signal ]. count ]
 			on: ZeroDivide
 			do: [ :e | Transaction atomicNested: [ older at: 3 put: #retried. e retry ] ] ]).
-	self assert: #(#returned #handler #retried) equals: older
+	self assert: #(#returned #handler #retried) asArray equals: older
 ]
 
 { #category : #'tests - merge' }
@@ -310,7 +310,7 @@ NestedTransactionTest >> testNestedLayersMergeAndDiscardEachInTurn [
 				cell at: 1 put: 3.
 				Transaction atomicNested: [ owned at: 4 put: 4. cell at: 1 put: 4 ].
 				1 / 0 ] ] on: ZeroDivide do: [ :e | owned at: 3 put: (cell at: 1) ] ] ].
-	self assert: #(1 2 2 nil) equals: owned.
+	self assert: #(1 2 2 nil) asArray equals: owned.
 	self assert: 2 equals: (cell at: 1)
 ]
 
@@ -326,7 +326,7 @@ NestedTransactionTest >> testRegistrationsOfADiscardedLayerAreDropped [
 		[ Transaction atomicNested: [ Transaction afterCommit: [ log add: #discarded ]. 1 / 0 ] ]
 			on: ZeroDivide do: [ :e | nil ].
 		Transaction atomicNested: [ Transaction afterCommit: [ log add: #merged ] ] ].
-	self assert: #(#outer #merged) equals: log asArray
+	self assert: #(#outer #merged) asArray equals: log asArray
 ]
 
 { #category : #'tests - discard' }
@@ -436,8 +436,8 @@ NestedTransactionTest >> testOuterAndPassBelowALayerAreRefusedInsideIt [
 				e return: refused , { crossed } ] ]
 			on: ZeroDivide
 			do: [ :e | e return: #outerHandlerRan ] ].
-	self assert: #(#refused #refused #crossed) equals: outcome.
-	self assert: #(#merged #entry) equals: owned
+	self assert: #(#refused #refused #crossed) asArray equals: outcome.
+	self assert: #(#merged #entry) asArray equals: owned
 ]
 
 { #category : #'tests - reservation' }
@@ -456,7 +456,7 @@ NestedTransactionTest >> testAnEntryWithoutItsReservationIsRefusedBeforeEffect [
 				on: ResourceExhausted do: [ :e | e return: #exhausted ].
 			Array with: refused with: (owned at: 1) with: (Transaction atomicNested: [ #reservedAnew ]) ] ].
 	self assert: fired.
-	self assert: #(#exhausted #outer #reservedAnew) equals: outcome.
+	self assert: #(#exhausted #outer #reservedAnew) asArray equals: outcome.
 	self assert: 0 equals: (self arrivalsAt: #ranWithoutReservation).
 	self assert: 1 equals: (self arrivalsAt: #nestedEntered).
 	self assert: #outer equals: (owned at: 1)
@@ -531,8 +531,8 @@ NestedTransactionTest >> testAUnitTheEnclosingTransactionLoggedComesBackToItsVal
 			older at: 1 put: #layer.
 			older at: 2 put: #layer.
 			1 / 0 ] ] on: ZeroDivide do: [ :e | Array with: (older at: 1) with: (older at: 2) ] ].
-	self assert: #(#outer #merged) equals: seen.
-	self assert: #(#outer #merged) equals: older
+	self assert: #(#outer #merged) asArray equals: seen.
+	self assert: #(#outer #merged) asArray equals: older
 ]
 
 { #category : #'tests - filter and redo' }
@@ -632,7 +632,7 @@ NestedTransactionTest >> testAContextReifiedInsideALayerOutlivesItsDiscard [
 			depth := 0.
 			[ context isNil ] whileFalse: [ depth := depth + 1. context := context sender ].
 			depth ] ].
-	self assert: #(#discarded #frame) equals: outcome
+	self assert: #(#discarded #frame) asArray equals: outcome
 ]
 
 { #category : #'tests - ownership' }
@@ -650,7 +650,7 @@ NestedTransactionTest >> testConstructionStorageOfTheEnclosingTransactionIsNotCo
 		built := Transaction atomicNested: [ ReferenceFreeLinkFixture payload: #layer next: nil ].
 		storage complete.
 		Array with: refused with: completedInside with: storage isCompleted with: built isCompleted with: built payload ].
-	self assert: #(#refused false true true #layer) equals: outcome
+	self assert: #(#refused false true true #layer) asArray equals: outcome
 ]
 
 { #category : #'tests - witness' }

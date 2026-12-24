@@ -308,7 +308,7 @@ Level0BarrierTest >> testAManagedStoreResolvesFirst [
 Level0BarrierTest >> testABlocksCaptureResolvesFirst [
 	"E.1 row 11, a block's capture of a deferred binding (§25.2): the collect:'s block resolves
 	the binding before it exists."
-	self passesOfBody: #blockCaptureAs: as: 'barrier11' answering: #(500501 500502)
+	self passesOfBody: #blockCaptureAs: as: 'barrier11' answering: #(500501 500502) asArray
 ]
 
 { #category : #tests }

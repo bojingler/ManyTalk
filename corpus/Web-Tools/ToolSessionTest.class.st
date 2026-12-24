@@ -327,7 +327,7 @@ ToolSessionTest >> testM7OperationsAreUnavailableUntilTheirSlices [
 	(D37, question 6): inspect.elements, the last unavailable name, and diag.workers,
 	lifecycle.actors and lifecycle.closeActor, which were unknown until then. None is unavailable
 	or unknown now."
-	self assert: #() equals: ToolSession unavailableOperations asArray.
+	self assert: #() asArray equals: ToolSession unavailableOperations asArray.
 	#('inspect.elements' 'diag.workers' 'lifecycle.actors' 'lifecycle.closeActor') doWithIndex: [ :op :i |
 		| reply tag |
 		reply := self replyTo: '{"id": ', i printString, ', "op": "', op, '", "args": {}}'.
@@ -400,7 +400,7 @@ ToolSessionTest >> testKeepsTheRegionsItsEvaluationsAnswer [
 	self assert: (region at: 'owner').
 	self deny: (region at: 'sealed').
 	self assert: ((((replies at: 1) at: 'result') at: 'printString') includesSubstring: (region at: 'id') printString).
-	self assert: #() equals: (region at: 'grants').
+	self assert: #() asArray equals: (region at: 'grants').
 	registrations := region at: 'registrations'.
 	self assert: 2 equals: registrations size.
 	subregion := registrations detect: [ :each | (each at: 'kind') = 'subregion' ].
@@ -466,8 +466,8 @@ ToolSessionTest >> testKeepsASharedRegionItManages [
 	self assert: 2 equals: (regions at: 'regions') size.
 	shared := (regions at: 'regions') first.
 	owned := (regions at: 'regions') last.
-	self assert: #('grants' 'id' 'kind' 'managed' 'registrations' 'sealed') equals: (self keysOf: shared).
-	self assert: #('grants' 'id' 'kind' 'owner' 'registrations' 'sealed') equals: (self keysOf: owned).
+	self assert: #('grants' 'id' 'kind' 'managed' 'registrations' 'sealed') asArray equals: (self keysOf: shared).
+	self assert: #('grants' 'id' 'kind' 'owner' 'registrations' 'sealed') asArray equals: (self keysOf: owned).
 	self assert: 'shared' equals: (shared at: 'kind').
 	self assert: 'owned' equals: (owned at: 'kind').
 	self assert: (shared at: 'managed').
@@ -475,9 +475,9 @@ ToolSessionTest >> testKeepsASharedRegionItManages [
 	sharedId := session keptRegions last descriptor regionId.
 	self assert: sharedId equals: (shared at: 'id').
 	self deny: (owned at: 'id') = sharedId.
-	self assert: #() equals: (shared at: 'grants').
+	self assert: #() asArray equals: (shared at: 'grants').
 	registrations := shared at: 'registrations'.
-	self assert: #('range' 'subregion') equals: (registrations collect: [ :each | each at: 'kind' ]) sorted.
+	self assert: #('range' 'subregion') asArray equals: (registrations collect: [ :each | each at: 'kind' ]) sorted.
 	self assert: (registrations allSatisfy: [ :each | each at: 'valid' ]).
 	range := registrations detect: [ :each | (each at: 'kind') = 'range' ].
 	self assert: { 1. 4. 'Array' } equals: { range at: 'first'. range at: 'length'. range at: 'target' }.
@@ -508,12 +508,12 @@ ToolSessionTest >> testKeepsASharedRegionItManages [
 	self assert: 2 equals: (lent at: 'registrations') size.
 	self assert: 1 equals: (lent at: 'grants') size.
 	grant := (lent at: 'grants') first.
-	self assert: #('footprintKind' 'holderPid' 'mode' 'state') equals: (self keysOf: grant).
+	self assert: #('footprintKind' 'holderPid' 'mode' 'state') asArray equals: (self keysOf: grant).
 	self assert: { 'exclusive'. 'subregion'. holderPid. 'active' }
 		equals: { grant at: 'mode'. grant at: 'footprintKind'. grant at: 'holderPid'. grant at: 'state' }.
-	self assert: #() equals: (((lending at: 'regions') last) at: 'grants').
+	self assert: #() asArray equals: (((lending at: 'regions') last) at: 'grants').
 	after := (session regionsDescription at: 'regions') first.
-	self assert: #() equals: (after at: 'grants').
+	self assert: #() asArray equals: (after at: 'grants').
 	self assert: 2 equals: (after at: 'registrations') size
 ]
 
@@ -531,7 +531,7 @@ ToolSessionTest >> testDescribesASharedRegionItDoesNotManage [
 	regions := (replies at: 2) at: 'result'.
 	self assert: 1 equals: (regions at: 'kept').
 	region := (regions at: 'regions') first.
-	self assert: #('grants' 'id' 'kind' 'managed' 'registrations' 'sealed') equals: (self keysOf: region).
+	self assert: #('grants' 'id' 'kind' 'managed' 'registrations' 'sealed') asArray equals: (self keysOf: region).
 	self assert: { 'shared'. false. false. nil. nil. nil }
 		equals: { region at: 'kind'. region at: 'managed'. region at: 'sealed'. region at: 'id'. region at: 'registrations'. region at: 'grants' }.
 	kept := session keptRegions first.
@@ -589,9 +589,9 @@ ToolSessionTest >> testShowsNoAttemptOfASharedRegion [
 		self assert: #held equals: holder value ].
 	self assert: 1 equals: (description at: 'kept').
 	region := (description at: 'regions') first.
-	self assert: #('grants' 'id' 'kind' 'managed' 'registrations' 'sealed') equals: (self keysOf: region).
+	self assert: #('grants' 'id' 'kind' 'managed' 'registrations' 'sealed') asArray equals: (self keysOf: region).
 	self assert: (region at: 'managed').
-	self assert: #() equals: (region at: 'grants').
+	self assert: #() asArray equals: (region at: 'grants').
 	self assert: 1 equals: (region at: 'registrations') size.
 	self assert: (self attemptNamed: 'toolSharedAttempt' in: attempts) notNil.
 	self assert: #tentative equals: ((box at: 1) at: 1)
@@ -717,7 +717,7 @@ ToolSessionTest >> testReadsDiagnosticRecordsItDoesNotKnow [
 	self assert: 4096 equals: (record at: 'transaction').
 	self assert: 'process' equals: (record at: 'regionKind').
 	self assert: 31 equals: (record at: 'regionId').
-	self assert: #('a' 1) equals: (record at: 'field10').
+	self assert: #('a' 1) asArray equals: (record at: 'field10').
 	self assert: '<OrderedCollection>' equals: (record at: 'field11').
 	self deny: ((Json render: record) includesSubstring: 'contents')
 ]
@@ -885,9 +885,9 @@ ToolSessionTest >> testShowsNoAttemptUnderLifecycle [
 		Checkpoint reach: #toolLifecycleLooked.
 		self assert: #held equals: holder value ].
 	self assert: 4 equals: replies size.
-	self assert: #('name' 'priority') equals: ((replies at: 1) at: 'result') keys sorted asArray.
-	self assert: #('kept' 'limit' 'regions') equals: ((replies at: 2) at: 'result') keys sorted asArray.
-	self assert: #() equals: (((replies at: 2) at: 'result') at: 'regions').
+	self assert: #('name' 'priority') asArray equals: ((replies at: 1) at: 'result') keys sorted asArray.
+	self assert: #('kept' 'limit' 'regions') asArray equals: ((replies at: 2) at: 'result') keys sorted asArray.
+	self assert: #() asArray equals: (((replies at: 2) at: 'result') at: 'regions').
 	self assert: 'unknownOperation' equals: (((replies at: 3) at: 'error') at: 'tag').
 	self assert: (self attemptNamed: 'toolLifecycleHeld' in: ((replies at: 4) at: 'result')) notNil
 ]
@@ -1064,8 +1064,8 @@ ToolSessionTest >> testDescribesAValueClass [
 	self assert: (result at: 'package') equals: 'Kernel-Numbers'.
 	self assert: (result at: 'kind') equals: 'value'.
 	self assert: (result at: 'comment') size > 0.
-	self assert: (result at: 'fields') equals: #('numerator' 'denominator').
-	self assert: (result at: 'equalityKey') equals: #('numerator' 'denominator').
+	self assert: (result at: 'fields') equals: #('numerator' 'denominator') asArray.
+	self assert: (result at: 'equalityKey') equals: #('numerator' 'denominator') asArray.
 	self assert: (result at: 'domain') equals: 'numeric'.
 	self assert: ((result at: 'definition') includesSubstring: '#name : #Fraction').
 	self assert: ((result at: 'definition') includesSubstring: '#fields : [ #numerator, #denominator ]').
@@ -1078,8 +1078,8 @@ ToolSessionTest >> testDescribesAnExceptionClass [
 	| result schema |
 	result := (self replyTo: '{"id": 1, "op": "code.class", "args": {"name": "ZeroDivide"}}') at: 'result'.
 	self assert: (result at: 'kind') equals: 'identity'.
-	self assert: (result at: 'instanceVariableNames') equals: #('dividend').
-	self assert: (result at: 'classVariableNames') equals: #().
+	self assert: (result at: 'instanceVariableNames') equals: #('dividend') asArray.
+	self assert: (result at: 'classVariableNames') equals: #() asArray.
 	schema := result at: 'escapeSchema'.
 	self assert: (schema at: 'tag') equals: 'ZeroDivide'.
 	self assert: (schema at: 'delivery') equals: 'typed'.
@@ -1118,7 +1118,7 @@ ToolSessionTest >> testAnswersMethodSources [
 	self assert: ((result at: 'source') beginsWith: '+ aNumber').
 	self assert: (result at: 'category') equals: 'arithmetic'.
 	self assert: (result at: 'primitive') equals: 'integerArithmetic'.
-	self assert: (result at: 'pragmas') equals: #().
+	self assert: (result at: 'pragmas') equals: #() asArray.
 	self assert: (result at: 'epoch') isInteger.
 	self assert: (result at: 'epoch') <= RuntimeDiagnostics codeModificationEpoch.
 	result := (self replyTo: '{"id": 2, "op": "code.source", "args": {"class": "ValueEqualityTest", "side": "instance", "selector": "testIdenticalFieldsUnequal"}}') at: 'result'.
@@ -1126,7 +1126,7 @@ ToolSessionTest >> testAnswersMethodSources [
 	pragmas := result at: 'pragmas'.
 	self assert: pragmas size equals: 1.
 	self assert: ((pragmas at: 1) at: 'selector') equals: 'conforms:'.
-	self assert: ((pragmas at: 1) at: 'arguments') equals: #('''F-34.3-047''').
+	self assert: ((pragmas at: 1) at: 'arguments') equals: #('''F-34.3-047''') asArray.
 	result := (self replyTo: '{"id": 3, "op": "code.source", "args": {"class": "TestCase", "side": "class", "selector": "run"}}') at: 'result'.
 	self assert: ((result at: 'source') beginsWith: 'run')
 ]
@@ -1205,9 +1205,9 @@ ToolSessionTest >> testShowsAFamilyAsATreeAndItsLocalGrantOnlyAsDiagnostics [
 	region := (description at: 'regions') first.
 	self assert: 1 equals: (region at: 'grants') size.
 	lent := (region at: 'grants') first.
-	self assert: #('footprintKind' 'holderPid' 'mode' 'state') equals: (self keysOf: lent).
+	self assert: #('footprintKind' 'holderPid' 'mode' 'state') asArray equals: (self keysOf: lent).
 	self assert: (owner at: 'pid') equals: (lent at: 'holderPid').
-	self assert: #('name' 'priority') equals: (self keysOf: ((self replyTo: '{"id": 4, "op": "lifecycle.self", "args": {}}') at: 'result'))
+	self assert: #('name' 'priority') asArray equals: (self keysOf: ((self replyTo: '{"id": 4, "op": "lifecycle.self", "args": {}}') at: 'result'))
 ]
 
 { #category : #tests }
@@ -1226,10 +1226,10 @@ ToolSessionTest >> testOrdersTheAttemptsAsTheirFamiliesTree [
 		{ 31. 'nested'. 0. #parked. #checkpoint. 0. 0. 0. 0. 1. 21. 0. #head. #running. nil. 0. nil } }
 		collect: [ :each | session describeAttempt: each ].
 	ordered := session treeOf: records.
-	self assert: #('outer' 'first' 'second' 'nested' 'other' 'stray') equals: (ordered collect: [ :each | each at: 'name' ]).
-	self assert: #(0 1 1 2 0 0) equals: (ordered collect: [ :each | each at: 'depth' ]).
-	self assert: #(20 21) equals: (((ordered at: 1) at: 'family') at: 'members').
-	self assert: #(31) equals: (((ordered at: 3) at: 'family') at: 'members').
+	self assert: #('outer' 'first' 'second' 'nested' 'other' 'stray') asArray equals: (ordered collect: [ :each | each at: 'name' ]).
+	self assert: #(0 1 1 2 0 0) asArray equals: (ordered collect: [ :each | each at: 'depth' ]).
+	self assert: #(20 21) asArray equals: (((ordered at: 1) at: 'family') at: 'members').
+	self assert: #(31) asArray equals: (((ordered at: 3) at: 'family') at: 'members').
 	self assert: 10 equals: (((ordered at: 1) at: 'family') at: 'owner').
 	self assert: false equals: (((ordered at: 1) at: 'family') at: 'doomed').
 	self assert: 'failed' equals: ((ordered at: 2) at: 'outcome').
@@ -1241,7 +1241,7 @@ ToolSessionTest >> testAnswersTheCollectionDiagnostics [
 	"diag.collections (ADR-021 D.7, E.1; section 29.1, section 31; slice WS-E8.4): RuntimeDiagnostics collections under its five names — the collections so far, the total and the longest pause in milliseconds, the words the last left live, the root slots it visited — and since slice WS-E11 the eleven of the collections by trigger and by pause, counts only; a collection run meanwhile is counted, its pause within the total."
 	| before after |
 	before := (self replyTo: '{"id": 1, "op": "diag.collections", "args": {}}') at: 'result'.
-	self assert: #('byBackstop' 'byIdle' 'byLocalSpaceFull' 'byRequest' 'bySave' 'byThreshold' 'count' 'lastLiveWords' 'lastRootsVisited' 'maxMillis' 'pauses10To50Ms' 'pauses1To10Ms' 'pauses50To100Ms' 'pausesBelow1Ms' 'pausesFrom100Ms' 'totalMillis') equals: (self keysOf: before).
+	self assert: #('byBackstop' 'byIdle' 'byLocalSpaceFull' 'byRequest' 'bySave' 'byThreshold' 'count' 'lastLiveWords' 'lastRootsVisited' 'maxMillis' 'pauses10To50Ms' 'pauses1To10Ms' 'pauses50To100Ms' 'pausesBelow1Ms' 'pausesFrom100Ms' 'totalMillis') asArray equals: (self keysOf: before).
 	RuntimeDiagnostics collectGarbage.
 	after := (self replyTo: '{"id": 2, "op": "diag.collections", "args": {}}') at: 'result'.
 	self assert: (after at: 'count') isInteger.
@@ -1262,7 +1262,7 @@ ToolSessionTest >> testAnswersTheLogicalStackOfAFailedEvaluation [
 	self assert: stack notEmpty.
 	self assert: stack size <= ToolSession stackLimit.
 	stack do: [ :each |
-		self assert: #('className' 'isBlock' 'selector') equals: (self keysOf: each).
+		self assert: #('className' 'isBlock' 'selector') asArray equals: (self keysOf: each).
 		self assert: (each at: 'className') isString.
 		self assert: (each at: 'selector') isString.
 		self assert: ((each at: 'isBlock') == true or: [ (each at: 'isBlock') == false ]) ].
@@ -1320,9 +1320,9 @@ ToolSessionTest >> testWritesTheSourcesAfterASaveAndARemoval [
 	connection queue: (self saveRequest: 2 class: 'ToolSessionEditFixture' side: 'instance' source: 'toolWrittenSave ^' category: 'checks' epoch: nil).
 	session step; step.
 	save := (connection sentObjects at: 1) at: 'result'.
-	self assert: #('category' 'epoch' 'selector' 'warnings' 'written') equals: (self keysOf: save).
-	self assert: #('Web-Tools/ToolSessionEditFixture.class.st') equals: (save at: 'written').
-	self assert: #() equals: (save at: 'warnings').
+	self assert: #('category' 'epoch' 'selector' 'warnings' 'written') asArray equals: (self keysOf: save).
+	self assert: #('Web-Tools/ToolSessionEditFixture.class.st') asArray equals: (save at: 'written').
+	self assert: #() asArray equals: (save at: 'warnings').
 	text := files textAt: path.
 	self assert: (text includesSubstring: 'ToolSessionEditFixture >> toolWrittenSave [').
 	refusal := (connection sentObjects at: 2) at: 'error'.
@@ -1331,8 +1331,8 @@ ToolSessionTest >> testWritesTheSourcesAfterASaveAndARemoval [
 	connection queue: '{"id": 3, "op": "code.removeMethod", "args": {"class": "ToolSessionEditFixture", "side": "instance", "selector": "toolWrittenSave"}}'.
 	session step.
 	removal := (connection sentObjects at: 3) at: 'result'.
-	self assert: #('epoch' 'warnings' 'written') equals: (self keysOf: removal).
-	self assert: #('Web-Tools/ToolSessionEditFixture.class.st') equals: (removal at: 'written').
+	self assert: #('epoch' 'warnings' 'written') asArray equals: (self keysOf: removal).
+	self assert: #('Web-Tools/ToolSessionEditFixture.class.st') asArray equals: (removal at: 'written').
 	self deny: ((files textAt: path) includesSubstring: 'toolWrittenSave').
 	self assert: (files textAt: path) equals: ((ToolSession on: nil) tonelOfClass: ToolSessionEditFixture) ]
 		ensure: [ self removeSelector: #toolWrittenSave from: ToolSessionEditFixture ]
@@ -1350,7 +1350,7 @@ ToolSessionTest >> testReportsAFileNotWrittenAsAWarning [
 	connection queue: (self saveRequest: 1 class: 'ToolSessionEditFixture' side: 'instance' source: 'toolUnwritten ^ #kept' category: 'checks' epoch: nil).
 	session step.
 	reply := (connection sentObjects at: 1) at: 'result'.
-	self assert: #() equals: (reply at: 'written').
+	self assert: #() asArray equals: (reply at: 'written').
 	self assert: 1 equals: (reply at: 'warnings') size.
 	self assert: (((reply at: 'warnings') at: 1) beginsWith: 'Web-Tools/ToolSessionEditFixture.class.st was not written').
 	self assert: #kept equals: ToolSessionEditFixture new toolUnwritten ]
@@ -1418,11 +1418,11 @@ ToolSessionTest >> testSavesAMethodThroughTheCodeModificationPath [
 	connection queue: '{"id": 2, "op": "code.source", "args": {"class": "ToolSessionEditFixture", "side": "instance", "selector": "toolSaved"}}'.
 	session step; step.
 	reply := (connection sentObjects at: 1) at: 'result'.
-	self assert: #('category' 'epoch' 'selector' 'warnings') equals: (self keysOf: reply).
+	self assert: #('category' 'epoch' 'selector' 'warnings') asArray equals: (self keysOf: reply).
 	self assert: 'toolSaved' equals: (reply at: 'selector').
 	self assert: 'checks' equals: (reply at: 'category').
 	self assert: (reply at: 'epoch') isInteger.
-	self assert: #() equals: (reply at: 'warnings').
+	self assert: #() asArray equals: (reply at: 'warnings').
 	self assert: #saved equals: ToolSessionEditFixture new toolSaved.
 	source := (connection sentObjects at: 2) at: 'result'.
 	self assert: ((source at: 'source') beginsWith: 'toolSaved').
@@ -1446,7 +1446,7 @@ ToolSessionTest >> testReportsACompileErrorAtItsPosition [
 	reply := self replyTo: (self saveRequest: 1 class: 'ToolSessionEditFixture' side: 'instance' source: 'toolBroken
 	^ bar baz' category: 'checks' epoch: nil).
 	error := reply at: 'error'.
-	self assert: #('column' 'line' 'tag' 'text') equals: (self keysOf: error).
+	self assert: #('column' 'line' 'tag' 'text') asArray equals: (self keysOf: error).
 	self assert: 'compileFailed' equals: (error at: 'tag').
 	self assert: 2 equals: (error at: 'line').
 	self assert: 4 equals: (error at: 'column').
@@ -1471,7 +1471,7 @@ ToolSessionTest >> testRefusesAStaleSave [
 	connection queue: (self saveRequest: 3 class: 'ToolSessionEditFixture' side: 'instance' source: 'toolStale ^ 3' category: 'checks' epoch: loaded).
 	session step.
 	reply := connection sentObjects at: 3.
-	self assert: #('epoch' 'tag' 'text') equals: (self keysOf: (reply at: 'error')).
+	self assert: #('epoch' 'tag' 'text') asArray equals: (self keysOf: (reply at: 'error')).
 	self assert: 'stale' equals: ((reply at: 'error') at: 'tag').
 	self assert: ((reply at: 'error') at: 'epoch') isInteger.
 	self assert: 2 equals: ToolSessionEditFixture new toolStale.
@@ -1495,10 +1495,10 @@ ToolSessionTest >> testRefusesAProtectedSelectorOfAValueClass [
 	| reply error |
 	reply := self replyTo: (self saveRequest: 1 class: 'ToolSessionValueFixture' side: 'instance' source: '= other ^ true' category: 'comparing' epoch: nil).
 	error := reply at: 'error'.
-	self assert: #('properties' 'reason' 'tag' 'text') equals: (self keysOf: error).
+	self assert: #('properties' 'reason' 'tag' 'text') asArray equals: (self keysOf: error).
 	self assert: 'refused' equals: (error at: 'tag').
 	self assert: 'ProtectedSemanticsError' equals: (error at: 'reason').
-	self assert: #('=') equals: (error at: 'properties').
+	self assert: #('=') asArray equals: (error at: 'properties').
 	self assert: ((error at: 'text') includesSubstring: 'ProtectedSemanticsError').
 	self deny: (ToolSessionValueFixture includesSelector: #=).
 	self assert: (ToolSessionValueFixture x: 1) = (ToolSessionValueFixture x: 1).
@@ -1520,7 +1520,7 @@ ToolSessionTest >> testRefusesASaveInsideATransaction [
 	self deny: (ToolSessionEditFixture includesSelector: #toolInTransaction).
 	self assert: 'refused' equals: (((replies at: 2) at: 'error') at: 'tag').
 	self assert: 'TransactionEffectError' equals: (((replies at: 2) at: 'error') at: 'reason').
-	self assert: #('original') equals: (((replies at: 2) at: 'error') at: 'properties').
+	self assert: #('original') asArray equals: (((replies at: 2) at: 'error') at: 'properties').
 	self assert: (ToolSessionEditFixture includesSelector: #original)
 ]
 
@@ -1538,7 +1538,7 @@ ToolSessionTest >> testRemovesAMethod [
 	saved := (replies at: 1) at: 'result'.
 	self deny: (ToolSessionEditFixture class includesSelector: #toolRemoved).
 	removed := (replies at: 2) at: 'result'.
-	self assert: #('epoch') equals: (self keysOf: removed).
+	self assert: #('epoch') asArray equals: (self keysOf: removed).
 	self assert: (removed at: 'epoch') > (saved at: 'epoch').
 	self assert: 'notFound' equals: (((replies at: 3) at: 'error') at: 'tag').
 	self assert: 'notFound' equals: (((replies at: 4) at: 'error') at: 'tag').
@@ -1565,8 +1565,8 @@ ToolSessionTest >> testPushesCodeChangesToSubscribedSessions [
 	self assert: watcher pump.
 	events := (connection sentObjects select: [ :each | each includesKey: 'event' ]) collect: [ :each | each at: 'data' ].
 	events := events select: [ :each | (each at: 'selector') = 'toolAnnounced' ].
-	self assert: #('methodAdded' 'methodChanged' 'methodRemoved') equals: (events collect: [ :each | each at: 'kind' ]) asArray.
-	self assert: #('class' 'epoch' 'kind' 'selector' 'side') equals: (self keysOf: events first).
+	self assert: #('methodAdded' 'methodChanged' 'methodRemoved') asArray equals: (events collect: [ :each | each at: 'kind' ]) asArray.
+	self assert: #('class' 'epoch' 'kind' 'selector' 'side') asArray equals: (self keysOf: events first).
 	self assert: (events allSatisfy: [ :each | (each at: 'class') = 'ToolSessionEditFixture' and: [ (each at: 'side') = 'class' ] ]).
 	self assert: ((events at: 1) at: 'epoch') < ((events at: 2) at: 'epoch').
 	self assert: ((events at: 2) at: 'epoch') < ((events at: 3) at: 'epoch').
@@ -1607,8 +1607,8 @@ ToolSessionTest >> testStreamsChangesWithTheirSeqOriginAndPackage [
 	self assert: watcher pump.
 	events := (connection sentObjects select: [ :each | (each at: 'event' ifAbsent: [ nil ]) = 'changes.changed' ]) collect: [ :each | each at: 'data' ].
 	events := events select: [ :each | (each at: 'selector') = 'toolStreamed' ].
-	self assert: #('methodAdded' 'methodChanged') equals: (events collect: [ :each | each at: 'kind' ]) asArray.
-	self assert: #('class' 'epoch' 'kind' 'origin' 'package' 'selector' 'seq' 'side' 'time' 'workspace') equals: (self keysOf: events first).
+	self assert: #('methodAdded' 'methodChanged') asArray equals: (events collect: [ :each | each at: 'kind' ]) asArray.
+	self assert: #('class' 'epoch' 'kind' 'origin' 'package' 'selector' 'seq' 'side' 'time' 'workspace') asArray equals: (self keysOf: events first).
 	self assert: ((events at: 2) at: 'time') isInteger.
 	self assert: ((reply at: 'result') at: 'life') isInteger.
 	self assert: ((events at: 1) at: 'seq') + 1 <= ((events at: 2) at: 'seq').
@@ -1642,7 +1642,7 @@ ToolSessionTest >> testExportsAClassAndAPackageAsTonel [
 	"code.export { name } → { tonel, files } (D.1): a class's file in the corpus's form — the comment, the header, every own method under its category, the class side first — read back by the Rust Tonel reader as the corpus file; notFound and badRequest. The one tiny fixture class keeps the render light under GC stress (rendering is allocation-heavy); crates/manytalk/tests/export.rs covers a large class, a package's { tonel, files } and a cross-package extension file headless, where no GC stress applies."
 	| result file text |
 	result := (self replyTo: '{"id": 1, "op": "code.export", "args": {"name": "ToolSessionEditFixture"}}') at: 'result'.
-	self assert: #('files' 'tonel') equals: (self keysOf: result).
+	self assert: #('files' 'tonel') asArray equals: (self keysOf: result).
 	self assert: 1 equals: (result at: 'files') size.
 	file := (result at: 'files') first.
 	self assert: 'Web-Tools/ToolSessionEditFixture.class.st' equals: (file at: 'path').
@@ -1735,17 +1735,17 @@ ToolSessionTest >> testInspectsAValueWithItsDescriptor [
 	session := ToolSession on: connection.
 	ref := (self evaluate: '3/4' in: session) at: 'object'.
 	object := (self ask: session op: 'inspect.object' ref: ref) at: 'result'.
-	self assert: #('className' 'descriptor' 'hash' 'identityHash' 'isValue' 'kind' 'printString' 'ref' 'retired') equals: (self keysOf: object).
+	self assert: #('className' 'descriptor' 'hash' 'identityHash' 'isValue' 'kind' 'printString' 'ref' 'retired') asArray equals: (self keysOf: object).
 	self assert: { ref. 'Fraction'. 'value'. true. false. (3/4) printString }
 		equals: { object at: 'ref'. object at: 'className'. object at: 'kind'. object at: 'isValue'. object at: 'retired'. object at: 'printString' }.
 	self assert: (3/4) hash equals: (object at: 'hash').
 	self assert: (object at: 'hash') equals: (object at: 'identityHash').
 	descriptor := object at: 'descriptor'.
-	self assert: { 1. #('numerator' 'denominator'). #('numerator' 'denominator'). 'numeric' }
+	self assert: { 1. #('numerator' 'denominator') asArray. #('numerator' 'denominator') asArray. 'numeric' }
 		equals: { descriptor at: 'version'. descriptor at: 'fields'. descriptor at: 'equalityKey'. descriptor at: 'domain' }.
 	fields := (self ask: session op: 'inspect.fields' ref: ref) at: 'result'.
-	self assert: #('numerator' 'denominator') equals: (fields collect: [ :each | each at: 'name' ]).
-	self assert: #('3' '4') equals: (fields collect: [ :each | each at: 'printString' ]).
+	self assert: #('numerator' 'denominator') asArray equals: (fields collect: [ :each | each at: 'name' ]).
+	self assert: #('3' '4') asArray equals: (fields collect: [ :each | each at: 'printString' ]).
 	self assert: (fields allSatisfy: [ :each |
 		(each at: 'readable') and: [ (each at: 'className') = 'SmallInteger' and: [ (each includesKey: 'ref') not ] ] ])
 ]
@@ -1757,13 +1757,13 @@ ToolSessionTest >> testInspectsAnIdentityObjectAndNavigatesItsFields [
 	session := ToolSession on: connection.
 	ref := (self evaluate: 'OrderedCollection new add: 3; add: 4; yourself' in: session) at: 'object'.
 	object := (self ask: session op: 'inspect.object' ref: ref) at: 'result'.
-	self assert: #('className' 'hash' 'identityHash' 'isValue' 'kind' 'printString' 'ref' 'retired') equals: (self keysOf: object).
+	self assert: #('className' 'hash' 'identityHash' 'isValue' 'kind' 'printString' 'ref' 'retired') asArray equals: (self keysOf: object).
 	self assert: { 'OrderedCollection'. 'identity'. false. false. 'an OrderedCollection(3 4)' }
 		equals: { object at: 'className'. object at: 'kind'. object at: 'isValue'. object at: 'retired'. object at: 'printString' }.
 	self assert: session inspectedObjects last identityHash equals: (object at: 'identityHash').
 	self assert: (object at: 'hash') isInteger.
 	fields := (self ask: session op: 'inspect.fields' ref: ref) at: 'result'.
-	self assert: #('array' 'firstIndex' 'lastIndex') equals: (fields collect: [ :each | each at: 'name' ]).
+	self assert: #('array' 'firstIndex' 'lastIndex') asArray equals: (fields collect: [ :each | each at: 'name' ]).
 	array := fields first.
 	self assert: { 'Array'. true } equals: { array at: 'className'. array at: 'readable' }.
 	self assert: (array at: 'ref') isInteger.
@@ -1784,9 +1784,9 @@ ToolSessionTest >> testKindsOfInspectedObjects [
 		| ref |
 		ref := (self evaluate: source in: session) at: 'object'.
 		((self ask: session op: 'inspect.object' ref: ref) at: 'result') at: 'kind' ].
-	self assert: #('class' 'class' 'protocol' 'protocol' 'protocol' 'value' 'identity') equals: kinds.
+	self assert: #('class' 'class' 'protocol' 'protocol' 'protocol' 'value' 'identity') asArray equals: kinds.
 	future := (self evaluate: '[ 4 ] future' in: session) at: 'object'.
-	self assert: #() equals: ((self ask: session op: 'inspect.fields' ref: future) at: 'result')
+	self assert: #() asArray equals: ((self ask: session op: 'inspect.fields' ref: future) at: 'result')
 ]
 
 { #category : #tests }
@@ -1801,12 +1801,12 @@ ToolSessionTest >> testObservesTheIdOnRequestOnlyAndRefusesAValues [
 	self deny: (object includesKey: 'objectId').
 	first := (self ask: session op: 'inspect.id' ref: collection) at: 'result'.
 	second := (self ask: session op: 'inspect.id' ref: collection) at: 'result'.
-	self assert: #('id') equals: (self keysOf: first).
+	self assert: #('id') asArray equals: (self keysOf: first).
 	self assert: (first at: 'id') isInteger.
 	self assert: (first at: 'id') equals: (second at: 'id').
 	self assert: (session inspectedObjects detect: [ :each | each class == OrderedCollection ]) objectId equals: (first at: 'id').
 	refusal := (self ask: session op: 'inspect.id' ref: value) at: 'error'.
-	self assert: { 'refused'. 'MessageNotUnderstood'. #('objectId') }
+	self assert: { 'refused'. 'MessageNotUnderstood'. #('objectId') asArray }
 		equals: { refusal at: 'tag'. refusal at: 'reason'. refusal at: 'properties' }.
 	self assert: ((refusal at: 'text') includesSubstring: 'value')
 ]
@@ -1856,7 +1856,7 @@ ToolSessionTest >> testAnotherPrincipalsObjectIsNotReadable [
 	[ session := ToolSession on: connection.
 	holder := session handleFor: (ToolSessionInspectFixture holding: root).
 	fields := (self ask: session op: 'inspect.fields' ref: holder) at: 'result'.
-	self assert: #('held' 'count') equals: (fields collect: [ :each | each at: 'name' ]).
+	self assert: #('held' 'count') asArray equals: (fields collect: [ :each | each at: 'name' ]).
 	held := fields first.
 	self assert: { 'Array'. false. nil } equals: { held at: 'className'. held at: 'readable'. held at: 'printString' }.
 	self assert: (held at: 'ref') isInteger.
@@ -1934,8 +1934,8 @@ ToolSessionTest >> testMarksTheInstancesOfARetiredClass [
 	self assert: (old at: 'retired').
 	self deny: (new at: 'retired').
 	self assert: { name asString. name asString } equals: { old at: 'className'. new at: 'className' }.
-	self assert: #('a') equals: ((old at: 'descriptor') at: 'fields').
-	self assert: #('a' 'b') equals: ((new at: 'descriptor') at: 'fields').
+	self assert: #('a') asArray equals: ((old at: 'descriptor') at: 'fields').
+	self assert: #('a' 'b') asArray equals: ((new at: 'descriptor') at: 'fields').
 	self assert: ((old at: 'descriptor') at: 'domain') isInteger.
 	self deny: ((old at: 'descriptor') at: 'domain') = ((new at: 'descriptor') at: 'domain') ]
 		ensure: [ (Smalltalk includesKey: name) ifTrue: [ Smalltalk primRemoveKey: name ] ]
@@ -1952,7 +1952,7 @@ ToolSessionTest >> testDiagnosesTheOwnerOfAnInspectedObject [
 	ownRecord := (self ask: session op: 'diag.owner' ref: own) at: 'result'.
 	valueRecord := (self ask: session op: 'diag.owner' ref: value) at: 'result'.
 	classRecord := (self ask: session op: 'diag.owner' ref: class) at: 'result'.
-	self assert: #('actor' 'domain' 'pid' 'referenceFree') equals: (self keysOf: ownRecord).
+	self assert: #('actor' 'domain' 'pid' 'referenceFree') asArray equals: (self keysOf: ownRecord).
 	self assert: { 'process'. (RuntimeDiagnostics ownerOf: (Array new: 1)) at: 2. nil. false }
 		equals: { ownRecord at: 'domain'. ownRecord at: 'pid'. ownRecord at: 'actor'. ownRecord at: 'referenceFree' }.
 	self assert: { 'value'. nil. nil. true }
@@ -2030,15 +2030,15 @@ ToolSessionTest >> testClassifiesAHeaderWithoutEffect [
 	self define: (self header: name keys: keys , ', #category : ''E82''') in: package through: session.
 	definition := ((self ask: session op: 'code.class' args: (self args: { 'name'. name })) at: 'result') at: 'definition'.
 	result := (self ask: session op: 'code.classify' args: (self args: { 'definition'. definition. 'package'. package })) at: 'result'.
-	self assert: #('kind' 'newVersionPossible' 'properties' 'subclasses' 'text') equals: (self keysOf: result).
-	self assert: { 'noChange'. #(). #() } equals: { result at: 'kind'. result at: 'properties'. result at: 'subclasses' }.
+	self assert: #('kind' 'newVersionPossible' 'properties' 'subclasses' 'text') asArray equals: (self keysOf: result).
+	self assert: { 'noChange'. #() asArray. #() asArray } equals: { result at: 'kind'. result at: 'properties'. result at: 'subclasses' }.
 	result := (self ask: session op: 'code.classify' args: (self args: { 'definition'. self header: name keys: keys , ', #category : ''E82-Other'''. 'package'. package })) at: 'result'.
-	self assert: { 'ordinary'. #('category') } equals: { result at: 'kind'. result at: 'properties' }.
+	self assert: { 'ordinary'. #('category') asArray } equals: { result at: 'kind'. result at: 'properties' }.
 	changing := (self ask: session op: 'code.classify' args: (self args: { 'definition'. self header: name keys: ', #superclass : #IdentityObject, #instVars : [ ''alpha'', ''beta'' ], #category : ''E82''' })) at: 'result'.
-	self assert: { 'descriptorChanging'. #('instanceVariables'). true. #() } equals: { changing at: 'kind'. changing at: 'properties'. changing at: 'newVersionPossible'. changing at: 'subclasses' }.
+	self assert: { 'descriptorChanging'. #('instanceVariables') asArray. true. #() asArray } equals: { changing at: 'kind'. changing at: 'properties'. changing at: 'newVersionPossible'. changing at: 'subclasses' }.
 	self assert: ((changing at: 'text') includesSubstring: 'a new version').
 	renamed := (self ask: session op: 'code.classify' args: (self args: { 'definition'. self header: (self freshName: 'E82Renamed') asString keys: keys. 'class'. name })) at: 'result'.
-	self assert: { 'refused'. #('name'). false } equals: { renamed at: 'kind'. renamed at: 'properties'. renamed at: 'newVersionPossible' }.
+	self assert: { 'refused'. #('name') asArray. false } equals: { renamed at: 'kind'. renamed at: 'properties'. renamed at: 'newVersionPossible' }.
 	broken := self errorOf: (self ask: session op: 'code.classify' args: (self args: { 'definition'. 'Class { #name : #', name, ',
 	#superclass ' })).
 	self assert: 'compileFailed' equals: (broken at: 'tag').
@@ -2046,7 +2046,7 @@ ToolSessionTest >> testClassifiesAHeaderWithoutEffect [
 	self assert: 'notFound' equals: ((self errorOf: (self ask: session op: 'code.classify' args: (self args: { 'definition'. self header: (self freshName: 'E82Unbound') asString keys: keys }))) at: 'tag').
 	self assert: 'refused' equals: ((self errorOf: (self ask: session op: 'code.classify' args: (self args: { 'definition'. 'Extension { #name : #', name, ' }' }))) at: 'tag').
 	self assert: 'badRequest' equals: ((self errorOf: (self ask: session op: 'code.classify' args: Dictionary new)) at: 'tag').
-	self assert: #(#alpha) equals: ((Smalltalk at: name asSymbol) instanceVariableNames collect: [ :each | each asSymbol ]) asArray.
+	self assert: #(#alpha) asArray equals: ((Smalltalk at: name asSymbol) instanceVariableNames collect: [ :each | each asSymbol ]) asArray.
 	self assert: #E82 equals: (Smalltalk at: name asSymbol) category
 ]
 
@@ -2057,11 +2057,11 @@ ToolSessionTest >> testDefinesAPackageAndAValueClassWithItsMethods [
 	session := ToolSession on: connection.
 	name := (self freshName: 'E82Package') asString.
 	reply := self ask: session op: 'code.definePackage' args: (self args: { 'name'. name. 'requires'. #('Kernel-Objects'). 'comment'. 'A package of ToolSessionTest.' }).
-	self assert: #('epoch' 'name') equals: (self keysOf: (reply at: 'result')).
+	self assert: #('epoch' 'name') asArray equals: (self keysOf: (reply at: 'result')).
 	package := (reply at: 'result') at: 'name'.
 	listed := (self ask: session op: 'code.packages' args: Dictionary new) at: 'result'.
 	self assert: 0 equals: ((self entryNamed: package in: listed) at: 'classes').
-	self assert: #() equals: ((self ask: session op: 'code.classes' args: (self args: { 'package'. package })) at: 'result').
+	self assert: #() asArray equals: ((self ask: session op: 'code.classes' args: (self args: { 'package'. package })) at: 'result').
 	name := (self freshName: 'E82Point') asString.
 	reply := self ask: session op: 'code.defineClass' args: (self args: {
 		'package'. package.
@@ -2071,7 +2071,7 @@ ToolSessionTest >> testDefinesAPackageAndAValueClassWithItsMethods [
 			self args: { 'side'. 'instance'. 'source'. 'x ^ x'. 'category'. 'accessing' }.
 			self args: { 'side'. 'class'. 'source'. 'x: anX y: aY ^ self fromFields: { anX. aY }'. 'category'. 'instance creation' } } }).
 	result := reply at: 'result'.
-	self assert: #('change' 'epoch' 'kind' 'name' 'package' 'version') equals: (self keysOf: result).
+	self assert: #('change' 'epoch' 'kind' 'name' 'package' 'version') asArray equals: (self keysOf: result).
 	self assert: { name. 'value'. 1. 'classDefined'. package } equals: { result at: 'name'. result at: 'kind'. result at: 'version'. result at: 'change'. result at: 'package' }.
 	self assert: (result at: 'epoch') isInteger.
 	class := Smalltalk at: name asSymbol.
@@ -2106,10 +2106,10 @@ ToolSessionTest >> testChangesAHeaderInPlaceOrRefusesItWithItsClassification [
 	self assert: 'noChange' equals: (result at: 'change').
 	refusal := self errorOf: (self ask: session op: 'code.defineClass' args: (self args: { 'package'. package. 'definition'. self header: name keys: ', #superclass : #IdentityObject, #instVars : [ ''alpha'', ''beta'' ], #category : ''E82-Edited''' })).
 	self assert: 'refused' equals: (refusal at: 'tag').
-	self assert: #('instanceVariables') equals: (refusal at: 'properties').
+	self assert: #('instanceVariables') asArray equals: (refusal at: 'properties').
 	classification := refusal at: 'classification'.
-	self assert: { 'descriptorChanging'. #('instanceVariables'). true. #() } equals: { classification at: 'kind'. classification at: 'properties'. classification at: 'newVersionPossible'. classification at: 'subclasses' }.
-	self assert: #(#alpha) equals: (class instanceVariableNames collect: [ :each | each asSymbol ]) asArray.
+	self assert: { 'descriptorChanging'. #('instanceVariables') asArray. true. #() asArray } equals: { classification at: 'kind'. classification at: 'properties'. classification at: 'newVersionPossible'. classification at: 'subclasses' }.
+	self assert: #(#alpha) asArray equals: (class instanceVariableNames collect: [ :each | each asSymbol ]) asArray.
 	self assert: class == (Smalltalk at: name asSymbol).
 	self assert: 'badRequest' equals: ((self errorOf: (self ask: session op: 'code.defineClass' args: (self args: {
 		'package'. package. 'definition'. self header: name keys: keys , ', #category : ''E82-Edited'''.
@@ -2145,13 +2145,13 @@ ToolSessionTest >> testCreatesANewVersionAndListsTheRetiredOne [
 	protocols := (self ask: session op: 'code.protocols' args: (self args: { 'class'. name. 'side'. 'instance'. 'identityHash'. retired at: 'identityHash' })) at: 'result'.
 	self assert: (((self entryNamed: 'accessing' in: protocols) at: 'selectors') includes: 'amount').
 	refusal := self errorOf: (self ask: session op: 'code.save' args: (self args: { 'class'. name. 'side'. 'instance'. 'source'. 'amount ^ 0'. 'identityHash'. retired at: 'identityHash' })).
-	self assert: { 'refused'. #('retired') } equals: { refusal at: 'tag'. refusal at: 'properties' }.
+	self assert: { 'refused'. #('retired') asArray } equals: { refusal at: 'tag'. refusal at: 'properties' }.
 	self assert: 5 equals: old amount.
 	oldView := (self ask: session op: 'inspect.object' ref: (session handleFor: old)) at: 'result'.
 	newView := (self ask: session op: 'inspect.object' ref: (session handleFor: ((Smalltalk at: name asSymbol) fromFields: #(1 #chf)))) at: 'result'.
 	self assert: { true. false } equals: { oldView at: 'retired'. newView at: 'retired' }.
-	self assert: #('amount') equals: ((oldView at: 'descriptor') at: 'fields').
-	self assert: #('amount' 'currency') equals: ((newView at: 'descriptor') at: 'fields').
+	self assert: #('amount') asArray equals: ((oldView at: 'descriptor') at: 'fields').
+	self assert: #('amount' 'currency') asArray equals: ((newView at: 'descriptor') at: 'fields').
 	self deny: ((oldView at: 'descriptor') at: 'domain') = ((newView at: 'descriptor') at: 'domain')
 ]
 
@@ -2183,8 +2183,8 @@ ToolSessionTest >> testAListingVisitsTheLiveClassesAloneHoweverManyRetiredVersio
 	reads := PackageManager retiredRowsRead.
 	entries := (self ask: counting op: 'code.classes' args: (self args: { 'package'. package })) at: 'result'.
 	self assert: { kept. listed. listed. listed. listed. listed. listed. listed. listed. listed. other. other } equals: (entries collect: [ :each | each at: 'name' ]) asArray.
-	self assert: #(1 9 8 7 6 5 4 3 2 1 1 1) equals: (entries collect: [ :each | each at: 'version' ]) asArray.
-	self assert: #(false false true true true true true true true true true true) equals: (entries collect: [ :each | each at: 'retired' ]) asArray.
+	self assert: #(1 9 8 7 6 5 4 3 2 1 1 1) asArray equals: (entries collect: [ :each | each at: 'version' ]) asArray.
+	self assert: #(false false true true true true true true true true true true) asArray equals: (entries collect: [ :each | each at: 'retired' ]) asArray.
 	self assert: ((entries copyFrom: 3 to: 12) allSatisfy: [ :each | (each at: 'identityHash') isInteger and: [ (each at: 'superclass') = 'IdentityObject' and: [ (each at: 'kind') = 'identity' and: [ (each at: 'category') = package ] ] ] ]).
 	self assert: ((entries copyFrom: 1 to: 2) allSatisfy: [ :each | (each includesKey: 'identityHash') not ]).
 	bound := { Smalltalk at: kept asSymbol. Smalltalk at: listed asSymbol }.
@@ -2305,7 +2305,7 @@ ToolSessionTest >> testRefusesANewVersionOfAClassWithSubclassesNamingThem [
 	removal := self errorOf: (self ask: session op: 'code.removeClass' args: (self args: { 'name'. parent })).
 	self assert: { 'refused'. { child } } equals: { removal at: 'tag'. removal at: 'properties' }.
 	self assert: class == (Smalltalk at: parent asSymbol).
-	self assert: #(#alpha) equals: (class instanceVariableNames collect: [ :each | each asSymbol ]) asArray
+	self assert: #(#alpha) asArray equals: (class instanceVariableNames collect: [ :each | each asSymbol ]) asArray
 ]
 
 { #category : #'tests - class editing' }
@@ -2316,7 +2316,7 @@ ToolSessionTest >> testRefusesClassChangesBeforeEffect [
 	package := self scratchPackageIn: session.
 	names := (1 to: 6) collect: [ :each | (self freshName: 'E82Refused', each printString) asString ].
 	refusal := self errorOf: (self ask: session op: 'code.defineClass' args: (self args: { 'package'. 'Kernel-Objects'. 'definition'. self header: (names at: 1) keys: ', #superclass : #IdentityObject' })).
-	self assert: { 'refused'. #('package') } equals: { refusal at: 'tag'. refusal at: 'properties' }.
+	self assert: { 'refused'. #('package') asArray } equals: { refusal at: 'tag'. refusal at: 'properties' }.
 	self assert: 'notFound' equals: ((self errorOf: (self ask: session op: 'code.defineClass' args: (self args: { 'package'. (self freshName: 'E82NoPackage') asString. 'definition'. self header: (names at: 1) keys: ', #superclass : #IdentityObject' }))) at: 'tag').
 	self assert: 'notFound' equals: ((self errorOf: (self ask: session op: 'code.defineClass' args: (self args: { 'package'. package. 'definition'. self header: (names at: 2) keys: ', #superclass : #NoSuchClassAnywhere' }))) at: 'tag').
 	refusal := self errorOf: (self ask: session op: 'code.defineClass' args: (self args: {
@@ -2327,14 +2327,14 @@ ToolSessionTest >> testRefusesClassChangesBeforeEffect [
 	refusal := self errorOf: (self ask: session op: 'code.defineClass' args: (self args: {
 		'package'. package. 'definition'. self header: (names at: 4) keys: ', #superclass : #ValueObject, #kind : #value, #fields : [ #v ]'.
 		'methods'. { self args: { 'side'. 'instance'. 'source'. '= other ^ true'. 'category'. 'comparing' } } })).
-	self assert: { 'refused'. 'ProtectedSemanticsError'. #('=') } equals: { refusal at: 'tag'. refusal at: 'reason'. refusal at: 'properties' }.
+	self assert: { 'refused'. 'ProtectedSemanticsError'. #('=') asArray } equals: { refusal at: 'tag'. refusal at: 'reason'. refusal at: 'properties' }.
 	self assert: 'refused' equals: ((self errorOf: (self ask: session op: 'code.defineClass' args: (self args: { 'package'. package. 'definition'. 'Extension { #name : #', (names at: 5), ' }' }))) at: 'tag').
 	broken := self errorOf: (self ask: session op: 'code.defineClass' args: (self args: { 'package'. package. 'definition'. 'Class { #name : #', (names at: 5), ' #superclass : #IdentityObject }' })).
 	self assert: 'compileFailed' equals: (broken at: 'tag').
 	self assert: ((broken at: 'line') isInteger and: [ (broken at: 'column') isInteger ]).
 	self assert: 'notFound' equals: ((self errorOf: (self ask: session op: 'code.defineClass' args: (self args: { 'package'. package. 'definition'. self header: (names at: 6) keys: ', #superclass : #IdentityObject'. 'newVersion'. true }))) at: 'tag').
 	refusal := self errorOf: (self ask: session op: 'code.removeClass' args: (self args: { 'name'. 'OrderedCollection' })).
-	self assert: { 'refused'. #('package') } equals: { refusal at: 'tag'. refusal at: 'properties' }.
+	self assert: { 'refused'. #('package') asArray } equals: { refusal at: 'tag'. refusal at: 'properties' }.
 	self assert: 'notFound' equals: ((self errorOf: (self ask: session op: 'code.removeClass' args: (self args: { 'name'. (self freshName: 'E82Unbound') asString }))) at: 'tag').
 	#( #('package' 7) #('newVersion' 'yes') #('methods' 'none') #('comment' 3) ) do: [ :pair |
 		| args |
@@ -2355,7 +2355,7 @@ ToolSessionTest >> testRemovesAClassWhichStaysListedRetired [
 	self define: (self header: name keys: ', #superclass : #IdentityObject, #instVars : [ ''alpha'' ]') in: package through: session.
 	instance := (Smalltalk at: name asSymbol) new.
 	removed := (self ask: session op: 'code.removeClass' args: (self args: { 'name'. name })) at: 'result'.
-	self assert: #('epoch' 'retiredReferences') equals: (self keysOf: removed).
+	self assert: #('epoch' 'retiredReferences') asArray equals: (self keysOf: removed).
 	self assert: (removed at: 'epoch') isInteger.
 	self assert: 0 equals: (removed at: 'retiredReferences').
 	self deny: (Smalltalk includesKey: name asSymbol).
@@ -2363,7 +2363,7 @@ ToolSessionTest >> testRemovesAClassWhichStaysListedRetired [
 	entry := self entryNamed: name in: ((self ask: session op: 'code.classes' args: (self args: { 'package'. package })) at: 'result').
 	self assert: { true. 1. instance class identityHash } equals: { entry at: 'retired'. entry at: 'version'. entry at: 'identityHash' }.
 	refusal := self errorOf: (self ask: session op: 'code.save' args: (self args: { 'class'. name. 'side'. 'instance'. 'source'. 'alpha ^ alpha'. 'category'. 'accessing' })).
-	self assert: { 'refused'. #('retired') } equals: { refusal at: 'tag'. refusal at: 'properties' }.
+	self assert: { 'refused'. #('retired') asArray } equals: { refusal at: 'tag'. refusal at: 'properties' }.
 	self deny: (instance class includesSelector: #alpha).
 	self assert: 'notFound' equals: ((self errorOf: (self ask: session op: 'code.removeClass' args: (self args: { 'name'. name }))) at: 'tag')
 ]
@@ -2383,7 +2383,7 @@ ToolSessionTest >> testDefinesAndRemovesAPackage [
 	self assert: (Smalltalk includesKey: class asSymbol).
 	self ask: session op: 'code.removeClass' args: (self args: { 'name'. class }).
 	removed := (self ask: session op: 'code.removePackage' args: (self args: { 'name'. package })) at: 'result'.
-	self assert: { #('epoch' 'name'). package } equals: { self keysOf: removed. removed at: 'name' }.
+	self assert: { #('epoch' 'name') asArray. package } equals: { self keysOf: removed. removed at: 'name' }.
 	self assert: (self entryNamed: package in: ((self ask: session op: 'code.packages' args: Dictionary new) at: 'result')) isNil.
 	self assert: 'notFound' equals: ((self errorOf: (self ask: session op: 'code.classes' args: (self args: { 'package'. package }))) at: 'tag').
 	self assert: 'notFound' equals: ((self errorOf: (self ask: session op: 'code.removePackage' args: (self args: { 'name'. package }))) at: 'tag').
@@ -2411,7 +2411,7 @@ ToolSessionTest >> testRedefinesAPackagesRequirementsAndComment [
 	self assert: ((files textAt: path) includesSubstring: '#requires : [ #''Kernel-Objects'', #''Kernel-Collections'' ]').
 	self assert: ((files textAt: path) beginsWith: '"Redefined by ToolSessionTest."').
 	record := PackageManager packageNamed: package asSymbol.
-	self assert: { #(#'Kernel-Objects' #'Kernel-Collections'). 'Redefined by ToolSessionTest.'. #immutable } equals: { record requires asArray. record comment. record temporaries }.
+	self assert: { #(#'Kernel-Objects' #'Kernel-Collections') asArray. 'Redefined by ToolSessionTest.'. #immutable } equals: { record requires asArray. record comment. record temporaries }.
 	reply := (self ask: session op: 'code.definePackage' args: (self args: { 'name'. package. 'redefine'. true. 'requires'. #('Kernel-Objects' 'Kernel-Collections'). 'comment'. 'Redefined by ToolSessionTest.' })) at: 'result'.
 	self assert: 'noChange' equals: (reply at: 'change').
 	self deny: (reply includesKey: 'written').
@@ -2436,7 +2436,7 @@ ToolSessionTest >> testRedefinesAPackagesRequirementsAndComment [
 	refusal := self errorOf: connection sentObjects last.
 	self assert: { 'refused'. 'TransactionEffectError' } equals: { refusal at: 'tag'. refusal at: 'reason' }.
 	record := PackageManager packageNamed: package asSymbol.
-	self assert: { #(#'Kernel-Objects' #'Kernel-Collections'). nil } equals: { record requires asArray. record comment }.
+	self assert: { #(#'Kernel-Objects' #'Kernel-Collections') asArray. nil } equals: { record requires asArray. record comment }.
 	self ask: session op: 'code.removePackage' args: (self args: { 'name'. other }).
 	self ask: session op: 'code.removePackage' args: (self args: { 'name'. package })
 ]
@@ -2450,7 +2450,7 @@ ToolSessionTest >> testAPackageFormReadsTheRecordAndAStaleBaseIsRefusedWithTheir
 	session sourcesWriter: (SourcesWriter on: '/sources' files: files).
 	package := self scratchPackageIn: session.
 	[ record := (self ask: session op: 'code.package' args: (self args: { 'name'. package })) at: 'result'.
-	self assert: { package. #('Kernel-Objects'). 'A scratch package of ToolSessionTest.'. 'immutable'. 'immutable'. 0. false }
+	self assert: { package. #('Kernel-Objects') asArray. 'A scratch package of ToolSessionTest.'. 'immutable'. 'immutable'. 0. false }
 		equals: { record at: 'name'. (record at: 'requires') asArray. record at: 'comment'. record at: 'temporaries'. record at: 'classVariables'. record at: 'classes'. record at: 'kernel' }.
 	self assert: (record at: 'state') equals: (PackageManager stateTextOf: 'package ', package).
 	self deny: (record includesKey: 'kernelText').
@@ -2461,7 +2461,7 @@ ToolSessionTest >> testAPackageFormReadsTheRecordAndAStaleBaseIsRefusedWithTheir
 	"The same base again: the record changed since — this tab's own save is another version now."
 	error := self errorOf: (self ask: session op: 'code.definePackage' args: (self args: { 'name'. package. 'redefine'. true. 'base'. base. 'comment'. 'Over a stale base.' })).
 	self assert: 'stale' equals: (error at: 'tag').
-	self assert: #('Kernel-Objects' 'Kernel-Collections') equals: (error at: 'requires') asArray.
+	self assert: #('Kernel-Objects' 'Kernel-Collections') asArray equals: (error at: 'requires') asArray.
 	self assert: 'Edited in the form.' equals: (error at: 'comment').
 	self assert: (error at: 'state') equals: (PackageManager stateTextOf: 'package ', package).
 	self assert: ((error at: 'text') includesSubstring: 'changed in the image since the form loaded it').
@@ -2513,7 +2513,7 @@ ToolSessionTest >> testUnderAProjectTheApplicationsPackagesFollowItsDefinitions 
 	self assertRefusedKernel: (self ask: session op: 'code.definePackage' args: (self args: { 'name'. 'Kernel-Objects'. 'redefine'. true. 'comment'. 'Redefined by ToolSessionTest.' })).
 	self deny: (PackageManager packageNamed: #'Kernel-Objects') comment = 'Redefined by ToolSessionTest.'.
 	self assertRefusedKernel: (self ask: session op: 'code.definePackage' args: (self args: { 'name'. 'Examples-ProgrammingModel'. 'redefine'. true. 'requires'. #() })).
-	self assert: #(#'Web-Tools') equals: session applicationPackages.
+	self assert: #(#'Web-Tools') asArray equals: session applicationPackages.
 	package := self scratchPackageIn: session.
 	self assert: { #'Web-Tools'. package asSymbol } equals: session applicationPackages asArray.
 	forwarded := (Json parse: (session forwardedTestRun: Dictionary new id: 7)) at: 'args'.
@@ -2522,13 +2522,13 @@ ToolSessionTest >> testUnderAProjectTheApplicationsPackagesFollowItsDefinitions 
 	self assert: { 'packageChanged'. { package, '/package.st' } } equals: { reply at: 'change'. reply at: 'written' }.
 	self assert: ((files textAt: '/sources/', package, '/package.st') beginsWith: '"The application''s, redefined."').
 	self ask: session op: 'code.removePackage' args: (self args: { 'name'. package }).
-	self assert: #(#'Web-Tools') equals: session applicationPackages asArray.
+	self assert: #(#'Web-Tools') asArray equals: session applicationPackages asArray.
 	writer := SourcesWriter on: '/sources' files: files applicationPackages: #(#'Web-Tools').
 	writer noteApplicationPackage: 'Kernel-Numbers'.
 	writer noteApplicationPackage: (self freshName: 'K42NotHeld').
 	writer forgetApplicationPackage: 'Web-Tools'.
 	writer syncPackage: 'Kernel-Numbers'.
-	self assert: #(#'Web-Tools') equals: writer applicationPackages asArray
+	self assert: #(#'Web-Tools') asArray equals: writer applicationPackages asArray
 ]
 
 { #category : #'tests - class editing' }
@@ -2560,10 +2560,10 @@ ToolSessionTest >> testWritesTheSourcesOfClassAndPackageChanges [
 	self assert: ((files textAt: path) includesSubstring: '#fields : [ #v, #w ]').
 	self assert: ((files textAt: path) includesSubstring: name, ' >> v [').
 	reply := (self ask: session op: 'code.removeClass' args: (self args: { 'name'. name })) at: 'result'.
-	self assert: { #(). 1 } equals: { reply at: 'written'. (reply at: 'warnings') size }.
+	self assert: { #() asArray. 1 } equals: { reply at: 'written'. (reply at: 'warnings') size }.
 	self assert: (((reply at: 'warnings') first) beginsWith: package, '/', name, '.class.st was not deleted').
 	reply := (self ask: session op: 'code.removePackage' args: (self args: { 'name'. package })) at: 'result'.
-	self assert: { #(). 1 } equals: { reply at: 'written'. (reply at: 'warnings') size }.
+	self assert: { #() asArray. 1 } equals: { reply at: 'written'. (reply at: 'warnings') size }.
 	self assert: (((reply at: 'warnings') first) beginsWith: package, '/ was not deleted').
 	self assert: (files textAt: path) notNil
 ]
@@ -2783,7 +2783,7 @@ ToolSessionTest >> testTheMetaclassOfAClassWithOverridesIsReadAndChangedAsItsOwn
 	meta := Behavior classOf: class.
 	"The class's own messages follow its overrides; the readers do not."
 	self assert: { nil. #(). nil. #(). true } equals: { class superclass. class subclasses. class methodDictionary. class instanceVariableNames. class isValueClass }.
-	self assert: { IdentityObject. #(). #(#k44Slot). false } equals: { Behavior superclassOf: class. Behavior subclassesOf: class. ((Behavior instanceVariableNamesOf: class) collect: [ :each | each asSymbol ]) asArray. Behavior isValueClass: class }.
+	self assert: { IdentityObject. #() asArray. #(#k44Slot) asArray. false } equals: { Behavior superclassOf: class. Behavior subclassesOf: class. ((Behavior instanceVariableNamesOf: class) collect: [ :each | each asSymbol ]) asArray. Behavior isValueClass: class }.
 	"The metaclass's messages are Metaclass's: the readers answer what they answer."
 	self assert: (Behavior isMeta: meta).
 	self assert: IdentityObject class == (Behavior superclassOf: meta).
@@ -2799,7 +2799,7 @@ ToolSessionTest >> testTheMetaclassOfAClassWithOverridesIsReadAndChangedAsItsOwn
 	self assert: (reply includesKey: 'result') description: (Json render: reply).
 	self assert: (Behavior includesSelector: #k44Meta in: meta).
 	reply := (self ask: session op: 'code.protocols' args: (self args: { 'class'. name. 'side'. 'class' })) at: 'result'.
-	self assert: #('accessing' 'overriding') equals: (reply collect: [ :each | each at: 'name' ]) asArray.
+	self assert: #('accessing' 'overriding') asArray equals: (reply collect: [ :each | each at: 'name' ]) asArray.
 	reply := self ask: session op: 'code.removeMethod' args: (self args: { 'class'. name. 'side'. 'class'. 'selector'. 'k44Meta' }).
 	self assert: (reply includesKey: 'result') description: (Json render: reply).
 	self deny: (Behavior includesSelector: #k44Meta in: meta).
@@ -2944,7 +2944,7 @@ ToolSessionTest >> assertANewVersionFollowsNone: someSources in: aSession packag
 	self assert: { 'classVersioned'. 2 } equals: { (reply at: 'result') at: 'change'. (reply at: 'result') at: 'version' } for: someSources printString.
 	version := Smalltalk at: name asSymbol.
 	self deny: version == class.
-	self assert: #('k44Slot' 'k44Other') equals: ((Behavior instanceVariableNamesOf: version) collect: [ :each | each asString ]) asArray for: someSources printString.
+	self assert: #('k44Slot' 'k44Other') asArray equals: ((Behavior instanceVariableNamesOf: version) collect: [ :each | each asString ]) asArray for: someSources printString.
 	self assert: (Behavior includesSelector: #k44Slot in: version).
 	someSources do: [ :each | | selector |
 		selector := (Parser parseMethod: each) selector.
@@ -2981,7 +2981,7 @@ ToolSessionTest >> assertNoToolFollowsBriefly: aSource in: aSession package: aPa
 	text := someFiles textAt: path.
 	self assert: ((text includesSubstring: name , ' class >> ' , (self text: selector asString upTo: $:)) and: [ text includesSubstring: name , ' >> k44Slot [' ]) description: aSource , ': ' , text.
 	reply := (self ask: aSession op: 'code.class' args: (self args: { 'name'. name })) at: 'result'.
-	self assert: { name. 'IdentityObject'. 'identity'. #('k44Slot'). #('K44Shared') } equals: { reply at: 'name'. reply at: 'superclass'. reply at: 'kind'. (reply at: 'instanceVariableNames') asArray. (reply at: 'classVariableNames') asArray } for: aSource.
+	self assert: { name. 'IdentityObject'. 'identity'. #('k44Slot') asArray. #('K44Shared') asArray } equals: { reply at: 'name'. reply at: 'superclass'. reply at: 'kind'. (reply at: 'instanceVariableNames') asArray. (reply at: 'classVariableNames') asArray } for: aSource.
 	(self briefStepsOf: selector) do: [ :step | self briefStep: step of: aSource class: class name: name in: aSession package: aPackage header: header files: someFiles ].
 	reply := self ask: aSession op: 'code.save' args: (self args: { 'class'. name. 'side'. 'instance'. 'source'. 'k44Double ^ k44Slot ifNil: [ 2 ]'. 'category'. 'accessing' }).
 	self assert: (reply includesKey: 'result') description: aSource , ': ' , (Json render: reply).
@@ -3010,10 +3010,10 @@ ToolSessionTest >> briefStep: aStep of: aSource class: aClass name: aName in: aS
 	| var reply |
 	aStep == #protocols ifTrue: [
 		reply := (self ask: aSession op: 'code.protocols' args: (self args: { 'class'. aName. 'side'. 'instance' })) at: 'result'.
-		^ self assert: (reply anySatisfy: [ :each | (each at: 'name') = 'accessing' and: [ ((each at: 'selectors') collect: [ :one | one asString ]) asArray = #('k44Slot') ] ]) description: aSource ].
+		^ self assert: (reply anySatisfy: [ :each | (each at: 'name') = 'accessing' and: [ ((each at: 'selectors') collect: [ :one | one asString ]) asArray = #('k44Slot') asArray ] ]) description: aSource ].
 	aStep == #inspect ifTrue: [
 		reply := (self ask: aSession op: 'inspect.fields' ref: ((self evaluate: aName , ' new' in: aSession) at: 'object')) at: 'result'.
-		^ self assert: #('k44Slot') equals: (reply collect: [ :each | each at: 'name' ]) asArray for: aSource ].
+		^ self assert: #('k44Slot') asArray equals: (reply collect: [ :each | each at: 'name' ]) asArray for: aSource ].
 	aStep == #removal ifTrue: [
 		reply := self ask: aSession op: 'code.save' args: (self args: { 'class'. aName. 'side'. 'instance'. 'source'. 'k44Triple ^ 3'. 'category'. 'accessing' }).
 		self assert: (reply includesKey: 'result') description: aSource , ': ' , (Json render: reply).
@@ -3091,16 +3091,16 @@ ToolSessionTest >> assertNoToolFollows: aSource underAProject: aBoolean [
 	self assert: (text includesSubstring: name , ' >> k44Slot [') description: aSource.
 	"Described, listed and browsed as it is."
 	reply := (self ask: session op: 'code.class' args: (self args: { 'name'. name })) at: 'result'.
-	self assert: { name. 'IdentityObject'. 'identity'. #('k44Slot'). #('K44Shared'). false } equals: { reply at: 'name'. reply at: 'superclass'. reply at: 'kind'. (reply at: 'instanceVariableNames') asArray. (reply at: 'classVariableNames') asArray. reply at: 'retired' } for: aSource.
+	self assert: { name. 'IdentityObject'. 'identity'. #('k44Slot') asArray. #('K44Shared') asArray. false } equals: { reply at: 'name'. reply at: 'superclass'. reply at: 'kind'. (reply at: 'instanceVariableNames') asArray. (reply at: 'classVariableNames') asArray. reply at: 'retired' } for: aSource.
 	self assert: ((reply at: 'definition') includesSubstring: '#superclass : #IdentityObject') description: aSource.
 	reply := (self ask: session op: 'code.classes' args: (self args: { 'package'. package })) at: 'result'.
 	self assert: (reply anySatisfy: [ :each | (each at: 'name') = name and: [ (each at: 'retired') not ] ]) description: aSource.
 	reply := (self ask: session op: 'code.protocols' args: (self args: { 'class'. name. 'side'. 'instance' })) at: 'result'.
-	self assert: (reply anySatisfy: [ :each | (each at: 'name') = 'accessing' and: [ ((each at: 'selectors') collect: [ :one | one asString ]) asArray = #('k44Slot') ] ]) description: aSource.
+	self assert: (reply anySatisfy: [ :each | (each at: 'name') = 'accessing' and: [ ((each at: 'selectors') collect: [ :one | one asString ]) asArray = #('k44Slot') asArray ] ]) description: aSource.
 	reply := (self ask: session op: 'code.protocols' args: (self args: { 'class'. name. 'side'. 'class' })) at: 'result'.
 	self assert: (reply anySatisfy: [ :each | (each at: 'name') = 'probing' and: [ ((each at: 'selectors') collect: [ :one | one asString ]) asArray = { selector asString } ] ]) description: aSource.
 	reply := (self ask: session op: 'inspect.fields' ref: ((self evaluate: name , ' new' in: session) at: 'object')) at: 'result'.
-	self assert: #('k44Slot') equals: (reply collect: [ :each | each at: 'name' ]) asArray for: aSource.
+	self assert: #('k44Slot') asArray equals: (reply collect: [ :each | each at: 'name' ]) asArray for: aSource.
 	reply := (self ask: session op: 'code.source' args: (self args: { 'class'. name. 'side'. 'instance'. 'selector'. 'k44Slot' })) at: 'result'.
 	self assert: { 'k44Slot ^ k44Slot'. 'accessing' } equals: { reply at: 'source'. reply at: 'category' } for: aSource.
 	"Saved on both sides, into the class and its metaclass and their file."
@@ -3134,7 +3134,7 @@ ToolSessionTest >> assertNoToolFollows: aSource underAProject: aBoolean [
 	self assert: { 'classVersioned'. 2 } equals: { (reply at: 'result') at: 'change'. (reply at: 'result') at: 'version' } for: aSource.
 	version := Smalltalk at: name asSymbol.
 	self deny: version == class description: aSource.
-	self assert: #('k44Slot' 'k44Other') equals: ((Behavior instanceVariableNamesOf: version) collect: [ :each | each asString ]) asArray for: aSource.
+	self assert: #('k44Slot' 'k44Other') asArray equals: ((Behavior instanceVariableNamesOf: version) collect: [ :each | each asString ]) asArray for: aSource.
 	self assert: (Behavior includesSelector: selector in: (Behavior classOf: version)) description: aSource.
 	self assert: ((Behavior includesSelector: #k44Slot in: version) and: [ Behavior includesSelector: #k44Triple in: (Behavior classOf: version) ]) description: aSource.
 	self assert: ((files textAt: path) includesSubstring: '''k44Other''') description: aSource.
@@ -3189,7 +3189,7 @@ ToolSessionTest >> testUnderAProjectAKernelMethodIsNeverSavedOverOrRemoved [
 	error := self assertRefusedKernel: (self ask: session op: 'code.save' args: (self args: { 'class'. 'Integer'. 'side'. 'instance'. 'source'. 'squared ^ 0'. 'category'. '*Web-Tools' })).
 	self assert: ((error at: 'text') includesSubstring: 'would override Number >> squared').
 	self deny: (Integer includesSelector: #squared).
-	self assert: #() equals: files writes
+	self assert: #() asArray equals: files writes
 ]
 
 { #category : #'tests - project' }
@@ -3210,7 +3210,7 @@ ToolSessionTest >> testUnderAProjectANewKernelExtensionIsTheApplicationsFile [
 	self assert: { 'Web-Tools/Number.extension.st' } equals: (reply at: 'written').
 	self deny: (Number includesSelector: #toolProjectProbe).
 	reply := (self ask: session op: 'code.removeProtocol' args: (self args: { 'class'. 'Number'. 'side'. 'instance'. 'protocol'. '*Web-Tools' })) at: 'result'.
-	self assert: #('toolProjectOther') equals: (reply at: 'removed').
+	self assert: #('toolProjectOther') asArray equals: (reply at: 'removed').
 	self deny: ((files textAt: '/sources/Web-Tools/Number.extension.st') includesSubstring: 'toolProject').
 	self assert: (files writes allSatisfy: [ :each | each beginsWith: '/sources/Web-Tools/' ]) ]
 		ensure: [
@@ -3255,27 +3255,27 @@ ToolSessionTest >> testTheConfinedWriterWritesTheApplicationsPackagesAlone [
 	| files writer var reply free |
 	files := RecordingFiles new.
 	writer := SourcesWriter on: '/sources' files: files applicationPackages: #(#'Web-Tools').
-	self assert: #(#'Web-Tools') equals: writer applicationPackages.
+	self assert: #(#'Web-Tools') asArray equals: writer applicationPackages.
 	self assert: (writer mayWrite: 'Web-Tools').
 	self deny: (writer mayWrite: 'Kernel-Numbers').
 	self deny: (writer mayWrite: #'Examples-ProgrammingModel').
 	self assert: (writer mayWrite: (self freshName: 'AP1RunTime')).
 	reply := writer syncPackage: 'Kernel-Numbers'.
-	self assert: #() equals: (reply at: 1).
+	self assert: #() asArray equals: (reply at: 1).
 	self assert: (((reply at: 2) at: 1) includesSubstring: 'is a package of the kernel').
 	reply := writer syncClass: 'Number' categories: #().
-	self assert: { #(). #() } equals: { reply at: 1. reply at: 2 }.
+	self assert: { #() asArray. #() asArray } equals: { reply at: 1. reply at: 2 }.
 	reply := writer syncClass: 'ToolSessionEditFixture' categories: #().
-	self assert: #('Web-Tools/ToolSessionEditFixture.class.st') equals: (reply at: 1).
-	self assert: #('/sources/Web-Tools/ToolSessionEditFixture.class.st') equals: files writes.
+	self assert: #('Web-Tools/ToolSessionEditFixture.class.st') asArray equals: (reply at: 1).
+	self assert: #('/sources/Web-Tools/ToolSessionEditFixture.class.st') asArray equals: files writes.
 	"A kernel class another kernel package extends (Behavior, under *System): neither its own file nor System's extension file is written (the review's m2)."
 	reply := writer syncClass: 'Behavior' categories: #('*System').
-	self assert: { #(). #() } equals: { reply at: 1. reply at: 2 }.
-	self assert: #('/sources/Web-Tools/ToolSessionEditFixture.class.st') equals: files writes.
+	self assert: { #() asArray. #() asArray } equals: { reply at: 1. reply at: 2 }.
+	self assert: #('/sources/Web-Tools/ToolSessionEditFixture.class.st') asArray equals: files writes.
 	free := SourcesWriter on: '/free' files: RecordingFiles new.
 	self assert: free applicationPackages isNil.
 	self assert: (free mayWrite: 'Kernel-Numbers').
-	self assert: #('Kernel-Numbers/package.st') equals: ((free syncPackage: 'Kernel-Numbers') at: 1)
+	self assert: #('Kernel-Numbers/package.st') asArray equals: ((free syncPackage: 'Kernel-Numbers') at: 1)
 ]
 
 { #category : #'tests - class editing' }
@@ -3289,7 +3289,7 @@ ToolSessionTest >> testAnswersTheCompilersWarningsForASave [
 	self assert: (((warned at: 'warnings') first) includesSubstring: 'captures self').
 	self assert: (ToolSessionEditFixture includesSelector: #toolWarned).
 	plain := (self ask: session op: 'code.save' args: (self args: { 'class'. 'ToolSessionEditFixture'. 'side'. 'instance'. 'source'. 'toolWarned ^ #plain'. 'category'. 'checks' })) at: 'result'.
-	self assert: #() equals: (plain at: 'warnings') ]
+	self assert: #() asArray equals: (plain at: 'warnings') ]
 		ensure: [ self removeSelector: #toolWarned from: ToolSessionEditFixture ]
 ]
 
@@ -3303,9 +3303,9 @@ ToolSessionTest >> testShowsTheGeneratedMethodDerivedAndRefusesToChangeIt [
 	self deny: (((self ask: session op: 'code.source' args: (self args: { 'class'. 'ClassSideFormsFixture'. 'side'. 'class'. 'selector'. 'defaultRule' })) at: 'result') at: 'generated').
 	refusal := self errorOf: (self ask: session op: 'code.save' args: (self args: { 'class'. 'ClassSideFormsFixture'. 'side'. 'class'. 'source'. 'initializeDeclaredBindings
 	^ self'. 'category'. 'class initialization' })).
-	self assert: { 'refused'. #('initializeDeclaredBindings') } equals: { refusal at: 'tag'. refusal at: 'properties' }.
+	self assert: { 'refused'. #('initializeDeclaredBindings') asArray } equals: { refusal at: 'tag'. refusal at: 'properties' }.
 	removal := self errorOf: (self ask: session op: 'code.removeMethod' args: (self args: { 'class'. 'ClassSideFormsFixture'. 'side'. 'class'. 'selector'. 'initializeDeclaredBindings' })).
-	self assert: { 'refused'. #('initializeDeclaredBindings') } equals: { removal at: 'tag'. removal at: 'properties' }.
+	self assert: { 'refused'. #('initializeDeclaredBindings') asArray } equals: { removal at: 'tag'. removal at: 'properties' }.
 	self assert: (session isGeneratedMethod: ClassSideFormsFixture class >> #initializeDeclaredBindings)
 ]
 
@@ -3333,7 +3333,7 @@ ToolSessionTest >> testPushesClassAndPackageChangesAsEvents [
 	self assert: watcher pump.
 	events := ((connection sentObjects select: [ :each | each includesKey: 'event' ]) collect: [ :each | each at: 'data' ])
 		select: [ :each | (each at: 'class') = package or: [ (each at: 'class') = name ] ].
-	self assert: #('packageDefined' 'classDefined' 'classVersioned' 'classRemoved' 'packageRemoved') equals: (events collect: [ :each | each at: 'kind' ]) asArray.
+	self assert: #('packageDefined' 'classDefined' 'classVersioned' 'classRemoved' 'packageRemoved') asArray equals: (events collect: [ :each | each at: 'kind' ]) asArray.
 	self assert: (events allSatisfy: [ :each | (each at: 'side') isNil and: [ (each at: 'selector') isNil ] ]).
 	2 to: events size do: [ :index | self assert: ((events at: index - 1) at: 'epoch') <= ((events at: index) at: 'epoch') ].
 	self assert: ((events at: 2) at: 'epoch') < ((events at: 4) at: 'epoch')
@@ -3678,9 +3678,9 @@ ToolSessionTest >> testATabsTestRunGoesOnBesideTestsWhoseCleanupsNeverEnd [
 		ensure: [
 			LastingCleanupFixture release.
 			session finish ].
-	self assert: #(2 0 2 0) equals: { result at: 'passed'. result at: 'failed'. result at: 'errors'. result at: 'skipped' }.
+	self assert: #(2 0 2 0) asArray equals: { result at: 'passed'. result at: 'failed'. result at: 'errors'. result at: 'skipped' }.
 	still := result at: 'stillRunning'.
-	self assert: #('Web-Tools.LastingCleanupFixture>>testFailsAndCleansUpWhenHeld' 'Web-Tools.LastingCleanupFixture>>testParksAndCleansUpWhenHeld') equals: (still collect: [ :each | each at: 'test' ]) asArray.
+	self assert: #('Web-Tools.LastingCleanupFixture>>testFailsAndCleansUpWhenHeld' 'Web-Tools.LastingCleanupFixture>>testParksAndCleansUpWhenHeld') asArray equals: (still collect: [ :each | each at: 'test' ]) asArray.
 	still do: [ :each |
 		self assert: LastingCleanupFixture processName equals: (each at: 'process').
 		self assert: (each at: 'pid') isInteger ].
@@ -3852,10 +3852,10 @@ ToolSessionTest >> testTheListenerIsToldOfTheEndOfEveryEvaluationARefusalEnds [
 	connection queue: '{"id": 3, "op": "test.run", "args": {"class": "LastingCleanupFixture"}}'.
 	connection queue: '{"id": 4, "op": "inspect.object", "args": {"ref": 1}}'.
 	self serve: session until: [ LastingCleanupFixture hasBegun and: [ session pendingAnswers = 4 ] ].
-	self assert: #(#evaluationStarted #evaluationStarted #evaluationStarted) equals: told value.
+	self assert: #(#evaluationStarted #evaluationStarted #evaluationStarted) asArray equals: told value.
 	self assert: (session cancelEvaluationIn: session evaluationPid).
 	self serve: session until: [ (self reply: 4 on: connection) notNil ].
-	self assert: #(#evaluationStarted #evaluationStarted #evaluationStarted #evaluationCancelled #evaluationCancelled) equals: told value.
+	self assert: #(#evaluationStarted #evaluationStarted #evaluationStarted #evaluationCancelled #evaluationCancelled) asArray equals: told value.
 	LastingCleanupFixture release.
 	self serve: session until: [ session isLingering not ].
 	self assert: 6 equals: told value size.
@@ -4035,7 +4035,7 @@ ToolSessionTest >> testAnswersTheImplementorsOfASelectorPaged [
 	"code.implementors (ADR-022 J row 7; slice WS-E9.1): the classes bound to their names that define printOn: themselves — PackageManager implementorsOf:, the manager's selector index —, sorted by class and side, each the browser's address of the method { class, side, selector, package, protocol } read through reflection; total counts them all, methods holds at most limit of them (methodListLimit by default) from the 1-based position from on, nothing past the last; a class-side implementor; a selector nothing defines: total 0, no method, kind ordinary, no note; badRequest for a missing or empty selector and a from or a limit out of range."
 	| result rows names all manager page tail none |
 	result := (self replyTo: (self referencesRequest: 'code.implementors' selector: 'printOn:' with: #())) at: 'result'.
-	self assert: #('from' 'kind' 'limit' 'methods' 'note' 'selector' 'total') equals: (self keysOf: result).
+	self assert: #('from' 'kind' 'limit' 'methods' 'note' 'selector' 'total') asArray equals: (self keysOf: result).
 	self assert: 'printOn:' equals: (result at: 'selector').
 	self assert: 'ordinary' equals: (result at: 'kind').
 	self assert: (result at: 'note') isNil.
@@ -4045,7 +4045,7 @@ ToolSessionTest >> testAnswersTheImplementorsOfASelectorPaged [
 	self assert: ToolSession methodListLimit equals: (result at: 'limit').
 	rows := result at: 'methods'.
 	self assert: ToolSession methodListLimit equals: rows size.
-	self assert: (rows allSatisfy: [ :row | (self keysOf: row) = #('class' 'package' 'protocol' 'selector' 'side') and: [ (row at: 'selector') = 'printOn:' ] ]).
+	self assert: (rows allSatisfy: [ :row | (self keysOf: row) = #('class' 'package' 'protocol' 'selector' 'side') asArray and: [ (row at: 'selector') = 'printOn:' ] ]).
 	names := (rows collect: [ :row | row at: 'class' ]) asArray.
 	2 to: names size do: [ :index | self assert: (names at: index - 1) <= (names at: index) ].
 	all := (self references: 'code.implementors' of: 'printOn:') at: 'methods'.
@@ -4061,12 +4061,12 @@ ToolSessionTest >> testAnswersTheImplementorsOfASelectorPaged [
 	self assert: ((page at: 'total') - ToolSession methodListLimit min: 20) equals: (page at: 'methods') size.
 	self assert: (all at: ToolSession methodListLimit + 1) equals: ((page at: 'methods') at: 1).
 	tail := (self replyTo: (self referencesRequest: 'code.implementors' selector: 'printOn:' with: { 'from'. (result at: 'total') + 1 })) at: 'result'.
-	self assert: #() equals: (tail at: 'methods').
+	self assert: #() asArray equals: (tail at: 'methods').
 	self assert: (result at: 'total') equals: (tail at: 'total').
 	self assert: ((self addressesIn: (self references: 'code.implementors' of: 'new')) includes: 'OrderedCollection class new').
 	none := (self replyTo: (self referencesRequest: 'code.implementors' selector: 'toolNoSuchSelectorAnywhere' with: #())) at: 'result'.
 	self assert: 0 equals: (none at: 'total').
-	self assert: #() equals: (none at: 'methods').
+	self assert: #() asArray equals: (none at: 'methods').
 	self assert: 'ordinary' equals: (none at: 'kind').
 	{ self referencesRequest: 'code.implementors' selector: nil with: #().
 	  self referencesRequest: 'code.implementors' selector: '' with: #().
@@ -4085,21 +4085,21 @@ ToolSessionTest >> testTheImplementorsAreExactAfterEveryInstallationAndRemoval [
 	builds := PackageManager selectorIndexBuilds.
 	self replyTo: (self saveRequest: 1 class: 'ToolSessionEditFixture' side: 'instance' source: 'toolIndexed ^ 1' category: 'checks' epoch: nil).
 	result := self references: 'code.implementors' of: 'toolIndexed'.
-	self assert: #('ToolSessionEditFixture instance toolIndexed') equals: (self addressesIn: result).
+	self assert: #('ToolSessionEditFixture instance toolIndexed') asArray equals: (self addressesIn: result).
 	self assert: 'checks' equals: (((result at: 'methods') at: 1) at: 'protocol').
 	self assert: 'Web-Tools' equals: (((result at: 'methods') at: 1) at: 'package').
 	self assert: builds equals: PackageManager selectorIndexBuilds.
 	self install: 'toolIndexed ^ 2' in: ToolSessionEditFixture class.
-	self assert: #('ToolSessionEditFixture instance toolIndexed' 'ToolSessionEditFixture class toolIndexed') equals: (self addressesIn: (self references: 'code.implementors' of: 'toolIndexed')).
+	self assert: #('ToolSessionEditFixture instance toolIndexed' 'ToolSessionEditFixture class toolIndexed') asArray equals: (self addressesIn: (self references: 'code.implementors' of: 'toolIndexed')).
 	self assert: builds + 1 equals: PackageManager selectorIndexBuilds.
 	builds := PackageManager selectorIndexBuilds.
 	self replyTo: '{"id": 2, "op": "code.removeMethod", "args": {"class": "ToolSessionEditFixture", "side": "instance", "selector": "toolIndexed"}}'.
-	self assert: #('ToolSessionEditFixture class toolIndexed') equals: (self addressesIn: (self references: 'code.implementors' of: 'toolIndexed')).
+	self assert: #('ToolSessionEditFixture class toolIndexed') asArray equals: (self addressesIn: (self references: 'code.implementors' of: 'toolIndexed')).
 	self assert: builds equals: PackageManager selectorIndexBuilds.
 	ToolSessionEditFixture class removeSelector: #toolIndexed.
 	result := self references: 'code.implementors' of: 'toolIndexed'.
 	self assert: 0 equals: (result at: 'total').
-	self assert: #() equals: (result at: 'methods').
+	self assert: #() asArray equals: (result at: 'methods').
 	self assert: builds + 1 equals: PackageManager selectorIndexBuilds ]
 		ensure: [
 			self removeSelector: #toolIndexed from: ToolSessionEditFixture.
@@ -4118,13 +4118,13 @@ ToolSessionTest >> testAnswersTheSendersOfASelectorThroughItsBlocks [
 	self assert: (self literalFramesOf: (ToolSessionEditFixture >> #toolSenderInBlock) include: sent).
 	self deny: ((ToolSessionEditFixture >> #toolSenderInBlock) literals includes: sent).
 	result := self references: 'code.senders' of: 'toolIndexedSent'.
-	self assert: #('ToolSessionEditFixture instance toolSenderInBlock' 'ToolSessionEditFixture instance toolSenderInFrame' 'ToolSessionEditFixture class toolSenderOnClassSide') equals: (self addressesIn: result).
+	self assert: #('ToolSessionEditFixture instance toolSenderInBlock' 'ToolSessionEditFixture instance toolSenderInFrame' 'ToolSessionEditFixture class toolSenderOnClassSide') asArray equals: (self addressesIn: result).
 	self assert: 'ordinary' equals: (result at: 'kind').
 	self assert: (result at: 'note') isNil.
 	self assert: 3 equals: (result at: 'total').
 	self assert: 'checks' equals: (((result at: 'methods') at: 1) at: 'protocol').
 	self replyTo: '{"id": 2, "op": "code.removeMethod", "args": {"class": "ToolSessionEditFixture", "side": "instance", "selector": "toolSenderInBlock"}}'.
-	self assert: #('ToolSessionEditFixture instance toolSenderInFrame' 'ToolSessionEditFixture class toolSenderOnClassSide') equals: (self addressesIn: (self references: 'code.senders' of: 'toolIndexedSent')) ]
+	self assert: #('ToolSessionEditFixture instance toolSenderInFrame' 'ToolSessionEditFixture class toolSenderOnClassSide') asArray equals: (self addressesIn: (self references: 'code.senders' of: 'toolIndexedSent')) ]
 		ensure: [
 			#(#toolSenderInBlock #toolSenderInFrame #toolSenderInArray) do: [ :each | self removeSelector: each from: ToolSessionEditFixture ].
 			self removeSelector: #toolSenderOnClassSide from: ToolSessionEditFixture class ]
@@ -4253,7 +4253,7 @@ ToolSessionTest >> testAnswersTheWorkersAsCountsOnly [
 	"diag.workers (ADR-021 D.7, ADR-022 J row 9; slice WS-E9.2; section 31): RuntimeDiagnostics workers under its names — the executor, its worker threads, the busy ones (this test's own process among them: it runs while it asks), those running a speculative attempt, the idle ones polling and asleep, and the same counts per pool —, counts only: every value but the executor's and the pools' names an Integer, no pid, no worker identity; the pools' counts sum to the totals."
 	| result pools |
 	result := (self replyTo: '{"id": 1, "op": "diag.workers", "args": {}}') at: 'result'.
-	self assert: #('attempts' 'busy' 'executor' 'pools' 'sleeping' 'spinning' 'total') equals: (self keysOf: result).
+	self assert: #('attempts' 'busy' 'executor' 'pools' 'sleeping' 'spinning' 'total') asArray equals: (self keysOf: result).
 	self assert: (#('reference' 'parallel') includes: (result at: 'executor')).
 	self assert: (result at: 'total') >= 1.
 	self assert: ((result at: 'busy') between: 1 and: (result at: 'total')).
@@ -4262,7 +4262,7 @@ ToolSessionTest >> testAnswersTheWorkersAsCountsOnly [
 	pools := result at: 'pools'.
 	self assert: 'default' equals: (pools first at: 'pool').
 	pools do: [ :each |
-		self assert: #('attempts' 'busy' 'pool' 'sleeping' 'spinning' 'workers') equals: (self keysOf: each).
+		self assert: #('attempts' 'busy' 'pool' 'sleeping' 'spinning' 'workers') asArray equals: (self keysOf: each).
 		#('attempts' 'busy' 'sleeping' 'spinning' 'workers') do: [ :key | self assert: (each at: key) isInteger ] ].
 	#('total' 'busy' 'attempts' 'sleeping') with: #('workers' 'busy' 'attempts' 'sleeping') do: [ :total :key |
 		self assert: (result at: total) equals: (pools inject: 0 into: [ :sum :each | sum + (each at: key) ]) ]
@@ -4274,7 +4274,7 @@ ToolSessionTest >> testAnswersLevelZeroAsCountsOnly [
 	| result counts |
 	result := (self replyTo: '{"id": 1, "op": "diag.levelZero", "args": {}}') at: 'result'.
 	self
-		assert: #('accepted' 'attempts' 'candidates' 'dropped' 'droppedByCancellation' 'droppedByEpoch' 'droppedByException' 'droppedByGuard' 'droppedByPressure' 'helped' 'liveAttempts' 'mode' 'recovered' 'recoveredByAuthority' 'recoveredByCancellation' 'recoveredByDrop' 'recoveredByEpoch' 'recoveredByExhaustion' 'recoveredByInterference' 'released' 'resolvedAtPickEnd' 'resolvedByStepBound' 'rewinds' 'segments' 'sharedReads' 'sharedWrites' 'storesLogged' 'suppressed' 'waited' 'writesReleased')
+		assert: #('accepted' 'attempts' 'candidates' 'dropped' 'droppedByCancellation' 'droppedByEpoch' 'droppedByException' 'droppedByGuard' 'droppedByPressure' 'helped' 'liveAttempts' 'mode' 'recovered' 'recoveredByAuthority' 'recoveredByCancellation' 'recoveredByDrop' 'recoveredByEpoch' 'recoveredByExhaustion' 'recoveredByInterference' 'released' 'resolvedAtPickEnd' 'resolvedByStepBound' 'rewinds' 'segments' 'sharedReads' 'sharedWrites' 'storesLogged' 'suppressed' 'waited' 'writesReleased') asArray
 		equals: (self keysOf: result).
 	self assert: RuntimeDiagnostics levelZeroMode asString equals: (result at: 'mode').
 	counts := ToolSession levelZeroFieldNames allButFirst collect: [ :key | result at: key ].
@@ -4300,10 +4300,10 @@ ToolSessionTest >> testCountsTheLevelZeroAttemptsApart [
 			collect: [ :each | session describeAttempt: each ]).
 	answer := session attemptsAnswerOver: records limitedTo: 2.
 	self assert: { 3. 2. 1. 0. 0 } equals: { answer at: 'total'. answer at: 'level0'. answer at: 'retries'. answer at: 'families'. answer at: 'members' }.
-	self assert: #('parked') equals: (self keysOf: (answer at: 'byState')).
-	self assert: #('issued' 'running') equals: (self keysOf: (answer at: 'level0ByState')).
-	self assert: #(1 1) equals: (#('issued' 'running') collect: [ :key | (answer at: 'level0ByState') at: key ]).
-	self assert: #('held' 'issuer') equals: ((answer at: 'attempts') collect: [ :each | each at: 'name' ]).
+	self assert: #('parked') asArray equals: (self keysOf: (answer at: 'byState')).
+	self assert: #('issued' 'running') asArray equals: (self keysOf: (answer at: 'level0ByState')).
+	self assert: #(1 1) asArray equals: (#('issued' 'running') collect: [ :key | (answer at: 'level0ByState') at: key ]).
+	self assert: #('held' 'issuer') asArray equals: ((answer at: 'attempts') collect: [ :each | each at: 'name' ]).
 	transaction := (answer at: 'attempts') first.
 	self deny: (transaction includesKey: 'kind').
 	self deny: (session isLevelZeroAttempt: transaction).
@@ -4383,11 +4383,11 @@ ToolSessionTest >> testListsTheActorsItsEvaluationsAnswerAndClosesAnIdleOne [
 	self assert: 'ActorReference' equals: ((self evaluate: 'Transcript service' in: session) at: 'className').
 	self waitUntil: [ ((self actorRecordNamed: 'toolKeptIdle') at: 3) isNil ].
 	result := (self ask: session op: 'lifecycle.actors' args: Dictionary new) at: 'result'.
-	self assert: #('actors' 'kept' 'limit') equals: (self keysOf: result).
+	self assert: #('actors' 'kept' 'limit') asArray equals: (self keysOf: result).
 	self assert: { 2. ToolSession keptActorsLimit } equals: { result at: 'kept'. result at: 'limit' }.
-	self assert: #('Transcript' 'toolKeptIdle') equals: ((result at: 'actors') collect: [ :each | each at: 'name' ]).
+	self assert: #('Transcript' 'toolKeptIdle') asArray equals: ((result at: 'actors') collect: [ :each | each at: 'name' ]).
 	idle := self actorRowNamed: 'toolKeptIdle' in: result.
-	self assert: #('closable' 'control' 'name' 'reason' 'ref' 'role' 'state' 'turn') equals: (self keysOf: idle).
+	self assert: #('closable' 'control' 'name' 'reason' 'ref' 'role' 'state' 'turn') asArray equals: (self keysOf: idle).
 	self assert: { 'kept'. 'accepting'. nil. true. true. nil }
 		equals: { idle at: 'role'. idle at: 'state'. idle at: 'turn'. idle at: 'control'. idle at: 'closable'. idle at: 'reason' }.
 	transcript := self actorRowNamed: 'Transcript' in: result.
@@ -4500,7 +4500,7 @@ ToolSessionTest >> testPagesTheIndexedElements [
 	session := ToolSession on: connection.
 	ref := (self evaluate: '(1 to: 300) asArray' in: session) at: 'object'.
 	first := (self ask: session op: 'inspect.elements' args: (self args: { 'ref'. ref })) at: 'result'.
-	self assert: #('elements' 'from' 'limit' 'ref' 'size') equals: (self keysOf: first).
+	self assert: #('elements' 'from' 'limit' 'ref' 'size') asArray equals: (self keysOf: first).
 	self assert: { ref. 300. 1. ToolSession elementsPageDefault. ToolSession elementsPageDefault }
 		equals: { first at: 'ref'. first at: 'size'. first at: 'from'. first at: 'limit'. (first at: 'elements') size }.
 	self assert: { 1. '1'. 'SmallInteger'. true. '1' }
@@ -4511,7 +4511,7 @@ ToolSessionTest >> testPagesTheIndexedElements [
 	self assert: { 257. 300 } equals: { (later at: 'elements') first at: 'index'. (later at: 'elements') last at: 'index' }.
 	self assert: '300' equals: ((later at: 'elements') last at: 'printString').
 	beyond := (self ask: session op: 'inspect.elements' args: (self args: { 'ref'. ref. 'from'. 301 })) at: 'result'.
-	self assert: #() equals: (beyond at: 'elements').
+	self assert: #() asArray equals: (beyond at: 'elements').
 	nested := (self evaluate: '{ OrderedCollection new. 7 }' in: session) at: 'object'.
 	element := ((self ask: session op: 'inspect.elements' args: (self args: { 'ref'. nested })) at: 'result') at: 'elements'.
 	self assert: 2 equals: element size.
@@ -4555,7 +4555,7 @@ ToolSessionTest >> testFindsAClassByPrefixCapitalsAndSubstring [
 	"code.findClass { pattern, limit? } (slice WS-E10.1): Find class's matches, case-insensitive — exact, prefix, capitals (each part of the pattern that begins at an uppercase letter begins one of the name's humps, in order: OC, OrdCol and Coll find OrderedCollection), substring —, in that order and then by name, each with the package the browser lists it under; total counts them all, classes holds at most limit of them (findClassLimit by default); the pattern's spaces trimmed, an empty one finding nothing; a retired class — here a removed one — not found; badRequest for a missing or mistyped pattern and a limit out of range."
 	| var result var found session package name |
 	result := (self findClass: 'OC' with: #()) at: 'result'.
-	self assert: #('classes' 'limit' 'pattern' 'total') equals: (self keysOf: result).
+	self assert: #('classes' 'limit' 'pattern' 'total') asArray equals: (self keysOf: result).
 	self assert: 'OC' equals: (result at: 'pattern').
 	self assert: ToolSession findClassLimit equals: (result at: 'limit').
 	found := self foundIn: result.
@@ -4572,7 +4572,7 @@ ToolSessionTest >> testFindsAClassByPrefixCapitalsAndSubstring [
 	self assert: ((self foundIn: ((self findClass: 'rderedColl' with: #()) at: 'result')) includes: 'OrderedCollection Kernel-Collections substring').
 	self assert: ((self foundIn: ((self findClass: 'oc' with: { 'limit'. ToolSession findClassLimitMaximum }) at: 'result')) noneSatisfy: [ :each | each beginsWith: 'OrderedCollection ' ]).
 	result := (self findClass: '  ' with: #()) at: 'result'.
-	self assert: { ''. 0. #() } equals: { result at: 'pattern'. result at: 'total'. result at: 'classes' }.
+	self assert: { ''. 0. #() asArray } equals: { result at: 'pattern'. result at: 'total'. result at: 'classes' }.
 	result := (self findClass: 'e' with: #('limit' 3)) at: 'result'.
 	self assert: 3 equals: (result at: 'classes') size.
 	self assert: (result at: 'total') > 3.
@@ -4607,12 +4607,12 @@ ToolSessionTest >> testAnswersTheReferencesToAClassThroughItsBlocks [
 	self install: 'namesOnly ^ #' , name in: (Smalltalk at: name asSymbol).
 	self install: other asString , ' ^ ' , name , ' name' in: ToolSessionEditFixture.
 	result := (self ask: session op: 'code.references' args: (self args: { 'name'. name })) at: 'result'.
-	self assert: #('from' 'limit' 'methods' 'name' 'total') equals: (self keysOf: result).
+	self assert: #('from' 'limit' 'methods' 'name' 'total') asArray equals: (self keysOf: result).
 	self assert: { name. 4. 1. ToolSession methodListLimit } equals: { result at: 'name'. result at: 'total'. result at: 'from'. result at: 'limit' }.
 	self assert: { name , ' instance refersInBlock'. name , ' instance refersInFrame'. name , ' class refersOnClassSide'. 'ToolSessionEditFixture instance ' , other }
 		equals: (self addressesIn: result).
 	rows := result at: 'methods'.
-	self assert: (rows allSatisfy: [ :row | (self keysOf: row) = #('class' 'package' 'protocol' 'selector' 'side') and: [ (row at: 'protocol') = 'checks' ] ]).
+	self assert: (rows allSatisfy: [ :row | (self keysOf: row) = #('class' 'package' 'protocol' 'selector' 'side') asArray and: [ (row at: 'protocol') = 'checks' ] ]).
 	self assert: { package. package. package. 'Web-Tools' } equals: (rows collect: [ :row | row at: 'package' ]) asArray.
 	result := (self ask: session op: 'code.references' args: (self args: { 'name'. name. 'from'. 3. 'limit'. 1 })) at: 'result'.
 	self assert: { 4. 3. 1. { name , ' class refersOnClassSide' } } equals: { result at: 'total'. result at: 'from'. result at: 'limit'. self addressesIn: result }.
@@ -4648,7 +4648,7 @@ ToolSessionTest >> testAnswersTheMethodsBoundToARetiredVersionApart [
 	self assert: ((reply at: 'warnings') anySatisfy: [ :each | (each beginsWith: '2 methods refer to a retired version of ' , name) and: [ each includesSubstring: 'no class is bound to ' , name ] ]).
 	self assert: first == ToolSessionEditFixture new k43Refers.
 	result := (self ask: session op: 'code.references' args: (self args: { 'name'. name })) at: 'result'.
-	self assert: { name. 0. #(). 2 } equals: { result at: 'name'. result at: 'total'. result at: 'methods'. result at: 'retiredTotal' }.
+	self assert: { name. 0. #() asArray. 2 } equals: { result at: 'name'. result at: 'total'. result at: 'methods'. result at: 'retiredTotal' }.
 	self assert: { 'ToolSessionEditFixture instance k43Refers'. 'ToolSessionEditFixture class k43RefersInBlock' }
 		equals: ((result at: 'retired') collect: [ :row | (row at: 'class') , ' ' , (row at: 'side') , ' ' , (row at: 'selector') ]) asArray.
 	self assert: ((result at: 'retired') allSatisfy: [ :row | | version |
@@ -4723,7 +4723,7 @@ ToolSessionTest >> testRemovesAProtocolWithItsMethodsOrNothing [
 		self ask: session op: 'code.save' args: (self args: { 'class'. 'ToolSessionEditFixture'. 'side'. 'instance'. 'source'. each asString , ' ^ 1'. 'category'. 'toolDoomed' }) ].
 	self assert: ((files textAt: path) includesSubstring: 'toolDoomedTwo').
 	result := self errorOf: (self ask: session op: 'code.removeProtocol' args: (self args: { 'class'. 'ToolSessionEditFixture'. 'side'. 'instance'. 'protocol'. 'toolDoomed'. 'selectors'. #('toolDoomedOne' 'toolDoomedTwo') })).
-	self assert: { 'stale'. #('toolDoomedOne' 'toolDoomedThree' 'toolDoomedTwo') } equals: { result at: 'tag'. result at: 'selectors' }.
+	self assert: { 'stale'. #('toolDoomedOne' 'toolDoomedThree' 'toolDoomedTwo') asArray } equals: { result at: 'tag'. result at: 'selectors' }.
 	self assert: (doomed allSatisfy: [ :each | ToolSessionEditFixture includesSelector: each ]).
 	connection queue: (Json render: (Dictionary new at: 'id' put: 1; at: 'op' put: 'code.removeProtocol'; at: 'args' put: (self args: { 'class'. 'ToolSessionEditFixture'. 'side'. 'instance'. 'protocol'. 'toolDoomed' }); yourself)).
 	Transaction atomic: [ session step ].
@@ -4731,8 +4731,8 @@ ToolSessionTest >> testRemovesAProtocolWithItsMethodsOrNothing [
 	self assert: { 'refused'. 'TransactionEffectError' } equals: { refusal at: 'tag'. refusal at: 'reason' }.
 	self assert: (doomed allSatisfy: [ :each | ToolSessionEditFixture includesSelector: each ]).
 	result := (self ask: session op: 'code.removeProtocol' args: (self args: { 'class'. 'ToolSessionEditFixture'. 'side'. 'instance'. 'protocol'. 'toolDoomed'. 'selectors'. #('toolDoomedTwo' 'toolDoomedOne' 'toolDoomedThree') })) at: 'result'.
-	self assert: #('epoch' 'protocol' 'removed' 'warnings' 'written') equals: (self keysOf: result).
-	self assert: { 'toolDoomed'. #('toolDoomedOne' 'toolDoomedThree' 'toolDoomedTwo'). #('Web-Tools/ToolSessionEditFixture.class.st'). #() }
+	self assert: #('epoch' 'protocol' 'removed' 'warnings' 'written') asArray equals: (self keysOf: result).
+	self assert: { 'toolDoomed'. #('toolDoomedOne' 'toolDoomedThree' 'toolDoomedTwo') asArray. #('Web-Tools/ToolSessionEditFixture.class.st') asArray. #() asArray }
 		equals: { result at: 'protocol'. result at: 'removed'. result at: 'written'. result at: 'warnings' }.
 	self assert: (result at: 'epoch') isInteger.
 	self deny: (doomed anySatisfy: [ :each | ToolSessionEditFixture includesSelector: each ]).
@@ -4742,7 +4742,7 @@ ToolSessionTest >> testRemovesAProtocolWithItsMethodsOrNothing [
 		ensure: [ doomed do: [ :each | self removeSelector: each from: ToolSessionEditFixture ] ].
 	initialization := ClassSideFormsFixture class selectorsInProtocol: 'class initialization'.
 	refusal := self errorOf: (self ask: session op: 'code.removeProtocol' args: (self args: { 'class'. 'ClassSideFormsFixture'. 'side'. 'class'. 'protocol'. 'class initialization' })).
-	self assert: { 'refused'. #('initializeDeclaredBindings') } equals: { refusal at: 'tag'. refusal at: 'properties' }.
+	self assert: { 'refused'. #('initializeDeclaredBindings') asArray } equals: { refusal at: 'tag'. refusal at: 'properties' }.
 	self assert: initialization equals: (ClassSideFormsFixture class selectorsInProtocol: 'class initialization').
 	package := self scratchPackageIn: session.
 	name := (self freshName: 'E101Protocols') asString.
@@ -4750,13 +4750,13 @@ ToolSessionTest >> testRemovesAProtocolWithItsMethodsOrNothing [
 	self install: 'kept ^ 1' in: (Smalltalk at: name asSymbol).
 	self ask: session op: 'code.removeClass' args: (self args: { 'name'. name }).
 	refusal := self errorOf: (self ask: session op: 'code.removeProtocol' args: (self args: { 'class'. name. 'side'. 'instance'. 'protocol'. 'checks' })).
-	self assert: { 'refused'. #('retired') } equals: { refusal at: 'tag'. refusal at: 'properties' }.
+	self assert: { 'refused'. #('retired') asArray } equals: { refusal at: 'tag'. refusal at: 'properties' }.
 	self ask: session op: 'code.removePackage' args: (self args: { 'name'. package }).
 	replies := { #('class' 'ToolSessionEditFixture' 'side' 'instance').
 		#('class' 'ToolSessionEditFixture' 'side' 'instance' 'protocol' '').
 		#('class' 'ToolSessionEditFixture' 'side' 'instance' 'protocol' 'fixture' 'selectors' 'original') } collect: [ :each |
 			self errorOf: (self ask: session op: 'code.removeProtocol' args: (self args: each)) ].
-	self assert: #('badRequest' 'badRequest' 'badRequest') equals: (replies collect: [ :each | each at: 'tag' ]) asArray.
+	self assert: #('badRequest' 'badRequest' 'badRequest') asArray equals: (replies collect: [ :each | each at: 'tag' ]) asArray.
 	self assert: (ToolSessionEditFixture includesSelector: #original)
 ]
 
@@ -4766,7 +4766,7 @@ ToolSessionTest >> testListsTheSuperclassPackageOfEachClass [
 	| result integer number |
 	result := (self replyTo: '{"id": 1, "op": "code.classes", "args": {"package": "Kernel-Numbers"}}') at: 'result'.
 	integer := self entryNamed: 'Integer' in: result.
-	self assert: #('category' 'kind' 'name' 'retired' 'superclass' 'superclassPackage' 'version') equals: (self keysOf: integer).
+	self assert: #('category' 'kind' 'name' 'retired' 'superclass' 'superclassPackage' 'version') asArray equals: (self keysOf: integer).
 	self assert: { 'Number'. 'Kernel-Numbers' } equals: { integer at: 'superclass'. integer at: 'superclassPackage' }.
 	number := self entryNamed: 'Number' in: result.
 	self assert: { 'Magnitude'. 'Kernel-Values' } equals: { number at: 'superclass'. number at: 'superclassPackage' }
@@ -4783,7 +4783,7 @@ ToolSessionTest >> testAnswersTheLocalSpaceInTheSystemDiagnostics [
 	rows := ((self replyTo: '{"id": 2, "op": "diag.processes", "args": {}}') at: 'result') at: 'processes'.
 	self deny: rows isEmpty.
 	(raw at: 1) == true ifFalse: [
-		self assert: #('on') equals: (self keysOf: local).
+		self assert: #('on') asArray equals: (self keysOf: local).
 		self assert: (local at: 'on') == false.
 		rows do: [ :row |
 			self assert: (row at: 'localWords') isNil.
@@ -4791,27 +4791,27 @@ ToolSessionTest >> testAnswersTheLocalSpaceInTheSystemDiagnostics [
 		^ self ].
 	self assert: 50 equals: raw size.
 	self assert: (local at: 'on') == true.
-	self assert: #('checks' 'collections' 'escapes' 'freezes' 'inForce' 'now' 'on' 'stops' 'topRows' 'words') equals: (self keysOf: local).
-	self assert: #('budgetWords' 'footprintBoundWords' 'liveBoundWords' 'sizeCutWords') equals: (self keysOf: (local at: 'inForce')).
+	self assert: #('checks' 'collections' 'escapes' 'freezes' 'inForce' 'now' 'on' 'stops' 'topRows' 'words') asArray equals: (self keysOf: local).
+	self assert: #('budgetWords' 'footprintBoundWords' 'liveBoundWords' 'sizeCutWords') asArray equals: (self keysOf: (local at: 'inForce')).
 	self assert: (raw at: 2) equals: ((local at: 'inForce') at: 'budgetWords').
 	self assert: (raw at: 2) * 4 equals: ((local at: 'inForce') at: 'liveBoundWords').
 	self assert: (raw at: 38) equals: ((local at: 'inForce') at: 'sizeCutWords').
-	self assert: #('attempt' 'bound' 'footprint' 'frozenWords' 'native' 'overflow' 'primitive' 'reflection') equals: (self keysOf: (local at: 'freezes')).
+	self assert: #('attempt' 'bound' 'footprint' 'frozenWords' 'native' 'overflow' 'primitive' 'reflection') asArray equals: (self keysOf: (local at: 'freezes')).
 	self assert: ((local at: 'freezes') at: 'footprint') >= (raw at: 15).
-	self assert: #('global' 'globalWords' 'localObjects' 'localShare' 'localWords') equals: (self keysOf: (local at: 'words')).
-	self assert: #('attempt' 'blocked' 'class' 'detached' 'execution' 'format' 'full' 'size' 'tag') equals: (self keysOf: ((local at: 'words') at: 'global')).
+	self assert: #('global' 'globalWords' 'localObjects' 'localShare' 'localWords') asArray equals: (self keysOf: (local at: 'words')).
+	self assert: #('attempt' 'blocked' 'class' 'detached' 'execution' 'format' 'full' 'size' 'tag') asArray equals: (self keysOf: ((local at: 'words') at: 'global')).
 	self assert: (((local at: 'words') at: 'localShare') isNil or: [ ((local at: 'words') at: 'localShare') between: 0 and: 1 ]).
-	self assert: #('count' 'framesRead' 'longestMillis' 'markedWords' 'overOneMs' 'totalMillis') equals: (self keysOf: (local at: 'collections')).
+	self assert: #('count' 'framesRead' 'longestMillis' 'markedWords' 'overOneMs' 'totalMillis') asArray equals: (self keysOf: (local at: 'collections')).
 	self assert: ((local at: 'collections') at: 'count') >= (raw at: 5).
-	self assert: #('crossings' 'escapedObjects' 'escapedWords' 'largestWalk' 'walks') equals: (self keysOf: (local at: 'escapes')).
-	self assert: #('carvedWords' 'domains' 'frozenPendingWords' 'poolWords') equals: (self keysOf: (local at: 'now')).
+	self assert: #('crossings' 'escapedObjects' 'escapedWords' 'largestWalk' 'walks') asArray equals: (self keysOf: (local at: 'escapes')).
+	self assert: #('carvedWords' 'domains' 'frozenPendingWords' 'poolWords') asArray equals: (self keysOf: (local at: 'now')).
 	self assert: ((local at: 'now') at: 'domains') >= 1.
-	self assert: #('chunkWords' 'copiedWords' 'spaceFull' 'stops') equals: (self keysOf: (local at: 'stops')).
+	self assert: #('chunkWords' 'copiedWords' 'spaceFull' 'stops') asArray equals: (self keysOf: (local at: 'stops')).
 	(local at: 'topRows') do: [ :each |
-		self assert: #('freezes' 'row') equals: (self keysOf: each).
+		self assert: #('freezes' 'row') asArray equals: (self keysOf: each).
 		self assert: (each at: 'row') isString.
 		self assert: (each at: 'freezes') >= 1 ].
-	self assert: #('foreign' 'violations') equals: (self keysOf: (local at: 'checks')).
+	self assert: #('foreign' 'violations') asArray equals: (self keysOf: (local at: 'checks')).
 	rows do: [ :row |
 		self assert: (row at: 'localWords') isInteger.
 		self assert: (row at: 'localFreezes') isInteger ]
@@ -4823,10 +4823,10 @@ ToolSessionTest >> testAnswersTheSystemDiagnosticsInOneReply [
 	| result options heap tunables workers |
 	RuntimeDiagnostics collectGarbage.
 	result := (self replyTo: '{"id": 1, "op": "diag.system", "args": {}}') at: 'result'.
-	self assert: #('actors' 'collections' 'compactions' 'copyThreads' 'heap' 'idleTrigger' 'jit' 'ledger' 'levelZero' 'localSpace' 'options' 'pauses' 'transactions' 'triggers' 'tunables' 'weakReferences' 'wordBytes') equals: (self keysOf: result).
+	self assert: #('actors' 'collections' 'compactions' 'copyThreads' 'heap' 'idleTrigger' 'jit' 'ledger' 'levelZero' 'localSpace' 'options' 'pauses' 'transactions' 'triggers' 'tunables' 'weakReferences' 'wordBytes') asArray equals: (self keysOf: result).
 	self assert: 8 equals: (result at: 'wordBytes').
 	options := result at: 'options'.
-	self assert: #('breakEvenWords' 'ceilingWords' 'compaction' 'copyThreads' 'countedUp' 'executor' 'fixedWords' 'knee' 'ledgerCapacities' 'levelZero' 'mailboxCapacity' 'methodCache' 'placement' 'pools' 'secondaryPool' 'seed' 'speculationWindow' 'workers') equals: (self keysOf: options).
+	self assert: #('breakEvenWords' 'ceilingWords' 'compaction' 'copyThreads' 'countedUp' 'executor' 'fixedWords' 'knee' 'ledgerCapacities' 'levelZero' 'mailboxCapacity' 'methodCache' 'placement' 'pools' 'secondaryPool' 'seed' 'speculationWindow' 'workers') asArray equals: (self keysOf: options).
 	workers := RuntimeDiagnostics workers.
 	self assert: (workers at: 1) asString equals: (options at: 'executor').
 	self assert: (workers at: 2) equals: (options at: 'workers').
@@ -4834,17 +4834,17 @@ ToolSessionTest >> testAnswersTheSystemDiagnosticsInOneReply [
 	self assert: RuntimeDiagnostics levelZeroMode asString equals: (options at: 'levelZero').
 	self assert: RuntimeDiagnostics speculationWindow equals: (options at: 'speculationWindow').
 	self assert: Actor defaultMailboxCapacity equals: (options at: 'mailboxCapacity').
-	self assert: #('actors' 'aggregates' 'children' 'endpoints' 'leases') equals: (self keysOf: (options at: 'ledgerCapacities')).
+	self assert: #('actors' 'aggregates' 'children' 'endpoints' 'leases') asArray equals: (self keysOf: (options at: 'ledgerCapacities')).
 	self assert: (RuntimeDiagnostics actorCounts at: 3) equals: ((options at: 'ledgerCapacities') at: 'actors').
 	self assert: ((options at: 'ceilingWords') isNil or: [ (options at: 'fixedWords') isNil ]).
 	self assert: (RuntimeDiagnostics heap at: 8) equals: (options at: 'copyThreads').
 	self assert: (RuntimeDiagnostics copyThreads at: 1) equals: (options at: 'knee').
 	self assert: (#('compact' 'spread' 'none') includes: (options at: 'placement')).
 	self assert: (RuntimeDiagnostics compactions at: 8) asString equals: (options at: 'compaction').
-	self assert: #('fixed' 'methods' 'sets') equals: (self keysOf: (options at: 'methodCache')).
+	self assert: #('fixed' 'methods' 'sets') asArray equals: (self keysOf: (options at: 'methodCache')).
 	self assert: (RuntimeDiagnostics methodCache at: 3) equals: ((options at: 'methodCache') at: 'methods').
 	heap := result at: 'heap'.
-	self assert: #('carvedWords' 'collections' 'compactionLastMillis' 'compactionMaxMillis' 'compactions' 'elapsedMillis' 'lastMillis' 'liveWords' 'lowSpace' 'lowSpaceCriticals' 'lowSpaceEpisodes' 'lowestRoomWords' 'maxMillis' 'pauseShare' 'sideTableWords' 'switched' 'switches' 'thresholdWords' 'totalMillis' 'touchedWords') equals: (self keysOf: heap).
+	self assert: #('carvedWords' 'collections' 'compactionLastMillis' 'compactionMaxMillis' 'compactions' 'elapsedMillis' 'lastMillis' 'liveWords' 'lowSpace' 'lowSpaceCriticals' 'lowSpaceEpisodes' 'lowestRoomWords' 'maxMillis' 'pauseShare' 'sideTableWords' 'switched' 'switches' 'thresholdWords' 'totalMillis' 'touchedWords') asArray equals: (self keysOf: heap).
 	self assert: (RuntimeDiagnostics lowSpace at: 1) asString equals: (heap at: 'lowSpace').
 	self assert: (heap at: 'collections') >= 1.
 	self assert: (heap at: 'liveWords') > 0.
@@ -4856,19 +4856,19 @@ ToolSessionTest >> testAnswersTheSystemDiagnosticsInOneReply [
 	self assert: ToolSession collectionFieldNames sorted asArray equals: (self keysOf: (result at: 'collections')).
 	self assert: 10 equals: (result at: 'compactions') size.
 	self assert: 12 equals: (result at: 'copyThreads') size.
-	((result at: 'copyThreads') at: 'steps') do: [ :step | self assert: #('nanos' 'threads' 'words') equals: (self keysOf: step) ].
+	((result at: 'copyThreads') at: 'steps') do: [ :step | self assert: #('nanos' 'threads' 'words') asArray equals: (self keysOf: step) ].
 	self assert: 15 equals: (result at: 'ledger') size.
-	self assert: #('capacity' 'existing' 'reclaimed') equals: (self keysOf: (result at: 'actors')).
-	self assert: #('actorsCollected' 'cleared' 'ephemeronsCleared' 'symbolsDropped') equals: (self keysOf: (result at: 'weakReferences')).
+	self assert: #('capacity' 'existing' 'reclaimed') asArray equals: (self keysOf: (result at: 'actors')).
+	self assert: #('actorsCollected' 'cleared' 'ephemeronsCleared' 'symbolsDropped') asArray equals: (self keysOf: (result at: 'weakReferences')).
 	RuntimeDiagnostics levelZeroMode = #disabled
 		ifTrue: [ self assert: (result at: 'levelZero') isNil ]
 		ifFalse: [ self assert: RuntimeDiagnostics levelZeroMode asString equals: ((result at: 'levelZero') at: 'mode') ].
 	tunables := result at: 'tunables'.
-	self assert: #('copyThreads' 'compaction') equals: (tunables collect: [ :each | each at: 'name' ]) asArray.
-	self assert: #('kind' 'max' 'min' 'name' 'option' 'reason' 'settable' 'value') equals: (self keysOf: tunables first).
+	self assert: #('copyThreads' 'compaction') asArray equals: (tunables collect: [ :each | each at: 'name' ]) asArray.
+	self assert: #('kind' 'max' 'min' 'name' 'option' 'reason' 'settable' 'value') asArray equals: (self keysOf: tunables first).
 	self assert: (RuntimeDiagnostics heap at: 11) equals: (tunables first at: 'max').
 	self assert: (options at: 'copyThreads') equals: (tunables first at: 'value').
-	self assert: #('auto' 'always' 'never') equals: ((tunables at: 2) at: 'choices') asArray.
+	self assert: #('auto' 'always' 'never') asArray equals: ((tunables at: 2) at: 'choices') asArray.
 	self assert: (options at: 'compaction') equals: ((tunables at: 2) at: 'value').
 	((workers at: 1) = #reference and: [ RuntimeDiagnostics levelZeroMode ~= #disabled ])
 		ifTrue: [
@@ -4885,12 +4885,12 @@ ToolSessionTest >> testAnswersThePressureCountersInTheSystemDiagnostics [
 	Transaction atomic: [ 3 + 4 ].
 	result := (self replyTo: '{"id": 2, "op": "diag.system", "args": {}}') at: 'result'.
 	triggers := result at: 'triggers'.
-	self assert: #('backstop' 'idle' 'localSpaceFull' 'requested' 'save' 'threshold') equals: (self keysOf: triggers).
+	self assert: #('backstop' 'idle' 'localSpaceFull' 'requested' 'save' 'threshold') asArray equals: (self keysOf: triggers).
 	sum := [ :record | record values inject: 0 into: [ :total :each | total + each ] ].
 	self assert: ((result at: 'collections') at: 'count') equals: (sum value: triggers).
 	self assert: (triggers at: 'requested') >= (((first at: 'triggers') at: 'requested') + 1).
 	pauses := result at: 'pauses'.
-	self assert: #('below1Ms' 'from100Ms' 'from10To50Ms' 'from1To10Ms' 'from50To100Ms' 'hiccups') equals: (self keysOf: pauses).
+	self assert: #('below1Ms' 'from100Ms' 'from10To50Ms' 'from1To10Ms' 'from50To100Ms' 'hiccups') asArray equals: (self keysOf: pauses).
 	self assert: (pauses at: 'hiccups') equals: (pauses at: 'from50To100Ms') + (pauses at: 'from100Ms').
 	self assert: ((result at: 'collections') at: 'count') equals: (sum value: pauses) - (pauses at: 'hiccups').
 	idle := result at: 'idleTrigger'.
@@ -4906,7 +4906,7 @@ ToolSessionTest >> testAnswersThePressureCountersInTheSystemDiagnostics [
 	self assert: (#('off' 'on' 'stress') includes: (jit at: 'setting')).
 	(jit at: 'exits') isNil ifFalse: [
 		(jit at: 'exits') do: [ :each |
-			self assert: #('cause' 'count') equals: (self keysOf: each).
+			self assert: #('cause' 'count') asArray equals: (self keysOf: each).
 			self assert: (each at: 'cause') isString.
 			self assert: (each at: 'count') >= 0 ] ].
 	(Array with: triggers with: pauses with: idle with: transactions) do: [ :record |
@@ -4919,11 +4919,11 @@ ToolSessionTest >> testCollectsGarbageOnRequestWithThePauseAndTheHeapBeforeAndAf
 	| before reply compacting |
 	before := RuntimeDiagnostics collections at: 1.
 	reply := (self replyTo: '{"id": 1, "op": "system.collectGarbage", "args": {}}') at: 'result'.
-	self assert: #('after' 'before' 'collections' 'compacted' 'compacting' 'pauseMillis') equals: (self keysOf: reply).
+	self assert: #('after' 'before' 'collections' 'compacted' 'compacting' 'pauseMillis') asArray equals: (self keysOf: reply).
 	self assert: false equals: (reply at: 'compacting').
 	self assert: (reply at: 'collections') > before.
 	self assert: (reply at: 'pauseMillis') isFloat.
-	self assert: #('carvedWords' 'liveWords' 'sideTableWords' 'thresholdWords' 'touchedWords') equals: (self keysOf: (reply at: 'before')).
+	self assert: #('carvedWords' 'liveWords' 'sideTableWords' 'thresholdWords' 'touchedWords') asArray equals: (self keysOf: (reply at: 'before')).
 	self assert: ((reply at: 'after') at: 'liveWords') > 0.
 	self assert: ((reply at: 'after') at: 'touchedWords') >= ((reply at: 'after') at: 'carvedWords').
 	compacting := (self replyTo: '{"id": 2, "op": "system.collectGarbage", "args": {"compacting": true}}') at: 'result'.
@@ -5025,7 +5025,7 @@ ToolSessionTest >> testEveryEvaluationPassesTheJournalsSeam [
 	changes := OrderedCollection new.
 	[ records isEmpty ] whileFalse: [ changes add: records next ].
 	self assert: #mcp equals: session role.
-	self assert: #(#succeeded #failed #succeeded) equals: (entries collect: [ :each | each outcome ]) asArray.
+	self assert: #(#succeeded #failed #succeeded) asArray equals: (entries collect: [ :each | each outcome ]) asArray.
 	self assert: '5' equals: (entries at: 3) printed.
 	self assert: (entries allSatisfy: [ :each | each kind == #evaluation and: [ each workspace = 'wtoolsessiontest' ] ]).
 	self assert: '7' equals: entries first printed.
@@ -5058,17 +5058,17 @@ ToolSessionTest >> testACodeChangeAndItsFilesAreTwoEntriesOfTheSeam [
 			self removeSelector: #toolJournalPaired from: ToolSessionEditFixture ].
 	entries := OrderedCollection new.
 	[ journal isEmpty ] whileFalse: [ entries add: journal next ].
-	self assert: #(#codeChange #filesWritten #codeChange #filesWritten #codeChange) equals: (entries collect: [ :each | each kind ]) asArray.
+	self assert: #(#codeChange #filesWritten #codeChange #filesWritten #codeChange) asArray equals: (entries collect: [ :each | each kind ]) asArray.
 	self assert: (entries at: 1) sequence equals: (entries at: 2) sequence.
 	self assert: (entries at: 3) sequence equals: (entries at: 4) sequence.
 	self assert: (entries at: 1) sequence < (entries at: 3) sequence.
 	self assert: ((entries copyFrom: 1 to: 4) allSatisfy: [ :each | each workspace = 'wpaired' ]).
 	self assert: (entries at: 1) filesFollow.
-	self assert: #('Web-Tools/ToolSessionEditFixture.class.st') equals: (entries at: 2) files.
+	self assert: #('Web-Tools/ToolSessionEditFixture.class.st') asArray equals: (entries at: 2) files.
 	self assert: #absent equals: (entries at: 1) prior.
 	self assert: 'toolJournalPaired ^ 1' equals: (entries at: 3) prior.
 	self deny: (entries at: 5) filesFollow.
-	self assert: #() equals: ((ChangeJournal attributionIn: entries) at: 'unattributed')
+	self assert: #() asArray equals: ((ChangeJournal attributionIn: entries) at: 'unattributed')
 ]
 
 { #category : #'tests - test runs' }
@@ -5087,17 +5087,17 @@ ToolSessionTest >> testRunsTestsAndPassesTheJournalsSeam [
 	entries := OrderedCollection new.
 	[ journal isEmpty ] whileFalse: [ entries add: journal next ].
 	result := (replies at: 1) at: 'result'.
-	self assert: #(1 1 1 0) equals: { result at: 'passed'. result at: 'failed'. result at: 'errors'. result at: 'skipped' }.
+	self assert: #(1 1 1 0) asArray equals: { result at: 'passed'. result at: 'failed'. result at: 'errors'. result at: 'skipped' }.
 	self assert: 3 equals: (result at: 'selected').
 	self assert: 5000 equals: (result at: 'limitMillis').
-	self assert: #('Kernel-Tests.TestRunnerFixture>>testAlwaysPasses' 'Kernel-Tests.TestRunnerFixture>>testErrsWhenArmed' 'Kernel-Tests.TestRunnerFixture>>testFailsWhenArmed') equals: ((result at: 'tests') collect: [ :each | each at: 'name' ]) asArray.
-	self assert: #('passed' 'error' 'failed') equals: ((result at: 'tests') collect: [ :each | each at: 'outcome' ]) asArray.
+	self assert: #('Kernel-Tests.TestRunnerFixture>>testAlwaysPasses' 'Kernel-Tests.TestRunnerFixture>>testErrsWhenArmed' 'Kernel-Tests.TestRunnerFixture>>testFailsWhenArmed') asArray equals: ((result at: 'tests') collect: [ :each | each at: 'name' ]) asArray.
+	self assert: #('passed' 'error' 'failed') asArray equals: ((result at: 'tests') collect: [ :each | each at: 'outcome' ]) asArray.
 	self assert: 'TestRunnerFixture >> testFailsWhenArmed' equals: (((result at: 'tests') at: 3) at: 'stack') first.
 	self assert: nil equals: (((result at: 'tests') at: 1) at: 'stack').
 	run := entries detect: [ :each | each kind == #testRun ].
 	self assert: 1 equals: (entries select: [ :each | each kind == #testRun ]) size.
 	self assert: (run source includesSubstring: '"class":"TestRunnerFixture"').
-	self assert: #(1 1 1 0) equals: run counts asArray.
+	self assert: #(1 1 1 0) asArray equals: run counts asArray.
 	self assert: #succeeded equals: run outcome.
 	self assert: 'wtoolsessiontests' equals: run workspace
 ]
@@ -5115,10 +5115,10 @@ ToolSessionTest >> testRefusesATestRunItCannotSelect [
 	connection queue: '{"id": 7, "op": "test.run", "args": {}}'.
 	replies := self runSession.
 	tags := (replies copyFrom: 1 to: 6) collect: [ :each | (each at: 'error') at: 'tag' ].
-	self assert: #('badRequest' 'badRequest' 'badRequest' 'notFound' 'notFound' 'notFound') equals: tags asArray.
+	self assert: #('badRequest' 'badRequest' 'badRequest' 'notFound' 'notFound' 'notFound') asArray equals: tags asArray.
 	empty := (replies at: 7) at: 'result'.
 	self assert: 0 equals: (empty at: 'selected').
-	self assert: #() equals: (empty at: 'tests') asArray.
+	self assert: #() asArray equals: (empty at: 'tests') asArray.
 	self assert: ((empty at: 'note') includesSubstring: 'name a package or a class')
 ]
 
@@ -5261,7 +5261,7 @@ ToolSessionTest >> testListsTheStreamNewestFirstWithTheVersionsOfAChange [
 	listed := (self ask: session op: 'changes.list' args: (self args: { 'limit'. 50 })) at: 'result'.
 	self assert: (listed at: 'seq') >= ((listed at: 'changes') first at: 'seq').
 	mine := (listed at: 'changes') select: [ :each | (each at: 'selector') = 'toolListed' ].
-	self assert: #('methodChanged' 'methodAdded') equals: (mine collect: [ :each | each at: 'kind' ]) asArray.
+	self assert: #('methodChanged' 'methodAdded') asArray equals: (mine collect: [ :each | each at: 'kind' ]) asArray.
 	self assert: ((mine at: 1) at: 'seq') > ((mine at: 2) at: 'seq').
 	versions := (self ask: session op: 'changes.versions' args: (self args: { 'seq'. (mine at: 1) at: 'seq' })) at: 'result'.
 	self assert: { 'toolListed ^ 2'. 'toolListed ^ 1'. 'methodChanged' } equals: { versions at: 'source'. versions at: 'previous'. versions at: 'kind' }.
@@ -5293,7 +5293,7 @@ ToolSessionTest >> testMarksWhatTheWorkspacesDependOn [
 	self assert: (((marks at: 'classes') at: 'ToolSessionEditFixture') includes: 'workspace wMarks').
 	self assert: (((marks at: 'methods') at: 'ToolSessionEditFixture instance toolMarked') includes: 'workspace wMarks').
 	self assert: (((marks at: 'packages') at: 'Web-Tools') includes: 'workspace wMarks').
-	self assert: #('workspace wMarks') equals: ((marks at: 'wholeClasses') at: 'ToolSessionValueFixture').
+	self assert: #('workspace wMarks') asArray equals: ((marks at: 'wholeClasses') at: 'ToolSessionValueFixture').
 	self assert: (((marks at: 'classes') at: 'ToolSessionValueFixture') includes: 'workspace wMarksOther').
 	self deny: ((marks at: 'classes') includesKey: 'ToolSessionInspectFixture') ]
 		ensure: [
@@ -5520,7 +5520,7 @@ ToolSessionTest >> testAChangeOnDiskRefusesASaveAndLoadFromDiskTakesItIn [
 	session step; step.
 	error := self errorOf: (connection sentObjects at: 1).
 	self assert: 'conflict' equals: (error at: 'tag').
-	self assert: #('Web-Tools/ToolSessionEditFixture.class.st') equals: (error at: 'files').
+	self assert: #('Web-Tools/ToolSessionEditFixture.class.st') asArray equals: (error at: 'files').
 	self assert: #image equals: ToolSessionEditFixture new toolOnDisk.
 	listed := ((connection sentObjects at: 2) at: 'result') at: 'files'.
 	self assert: 1 equals: listed size.
@@ -5535,14 +5535,14 @@ ToolSessionTest >> testAChangeOnDiskRefusesASaveAndLoadFromDiskTakesItIn [
 	self assert: 'changedAgain' equals: (((((connection sentObjects at: 3) at: 'result') at: 'files') at: 1) at: 'state').
 	loaded := (connection sentObjects at: 4) at: 'result'.
 	self assert: 'adopted' equals: (((loaded at: 'files') at: 1) at: 'state').
-	self assert: #() equals: (loaded at: 'refused').
-	self assert: #() equals: (loaded at: 'written').
+	self assert: #() asArray equals: (loaded at: 'refused').
+	self assert: #() asArray equals: (loaded at: 'written').
 	self assert: #disk equals: ToolSessionEditFixture new toolOnDisk.
 	self assert: 'disk' equals: (SystemChangeNotifier lastWriterOf: #ToolSessionEditFixture side: #instance selector: #toolOnDisk).
 	connection queue: (self saveRequest: 5 class: 'ToolSessionEditFixture' side: 'instance' source: 'toolOnDisk ^ #mine' category: 'checks' epoch: nil).
 	session step.
 	reply := (connection sentObjects at: 5) at: 'result'.
-	self assert: #('Web-Tools/ToolSessionEditFixture.class.st') equals: (reply at: 'written').
+	self assert: #('Web-Tools/ToolSessionEditFixture.class.st') asArray equals: (reply at: 'written').
 	self assert: ((files textAt: path) includesSubstring: '^ #mine') ]
 		ensure: [ self removeSelector: #toolOnDisk from: ToolSessionEditFixture ]
 ]
@@ -5576,20 +5576,20 @@ Package {
 	seq := SystemChangeNotifier latestSeq.
 	loaded := (self ask: session op: 'code.loadFromDisk' args: (Dictionary new at: 'files' put: { Dictionary new at: 'path' put: dir; at: 'hash' put: ((listed at: 1) at: 'hash'); yourself }; yourself)) at: 'result'.
 	self assert: 'adopted' equals: (((loaded at: 'files') at: 1) at: 'state').
-	self assert: #() equals: (loaded at: 'refused').
-	self assert: #() equals: (loaded at: 'written').
+	self assert: #() asArray equals: (loaded at: 'refused').
+	self assert: #() asArray equals: (loaded at: 'written').
 	record := PackageManager packageNamed: package asSymbol.
-	self assert: { #(#'Kernel-Objects' #'Kernel-Collections'). 'Edited on disk.' } equals: { record requires asArray. record comment }.
+	self assert: { #(#'Kernel-Objects' #'Kernel-Collections') asArray. 'Edited on disk.' } equals: { record requires asArray. record comment }.
 	SystemChangeNotifier flush.
 	self assert: (((SystemChangeNotifier changesSince: seq) at: 2) anySatisfy: [ :each | each kind == #packageChanged and: [ each writer = 'disk' ] ]).
-	self assert: #() equals: (((self ask: session op: 'code.diskChanges' args: Dictionary new) at: 'result') at: 'files').
+	self assert: #() asArray equals: (((self ask: session op: 'code.diskChanges' args: Dictionary new) at: 'result') at: 'files').
 	self assert: 'packageChanged' equals: (((self ask: session op: 'code.definePackage' args: (self args: { 'name'. package. 'redefine'. true. 'comment'. 'Edited on disk.
 And in the image.' })) at: 'result') at: 'change').
 	"The same record in another formatting: no change on disk."
 	files takeBases.
 	files at: path put: 'Package { #name : #''', package, ''', #requires : [ #''Kernel-Objects'', #''Kernel-Collections'' ], #comment : ''Edited on disk.
 And in the image.'' }'.
-	self assert: #() equals: (((self ask: session op: 'code.diskChanges' args: Dictionary new) at: 'result') at: 'files').
+	self assert: #() asArray equals: (((self ask: session op: 'code.diskChanges' args: Dictionary new) at: 'result') at: 'files').
 	"An unknown requirement, then a cycle: refused with the manager's texts, nothing taken in, the file still listed."
 	self ask: session op: 'code.definePackage' args: (self args: { 'name'. other. 'requires'. { package } }).
 	#( #('No-Such-Package' 'No-Such-Package') #(nil ', which requires ') ) do: [ :case | | required |
@@ -5601,7 +5601,7 @@ And in the image.'' }'.
 		self assert: 1 equals: (loaded at: 'refused') size.
 		self assert: 'package ', package equals: (((loaded at: 'refused') at: 1) at: 'target').
 		self assert: ((((loaded at: 'refused') at: 1) at: 'text') includesSubstring: (case at: 2)) description: (((loaded at: 'refused') at: 1) at: 'text').
-		self assert: #(#'Kernel-Objects' #'Kernel-Collections') equals: (PackageManager packageNamed: package asSymbol) requires asArray.
+		self assert: #(#'Kernel-Objects' #'Kernel-Collections') asArray equals: (PackageManager packageNamed: package asSymbol) requires asArray.
 		self assert: 1 equals: (((self ask: session op: 'code.diskChanges' args: Dictionary new) at: 'result') at: 'files') size ].
 	"Removed on disk: not taken in, the package stays."
 	files remove: path.
@@ -5639,10 +5639,10 @@ Package { #name : #''', b, ''', #requires : [ #''Kernel-Objects'' ] }'.
 	self assert: 2 equals: listed size.
 	self assert: a, '/package.st' equals: ((listed at: 1) at: 'path').
 	loaded := (self ask: session op: 'code.loadFromDisk' args: (Dictionary new at: 'files' put: (listed collect: [ :file | Dictionary new at: 'path' put: (file at: 'path'); at: 'hash' put: (file at: 'hash'); yourself ]) asArray; yourself)) at: 'result'.
-	self assert: #() equals: (loaded at: 'refused').
-	self assert: #('adopted' 'adopted') equals: ((loaded at: 'files') collect: [ :each | each at: 'state' ]) asArray.
+	self assert: #() asArray equals: (loaded at: 'refused').
+	self assert: #('adopted' 'adopted') asArray equals: ((loaded at: 'files') collect: [ :each | each at: 'state' ]) asArray.
 	self assert: { #'Kernel-Objects'. b asSymbol } equals: (PackageManager packageNamed: a asSymbol) requires asArray.
-	self assert: #(#'Kernel-Objects') equals: (PackageManager packageNamed: b asSymbol) requires asArray.
+	self assert: #(#'Kernel-Objects') asArray equals: (PackageManager packageNamed: b asSymbol) requires asArray.
 	"A package.st and a class file of its package in one load."
 	files takeBases.
 	files at: '/sources/', b, '/package.st' put: '"B, edited beside its class."
@@ -5651,8 +5651,8 @@ Package { #name : #''', b, ''', #requires : [ #''Kernel-Objects'' ] }'.
 	listed := ((self ask: session op: 'code.diskChanges' args: Dictionary new) at: 'result') at: 'files'.
 	self assert: 2 equals: listed size.
 	loaded := (self ask: session op: 'code.loadFromDisk' args: (Dictionary new at: 'files' put: (listed collect: [ :file | Dictionary new at: 'path' put: (file at: 'path'); at: 'hash' put: (file at: 'hash'); yourself ]) asArray; yourself)) at: 'result'.
-	self assert: #() equals: (loaded at: 'refused').
-	self assert: #('adopted' 'adopted') equals: ((loaded at: 'files') collect: [ :each | each at: 'state' ]) asArray.
+	self assert: #() asArray equals: (loaded at: 'refused').
+	self assert: #('adopted' 'adopted') asArray equals: ((loaded at: 'files') collect: [ :each | each at: 'state' ]) asArray.
 	self assert: 'B, edited beside its class.' equals: (PackageManager packageNamed: b asSymbol) comment.
 	self assert: 'Edited on disk beside its package.' equals: (Behavior commentOf: (Smalltalk at: klass asSymbol)) ]
 		ensure: [
@@ -5684,7 +5684,7 @@ ToolSessionTest >> testALoadNamesAFileBackAtItsBaseReturned [
 	loaded := (self ask: session op: 'code.loadFromDisk' args: (Dictionary new at: 'files' put: {
 		Dictionary new at: 'path' put: ((listed at: 1) at: 'path'); at: 'hash' put: ((listed at: 1) at: 'hash'); yourself.
 		Dictionary new at: 'path' put: 'Web-Tools/ToolSessionValueFixture.class.st'; at: 'hash' put: nil; yourself }; yourself)) at: 'result'.
-	self assert: #('returned' 'inSync') equals: ((loaded at: 'files') collect: [ :each | each at: 'state' ]) asArray ]
+	self assert: #('returned' 'inSync') asArray equals: ((loaded at: 'files') collect: [ :each | each at: 'state' ]) asArray ]
 		ensure: [ self removeSelector: #toolBack from: ToolSessionEditFixture ]
 ]
 
@@ -5744,7 +5744,7 @@ ToolSessionTest >> testATabLearnsOfATakeOverAndItsSavesAreWrittenThen [
 	[ connection queue: (self saveRequest: 1 class: 'ToolSessionEditFixture' side: 'instance' source: 'toolTakenOver ^ 1' category: 'checks' epoch: nil).
 	session step.
 	reply := (connection sentObjects detect: [ :each | (each at: 'id' ifAbsent: [ nil ]) = 1 ]) at: 'result'.
-	self assert: #('Web-Tools/ToolSessionEditFixture.class.st') equals: (reply at: 'written').
+	self assert: #('Web-Tools/ToolSessionEditFixture.class.st') asArray equals: (reply at: 'written').
 	self assert: ((files textAt: '/sources/Web-Tools/ToolSessionEditFixture.class.st') includesSubstring: 'toolTakenOver') ]
 		ensure: [ self removeSelector: #toolTakenOver from: ToolSessionEditFixture ]
 ]
@@ -5790,11 +5790,11 @@ ToolSessionTest >> testThePumpPushesEachLowSpaceChangeOnceAndAttachTellsAStateNo
 	session stubLowSpace: (reading value: 'low' value: 1).
 	session pump.
 	session pump.
-	self assert: #('low') equals: ((self events: 'system.lowSpace' on: connection) collect: [ :each | each at: 'state' ]).
+	self assert: #('low') asArray equals: ((self events: 'system.lowSpace' on: connection) collect: [ :each | each at: 'state' ]).
 	self assert: 820 equals: ((self events: 'system.lowSpace' on: connection) first at: 'liveWords').
 	session stubLowSpace: (reading value: 'normal' value: 2).
 	session pump.
-	self assert: #('low' 'normal') equals: ((self events: 'system.lowSpace' on: connection) collect: [ :each | each at: 'state' ]).
+	self assert: #('low' 'normal') asArray equals: ((self events: 'system.lowSpace' on: connection) collect: [ :each | each at: 'state' ]).
 	session stubLowSpace: (reading value: 'critical' value: 3).
 	session announce: true.
 	self assert: 'critical' equals: (((self events: 'session.attached' on: connection) last at: 'lowSpace') at: 'state').

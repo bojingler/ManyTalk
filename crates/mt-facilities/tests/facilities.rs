@@ -1112,7 +1112,7 @@ fn a_spinning_invocation_cannot_keep_a_later_one_from_starting() {
              results := (1 to: 3) parallelCollect: [ :i | \
                 i = 1 ifTrue: [ [ flag at: 1 ] whileFalse: [ Processor yield ] ]. \
                 i = 3 ifTrue: [ flag at: 1 put: true ]. i ]. \
-             results = #(1 2 3) ifTrue: [ 1 ] ifFalse: [ 0 ]"
+             results = #(1 2 3) asArray ifTrue: [ 1 ] ifFalse: [ 0 ]"
         ),
         1
     );

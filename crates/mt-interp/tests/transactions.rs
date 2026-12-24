@@ -2388,7 +2388,7 @@ fn a_cancellation_and_a_doom_end_a_candidates_wait_after_a_wake_for_nothing() {
                      position = 1 \
                        ifTrue: [ Checkpoint reach: #wkHeld. seen + (WkLog at: 4) ] \
                        ifFalse: [ (#(5) parallelCollect: [ :x | x ]) first ] ]) asArray ]. \
-             answers = #(4 5) ifTrue: [ #done ] ifFalse: [ #stale ]",
+             answers = #(4 5) asArray ifTrue: [ #done ] ifFalse: [ #stale ]",
         );
         wake_for_nothing(&mut s, candidate, &format!("seed {seed}"));
         assert_eq!(

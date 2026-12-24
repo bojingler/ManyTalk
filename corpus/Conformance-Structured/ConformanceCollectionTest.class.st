@@ -169,7 +169,7 @@ ConformanceCollectionTest >> testCancellationOnlyCollectAnswersNothingAndSignals
 	invoker cancel.
 	self settle: invoker observation.
 	self assert: invoker observation isCancelled.
-	self assert: #(#holding #unwound) equals: (self entriesOf: log)
+	self assert: #(#holding #unwound) asArray equals: (self entriesOf: log)
 ]
 
 { #category : #tests }
@@ -198,7 +198,7 @@ ConformanceCollectionTest >> testACollectionsFailureEndsACancelledInvoker [
 	self waitUntil: [ (self entriesOf: log) includes: #holding ].
 	invoker cancel.
 	self settle: invoker observation.
-	self assert: #(#holding #unwound) equals: (self entriesOf: log).
+	self assert: #(#holding #unwound) asArray equals: (self entriesOf: log).
 	self assert: invoker observation awaitOutcome isFailed.
 	failure := invoker observation awaitOutcome failureDescription.
 	self assert: #CollectionFailure equals: failure className.
@@ -234,7 +234,7 @@ ConformanceCollectionTest >> testCancellationOnlyDoNeverReportsSuccess [
 	invoker cancel.
 	self settle: invoker observation.
 	self assert: invoker observation isCancelled.
-	self assert: #(#holding #unwound) equals: (self entriesOf: log)
+	self assert: #(#holding #unwound) asArray equals: (self entriesOf: log)
 ]
 
 { #category : #tests }
@@ -453,7 +453,7 @@ ConformanceCollectionTest >> testAnInvalidPlanIsRejectedOverEmptyInput [
 	  BorrowRequest exclusiveEach: #().
 	  AllocationRequest into: region named: #growth.
 	  AllocationRequest private } do: [ :plan |
-		self assert: #(#ok #ok #ok #ok) equals: (self outcomesOver: #() under: plan log: log) ].
+		self assert: #(#ok #ok #ok #ok) asArray equals: (self outcomesOver: #() under: plan log: log) ].
 	self assert: (self entriesOf: log) isEmpty.
 	self assert: before equals: (self liveLeasesOf: self ledgerFootprint).
 	data at: 1 put: #owner.
@@ -480,7 +480,7 @@ ConformanceCollectionTest >> testARequestThroughANondelegableLeaseIsRejectedOver
 							in: log ] ]
 				under: request.
 			scope join ] ].
-	self assert: #(#OwnershipError #OwnershipError #ok #ok) equals: (self entriesOf: log)
+	self assert: #(#OwnershipError #OwnershipError #ok #ok) asArray equals: (self entriesOf: log)
 ]
 
 { #category : #tests }
@@ -511,10 +511,10 @@ ConformanceCollectionTest >> testTheInitialValueIsValidatedOverEmptyInput [
 		self assert: initial == (#() parallelReduceFixed: [ :left :right | ConformanceStructuredCase logEntry: #ran in: log. left ] initial: initial).
 		self assert: initial == (#() parallelReduce: [ :left :right | ConformanceStructuredCase logEntry: #ran in: log. left ] initial: initial).
 		Checkpoint reach: #emptyInputAnswered.
-		self assert: #(0 0) equals: (self arrivalsAt: #(#collectionBeforeAdmission #callbackStarted)).
+		self assert: #(0 0) asArray equals: (self arrivalsAt: #(#collectionBeforeAdmission #callbackStarted)).
 		self assert: (self entriesOf: log) isEmpty.
 		self assert: initial == (#(1) parallelReduceFixed: [ :left :right | left ] initial: initial).
-		self assert: #(1 1) equals: (self arrivalsAt: #(#collectionBeforeAdmission #callbackStarted)) ]
+		self assert: #(1 1) asArray equals: (self arrivalsAt: #(#collectionBeforeAdmission #callbackStarted)) ]
 ]
 
 { #category : #support }
@@ -550,7 +550,7 @@ ConformanceCollectionTest >> testAnInadmissibleOperandFailsItsProducer [
 		on: ReductionFailure
 		do: [ :f | f return: f ].
 	self assert: #fixedTree equals: failure kind.
-	self assert: #(1) equals: failure positions.
+	self assert: #(1) asArray equals: failure positions.
 	self assert: #BoundaryViolation equals: failure failures first className.
 	self assert: failure operationFailures isEmpty.
 	self assert: failure cancellation notNil.
@@ -585,5 +585,5 @@ ConformanceCollectionTest >> testParentRecoveryFindsTheEstablishedSiblingOfAnIna
 		{ failure positions first. failure positions size. failure failures first className. failure operationFailures size.
 		  cells at: 1. cells at: 2. cells at: 3 } ].
 	self assert: { 2. 1. #BoundaryViolation. 0. #written. #none. #none } equals: seen.
-	self assert: #(#written #none #none) equals: ((1 to: 3) collect: [ :i | cells at: i ]) asArray
+	self assert: #(#written #none #none) asArray equals: ((1 to: 3) collect: [ :i | cells at: i ]) asArray
 ]

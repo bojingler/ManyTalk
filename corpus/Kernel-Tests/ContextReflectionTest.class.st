@@ -18,7 +18,7 @@ ContextReflectionTest >> namesSeenBy: aBlock [
 
 { #category : #tests }
 ContextReflectionTest >> testMethodActivationImportsNothing [
-	self assert: #() equals: thisContext tempNames.
+	self assert: #() asArray equals: thisContext tempNames.
 	self deny: thisContext isBlockContext
 ]
 
@@ -29,7 +29,7 @@ ContextReflectionTest >> testBlockActivationNamesItsImportedBindings [
 	unused := 2.
 	block := [ counter + 1. thisContext tempNames ].
 	names := self namesSeenBy: block.
-	self assert: #(counter) equals: names.
+	self assert: #(counter) asArray equals: names.
 	self deny: (names includes: #unused).
 	self deny: (names includes: #self).
 	self assert: unused = 2
@@ -55,11 +55,11 @@ ContextReflectionTest >> testManifestNameAccessors [
 	counter := 0.
 	bound := 1.
 	manifest := [ :x | x + counter + bound ] compiledBlock captureManifest.
-	self assert: #(counter) equals: manifest mutableCellNames.
-	self assert: #(bound) equals: manifest immutableBindingNames.
+	self assert: #(counter) asArray equals: manifest mutableCellNames.
+	self assert: #(bound) asArray equals: manifest immutableBindingNames.
 	self assert: (manifest includesBinding: #counter).
 	self assert: (manifest includesBinding: #bound).
 	self deny: (manifest includesBinding: #x).
-	self assert: #(bound counter) equals: manifest allBindingNames.
+	self assert: #(bound counter) asArray equals: manifest allBindingNames.
 	self assert: 3 equals: (manifest mutableCells first) size
 ]

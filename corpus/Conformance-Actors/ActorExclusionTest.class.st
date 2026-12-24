@@ -54,16 +54,16 @@ ActorExclusionTest >> testTurnWaitingOnAFutureKeepsExclusion [
 		actor send: #note: with: #later.
 		self assertActor: actor active: waiting queued: 1.
 		self yieldAWhile.
-		self assert: #(#waitStarted) equals: (self entriesOf: log).
+		self assert: #(#waitStarted) asArray equals: (self entriesOf: log).
 		self assertActor: actor active: waiting queued: 1.
 		flag at: 1 put: 1.
 		self waitUntil: [ self isProcessNamed: 'exclusion007 waiting' waitingOn: #checkpoint ].
 		self yieldAWhile.
-		self assert: #(#waitStarted #waitEnded) equals: (self entriesOf: log).
+		self assert: #(#waitStarted #waitEnded) asArray equals: (self entriesOf: log).
 		self assertActor: actor active: waiting queued: 1.
 		Checkpoint reach: #endingTurnInspected.
 		self waitUntil: [ (self entriesOf: log) includes: #later ] ].
-	self assert: #(#waitStarted #waitEnded #later) equals: (self entriesOf: log).
+	self assert: #(#waitStarted #waitEnded #later) asArray equals: (self entriesOf: log).
 	self assert: gate value == #opened
 ]
 
@@ -101,7 +101,7 @@ ActorExclusionTest >> testTurnParkedOnARequestExcludesLaterTurnsUntilItEnds [
 		self assertActor: busy active: busyTurn queued: 0.
 		chain := self chainWithPid: asking size: 2.
 		edge := self edgeOf: asking in: chain.
-		self assert: #('asker113' #future #active 'busy113') equals: (edge copyFrom: 2 to: 5).
+		self assert: #('asker113' #future #active 'busy113') asArray equals: (edge copyFrom: 2 to: 5).
 		self assert: busyTurn equals: (edge at: 6).
 		self assert: (edge at: 7).
 		"busy's turn is held at a checkpoint: a wait the runtime does not follow, where the chain ends"
@@ -110,16 +110,16 @@ ActorExclusionTest >> testTurnParkedOnARequestExcludesLaterTurnsUntilItEnds [
 		self deny: (next at: 7).
 		self deny: (chain at: 2).
 		self yieldAWhile.
-		self assert: #(#askStarted) equals: (self entriesOf: log).
+		self assert: #(#askStarted) asArray equals: (self entriesOf: log).
 		self assertActor: asker active: asking queued: 1.
 		Checkpoint reach: #requestInspected.
 		self waitUntil: [ self isProcessNamed: 'asker113 asking' waitingOn: #checkpoint ].
 		self yieldAWhile.
-		self assert: #(#askStarted #askEnded) equals: (self entriesOf: log).
+		self assert: #(#askStarted #askEnded) asArray equals: (self entriesOf: log).
 		self assertActor: asker active: asking queued: 1.
 		Checkpoint reach: #endingTurnInspected.
 		self waitUntil: [ (self entriesOf: log) includes: #later ] ].
-	self assert: #(#askStarted #askEnded #later) equals: (self entriesOf: log)
+	self assert: #(#askStarted #askEnded #later) asArray equals: (self entriesOf: log)
 ]
 
 { #category : #tests }
@@ -145,16 +145,16 @@ ActorExclusionTest >> testWaiterOnAQueuedRequestIsNeverHelpedIntoIt [
 	self waitUntil: [ self isProcessNamed: 'requester114' waitingOn: #future ].
 	requesting := self pidOf: 'requester114'.
 	edge := self edgeOf: requesting in: (self chainWithPid: requesting size: 1).
-	self assert: #(#future #queued 'busy114') equals: (edge copyFrom: 3 to: 5).
+	self assert: #(#future #queued 'busy114') asArray equals: (edge copyFrom: 3 to: 5).
 	self assert: holder equals: (edge at: 6).
 	self assert: (edge at: 7).
 	self assertActor: busy active: holder queued: 1.
 	self yieldAWhile.
-	self assert: #(#holdStarted) equals: (self entriesOf: log).
+	self assert: #(#holdStarted) asArray equals: (self entriesOf: log).
 	self assertActor: busy active: holder queued: 1.
 	flag at: 1 put: 1.
 	served := requester observation value.
-	self assert: #(#holdStarted #holdEnded #requested) equals: (self entriesOf: log).
+	self assert: #(#holdStarted #holdEnded #requested) asArray equals: (self entriesOf: log).
 	self assert: (served isKindOf: Process).
 	self deny: served == (seen at: 1)
 ]
@@ -189,7 +189,7 @@ ActorExclusionTest >> testRequestCycleNeitherReentersNorRunsOnTheWaitingProcess 
 	self assertActor: b active: asking queued: 0.
 	self assert: #relayStarted equals: (self entriesOf: logA) first.
 	self assert: 2 equals: (self entriesOf: logA) size.
-	self assert: #(#askStarted) equals: (self entriesOf: logB).
+	self assert: #(#askStarted) asArray equals: (self entriesOf: logB).
 	task cancel.
 	self assert: task awaitOutcome isCancelled.
 	self settle: b.

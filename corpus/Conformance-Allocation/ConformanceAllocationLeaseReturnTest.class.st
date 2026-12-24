@@ -230,7 +230,7 @@ ConformanceAllocationLeaseReturnTest >> testADefaultLeaseIsNeverReturnedExplicit
 			Checkpoint reach: #ownerLooked503.
 			scope join.
 			child value ] ].
-	self assert: #(#OwnershipError false #earlier) equals: (self entriesOf: log).
+	self assert: #(#OwnershipError false #earlier) asArray equals: (self entriesOf: log).
 	self assert: result == (slots at: 1).
 	self assert: #later equals: result payload.
 	self assert: #earlier equals: result link payload.
@@ -258,9 +258,9 @@ ConformanceAllocationLeaseReturnTest >> testALeaseIsNotReturnedInsideItsOwnBody 
 				log: log ]
 		under: (AllocationRequest into: region named: #growth).
 	self
-		assert: #(#OwnershipError #OwnershipError #OwnershipError #OwnershipError false #ok true)
+		assert: #(#OwnershipError #OwnershipError #OwnershipError #OwnershipError false #ok true) asArray
 		equals: (self entriesOf: log).
-	self assert: #(11 2 3 4) equals: (nodes collect: [ :each | each payload ]) asArray.
+	self assert: #(11 2 3 4) asArray equals: (nodes collect: [ :each | each payload ]) asArray.
 	nodes do: [ :each | self assertChildrenOf: each liveIn: region ].
 	self assertChildrenOf: nodes first link liveIn: region
 ]
@@ -288,7 +288,7 @@ ConformanceAllocationLeaseReturnTest >> testALeaseIsNotReturnedWhileADescendants
 					log: log ]
 			under: (private ifTrue: [ request , AllocationRequest private ] ifFalse: [ request ]).
 		self
-			assert: #(#OwnershipError #OwnershipError #OwnershipError #OwnershipError false #ok true #OwnershipError)
+			assert: #(#OwnershipError #OwnershipError #OwnershipError #OwnershipError false #ok true #OwnershipError) asArray
 			equals: (self entriesOf: log) ]
 ]
 
@@ -309,7 +309,7 @@ ConformanceAllocationLeaseReturnTest >> testTheHoldersOwnBlockReturnsTheLease [
 					returnFromABlockOf: (authority allocationNamed: #growth)
 					log: log ]
 			under: (private ifTrue: [ request , AllocationRequest private ] ifFalse: [ request ]).
-		self assert: #(false #returned true) equals: (self entriesOf: log) ]
+		self assert: #(false #returned true) asArray equals: (self entriesOf: log) ]
 ]
 
 { #category : #tests }
@@ -332,7 +332,7 @@ ConformanceAllocationLeaseReturnTest >> testABlockOfTheBodyRunsAfterTheReturn [
 					evaluateABlockAfterTheReturnOf: (authority allocationNamed: #growth)
 					log: log ]
 			under: (AllocationRequest into: region named: #growth) ].
-	self assert: #(#bodyRuns #OwnershipError) equals: (self entriesOf: log).
+	self assert: #(#bodyRuns #OwnershipError) asArray equals: (self entriesOf: log).
 	self assert: #fresh equals: fresh payload.
 	self assertChildrenOf: fresh liveIn: home
 ]
@@ -372,7 +372,7 @@ ConformanceAllocationLeaseReturnTest >> testTheOwnerReachesTheSurvivorsAfterTheR
 			Checkpoint reach: #ownerWrote515.
 			scope join.
 			child value ] ].
-	self assert: #(#OwnershipError #OwnershipError) equals: (self entriesOf: log).
+	self assert: #(#OwnershipError #OwnershipError) asArray equals: (self entriesOf: log).
 	self assert: #ownerWrote equals: (slots at: 1) payload.
 	self assert: #other equals: other payload.
 	self assertChildrenOf: other liveIn: home

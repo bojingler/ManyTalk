@@ -103,9 +103,9 @@ Probe >> unary [ ^ 1 ]
 	self assert: ((text copyFrom: 1 to: (split at: 1)) endsWith: '''Probe-{x}''
 }').
 	chunks := split at: 2.
-	self assert: #(#instance #class #instance) equals: (chunks collect: [ :each | each at: 4 ]).
-	self assert: #(#at:put: #+ #unary) equals: (chunks collect: [ :each | each at: 5 ]).
-	self assert: #(93 93 93) equals: (chunks collect: [ :each | bytes at: (each at: 3) ]).
+	self assert: #(#instance #class #instance) asArray equals: (chunks collect: [ :each | each at: 4 ]).
+	self assert: #(#at:put: #+ #unary) asArray equals: (chunks collect: [ :each | each at: 5 ]).
+	self assert: #(93 93 93) asArray equals: (chunks collect: [ :each | bytes at: (each at: 3) ]).
 	self assert: 123 equals: (bytes at: ((chunks at: 1) at: 1)).
 	self assert: 125 equals: (bytes at: ((chunks at: 1) at: 8)).
 	self assert: nil equals: ((chunks at: 2) at: 8).
@@ -125,8 +125,8 @@ SourcesWriterTest >> testAddsReplacesAndRemovesOneMethodsChunk [
 	[ self install: 'toolWriterProbe
 	^ ''[probe]''' in: ToolSessionEditFixture classified: #checks.
 	answer := writer syncMethod: #toolWriterProbe side: #instance className: 'ToolSessionEditFixture' categories: #().
-	self assert: #('Web-Tools/ToolSessionEditFixture.class.st') equals: (answer at: 1).
-	self assert: #() equals: (answer at: 2).
+	self assert: #('Web-Tools/ToolSessionEditFixture.class.st') asArray equals: (answer at: 1).
+	self assert: #() asArray equals: (answer at: 2).
 	self assert: answer isReadOnly.
 	self assert: (files textAt: self classFile) equals: original, (String with: Character lf), (self rendering: #toolWriterProbe).
 	self install: 'toolWriterProbe
@@ -135,7 +135,7 @@ SourcesWriterTest >> testAddsReplacesAndRemovesOneMethodsChunk [
 	self assert: (files textAt: self classFile) equals: original, (String with: Character lf), (self rendering: #toolWriterProbe).
 	self assert: ((files textAt: self classFile) includesSubstring: '^ #changed').
 	answer := writer syncMethod: #toolWriterProbe side: #instance className: 'ToolSessionEditFixture' categories: #().
-	self assert: #() equals: (answer at: 1).
+	self assert: #() asArray equals: (answer at: 1).
 	self assert: 2 equals: files writes size.
 	self removeSelector: #toolWriterProbe.
 	writer syncMethod: #toolWriterProbe side: #instance className: 'ToolSessionEditFixture' categories: #().
@@ -157,7 +157,7 @@ toolWriterCommented: aName
 	self install: 'toolWriterAt: i "the index" put: v ^ v' in: ToolSessionEditFixture classified: #checks.
 	writer syncMethod: #toolWriterCommented: side: #instance className: 'ToolSessionEditFixture' categories: #().
 	answer := writer syncMethod: #toolWriterAt:put: side: #instance className: 'ToolSessionEditFixture' categories: #().
-	self assert: #() equals: (answer at: 2).
+	self assert: #() asArray equals: (answer at: 2).
 	text := files textAt: self classFile.
 	self assert: (text includesSubstring: (self tonel: 'ToolSessionEditFixture >> toolWriterCommented: aName [
 %"Edited in [
@@ -177,7 +177,7 @@ toolWriterCommented: aName
 		self assert: (each at: 5) equals: node selector.
 		self assert: 1 equals: node comments size ].
 	answer := writer syncMethod: #toolWriterCommented: side: #instance className: 'ToolSessionEditFixture' categories: #().
-	self assert: #() equals: (answer at: 1).
+	self assert: #() asArray equals: (answer at: 1).
 	self assert: 2 equals: files writes size ]
 		ensure: [
 			self removeSelector: #toolWriterCommented:.
@@ -197,7 +197,7 @@ X >> at: i "the index" put: v [ ^ v ]
 X >> "an operator" + other [ ^ other ]
 ') utf8Encoded.
 	split := writer chunksOf: bytes.
-	self assert: #(#unary #at:put: #+) equals: ((split at: 2) collect: [ :each | each at: 5 ]).
+	self assert: #(#unary #at:put: #+) asArray equals: ((split at: 2) collect: [ :each | each at: 5 ]).
 	self assert: nil equals: (writer selectorOfPattern: '"unterminated ').
 	self assert: #at:put: equals: (writer selectorOfPattern: 'at:i put:v')
 ]
@@ -256,7 +256,7 @@ SourcesWriterTest >> testMovesAMethodBetweenTheClassFileAndAnExtensionFile [
 	[ self install: 'toolWriterMoved
 	^ #moved' in: ToolSessionEditFixture classified: #'*Web-Server'.
 	answer := writer syncMethod: #toolWriterMoved side: #instance className: 'ToolSessionEditFixture' categories: #().
-	self assert: #('Web-Server/ToolSessionEditFixture.extension.st') equals: (answer at: 1).
+	self assert: #('Web-Server/ToolSessionEditFixture.extension.st') asArray equals: (answer at: 1).
 	self assert: (files textAt: self classFile) equals: self fixtureFile.
 	self assert: (files textAt: extensionFile) equals: ((ToolSession on: nil) tonelOfExtensionsOf: ToolSessionEditFixture inPackage: 'Web-Server').
 	before := (ToolSession on: nil) extensionCategoriesOf: ToolSessionEditFixture.
@@ -264,7 +264,7 @@ SourcesWriterTest >> testMovesAMethodBetweenTheClassFileAndAnExtensionFile [
 	self install: 'toolWriterMoved
 	^ #moved' in: ToolSessionEditFixture classified: #checks.
 	answer := writer syncMethod: #toolWriterMoved side: #instance className: 'ToolSessionEditFixture' categories: before.
-	self assert: #('Web-Tools/ToolSessionEditFixture.class.st' 'Web-Server/ToolSessionEditFixture.extension.st') equals: (answer at: 1).
+	self assert: #('Web-Tools/ToolSessionEditFixture.class.st' 'Web-Server/ToolSessionEditFixture.extension.st') asArray equals: (answer at: 1).
 	self assert: (files textAt: self classFile) equals: self fixtureFile, (String with: Character lf), (self rendering: #toolWriterMoved).
 	self assert: (files textAt: extensionFile) equals: 'Extension { #name : #ToolSessionEditFixture }
 ' ]
@@ -276,10 +276,10 @@ SourcesWriterTest >> testRendersAMissingFileWholeAndKeepsWhatOnlyTheFileDeclares
 	"A class whose file does not exist yet gets it rendered whole, as code.export renders it (ToolSession >> tonelOfClass:); a removal leaves a missing file missing. syncClass:categories: — the hook of slice WS-E8.2 — renders the header from the image but keeps the #type and #exportDescriber only the file declares (#variable, which no reflection tells from #normal; the describer the image does not keep), which headerExtrasOfClassNamed: answers for code.export."
 	| var answer header text |
 	answer := writer syncMethod: #original side: #instance className: 'ToolSessionEditFixture' categories: #().
-	self assert: #('Web-Tools/ToolSessionEditFixture.class.st') equals: (answer at: 1).
+	self assert: #('Web-Tools/ToolSessionEditFixture.class.st') asArray equals: (answer at: 1).
 	self assert: (files textAt: self classFile) equals: ((ToolSession on: nil) tonelOfClass: ToolSessionEditFixture).
 	answer := writer syncMethod: #neverDefinedHere side: #instance className: 'ToolSessionValueFixture' categories: #().
-	self assert: #() equals: (answer at: 1).
+	self assert: #() asArray equals: (answer at: 1).
 	self assert: (files textAt: '/sources/Web-Tools/ToolSessionValueFixture.class.st') isNil.
 	header := self tonel: '"Fixture of the writer''s tests: [brackets] and ""quotes"""
 Class {
@@ -291,7 +291,7 @@ Class {
 }
 '.
 	files at: self classFile put: header, (self fixtureFile copyFrom: (self fixtureFile indexOfSubstring: '{ #category : #fixture }') - 1 to: self fixtureFile size).
-	self assert: #(#variable #describeForExport) equals: (writer headerExtrasOfClassNamed: 'ToolSessionEditFixture') asArray.
+	self assert: #(#variable #describeForExport) asArray equals: (writer headerExtrasOfClassNamed: 'ToolSessionEditFixture') asArray.
 	writer syncClass: 'ToolSessionEditFixture' categories: #().
 	text := files textAt: self classFile.
 	self assert: (text includesSubstring: '#type : #variable').
@@ -315,7 +315,7 @@ SourcesWriterTest >> testReportsARefusedWriteAndWritesPackageManifests [
 	[ self install: 'toolWriterRefused
 	^ #refused' in: ToolSessionEditFixture classified: #checks.
 	answer := writer syncMethod: #toolWriterRefused side: #instance className: 'ToolSessionEditFixture' categories: #().
-	self assert: #() equals: (answer at: 1).
+	self assert: #() asArray equals: (answer at: 1).
 	self assert: 1 equals: (answer at: 2) size.
 	self assert: (((answer at: 2) at: 1) beginsWith: 'Web-Tools/ToolSessionEditFixture.class.st was not written').
 	self assert: (files textAt: self classFile) equals: self fixtureFile ]
@@ -329,7 +329,7 @@ Package {
 }
 ') equals: manifest.
 	answer := writer syncPackage: 'Web-Tools'.
-	self assert: #('Web-Tools/package.st') equals: (answer at: 1).
+	self assert: #('Web-Tools/package.st') asArray equals: (answer at: 1).
 	self assert: ((files textAt: '/sources/Web-Tools/package.st') includesSubstring: '#name : #''Web-Tools''').
 	self assert: (((writer syncPackage: 'No-Such-Package') at: 2) first includesSubstring: 'No-Such-Package').
 	self assert: (((writer classRemoved: 'Gone' package: 'Web-Tools') at: 2) first beginsWith: 'Web-Tools/Gone.class.st was not deleted').
@@ -374,7 +374,7 @@ SourcesWriterTest >> editOnDisk: anOldString to: aNewString [
 SourcesWriterTest >> testAFileChangedOnDiskIsNoticedTargetByTargetAndAnnounced [
 	"ADR-035 K.8 (slice WS-MV5): a poll finds the file that differs from its base, cuts it and compares it with the image: the method edited on disk is a target of state disk with the disk's source, the untouched methods none; it is announced once, as a record of the writer disk — #methodOnDisk, the disk's source, the image's as the previous one —, and a second poll of the same version announces nothing. A file whose difference is none of the image's targets — the same chunks, other blank lines — is taken as its base again."
 	self withProbe: [ | seq polled target records again |
-		self assert: #() equals: writer poll.
+		self assert: #() asArray equals: writer poll.
 		self editOnDisk: '^ #image' to: '^ #disk'.
 		seq := SystemChangeNotifier latestSeq.
 		polled := writer poll.
@@ -403,11 +403,11 @@ SourcesWriterTest >> testAFileChangedOnDiskIsNoticedTargetByTargetAndAnnounced [
 		self assert: 1 equals: again size.
 		"Back to the image's version: nothing differs, nothing listed."
 		self editOnDisk: '^ #disk' to: '^ #image'.
-		self assert: #() equals: writer poll.
+		self assert: #() asArray equals: writer poll.
 		"Blank lines alone: the same chunks, taken as the base."
 		files at: self classFile put: (files textAt: self classFile), (String with: Character lf), (String with: Character lf).
-		self assert: #() equals: writer poll.
-		self assert: #() equals: writer poll ]
+		self assert: #() asArray equals: writer poll.
+		self assert: #() asArray equals: writer poll ]
 ]
 
 { #category : #tests }
@@ -418,14 +418,14 @@ SourcesWriterTest >> testAWriteOverAFileChangedOnDiskIsRefusedAndSaysHow [
 		self editOnDisk: '^ #image' to: '^ #disk'.
 		refusal := writer refusalForTargets: { { #class. 'ToolSessionEditFixture' } }.
 		self assert: #conflict equals: (refusal at: 1).
-		self assert: #('Web-Tools/ToolSessionEditFixture.class.st') equals: (refusal at: 2) asArray.
+		self assert: #('Web-Tools/ToolSessionEditFixture.class.st') asArray equals: (refusal at: 2) asArray.
 		self assert: ((refusal at: 3) includesSubstring: 'ToolSessionEditFixture >> toolWriterDisk').
 		self assert: ((refusal at: 3) includesSubstring: 'adopt_changes').
 		self assert: (writer refusalForTargets: { { #class. 'SourcesWriterTest' } }) isNil.
 		self install: 'toolWriterDisk
 	^ #saved' in: ToolSessionEditFixture classified: #checks.
 		answer := writer syncMethod: #toolWriterDisk side: #instance className: 'ToolSessionEditFixture' categories: #().
-		self assert: #() equals: (answer at: 1).
+		self assert: #() asArray equals: (answer at: 1).
 		self assert: (((answer at: 2) at: 1) includesSubstring: 'changed on disk since the image read or wrote it').
 		self assert: ((files textAt: self classFile) includesSubstring: '^ #disk') ]
 ]
@@ -453,9 +453,9 @@ SourcesWriterTest >> testAFileTakenInIsItsBaseAgainAndAKeptTargetIsWritten [
 		self assert: #remaining equals: ((writer adopted: (entry at: 1) hash: (entry at: 2) keep: #()) at: 1).
 		answer := writer adopted: (entry at: 1) hash: (entry at: 2) keep: #('ToolSessionEditFixture >> toolWriterDisk').
 		self assert: #adopted equals: (answer at: 1).
-		self assert: #('Web-Tools/ToolSessionEditFixture.class.st') equals: (answer at: 2).
+		self assert: #('Web-Tools/ToolSessionEditFixture.class.st') asArray equals: (answer at: 2).
 		self assert: ((files textAt: self classFile) includesSubstring: '^ #image').
-		self assert: #() equals: writer poll.
+		self assert: #() asArray equals: writer poll.
 		self editOnDisk: '^ #image' to: '^ #disk'.
 		entry := writer poll at: 1.
 		self install: 'toolWriterDisk
@@ -464,11 +464,11 @@ SourcesWriterTest >> testAFileTakenInIsItsBaseAgainAndAKeptTargetIsWritten [
 		self assert: #adopted equals: (answer at: 1).
 		"Taken in as an adoption, which the change journal follows (the review's M1), though the poll before it found nothing left to take."
 		self assert: (files adoptions includes: (entry at: 1)).
-		self assert: #() equals: writer poll.
+		self assert: #() asArray equals: writer poll.
 		self install: 'toolWriterDisk
 	^ #again' in: ToolSessionEditFixture classified: #checks.
 		answer := writer syncMethod: #toolWriterDisk side: #instance className: 'ToolSessionEditFixture' categories: #().
-		self assert: #('Web-Tools/ToolSessionEditFixture.class.st') equals: (answer at: 1) ]
+		self assert: #('Web-Tools/ToolSessionEditFixture.class.st') asArray equals: (answer at: 1) ]
 ]
 
 { #category : #tests }
@@ -481,10 +481,10 @@ SourcesWriterTest >> testAPackageStIsComparedAsTheRecordItDeclares [
 	record := PackageManager packageNamed: name.
 	files at: path put: (writer tonelOfPackage: record).
 	files takeBases.
-	self assert: #() equals: writer poll.
+	self assert: #() asArray equals: writer poll.
 	files at: path put: 'Package { #name : ''', name, ''', #requires : [ ''Kernel-Objects'' ], #comment : ''The probe of SourcesWriterTest.'', #temporaries : #immutable }'.
-	self assert: #() equals: writer poll.
-	self assert: #() equals: writer poll.
+	self assert: #() asArray equals: writer poll.
+	self assert: #() asArray equals: writer poll.
 	files at: path put: '"Edited on disk."
 Package { #name : #', name, ', #requires : [ #''Kernel-Objects'' ] }'.
 	seq := SystemChangeNotifier latestSeq.
@@ -524,9 +524,9 @@ Package { #name : #', name, ', #requires : [ #''Kernel-Objects'' ] }'.
 	files at: b put: (self probeClassFile: 'SourcesWriterProbeB' methods: 2 changing: 2).
 	first := writer poll.
 	self assert: { name, '/package.st'. 'Web-Tools/SourcesWriterProbeB.class.st' } equals: (first collect: [ :entry | entry at: 1 ]) asArray.
-	self assert: #(1 0) equals: (first collect: [ :entry | (entry at: 3) size ]) asArray.
+	self assert: #(1 0) asArray equals: (first collect: [ :entry | (entry at: 3) size ]) asArray.
 	second := writer poll.
-	self assert: #(1 1) equals: (second collect: [ :entry | (entry at: 3) size ]) asArray.
+	self assert: #(1 1) asArray equals: (second collect: [ :entry | (entry at: 3) size ]) asArray.
 	PackageManager apply: (PackageDefinition redefining: name requires: #(#'Kernel-Objects') comment: 'Changed in the image.') ifRefused: [ :refusal | self fail: refusal text ].
 	third := writer poll.
 	self assert: #both equals: ((((third at: 1) at: 3) at: 1) at: 6) ]
@@ -541,7 +541,7 @@ SourcesWriterTest >> testAFileBackAtItsBaseIsAnnouncedAsGone [
 		self assert: 1 equals: writer poll size.
 		seq := SystemChangeNotifier latestSeq.
 		self editOnDisk: '^ #disk' to: '^ #image'.
-		self assert: #() equals: writer poll.
+		self assert: #() asArray equals: writer poll.
 		SystemChangeNotifier flush.
 		records := ((SystemChangeNotifier changesSince: seq) at: 2) select: [ :each | each isOnDisk ].
 		self assert: 1 equals: records size.
@@ -550,7 +550,7 @@ SourcesWriterTest >> testAFileBackAtItsBaseIsAnnouncedAsGone [
 		self assert: (records first sourceText includesSubstring: '^ #image').
 		"Since slice WS-K45b marked returned, the announcement before it not."
 		self assert: records first isReturned.
-		self assert: #() equals: writer poll.
+		self assert: #() asArray equals: writer poll.
 		SystemChangeNotifier flush.
 		self assert: 1 equals: (((SystemChangeNotifier changesSince: seq) at: 2) select: [ :each | each isOnDisk ]) size ]
 ]
@@ -568,7 +568,7 @@ SourcesWriterTest >> testAnUnreadFileBackAtItsBaseIsAnnouncedReturned [
 		self assert: #classOnDisk equals: records first kind.
 		self deny: records first isReturned.
 		self editOnDisk: 'Class (' to: 'Class {'.
-		self assert: #() equals: writer poll.
+		self assert: #() asArray equals: writer poll.
 		SystemChangeNotifier flush.
 		records := ((SystemChangeNotifier changesSince: seq) at: 2) select: [ :each | each isOnDisk ].
 		self assert: 2 equals: records size.
@@ -586,7 +586,7 @@ SourcesWriterTest >> testAReadOnlyProcessRefusesEveryChangeNamingTheWriter [
 		self assert: #readOnly equals: (refusal at: 1).
 		self assert: ((refusal at: 2) includesSubstring: 'process 7 (manytalk mcp, over stdio) writes it').
 		answer := writer syncPackage: 'Web-Tools'.
-		self assert: #() equals: (answer at: 1).
+		self assert: #() asArray equals: (answer at: 1).
 		self assert: (((answer at: 2) at: 1) includesSubstring: 'process 7') ]
 ]
 
@@ -617,7 +617,7 @@ SourcesWriterTest >> testTheFloorFollowsTheHostAndWaitsForATakeOversJournal [
 		refusal := writer refusalForTargets: { { #class. 'ToolSessionEditFixture' } }.
 		self assert: #conflict equals: (refusal at: 1).
 		answer := writer syncMethod: #toolWriterDisk side: #instance className: 'ToolSessionEditFixture' categories: #().
-		self assert: #() equals: (answer at: 1).
+		self assert: #() asArray equals: (answer at: 1).
 		self assert: ((answer at: 2) anySatisfy: [ :each | each includesSubstring: 'changed on disk since the image read or wrote it' ]).
 		self assert: ((files textAt: self classFile) includesSubstring: '^ #theirs').
 		self assert: 'process 7' equals: (SourcesWriter holderOf: 'process 7 (manytalk mcp, over stdio)').
@@ -703,8 +703,8 @@ SourcesWriterTest >> testAPollHandsOverAFewFilesAndComparesTheRestLater [
 	files at: b put: (self probeClassFile: 'SourcesWriterProbeB' methods: 2 changing: 2).
 	first := writer poll.
 	self assert: 2 equals: first size.
-	self assert: #(1 0) equals: (first collect: [ :entry | (entry at: 3) size ]) asArray.
+	self assert: #(1 0) asArray equals: (first collect: [ :entry | (entry at: 3) size ]) asArray.
 	self assert: (writer refusalForTargets: { { #class. 'SourcesWriterProbeB' } }) notNil.
 	second := writer poll.
-	self assert: #(1 1) equals: (second collect: [ :entry | (entry at: 3) size ]) asArray
+	self assert: #(1 1) asArray equals: (second collect: [ :entry | (entry at: 3) size ]) asArray
 ]

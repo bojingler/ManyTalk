@@ -79,7 +79,7 @@ ExceptionProtocolTest >> testResignalAsUnwindsToTheSignalEnvironment [
 						ensure: [ log add: #ensure ] ]
 				ifFalse: [ log add: e messageText. e resume: 6 ] ].
 	self assert: result equals: 7.
-	self assert: log asArray equals: #(#original #ensure 'w')
+	self assert: log asArray equals: #(#original #ensure 'w') asArray
 ]
 
 { #category : #tests }

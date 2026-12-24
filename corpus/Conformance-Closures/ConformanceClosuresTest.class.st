@@ -145,7 +145,7 @@ ConformanceClosuresTest >> testReflectionSeesImportedBindingsOnly [
 	capture names are what reflection may see; the home receiver and the omitted temporaries
 	are not part of it."
 	callable := [ :x | counter + x ] asSafeCallable.
-	self assert: callable captureNames equals: #(counter).
+	self assert: callable captureNames equals: #(counter) asArray.
 	self deny: (callable captureNames includes: #secret).
 	self deny: (callable captureNames includes: #self).
 	self assert: (callable value: 1) equals: 4.
@@ -216,10 +216,10 @@ ConformanceClosuresTest >> testCollectionCallbacksGetPrivateCellsFromOneSnapshot
 			base := base + each.
 			base ]
 		under: #(base).
-	self assert: #(102 104 106) equals: results asArray.
+	self assert: #(102 104 106) asArray equals: results asArray.
 	self assert: 100 equals: base.
 	base := 7.
-	self assert: #(9) equals: (#(1) parallelCollect: [ :each | base := base + (2 * each). base ] under: #(base)) asArray.
+	self assert: #(9) asArray equals: (#(1) parallelCollect: [ :each | base := base + (2 * each). base ] under: #(base)) asArray.
 	self assert: 7 equals: base
 ]
 

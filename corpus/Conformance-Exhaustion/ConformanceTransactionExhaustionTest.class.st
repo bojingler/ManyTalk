@@ -260,7 +260,7 @@ ConformanceTransactionExhaustionTest >> testAMembersEncodingExhaustionLeavesAMin
 			  #noFailure ]
 				on: CollectionFailure
 				do: [ :failure | failure return: { failure positions asArray. (failure failures at: 1) isMinimal } ] ] ].
-	self assert: { #(1). true } equals: outcome.
+	self assert: { #(1) asArray. true } equals: outcome.
 	self assert: #entry equals: (storage at: 1).
 	after := [ storage at: 1 put: #manager. #ok ]
 		on: Error

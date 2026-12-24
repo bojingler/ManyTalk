@@ -149,7 +149,7 @@ CodeRegistryTest >> testTheOwnersOwnChangeIsNotDeliveredAndRebasesItsRegistratio
 	ChangeJournal writer: dependent owner during: [ self install: #own ].
 	ChangeJournal writer: 'evaluation in ', dependent owner during: [ SystemChangeFixture addSelector: #own withMethod: SystemChangeFixture >> #alternative ].
 	latest := SystemChangeNotifier latestSeq.
-	self assert: #() equals: self drain asArray.
+	self assert: #() asArray equals: self drain asArray.
 	self assert: latest equals: ((SystemChangeNotifier registrationOf: aspect for: dependent) at: 1).
 	self install: #own.
 	self assert: 1 equals: self drain size
@@ -168,7 +168,7 @@ CodeRegistryTest >> testAChangeBetweenTheReadAndTheRegistrationIsDeliveredAtOnce
 	self assert: #between equals: (items first at: 2) selector.
 	aspect removeDependent: dependent.
 	aspect addDependent: dependent base: SystemChangeNotifier latestSeq.
-	self assert: #() equals: self drain asArray
+	self assert: #() asArray equals: self drain asArray
 ]
 
 { #category : #'tests - delivery' }
@@ -180,7 +180,7 @@ CodeRegistryTest >> testABaseOlderThanTheRingIsAGapAtOnce [
 	aspect := CodeAspect referencesTo: #CodeRegistryRingProbe.
 	notifier register: aspect for: dependent base: 0 implicit: true.
 	items := self drain: queue.
-	self assert: #(1) equals: items asArray.
+	self assert: #(1) asArray equals: items asArray.
 	notifier register: aspect for: dependent base: 3 implicit: true.
 	items := self drain: queue.
 	self assert: 1 equals: items size.
@@ -227,7 +227,7 @@ CodeRegistryTest >> testAFullQueueIsToldByOneGapMark [
 	  self assert: 1 equals: items last.
 	  SystemChangeNotifier flush.
 	  items := self drain: small.
-	  self assert: #(1) equals: items asArray ]
+	  self assert: #(1) asArray equals: items asArray ]
 		ensure: [ SystemChangeNotifier releaseDependent: smallDependent ]
 ]
 
@@ -240,13 +240,13 @@ CodeRegistryTest >> testRegistrationsEndWithTheirTargetOrTheirOwner [
 	self install: #ending.
 	SystemChangeFixture removeSelector: #ending.
 	items := self drain.
-	self assert: #(#methodAdded #methodRemoved) equals: (items collect: [ :each | (each at: 2) kind ]) asArray.
+	self assert: #(#methodAdded #methodRemoved) asArray equals: (items collect: [ :each | (each at: 2) kind ]) asArray.
 	self assert: (SystemChangeNotifier registrationOf: aspect for: dependent) isNil.
 	(CodeAspect wholeClass: #SystemChangeFixture) addDependent: dependent.
 	(CodeAspect sendersOf: #original) addDependent: dependent.
 	self assert: { { #senders. 1 }. { #class. 1 } } equals: ((SystemChangeNotifier registrationsOf: dependent) collect: [ :each | each asArray ]) asArray.
 	SystemChangeNotifier releaseDependent: dependent owner.
-	self assert: #() equals: (SystemChangeNotifier registrationsOf: dependent)
+	self assert: #() asArray equals: (SystemChangeNotifier registrationsOf: dependent)
 ]
 
 { #category : #'tests - ending' }
@@ -262,7 +262,7 @@ CodeRegistryTest >> testAChangeNoRecordAnnouncesIsAGapForEveryDependent [
 	  SystemChangeFixture sneakInstall: #unannounced with: SystemChangeFixture >> #original.
 	  SystemChangeNotifier flush.
 	  items := self drain.
-	  self assert: #(1) equals: items asArray ]
+	  self assert: #(1) asArray equals: items asArray ]
 		ensure: [ (SystemChangeFixture class includesSelector: #sneakInstall:with:) ifTrue: [ SystemChangeFixture class removeSelector: #sneakInstall:with: ] ]
 ]
 
@@ -288,13 +288,13 @@ CodeRegistryTest >> testAnExtensionCategorysPackageIsLookedUpByItsCandidatesAlon
 	1 to: 300 do: [ :index | registry notePackagesOf: (SystemChange kind: #packageDefined package: ('K46Many' , index printString) asSymbol) ].
 	registry notePackagesOf: (SystemChange kind: #packageDefined package: #'K46Many-Deep').
 	self assert: #'K46Many-Deep' equals: (registry packageOfCategory: #'*K46Many-Deep-probes').
-	self assert: #('K46Many-Deep-probes' 'K46Many-Deep') equals: registry asked asArray.
+	self assert: #('K46Many-Deep-probes' 'K46Many-Deep') asArray equals: registry asked asArray.
 	registry forget.
 	self assert: #'Kernel-Tests' equals: (registry packageOfCategory: '*Kernel-Tests').
-	self assert: #('Kernel-Tests') equals: registry asked asArray.
+	self assert: #('Kernel-Tests') asArray equals: registry asked asArray.
 	registry forget.
 	self assert: nil equals: (registry packageOfCategory: #'*K46None-a-b').
-	self assert: #('K46None-a-b' 'K46None-a' 'K46None') equals: registry asked asArray.
+	self assert: #('K46None-a-b' 'K46None-a' 'K46None') asArray equals: registry asked asArray.
 	registry forget.
 	self assert: nil equals: (registry packageOfCategory: #accessing).
 	self assert: nil equals: (registry packageOfCategory: nil).
@@ -338,6 +338,6 @@ CodeRegistryTest >> testTheDependentIsTheView [
 	  (CodeAspect wholeClass: #SystemChangeFixture) addDependent: left.
 	  self assert: { { #method. 1 }. { #class. 1 } } equals: ((SystemChangeNotifier registrationsOf: left owner) collect: [ :each | each asArray ]) asArray.
 	  SystemChangeNotifier releaseDependent: (CodeDependent tab: number notifying: queue reference).
-	  self assert: #() equals: (SystemChangeNotifier registrationsOf: left owner) ]
+	  self assert: #() asArray equals: (SystemChangeNotifier registrationsOf: left owner) ]
 		ensure: [ SystemChangeNotifier releaseDependent: left owner ]
 ]

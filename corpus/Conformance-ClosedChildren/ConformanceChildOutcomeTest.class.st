@@ -80,8 +80,8 @@ ConformanceChildOutcomeTest >> testParentRecoveryAfterMixedChildOutcomes [
 					(failure failures collect: [ :each | each messageText ]) asArray.
 					failure cancellation notNil.
 					failure isResumable } ] ].
-	self assert: #(2) equals: (outcome at: 1).
-	self assert: #('position 1 fails') equals: (outcome at: 2).
+	self assert: #(2) asArray equals: (outcome at: 1).
+	self assert: #('position 1 fails') asArray equals: (outcome at: 2).
 	self assert: (outcome at: 3).
 	self deny: (outcome at: 4).
 	self assert: #written equals: (cells at: 1).
@@ -106,10 +106,10 @@ ConformanceChildOutcomeTest >> testNestedCollectionsCommitWithTheOuterTransactio
 	answers := Transaction atomic: [
 		#(1 2 3) parallelCollect: [ :i |
 			ConformanceChildOutcomeTest member: i cells: memberCells grandchildren: grandCells failing: #(2 3) ] ].
-	self assert: #(#allSucceeded #handled #allSucceeded) equals: answers asArray.
-	self assert: #(#member #member #member) equals: ((1 to: 3) collect: [ :i | memberCells at: i ]) asArray.
+	self assert: #(#allSucceeded #handled #allSucceeded) asArray equals: answers asArray.
+	self assert: #(#member #member #member) asArray equals: ((1 to: 3) collect: [ :i | memberCells at: i ]) asArray.
 	self
-		assert: #(#grandchild #grandchild #grandchild #grandchild #grandchild #untouched #grandchild #grandchild #grandchild)
+		assert: #(#grandchild #grandchild #grandchild #grandchild #grandchild #untouched #grandchild #grandchild #grandchild) asArray
 		equals: ((1 to: 9) collect: [ :i | grandCells at: i ]) asArray
 ]
 

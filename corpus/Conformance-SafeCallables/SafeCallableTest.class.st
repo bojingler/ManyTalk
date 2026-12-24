@@ -45,7 +45,7 @@ SafeCallableTest >> testMutableCapturesRequireExplicitSnapshots [
 	self assert: counter = 5.
 	callable := [ counter * 2 ] asSafeCallableUnder: #(counter).
 	self assert: callable value = 10.
-	self assert: callable captureNames = #(counter)
+	self assert: callable captureNames = #(counter) asArray
 ]
 
 { #category : #tests }
@@ -160,7 +160,7 @@ SafeCallableTest >> testReflectionCannotRecoverSourceCellsOrOmittedBindings [
 	"Reflection exposes the callable kind, the arity and the capture names (§6.9.7) ..."
 	self assert: callable class == SafeCallable.
 	self assert: callable numArgs = 1.
-	self assert: callable captureNames = #(counter).
+	self assert: callable captureNames = #(counter) asArray.
 	"... but neither omitted bindings nor the source receiver, and no slot reaches the
 	protected representation."
 	self deny: (callable captureNames includes: #secret).
@@ -369,7 +369,7 @@ SafeCallableTest >> testAnInvocationsFramesReadAsAnyOthers [
 		[ context notNil and: [ context ~~ outer ] ] whileTrue: [ depth := depth + 1. context := context sender ].
 		{ depth > 0. context == outer. thisContext tempNames. (thisContext tempAt: 1) == outer. thisContext method isKindOf: CompiledBlock. scale } ] asSafeCallable.
 	walked := walker value: thisContext.
-	self assert: { true. true. #(#scale). true. true. 3 } equals: walked.
+	self assert: { true. true. #(#scale) asArray. true. true. 3 } equals: walked.
 	self assert: walked equals: (walker value: thisContext).
 	raiser := [ :x | x > 0 ifTrue: [ Error signal: 'scaled ', (x * scale) printString ]. x * scale ] asSafeCallable.
 	caught := [ raiser value: 2 ] on: Error do: [ :e | e return: e messageText ].

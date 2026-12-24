@@ -157,7 +157,7 @@ AllocationLeaseTest >> testSpecificationsLentAwaySignalAccessSuspended [
 						Checkpoint reach: asked.
 						answer ] ] ]
 			under: (AllocationRequest into: region named: #growth)) value ].
-	self assert: #(#AccessSuspended #AccessSuspended) equals: seen
+	self assert: #(#AccessSuspended #AccessSuspended) asArray equals: seen
 ]
 
 { #category : #tests }

@@ -52,8 +52,8 @@ ConformanceOwnershipTest >> testDisjointRangesAllOrNone [
 	self assert: footprints size = 3.
 	self assert: (footprints allSatisfy: [ :each | each isRange and: [ each isValid ] ]).
 	self assert: (footprints allSatisfy: [ :each | each target == buffer ]).
-	self assert: (footprints collect: [ :each | each first ]) = #(1 5 8).
-	self assert: (footprints collect: [ :each | each length ]) = #(3 2 0).
+	self assert: (footprints collect: [ :each | each first ]) = #(1 5 8) asArray.
+	self assert: (footprints collect: [ :each | each length ]) = #(3 2 0) asArray.
 	self assert: region registeredFootprints size = 3.
 	self assert: (footprints allSatisfy: [ :each | region registeredFootprints includes: each ])
 ]
@@ -118,7 +118,7 @@ ConformanceOwnershipTest >> testAnEmptyFootprintOverlapsNothing [
 	self should: [ region registerRangeOf: buffer from: 3 length: 1 ] raise: InvalidFootprint.
 	self should: [ region registerRangeOf: buffer from: 7 length: 1 ] raise: InvalidFootprint.
 	batch := region registerDisjointRanges: { { buffer. 9. 2 }. { buffer. 10. 0 } }.
-	self assert: #(2 0) equals: (batch collect: [ :each | each length ]) asArray.
+	self assert: #(2 0) asArray equals: (batch collect: [ :each | each length ]) asArray.
 	hollow := region registerSubregionContaining: #().
 	self assert: (FootprintDescriptor unionOf: { outer. inner. hollow }) isValid.
 	self

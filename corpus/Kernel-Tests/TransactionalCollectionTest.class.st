@@ -229,11 +229,11 @@ TransactionalCollectionTest >> testTheOperationsAnswerAsOutsideATransaction [
 		  (1 to: 4) parallelReduce: [ :a :b | a * b ] initial: 1.
 		  #() parallelCollect: [ :x | x ].
 		  #() parallelReduceFixed: [ :a :b | a + b ] initial: 7 } ].
-	self assert: #(10 20 30) equals: (answers at: 1) asArray.
+	self assert: #(10 20 30) asArray equals: (answers at: 1) asArray.
 	self assert: #(1 2 3) equals: (answers at: 2).
 	self assert: 115 equals: (answers at: 3).
 	self assert: 24 equals: (answers at: 4).
-	self assert: #() equals: (answers at: 5) asArray.
+	self assert: #() asArray equals: (answers at: 5) asArray.
 	self assert: 7 equals: (answers at: 6).
 	self assert: 3 + 3 + 5 + 4 equals: (self arrivalsAt: #childEstablished).
 	self assert: 0 equals: (self arrivalsAt: #childInvalidated)
@@ -284,7 +284,7 @@ TransactionalCollectionTest >> testMembersRunAheadOfTheirTurn [
 				i = 0 ifTrue: [ Checkpoint reach: #c0HeldTCW ].
 				TransactionalCollectionTest note: 'end ' , i printString.
 				i * 10 ] ] ].
-	self assert: #(0 10 20) equals: answers asArray.
+	self assert: #(0 10 20) asArray equals: answers asArray.
 	self assert: (self indexOf: #'end 1' occurrence: 1) < (self indexOf: #childEstablished occurrence: 1).
 	#(0 1 2) do: [ :i |
 		self assert: (self indexOf: ('end ' , i printString) asSymbol occurrence: 1)
@@ -323,7 +323,7 @@ TransactionalCollectionTest >> testEveryCompletionOrderOfThreeMembersIsEstablish
 					cell at: 1 put: seen + (10 raisedTo: i).
 					TransactionalCollectionTest note: 'ended ' , i printString.
 					seen ] ] ].
-		self assert: #(0 1 11) equals: answers asArray.
+		self assert: #(0 1 11) asArray equals: answers asArray.
 		self assert: 111 equals: (cell at: 1).
 		firsts := order collect: [ :i | self indexOf: ('ended ' , i printString) asSymbol occurrence: 1 ].
 		self assert: ((firsts at: 1) < (firsts at: 2) and: [ (firsts at: 2) < (firsts at: 3) ]) ]
@@ -558,7 +558,7 @@ TransactionalCollectionTest >> testACandidateWaitsForItsTurnAtAPrecedingPosition
 		seen := self waitForMemberAt: 1 in: #awaitingTurn.
 		Checkpoint reach: #lookedTCJ.
 		self assert: #done equals: task observation value ].
-	self assert: #(#written 7 7) equals: { out at: 1. out at: 2. out at: 3 }.
+	self assert: #(#written 7 7) asArray equals: { out at: 1. out at: 2. out at: 3 }.
 	self assert: seen notNil.
 	self assert: { #candidate. #awaitingTurn } equals: { seen at: 13. seen at: 14 }.
 	self assert: 1 equals: (self arrivalsAt: #'started C1').
@@ -591,7 +591,7 @@ TransactionalCollectionTest >> testACandidatesInstanceVariableAccessWaitsForItsT
 		seen := self waitForMemberAt: 1 in: #awaitingTurn.
 		Checkpoint reach: #lookedTCB.
 		self assert: #done equals: task observation value ].
-	self assert: #(#written 7 7) equals: { out at: 1. out at: 2. out at: 3 }.
+	self assert: #(#written 7 7) asArray equals: { out at: 1. out at: 2. out at: 3 }.
 	self assert: seen notNil.
 	self assert: { #candidate. #awaitingTurn } equals: { seen at: 13. seen at: 14 }.
 	self assert: 1 equals: (self arrivalsAt: #'started C1').
@@ -652,7 +652,7 @@ TransactionalCollectionTest >> testACandidatesDenialByALaterPositionsGrantHolds 
 		task := Task execute: [
 			TransactionalCollectionTest grantedMembersIn: 'ownerTCK' count: 3 reading: 3 hold: #c0HeldTCK out: out ].
 		self assert: #done equals: task observation value ].
-	self assert: #(#written #denied #updated 99) equals: { out at: 1. out at: 2. out at: 3. out at: 4 }.
+	self assert: #(#written #denied #updated 99) asArray equals: { out at: 1. out at: 2. out at: 3. out at: 4 }.
 	#(0 1 2) do: [ :i | self assert: 1 equals: (self arrivalsAt: ('started C' , i printString) asSymbol) ].
 	self assert: 0 equals: (self arrivalsAt: #childInvalidated)
 ]
@@ -679,7 +679,7 @@ TransactionalCollectionTest >> testAValidCandidateIsPromotedAndContinuesAsTheHea
 		| task |
 		task := Task execute: [ TransactionalCollectionTest promotionReading: cell early: false out: out ].
 		self assert: #done equals: task observation value ].
-	self assert: #(#written 5) equals: { out at: 1. out at: 2 }.
+	self assert: #(#written 5) asArray equals: { out at: 1. out at: 2 }.
 	self assert: 5 equals: (cell at: 1).
 	self assert: 1 equals: (self arrivalsAt: #'started C1').
 	self assert: 1 equals: (self arrivalsAt: #childPromoted).
@@ -709,8 +709,8 @@ TransactionalCollectionTest >> testAnInvalidCandidateReexecutesAsTheHeadAtItsTur
 		| task |
 		task := Task execute: [ TransactionalCollectionTest promotionReading: cell early: true out: out ].
 		self assert: #done equals: task observation value ].
-	self assert: #(#written 5) equals: { out at: 1. out at: 2 }.
-	self assert: #(#'c1Read 0' #'c1Read 5') equals: (self notesBeginningWith: 'c1Read ').
+	self assert: #(#written 5) asArray equals: { out at: 1. out at: 2 }.
+	self assert: #(#'c1Read 0' #'c1Read 5') asArray equals: (self notesBeginningWith: 'c1Read ').
 	self assert: 2 equals: (self arrivalsAt: #'started C1').
 	self assert: 0 equals: (self arrivalsAt: #childPromoted).
 	self assert: 0 equals: (self arrivalsAt: #childInvalidated)
@@ -737,7 +737,7 @@ TransactionalCollectionTest >> testASpinningCandidateIsRestartedAtItsTurn [
 		| task |
 		task := Task execute: [ TransactionalCollectionTest spinningOn: flag out: out ].
 		self assert: #done equals: task observation value ].
-	self assert: #(#set #done) equals: { out at: 1. out at: 2 }.
+	self assert: #(#set #done) asArray equals: { out at: 1. out at: 2 }.
 	self assert: (flag at: 1).
 	self assert: 2 equals: (self arrivalsAt: #spinningTCS).
 	self assert: 0 equals: (self arrivalsAt: #childInvalidated)
@@ -768,7 +768,7 @@ TransactionalCollectionTest >> testACandidatesDoomIsFoundByThePoll [
 		trigger at: 1 put: 1.
 		Checkpoint reach: #triggerWrittenTCD.
 		self assert: #done equals: task observation value ].
-	self assert: #(1 #c1) equals: { log at: 1. log at: 2 }.
+	self assert: #(1 #c1) asArray equals: { log at: 1. log at: 2 }.
 	self assert: 2 equals: (self arrivalsAt: #attemptTCD).
 	self assert: 1 equals: (self arrivalsAt: #c1SpinsTCD).
 	self assert: 1 equals: (self arrivalsAt: #familyDoomed).
@@ -825,7 +825,7 @@ TransactionalCollectionTest >> testALaterMemberReadsItsPredecessorsEstablishedWr
 		#(1 2 3) parallelCollect: [ :i |
 			cell at: 1 put: (cell at: 1) + i.
 			cell at: 1 ] ].
-	self assert: #(11 13 16) equals: answers asArray.
+	self assert: #(11 13 16) asArray equals: answers asArray.
 	self assert: 16 equals: (cell at: 1)
 ]
 
@@ -899,10 +899,10 @@ TransactionalCollectionTest >> testTheCounterexamplesBodyRunsItsCallbacksInEnume
 					ifFalse: [
 						storage at: 2 put: 99.
 						#updated ] ] ] ].
-	self assert: #(#second #updated) equals: answers asArray.
+	self assert: #(#second #updated) asArray equals: answers asArray.
 	self assert: 99 equals: (storage at: 2).
 	self
-		assert: #(#'counterexample C0' #'counterexample C1')
+		assert: #(#'counterexample C0' #'counterexample C1') asArray
 		equals: (self notesBeginningWith: 'counterexample ')
 ]
 
@@ -923,7 +923,7 @@ TransactionalCollectionTest >> testAReductionEstablishesItsNodesInPostorder [
 	nodes := self notesBeginningWith: 'node '.
 	self assert: ((nodes copyFrom: 1 to: 2) includes: #'node 0 1').
 	self assert: ((nodes copyFrom: 1 to: 2) includes: #'node 2 3').
-	self assert: #(#'node 1 5' #'node 6 4') equals: (nodes copyFrom: 3 to: 4).
+	self assert: #(#'node 1 5' #'node 6 4') asArray equals: (nodes copyFrom: 3 to: 4).
 	self assert: 4 equals: (self arrivalsAt: #childEstablished)
 ]
 
@@ -939,8 +939,8 @@ TransactionalCollectionTest >> testNestedOperationsFoldIntoTheirMember [
 			#(1 2) parallelDo: [ :j | cells at: i - 1 * 2 + j put: i * 10 + j ].
 			(#(1 2) parallelReduceFixed: [ :a :b | a + b ] initial: (cells at: i - 1 * 2 + 1))
 				+ (cells at: i - 1 * 2 + 2) ] ].
-	self assert: #(26 46) equals: answers asArray.
-	self assert: #(11 12 21 22) equals: ((1 to: 4) collect: [ :k | cells at: k ]) asArray.
+	self assert: #(26 46) asArray equals: answers asArray.
+	self assert: #(11 12 21 22) asArray equals: ((1 to: 4) collect: [ :k | cells at: k ]) asArray.
 	self assert: 10 equals: (self arrivalsAt: #childEstablished)
 ]
 
@@ -966,7 +966,7 @@ TransactionalCollectionTest >> testAMemberReexecutesFromItsEntryState [
 		self assert: #done equals: task observation value ].
 	self assert: 1 equals: (log at: 1).
 	self assert: 1 equals: (self arrivalsAt: #childInvalidated).
-	self assert: #(#'entryName C0 nil' #'entryName C0 nil') equals: (self notesBeginningWith: 'entryName ').
+	self assert: #(#'entryName C0 nil' #'entryName C0 nil') asArray equals: (self notesBeginningWith: 'entryName ').
 	self assert: 2 equals: (self arrivalsAt: #c0ReadTC1)
 ]
 
@@ -991,7 +991,7 @@ TransactionalCollectionTest >> testAStaleRetainedReadRetriesTheWholeTransaction 
 		trigger at: 1 put: 1.
 		Checkpoint reach: #triggerWrittenTC2.
 		self assert: #done equals: task observation value ].
-	self assert: #(1 1) equals: { log at: 1. log at: 2 }.
+	self assert: #(1 1) asArray equals: { log at: 1. log at: 2 }.
 	self assert: 2 equals: (self arrivalsAt: #attemptTC2).
 	self assert: 1 equals: (self arrivalsAt: #familyDoomed).
 	self assert: 1 equals: (self arrivalsAt: #atomicRetrying)
@@ -1173,7 +1173,7 @@ TransactionalCollectionTest >> testAPlanThatLendsGrantsTransactionLocally [
 				under: (BorrowRequest readOnly: footprint)) asArray.
 		  (#(1 2) parallelCollect: [ :i | count := count + i. count ] under: #(count)) asArray.
 		  RuntimeDiagnostics leases count: [ :row | (row at: 2) == #transactionLocal ] } ].
-	self assert: #(8 9) equals: (answers at: 1).
-	self assert: #(1 2) equals: (answers at: 2).
+	self assert: #(8 9) asArray equals: (answers at: 1).
+	self assert: #(1 2) asArray equals: (answers at: 2).
 	self assert: 0 equals: (answers at: 3)
 ]

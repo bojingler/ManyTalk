@@ -84,7 +84,7 @@ BagTest >> testDoSuppliesEachOccurrence [
 	bag add: 5 withOccurrences: 2; add: 6.
 	seen := OrderedCollection new.
 	bag do: [ :each | seen add: each ].
-	self assert: #(5 5 6) equals: seen asArray sorted
+	self assert: #(5 5 6) asArray equals: seen asArray sorted
 ]
 
 { #category : #tests }

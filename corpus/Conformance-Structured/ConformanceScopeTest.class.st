@@ -260,7 +260,7 @@ ConformanceScopeTest >> testFailureEstablishedBeforeTheOwnersCancellationIsDeliv
 		owner cancel.
 		Checkpoint reach: #ownerCancelled.
 		self settle: owner observation ].
-	self assert: #(#sleeperCancelled #ownerCleanup) equals: (self entriesOf: log).
+	self assert: #(#sleeperCancelled #ownerCleanup) asArray equals: (self entriesOf: log).
 	self assert: owner observation awaitOutcome endedAsAScopeFailureOf: 'the established failure'
 ]
 
@@ -310,7 +310,7 @@ ConformanceScopeTest >> testCleanupFailingDuringCancellationSettlementIsDelivere
 		self waitUntil: [ self isProcessNamed: 'owner072' waitingOn: #scope ].
 		owner cancel.
 		self settle: owner observation ].
-	self assert: #(#cleanupStarted #innerCleanup #outerCleanup) equals: (self entriesOf: log).
+	self assert: #(#cleanupStarted #innerCleanup #outerCleanup) asArray equals: (self entriesOf: log).
 	self assert: owner observation awaitOutcome endedAsAScopeFailureOf: 'the cleanup fails'
 ]
 
@@ -336,7 +336,7 @@ ConformanceScopeTest >> testAScopeFailureIsHandledWhereTheOwnerWasNotCancelled [
 		Processor checkCancellation.
 		#wentOn ].
 	self assert: #wentOn equals: (self settle: owner observation) value.
-	self assert: #(1 'one child' true) equals: (self entriesOf: log)
+	self assert: #(1 'one child' true) asArray equals: (self entriesOf: log)
 ]
 
 { #category : #tests }
@@ -360,7 +360,7 @@ ConformanceScopeTest >> testAScopeFailureFoundAtExitByACancelledOwner [
 	self waitUntil: [ (self entriesOf: log) includes: #childSettled ].
 	owner cancel.
 	self settle: owner observation.
-	self assert: #(#childSettled) equals: (self entriesOf: log).
+	self assert: #(#childSettled) asArray equals: (self entriesOf: log).
 	self assert: owner observation awaitOutcome endedAsAScopeFailureOf: 'undelivered'
 ]
 
@@ -536,7 +536,7 @@ ConformanceScopeTest >> testACancelledFutureAndAResultBeforeTheJoinAreObservedAs
 	self assert: outcome isFailed.
 	self deny: outcome isCancelled.
 	self assert: #ProducerCancelled equals: outcome failureDescription className.
-	self assert: #(#observerUnwound) equals: (self entriesOf: log).
+	self assert: #(#observerUnwound) asArray equals: (self entriesOf: log).
 	TaskScope run: [ :scope |
 		| result |
 		result := scope fork: [ 7 ].
@@ -575,7 +575,7 @@ ConformanceScopeTest >> testClosingAnActorSettlesItsBorrowersAndAbandonsItsPendi
 	control close.
 	self waitUntil: [ actor isTerminated ].
 	atTermination := self ledgerFootprint.
-	self assert: #(#lending #borrowed) equals: (self entriesOf: log).
+	self assert: #(#lending #borrowed) asArray equals: (self entriesOf: log).
 	self assert: (self liveLeasesOf: atTermination) equals: (self liveLeasesOf: before).
 	self assert: (self pendingEndpointsOf: atTermination) equals: (self pendingEndpointsOf: before).
 	self assert: (self abandonedEndpointsOf: atTermination) equals: (self abandonedEndpointsOf: before) + 1.
@@ -612,7 +612,7 @@ ConformanceScopeTest >> testAResultIsObservedBeforeJoinWhileSiblingsRun [
 		flag at: 1 put: 1.
 		scope join.
 		self log: waiting value in: log ].
-	self assert: #(42 true #pending 43 false #waited) equals: (self entriesOf: log)
+	self assert: #(42 true #pending 43 false #waited) asArray equals: (self entriesOf: log)
 ]
 
 { #category : #tests }
@@ -682,7 +682,7 @@ ConformanceScopeTest >> testALaterSiblingFailureFailsTheScopeAfterAnEarlyObserva
 				failure return: nil ].
 		self log: first value in: log.
 		self log: (self class faultOf: [ second value ]) in: log ].
-	self assert: #(1 #ZeroDivide 10 #NoResult) equals: (self entriesOf: log).
+	self assert: #(1 #ZeroDivide 10 #NoResult) asArray equals: (self entriesOf: log).
 	self assert: 10 equals: (box at: 1)
 ]
 
@@ -757,7 +757,7 @@ ConformanceScopeTest >> testAForkAfterASiblingsFailureIsAcceptedAndDoesNotBegin 
 				failure return: nil ].
 		self log: scope recordedOutcome in: log ].
 	self
-		assert: #(true true #open true true true true true #NoResult #open 1 'the first child fails' #failed)
+		assert: #(true true #open true true true true true #NoResult #open 1 'the first child fails' #failed) asArray
 		equals: (self entriesOf: log).
 	self assert: (self entriesOf: ran) isEmpty.
 	self assert: (buffer at: 1) isNil.
@@ -790,7 +790,7 @@ ConformanceScopeTest >> testTheSameAfterTheOwnerHandledTheFailedChildsNoResult [
 				self log: failure failures size in: log.
 				self log: failure failures first className in: log.
 				failure return: nil ] ].
-	self assert: #(#handled #open true true 1 #ZeroDivide) equals: (self entriesOf: log).
+	self assert: #(#handled #open true true 1 #ZeroDivide) asArray equals: (self entriesOf: log).
 	self assert: (self entriesOf: ran) isEmpty
 ]
 
@@ -825,7 +825,7 @@ ConformanceScopeTest >> testAForkIsAcceptedAfterASiblingsFailureWasEstablishedMe
 		Checkpoint reach: #failureEstablished.
 		self settle: owner observation ].
 	self assert: #ownerContinued equals: owner observation value.
-	self assert: #(#forked true 1) equals: (self entriesOf: log)
+	self assert: #(#forked true 1) asArray equals: (self entriesOf: log)
 ]
 
 { #category : #tests }
@@ -859,7 +859,7 @@ ConformanceScopeTest >> testAForkIsAcceptedBeforeASiblingsFailureIsEstablished [
 				#ownerContinued ] ].
 		self settle: owner observation ].
 	self assert: #ownerContinued equals: owner observation value.
-	self assert: #(#forked true 1) equals: (self entriesOf: log)
+	self assert: #(#forked true 1) asArray equals: (self entriesOf: log)
 ]
 
 { #category : #tests }
@@ -886,7 +886,7 @@ ConformanceScopeTest >> testTheOwnerCancelsAScopeWithoutChildren [
 		self log: scope join == scope in: log.
 		#answer ].
 	self
-		assert: #(false true true #open nil true true #cancelledByOwner true)
+		assert: #(false true true #open nil true true #cancelledByOwner true) asArray
 		equals: (self entriesOf: log).
 	self assert: #answer equals: answer.
 	self assert: #exited equals: theScope state.
@@ -915,7 +915,7 @@ ConformanceScopeTest >> testTheOwnerCancelsAfterItsOnlyChildSucceeded [
 		self log: only value in: log.
 		self log: only outcome isSucceeded in: log.
 		self log: scope recordedOutcome in: log ].
-	self assert: #(42 42 true 42 true #cancelledByOwner) equals: (self entriesOf: log).
+	self assert: #(42 42 true 42 true #cancelledByOwner) asArray equals: (self entriesOf: log).
 	self assert: 7 equals: (effects at: 1)
 ]
 
@@ -952,7 +952,7 @@ ConformanceScopeTest >> testTheOwnerTakesTheFirstResultAndCancelsTheRest [
 		result ].
 	Processor yield.
 	self assert: 42 equals: answer.
-	self assert: #(#siblingCleanup #joined true true #cancelledByOwner) equals: (self entriesOf: log)
+	self assert: #(#siblingCleanup #joined true true #cancelledByOwner) asArray equals: (self entriesOf: log)
 ]
 
 { #category : #tests }
@@ -969,7 +969,7 @@ ConformanceScopeTest >> testAScopeItsOwnerCancelledIsLeftWithoutAJoin [
 		self log: #left in: log.
 		Processor yield.
 		self assert: each last -> 42 equals: answer.
-		self assert: #(#siblingCleanup #left) equals: (self entriesOf: log) ]
+		self assert: #(#siblingCleanup #left) asArray equals: (self entriesOf: log) ]
 ]
 
 { #category : #tests }
@@ -992,7 +992,7 @@ ConformanceScopeTest >> testTheOwnersHandlersStayInForceAfterItCancelledTheScope
 		on: Notification
 		do: [ :notification | notification resume: #resumedOutside ].
 	self assert: #handledInside equals: answer.
-	self assert: #(#resumedOutside) equals: (self entriesOf: log)
+	self assert: #(#resumedOutside) asArray equals: (self entriesOf: log)
 ]
 
 { #category : #tests }
@@ -1021,7 +1021,7 @@ ConformanceScopeTest >> testAFailingCleanupInAScopeItsOwnerCancelledIsSignalled 
 				failure return: nil ].
 		Processor yield.
 		self log: scope recordedOutcome in: log ].
-	self assert: #(1 'the cleanup fails' true #failed) equals: (self entriesOf: log)
+	self assert: #(1 'the cleanup fails' true #failed) asArray equals: (self entriesOf: log)
 ]
 
 { #category : #support }
@@ -1073,10 +1073,10 @@ ConformanceScopeTest >> testTheOwnersOwnCancellationPassesAScopeItCancelled [
 	complete."
 	joinLog := self newLog.
 	self assert: (self cancelTheOwnerOfACancelledScopeAt: #join log: joinLog) isCancelled.
-	self assert: #(#childCleanedUp #cancelledByOwner) equals: (self entriesOf: joinLog).
+	self assert: #(#childCleanedUp #cancelledByOwner) asArray equals: (self entriesOf: joinLog).
 	exitLog := self newLog.
 	self assert: (self cancelTheOwnerOfACancelledScopeAt: #exit log: exitLog) isCancelled.
-	self assert: #(#childCleanedUp) equals: (self entriesOf: exitLog)
+	self assert: #(#childCleanedUp) asArray equals: (self entriesOf: exitLog)
 ]
 
 { #category : #tests }
@@ -1099,7 +1099,7 @@ ConformanceScopeTest >> testAForkAfterTheOwnersCancelDoesNotBegin [
 		self log: scope state in: log.
 		self log: scope join == scope in: log.
 		self log: scope recordedOutcome in: log ].
-	self assert: #(#open true true #open true #cancelledByOwner) equals: (self entriesOf: log).
+	self assert: #(#open true true #open true #cancelledByOwner) asArray equals: (self entriesOf: log).
 	self assert: (self entriesOf: ran) isEmpty
 ]
 
@@ -1121,7 +1121,7 @@ ConformanceScopeTest >> testACancelAfterTheScopeSettledChangesNothing [
 		self log: scope isCancelled in: log.
 		self log: scope join == scope in: log.
 		self log: only value in: log ].
-	self assert: #(#successful true #successful false true 42) equals: (self entriesOf: log)
+	self assert: #(#successful true #successful false true 42) asArray equals: (self entriesOf: log)
 ]
 
 { #category : #tests }

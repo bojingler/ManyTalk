@@ -15,13 +15,13 @@ RandomTest >> testSeed42AnswersTheGoldenValues [
 	"The cross-platform golden test: the first outputs, Floats and dice of Random seed: 42."
 	| var random |
 	random := Random seed: 42.
-	self assert: #(2837322924 544945897 479756282 3500138142) equals: ((1 to: 4) collect: [ :each | random nextWord ]) asArray.
+	self assert: #(2837322924 544945897 479756282 3500138142) asArray equals: ((1 to: 4) collect: [ :each | random nextWord ]) asArray.
 	random := Random seed: 42.
-	self assert: #(0.6606157208001621 0.1117019639532224 0.0791056456144914) equals: (random next: 3).
+	self assert: #(0.6606157208001621 0.1117019639532224 0.0791056456144914) asArray equals: (random next: 3).
 	random := Random seed: 42.
-	self assert: #(1 2 3 1 1 1 5 5 1 3) equals: ((1 to: 10) collect: [ :each | random nextInt: 6 ]) asArray.
+	self assert: #(1 2 3 1 1 1 5 5 1 3) asArray equals: ((1 to: 10) collect: [ :each | random nextInt: 6 ]) asArray.
 	random := Random seed: 42.
-	self assert: #(739279320810 1077241962143) equals: ((1 to: 2) collect: [ :each | random nextInt: (1 bitShift: 40) ]) asArray
+	self assert: #(739279320810 1077241962143) asArray equals: ((1 to: 2) collect: [ :each | random nextInt: (1 bitShift: 40) ]) asArray
 ]
 
 { #category : #tests }
@@ -29,9 +29,9 @@ RandomTest >> testSeedsBeyond32BitsAndNegativeSeeds [
 	"A seed's low 64 bits in two's complement make the state."
 	| var random |
 	random := Random seed: -1.
-	self assert: #(73361142 3757388958) equals: { random nextWord. random nextWord }.
+	self assert: #(73361142 3757388958) asArray equals: { random nextWord. random nextWord }.
 	random := Random seed: ((1 bitShift: 70) bitOr: 5).
-	self assert: #(3616982058 3568987857) equals: { random nextWord. random nextWord }.
+	self assert: #(3616982058 3568987857) asArray equals: { random nextWord. random nextWord }.
 	"A --seed of 2^62 or more is a LargeInteger (schedulerSeed; the review of slice WS-L1a), whose
 	low 64 bits TestCase's seeding takes as any seed's."
 	self assert: ((Random seed: (1 bitShift: 64) + 7) next: 3) equals: ((Random seed: 7) next: 3).
@@ -118,7 +118,7 @@ RandomTest >> testTheDefaultIsSeededFromTheRunsSeed [
 	random := Random seed: 99.
 	self assert: draws asArray equals: ((1 to: 5) collect: [ :each | 100 atRandom: random ]) asArray.
 	Random seedDefault: 7.
-	self assert: #(1 88 50 29 28) equals: ((1 to: 5) collect: [ :each | 100 atRandom ]) asArray
+	self assert: #(1 88 50 29 28) asArray equals: ((1 to: 5) collect: [ :each | 100 atRandom ]) asArray
 ]
 
 { #category : #tests }
@@ -126,10 +126,10 @@ RandomTest >> testAtRandomAndShuffled [
 	| shuffled |
 	self assert: 10 equals: (#(10 20 30) atRandom: (Random seed: 42)).
 	self assert: 'lehol' equals: ('hello' shuffledBy: (Random seed: 1)).
-	self assert: #(4 7 9 8 6 1 10 3 2 5) equals: ((1 to: 10) shuffledBy: (Random seed: 42)).
-	self assert: #(4 7 9 8 6 1 10 3 2 5) equals: ((1 to: 10) asOrderedCollection shuffledBy: (Random seed: 42)) asArray.
+	self assert: #(4 7 9 8 6 1 10 3 2 5) asArray equals: ((1 to: 10) shuffledBy: (Random seed: 42)).
+	self assert: #(4 7 9 8 6 1 10 3 2 5) asArray equals: ((1 to: 10) asOrderedCollection shuffledBy: (Random seed: 42)) asArray.
 	shuffled := #(1 2 3 4 5) shuffled.
-	self assert: #(1 2 3 4 5) equals: (shuffled asArray sorted: [ :a :b | a <= b ]).
+	self assert: #(1 2 3 4 5) asArray equals: (shuffled asArray sorted: [ :a :b | a <= b ]).
 	self assert: (#(1 2 3) includes: #(1 2 3) atRandom).
 	self assert: ((1 to: 6) includes: 6 atRandom).
 	self should: [ #() atRandom ] raise: Error

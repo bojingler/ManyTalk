@@ -54,13 +54,13 @@ ParallelSortTest >> testSmallAndOtherReceivers [
 	"Empty and one-element receivers, an OrderedCollection, a read-only literal, Strings (values)
 	and a SafeCallable as the sort block."
 	| callable |
-	self assert: #() equals: #() parallelSort.
-	self assert: #(42) equals: #(42) parallelSort.
-	self assert: #(1 2 3) equals: (OrderedCollection new add: 3; add: 1; add: 2; yourself) parallelSort.
-	self assert: #(1 2 3 4) equals: #(4 3 2 1) parallelSort.
-	self assert: #('apple' 'kiwi' 'pear') equals: #('pear' 'apple' 'kiwi') parallelSort.
+	self assert: #() asArray equals: #() parallelSort.
+	self assert: #(42) asArray equals: #(42) parallelSort.
+	self assert: #(1 2 3) asArray equals: (OrderedCollection new add: 3; add: 1; add: 2; yourself) parallelSort.
+	self assert: #(1 2 3 4) asArray equals: #(4 3 2 1) parallelSort.
+	self assert: #('apple' 'kiwi' 'pear') asArray equals: #('pear' 'apple' 'kiwi') parallelSort.
 	callable := [ :a :b | a size <= b size ] asSafeCallable.
-	self assert: #('kiwi' 'pear' 'apple') equals: (#('apple' 'kiwi' 'pear') parallelSort: callable)
+	self assert: #('kiwi' 'pear' 'apple') asArray equals: (#('apple' 'kiwi' 'pear') parallelSort: callable)
 ]
 
 { #category : #tests }
@@ -73,7 +73,7 @@ ParallelSortTest >> testTheSortBlockIsASafeCallable [
 	self should: [ (self scrambled: 300) parallelSort: [ :a :b | comparisons := comparisons + 1. a <= b ] ] raise: InvalidCapture.
 	self assert: 0 equals: comparisons.
 	descending := true.
-	self assert: #(3 2 1) equals: (#(1 3 2) parallelSort: [ :a :b | descending ifTrue: [ a >= b ] ifFalse: [ a <= b ] ])
+	self assert: #(3 2 1) asArray equals: (#(1 3 2) parallelSort: [ :a :b | descending ifTrue: [ a >= b ] ifFalse: [ a <= b ] ])
 ]
 
 { #category : #tests }

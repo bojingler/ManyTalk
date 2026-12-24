@@ -48,5 +48,5 @@ ConcatenationTest >> testByteArrays [
 ConcatenationTest >> testOtherSequencesJoinAsBefore [
 	self assert: 'abc' equals: 'ab' , (Array with: $c).
 	self assert: #[1 2 3] equals: #[1 2] , #(3).
-	self assert: #(1 2 3) equals: (1 to: 2) , #(3)
+	self assert: #(1 2 3) asArray equals: (1 to: 2) , #(3)
 ]

@@ -90,7 +90,7 @@ ScannerTest >> testNumbers [
 ScannerTest >> testNumberPartsValues [
 	| parts scaled |
 	parts := NumberParts parse: '16rFF'.
-	self assert: (Array with: parts radix with: parts integerDigits with: parts integerValue) equals: #(16 'FF' 255).
+	self assert: (Array with: parts radix with: parts integerDigits with: parts integerValue) equals: #(16 'FF' 255) asArray.
 	self assert: (NumberParts parse: '-16r8000') integerValue equals: -32768.
 	self assert: (NumberParts parse: '16r-10') integerValue equals: -16.
 	self assert: (NumberParts parse: '1e3') integerValue equals: 1000.
@@ -105,7 +105,7 @@ ScannerTest >> testNumberPartsValues [
 	self assert: (NumberParts parse: '-1.5e1') floatValue equals: -15.0.
 	self assert: (NumberParts parse: '3r20.2') floatValue equals: 6.0 + (2.0 / 3.0).
 	scaled := NumberParts parse: '1.5s2'.
-	self assert: (Array with: scaled kind with: scaled scale with: scaled fractionDigits) equals: #(#scaledDecimal 2 '5').
+	self assert: (Array with: scaled kind with: scaled scale with: scaled fractionDigits) equals: #(#scaledDecimal 2 '5') asArray.
 	self assert: (NumberParts parse: '1.25s') scale equals: 2.
 	self assert: (NumberParts parse: '3s') scale equals: 0.
 	self assert: (NumberParts parse: '1.5s2') integerValue isNil.
@@ -161,10 +161,10 @@ ScannerTest >> testCommentsAreSkippedAndRecorded [
 	| source scanner texts |
 	source := 'foo "first" bar"second"' , (String withAll: { Character cr. Character tab }) , '"third" ^ 1'.
 	texts := (Scanner tokensOf: source) collect: [ :each | each text ].
-	self assert: texts equals: #('foo' 'bar' '^' '1' '').
+	self assert: texts equals: #('foo' 'bar' '^' '1' '') asArray.
 	scanner := Scanner on: source.
 	[ scanner next == #eof ] whileFalse: [ ].
-	self assert: (scanner comments collect: [ :each | Scanner textOf: source from: each key to: each value ]) asArray equals: #('"first"' '"second"' '"third"').
+	self assert: (scanner comments collect: [ :each | Scanner textOf: source from: each key to: each value ]) asArray equals: #('"first"' '"second"' '"third"') asArray.
 	self assertError: 'foo "unterminated' contains: 'unterminated comment'.
 	self assert: (Scanner tokensOf: 'a"c"at:"c"1') size equals: 4
 ]
@@ -174,10 +174,10 @@ ScannerTest >> testEofIsStickyAndSpansAreOffsets [
 	| scanner |
 	scanner := Scanner on: '  x '.
 	self assert: scanner next equals: #identifier.
-	self assert: (Array with: scanner tokenStart with: scanner tokenEnd) equals: #(2 3).
+	self assert: (Array with: scanner tokenStart with: scanner tokenEnd) equals: #(2 3) asArray.
 	self assert: scanner next equals: #eof.
 	self assert: scanner next equals: #eof.
-	self assert: (Array with: scanner tokenStart with: scanner tokenEnd) equals: #(4 4).
+	self assert: (Array with: scanner tokenStart with: scanner tokenEnd) equals: #(4 4) asArray.
 	self assert: scanner source equals: '  x '
 ]
 
@@ -187,23 +187,23 @@ ScannerTest >> testNonLetterCharactersAreRejected [
 	noBreakSpace := String withAll: { $x. (Character value: 160). $y }.
 	error := self errorOf: noBreakSpace.
 	self assert: (error problem includesSubstring: 'unexpected character') description: error problem.
-	self assert: (Array with: error start with: error end) equals: #(1 3).
+	self assert: (Array with: error start with: error end) equals: #(1 3) asArray.
 	error := self errorOf: 'x ` y'.
 	self assert: error problem equals: 'unexpected character ''`'''.
-	self assert: (Array with: error start with: error end) equals: #(2 3)
+	self assert: (Array with: error start with: error end) equals: #(2 3) asArray
 ]
 
 { #category : #tests }
 ScannerTest >> testLineAndColumnCountEveryTerminator [
 	| source |
 	source := 'a' , (String with: Character cr) , 'b' , (String with: Character lf) , 'c' , (String withAll: { Character cr. Character lf }) , 'd'.
-	self assert: (Scanner lineAndColumnOf: 0 in: source) equals: #(1 1).
-	self assert: (Scanner lineAndColumnOf: 2 in: source) equals: #(2 1).
-	self assert: (Scanner lineAndColumnOf: 4 in: source) equals: #(3 1).
-	self assert: (Scanner lineAndColumnOf: 7 in: source) equals: #(4 1).
-	self assert: (Scanner lineAndColumnOf: 8 in: source) equals: #(4 2).
+	self assert: (Scanner lineAndColumnOf: 0 in: source) equals: #(1 1) asArray.
+	self assert: (Scanner lineAndColumnOf: 2 in: source) equals: #(2 1) asArray.
+	self assert: (Scanner lineAndColumnOf: 4 in: source) equals: #(3 1) asArray.
+	self assert: (Scanner lineAndColumnOf: 7 in: source) equals: #(4 1) asArray.
+	self assert: (Scanner lineAndColumnOf: 8 in: source) equals: #(4 2) asArray.
 	"Columns count characters, not bytes."
-	self assert: (Scanner lineAndColumnOf: 3 in: 'éa') equals: #(1 3)
+	self assert: (Scanner lineAndColumnOf: 3 in: 'éa') equals: #(1 3) asArray
 ]
 
 { #category : #tests }
@@ -231,8 +231,8 @@ ScannerTest >> testTheTokensOfALongSourceAreCountedInOnePass [
 	1500 timesRepeat: [ stream nextPutAll: 'x := 1.'; nextPut: Character lf ].
 	tokens := Scanner tokensOf: stream contents.
 	self assert: tokens size equals: 6001.
-	self assert: { (tokens at: 3003) kind. (tokens at: 3003) line. (tokens at: 3003) column } equals: #(#integer 751 6).
-	self assert: { tokens last kind. tokens last line. tokens last column } equals: #(#eof 1501 1)
+	self assert: { (tokens at: 3003) kind. (tokens at: 3003) line. (tokens at: 3003) column } equals: #(#integer 751 6) asArray.
+	self assert: { tokens last kind. tokens last line. tokens last column } equals: #(#eof 1501 1) asArray
 ]
 
 { #category : #tests }

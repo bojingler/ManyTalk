@@ -51,7 +51,7 @@ ConformanceWriteOnceTest >> testATransactionNeverCombinesAnEarlierDatumWithTheBi
 		Transaction atomic: [ w value: #bound. cell at: 1 put: #after ].
 		Checkpoint reach: #published462.
 		answer := reader value ].
-	self assert: #(#after #bound) equals: answer.
+	self assert: #(#after #bound) asArray equals: answer.
 	self assert: 2 equals: (self arrivalsAt: #datumRead462).
 	self assert: 0 equals: (self arrivalsAt: #torn462)
 ]
@@ -98,7 +98,7 @@ ConformanceWriteOnceTest >> testATentativeFirstStoreIsTheTransactionsUntilItPubl
 		Checkpoint reach: #observed466.
 		inside := storer value ].
 	self deny: outside.
-	self assert: #(false true #ImmutableError #tentative) equals: inside.
+	self assert: #(false true #ImmutableError #tentative) asArray equals: inside.
 	self assert: 0 equals: (self arrivalsAt: #ruled465).
 	self assert: #tentative equals: w value.
 	self assert: #tentative equals: [ w value ] future value.
@@ -190,7 +190,7 @@ ConformanceWriteOnceTest >> testARuleOutsideATransactionThatLostKeepsItsWritesAn
 		w value: #accepted.
 		Checkpoint reach: #accepted470.
 		outcome := reader value ].
-	self assert: #(#accepted 1) equals: outcome.
+	self assert: #(#accepted 1) asArray equals: outcome.
 	self assert: 1 equals: (cell at: 1).
 	self assert: #accepted equals: w value
 ]
@@ -217,7 +217,7 @@ ConformanceWriteOnceTest >> testARuleInsideATransactionThatLostLeavesNoWrite [
 		w value: #accepted.
 		Checkpoint reach: #accepted471.
 		outcome := reader value ].
-	self assert: #(#accepted 0) equals: outcome.
+	self assert: #(#accepted 0) asArray equals: outcome.
 	self assert: 0 equals: (cell at: 1).
 	self assert: #accepted equals: w value.
 	self assert: 2 equals: (self arrivalsAt: #executes471).
@@ -304,7 +304,7 @@ ConformanceWriteOnceTest >> testANestedReadOfAnAttemptNeverCombinesTheAcceptedVa
 		Transaction atomic: [ w value: #accepted. cell at: 1 put: #after ].
 		Checkpoint reach: #accepted489.
 		outcome := reader value ].
-	self assert: #(#accepted #after) equals: outcome.
+	self assert: #(#accepted #after) asArray equals: outcome.
 	self assert: 0 equals: (self arrivalsAt: #torn489).
 	self assert: 1 equals: (self arrivalsAt: #begun489)
 ]
@@ -317,7 +317,7 @@ ConformanceWriteOnceTest >> testAReadWithoutARuleSignalsUnboundBindingAndStoresN
 	| w |
 	w := self once: nil.
 	2 timesRepeat: [ self assert: #UnboundBinding equals: (ConformanceTransactionCase faultOf: [ w value ]) ].
-	self assert: #(#UnboundBinding false) equals: (Transaction atomic: [
+	self assert: #(#UnboundBinding false) asArray equals: (Transaction atomic: [
 		{ ConformanceTransactionCase faultOf: [ w value ]. w isBound } ]).
 	self assert: #UnboundBinding equals: (ConformanceTransactionCase faultOf: [ Transaction atomic: [ w value ] ]).
 	self assert: #UnboundBinding equals: [ ConformanceTransactionCase faultOf: [ w value ] ] future value.

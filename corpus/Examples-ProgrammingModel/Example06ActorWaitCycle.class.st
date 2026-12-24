@@ -87,8 +87,8 @@ Example06ActorWaitCycle >> testWaitCycleIsShownByDiagnosticsAndBrokenByCancellat
 	self assert: (chain at: 2).
 	warehouseEdge := (chain at: 1) detect: [ :edge | (edge at: 2) = 'example06 warehouse' ].
 	pricerEdge := (chain at: 1) detect: [ :edge | (edge at: 2) = 'example06 pricer' ].
-	self assert: #(#future #active 'example06 pricer') equals: (warehouseEdge copyFrom: 3 to: 5).
-	self assert: #(#future #queued 'example06 warehouse') equals: (pricerEdge copyFrom: 3 to: 5).
+	self assert: #(#future #active 'example06 pricer') asArray equals: (warehouseEdge copyFrom: 3 to: 5).
+	self assert: #(#future #queued 'example06 warehouse') asArray equals: (pricerEdge copyFrom: 3 to: 5).
 	quote cancel.
 	self assert: quote awaitOutcome isCancelled.
 	(pricer request: #yourself) value.

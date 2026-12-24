@@ -240,7 +240,7 @@ TransactionLocalGrantTest >> testAReexecutedMemberMayNotReturnItsLeaseEither [
 	self assert: 1 equals: (self arrivalsAt: #childInvalidated).
 	self
 		assert: #(#'accessRX ok' #'returnRX TransactionEffectError' #'afterReturnRX ok'
-			#'accessRX ok' #'returnRX TransactionEffectError' #'afterReturnRX ok')
+			#'accessRX ok' #'returnRX TransactionEffectError' #'afterReturnRX ok') asArray
 		equals: (self trace select: [ :each |
 			(each beginsWith: 'accessRX') or: [
 				(each beginsWith: 'returnRX') or: [ each beginsWith: 'afterReturnRX' ] ] ]) asArray
@@ -260,8 +260,8 @@ TransactionLocalGrantTest >> testALeaseIsNotReturnedInsideANestedLayer [
 			parallelCollect: [ :i :authority | TransactionLocalGrantTest layerReturn: storage authority: authority ]
 			under: plan) first ].
 	self assert: #ok equals: answer.
-	self assert: #(#'returnInLayer TransactionEffectError') equals: (self notesBeginningWith: 'returnInLayer ').
-	self assert: #(#'insideLayer ok') equals: (self notesBeginningWith: 'insideLayer ').
+	self assert: #(#'returnInLayer TransactionEffectError') asArray equals: (self notesBeginningWith: 'returnInLayer ').
+	self assert: #(#'insideLayer ok') asArray equals: (self notesBeginningWith: 'insideLayer ').
 	storage at: 1 put: #owner.
 	self assert: #owner equals: (storage at: 1)
 ]
@@ -307,7 +307,7 @@ TransactionLocalGrantTest >> testAnAbandonmentReturnsTheGrantsBeforeTheRetry [
 					trigger at: 1 ]
 				under: plan ].
 		self assert: #read equals: reader observation value ].
-	self assert: #(1) equals: answers asArray.
+	self assert: #(1) asArray equals: answers asArray.
 	self assert: #before equals: (log at: 1).
 	self assert: #member equals: (storage at: 1).
 	self assert: 1 equals: (self arrivalsAt: #familyDoomed).
@@ -371,7 +371,7 @@ TransactionLocalGrantTest >> testSpecificationsLentByAnotherTransactionAreWaited
 						TransactionLocalGrantTest holdSpecificationsUntilAsked: round ]
 					under: (BorrowRequest exclusiveEach: { footprint }) ].
 			reader value ] ].
-	self assert: #(1 1) equals: seen
+	self assert: #(1 1) asArray equals: seen
 ]
 
 { #category : #'tests - sequential lending' }

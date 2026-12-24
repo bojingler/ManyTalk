@@ -156,7 +156,7 @@ ConcurrencyFacilitiesTest >> testTransferResultMovesThroughTheReceiver [
 	root := receiver claim.
 	self assert: receiver isClaimed.
 	self assert: receiver isTerminal.
-	self assert: #(1 2 3) equals: root.
+	self assert: #(1 2 3) asArray equals: root.
 	root at: 1 put: 10.
 	self assert: 10 equals: (root at: 1).
 	self should: [ receiver claim ] raise: AlreadyClaimed.

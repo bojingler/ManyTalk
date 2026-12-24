@@ -141,7 +141,7 @@ NumberProtocolTest >> testBitManipulation [
 
 { #category : #tests }
 NumberProtocolTest >> testIsPrime [
-	self assert: #(2 3 5 7 11 13 17 19 23 29 31 37 41 43 47 53 59) equals: ((1 to: 60) select: [ :each | each isPrime ]).
+	self assert: #(2 3 5 7 11 13 17 19 23 29 31 37 41 43 47 53 59) asArray equals: ((1 to: 60) select: [ :each | each isPrime ]).
 	self deny: 0 isPrime.
 	self deny: -7 isPrime.
 	self assert: 1000000007 isPrime.

@@ -159,9 +159,9 @@ Example15TransactionalRollback >> testAFailedDescendantAbortsTheTransactionAndIt
 	self assertNothingSurvived: failure.
 	"The region holds nothing new: the holder is as it was, and a collection finds nothing that
 	refers into the discarded storage."
-	self assert: #(#holder) equals: holder payloads.
+	self assert: #(#holder) asArray equals: holder payloads.
 	RuntimeDiagnostics collectGarbage.
-	self assert: #(#holder) equals: holder payloads.
+	self assert: #(#holder) asArray equals: holder payloads.
 	self assert: #CollectionFailure equals: failure tag
 ]
 

@@ -252,7 +252,7 @@ PackageManagerTest >> testAProtectedSelectorOfAValueClassIsRefused [
 		refusal := PackageManager apply: (MethodSave behavior: PackageManagerValueFixture source: '= anObject ^ true' category: #comparing) ifRefused: [ :each | each ] ].
 	self assert: #refused equals: refusal tag.
 	self assert: #ProtectedSemanticsError equals: refusal reason.
-	self assert: #(#=) equals: refusal properties.
+	self assert: #(#=) asArray equals: refusal properties.
 	self assert: (refusal text includesSubstring: 'ProtectedSemanticsError').
 	self assert: changes isEmpty.
 	self deny: (PackageManagerValueFixture includesSelector: #=).
@@ -331,7 +331,7 @@ PackageManagerTest >> testTwoProcessesCompoundChangesNeverInterleaveInTheManager
 			trace := RuntimeDiagnostics checkpointTrace ] ].
 	self assert: #b equals: PackageManagerFixture new probe.
 	self assert: a value epoch < b value epoch description: 'epochs ', a value epoch printString, ' ', b value epoch printString.
-	self assert: #(#methodAdded #methodChanged) equals: (changes collect: [ :each | each kind ]) asArray.
+	self assert: #(#methodAdded #methodChanged) asArray equals: (changes collect: [ :each | each kind ]) asArray.
 	self assert: (changes allSatisfy: [ :each | each selector == #probe ]).
 	self assert: 2 equals: (self indicesOf: #packageManagerCompiled in: trace) size.
 	self
@@ -371,7 +371,7 @@ PackageManagerTest >> testPackagesAreDefinedAndRemovedThroughTheManager [
 	record := PackageManager packageNamed: name.
 	self assert: (record isKindOf: Package).
 	self assert: name equals: record name.
-	self assert: #(#System #'Kernel-Tests') equals: record requires.
+	self assert: #(#System #'Kernel-Tests') asArray equals: record requires.
 	self assert: 'A scratch package of PackageManagerTest.' equals: record comment.
 	self assert: #immutable equals: record temporaries.
 	self assert: #immutable equals: record classVariables.
@@ -419,7 +419,7 @@ PackageManagerTest >> testAPackageIsRedefinedInPlaceThroughTheManager [
 	self assert: #packageChanged equals: result kind.
 	self assert: first equals: result className.
 	record := PackageManager packageNamed: first.
-	self assert: #(#System #'Kernel-Tests') equals: record requires asArray.
+	self assert: #(#System #'Kernel-Tests') asArray equals: record requires asArray.
 	self assert: 'Redefined by PackageManagerTest.' equals: record comment.
 	self assert: #immutable equals: record temporaries.
 	self assert: #immutable equals: record classVariables.
@@ -435,7 +435,7 @@ PackageManagerTest >> testAPackageIsRedefinedInPlaceThroughTheManager [
 	self assert: changes isEmpty.
 	result := PackageManager apply: (PackageDefinition redefining: first requires: #(#System) comment: nil).
 	self assert: #packageChanged equals: result kind.
-	self assert: #(#System) equals: (PackageManager packageNamed: first) requires asArray.
+	self assert: #(#System) asArray equals: (PackageManager packageNamed: first) requires asArray.
 	self assert: (PackageManager packageNamed: first) comment isNil.
 	changes := self changesDuring: [
 		refusal := PackageManager apply: (PackageDefinition redefining: first requires: #(#NoSuchPackageAnywhere) comment: 'x') ifRefused: [ :each | each ].
@@ -452,7 +452,7 @@ PackageManagerTest >> testAPackageIsRedefinedInPlaceThroughTheManager [
 		self assert: #notFound equals: refusal tag.
 		self should: [ Transaction atomic: [ PackageManager apply: (PackageDefinition redefining: first requires: #() comment: 'x') ] ] raise: TransactionEffectError ].
 	self assert: changes isEmpty.
-	self assert: #(#System) equals: (PackageManager packageNamed: first) requires asArray.
+	self assert: #(#System) asArray equals: (PackageManager packageNamed: first) requires asArray.
 	self assert: (PackageManager packageNamed: first) comment isNil.
 	self deny: (PackageManager includesPackage: #'PackageManagerTest-NoSuchPackage').
 	"A redefinition is a value, and a definition is no redefinition."
@@ -494,14 +494,14 @@ PackageManagerTest >> testClassChangesArePublishedWithTheirKindsAndEpochs [
 		same := PackageManager apply: (ClassUpdate className: name definition: header comment: nil).
 		versioned := PackageManager apply: (ClassSave package: package definition: ('Class { #name : #' , name , ', #superclass : #IdentityObject, #instVars : [ ''a'', ''b'' ], #category : ''PM'' }') comment: 'third' newVersion: true methods: #()).
 		removed := PackageManager apply: (ClassRemoval className: name) ].
-	self assert: #(#classDefined #classChanged #classVersioned #classRemoved) equals: (changes collect: [ :each | each kind ]) asArray.
+	self assert: #(#classDefined #classChanged #classVersioned #classRemoved) asArray equals: (changes collect: [ :each | each kind ]) asArray.
 	self assert: (changes allSatisfy: [ :each | each className == name and: [ each side isNil and: [ each selector isNil ] ] ]).
 	self assert: { defined epoch. changed epoch. versioned epoch. removed epoch } equals: (changes collect: [ :each | each epoch ]) asArray.
 	self assert: defined epoch < changed epoch.
 	self assert: changed epoch < versioned epoch.
 	self assert: versioned epoch < removed epoch.
-	self assert: #(1 1 2 2) equals: { defined version. changed version. versioned version. removed version }.
-	self assert: #(#identity #identity #identity #identity) equals: { defined classKind. changed classKind. versioned classKind. removed classKind }.
+	self assert: #(1 1 2 2) asArray equals: { defined version. changed version. versioned version. removed version }.
+	self assert: #(#identity #identity #identity #identity) asArray equals: { defined classKind. changed classKind. versioned classKind. removed classKind }.
 	self assert: { package. package. package. package } equals: { defined package. changed package. versioned package. removed package }.
 	self assert: #noChange equals: same kind.
 	self assert: name equals: same className.
@@ -512,7 +512,7 @@ PackageManagerTest >> testClassChangesArePublishedWithTheirKindsAndEpochs [
 	self assert: #notFound equals: refusal tag.
 	refusal := PackageManager apply: (ClassSave package: #'Kernel-Tests' definition: header comment: nil) ifRefused: [ :each | each ].
 	self assert: #refused equals: refusal tag.
-	self assert: #(#package) equals: refusal properties.
+	self assert: #(#package) asArray equals: refusal properties.
 	refusal := PackageManager apply: (ClassSave package: package definition: 'Class { #name : ' comment: nil) ifRefused: [ :each | each ].
 	self assert: #compileFailed equals: refusal tag.
 	self deny: (Smalltalk includesKey: name).
@@ -540,10 +540,10 @@ PackageManagerTest >> testTwoProcessesClassDefinitionsNeverInterleaveInTheManage
 			self assert: #classDefined equals: a value kind.
 			self assert: #refused equals: b value tag.
 			trace := RuntimeDiagnostics checkpointTrace ] ].
-	self assert: #(#fromA) equals: ((Smalltalk at: name) instanceVariableNames collect: [ :each | each asSymbol ]) asArray.
+	self assert: #(#fromA) asArray equals: ((Smalltalk at: name) instanceVariableNames collect: [ :each | each asSymbol ]) asArray.
 	self assert: 'A' equals: (Smalltalk at: name) comment.
 	self assert: 1 equals: (IdentityObject subclasses count: [ :each | each name == name ]).
-	self assert: #(#classDefined) equals: (changes collect: [ :each | each kind ]) asArray.
+	self assert: #(#classDefined) asArray equals: (changes collect: [ :each | each kind ]) asArray.
 	self assert: (b value text includesSubstring: 'exists').
 	self assert: 1 equals: (self indicesOf: #packageManagerCompiled in: trace) size.
 	self
@@ -566,7 +566,7 @@ PackageManagerTest >> testAClassIsRemovedThroughTheManager [
 	instance := base new.
 	refusal := PackageManager apply: (ClassRemoval className: #OrderedCollection) ifRefused: [ :each | each ].
 	self assert: #refused equals: refusal tag.
-	self assert: #(#package) equals: refusal properties.
+	self assert: #(#package) asArray equals: refusal properties.
 	self assert: (Smalltalk includesKey: #OrderedCollection).
 	refusal := PackageManager apply: (ClassRemoval className: baseName) ifRefused: [ :each | each ].
 	self assert: #refused equals: refusal tag.
@@ -577,7 +577,7 @@ PackageManagerTest >> testAClassIsRemovedThroughTheManager [
 	changes := self changesDuring: [
 		self assert: #classRemoved equals: (PackageManager apply: (ClassRemoval className: subName)) kind.
 		self assert: #classRemoved equals: (PackageManager apply: (ClassRemoval className: baseName)) kind ].
-	self assert: #(#classRemoved #classRemoved) equals: (changes collect: [ :each | each kind ]) asArray.
+	self assert: #(#classRemoved #classRemoved) asArray equals: (changes collect: [ :each | each kind ]) asArray.
 	self assert: { subName. baseName } equals: (changes collect: [ :each | each className ]) asArray.
 	self deny: (Smalltalk includesKey: baseName).
 	self assert: (PackageManager isRetired: base).
@@ -589,7 +589,7 @@ PackageManagerTest >> testAClassIsRemovedThroughTheManager [
 	global := self freshName: 'PMGlobal'.
 	Smalltalk at: global put: 7.
 	changes := self changesDuring: [ self assert: 7 equals: (Smalltalk removeKey: global) ].
-	self assert: #(#globalBound) equals: (changes collect: [ :each | each kind ]) asArray.
+	self assert: #(#globalBound) asArray equals: (changes collect: [ :each | each kind ]) asArray.
 	self deny: (Smalltalk includesKey: global).
 	self should: [ Smalltalk removeKey: global ] raise: KeyNotFound
 ]
@@ -730,18 +730,18 @@ PackageManagerTest >> testTheSelectorIndexIsMaintainedAtEveryChangeOfTheManager 
 	answer := PackageManager implementorsOf: #printOn:.
 	self assert: answer isReadOnly.
 	self assert: (answer allSatisfy: [ :each | each isReadOnly and: [ each size = 2 ] ]).
-	self assert: (answer includes: #(#PackageManager #instance)).
-	self assert: ((PackageManager implementorsOf: #new) includes: #(#OrderedCollection #class)).
-	self assert: #() equals: (PackageManager implementorsOf: #pmIndexNoSuchSelectorAnywhere) asArray.
+	self assert: (answer includes: { #PackageManager. #instance }).
+	self assert: ((PackageManager implementorsOf: #new) includes: { #OrderedCollection. #class }).
+	self assert: #() asArray equals: (PackageManager implementorsOf: #pmIndexNoSuchSelectorAnywhere) asArray.
 	self should: [ PackageManager implementorsOf: 'printOn:' ] raise: InvalidArgument.
 	builds := PackageManager selectorIndexBuilds.
 	[ PackageManager apply: (MethodSave behavior: PackageManagerFixture source: 'pmIndexProbe ^ #instance' category: #probing).
 	PackageManager apply: (MethodSave behavior: PackageManagerFixture class source: 'pmIndexProbe ^ #class' category: #probing).
-	self assert: #(#(#PackageManagerFixture #instance) #(#PackageManagerFixture #class)) equals: (PackageManager implementorsOf: #pmIndexProbe) asArray.
+	self assert: { #(#PackageManagerFixture #instance) asArray. #(#PackageManagerFixture #class) asArray } equals: (PackageManager implementorsOf: #pmIndexProbe) asArray.
 	PackageManager apply: (MethodRemoval behavior: PackageManagerFixture selector: #pmIndexProbe).
-	self assert: #(#(#PackageManagerFixture #class)) equals: (PackageManager implementorsOf: #pmIndexProbe) asArray.
+	self assert: { #(#PackageManagerFixture #class) asArray } equals: (PackageManager implementorsOf: #pmIndexProbe) asArray.
 	PackageManager apply: (MethodRemoval behavior: PackageManagerFixture class selector: #pmIndexProbe).
-	self assert: #() equals: (PackageManager implementorsOf: #pmIndexProbe) asArray.
+	self assert: #() asArray equals: (PackageManager implementorsOf: #pmIndexProbe) asArray.
 	package := self scratchPackageNamed: 'PMIndex'.
 	PackageManager apply: (ClassSave package: package definition: 'Class { #name : #' , name , ', #superclass : #IdentityObject }' comment: nil newVersion: false methods: { { #instance. 'pmIndexProbe ^ 1'. #probing }. { #class. 'pmIndexMade ^ self new'. #probing } }).
 	self assert: { { name. #instance } } equals: (PackageManager implementorsOf: #pmIndexProbe) asArray.
@@ -752,8 +752,8 @@ PackageManagerTest >> testTheSelectorIndexIsMaintainedAtEveryChangeOfTheManager 
 	self assert: #classChanged equals: (PackageManager apply: (ClassUpdate className: name definition: 'Class { #name : #' , name , ', #superclass : #IdentityObject, #instVars : [ ''a'' ] }' comment: 'changed')) kind.
 	self assert: { { name. #class } } equals: (PackageManager implementorsOf: #pmIndexMade) asArray.
 	PackageManager apply: (ClassRemoval className: name).
-	self assert: #() equals: (PackageManager implementorsOf: #pmIndexProbe) asArray.
-	self assert: #() equals: (PackageManager implementorsOf: #pmIndexMade) asArray.
+	self assert: #() asArray equals: (PackageManager implementorsOf: #pmIndexProbe) asArray.
+	self assert: #() asArray equals: (PackageManager implementorsOf: #pmIndexMade) asArray.
 	self assert: builds = PackageManager selectorIndexBuilds description: 'a change of the manager walked the image again'.
 	self assert: (self walkedImplementorsOf: #pmIndexProbe) equals: (PackageManager implementorsOf: #pmIndexProbe) asArray ]
 		ensure: [
@@ -771,13 +771,13 @@ PackageManagerTest >> testTheRetiredIndexIsMaintainedAtEveryChangeOfTheManager [
 	name := self freshName: 'PMRetiredThing'.
 	header := [ :vars | 'Class { #name : #' , name , ', #superclass : #IdentityObject, #instVars : [ ' , vars , ' ], #category : ''PMRetired'' }' ].
 	[ answer := PackageManager classesOfPackage: package.
-	self assert: { true. #(). #() } equals: answer.
+	self assert: { true. #() asArray. #() asArray } equals: answer.
 	self assert: (answer isReadOnly and: [ (answer at: 2) isReadOnly and: [ (answer at: 3) isReadOnly ] ]).
 	builds := PackageManager retiredIndexBuilds.
 	reads := PackageManager retiredRowsRead.
 	PackageManager apply: (ClassSave package: package definition: (header value: '''a''') comment: nil newVersion: false methods: #()).
 	first := Smalltalk at: name.
-	self assert: { true. { { first. 1 } }. #() } equals: (PackageManager classesOfPackage: package).
+	self assert: { true. { { first. 1 } }. #() asArray } equals: (PackageManager classesOfPackage: package).
 	PackageManager apply: (ClassSave package: package definition: (header value: '''a'', ''b''') comment: nil newVersion: true methods: #()).
 	second := Smalltalk at: name.
 	PackageManager apply: (ClassSave package: package definition: (header value: '''a'', ''b'', ''c''') comment: nil newVersion: true methods: #()).
@@ -790,8 +790,8 @@ PackageManagerTest >> testTheRetiredIndexIsMaintainedAtEveryChangeOfTheManager [
 	self assert: (retired allSatisfy: [ :each | each isReadOnly ]).
 	PackageManager apply: (ClassRemoval className: name).
 	answer := PackageManager classesOfPackage: package.
-	self assert: #() equals: (answer at: 2) asArray.
-	self assert: #(1 2 3) equals: ((answer at: 3) collect: [ :each | each at: 6 ]) asArray.
+	self assert: #() asArray equals: (answer at: 2) asArray.
+	self assert: #(1 2 3) asArray equals: ((answer at: 3) collect: [ :each | each at: 6 ]) asArray.
 	self assert: (((answer at: 3) collect: [ :each | each first ]) asArray allSatisfy: [ :each | each == first or: [ each == second or: [ each == third ] ] ]).
 	census := PackageManager packageCensus detect: [ :each | each first == package ].
 	self assert: { package. 0. 3. true } equals: census.
@@ -821,10 +821,10 @@ PackageManagerTest >> testChangesResultsAndRefusalsAreValues [
 	self assert: (RuntimeDiagnostics isReferenceFree: (MethodRemoval behavior: PackageManagerFixture class selector: #probe)).
 	self assert: (RuntimeDiagnostics isReferenceFree: (PackageRemoval name: #X)).
 	self assert: (RuntimeDiagnostics isReferenceFree: (ClassRemoval className: #X)).
-	self assert: #(#System) equals: (PackageDefinition name: #X requires: #(#System) comment: 'c') requires.
+	self assert: #(#System) asArray equals: (PackageDefinition name: #X requires: #(#System) comment: 'c') requires.
 	self assert: (PackageDefinition name: 'X') name == #X.
 	self assert: (ClassSave package: #X definition: 'Class { }' comment: nil newVersion: true methods: { { #instance. 'foo ^ 1'. #accessing } }) newVersion.
-	self assert: #(#instance 'foo ^ 1' #accessing) equals: (ClassSave package: #X definition: 'Class { }' comment: nil newVersion: true methods: { { #instance. 'foo ^ 1'. #accessing } }) methods first.
+	self assert: #(#instance 'foo ^ 1' #accessing) asArray equals: (ClassSave package: #X definition: 'Class { }' comment: nil newVersion: true methods: { { #instance. 'foo ^ 1'. #accessing } }) methods first.
 	self deny: (PackageDefinition name: #X) isMethodChange.
 	result := CodeChangeResult kind: #methodAdded className: #X side: #instance selector: #foo category: #a epoch: 3 warnings: #().
 	self assert: result isValue.
@@ -842,7 +842,7 @@ PackageManagerTest >> testChangesResultsAndRefusalsAreValues [
 	self assert: refusal reason isNil.
 	refused := CodeChangeRefusal tag: #refused text: 'no' reason: #BoundaryViolation properties: #('probe').
 	self assert: #BoundaryViolation equals: refused reason.
-	self assert: #(#probe) equals: refused properties.
+	self assert: #(#probe) asArray equals: refused properties.
 	self assert: refused properties isReadOnly.
 	self assert: #(#compileFailed #stale #refused #unavailable #notFound) equals: CodeChangeRefusal tags.
 	self should: [ CodeChangeRefusal tag: #whatever text: 'x' ] raise: InvalidArgument.

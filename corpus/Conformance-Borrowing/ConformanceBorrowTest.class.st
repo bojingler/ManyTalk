@@ -56,7 +56,7 @@ ConformanceBorrowTest >> testReadOnlyCapabilityIsNotAReadOnlyBorrow [
 		flag at: 1 put: 1.
 		scope join.
 		self assert: #settled equals: borrower value ].
-	self assert: #(1 #AccessSuspended #holding) equals: (self entriesOf: log).
+	self assert: #(1 #AccessSuspended #holding) asArray equals: (self entriesOf: log).
 	self assert: 2 equals: (writer at: 2).
 	writer at: 2 put: 5.
 	self assert: 5 equals: (reader at: 2).
@@ -118,7 +118,7 @@ ConformanceBorrowTest >> testOwnerAliasFaultsDuringExclusiveBorrow [
 	self assert: #childAgain equals: (data at: 2).
 	data at: 3 put: #owner.
 	self assert: #owner equals: ((holder at: 1) at: 3).
-	self assert: #(#childDone) equals: (self entriesOf: log)
+	self assert: #(#childDone) asArray equals: (self entriesOf: log)
 ]
 
 { #category : #tests }
@@ -181,7 +181,7 @@ ConformanceBorrowTest >> testNoAliasWritesDuringReadOnlyBorrow [
 			Checkpoint reach: #ownerJoined.
 			self assert: #read equals: reader value.
 			self assert: 2 equals: sibling value ] ].
-	self assert: #(1 0 #OwnershipError #AccessSuspended) equals: (self entriesOf: log).
+	self assert: #(1 0 #OwnershipError #AccessSuspended) asArray equals: (self entriesOf: log).
 	data at: 1 put: #owner.
 	shared at: 1 put: #owner.
 	self assert: #owner equals: (data at: 1).
@@ -235,7 +235,7 @@ ConformanceBorrowTest >> testFailedEstablishmentLeavesNoChildAndNoLease [
 			should: [ scope fork: [ ConformanceBorrowCase logEntry: owned size in: log ] under: (BorrowRequest exclusive: first) ]
 			raise: BoundaryViolation.
 		self assert: before equals: self ledgerFootprint.
-		self assert: #() equals: (self entriesOf: log).
+		self assert: #() asArray equals: (self entriesOf: log).
 		data at: 1 put: #owner.
 		self assert: #owner equals: (data at: 1).
 		self assert: #open equals: scope state.
@@ -244,7 +244,7 @@ ConformanceBorrowTest >> testFailedEstablishmentLeavesNoChildAndNoLease [
 			under: (BorrowRequest exclusive: first).
 		scope join.
 		self assert: #accepted equals: accepted value ].
-	self assert: #(#ran) equals: (self entriesOf: log).
+	self assert: #(#ran) asArray equals: (self entriesOf: log).
 	self assert: #child equals: (data at: 2).
 	self assert: 1 equals: owned size
 ]
@@ -282,7 +282,7 @@ ConformanceBorrowTest >> testLiveConflictingGrantRefusesTheForkWithoutWaiting [
 			should: [ scope fork: [ ConformanceBorrowCase logEntry: #reader in: log ] under: (BorrowRequest readOnly: cells) ]
 			raise: BorrowConflict.
 		self assert: before equals: self ledgerFootprint.
-		self assert: #(#holding) equals: (self entriesOf: log).
+		self assert: #(#holding) asArray equals: (self entriesOf: log).
 		flag at: 1 put: 1.
 		scope join.
 		self assert: #held equals: holder value ].
@@ -291,7 +291,7 @@ ConformanceBorrowTest >> testLiveConflictingGrantRefusesTheForkWithoutWaiting [
 		reader := scope fork: [ data at: 1 ] under: (BorrowRequest readOnly: cells).
 		scope join.
 		self assert: #holder equals: reader value ].
-	self assert: #(#holding) equals: (self entriesOf: log)
+	self assert: #(#holding) asArray equals: (self entriesOf: log)
 ]
 
 { #category : #tests }
@@ -345,7 +345,7 @@ ConformanceBorrowTest >> testCancelledBorrowersLeaseReturnsBeforeTheJoinAnswers 
 			self assert: baseline equals: leasesAtJoin.
 			self assert: ([ borrower value. false ] on: NoResult do: [ :e | e return: e isCancelled ]).
 			self assert: ([ failer value. false ] on: NoResult do: [ :e | e return: e isFailed ]) ] ].
-	self assert: #(#borrowerCleanup) equals: (self entriesOf: log).
+	self assert: #(#borrowerCleanup) asArray equals: (self entriesOf: log).
 	self assert: #borrowed equals: (data at: 1).
 	data at: 2 put: #owner.
 	self assert: #owner equals: (data at: 2)

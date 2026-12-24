@@ -377,14 +377,14 @@ AwaitAccessTest >> testARequestDoesNotEndTheWaitOfACleanup [
 	<conforms: 'F-34.3-678'>
 	"§8.4: the wait lasts until the borrow returns, the access is performed, the cleanup and the one
 	around it complete, and the request is delivered at the check that follows."
-	self assert: #(true #normal 23) equals: (self traceOfACleanupAwaitingAccessIn: #normal)
+	self assert: #(true #normal 23) asArray equals: (self traceOfACleanupAwaitingAccessIn: #normal)
 ]
 
 { #category : #tests }
 AwaitAccessTest >> testASecondRequestDoesNotEndTheWaitOfACancellationsCleanup [
 	<conforms: 'F-34.3-679'>
 	"§8.4: the same for a second request while the transfer is under way: it changes nothing."
-	self assert: #(true #transfer 123) equals: (self traceOfACleanupAwaitingAccessIn: #transfer)
+	self assert: #(true #transfer 123) asArray equals: (self traceOfACleanupAwaitingAccessIn: #transfer)
 ]
 
 { #category : #tests }

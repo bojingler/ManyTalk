@@ -53,7 +53,7 @@ DictionaryTest >> testCollectAnswersADictionaryWithTheSameKeys [
 	collected := self abc collect: [ :each | each * 10 ].
 	self assert: Dictionary equals: collected class.
 	self assert: (Dictionary new at: #a put: 10; at: #b put: 20; at: #c put: 30; yourself) equals: collected.
-	self assert: #(10 20 30) equals: (self abc values collect: [ :each | each * 10 ]) asArray sorted.
+	self assert: #(10 20 30) asArray equals: (self abc values collect: [ :each | each * 10 ]) asArray sorted.
 	self assert: IdentityDictionary equals: ((IdentityDictionary new at: #k put: 1; yourself) collect: [ :each | each ]) class
 ]
 
@@ -69,7 +69,7 @@ DictionaryTest >> testRemoveAllKeys [
 	| var dictionary absent |
 	dictionary := self abc.
 	dictionary removeAllKeys: #(#a #c).
-	self assert: #(#b) equals: dictionary keys asArray.
+	self assert: #(#b) asArray equals: dictionary keys asArray.
 	self should: [ dictionary removeAllKeys: #(#b #q) ] raise: KeyNotFound.
 	self assert: 0 equals: dictionary size.
 	dictionary := self abc.
@@ -88,7 +88,7 @@ DictionaryTest >> testAtIfPresentIfAbsent [
 { #category : #tests }
 DictionaryTest >> testKeysSortedSafely [
 	| dictionary |
-	self assert: #(#a #b #c) equals: self abc keysSortedSafely.
+	self assert: #(#a #b #c) asArray equals: self abc keysSortedSafely.
 	dictionary := Dictionary new.
 	dictionary at: 3 put: nil; at: 'b' put: nil; at: 1 put: nil; at: 'a' put: nil; at: $x put: nil.
 	"Classes by name first: Character < SmallInteger < String; then within a class."
@@ -100,7 +100,7 @@ DictionaryTest >> testKeysAndValuesRemove [
 	| dictionary |
 	dictionary := self abc.
 	dictionary keysAndValuesRemove: [ :key :value | key = #a or: [ value = 3 ] ].
-	self assert: #(#b) equals: dictionary keys asArray
+	self assert: #(#b) asArray equals: dictionary keys asArray
 ]
 
 { #category : #tests }
@@ -109,8 +109,8 @@ DictionaryTest >> testAsDictionaryAndGrouping [
 	dictionary := self abc.
 	self assert: dictionary == dictionary asDictionary.
 	self assert: 2 equals: ((Array with: #a -> 1 with: #b -> 2) asDictionary at: #b).
-	self assert: #(10 20 30) equals: (dictionary flatCollect: [ :each | Array with: each * 10 ]) asArray sorted.
-	self assert: #(1 3) equals: ((dictionary groupedBy: [ :each | each odd ]) at: true) asArray sorted
+	self assert: #(10 20 30) asArray equals: (dictionary flatCollect: [ :each | Array with: each * 10 ]) asArray sorted.
+	self assert: #(1 3) asArray equals: ((dictionary groupedBy: [ :each | each odd ]) at: true) asArray sorted
 ]
 
 { #category : #tests }
@@ -121,12 +121,12 @@ DictionaryTest >> testSetOperationsWorkOnTheValues [
 	| union common |
 	union := self abc union: #(3 4).
 	self assert: Array equals: union class.
-	self assert: #(1 2 3 4) equals: union sorted.
+	self assert: #(1 2 3 4) asArray equals: union sorted.
 	common := self abc intersection: #(3 2 9).
 	self assert: Dictionary equals: common class.
-	self assert: #(#b #c) equals: common keys asArray sorted.
+	self assert: #(#b #c) asArray equals: common keys asArray sorted.
 	self assert: 3 equals: (common at: #c).
 	self assert: (self abc intersection: #()) isEmpty.
-	self assert: #(#a) equals: (self abc difference: #(2 3)) keys asArray.
-	self assert: #(1 2 3 9) equals: ((IdentityDictionary new at: #x put: 9; yourself) union: self abc values) sorted
+	self assert: #(#a) asArray equals: (self abc difference: #(2 3)) keys asArray.
+	self assert: #(1 2 3 9) asArray equals: ((IdentityDictionary new at: #x put: 9; yourself) union: self abc values) sorted
 ]

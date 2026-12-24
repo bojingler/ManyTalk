@@ -71,7 +71,7 @@ ActorDiagnosticsTest >> testRequestCycleIsPresentedAsACycle [
 	again := self chainWithPid: relaying size: 2.
 	self assert: chain equals: again.
 	self assert: 2 equals: (self entriesOf: logA) size.
-	self assert: #(#askStarted) equals: (self entriesOf: logB).
+	self assert: #(#askStarted) asArray equals: (self entriesOf: logB).
 	task cancel.
 	self assert: task awaitOutcome isCancelled.
 	self settle: b.
@@ -166,6 +166,6 @@ ActorDiagnosticsTest >> testKnownAndUnknownEdgesAreDistinguished [
 	flag at: 1 put: 1.
 	self assert: #sent equals: sender observation value.
 	self settle: waiter.
-	self assert: #(#waitStarted #waitEnded) equals: (self entriesOf: log).
+	self assert: #(#waitStarted #waitEnded) asArray equals: (self entriesOf: log).
 	self waitUntil: [ (self chainWithPid: senderPid) isNil and: [ (self chainWithPid: turn) isNil ] ]
 ]

@@ -68,7 +68,7 @@ Example29MinimalFailureUnderExhaustion >> testMinimalFailureAndAuthorityReturnUn
 	self assert: #installed equals: (log at: 1).
 	"The scope delivered the child's failure as the minimal safe record."
 	self assert: (failure isKindOf: ScopeFailure).
-	self assert: #(1) equals: failure positions.
+	self assert: #(1) asArray equals: failure positions.
 	entry := failure failures first.
 	self assert: entry isMinimal.
 	self assert: #encodingExhaustion equals: entry reason.
@@ -78,5 +78,5 @@ Example29MinimalFailureUnderExhaustion >> testMinimalFailureAndAuthorityReturnUn
 	"Authority had returned before the delivery: no lease of the child was left."
 	self assert: leases equals: (log at: 2).
 	"Nothing was rolled back: the owner reaches the three nodes the child installed."
-	self assert: #(#parent 1 2 3) equals: parent payloads
+	self assert: #(#parent 1 2 3) asArray equals: parent payloads
 ]

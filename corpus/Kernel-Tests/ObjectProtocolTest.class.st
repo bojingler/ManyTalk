@@ -183,9 +183,9 @@ ObjectProtocolTest >> testBlockArgumentCountAndCharacters [
 { #category : #tests }
 ObjectProtocolTest >> testClassMetadata [
 	"§28.4: class metadata, region 0's, which every caller may read."
-	self assert: #(#array #firstIndex #lastIndex) equals: OrderedCollection instVarNames asArray.
+	self assert: #(#array #firstIndex #lastIndex) asArray equals: OrderedCollection instVarNames asArray.
 	self assert: OrderedCollection instVarNames asArray equals: OrderedCollection allInstVarNames asArray.
-	self assert: #(#messageText #signalContext #cause) equals: Exception allInstVarNames asArray.
+	self assert: #(#messageText #signalContext #cause) asArray equals: Exception allInstVarNames asArray.
 	self assert: 3 equals: Exception instSize.
 	self assert: 2 equals: Association instSize.
 	self assert: Object equals: OrderedCollection allSuperclasses last.

@@ -230,7 +230,7 @@ ConformanceAllocationLeaseTest >> testSynchronousConstructorsInheritTheLeaseDoma
 		self assert: #built equals: builder value ].
 	self assert: { true. true. #BoundaryViolation } equals: (self entriesOf: log).
 	self assert: #built equals: (slots at: 1) payload.
-	self assert: #(1 2 3) equals: ((slots at: 1) children collect: [ :each | each payload ]).
+	self assert: #(1 2 3) asArray equals: ((slots at: 1) children collect: [ :each | each payload ]).
 	self shouldnt: [ region registerRangeOf: (slots at: 1) children from: 1 length: 3 ] raise: InvalidFootprint
 ]
 
@@ -269,7 +269,7 @@ ConformanceAllocationLeaseTest >> testAllocationsOutsideTheLeaseFollowTheDefault
 			under: (self slotPlanFor: footprint into: region).
 		scope join.
 		self assert: #stored equals: storer value ].
-	self assert: #(#ok #ok #ok) equals: (self entriesOf: log).
+	self assert: #(#ok #ok #ok) asArray equals: (self entriesOf: log).
 	(slots at: 1) at: 1 put: #ownerWrites.
 	self assert: #ownerWrites equals: ((slots at: 1) at: 1)
 ]
@@ -380,7 +380,7 @@ ConformanceAllocationLeaseTest >> testPrimitiveFillsUnderALeaseValidateWhatTheyS
 			under: (self privateSlotPlanFor: footprint into: region).
 		scope join.
 		self assert: #filled equals: filler value ].
-	self assert: #(#BoundaryViolation) equals: (self entriesOf: log).
+	self assert: #(#BoundaryViolation) asArray equals: (self entriesOf: log).
 	self assert: 1 equals: ((slots at: 1) at: 1).
 	self assert: #two equals: ((slots at: 1) at: 2)
 ]
@@ -432,7 +432,7 @@ ConformanceAllocationLeaseTest >> testAnIneligibleAllocationRequestEstablishesNo
 			under: (self slotPlanFor: footprint into: region).
 		scope join.
 		self assert: #ran equals: accepted value ].
-	self assert: #(#ran) equals: (self entriesOf: log)
+	self assert: #(#ran) asArray equals: (self entriesOf: log)
 ]
 
 { #category : #tests }
@@ -575,7 +575,7 @@ ConformanceAllocationLeaseTest >> testSiblingReadsAnInstalledFreshNodeButNotItsC
 			scope join.
 			self assert: #installed equals: installer value.
 			self assert: #read equals: reader value ] ].
-	self assert: #(#installed #OwnershipError) equals: (self entriesOf: log).
+	self assert: #(#installed #OwnershipError) asArray equals: (self entriesOf: log).
 	self assert: #fresh equals: (slots at: 1) payload
 ]
 
@@ -620,7 +620,7 @@ ConformanceAllocationLeaseTest >> testReadOnlyWholeRegionGrantForbidsGrowth [
 			under: (AllocationRequest into: region named: #growth).
 		scope join.
 		self assert: #grew equals: grower value ].
-	self assert: #(#grew) equals: (self entriesOf: log)
+	self assert: #(#grew) asArray equals: (self entriesOf: log)
 ]
 
 { #category : #tests }
@@ -991,7 +991,7 @@ ConformanceAllocationLeaseTest >> testABlockOfTheBodyClosesOverPrivateState [
 	the storage of the lease'). For a child with private allocation and for one with a default lease."
 	#(true false) do: [ :private |
 		self
-			assert: #(#ok 2 2)
+			assert: #(#ok 2 2) asArray
 			equals: (self logsOf: #closeOverPrivateStateUnder:log: private: private) ]
 ]
 
@@ -1005,7 +1005,7 @@ ConformanceAllocationLeaseTest >> testAMessageNotUnderstoodInTheBodyNamesAPrivat
 	lease."
 	#(true false) do: [ :private |
 		self
-			assert: #(true)
+			assert: #(true) asArray
 			equals: (self logsOf: #misunderstandUnder:log: private: private) ]
 ]
 
@@ -1018,7 +1018,7 @@ ConformanceAllocationLeaseTest >> testAnExceptionBuiltInTheBodyIsTheChildsOwn [
 	containing it (§4.21.4)'. A node allocated beside it, which the lease's footprint does contain,
 	refuses the same reference (BoundaryViolation)."
 	self
-		assert: #(#ok true #BoundaryViolation)
+		assert: #(#ok true #BoundaryViolation) asArray
 		equals: (self logsOf: #buildAnExceptionUnder:log: private: true)
 ]
 
@@ -1030,7 +1030,7 @@ ConformanceAllocationLeaseTest >> testAnExceptionBuiltInTheBodyOutlastsTheLease 
 	lease in use'). For a child with private allocation and for one with a default lease."
 	#(true false) do: [ :private |
 		self
-			assert: #(#ok true true)
+			assert: #(#ok true true) asArray
 			equals: (self logsOf: #signalAnExceptionReturning:log: private: private) ]
 ]
 
@@ -1042,10 +1042,10 @@ ConformanceAllocationLeaseTest >> testAnExceptionIsStoredAsAReferenceToTheWorkin
 	destination in the same ownership domain, and rejected for a child with private allocation';
 	§4.21.4, §4.21.7. The test process owns both destinations."
 	self
-		assert: #(#ok true)
+		assert: #(#ok true) asArray
 		equals: (self logsOf: #storeAnExceptionUnder:log: private: false).
 	self
-		assert: #(#BoundaryViolation false)
+		assert: #(#BoundaryViolation false) asArray
 		equals: (self logsOf: #storeAnExceptionUnder:log: private: true)
 ]
 
@@ -1064,9 +1064,9 @@ ConformanceAllocationLeaseTest >> testFailedChecksReportFromOneDomain [
 		ConformanceAllocationLeaseTest
 			failedChecksStoredInto: (ConformanceGraphNode payload: #shared)
 			log: log ].
-	self assert: #(true #BoundaryViolation true #BoundaryViolation) equals: (self entriesOf: log).
+	self assert: #(true #BoundaryViolation true #BoundaryViolation) asArray equals: (self entriesOf: log).
 	self
-		assert: #(true #BoundaryViolation true #BoundaryViolation)
+		assert: #(true #BoundaryViolation true #BoundaryViolation) asArray
 		equals: (self logsOf: #failChecksUnder:log: private: true)
 ]
 
@@ -1081,7 +1081,7 @@ ConformanceAllocationLeaseTest >> testExecutableStateIsNotStoredUnderTheLease [
 	regions, so the default lease's destination and the explicit one's are of one ownership domain."
 	#(false true) do: [ :private |
 		self
-			assert: #(#BoundaryViolation #BoundaryViolation #BoundaryViolation #built #ok 7)
+			assert: #(#BoundaryViolation #BoundaryViolation #BoundaryViolation #built #ok 7) asArray
 			equals: (self logsOf: #storeExecutableStateUnder:log: private: private) ]
 ]
 
@@ -1105,7 +1105,7 @@ ConformanceAllocationLeaseTest >> testADefaultAllocationIsLinkedUnderTheLease [
 			under: (AllocationRequest into: region named: #growth).
 		scope join.
 		child value ].
-	self assert: #(#ok true) equals: (self entriesOf: log).
+	self assert: #(#ok true) asArray equals: (self entriesOf: log).
 	self assert: #built equals: node payload.
 	self assert: 5 equals: (node link payload value: 4)
 ]
@@ -1120,6 +1120,6 @@ ConformanceAllocationLeaseTest >> testAnotherDomainsDefaultAllocationIsNotLinked
 	writing its default allocation."
 	#(false true) do: [ :private |
 		self
-			assert: #(#BoundaryViolation nil #ok)
+			assert: #(#BoundaryViolation nil #ok) asArray
 			equals: (self logsOf: #forkBuilderInOwnRegionBeneath:log: private: private) ]
 ]

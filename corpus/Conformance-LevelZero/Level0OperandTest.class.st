@@ -101,7 +101,7 @@ Level0OperandTest class >> identityHashAs: aRole [
 	digits := Level0Fixture digitsOf: 5050.
 	hash := digits identityHash.
 	self end: ending.
-	answer := hash = digits identityHash and: [ digits = #(5 0 5 0) ].
+	answer := hash = digits identityHash and: [ digits = #(5 0 5 0) asArray ].
 	^ answer
 ]
 

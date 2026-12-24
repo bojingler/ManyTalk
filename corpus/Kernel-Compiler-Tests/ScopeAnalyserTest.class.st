@@ -23,7 +23,7 @@ ScopeAnalyserTest >> testInstanceSide [
 	self assert: scope className equals: #CodeGeneratorFixture.
 	self assert: scope methodClassName equals: #CodeGeneratorFixture.
 	self deny: scope isMeta.
-	self assert: scope instanceVariables equals: #(#x #y).
+	self assert: scope instanceVariables equals: #(#x #y) asArray.
 	self assert: scope instanceVariableCount equals: 2.
 	self assert: (scope indexOfInstanceVariable: #x) equals: 0.
 	self assert: (scope indexOfInstanceVariable: #y) equals: 1.
@@ -97,7 +97,7 @@ ScopeAnalyserTest >> testClassLikeReceivers [
 	"The instance side of Class, Metaclass and Behavior is laid out as a class object: the sixteen
 	runtime slots come first; self is shareable."
 	| slots |
-	slots := ScopeAnalyser classObjectSlotNames.
+	slots := ScopeAnalyser classObjectSlotNames asArray.
 	{ Class. Metaclass. Behavior } do: [ :each |
 		| scope |
 		scope := ScopeAnalyser for: each.
@@ -140,9 +140,9 @@ ScopeAnalyserTest >> testTheFormsOfTheClassSideNames [
 	| scope meta child |
 	self
 		assert: ClassSideFormsFixture classSideDeclarations
-		equals: #(#(#Cache #local) #(#Count #local) #(#Current #dynamic) #(#Default #once) #(#DefaultRuns #var) #(#Chosen #once) #(#Pending #once) #(#Inside #once) #(#tally #local)).
-	self assert: ClassSideFormsFixtureChild classSideDeclarations equals: #().
-	self assert: TestRunnerFixture classSideDeclarations equals: #(#(#Armed #var)).
+		equals: { #(#Cache #local) asArray. #(#Count #local) asArray. #(#Current #dynamic) asArray. #(#Default #once) asArray. #(#DefaultRuns #var) asArray. #(#Chosen #once) asArray. #(#Pending #once) asArray. #(#Inside #once) asArray. #(#tally #local) asArray }.
+	self assert: ClassSideFormsFixtureChild classSideDeclarations equals: #() asArray.
+	self assert: TestRunnerFixture classSideDeclarations equals: { #(#Armed #var) asArray }.
 	self assert: Object classSideDeclarations isEmpty.
 	scope := ScopeAnalyser for: ClassSideFormsFixture.
 	self assert: (scope formOfClassVariable: #Cache) equals: #local.

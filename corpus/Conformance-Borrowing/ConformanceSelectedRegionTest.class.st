@@ -92,7 +92,7 @@ ConformanceSelectedRegionTest >> testFailuresAreReportedByTheirOwnExceptionsInAS
 		outcomes at: 5 put: ([ constructed signal ] on: Error do: [ :e | e return: e == constructed ]).
 		outcomes at: 6 put: (self outcomeOf: [ ConformanceNotingFailure about: member ]) ].
 	self
-		assert: #(#ZeroDivide #SubscriptOutOfBounds #SubscriptOutOfBounds #MessageNotUnderstood true #RegionSealed)
+		assert: #(#ZeroDivide #SubscriptOutOfBounds #SubscriptOutOfBounds #MessageNotUnderstood true #RegionSealed) asArray
 		equals: outcomes.
 	unit unseal.
 	self deny: (self is: constructed aMemberOf: region)
@@ -119,7 +119,7 @@ ConformanceSelectedRegionTest >> testAllocationSucceedsAgainOnceTheUnitIsDissolv
 		made := Array new: 1.
 		block := [ count := count + 1 ] ].
 	block value.
-	self assert: #(#RegionSealed #RegionSealed #made) equals: outcomes.
+	self assert: #(#RegionSealed #RegionSealed #made) asArray equals: outcomes.
 	self assert: 1 equals: count.
 	self assert: (self is: made aMemberOf: region).
 	self deny: (self is: block aMemberOf: region)
@@ -151,7 +151,7 @@ ConformanceSelectedRegionTest >> testATransferredSelectedRegionRefusesItsPreviou
 	inEscrow value.
 	afterwards value.
 	control close.
-	self assert: #(#OwnershipError #made #OwnershipError #made) equals: outcomes.
+	self assert: #(#OwnershipError #made #OwnershipError #made) asArray equals: outcomes.
 	self assert: 22 equals: count
 ]
 
@@ -284,7 +284,7 @@ ConformanceSelectedRegionTest >> testAnOwnedRegionLentExclusivelyRefusesItsOwner
 		region allocateDuring: [ outcomes at: 4 put: (self outcomeOf: [ Array new: 1 ]) ].
 		Checkpoint reach: #allocated263.
 		ranged value ].
-	self assert: #(false #AccessSuspended true #made) equals: outcomes.
+	self assert: #(false #AccessSuspended true #made) asArray equals: outcomes.
 	self assert: AccessSuspended equals: refusal class.
 	self assert: 1 equals: count.
 	self deny: (self is: refusal aMemberOf: region).
@@ -318,7 +318,7 @@ ConformanceSelectedRegionTest >> testASharedRegionLentExclusivelyRefusesEveryOth
 	Checkpoint reach: #returned264.
 	(control reference request: #yourself) value.
 	control close.
-	self assert: #(#AccessSuspended #AccessSuspended #made) equals: (self entriesOf: log)
+	self assert: #(#AccessSuspended #AccessSuspended #made) asArray equals: (self entriesOf: log)
 ]
 
 { #category : #'tests - lent' }
@@ -342,7 +342,7 @@ ConformanceSelectedRegionTest >> testTheHolderAllocatesUnderAnExclusiveBorrowAlo
 							in: log ] ]
 				under: plan.
 			scope join ] ].
-	self assert: #(#made #AccessSuspended) equals: (self entriesOf: log)
+	self assert: #(#made #AccessSuspended) asArray equals: (self entriesOf: log)
 ]
 
 { #category : #'tests - lent' }
@@ -368,7 +368,7 @@ ConformanceSelectedRegionTest >> testAReadOnlyBorrowOfTheWholeRegionRefusesItsOw
 			Checkpoint reach: #refused266.
 			child value.
 			outcomes at: 4 put: (self outcomeOf: [ Array new: 1 ]) ] ].
-	self assert: #(#AccessSuspended #read #constructed #made) equals: outcomes
+	self assert: #(#AccessSuspended #read #constructed #made) asArray equals: outcomes
 ]
 
 { #category : #'tests - shared regions' }

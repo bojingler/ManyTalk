@@ -198,7 +198,7 @@ ConformanceLocalGrantTest >> testAReadOnlyLocalGrantDelaysAnOrdinaryWrite [
 		answers := Transaction atomic: [
 			#(1) parallelCollect: [ :i | ConformanceTransactionLocalCase member: 'member080' reading: storage trigger: nil tag: '080' ] under: plan ].
 		self assert: #ok equals: writer observation value ].
-	self assert: #(#before) equals: answers.
+	self assert: #(#before) asArray equals: answers.
 	self assert: #after equals: (storage at: 1).
 	self assert: { #ok } equals: (self entriesOf: log).
 	self assert: 1 equals: (self arrivalsAt: #'writerParked080 true').
@@ -245,10 +245,10 @@ ConformanceLocalGrantTest >> testADelayedWriteLandsAcrossARetry [
 			trigger at: 1.
 			#(1) parallelCollect: [ :i | ConformanceTransactionLocalCase member: 'member081' reading: storage trigger: trigger tag: '081' ] under: plan ].
 		self assert: #ok equals: writer observation value ].
-	self assert: #(#after) equals: answers.
+	self assert: #(#after) asArray equals: answers.
 	self assert: #after equals: (storage at: 1).
 	self assert: { #ok } equals: (self entriesOf: log).
-	self assert: #(#'memberSaw081 #before' #'memberSaw081 #after') equals: (self notesBeginningWith: 'memberSaw081 ').
+	self assert: #(#'memberSaw081 #before' #'memberSaw081 #after') asArray equals: (self notesBeginningWith: 'memberSaw081 ').
 	self assertPassOf: #familyDoomed occurrence: 1 before: #leaseReturned occurrence: 1.
 	self assertPassOf: #leaseReturned occurrence: 1 before: #writerWrote081 occurrence: 1.
 	performing := self lastIndexOf: #awaitBeforeAccess before: (self indexOf: #writerWrote081 occurrence: 1).
@@ -330,7 +330,7 @@ ConformanceLocalGrantTest >> testAWriteWaitsForTheDelegatesToSettle [
 		self assert: #ok equals: writer observation value ].
 	self assert: 2 equals: answer.
 	self assert: #after equals: (storage at: 1).
-	self assert: #(#'nestedSaw083 true #before' #'nestedSaw083 true #before') equals: (self notesBeginningWith: 'nestedSaw083 ').
+	self assert: #(#'nestedSaw083 true #before' #'nestedSaw083 true #before') asArray equals: (self notesBeginningWith: 'nestedSaw083 ').
 	wrote := self indexOf: #writerWrote083 occurrence: 1.
 	performing := self lastIndexOf: #awaitBeforeAccess before: wrote.
 	self assert: 3 equals: (self arrivalsAt: #childEstablished).
@@ -390,7 +390,7 @@ ConformanceLocalGrantTest >> testAnExternalBorrowCoordinates [
 		ConformanceTransactionLocalCase note: #managerLent084.
 		self assert: #committed equals: holder observation value ].
 	self assert: #ok equals: fault.
-	self assert: #(#OwnershipError true #committed) equals: (self entriesOf: log).
+	self assert: #(#OwnershipError true #committed) asArray equals: (self entriesOf: log).
 	self assert: 0 equals: (self arrivalsAt: #memberAllocated084).
 	self assertPassOf: #refused084 occurrence: 1 before: #forkRan084 occurrence: 1.
 	self assertPassOf: #forkRan084 occurrence: 1 before: #managerLent084 occurrence: 1.
@@ -407,8 +407,8 @@ ConformanceLocalGrantTest >> testAnExternalBorrowCoordinates [
 				storage at: 1 ]
 			under: (BorrowRequest exclusiveEach: { footprint }) ].
 	self assert: false equals: outside observation value.
-	self assert: #(#before) equals: answers.
-	self assert: #(#OwnershipError true false) equals: (self entriesOf: outsideLog).
+	self assert: #(#before) asArray equals: answers.
+	self assert: #(#OwnershipError true false) asArray equals: (self entriesOf: outsideLog).
 	self assert: 0 equals: (self arrivalsAt: #outsideForkRan084b)
 ]
 
@@ -473,7 +473,7 @@ ConformanceLocalGrantTest >> testAReadOnlyReferenceStillCannotWrite [
 				storage at: 1 ]
 			under: plan ].
 	self assert: #OwnershipError equals: writer observation value.
-	self assert: #(#before) equals: answers.
+	self assert: #(#before) asArray equals: answers.
 	self assert: #before equals: (storage at: 1).
 	self assert: { #OwnershipError } equals: (self entriesOf: log)
 ]
@@ -513,9 +513,9 @@ ConformanceLocalGrantTest >> testACancelledWaitingWriteIsNotPerformed [
 				under: plan ].
 		outcome := writer observation awaitOutcome ].
 	self assert: outcome isCancelled.
-	self assert: #(#before) equals: answers.
+	self assert: #(#before) asArray equals: answers.
 	self assert: #before equals: (storage at: 1).
-	self assert: #() equals: (self entriesOf: log).
+	self assert: #() asArray equals: (self entriesOf: log).
 	self assert: 0 equals: (self arrivalsAt: #writerWrote087)
 ]
 
@@ -562,7 +562,7 @@ ConformanceLocalGrantTest >> testRevalidationFindsAnIndependentChange [
 				under: (BorrowRequest exclusive: footprint).
 			scope join ].
 		self assert: #AccessSuspended equals: writer observation value ].
-	self assert: #(#before) equals: answers.
+	self assert: #(#before) asArray equals: answers.
 	self assert: { #AccessSuspended } equals: (self entriesOf: log).
 	self assert: #before equals: (storage at: 1)
 ]
@@ -613,7 +613,7 @@ ConformanceLocalGrantTest >> testAnAllocationWaitsForAnotherTransactionsGrant [
 		writer observation value ].
 	self assert: true equals: (answers at: 1) key.
 	self assert: #ok equals: (answers at: 1) value.
-	self assert: #(#ok) equals: (self entriesOf: log).
+	self assert: #(#ok) asArray equals: (self entriesOf: log).
 	self assertPassOf: #leaseReturned occurrence: 1 before: #writerWroteGrowth occurrence: 1
 ]
 

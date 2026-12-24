@@ -281,7 +281,7 @@ HttpServerTest >> testUpgradesAndRunsTheSession [
 	self assert: socket isOpen.
 	self assert: session received isEmpty.
 	session run.
-	self assert: session received asArray equals: #('ping me').
+	self assert: session received asArray equals: #('ping me') asArray.
 	self deny: socket isOpen.
 	self assertEchoedOn: socket
 ]
@@ -492,7 +492,7 @@ HttpServerTest >> testAttachesAPresentedSessionAndStartsANewOneOtherwise [
 	self assert: 102 equals: request argument.
 	third := self sessionRecordOn: server handle: 103.
 	self assert: 2 equals: (server attach: 'unknownSessionId' handle: 103 queue: (SharedQueue new: 2) reference token: (SessionToken withText: 'thirdSessionId')).
-	self assert: #(1 2) equals: server sessionNumbers asArray.
+	self assert: #(1 2) asArray equals: server sessionNumbers asArray.
 	self assert: #attached equals: (server attach: 'firstSessionId' handle: 104 queue: (SharedQueue new: 2) reference token: (SessionToken withText: 'unused')).
 	self assert: #attached equals: (server attach: 'firstSessionId' handle: 105 queue: (SharedQueue new: 2) reference token: (SessionToken withText: 'unused')).
 	self assert: #busy equals: (server attach: 'firstSessionId' handle: 106 queue: (SharedQueue new: 2) reference token: (SessionToken withText: 'unused')).
@@ -506,7 +506,7 @@ HttpServerTest >> testAttachesAPresentedSessionAndStartsANewOneOtherwise [
 	self assert: #cancelled equals: (server cancelConnection: 4712).
 	self deny: third isSession.
 	self assert: #unknown equals: (server attach: 'thirdSessionId' handle: 999 queue: (SharedQueue new: 2) reference token: (SessionToken withText: 'unused')).
-	self assert: #(3) equals: server sessionNumbers asArray
+	self assert: #(3) asArray equals: server sessionNumbers asArray
 ]
 
 { #category : #tests }
@@ -539,7 +539,7 @@ HttpServerTest >> testHandsACancelOfAnMcpWorkspacesEvaluationToTheEndpoint [
 	self assert: (server adoptMcpCancels: cancels reference).
 	self assert: (server addMcpWorkspace: 9 control: control).
 	self assert: (server addMcpWorkspace: 9 control: control).
-	self assert: #(9) equals: server mcpWorkspaceNumbers.
+	self assert: #(9) asArray equals: server mcpWorkspaceNumbers.
 	self assert: #notFound equals: (server cancelEvaluation: 6161).
 	control at: 3 put: 6161.
 	self assert: #cancelled equals: (server cancelEvaluation: 6161).
@@ -547,7 +547,7 @@ HttpServerTest >> testHandsACancelOfAnMcpWorkspacesEvaluationToTheEndpoint [
 	self assert: 6161 equals: cancels next.
 	self assert: #notFound equals: (server cancelEvaluation: 6162).
 	server removeMcpWorkspace: 9.
-	self assert: #() equals: server mcpWorkspaceNumbers.
+	self assert: #() asArray equals: server mcpWorkspaceNumbers.
 	self assert: #notFound equals: (server cancelEvaluation: 6161)
 ]
 
@@ -599,9 +599,9 @@ HttpServerTest >> testPublishesTheSessionsActivityToItsSubscribers [
 	server noteActivity: { #evaluationEnded. 1. #tab. nil }.
 	records := OrderedCollection new.
 	[ queue isEmpty ] whileFalse: [ records add: queue next ].
-	self assert: #(#sessionOpened #workspaceOpened #evaluationStarted #workspaceClosed #sessionClosed) equals: (records collect: [ :each | each at: 1 ]) asArray.
-	self assert: #(1 7 1 7 1) equals: (records collect: [ :each | each at: 2 ]) asArray.
-	self assert: #(#tab #mcp #tab #mcp #tab) equals: (records collect: [ :each | each at: 3 ]) asArray.
+	self assert: #(#sessionOpened #workspaceOpened #evaluationStarted #workspaceClosed #sessionClosed) asArray equals: (records collect: [ :each | each at: 1 ]) asArray.
+	self assert: #(1 7 1 7 1) asArray equals: (records collect: [ :each | each at: 2 ]) asArray.
+	self assert: #(#tab #mcp #tab #mcp #tab) asArray equals: (records collect: [ :each | each at: 3 ]) asArray.
 	self assert: (records allSatisfy: [ :each | (each at: 5) isInteger ])
 ]
 
@@ -635,7 +635,7 @@ HttpServerTest >> testAnApprovalIsAnsweredOnlyByALiveTab [
 	self assert: server pendingApprovals isEmpty.
 	items := OrderedCollection new.
 	[ events isEmpty ] whileFalse: [ items add: events next ].
-	self assert: #(#asked #answered #settled #asked #settled) equals: (items collect: [ :each | each at: 1 ]) asArray
+	self assert: #(#asked #answered #settled #asked #settled) asArray equals: (items collect: [ :each | each at: 1 ]) asArray
 ]
 
 { #category : #tests }
@@ -670,5 +670,5 @@ HttpServerTest >> testAGrantIsGivenAndRevokedOnlyByALiveTab [
 	self assert: server standingGrants isEmpty.
 	items := OrderedCollection new.
 	[ events isEmpty ] whileFalse: [ items add: events next ].
-	self assert: #(#asked #asked #answered #granted #grantEnded #granted #settled #settled #grantEnded) equals: (items collect: [ :each | each at: 1 ]) asArray
+	self assert: #(#asked #asked #answered #granted #grantEnded #granted #settled #settled #grantEnded) asArray equals: (items collect: [ :each | each at: 1 ]) asArray
 ]

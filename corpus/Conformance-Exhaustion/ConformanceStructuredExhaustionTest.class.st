@@ -176,7 +176,7 @@ ConformanceStructuredExhaustionTest >> testAtomicForkPlanFailureAcceptsNothingOf
 		accepted := scope forkAll: blocks under: (BorrowRequest exclusiveEach: ranges).
 		scope join.
 		self assert: #earlier equals: earlier value.
-		self assert: #(#a #b) equals: (accepted collect: [ :each | each value ]) asArray ].
+		self assert: #(#a #b) asArray equals: (accepted collect: [ :each | each value ]) asArray ].
 	self assert: #earlierRan equals: (log at: 1).
 	self assert: #a equals: (data at: 1).
 	self assert: #b equals: (data at: 3)
@@ -298,7 +298,7 @@ ConformanceStructuredExhaustionTest >> testAFailedOperandDeliveryIsAnOperationLe
 	self assert: 1 equals: failure operationFailures size.
 	self assert: #applicationExhaustion equals: failure operationFailures first reason.
 	self assert: failure cancellation notNil.
-	self assert: #(#written #written #none) equals: ((1 to: 3) collect: [ :i | cells at: i ]) asArray.
+	self assert: #(#written #written #none) asArray equals: ((1 to: 3) collect: [ :i | cells at: i ]) asArray.
 	inside := SharedStorage size: 3 initial: #none.
 	self failAt: #afterChildAcceptance class: #application operation: #collectionInvoke nth: 3 during: [
 		seen := Transaction atomic: [ | caught |
@@ -310,8 +310,8 @@ ConformanceStructuredExhaustionTest >> testAFailedOperandDeliveryIsAnOperationLe
 				on: ReductionFailure
 				do: [ :f | f return: f ].
 			{ caught failures size. caught operationFailures size. inside at: 1. inside at: 2. inside at: 3 } ] ].
-	self assert: #(0 1 #written #written #none) equals: seen.
-	self assert: #(#written #written #none) equals: ((1 to: 3) collect: [ :i | inside at: i ]) asArray
+	self assert: #(0 1 #written #written #none) asArray equals: seen.
+	self assert: #(#written #written #none) asArray equals: ((1 to: 3) collect: [ :i | inside at: i ]) asArray
 ]
 
 { #category : #tests }
@@ -341,7 +341,7 @@ ConformanceStructuredExhaustionTest >> testHandoffAssemblyFailureClaimsNothingAn
 	self assert: (before at: 8) + 3 equals: (after at: 8).
 	self assert: (self operationRecordsOf: before) equals: (self operationRecordsOf: after).
 	roots := (1 to: 3) parallelCollectTransfer: [ :i | TransferResult build: [ Array with: i ] ].
-	self assert: #(1 2 3) equals: (roots collect: [ :each | each at: 1 ]) asArray.
+	self assert: #(1 2 3) asArray equals: (roots collect: [ :each | each at: 1 ]) asArray.
 	(roots at: 1) at: 1 put: #mine.
 	self assert: #mine equals: ((roots at: 1) at: 1)
 ]

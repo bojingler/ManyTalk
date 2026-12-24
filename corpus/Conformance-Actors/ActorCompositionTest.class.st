@@ -54,18 +54,18 @@ ActorCompositionTest >> testLaterMessageRunsInAFreshTurn [
 	self settle: collector.
 	entries := self entriesOf: log.
 	self assert: 9 equals: entries size.
-	self assert: #(#earlierStarted) equals: (entries copyFrom: 1 to: 1).
-	self assert: #(#earlierCleanup #laterStarted) equals: (entries copyFrom: 4 to: 5).
+	self assert: #(#earlierStarted) asArray equals: (entries copyFrom: 1 to: 1).
+	self assert: #(#earlierCleanup #laterStarted) asArray equals: (entries copyFrom: 4 to: 5).
 	self assert: ((entries at: 2) isKindOf: Process).
 	self assert: ((entries at: 6) isKindOf: Process).
 	self deny: (entries at: 2) == (entries at: 6).
 	self assert: (entries at: 3) isInteger.
 	self assert: (entries at: 7) isInteger.
 	self deny: (entries at: 3) = (entries at: 7).
-	self assert: #(#default #unbound) equals: (entries copyFrom: 8 to: 9).
+	self assert: #(#default #unbound) asArray equals: (entries copyFrom: 8 to: 9).
 	self deny: (entries includes: #caughtByEarlierTurn).
 	self deny: (entries includes: #laterResumed).
-	self assert: #(#failed #continueAndSignal) equals: (self entriesOf: reports).
+	self assert: #(#failed #continueAndSignal) asArray equals: (self entriesOf: reports).
 	self assert: #accepting equals: actor state
 ]
 
@@ -85,7 +85,7 @@ ActorCompositionTest >> testContinuationDoesNotInheritTheEarlierTurnsCancellatio
 	task cancel.
 	self assert: task awaitOutcome isCancelled.
 	self settle: actor.
-	self assert: #(#holdStarted #earlierCleanup #notCancelled) equals: (self entriesOf: log).
+	self assert: #(#holdStarted #earlierCleanup #notCancelled) asArray equals: (self entriesOf: log).
 	self assert: #accepting equals: actor state
 ]
 

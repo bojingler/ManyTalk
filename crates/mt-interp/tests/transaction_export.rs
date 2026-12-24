@@ -214,7 +214,7 @@ fn aborts(yield_inside: bool) -> String {
          (descriptive reason == #descriptive and: [ (descriptive description fieldAt: #payload ifAbsent: [ #absent ]) == #absent ]) ifTrue: [ sum := sum + 1 ]. \
          (callable tag == #ConformanceCallableFailure) ifTrue: [ sum := sum + 1 ]. \
          (survived reference == before and: [ (before at: 1) == #entry ]) ifTrue: [ sum := sum + 1 ]. \
-         ((projected fieldAt: #source) = 'x := 1 +' and: [ ((projected fieldAt: #errors) fieldAt: #elements) = #('missing argument') ]) ifTrue: [ sum := sum + 1 ]. \
+         ((projected fieldAt: #source) = 'x := 1 +' and: [ ((projected fieldAt: #errors) fieldAt: #elements) = #('missing argument') asArray ]) ifTrue: [ sum := sum + 1 ]. \
          ((((projected fieldAt: #tree) fieldAt: #children) fieldAt: #elements) first fieldAt: #label) = 'n2' ifTrue: [ sum := sum + 1 ]. \
          (chained class == Error and: [ chained messageText = 'outer!' ]) ifTrue: [ sum := sum + 1 ]. \
          sum"

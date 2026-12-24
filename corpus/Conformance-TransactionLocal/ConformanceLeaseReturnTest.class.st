@@ -278,7 +278,7 @@ ConformanceLeaseReturnTest >> testAnOrdinaryLeaseIsNotReturnedInsideATransaction
 		Checkpoint reach: #issuerRead237.
 		scope join ].
 	self
-		assert: #(#TransactionEffectError #TransactionEffectError #TransactionEffectError false false #ok true true)
+		assert: #(#TransactionEffectError #TransactionEffectError #TransactionEffectError false false #ok true true) asArray
 		equals: (self entriesOf: log).
 	self assert: #issuer equals: (data at: 1)
 ]
@@ -301,7 +301,7 @@ ConformanceLeaseReturnTest >> testAReturnedLeaseIsRefusedInsideATransaction [
 			under: (BorrowRequest exclusive: footprint) , (AllocationRequest into: region named: #growth).
 		scope join ].
 	self
-		assert: #(#TransactionEffectError #TransactionEffectError true true)
+		assert: #(#TransactionEffectError #TransactionEffectError true true) asArray
 		equals: (self entriesOf: log)
 ]
 
@@ -334,7 +334,7 @@ ConformanceLeaseReturnTest >> testATransactionLocalLeaseIsNotReturnedByItsCallba
 				under: plan) first ].
 		self assert: #ok equals: writer observation value ].
 	self
-		assert: #(#TransactionEffectError #TransactionEffectError #TransactionEffectError #ok true)
+		assert: #(#TransactionEffectError #TransactionEffectError #TransactionEffectError #ok true) asArray
 		equals: answer.
 	self assert: #after equals: (storage at: 1).
 	self assert: { #ok } equals: (self entriesOf: log).
@@ -370,7 +370,7 @@ ConformanceLeaseReturnTest >> testAnOrdinaryLeaseOutlastsAnAbort [
 		self assert: #before equals: (data at: 1).
 		Checkpoint reach: #issuerRead240.
 		scope join ].
-	self assert: #(#aborted #before false #ok) equals: (self entriesOf: log)
+	self assert: #(#aborted #before false #ok) asArray equals: (self entriesOf: log)
 ]
 
 { #category : #tests }
@@ -404,7 +404,7 @@ ConformanceLeaseReturnTest >> testAnOrdinaryLeaseOutlastsAnInternalRetry [
 		self assert: 1 equals: (data at: 1).
 		Checkpoint reach: #issuerRead241.
 		scope join ].
-	self assert: #(1 false) equals: (self entriesOf: log).
+	self assert: #(1 false) asArray equals: (self entriesOf: log).
 	self assert: 1 equals: (self arrivalsAt: #atomicRetrying)
 ]
 
@@ -439,7 +439,7 @@ ConformanceLeaseReturnTest >> testAnOrdinaryLeaseOutlastsAPublication [
 		self assert: #borrower equals: (data at: 1).
 		Checkpoint reach: #issuerRead242.
 		scope join ].
-	self assert: #(false 0) equals: (self entriesOf: log)
+	self assert: #(false 0) asArray equals: (self entriesOf: log)
 ]
 
 { #category : #tests }
@@ -462,7 +462,7 @@ ConformanceLeaseReturnTest >> testAWriteWaitsForTheReturnOfAReadOnlyLease [
 		writer := Task execute: [ ConformanceLeaseReturnTest writeWaiting: storage tag: '243' ].
 		self assert: #written equals: writer observation value.
 		scope join ].
-	self assert: #(#before true #before true) equals: (self entriesOf: log).
+	self assert: #(#before true #before true) asArray equals: (self entriesOf: log).
 	self assert: #issuer equals: (storage at: 1).
 	self assertPassOf: #committed243 occurrence: 1 before: #returning243 occurrence: 1.
 	self assertPassOf: #returning243 occurrence: 1 before: #writerWrote243 occurrence: 1
@@ -504,6 +504,6 @@ ConformanceLeaseReturnTest >> testAReturnWaitsForADescendantsTransaction [
 			self assert: (round at: 4) equals: (data at: 2).
 			Checkpoint reach: ('issuerRead' , tag) asSymbol.
 			scope join ].
-		self assert: #(true) equals: (self entriesOf: log).
+		self assert: #(true) asArray equals: (self entriesOf: log).
 		self assertPassOf: ('ended' , tag) asSymbol occurrence: 1 before: ('returned' , tag) asSymbol occurrence: 1 ]
 ]

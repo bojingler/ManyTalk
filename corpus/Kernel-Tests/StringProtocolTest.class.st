@@ -37,14 +37,14 @@ StringProtocolTest >> testMagnitude [
 
 { #category : #tests }
 StringProtocolTest >> testSplitting [
-	self assert: #('a' 'b' 'c') equals: ('a,b;;c' subStrings: ',;').
-	self assert: #('a' 'b') equals: ' a  b ' subStrings.
-	self assert: #('a' '' 'b' '') equals: ('a,,b,' tokensBasedOn: $,).
-	self assert: #('') equals: ('' tokensBasedOn: $,).
+	self assert: #('a' 'b' 'c') asArray equals: ('a,b;;c' subStrings: ',;').
+	self assert: #('a' 'b') asArray equals: ' a  b ' subStrings.
+	self assert: #('a' '' 'b' '') asArray equals: ('a,,b,' tokensBasedOn: $,).
+	self assert: #('') asArray equals: ('' tokensBasedOn: $,).
 	self assert: (Array with: 'one' with: 'two' with: '' with: 'four')
 		equals: ('one' , String cr , 'two' , String crlf , String lf , 'four' , String lf) lines.
-	self assert: #() equals: '' lines.
-	self assert: #('x') equals: 'x' lines
+	self assert: #() asArray equals: '' lines.
+	self assert: #('x') asArray equals: 'x' lines
 ]
 
 { #category : #tests }

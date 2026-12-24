@@ -130,7 +130,7 @@ Example25ScheduleDependentFailures >> testRecord4FinishesFirstAndBothFailuresAre
 	self runSchedule: script during: [ report := self checkBatch ].
 	"Both failures were established and are presented in position order, though record 4's was
 	detected first; nothing was cancelled."
-	self assert: { #(2 4). #('record 2 is invalid' 'record 4 is invalid'). false } equals: report.
+	self assert: { #(2 4) asArray. #('record 2 is invalid' 'record 4 is invalid') asArray. false } equals: report.
 	self assertPassOf: #example25Record4Fails before: #example25Record2Fails.
 	self assert: 0 equals: (self arrivalsAt: #example25Record4Cancelled)
 ]
@@ -158,7 +158,7 @@ Example25ScheduleDependentFailures >> testTheResponseReachesRecord4First [
 		self assert: #held equals: watcher observation value ].
 	"Only record 2's failure was established: record 4's check accepted the response's
 	cancellation before it reached its failure, which the report retains."
-	self assert: { #(2). #('record 2 is invalid'). true } equals: report.
+	self assert: { #(2) asArray. #('record 2 is invalid') asArray. true } equals: report.
 	self assert: 1 equals: (self arrivalsAt: #example25Record4Cancelled).
 	self assert: 0 equals: (self arrivalsAt: #example25Record4Fails).
 	self assertPassOf: #childEstablished occurrence: 1 before: #example25Record4Cancelled occurrence: 1

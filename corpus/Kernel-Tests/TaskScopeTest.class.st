@@ -122,7 +122,7 @@ TaskScopeTest >> testAChildFailureIsDeliveredByTheJoinByPosition [
 	self assert: failure class == ScopeFailure.
 	self assert: #scope equals: failure kind.
 	self assert: 1 equals: failure failures size.
-	self assert: #(2) equals: failure positions.
+	self assert: #(2) asArray equals: failure positions.
 	self assert: #ZeroDivide equals: failure failures first className.
 	self assert: failure cause isNil.
 	self assert: failure operationFailures isEmpty.
@@ -297,7 +297,7 @@ TaskScopeTest >> testForkAllAnswersTheResultsInOrder [
 		results := scope forkAll: { [ 1 ]. [ 2 ]. [ 3 ] }.
 		scope join.
 		results collect: [ :r | r value ] ].
-	self assert: #(1 2 3) equals: values
+	self assert: #(1 2 3) asArray equals: values
 ]
 
 { #category : #tests }
@@ -436,7 +436,7 @@ TaskScopeTest >> testChildrenStartFromTheInheritableBindings [
 				scope fork: [ StructuredTestFixture binding value ] ].
 			scope join.
 			{ plain value. private value } ] ].
-	self assert: #(42 42) equals: answer.
+	self assert: #(42 42) asArray equals: answer.
 	answer := binding value: OrderedCollection new during: [
 		TaskScope run: [ :scope |
 			| result |

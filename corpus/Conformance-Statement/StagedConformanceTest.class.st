@@ -216,7 +216,7 @@ StagedConformanceTest >> testBecomeRefusesBeforeEffect [
 	self assert: (signalled messageText includesSubstring: 'not appropriate').
 	self assert: receiver class == OrderedCollection.
 	self assert: argument class == Array.
-	self assert: #(#kept) equals: receiver asArray.
+	self assert: #(#kept) asArray equals: receiver asArray.
 	self assert: 2 equals: argument size.
 	self should: [ 3 become: 4 ] raise: Error.
 	self assert: 3 + 4 equals: 7.

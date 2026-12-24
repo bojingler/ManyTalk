@@ -114,8 +114,8 @@ Example04TransactionDiscardsInsertedNode >> testTheAbortTakesTheInsertedNodeWith
 	self assert: failure isDescriptive.
 	"The abort discarded every tentative contribution: no inserted node — the successful siblings'
 	neither — and no log entry. The failed child's cleanup ran all the same."
-	self assert: #(#parent) equals: parent payloads.
-	self assert: #(nil nil) equals: (ExampleFault cells: log).
+	self assert: #(#parent) asArray equals: parent payloads.
+	self assert: #(nil nil) asArray equals: (ExampleFault cells: log).
 	self assert: (RuntimeDiagnostics checkpointTrace includes: #example04CleanedUp)
 ]
 
@@ -138,13 +138,13 @@ Example04TransactionDiscardsInsertedNode >> testAHandledFailureDiscardsOnlyTheFa
 					parent payloads } ] ].
 	"The handler in the parent transaction received the failure of input position 3, and found the
 	failed child's node already gone: its contribution was discarded at its establishment."
-	self assert: #(3) equals: (outcome at: 1).
+	self assert: #(3) asArray equals: (outcome at: 1).
 	self assert: 'the child fails after its insertion' equals: (outcome at: 2).
-	self assert: #(#parent #first #second) equals: (outcome at: 3).
+	self assert: #(#parent #first #second) asArray equals: (outcome at: 3).
 	"The transaction committed the successful siblings' nodes. Of the failed child nothing is left
 	— its node, its log entries, its cleanup's write —, though its cleanup ran."
-	self assert: #(#parent #first #second) equals: parent payloads.
+	self assert: #(#parent #first #second) asArray equals: parent payloads.
 	self assert: (parent childAt: 3) isNil.
-	self assert: #(nil nil) equals: (ExampleFault cells: log).
+	self assert: #(nil nil) asArray equals: (ExampleFault cells: log).
 	self assert: (RuntimeDiagnostics checkpointTrace includes: #example04CleanedUp)
 ]

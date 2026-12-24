@@ -75,7 +75,7 @@ CapturePlanTest >> testALiteralPlanIsBuiltOnce [
 	to it, hashing and printing alike, its names merged, a completed value in the literal frame —,
 	the same object at every evaluation, which the façades take as it is (asCapturePlan,
 	asIndependentPlan and asStructuredPlanFor: answer it), so no plan is built at the
-	establishment. A literal array anywhere else stays an Array, and so does one with an element
+	establishment. A literal array anywhere else stays a LiteralArray, and so does one with an element
 	that is not a Symbol, which the façade's conversion refuses as before."
 	| plans plan |
 	plans := (1 to: 2) collect: [ :each | self planUnder: #(counter total) ].
@@ -153,7 +153,7 @@ CapturePlanTest >> testEqualityIsOverTheSetOfNames [
 	self deny: #(a) asCapturePlan = #(a b) asCapturePlan.
 	self deny: #() asCapturePlan = self borrowingPlan.
 	self deny: self borrowingPlan = self allocatingPlan.
-	"A value is never equal to an identity object (§1.1): a plan is not its shorthand."
+	"Values of different classes are never equal (§1.1): a plan is not its shorthand."
 	self deny: #(a) asCapturePlan = #(a).
 	self deny: #(a) = #(a) asCapturePlan
 ]
@@ -172,8 +172,8 @@ CapturePlanTest >> testCompositionMergesNamesAndConcatenatesRequests [
 	requests := (CapturePlan snapshotting: #(a) borrowing: #(x) allocating: nil)
 		, (CapturePlan snapshotting: #(a b) borrowing: #(y) allocating: #(z)).
 	self assert: #(a b) equals: requests snapshotting.
-	self assert: #(x y) equals: requests borrowing.
-	self assert: #(z) equals: requests allocating.
+	self assert: #(x y) asArray equals: requests borrowing.
+	self assert: #(z) asArray equals: requests allocating.
 	self assert: requests hasRequests
 ]
 
@@ -260,15 +260,15 @@ CapturePlanTest >> testPlansComposedUnderASelectedLease [
 					answers := #(1 2)
 						parallelCollect: [ :i :each | (each allocationNamed: #growth) allocateDuring: [ buffer at: i * 2 put: i. i ] ]
 						under: composed.
-					log at: 3 put: answers = #(1 2).
+					log at: 3 put: answers = #(1 2) asArray.
 					log at: 4 put: ([ { AllocationRequest fromLease: growth named: #growth }. #assembled ]
 						on: BoundaryViolation
 						do: [ :e | e return: (e messageText includesSubstring: 'outside the lease selection') ]) ].
-				log at: 5 put: buffer = #(nil 1 nil 2).
+				log at: 5 put: buffer = #(nil 1 nil 2) asArray.
 				#done ]
 			under: (AllocationRequest into: region named: #growth).
 		scope join ].
-	self assert: #(true 1 true true true) equals: ((1 to: 5) collect: [ :i | log at: i ]) asArray
+	self assert: #(true 1 true true true) asArray equals: ((1 to: 5) collect: [ :i | log at: i ]) asArray
 ]
 
 { #category : #tests }

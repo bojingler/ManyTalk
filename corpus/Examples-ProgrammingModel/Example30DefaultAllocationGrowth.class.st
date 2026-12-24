@@ -54,12 +54,12 @@ Example30DefaultAllocationGrowth >> testAChildGrowsTheOwnersGraphWithoutAnAlloca
 	self assert: { #ok. true } equals: (ExampleFault cells: log).
 	"The owner reads the node the child allocated and answered: the same object, in its graph."
 	self assert: installed == (parent childAt: 1).
-	self assert: #(#parent #child) equals: parent payloads.
+	self assert: #(#parent #child) asArray equals: parent payloads.
 	"It is a member of the owner's region: a range of it registers, as of any member."
 	self assert: (region registerRangeOf: installed from: 1 length: 1) isValid.
 	"And the owner writes it under ordinary ownership."
 	installed childAt: 1 put: (ExampleGraphNode payload: #grandchild slots: 0).
-	self assert: #(#parent #child #grandchild) equals: parent payloads
+	self assert: #(#parent #child #grandchild) asArray equals: parent payloads
 ]
 
 { #category : #examples }

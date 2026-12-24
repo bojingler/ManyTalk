@@ -186,8 +186,8 @@ MethodModelTest >> testModelsAreValuesWithTheirFields [
 	method := self methodWithBlock.
 	self assert: method isValue.
 	self assert: method reference equals: 'Foo>>bar:'.
-	self assert: (Array with: method numArgs with: method numTemps with: method maxStack) equals: #(1 2 3).
-	self assert: (method temps collect: [ :each | each kind ]) equals: #(#argument #temporary).
+	self assert: (Array with: method numArgs with: method numTemps with: method maxStack) equals: #(1 2 3) asArray.
+	self assert: (method temps collect: [ :each | each kind ]) equals: #(#argument #temporary) asArray.
 	self assert: method temps isReadOnly.
 	self assert: method literals isReadOnly.
 	self assert: method blocks size equals: 1.
@@ -202,20 +202,20 @@ MethodModelTest >> testModelsAreValuesWithTheirFields [
 	self assert: manifest isValue.
 	self assert: manifest referencesSelf.
 	self assert: (manifest entriesOfKind: #mutableCell) size equals: 1.
-	self assert: manifest mutableCells equals: #(#(#t 1 1)).
+	self assert: manifest mutableCells equals: { #(#t 1 1) asArray }.
 	self assert: manifest immutableBindings isEmpty.
-	self assert: (manifest entryAtLevel: 1 index: 1) equals: #(#t #mutableCell 1 1).
+	self assert: (manifest entryAtLevel: 1 index: 1) equals: #(#t #mutableCell 1 1) asArray.
 	self assert: (manifest entryAtLevel: 0 index: 0) isNil.
-	self assert: (Array with: manifest homeClassName with: manifest homeSelector with: manifest homeDepth) equals: #(#Foo #bar: 1).
+	self assert: (Array with: manifest homeClassName with: manifest homeSelector with: manifest homeDepth) equals: #(#Foo #bar: 1) asArray.
 	self deny: (ManifestModel entries: #() homeClassName: #A homeSelector: #b homeDepth: 1 hasNonLocalReturn: false) referencesSelf.
 	primitive := method primitive.
 	self assert: primitive isValue.
-	self assert: (Array with: primitive name with: primitive module with: primitive effect with: primitive errorVariable) equals: #(#foo #Mod #pure #ec).
+	self assert: (Array with: primitive name with: primitive module with: primitive effect with: primitive errorVariable) equals: #(#foo #Mod #pure #ec) asArray.
 	self assert: (PrimitiveModel effectCategories includes: #reflectiveModification).
 	self assert: PrimitiveModel effectCategories size equals: 11.
 	pragma := method pragmas first.
 	self assert: pragma isValue.
-	self assert: pragma keywordParts equals: #('conforms:').
+	self assert: pragma keywordParts equals: #('conforms:') asArray.
 	self assert: (PragmaModel selector: #at:put: arguments: #(1 2)) printString equals: '<at: 1 put: 2>'.
 	self assert: (TempDecl name: #x kind: #temporary) isMutable.
 	self assert: (TempDecl name: #x kind: #binding) captureKind equals: #immutableBinding.
@@ -246,18 +246,18 @@ MethodModelTest >> testTheOpcodeTable [
 	self assert: (Bytecodes isSafepoint: #jumpBackward).
 	self deny: (Bytecodes isSafepoint: #jump).
 	decoded := Bytecodes decode: #[3 7] at: 0.
-	self assert: decoded equals: #(#pushLiteral 7 0 2).
+	self assert: decoded equals: #(#pushLiteral 7 0 2) asArray.
 	decoded := Bytecodes decode: #[240 1 0 3 44] at: 0.
-	self assert: decoded equals: #(#pushLiteral 300 0 5).
+	self assert: decoded equals: #(#pushLiteral 300 0 5) asArray.
 	decoded := Bytecodes decode: #[240 1 2 32 4 5] at: 0.
-	self assert: decoded equals: #(#send 260 517 6).
-	self assert: (Bytecodes decode: #[240 0 0 5] at: 0) equals: #(#error 'invalid ext prefix' nil nil).
-	self assert: (Bytecodes decode: #[240 0 1 3 1] at: 0) equals: #(#error 'invalid ext prefix' nil nil).
-	self assert: (Bytecodes decode: #[240 0 0 240 0 0 1 1] at: 0) equals: #(#error 'invalid ext prefix' nil nil).
-	self assert: (Bytecodes decode: #[32 1] at: 0) equals: #(#error 'instruction runs past the end of the code' nil nil).
-	self assert: (Bytecodes decode: #[119] at: 0) equals: #(#error 'unknown opcode 0x77' nil nil).
-	self assert: (Bytecodes decode: #[34 20] at: 0) equals: #(#error 'unknown special selector 20' nil nil).
-	self assert: (Bytecodes decode: #[48 2 1] at: 0) equals: #(#jump 258 0 3).
+	self assert: decoded equals: #(#send 260 517 6) asArray.
+	self assert: (Bytecodes decode: #[240 0 0 5] at: 0) equals: #(#error 'invalid ext prefix' nil nil) asArray.
+	self assert: (Bytecodes decode: #[240 0 1 3 1] at: 0) equals: #(#error 'invalid ext prefix' nil nil) asArray.
+	self assert: (Bytecodes decode: #[240 0 0 240 0 0 1 1] at: 0) equals: #(#error 'invalid ext prefix' nil nil) asArray.
+	self assert: (Bytecodes decode: #[32 1] at: 0) equals: #(#error 'instruction runs past the end of the code' nil nil) asArray.
+	self assert: (Bytecodes decode: #[119] at: 0) equals: #(#error 'unknown opcode 0x77' nil nil) asArray.
+	self assert: (Bytecodes decode: #[34 20] at: 0) equals: #(#error 'unknown special selector 20' nil nil) asArray.
+	self assert: (Bytecodes decode: #[48 2 1] at: 0) equals: #(#jump 258 0 3) asArray.
 	self assert: (Bytecodes jumpTargetOf: #jump distance: 6 next: 12) equals: 18.
 	self assert: (Bytecodes jumpTargetOf: #jumpBackward distance: 5 next: 12) equals: 7.
 	self assert: (Bytecodes jumpTargetOf: #jumpBackward distance: 20 next: 12) isNil.

@@ -57,7 +57,7 @@ ConformanceInitializationRuleTest >> testARuleThatHandlesRecursiveInitialization
 		w := self once: [ [ (holder at: 1) value ] on: RecursiveInitialization do: [ :e | e return: #handled ] ].
 		holder at: 1 put: w.
 		i = 1 ifTrue: [ { w value. w value } ] ifFalse: [ { (Transaction atomic: [ w value ]). w value } ] ].
-	answers do: [ :each | self assert: #(#handled #handled) equals: each ]
+	answers do: [ :each | self assert: #(#handled #handled) asArray equals: each ]
 ]
 
 { #category : #'tests - recursion' }
@@ -102,7 +102,7 @@ ConformanceInitializationRuleTest >> testAStructuredChildOfTheRuleIsPartOfItsEva
 		atomic ifTrue: [ Transaction atomic: [ w value ] ] ifFalse: [ w value ] ].
 	#(false true) do: [ :atomic |
 		self
-			assert: #(#RecursiveInitialization #RecursiveInitialization)
+			assert: #(#RecursiveInitialization #RecursiveInitialization) asArray
 			equals: (inside value: atomic) ]
 ]
 
@@ -152,7 +152,7 @@ ConformanceInitializationRuleTest >> testARuleThatStoresIntoItsOwnBindingAnswers
 		Checkpoint reach: #observed479.
 		inside := reader value ].
 	self deny: seen.
-	self assert: #(10 true) equals: inside.
+	self assert: #(10 true) asArray equals: inside.
 	self assert: 11 equals: (holder at: 2).
 	self assert: 10 equals: w value
 ]
@@ -169,7 +169,7 @@ ConformanceInitializationRuleTest >> testAnOwnStoreDiscardedWithAClosedChildLeav
 			on: Error do: [ :e | e return: nil ].
 		(holder at: 1) isBound ifTrue: [ #stillBound ] ifFalse: [ #result ] ].
 	holder at: 1 put: w.
-	self assert: #(#result true) equals: (Transaction atomic: [ { w value. w isBound } asReadOnlyCopy ]).
+	self assert: #(#result true) asArray equals: (Transaction atomic: [ { w value. w isBound } asReadOnlyCopy ]).
 	self assert: #result equals: w value
 ]
 

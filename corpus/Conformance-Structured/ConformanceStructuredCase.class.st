@@ -104,10 +104,10 @@ ConformanceStructuredCase class >> emptyOperationKinds [
 
 { #category : #operations }
 ConformanceStructuredCase class >> describeEmptyResult: anObject [
-	"anObject as a log can hold it: #emptyArray or #nonEmptyArray for an Array — the empty Array
+	"anObject as a log can hold it: #emptyArray or #nonEmptyArray for an array — the empty Array
 	an operation answers may be a fresh, process-owned one, which no shared cell takes —, the
 	object itself otherwise."
-	(anObject isKindOf: Array) ifFalse: [ ^ anObject ].
+	anObject isArray ifFalse: [ ^ anObject ].
 	^ anObject isEmpty ifTrue: [ #emptyArray ] ifFalse: [ #nonEmptyArray ]
 ]
 

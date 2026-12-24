@@ -76,7 +76,7 @@ SharedQueueTest >> testProducerInAnotherProcessWaitsOnAFullQueue [
 			value: queue reference.
 	taken := OrderedCollection new.
 	10 timesRepeat: [ taken add: queue next ].
-	self assert: #(1 2 3 4 5 6 7 8 9 10) equals: taken asArray.
+	self assert: #(1 2 3 4 5 6 7 8 9 10) asArray equals: taken asArray.
 	self assert: #done equals: producer value.
 	self assert: queue isEmpty
 ]

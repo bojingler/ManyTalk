@@ -42,7 +42,7 @@ FamilyDiagnosticsTest class >> heldMemberWriting: aCell [
 		(#(0 1 2) parallelCollect: [ :i |
 			FamilyDiagnosticsTest name: 'FD1' at: i.
 			i = 0 ifTrue: [ Transaction atomicNested: [ aCell at: 1 put: 5. Checkpoint reach: #heldFD1 ] ].
-			i ]) asArray = #(0 1 2) ]
+			i ]) asArray = #(0 1 2) asArray ]
 ]
 
 { #category : #callbacks }

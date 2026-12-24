@@ -50,7 +50,7 @@ Example17OmittedWorkingObject >> testTheWorkingObjectIsOmittedAtTheBoundary [
 		on: ExampleImportFailure
 		do: [ :e | e return: e ].
 	"The schema publishes the omission and its default."
-	self assert: ((ExceptionEscapeSchema for: ExampleImportFailure) omissions includes: #(#workingRows nil)).
+	self assert: ((ExceptionEscapeSchema for: ExampleImportFailure) omissions includes: { #workingRows. nil }).
 	"Typed reconstruction: the class and the declared payload."
 	self assert: ExampleImportFailure equals: caught class.
 	self assert: 'a row without an amount' equals: caught messageText.
@@ -95,7 +95,7 @@ Example17OmittedWorkingObject >> testInsideItsTransactionTheFailureKeepsItsWorki
 			do: [ :e | e return: (e workingRows collect: [ :each | each key ]) asArray ] ].
 	"A handler inside the failing domain saw the working rows; handling did not abort (§18.1), so
 	the transaction committed the rows imported before the failure."
-	self assert: #(#a #b) equals: imported.
+	self assert: #(#a #b) asArray equals: imported.
 	self assert: 2 equals: table size.
 	self assert: 2 equals: (table at: #b)
 ]

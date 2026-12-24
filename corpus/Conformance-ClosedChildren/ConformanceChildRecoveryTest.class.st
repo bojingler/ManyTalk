@@ -323,7 +323,7 @@ ConformanceChildRecoveryTest >> testDerivedCancellationIsDiscardedOnRetry [
 	self assert: { #allRan } equals: (self entriesOf: log).
 	self assert: #allRan equals: (out at: 1).
 	self assert: 2 equals: (self arrivalsAt: #attempt065).
-	self assert: #(#'handled065 true') equals: (self notesBeginningWith: 'handled065 ').
+	self assert: #(#'handled065 true') asArray equals: (self notesBeginningWith: 'handled065 ').
 	#(#'cancelled065 C1' #'cancelled065 C2') do: [ :note |
 		(self arrivalsAt: note) > 0 ifTrue: [
 			self assertPassOf: note occurrence: (self arrivalsAt: note) before: #attempt065 occurrence: 2 ] ].
@@ -359,7 +359,7 @@ ConformanceChildRecoveryTest >> testAnExternalRequestSurvivesTheRetry [
 		Checkpoint reach: #gateOpened065.
 		self assert: task observation awaitOutcome isCancelled ].
 	self assert: 1 equals: (self arrivalsAt: #attempt065).
-	self assert: #(#'handled065 true') equals: (self notesBeginningWith: 'handled065 ').
-	self assert: #() equals: (self entriesOf: log).
+	self assert: #(#'handled065 true') asArray equals: (self notesBeginningWith: 'handled065 ').
+	self assert: #() asArray equals: (self entriesOf: log).
 	self assert: #none equals: (out at: 1)
 ]

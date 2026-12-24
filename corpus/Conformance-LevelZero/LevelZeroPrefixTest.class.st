@@ -319,7 +319,7 @@ LevelZeroPrefixTest >> testRecoveryPreservesThePublishedPrefixAfterAnInterferenc
 		readings := watcher observation value ].
 	after := RuntimeDiagnostics levelZero.
 	self assert: 3 equals: answer.
-	self assert: #(4 4) equals: readings asArray.
+	self assert: #(4 4) asArray equals: readings asArray.
 	self assert: 4 equals: (x at: 1).
 	self assert: 420 equals: (y at: 1).
 	passes := self passesOf: 'prefix128a'.
@@ -366,7 +366,7 @@ LevelZeroPrefixTest >> testRecoveryPreservesThePublishedPrefixAfterADrop [
 		readings := watcher observation value ].
 	after := RuntimeDiagnostics levelZero.
 	self assert: 1 + 125257 equals: answer.
-	self assert: #(4 4) equals: readings asArray.
+	self assert: #(4 4) asArray equals: readings asArray.
 	self assert: 4 equals: (x at: 1).
 	self assert: 410 equals: (y at: 1).
 	self assert: #level0Published before: #level0Recovered in: (self passesOf: 'prefix128b').
@@ -431,7 +431,7 @@ LevelZeroPrefixTest >> testAReleasedWriteStandsAfterAnOrdinaryException [
 	answer := (Task execute: [ LevelZeroPrefixTest exceptionAs: 'coord130a' x: x ]) observation value.
 	after := RuntimeDiagnostics levelZero.
 	passes := self passesOf: 'coord130a'.
-	self assert: #(7 7 7) equals: answer asArray.
+	self assert: #(7 7 7) asArray equals: answer asArray.
 	self assert: 7 equals: (x at: 1).
 	self assert: (passes includes: #level0Published).
 	self deny: (passes includes: #level0Recovered).
@@ -496,7 +496,7 @@ LevelZeroPrefixTest >> testTheSameMethodInsideATransactionRollsBack [
 	x := self cell: 0.
 	answer := (Task execute: [ LevelZeroPrefixTest transactionalExceptionAs: 'coord130c' x: x ]) observation value.
 	passes := self passesOf: 'coord130c'.
-	self assert: #(#aborted 0) equals: answer asArray.
+	self assert: #(#aborted 0) asArray equals: answer asArray.
 	self assert: 0 equals: (x at: 1).
 	self deny: (passes includes: #level0Issued).
 	self deny: (passes includes: #level0Published)

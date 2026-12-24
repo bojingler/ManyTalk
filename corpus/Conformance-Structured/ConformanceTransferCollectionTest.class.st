@@ -80,7 +80,7 @@ ConformanceTransferCollectionTest >> testHandoffClaimsEveryUnitInInputOrder [
 		result ].
 	after := self ledgerFootprint.
 	self assert: 3 equals: roots size.
-	self assert: #(10 20 30) equals: (roots collect: [ :root | root at: 1 ]) asArray.
+	self assert: #(10 20 30) asArray equals: (roots collect: [ :root | root at: 1 ]) asArray.
 	self assert: ([ (units at: 1) unseal. #unsealed ] future) awaitOutcome isFailed.
 	1 to: 3 do: [ :i |
 		(units at: i) isSealed ifTrue: [ (units at: i) unseal ].
@@ -92,9 +92,9 @@ ConformanceTransferCollectionTest >> testHandoffClaimsEveryUnitInInputOrder [
 	self assert: (self abandonedEndpointsOf: before) equals: (self abandonedEndpointsOf: after).
 	self assert: (self discardedUnitsOf: before) equals: (self discardedUnitsOf: after).
 	self
-		assert: #(1 2 3)
+		assert: #(1 2 3) asArray
 		equals: (((1 to: 3) parallelCollectTransfer: [ :i | TransferResult build: [ Array with: i ] ]) collect: [ :root | root first ]) asArray.
-	self assert: #() equals: (#() parallelCollectTransfer: [ :i | 1 / 0 ])
+	self assert: #() asArray equals: (#() parallelCollectTransfer: [ :i | 1 / 0 ])
 ]
 
 { #category : #tests }
@@ -123,7 +123,7 @@ ConformanceTransferCollectionTest >> testAFailedCallbackDiscardsEverySuccessfulU
 	self assert: (failure isKindOf: CollectionFailure).
 	self assert: #collectTransfer equals: failure kind.
 	self assert: 1 equals: failure failures size.
-	self assert: #(2) equals: failure positions asArray.
+	self assert: #(2) asArray equals: failure positions asArray.
 	self assert: 'callback 2 fails' equals: failure failures first messageText.
 	self assert: failure operationFailures isEmpty.
 	self assert: (self discardedUnitsOf: before) + 2 equals: (self discardedUnitsOf: after).
@@ -224,7 +224,7 @@ ConformanceTransferCollectionTest >> testACancelledCallbackDiscardsEverySuccessf
 	self settle: invoker observation.
 	after := self ledgerFootprint.
 	self assert: invoker observation isCancelled.
-	self assert: #(#holding) equals: (self entriesOf: log).
+	self assert: #(#holding) asArray equals: (self entriesOf: log).
 	self assert: (self discardedUnitsOf: before) + 2 equals: (self discardedUnitsOf: after).
 	self assert: (self readyEndpointsOf: before) equals: (self readyEndpointsOf: after).
 	self assert: (self endpointsOf: before) equals: (self endpointsOf: after)
@@ -263,7 +263,7 @@ ConformanceTransferCollectionTest class >> refusalsOver: anArray under: aPlanOrN
 
 { #category : #support }
 ConformanceTransferCollectionTest >> assert: aStorage holds: anArray [
-	self assert: anArray equals: ((1 to: anArray size) collect: [ :i | aStorage at: i ]) asArray
+	self assert: anArray asArray equals: ((1 to: anArray size) collect: [ :i | aStorage at: i ]) asArray
 ]
 
 { #category : #tests }
@@ -402,7 +402,7 @@ ConformanceTransferCollectionTest >> testARegionOfTheInvokerHoldsTheUnits [
 		widgets := shared allocateDuring: [
 			workspace allocateDuring: [ self class transferOver: #(1 2) under: plan log: log ] ].
 		self assert: 2 equals: widgets size.
-		self assert: #(1 2) equals: (widgets collect: [ :each | each first ]) asArray.
+		self assert: #(1 2) asArray equals: (widgets collect: [ :each | each first ]) asArray.
 		self shouldnt: [ workspace registerRangeOf: widgets from: 1 length: 2 ] raise: Error.
 		(widgets at: 1) at: 1 put: #written.
 		self assert: #BoundaryViolation equals: (self class faultOf: [ slot at: 1 put: (widgets at: 1) ]).
@@ -436,7 +436,7 @@ ConformanceTransferCollectionTest >> testASealedRegionIsRefusedBeforeAnyCallback
 			self class transferOver: #(1 2) under: plan log: log ].
 		self assert: answers holds: #(#RegionSealed #RegionSealed).
 		self assert: 0 equals: ran.
-		self assert: #(1 2) equals: (roots collect: [ :each | each first ]) asArray ].
+		self assert: #(1 2) asArray equals: (roots collect: [ :each | each first ]) asArray ].
 	self assert: (self discardedUnitsOf: before) equals: (self discardedUnitsOf: self ledgerFootprint)
 ]
 
@@ -476,5 +476,5 @@ ConformanceTransferCollectionTest >> testALentRegionIsRefusedUntilItsBorrowRetur
 	self assert: (self discardedUnitsOf: before) equals: (self discardedUnitsOf: self ledgerFootprint).
 	{ private. (BorrowRequest readOnly: region control wholeRegionFootprint) , private } do: [ :plan | | roots |
 		roots := region allocateDuring: [ self class transferOver: #(1 2) under: plan log: log ].
-		self assert: #(1 2) equals: (roots collect: [ :each | each first ]) asArray ]
+		self assert: #(1 2) asArray equals: (roots collect: [ :each | each first ]) asArray ]
 ]

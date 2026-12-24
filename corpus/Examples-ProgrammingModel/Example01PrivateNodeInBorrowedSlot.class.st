@@ -51,9 +51,9 @@ Example01PrivateNodeInBorrowedSlot >> testAChildPrivateNodeIsRefusedByTheBorrowe
 		scope join ].
 	"The private node is refused before the store; the slot still holds nil. Slot 2 is not lent.
 	A value is admissible anywhere, so the borrow lets the child store one (and put nil back)."
-	self assert: #(#BoundaryViolation nil #OwnershipError #ok #ok) equals: (ExampleFault cells: log).
+	self assert: #(#BoundaryViolation nil #OwnershipError #ok #ok) asArray equals: (ExampleFault cells: log).
 	"After the join the owner's graph is as it was: nothing was installed."
 	self assert: (parent childAt: 1) isNil.
 	self assert: (parent childAt: 2) isNil.
-	self assert: #(#parent) equals: parent payloads
+	self assert: #(#parent) asArray equals: parent payloads
 ]

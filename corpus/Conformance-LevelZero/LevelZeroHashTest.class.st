@@ -205,8 +205,8 @@ LevelZeroHashTest >> testACodeChangeDropsTheResultAtAcceptance [
 		self assert: #installed equals: installer observation value ] ]
 		ensure: [ LevelZeroHashTest installVersionedAnswer: #old ].
 	after := RuntimeDiagnostics levelZero.
-	self assert: #(#new 5050) equals: answer.
+	self assert: #(#new 5050) asArray equals: answer.
 	self assert: RuntimeDiagnostics codeModificationEpoch > epoch.
 	self assert: (self delta: #droppedByEpoch from: before to: after) >= 1.
-	self assert: #(#old 5050) equals: Level0Fixture versionedAnswer
+	self assert: #(#old 5050) asArray equals: Level0Fixture versionedAnswer
 ]

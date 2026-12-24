@@ -203,7 +203,7 @@ FamilyLitmusTest >> testNoCandidateRunsOnAnInconsistentView [
 		self movePair: cells.
 		Checkpoint reach: #pairMovedFL2.
 		self assert: #done equals: task observation value ].
-	self assert: #(0 0) equals: { log at: 1. log at: 2 }.
+	self assert: #(0 0) asArray equals: { log at: 1. log at: 2 }.
 	self assert: 2 equals: (self arrivalsAt: #'readX 1').
 	self assert: 1 equals: (self arrivalsAt: #'sawY 1').
 	self assert: 1 equals: (self arrivalsAt: #'sawY 0').

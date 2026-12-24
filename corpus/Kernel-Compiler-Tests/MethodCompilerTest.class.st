@@ -294,5 +294,5 @@ MethodCompilerTest >> testWarningsOverTheMethodsOwnSendsAreTheWholeImagesWarning
 			actual := (MethodCompiler warningsFor: source in: CodeGeneratorFixture) asArray.
 			self assert: expected equals: actual.
 			actual size ]) asArray.
-	self assert: #(1 1 1 1 1 1 1 1 0) equals: warned
+	self assert: #(1 1 1 1 1 1 1 1 0) asArray equals: warned
 ]

@@ -97,7 +97,7 @@ TransactionTest >> testCommitAnswersTheBlockValueAndKeepsOwnedWrites [
 		#done ].
 	self assert: #done equals: answer.
 	self assert: 1 equals: count.
-	self assert: #(#one nil 3) equals: array.
+	self assert: #(#one nil 3) asArray equals: array.
 	self assert: 20 equals: list size.
 	self assert: 210 equals: (list inject: 0 into: [ :a :b | a + b ])
 ]
@@ -123,7 +123,7 @@ TransactionTest >> testAnAbortRestoresOwnedStateAndReconstructsTheError [
 	self assert: 'inside' equals: received messageText.
 	self deny: received == seen.
 	self assert: 0 equals: cell.
-	self assert: #(#a #b) equals: array.
+	self assert: #(#a #b) asArray equals: array.
 	self assert: 1 equals: list size.
 	self assert: (list includes: 1)
 ]
@@ -157,7 +157,7 @@ TransactionTest >> testFlattenedNestingKeepsTheInnerWritesAnOuterHandlerHandles 
 				signalled signal ] ] on: ZeroDivide do: [ :e | e ].
 		trace add: #after ].
 	self assert: handled == signalled.
-	self assert: #(#outer #inner #after) equals: trace asArray
+	self assert: #(#outer #inner #after) asArray equals: trace asArray
 ]
 
 { #category : #tests }
@@ -462,7 +462,7 @@ TransactionTest >> testRegionZeroWritesCommitTogetherAndAnAbortPublishesNone [
 			with: ClassSideStateFixture hits
 			with: ClassSideStateFixture visits
 			with: (slots at: 1) ].
-	self assert: #(5 6 7) equals: inside.
+	self assert: #(5 6 7) asArray equals: inside.
 	self assert: 5 equals: ClassSideStateFixture hits.
 	self assert: 6 equals: ClassSideStateFixture visits.
 	self assert: 7 equals: (slots at: 1).
@@ -511,7 +511,7 @@ TransactionTest >> testAnotherProcessSeesNoRegionZeroWriteBeforeTheCommit [
 			with: (TransactionRegionZeroMixed slots at: 1).
 		Checkpoint reach: #looked.
 		self assert: #done equals: holder value ].
-	self assert: #(0 0 0) equals: seen.
+	self assert: #(0 0 0) asArray equals: seen.
 	self assert: 8 equals: (TransactionRegionZeroBindings at: 1).
 	self assert: 9 equals: (TransactionRegionZeroClassSide at: 1).
 	self assert: 10 equals: (TransactionRegionZeroMixed slots at: 1).
@@ -570,7 +570,7 @@ TransactionTest >> testSharedCellWritesCommitTogetherAndAnAbortPublishesNone [
 		storage at: 1 put: 5.
 		storage at: 2 put: (storage at: 1) + 1.
 		Array with: (storage at: 1) with: (storage at: 2) ].
-	self assert: #(5 6) equals: inside.
+	self assert: #(5 6) asArray equals: inside.
 	self assert: 5 equals: (storage at: 1).
 	self assert: 6 equals: (storage at: 2).
 	received := [ Transaction atomic: [
@@ -605,7 +605,7 @@ TransactionTest >> testAnotherProcessSeesNoWriteBeforeTheCommit [
 		seen := Array with: (storage at: 1) with: (storage at: 2).
 		Checkpoint reach: #looked.
 		self assert: #done equals: holder value ].
-	self assert: #(0 0) equals: seen.
+	self assert: #(0 0) asArray equals: seen.
 	self assert: 8 equals: (storage at: 1).
 	self assert: 9 equals: (storage at: 2)
 ]
@@ -731,7 +731,7 @@ TransactionTest >> testAForwardedSchemalessNotificationCrossesAsATransactionFail
 		[ TransactionSchemalessNotificationFixture signal: 'unhandled' ]
 			on: TransactionSchemalessNotificationFixture do: [ :n | n outer ] ].
 	self assert: answer isNil.
-	self assert: #(nil 7) equals: (Transaction atomic: [ { TransactionSchemalessNotificationFixture signal: 'stays'. 7 } ])
+	self assert: #(nil 7) asArray equals: (Transaction atomic: [ { TransactionSchemalessNotificationFixture signal: 'stays'. 7 } ])
 ]
 
 { #category : #tests }
@@ -749,7 +749,7 @@ TransactionTest >> testOuterAndPassFromBelowTheBoundaryAreRefused [
 					{ self faultOf: [ w outer ].
 					  self faultOf: [ w pass ] } ] ] ]
 		on: Warning do: [ :w | further := true. w resume: nil ].
-	self assert: #(#TransactionEffectError #TransactionEffectError) equals: refusals.
+	self assert: #(#TransactionEffectError #TransactionEffectError) asArray equals: refusals.
 	self deny: further.
 	self assert: #returned equals: ([ Warning signal: 'below' ] on: Warning do: [ :w |
 		Transaction atomic: [ w return: #returned ] ])
@@ -996,7 +996,7 @@ TransactionTest >> testEffectsWithoutATransactionalVariantAreRefused [
 		  self faultOf: [ Processor activeProcess name ].
 		  self faultOf: [ Processor yield ] } ].
 	self
-		assert: #(#TransactionEffectError #TransactionEffectError #TransactionEffectError #TransactionEffectError #TransactionEffectError #TransactionEffectError #TransactionEffectError #TransactionEffectError #TransactionEffectError #TransactionEffectError #TransactionEffectError #ok #ok #ok)
+		assert: #(#TransactionEffectError #TransactionEffectError #TransactionEffectError #TransactionEffectError #TransactionEffectError #TransactionEffectError #TransactionEffectError #TransactionEffectError #TransactionEffectError #TransactionEffectError #TransactionEffectError #ok #ok #ok) asArray
 		equals: refusals.
 	staged := Transaction atomic: [
 		{ [ #(1 2) parallelCollectTransfer: [ :x | x ] ] on: TransactionEffectError do: [ :e | e return: e messageText ].
@@ -1006,7 +1006,7 @@ TransactionTest >> testEffectsWithoutATransactionalVariantAreRefused [
 	self assert: ((staged at: 1) includesSubstring: '11.9.6').
 	self assert: ((staged at: 2) includesSubstring: '11.9.6').
 	self assert: ((staged at: 3) includesSubstring: '10.6').
-	self assert: #(2 4) equals: (staged at: 4) asArray.
+	self assert: #(2 4) asArray equals: (staged at: 4) asArray.
 	TaskScope run: [ :scope |
 		| texts |
 		texts := Transaction atomic: [
@@ -1041,7 +1041,7 @@ TransactionTest >> testAnotherProcessIsNotObservedInsideATransaction [
 		  Processor activeProcess isTerminated.
 		  Processor activeProcess priority = Processor activeProcess priority } ].
 	self
-		assert: #(#TransactionEffectError #TransactionEffectError #TransactionEffectError false true)
+		assert: #(#TransactionEffectError #TransactionEffectError #TransactionEffectError false true) asArray
 		equals: inside
 ]
 
@@ -1056,7 +1056,7 @@ TransactionTest >> testIsActiveInsideATransactionOnly [
 	answer := Transaction atomic: [
 		Transaction afterCommit: [ deferred := Transaction isActive ].
 		{ Transaction isActive. Transaction atomic: [ Transaction isActive ] } ].
-	self assert: #(true true) equals: answer.
+	self assert: #(true true) asArray equals: answer.
 	self assert: false equals: deferred.
 	self deny: Transaction isActive
 ]
@@ -1084,10 +1084,10 @@ TransactionTest >> testAfterCommitRunsAfterTheCommitInRegistrationOrder [
 	self assert: { #body. { #first. #committed. false }. #nested. #last } equals: log asArray.
 	log := OrderedCollection new.
 	self assert: #transferred equals: (self commitByReturnWithAfterCommit: log).
-	self assert: #(#inside #deferred) equals: log asArray.
+	self assert: #(#inside #deferred) asArray equals: log asArray.
 	log := OrderedCollection new.
 	self assert: nil equals: (Transaction afterCommit: [ log add: #atOnce ]).
-	self assert: #(#atOnce) equals: log asArray.
+	self assert: #(#atOnce) asArray equals: log asArray.
 	self should: [ Transaction afterCommit: [ :x | x ] ] raise: InvalidArgument.
 	self should: [ Transaction afterCommit: 3 ] raise: InvalidArgument.
 	self should: [ Transaction atomic: [ Transaction afterCommit: 3 ] ] raise: InvalidArgument
@@ -1133,7 +1133,7 @@ TransactionTest >> testAfterCommitIsDroppedByAnAbortAndRunsOnceAcrossARetry [
 		Checkpoint await: #registered.
 		cell at: 1 put: 7.
 		Checkpoint reach: #cellWritten.
-		self assert: #(7) equals: holder value ].
+		self assert: #(7) asArray equals: holder value ].
 	self assert: 1 equals: (self arrivalsAt: #atomicRetrying)
 ]
 
@@ -1457,13 +1457,13 @@ TransactionTest >> testRuntimeDiagnosticsListsHeldAndRetryingAttempts [
 		Checkpoint reach: #looked.
 		self assert: #held equals: holder value.
 		self assert: #retried equals: retrier value ].
-	self assert: #('held' 'retrier') equals: (rows collect: [ :each | each at: 2 ]) asArray.
+	self assert: #('held' 'retrier') asArray equals: (rows collect: [ :each | each at: 2 ]) asArray.
 	held := rows at: 1.
 	retrying := rows at: 2.
 	self assert: { #parked. #checkpoint. 0. 1. 1. 2 } equals: { held at: 4. held at: 5. held at: 3. held at: 6. held at: 7. held at: 8 }.
 	self assert: { #retrying. #checkpoint. 1. 0. 0. 0 } equals: { retrying at: 4. retrying at: 5. retrying at: 3. retrying at: 6. retrying at: 7. retrying at: 8 }.
 	self assert: ((held at: 1) > 0 and: [ (retrying at: 1) > 0 ]).
-	self assert: #('held') equals: (limited collect: [ :each | each at: 2 ]) asArray.
+	self assert: #('held') asArray equals: (limited collect: [ :each | each at: 2 ]) asArray.
 	self assert: (marks includes: 'held').
 	self assert: (marks includes: 'retrier').
 	self assert: (RuntimeDiagnostics attempts noneSatisfy: [ :each | (each at: 2) = 'held' or: [ (each at: 2) = 'retrier' ] ]).
@@ -1524,7 +1524,7 @@ TransactionTest >> testReflectiveReadsInsideSeeTheAttemptsWrites [
 	seen := [ Transaction atomic: [
 		list instVarAt: 1 put: #tentative.
 		array basicAt: 1 put: #inside.
-		Error signal: ({ list instVarAt: 1. array basicAt: 1 } = #(#tentative #inside)) printString ] ]
+		Error signal: ({ list instVarAt: 1. array basicAt: 1 } = #(#tentative #inside) asArray) printString ] ]
 		on: Error do: [ :e | e messageText ].
 	self assert: 'true' equals: seen.
 	self assert: #before equals: (array basicAt: 1).

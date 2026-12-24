@@ -109,7 +109,7 @@ ActorMailboxTest >> testFullRejectingMailboxRefusesAnEnvelopeWithoutTransfer [
 	flag at: 1 put: 1.
 	self waitUntil: [ (self entriesOf: log) includes: #queued ].
 	self settle: actor.
-	self assert: #(#holdStarted #holdEnded #queued) equals: (self entriesOf: log)
+	self assert: #(#holdStarted #holdEnded #queued) asArray equals: (self entriesOf: log)
 ]
 
 { #category : #tests }
@@ -155,7 +155,7 @@ ActorMailboxTest >> testCancellationBeforeAcceptanceLeavesTheWaitingSendUnaccept
 	self assert: 0 equals: (row at: 4).
 	actor send: #note: with: #admitted.
 	self settle: actor.
-	self assert: #(#holdStarted #holdEnded #queued #admitted) equals: (self entriesOf: log).
+	self assert: #(#holdStarted #holdEnded #queued #admitted) asArray equals: (self entriesOf: log).
 	self waitUntil: [ self childCount = base ]
 ]
 
@@ -200,7 +200,7 @@ ActorMailboxTest >> testAcceptanceBeforeCancellationKeepsTheAcceptedMessage [
 	self assert: #movedToTheActor equals: (kept at: 1).
 	self waitUntil: [ (self entriesOf: log) includes: #changedByTheActor ].
 	self settle: actor.
-	self assert: #(#holdStarted #holdEnded #queued #keptBySender #changedByTheActor) equals: (self entriesOf: log).
+	self assert: #(#holdStarted #holdEnded #queued #keptBySender #changedByTheActor) asArray equals: (self entriesOf: log).
 	self waitUntil: [ self childCount = base ]
 ]
 
@@ -252,8 +252,8 @@ ActorMailboxTest >> testClosingWhileSendersAwaitCapacity [
 		its loop, so that closing cancels a running turn, as the scenario says."
 		self waitUntil: [ (self entriesOf: log) size = 3 ].
 		self waitUntil: [ row := self rowOf: actor. (row at: 6) = 2 ].
-		self assert: #(#accepting) equals: (row copyFrom: 2 to: 2).
-		self assert: #(2 3 2) equals: (row copyFrom: 4 to: 6).
+		self assert: #(#accepting) asArray equals: (row copyFrom: 2 to: 2).
+		self assert: #(2 3 2) asArray equals: (row copyFrom: 4 to: 6).
 		control close.
 		self deny: actor isAccepting ].
 	self assert: #keptByFirst equals: firstWaiter observation value.
@@ -262,8 +262,8 @@ ActorMailboxTest >> testClosingWhileSendersAwaitCapacity [
 	self assert: #ActorTerminated equals: request awaitOutcome failureDescription tag.
 	self waitUntil: [ actor isTerminated ].
 	self settle: collector.
-	self assert: #(#discarded #note:) equals: (self entriesOf: reports).
-	self assert: #(#holdStarted #holdEnded #holdStarted) equals: (self entriesOf: log).
+	self assert: #(#discarded #note:) asArray equals: (self entriesOf: reports).
+	self assert: #(#holdStarted #holdEnded #holdStarted) asArray equals: (self entriesOf: log).
 	self should: [ actor send: #note: with: #late ] raise: ActorUnavailable.
 	control close.
 	self assert: #terminated equals: control state.
@@ -301,8 +301,8 @@ ActorMailboxTest >> testActorClosingItselfAnswersEveryWaitingSender [
 	self should: [ request value ] raise: ActorTerminated.
 	self waitUntil: [ actor isTerminated ].
 	self settle: collector.
-	self assert: #(#discarded #note:) equals: (self entriesOf: reports).
-	self assert: #(#holdStarted #holdEnded) equals: (self entriesOf: log).
+	self assert: #(#discarded #note:) asArray equals: (self entriesOf: reports).
+	self assert: #(#holdStarted #holdEnded) asArray equals: (self entriesOf: log).
 	self should: [ actor send: #note: with: #late ] raise: ActorUnavailable.
 	self waitUntil: [ self childCount = base ]
 ]

@@ -166,7 +166,7 @@ ConformanceDefaultAllocationTest >> testABlockOfAChildGrantsNoAuthorityOverItsCe
 		child := scope fork: [ ConformanceDefaultAllocationTest blocksAndContextOf: log ].
 		scope join.
 		child value ].
-	self assert: #(1 4) equals: (self entriesOf: log).
+	self assert: #(1 4) asArray equals: (self entriesOf: log).
 	self assert: #OwnershipError equals: (self class faultOf: [ (kept at: 1) value ]).
 	self assert: 11 equals: ((kept at: 2) value: 8).
 	self assert: #OwnershipError equals: (self class faultOf: [ (kept at: 3) tempAt: 1 ])
@@ -188,7 +188,7 @@ ConformanceDefaultAllocationTest >> testAPrivateChildHasNoDefaultLease [
 		leased := scope fork: [ AllocationDomain defaultLease isDefault ].
 		scope join.
 		{ private value. leased value } ].
-	self assert: #(#OwnershipError true) equals: answers
+	self assert: #(#OwnershipError true) asArray equals: answers
 ]
 
 { #category : #children }
@@ -244,7 +244,7 @@ ConformanceDefaultAllocationTest >> testAPrivateResultFailsButInsideAnArrayStays
 	failure := [ #(1) parallelCollect: [ :i | ConformanceDefaultAllocationTest privateObject ] ]
 		on: CollectionFailure
 		do: [ :f | f return: f ].
-	self assert: #(1) equals: failure positions.
+	self assert: #(1) asArray equals: failure positions.
 	self assert: #BoundaryViolation equals: failure failures first className.
 	results := #(1 2) parallelCollect: [ :i | Array with: ConformanceDefaultAllocationTest privateObject ].
 	inner := results first first.
@@ -257,7 +257,7 @@ ConformanceDefaultAllocationTest >> testAPrivateResultFailsButInsideAnArrayStays
 		[ access value ] on: OwnershipError do: [ :e |
 			attempts add: e class name asSymbol.
 			attempts size < 3 ifTrue: [ e retry ] ifFalse: [ e return: nil ] ].
-		self assert: #(#OwnershipError #OwnershipError #OwnershipError) equals: attempts asArray ]
+		self assert: #(#OwnershipError #OwnershipError #OwnershipError) asArray equals: attempts asArray ]
 ]
 
 { #category : #tests }
@@ -373,8 +373,8 @@ ConformanceDefaultAllocationTest >> testStorageLentToADescendantStaysExcludedFro
 			scope join.
 			self assert: #descendant equals: (seen at: 1).
 			seen at: 3 put: #invoker.
-			self assert: #(#descendant nil #invoker) equals: seen asArray ] ].
-	self assert: #(#descendant) equals: (self entriesOf: log)
+			self assert: #(#descendant nil #invoker) asArray equals: seen asArray ] ].
+	self assert: #(#descendant) asArray equals: (self entriesOf: log)
 ]
 
 { #category : #tests }
@@ -388,7 +388,7 @@ ConformanceDefaultAllocationTest >> testStructuredOperationsNeedNoPlanUnderAShar
 	shared := SharedRegion create.
 	log := self newLog.
 	doubled := shared allocateDuring: [ #(1 2 3) parallelCollect: [ :i | (Array with: i * 2) first ] ].
-	self assert: #(2 4 6) equals: doubled asArray.
+	self assert: #(2 4 6) asArray equals: doubled asArray.
 	answered := shared allocateDuring: [
 		TaskScope run: [ :scope |
 			| child |
@@ -396,7 +396,7 @@ ConformanceDefaultAllocationTest >> testStructuredOperationsNeedNoPlanUnderAShar
 			scope join.
 			child value ] ].
 	self assert: #answer equals: answered.
-	self assert: #(#ran) equals: (self entriesOf: log).
+	self assert: #(#ran) asArray equals: (self entriesOf: log).
 	self assert: 6 equals: (shared allocateDuring: [ #(1 2 3) parallelReduceFixed: [ :a :b | a + b ] initial: 0 ]).
 	self assert: (shared allocateDuring: [ #() parallelCollect: [ :i | i ] ]) isEmpty
 ]

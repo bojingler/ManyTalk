@@ -37,7 +37,7 @@ DeepCopyContextTest class >> freshOutcome [
 	copy := made deepCopy.
 	^ ((copy == made) not
 		and: [ (copy first == made first) not
-		and: [ copy first asArray = #(1) ] ])
+		and: [ copy first asArray = #(1) asArray ] ])
 			ifTrue: [ #copied ]
 			ifFalse: [ #shared ]
 ]
@@ -140,10 +140,10 @@ DeepCopyContextTest >> testAParallelCollectionsCallbacksCopyWhatTheyAllocateAndR
 	| shared |
 	shared := SharedRegion create allocateDuring: [ OrderedCollection with: 1 ].
 	self
-		assert: #(#copied #copied #copied)
+		assert: #(#copied #copied #copied) asArray
 		equals: ((#(1 2 3) parallelCollect: [ :each | DeepCopyContextTest freshOutcome ]) asArray).
 	self
-		assert: #(#copied #copied #copied)
+		assert: #(#copied #copied #copied) asArray
 		equals: ((#(1 2 3) parallelCollect: [ :each | DeepCopyContextTest outcomeOf: shared ]) asArray)
 ]
 
@@ -155,11 +155,11 @@ DeepCopyContextTest >> testAFamilyMemberCopiesWhatItAllocatesAndReads [
 	| shared |
 	shared := SharedRegion create allocateDuring: [ OrderedCollection with: 1 ].
 	self
-		assert: #(#copied #copied #copied)
+		assert: #(#copied #copied #copied) asArray
 		equals: (Transaction atomic: [
 			(#(1 2 3) parallelCollect: [ :each | DeepCopyContextTest freshOutcome ]) asArray ]).
 	self
-		assert: #(#copied #copied #copied)
+		assert: #(#copied #copied #copied) asArray
 		equals: (Transaction atomic: [
 			(#(1 2 3) parallelCollect: [ :each | DeepCopyContextTest outcomeOf: shared ]) asArray ])
 ]
@@ -203,9 +203,9 @@ DeepCopyContextTest >> testAWriteLeaseAndAReadOnlyLeaseCopyWhatTheyLend [
 		observed value ].
 	self assert: #copied equals: written.
 	self assert: #copied equals: read first.
-	self assert: #(1 2) equals: (read at: 2).
+	self assert: #(1 2) asArray equals: (read at: 2).
 	self assert: 1 equals: read last.
-	self assert: #(1) equals: lent asArray
+	self assert: #(1) asArray equals: lent asArray
 ]
 
 { #category : #tests }
@@ -234,7 +234,7 @@ DeepCopyContextTest >> testAnOwnerWhoseObjectIsLentFaultsOnItsCopy [
 		scope join ].
 	copy := holder deepCopy.
 	self deny: copy first == lent.
-	self assert: #(1 2) equals: copy first asArray.
+	self assert: #(1 2) asArray equals: copy first asArray.
 	flag at: 1 put: nil.
 	flag at: 2 put: nil.
 	TaskScope run: [ :scope |
@@ -287,7 +287,7 @@ DeepCopyContextTest >> testARangeLeaseAdmitsTheCopyOfWhatItCoversWhole [
 				under: (BorrowRequest exclusive: (footprints at: 4)) }.
 		scope join.
 		observations collect: [ :each | each value ] ].
-	self assert: #(#refused #copied #refused #copied) equals: seen.
+	self assert: #(#refused #copied #refused #copied) asArray equals: seen.
 	self assert: #written equals: (part at: 1)
 ]
 
@@ -307,7 +307,7 @@ DeepCopyContextTest >> testAnIssuerThatLendsOnFaultsAndAReturnedLeaseIsRefused [
 			under: (BorrowRequest exclusive: region control wholeRegionFootprint delegation: #partition).
 		scope join.
 		observed value ].
-	self assert: #(#copied #suspended #copied #refused) equals: seen.
+	self assert: #(#copied #suspended #copied #refused) asArray equals: seen.
 	self assert: #copied equals: (self class outcomeOf: lent)
 ]
 

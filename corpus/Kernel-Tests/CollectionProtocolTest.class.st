@@ -86,9 +86,9 @@ CollectionProtocolTest >> testCombinedEnumerations [
 	| var result |
 	result := self oc collect: [ :each | each * 2 ] thenSelect: [ :each | each > 5 ].
 	self assert: OrderedCollection equals: result class.
-	self assert: #(6 8 10) equals: result asArray.
+	self assert: #(6 8 10) asArray equals: result asArray.
 	result := self oc select: [ :each | each > 2 ] thenCollect: [ :each | each * 2 ].
-	self assert: #(6 8 10) equals: result asArray
+	self assert: #(6 8 10) asArray equals: result asArray
 ]
 
 { #category : #tests }
@@ -96,11 +96,11 @@ CollectionProtocolTest >> testFlatCollectAndFlattened [
 	| var result |
 	result := #(1 2) flatCollect: [ :each | Array with: each with: each * 10 ].
 	self assert: Array equals: result class.
-	self assert: #(1 10 2 20) equals: result.
+	self assert: #(1 10 2 20) asArray equals: result.
 	result := (OrderedCollection withAll: #(1 2)) flatCollect: [ :each | Array with: each ].
 	self assert: OrderedCollection equals: result class.
-	self assert: #(1 2 3 4 'five' #six) equals: #(1 #(2 #(3 4)) 'five' #six) flattened.
-	self assert: #(1 2 3) equals: (OrderedCollection with: 1 with: (Set with: 2) with: #(3)) flattened
+	self assert: #(1 2 3 4 'five' #six) asArray equals: #(1 #(2 #(3 4)) 'five' #six) flattened.
+	self assert: #(1 2 3) asArray equals: (OrderedCollection with: 1 with: (Set with: 2) with: #(3)) flattened
 ]
 
 { #category : #tests }
@@ -109,24 +109,24 @@ CollectionProtocolTest >> testGroupedBy [
 	groups := self oc groupedBy: [ :each | each odd ].
 	self assert: Dictionary equals: groups class.
 	self assert: OrderedCollection equals: (groups at: true) class.
-	self assert: #(3 1 1 5) equals: (groups at: true) asArray.
-	self assert: #(4) equals: (groups at: false) asArray.
-	self assert: #(4) equals: ((#(4 5) groupedBy: [ :each | each even ]) at: true)
+	self assert: #(3 1 1 5) asArray equals: (groups at: true) asArray.
+	self assert: #(4) asArray equals: (groups at: false) asArray.
+	self assert: #(4) asArray equals: ((#(4 5) groupedBy: [ :each | each even ]) at: true)
 ]
 
 { #category : #tests }
 CollectionProtocolTest >> testSetOperations [
 	| var result |
-	self assert: #(3 4 5) equals: (self oc difference: #(1 9)) asArray.
+	self assert: #(3 4 5) asArray equals: (self oc difference: #(1 9)) asArray.
 	result := self oc intersection: #(5 1 7).
 	self assert: OrderedCollection equals: result class.
-	self assert: #(1 5) equals: result asArray.
+	self assert: #(1 5) asArray equals: result asArray.
 	result := self oc union: #(9 3 2).
-	self assert: #(3 1 4 5 9 2) equals: result asArray.
+	self assert: #(3 1 4 5 9 2) asArray equals: result asArray.
 	result := (Set withAll: #(1 2 3)) union: #(3 4).
 	self assert: Set equals: result class.
 	self assert: 4 equals: result size.
-	self assert: #(2) equals: ((Set withAll: #(1 2)) intersection: #(2 3)) asArray
+	self assert: #(2) asArray equals: ((Set withAll: #(1 2)) intersection: #(2 3)) asArray
 ]
 
 { #category : #tests }
@@ -137,8 +137,8 @@ CollectionProtocolTest >> testConversions [
 	self assert: #[3 1 4 1 5] equals: self oc asByteArray.
 	sorted := self oc asSortedCollection.
 	self assert: SortedCollection equals: sorted class.
-	self assert: #(1 1 3 4 5) equals: sorted asArray.
-	self assert: #(5 4 3 1 1) equals: (self oc asSortedCollection: [ :a :b | a > b ]) asArray.
+	self assert: #(1 1 3 4 5) asArray equals: sorted asArray.
+	self assert: #(5 4 3 1 1) asArray equals: (self oc asSortedCollection: [ :a :b | a > b ]) asArray.
 	self assert: 1 equals: ((OrderedCollection with: #a -> 1) asDictionary at: #a).
 	self assert: self oc equals: self oc rehash
 ]
@@ -154,9 +154,9 @@ CollectionProtocolTest >> testRehashPlacesTheMembersAgain [
 
 { #category : #tests }
 CollectionProtocolTest >> testWithWithWithWith [
-	self assert: #(1 2 3 4) equals: (OrderedCollection with: 1 with: 2 with: 3 with: 4) asArray.
+	self assert: #(1 2 3 4) asArray equals: (OrderedCollection with: 1 with: 2 with: 3 with: 4) asArray.
 	self assert: 3 equals: (Set with: 1 with: 2 with: 3 with: 3) size.
-	self assert: #(0 0 0) equals: (Array new: 3 withAll: 0)
+	self assert: #(0 0 0) asArray equals: (Array new: 3 withAll: 0)
 ]
 
 { #category : #tests }
@@ -189,54 +189,54 @@ CollectionProtocolTest >> testRangeEnumerations [
 	| var seen |
 	seen := OrderedCollection new.
 	self oc from: 2 to: 4 do: [ :each | seen add: each ].
-	self assert: #(1 4 1) equals: seen asArray.
+	self assert: #(1 4 1) asArray equals: seen asArray.
 	seen := OrderedCollection new.
 	#(7 8 9) from: 2 to: 3 keysAndValuesDo: [ :i :each | seen add: i -> each ].
 	self assert: (Array with: 2 -> 8 with: 3 -> 9) equals: seen asArray.
 	seen := OrderedCollection new.
 	#(1 2 3 4 5) pairsDo: [ :a :b | seen add: a + b ].
-	self assert: #(3 7) equals: seen asArray.
-	self assert: #(11 22) equals: (#(10 20) withIndexCollect: [ :each :i | each + i ]).
-	self assert: #(11 22) equals: (#(10 20) collectWithIndex: [ :each :i | each + i ]).
+	self assert: #(3 7) asArray equals: seen asArray.
+	self assert: #(11 22) asArray equals: (#(10 20) withIndexCollect: [ :each :i | each + i ]).
+	self assert: #(11 22) asArray equals: (#(10 20) collectWithIndex: [ :each :i | each + i ]).
 	self assert: OrderedCollection equals: ((OrderedCollection withAll: #(1)) withIndexCollect: [ :e :i | i ]) class
 ]
 
 { #category : #tests }
 CollectionProtocolTest >> testPartialCopies [
-	self assert: #(3 1) equals: (#(3 1 4 1 5) first: 2).
-	self assert: #(1 5) equals: (#(3 1 4 1 5) last: 2).
-	self assert: #(4 1 5) equals: (#(3 1 4 1 5) allButFirst: 2).
-	self assert: #(3 1 4) equals: (#(3 1 4 1 5) allButLast: 2).
-	self assert: #() equals: (#(3 1) allButFirst: 5).
-	self assert: #() equals: (#(3 1) allButLast: 5).
+	self assert: #(3 1) asArray equals: (#(3 1 4 1 5) first: 2).
+	self assert: #(1 5) asArray equals: (#(3 1 4 1 5) last: 2).
+	self assert: #(4 1 5) asArray equals: (#(3 1 4 1 5) allButFirst: 2).
+	self assert: #(3 1 4) asArray equals: (#(3 1 4 1 5) allButLast: 2).
+	self assert: #() asArray equals: (#(3 1) allButFirst: 5).
+	self assert: #() asArray equals: (#(3 1) allButLast: 5).
 	self should: [ #(3 1) first: 3 ] raise: Error.
 	self assert: OrderedCollection equals: (self oc first: 2) class.
-	self assert: #(3) equals: (#(3 1 4 1 5) copyUpTo: 1).
-	self assert: #(3 1 4 1 5) equals: (#(3 1 4 1 5) copyUpTo: 9).
-	self assert: #(4 1 5) equals: (#(3 1 4 1 5) copyAfter: 1).
-	self assert: #() equals: (#(3 1 4 1 5) copyAfter: 9).
-	self assert: #(3 1 4) equals: (#(3 1 4 1 5) copyUpToLast: 1).
-	self assert: #(3 1 4 1 5) equals: (#(3 1 4 1 5) copyUpToLast: 9).
-	self assert: #(5) equals: (#(3 1 4 1 5) copyAfterLast: 1).
-	self assert: #() equals: (#(3 1 4 1 5) copyAfterLast: 9)
+	self assert: #(3) asArray equals: (#(3 1 4 1 5) copyUpTo: 1).
+	self assert: #(3 1 4 1 5) asArray equals: (#(3 1 4 1 5) copyUpTo: 9).
+	self assert: #(4 1 5) asArray equals: (#(3 1 4 1 5) copyAfter: 1).
+	self assert: #() asArray equals: (#(3 1 4 1 5) copyAfter: 9).
+	self assert: #(3 1 4) asArray equals: (#(3 1 4 1 5) copyUpToLast: 1).
+	self assert: #(3 1 4 1 5) asArray equals: (#(3 1 4 1 5) copyUpToLast: 9).
+	self assert: #(5) asArray equals: (#(3 1 4 1 5) copyAfterLast: 1).
+	self assert: #() asArray equals: (#(3 1 4 1 5) copyAfterLast: 9)
 ]
 
 { #category : #tests }
 CollectionProtocolTest >> testCopyReplacing [
-	self assert: #(3 4 5) equals: (#(3 1 4 1 5) copyWithout: 1).
-	self assert: #(3 9 9 4 9 9 5) equals: (#(3 1 4 1 5) copyReplaceAll: #(1) with: #(9 9)).
-	self assert: #(1 1 1) equals: (#(1 1 1 1 1 1) copyReplaceAll: #(1 1) with: #(1)).
-	self assert: #(3 1) equals: (#(3 1) copyReplaceAll: #() with: #(9)).
-	self assert: #(3 7 8 1 5) equals: (#(3 1 4 1 5) copyReplaceFrom: 2 to: 3 with: #(7 8)).
-	self assert: #(0 3 1) equals: (#(3 1) copyReplaceFrom: 1 to: 0 with: #(0)).
-	self assert: #(3 1 0) equals: (#(3 1) copyReplaceFrom: 3 to: 2 with: #(0)).
+	self assert: #(3 4 5) asArray equals: (#(3 1 4 1 5) copyWithout: 1).
+	self assert: #(3 9 9 4 9 9 5) asArray equals: (#(3 1 4 1 5) copyReplaceAll: #(1) with: #(9 9)).
+	self assert: #(1 1 1) asArray equals: (#(1 1 1 1 1 1) copyReplaceAll: #(1 1) with: #(1)).
+	self assert: #(3 1) asArray equals: (#(3 1) copyReplaceAll: #() with: #(9)).
+	self assert: #(3 7 8 1 5) asArray equals: (#(3 1 4 1 5) copyReplaceFrom: 2 to: 3 with: #(7 8)).
+	self assert: #(0 3 1) asArray equals: (#(3 1) copyReplaceFrom: 1 to: 0 with: #(0)).
+	self assert: #(3 1 0) asArray equals: (#(3 1) copyReplaceFrom: 3 to: 2 with: #(0)).
 	self should: [ #(3 1) copyReplaceFrom: 4 to: 3 with: #(0) ] raise: SubscriptOutOfBounds.
 	self should: [ #(3 1) copyReplaceFrom: 1 to: 3 with: #(0) ] raise: SubscriptOutOfBounds.
-	self assert: #(3 0 0 1 5) equals: (#(3 1 4 1 5) copyReplaceFrom: 2 to: 3 withObject: 0).
-	self assert: #(3 0 4 0 5) equals: (#(3 1 4 1 5) copyReplacing: 1 withObject: 0).
-	self assert: #(3 0 4 0 5) equals: (#(3 1 4 1 5) copyReplacing: 1 with: 0).
+	self assert: #(3 0 0 1 5) asArray equals: (#(3 1 4 1 5) copyReplaceFrom: 2 to: 3 withObject: 0).
+	self assert: #(3 0 4 0 5) asArray equals: (#(3 1 4 1 5) copyReplacing: 1 withObject: 0).
+	self assert: #(3 0 4 0 5) asArray equals: (#(3 1 4 1 5) copyReplacing: 1 with: 0).
 	self assert: OrderedCollection equals: (self oc copyReplaceAll: #(1) with: #(2)) class.
-	self assert: #(5 1 4 1 3) equals: #(3 1 4 1 5) reverse
+	self assert: #(5 1 4 1 3) asArray equals: #(3 1 4 1 5) reverse
 ]
 
 { #category : #tests }
@@ -244,13 +244,13 @@ CollectionProtocolTest >> testReplacingInPlace [
 	| array |
 	array := Array new: 5.
 	array atAllPut: 0.
-	self assert: #(0 0 0 0 0) equals: array.
+	self assert: #(0 0 0 0 0) asArray equals: array.
 	array atAll: #(1 3) put: 7.
-	self assert: #(7 0 7 0 0) equals: array.
+	self assert: #(7 0 7 0 0) asArray equals: array.
 	array replaceFrom: 4 to: 5 with: #(8 9).
-	self assert: #(7 0 7 8 9) equals: array.
+	self assert: #(7 0 7 8 9) asArray equals: array.
 	self should: [ array replaceFrom: 1 to: 2 with: #(1) ] raise: InvalidArgument.
 	array replaceFrom: 1 to: 2 withObject: 6.
-	self assert: #(6 6 7 8 9) equals: array.
+	self assert: #(6 6 7 8 9) asArray equals: array.
 	self should: [ #(1 2) atAllPut: 0 ] raise: Error
 ]

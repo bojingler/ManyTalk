@@ -102,7 +102,7 @@ WeakArrayTest >> testNilEmptiesASlot [
 	self assert: (array at: 1) isNil.
 	self assert: (array includes: nil).
 	self assert: (array indexOf: nil) equals: 1.
-	self assert: (self elementsOf: array) equals: #(nil nil).
+	self assert: (self elementsOf: array) equals: #(nil nil) asArray.
 	self deny: ((WeakArray with: a) includes: nil).
 	self assert: ((WeakArray withAll: #(nil)) at: 1) isNil
 ]
@@ -158,7 +158,7 @@ WeakArrayTest >> testDerivedCollectionsAreStrongSnapshots [
 	a := WeakElementFixture number: 1.
 	b := WeakElementFixture number: 5.
 	array := WeakArray with: a with: nil with: b.
-	self assert: (array collect: [ :each | each isNil ifTrue: [ 0 ] ifFalse: [ each number ] ]) equals: #(1 0 5).
+	self assert: (array collect: [ :each | each isNil ifTrue: [ 0 ] ifFalse: [ each number ] ]) equals: #(1 0 5) asArray.
 	self assert: (array collect: [ :each | each ]) class == Array.
 	self assert: (array select: [ :each | each notNil ]) equals: { a. b }.
 	self assert: (array select: [ :each | each notNil ]) class == Array.

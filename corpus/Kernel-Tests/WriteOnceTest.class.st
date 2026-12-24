@@ -138,7 +138,7 @@ WriteOnceTest >> testTheRestrictionEndsWithTheRuleAndHoldsItAfterAResume [
 		resumed := Warning signal: Transaction restrictsEffects printString.
 		{ resumed. [ OwnedRegion create. #created ] on: TransactionEffectError do: [ :e | e return: #refused ] } asReadOnlyCopy ].
 	self deny: Transaction restrictsEffects.
-	self assert: #(#resumed #refused) equals: ([ w value ]
+	self assert: #(#resumed #refused) asArray equals: ([ w value ]
 		on: Warning
 		do: [ :e |
 			log add: e messageText; add: Transaction restrictsEffects; add: (SharedStorage size: 1 initial: 7) size.
@@ -164,11 +164,11 @@ WriteOnceTest >> testARuleMayRunATransactionAndDeferABlock [
 		Transcript flush.
 		(#(1 2) parallelCollect: [ :each | each * 10 ]) asArray asReadOnlyCopy ].
 	outside := WriteOnce rule: rule.
-	self assert: #(10 20) equals: outside value.
+	self assert: #(10 20) asArray equals: outside value.
 	self assert: 1 equals: (cell at: 1).
 	self assert: 1 equals: (cell at: 2).
 	inside := WriteOnce rule: rule.
-	self assert: #(10 20) equals: (Transaction atomic: [ inside value ]).
+	self assert: #(10 20) asArray equals: (Transaction atomic: [ inside value ]).
 	self assert: 2 equals: (cell at: 1).
 	self assert: 2 equals: (cell at: 2)
 ]
@@ -201,7 +201,7 @@ WriteOnceTest >> testARuleIsRefusedWhatATransactionIsRefusedInPart [
 			under: (BorrowRequest exclusive: cells).
 		scope join.
 		fork value ].
-	self assert: #(#refused false true) equals: answer
+	self assert: #(#refused false true) asArray equals: answer
 ]
 
 { #category : #'tests - rules' }

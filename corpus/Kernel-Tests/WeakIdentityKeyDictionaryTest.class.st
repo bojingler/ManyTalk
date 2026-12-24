@@ -237,10 +237,10 @@ WeakIdentityKeyDictionaryTest >> testDerivedCollectionsAreStrongSnapshots [
 	self assert: dictionary keys class == Array.
 	self assert: dictionary keys sorted equals: { a. b }.
 	self assert: dictionary values class == Array.
-	self assert: dictionary values sorted equals: #(10 50).
+	self assert: dictionary values sorted equals: #(10 50) asArray.
 	self assert: dictionary associations class == Array.
 	self assert: (dictionary associations includes: a -> 10).
-	self assert: dictionary asArray sorted equals: #(10 50).
+	self assert: dictionary asArray sorted equals: #(10 50) asArray.
 	self assert: dictionary species == IdentityDictionary.
 	self assert: dictionary copy class == WeakIdentityKeyDictionary
 ]
@@ -368,8 +368,8 @@ WeakIdentityKeyDictionaryTest >> testSimulatedClearsThroughTheWholeTable [
 	self deny: dictionary isEmpty.
 	self assert: (self keysOf: dictionary) equals: kept.
 	self assert: dictionary keys sorted equals: kept.
-	self assert: dictionary values sorted equals: #(20 40 60 80 100 120).
-	self assert: (dictionary associations collect: [ :each | each value ]) sorted equals: #(20 40 60 80 100 120).
+	self assert: dictionary values sorted equals: #(20 40 60 80 100 120) asArray.
+	self assert: (dictionary associations collect: [ :each | each value ]) sorted equals: #(20 40 60 80 100 120) asArray.
 	self assert: (dictionary collect: [ :value | value + 1 ]) size equals: 6.
 	self assert: (dictionary detect: [ :value | value = 40 ]) equals: 40.
 	copy := dictionary copy.
@@ -495,7 +495,7 @@ WeakIdentityKeyDictionaryTest >> testACollectionClearsTheEntriesWhoseKeysNothing
 	self assert: (kept allSatisfy: [ :each | (dictionary at: each) first == each ]).
 	self assert: (self keysOf: dictionary) equals: kept.
 	self assert: dictionary keys sorted equals: kept.
-	self assert: (dictionary values collect: [ :each | each last ]) sorted equals: #(2 4 6 8 10 12).
+	self assert: (dictionary values collect: [ :each | each last ]) sorted equals: #(2 4 6 8 10 12) asArray.
 	self assert: (self clearedOrRemovedIn: dictionary) equals: 6.
 	copy := dictionary copy.
 	self assert: copy size equals: 6.
@@ -569,8 +569,8 @@ WeakIdentityKeyDictionaryTest >> testEveryPathRunsAfterRealClearsThroughTheWhole
 	self assert: dictionary size equals: 6.
 	self deny: dictionary isEmpty.
 	self assert: (self keysOf: dictionary) equals: kept.
-	self assert: dictionary values sorted equals: #(20 40 60 80 100 120).
-	self assert: (dictionary associations collect: [ :each | each value ]) sorted equals: #(20 40 60 80 100 120).
+	self assert: dictionary values sorted equals: #(20 40 60 80 100 120) asArray.
+	self assert: (dictionary associations collect: [ :each | each value ]) sorted equals: #(20 40 60 80 100 120) asArray.
 	self assert: (dictionary collect: [ :value | value + 1 ]) size equals: 6.
 	copy := dictionary copy.
 	self assert: copy size equals: 6.
@@ -681,13 +681,13 @@ WeakIdentityKeyDictionaryTest >> testTheDerivedOperationsWorkOnTheValues [
 	b := WeakElementFixture number: 2.
 	dictionary := WeakIdentityKeyDictionary new.
 	dictionary at: a put: 10; at: b put: 20.
-	self assert: #(10 20 30) equals: (dictionary union: #(30 10)) sorted.
+	self assert: #(10 20 30) asArray equals: (dictionary union: #(30 10)) sorted.
 	common := dictionary intersection: #(20 40).
 	self assert: IdentityDictionary equals: common class.
 	self assert: 1 equals: common size.
 	self assert: 20 equals: (common at: b).
-	self assert: #(10 11 20 21) equals: (dictionary flatCollect: [ :each | Array with: each with: each + 1 ]) sorted.
-	self assert: #(10 20) equals: ((dictionary groupedBy: [ :each | each > 5 ]) at: true) sorted.
+	self assert: #(10 11 20 21) asArray equals: (dictionary flatCollect: [ :each | Array with: each with: each + 1 ]) sorted.
+	self assert: #(10 20) asArray equals: ((dictionary groupedBy: [ :each | each > 5 ]) at: true) sorted.
 	snapshot := dictionary asDictionary.
 	self assert: IdentityDictionary equals: snapshot class.
 	self assert: 20 equals: (snapshot at: b)

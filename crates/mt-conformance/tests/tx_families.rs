@@ -1940,7 +1940,7 @@ fn family_workload(
                            p ]. \
                        (cells at: 1) + (cells at: 2) = 0 \
                            ifFalse: [ Error signal: 'the parent saw a torn fold' ]. \
-                       answers = #(0 1 2) \
+                       answers = #(0 1 2) asArray \
                            ifFalse: [ Error signal: 'the answers out of logical order' ] ] ] \
                        on: Error do: [ :e | count := count + 1. e return: nil ] ]. \
                count ] future ]. \

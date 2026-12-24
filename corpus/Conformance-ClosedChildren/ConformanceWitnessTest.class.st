@@ -340,7 +340,7 @@ ConformanceWitnessTest >> testAContradictedSummaryReexecutesTheCandidate [
 		self assert: #done equals: task observation value ].
 	self assert: { 5 } equals: (self entriesOf: log).
 	self assert: 5 equals: (out at: 1).
-	self assert: #(#'c1Read058 0' #'c1Read058 5') equals: (self notesBeginningWith: 'c1Read058 ').
+	self assert: #(#'c1Read058 0' #'c1Read058 5') asArray equals: (self notesBeginningWith: 'c1Read058 ').
 	self assertPassOf: #c1Starts058 occurrence: 1 before: #'c1Read058 0' occurrence: 1.
 	self assertPassOf: #'c1Read058 0' occurrence: 1 before: #c0Wrote058 occurrence: 1.
 	self assertPassOf: #c0Wrote058 occurrence: 1 before: #childInvalidated occurrence: 1.

@@ -229,9 +229,9 @@ CorpusParseTest >> constraintsOf: aDefinition [
 CorpusParseTest >> constraintsOfClass: aClass [
 	"The constraints the class's value descriptor holds, as { field. constraint } pairs."
 	| descriptor pairs |
-	aClass isValueClass ifFalse: [ ^ #() ].
+	aClass isValueClass ifFalse: [ ^ Array new: 0 ].
 	descriptor := aClass valueDescriptor.
-	descriptor isNil ifTrue: [ ^ #() ].
+	descriptor isNil ifTrue: [ ^ Array new: 0 ].
 	pairs := OrderedCollection new.
 	descriptor fieldNames with: descriptor constraints do: [ :field :constraint |
 		constraint isNil ifFalse: [ pairs add: (Array with: field asSymbol with: constraint asSymbol) ] ].

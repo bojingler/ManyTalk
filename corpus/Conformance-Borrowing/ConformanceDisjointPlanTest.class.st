@@ -56,14 +56,14 @@ ConformanceDisjointPlanTest >> testOverlappingDisjointPlanIsRefusedBeforeAnyCall
 			raise: InvalidFootprint.
 		self assert: #open equals: scope state ].
 	self assert: before equals: self ledgerFootprint.
-	self assert: #() equals: (self entriesOf: log).
+	self assert: #() asArray equals: (self entriesOf: log).
 	data at: 2 put: #owner.
 	data at: 3 put: #owner.
 	self assert: #owner equals: (data at: 2).
 	#(1 3)
 		parallelDo: [ :start | data at: start put: start. data at: start + 1 put: start ]
 		under: (BorrowRequest exclusiveEach: { first. second }).
-	self assert: #(1 1 3 3) equals: data
+	self assert: #(1 1 3 3) asArray equals: data
 ]
 
 { #category : #tests }
@@ -93,9 +93,9 @@ ConformanceDisjointPlanTest >> testAnEmptyRangeIsLentBesideItsWholeObject [
 							in: log ] ] ]
 		under: (BorrowRequest exclusiveEach: { whole. empty }).
 	self
-		assert: #(#OwnershipError #OwnershipError #OwnershipError #OwnershipError)
+		assert: #(#OwnershipError #OwnershipError #OwnershipError #OwnershipError) asArray
 		equals: (self entriesOf: log).
-	self assert: #(10 20 30 40) equals: data
+	self assert: #(10 20 30 40) asArray equals: data
 ]
 
 { #category : #tests }
@@ -175,7 +175,7 @@ ConformanceDisjointPlanTest >> testSequentialLendingNeverOverlapsItsGrants [
 	trace := RuntimeDiagnostics checkpointTrace.
 	grants := (1 to: trace size) select: [ :k | (trace at: k) == #leaseGranted ].
 	returns := (1 to: trace size) select: [ :k | (trace at: k) == #leaseReturned ].
-	self assert: #(#ok #ok #ok #ok) equals: (self entriesOf: log).
+	self assert: #(#ok #ok #ok #ok) asArray equals: (self entriesOf: log).
 	self assert: 10 equals: (account at: 2).
 	self assert: 0 equals: (account at: 1).
 	self assert: 4 equals: grants size.

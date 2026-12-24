@@ -56,7 +56,7 @@ Example07ValueVersions >> testValueVersionWorkflow [
 	self deny: version2 == version1.
 	self deny: version2 valueDescriptor == oldDescriptor.
 	self deny: version2 valueDescriptor domain == oldDescriptor domain.
-	self assert: version2 valueDescriptor fieldNames = #(amount currency scale).
+	self assert: version2 valueDescriptor fieldNames = #(amount currency scale) asArray.
 	self assert: version1 valueDescriptor == oldDescriptor.
 	self assert: (Smalltalk at: #ExampleMoney) == version1.
 	"Step 3: the inherited value protocol is all this version needs here. Constructing a

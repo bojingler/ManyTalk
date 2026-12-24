@@ -44,6 +44,6 @@ ConformanceAuthorityPlanTest >> testTransactionOrderDoesNotOverrideTheAcceptedPl
 						storage at: 2 put: 99.
 						#updated ] ]
 			under: disjointPlan ].
-	self assert: answers = #(#denied #updated).
+	self assert: answers = #(#denied #updated) asArray.
 	self assert: (storage at: 2) = 99
 ]

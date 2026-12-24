@@ -182,8 +182,8 @@ PolicyRulesTest >> testMessagesCarryLineAndColumn [
 	source := 'foo' , (String withAll: { Character lf. Character tab }) , '^ 1.' , (String withAll: { Character lf. Character tab }) , 'self bar'.
 	error := self violationIn: source.
 	self assert: error messageText equals: '3:2: statement after ^ is unreachable (ManyTalk policy, ADR-004)'.
-	self assert: (Array with: error line with: error column) equals: #(3 2).
-	self assert: (Array with: error start with: error end) equals: #(11 19).
+	self assert: (Array with: error line with: error column) equals: #(3 2) asArray.
+	self assert: (Array with: error start with: error end) equals: #(11 19) asArray.
 	self assert: error isBindingRule not.
 	self assert: (PolicyError syntaxPolicyRules includes: error rule).
 	self assert: PolicyError bindingRules size equals: 6.

@@ -303,7 +303,7 @@ ConformanceTransactionExportTest >> testARunTimeDeclaredSchemaIsValidatedBeforeT
 		self failureNamed: name superclass: #IdentityObject instVars: #(#messageText #code) schema: (self schema187) }
 			collect: [ :definition | ConformanceTransactionExportTest faultOf: [ Behavior primDefine: definition ] ].
 	self
-		assert: #(#InvalidDeclaration #InvalidDeclaration #InvalidDeclaration #InvalidDeclaration #InvalidDeclaration #InvalidDeclaration #InvalidDeclaration)
+		assert: #(#InvalidDeclaration #InvalidDeclaration #InvalidDeclaration #InvalidDeclaration #InvalidDeclaration #InvalidDeclaration #InvalidDeclaration) asArray
 		equals: refusals.
 	self assert: epoch equals: RuntimeDiagnostics codeModificationEpoch.
 	self assert: subclasses equals: Error subclasses size.

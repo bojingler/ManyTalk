@@ -61,8 +61,8 @@ ManifestBuilderTest >> testManifestsClassifyDependenciesAndPropagateFromNestedBl
 	self assert: inner manifest homeSelector equals: #foo:.
 	self assert: inner manifest homeDepth equals: 2.
 	self deny: inner manifest hasNonLocalReturn.
-	self assert: inner manifest immutableBindings equals: #(#(#x 1 0) #(#arg 2 0)).
-	self assert: inner manifest mutableCells equals: #(#(#tmp 2 1)).
+	self assert: inner manifest immutableBindings equals: { #(#x 1 0) asArray. #(#arg 2 0) asArray }.
+	self assert: inner manifest mutableCells equals: { #(#tmp 2 1) asArray }.
 	self assert: inner manifest referencesSelf.
 	"A block that uses nothing from outside has an empty manifest; an unused outer variable is not
 	captured (§6.8.3)."
@@ -110,7 +110,7 @@ ManifestBuilderTest >> testTemporarySlotKinds [
 	| model closure code |
 	model := self compile: 'foo: a | var t | 1 to: 2 do: [ :i | t := i ]. [ :b | t := b ] value: a. ^ [ :c | | u | u := c ]'.
 	self assert: (model temps collect: [ :each | Array with: each name with: each kind ])
-		equals: #(#(#a #argument) #(#t #temporary) #(#i #binding) #(#b #binding)).
+		equals: { #(#a #argument) asArray. #(#t #temporary) asArray. #(#i #binding) asArray. #(#b #binding) asArray }.
 	self assert: model numArgs equals: 1.
 	self assert: model numTemps equals: 4.
 	closure := (self blocksOf: model) first.
@@ -119,8 +119,8 @@ ManifestBuilderTest >> testTemporarySlotKinds [
 	self assert: closure temps first kind equals: #argument.
 	self assert: (closure temps at: 2) kind equals: #binding.
 	code := self mnemonicsOf: model bytecodes.
-	self assert: (code includes: #(#popBindTemporary 2)).
-	self assert: (code includes: #(#popBindTemporary 3)).
+	self assert: (code includes: { #popBindTemporary. 2 }).
+	self assert: (code includes: { #popBindTemporary. 3 }).
 	self deny: (code anySatisfy: [ :each |
 		(#(#storeTemporary #popStoreTemporary) includes: each first) and: [ #(2 3) includes: (each at: 2) ] ])
 ]

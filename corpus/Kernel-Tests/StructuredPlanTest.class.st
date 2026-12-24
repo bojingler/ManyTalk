@@ -67,7 +67,7 @@ StructuredPlanTest >> testAForkHoldsItsLeasesByName [
 				borrowing: { BorrowRequest exclusive: range }
 				allocating: { AllocationRequest into: destination named: #growth }).
 		scope join ].
-	self assert: #(2 true true true #KeyNotFound 3) equals: (self cellsOf: log).
+	self assert: #(2 true true true #KeyNotFound 3) asArray equals: (self cellsOf: log).
 	self assert: #lent equals: (data at: 1).
 	self assert: before equals: self liveLeases
 ]
@@ -141,12 +141,12 @@ StructuredPlanTest >> testASealedDestinationRefusesTheCollection [
 		equals: ([ #(1 2) parallelDo: [ :i | log at: i put: #ran ] under: (AllocationRequest into: region named: #growth). #accepted ]
 			on: RegionSealed
 			do: [ :e | e return: #RegionSealed ]).
-	self assert: #(0 0) equals: { log at: 1. log at: 2 }.
+	self assert: #(0 0) asArray equals: { log at: 1. log at: 2 }.
 	unit unseal.
 	#(1 2)
 		parallelDo: [ :i :authority | log at: i put: ((authority allocationNamed: #growth) isKindOf: AllocationLease) ]
 		under: (AllocationRequest into: region named: #growth).
-	self assert: #(true true) equals: { log at: 1. log at: 2 }
+	self assert: #(true true) asArray equals: { log at: 1. log at: 2 }
 ]
 
 { #category : #tests }
@@ -164,7 +164,7 @@ StructuredPlanTest >> testAnEmptyOperationTakesWhatItsPlanWouldCover [
 	block := [ data ].
 	{ BorrowRequest exclusive: range. BorrowRequest readOnly: range. BorrowRequest sequential: range. BorrowRequest exclusiveEach: #() } do: [ :plan |
 		self assert: #() equals: (#() parallelDo: [ :i | data at: i put: i ] under: plan).
-		self assert: #() equals: (#() parallelCollect: [ :i | data at: i ] under: plan).
+		self assert: #() asArray equals: (#() parallelCollect: [ :i | data at: i ] under: plan).
 		self assert: data == (#() parallelReduceFixed: [ :a :b | a ] initial: data under: plan).
 		self should: [ #() parallelDo: [ :i | block value ] under: plan ] raise: BoundaryViolation ].
 	self should: [ #() parallelDo: [ :i | data at: i put: i ] ] raise: BoundaryViolation.
@@ -196,7 +196,7 @@ StructuredPlanTest >> testAnEmptyOperationIsRefusedWhereNoChildWouldBeAccepted [
 			outcomes at: i + 6 put: ((inputs at: i) parallelReduceFixed: [ :a :b | a ] initial: 7 under: private) ].
 		unit unseal ].
 	self
-		assert: #(#InvalidFootprint #InvalidFootprint #RegionSealed #RegionSealed #RegionSealed #RegionSealed 7 7)
+		assert: #(#InvalidFootprint #InvalidFootprint #RegionSealed #RegionSealed #RegionSealed #RegionSealed 7 7) asArray
 		equals: ((1 to: 8) collect: [ :i | outcomes at: i ]) asArray
 ]
 
@@ -269,7 +269,7 @@ StructuredPlanTest >> testAnInvocationThatCannotStartReturnsThePlansLeases [
 	self assert: #applicationExhaustion equals: failure operationFailures first reason.
 	self assert: before equals: self liveLeases.
 	1 to: 3 do: [ :i | data at: i put: #owner ].
-	self assert: #(#owner #owner #owner) equals: data
+	self assert: #(#owner #owner #owner) asArray equals: data
 ]
 
 { #category : #tests }

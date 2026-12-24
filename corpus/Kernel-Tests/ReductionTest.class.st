@@ -51,7 +51,7 @@ ReductionTest >> testAFailedNodeMakesItsDependentsUnrunnable [
 		on: ReductionFailure
 		do: [ :f | f return: f ].
 	self assert: #fixedTree equals: failure kind.
-	self assert: #(2) equals: failure positions.
+	self assert: #(2) asArray equals: failure positions.
 	self assert: 1 equals: (log at: 1).
 	self assert: 3 equals: (log at: 3).
 	self assert: (log at: 2) isNil
@@ -66,7 +66,7 @@ ReductionTest >> testTreeFailuresAreOrderedInPostorder [
 		on: ReductionFailure
 		do: [ :f | f return: f ].
 	self assert: #fixedTree equals: failure kind.
-	self assert: #(2) equals: failure positions
+	self assert: #(2) asArray equals: failure positions
 ]
 
 { #category : #tests }
@@ -77,7 +77,7 @@ ReductionTest >> testAnIntermediateMustCrossToItsConsumer [
 	failure := [ #(1 2) parallelReduceFixed: [ :a :b | OrderedCollection new ] initial: 0 ]
 		on: ReductionFailure
 		do: [ :f | f return: f ].
-	self assert: #(1) equals: failure positions.
+	self assert: #(1) asArray equals: failure positions.
 	self assert: #BoundaryViolation equals: failure failures first className
 ]
 
@@ -92,7 +92,7 @@ ReductionTest >> testTheRootMustCrossToTheInvoker [
 		do: [ :f | f return: f ].
 	self assert: #BoundaryViolation equals: failure failures first className.
 	root := #(1) parallelReduceFixed: [ :a :b | OrderedCollection new add: b; yourself ] initial: 0.
-	self assert: #(1) equals: root asArray
+	self assert: #(1) asArray equals: root asArray
 ]
 
 { #category : #tests }

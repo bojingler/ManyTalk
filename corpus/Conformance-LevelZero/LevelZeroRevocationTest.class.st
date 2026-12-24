@@ -175,7 +175,7 @@ LevelZeroRevocationTest >> testARevocationDropsTheInFlightAttemptBeforeTheLeaseR
 	self assert: (self delta: #rewinds from: before to: after) >= 1.
 	self assert: baseline equals: self liveLeases.
 	data at: 2 put: #owner.
-	self assert: #(#lent #owner) equals: data
+	self assert: #(#lent #owner) asArray equals: data
 ]
 
 { #category : #tests }
@@ -235,6 +235,6 @@ LevelZeroRevocationTest >> testAGrantResolvesTheOwnersInFlightAttemptFirst [
 	self runSchedule: script during: [
 		answer := (Task execute: [ LevelZeroRevocationTest lendAfterAttemptAs: 'owner192c' ]) observation value ].
 	after := RuntimeDiagnostics levelZero.
-	self assert: #(500500 #child #child) equals: answer.
+	self assert: #(500500 #child #child) asArray equals: answer.
 	self assert: (self delta: #accepted from: before to: after) >= 1
 ]

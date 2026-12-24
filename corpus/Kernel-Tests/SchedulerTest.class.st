@@ -211,7 +211,7 @@ SchedulerTest >> testOccurrenceIsAPositiveIntegerDeclaredOnce [
 	self should: [ script checkpoint: #a for: nil occurrence: #second ] raise: InvalidArgument.
 	script checkpoint: #a for: 'r' occurrence: 1.
 	[ script install.
-	  self assert: #(#a) equals: script remaining ] ensure: [ script uninstall ].
+	  self assert: #(#a) asArray equals: script remaining ] ensure: [ script uninstall ].
 	twice := ScheduleScript named: #declaredTwice.
 	twice checkpoint: #b for: 'r' occurrence: 1.
 	twice checkpoint: #b for: 'r' occurrence: 2.

@@ -7,18 +7,18 @@ Class {
 
 { #category : #tests }
 WebTextTest >> testSplitKeepsEmptyPieces [
-	self assert: (WebText split: 'a,b,,c' on: (Character value: 44)) equals: #('a' 'b' '' 'c').
-	self assert: (WebText split: '' on: (Character value: 44)) equals: #('').
-	self assert: (WebText split: 'abc' on: (Character value: 44)) equals: #('abc')
+	self assert: (WebText split: 'a,b,,c' on: (Character value: 44)) equals: #('a' 'b' '' 'c') asArray.
+	self assert: (WebText split: '' on: (Character value: 44)) equals: #('') asArray.
+	self assert: (WebText split: 'abc' on: (Character value: 44)) equals: #('abc') asArray
 ]
 
 { #category : #tests }
 WebTextTest >> testLinesDropCarriageReturns [
 	| text |
 	text := 'GET / HTTP/1.1', #[13 10] utf8Decoded, 'Host: x', #[13 10] utf8Decoded.
-	self assert: (WebText lines: text) equals: #('GET / HTTP/1.1' 'Host: x').
-	self assert: (WebText lines: 'a', #[10] utf8Decoded, 'b') equals: #('a' 'b').
-	self assert: (WebText lines: '') equals: #()
+	self assert: (WebText lines: text) equals: #('GET / HTTP/1.1' 'Host: x') asArray.
+	self assert: (WebText lines: 'a', #[10] utf8Decoded, 'b') equals: #('a' 'b') asArray.
+	self assert: (WebText lines: '') equals: #() asArray
 ]
 
 { #category : #tests }

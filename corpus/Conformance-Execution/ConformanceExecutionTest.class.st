@@ -33,14 +33,14 @@ ConformanceExecutionTest >> testMutationSurvivesException [
 			"The handler runs above the signal context (§5.1): the mutation is already
 			visible and the ensure: block has not run yet."
 			log add: #handler.
-			self assert: cell asArray = #(#before).
+			self assert: cell asArray = #(#before) asArray.
 			exception return: #handled ].
 	self assert: result == #handled.
 	"A language exception undoes no preceding ordinary mutation; the statement after the
 	signal never ran."
-	self assert: cell asArray = #(#before).
+	self assert: cell asArray = #(#before) asArray.
 	"Handler first, then the unwinding runs the ensure: block exactly once."
-	self assert: log asArray = #(#body #handler #ensure).
+	self assert: log asArray = #(#body #handler #ensure) asArray.
 	"retry re-evaluates the protected block without undoing the mutations of the earlier
 	attempts."
 	attempts := 0.
@@ -51,7 +51,7 @@ ConformanceExecutionTest >> testMutationSurvivesException [
 		on: Error
 		do: [ :exception | exception retry ].
 	self assert: attempts = 3.
-	self assert: cell asArray = #(#before 1 2 3)
+	self assert: cell asArray = #(#before 1 2 3) asArray
 ]
 
 { #category : #tests }
@@ -60,13 +60,13 @@ ConformanceExecutionTest >> testUnwindBlocksRunOnceAndOnlyWhenCurtailed [
 	log := OrderedCollection new.
 	"Normal completion: ensure: runs once, ifCurtailed: not at all (§8.3)."
 	self assert: ([ [ #value ] ifCurtailed: [ log add: #curtailed ] ] ensure: [ log add: #ensure ]) == #value.
-	self assert: log asArray = #(#ensure).
+	self assert: log asArray = #(#ensure) asArray.
 	"An exception return curtails both, innermost first; the handler has decided before
 	either runs."
 	[ [ [ Error signal: 'curtail' ] ifCurtailed: [ log add: #curtailed ] ] ensure: [ log add: #ensure ] ]
 		on: Error
 		do: [ :exception | log add: #handler. exception return: nil ].
-	self assert: log asArray = #(#ensure #handler #curtailed #ensure)
+	self assert: log asArray = #(#ensure #handler #curtailed #ensure) asArray
 ]
 
 { #category : #tests }
@@ -80,7 +80,7 @@ ConformanceExecutionTest >> testNonLocalReturnIntoDeadHomeSignalsCannotReturn [
 	[ [ escaped value: 2. log add: #notReached ] ensure: [ log add: #ensure ] ]
 		on: CannotReturn
 		do: [ :exception | log add: #handler. exception return: nil ].
-	self assert: log asArray = #(#handler #ensure).
+	self assert: log asArray = #(#handler #ensure) asArray.
 	"A home activation that is still live accepts the return."
 	self assert: (self returnThroughBlock: 7) = 7
 ]
