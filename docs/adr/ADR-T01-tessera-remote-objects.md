@@ -5645,7 +5645,9 @@ directory for a link in between led the operation elsewhere.
 - **Tests.** `mt-platform`'s `tests/dir.rs`: every operation, the refusals, a directory swapped for
   a link after it was opened, a swap in a loop beside the opens, a pipe, and on Windows a junction
   and the held names. `mt-net`'s `tests/data.rs`: an operation stays in the directory that was
-  granted when its path, or a directory of a file's path, becomes a link.
+  granted when its path, or a directory of a file's path, becomes a link. Both crates' tests passed on
+  macOS, on Linux and on Windows (x86-64; 2026-12-24). The cases that swap a directory for a link
+  while it is in use run on Unix alone; on Windows the junction and the held names stand for them.
 
 ## Implementation notes of slice tessera-hood-trust (H8, the trust suite, its keys by name and its carrier; T67 to T69; 2026-12-24 13:33 to 14:35)
 
