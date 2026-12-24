@@ -37,6 +37,7 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
 
 ### Changed
 
+- **0.9.2 accepted** (D216) and released; the roadmap moves to 0.10.0.
 - **An array literal is a value, and equals no mutable array** (§1.11; ADR-042). `#(1 2)` was a
   read-only `Array`, a new object wherever it was written. It is now an instance of `LiteralArray`, a
   value as a String or a Symbol is. What a program sees differently:
@@ -291,6 +292,14 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
   the script held the owner at one of its checkpoints after the last callback had settled, a request made
   there was consumed, and the collection answered its result.
 
+### Known limits
+
+Found while 0.9.2 was being tested, in 0.9.1 as well; 0.9.2's release page names them:
+- **A process that ends without claiming a transfer result does not cancel its producer** (§4.20.2,
+  §4.20.4), which runs to its end. Send the receiver `abandon` before the process ends.
+- **A failure of a parallel collection inside another one is reported without its cause** (§19.11.9):
+  `causes` is empty and `isTruncated` answers `false`.
+
 ## [0.9.2] - 2026-12-24
 
 ManyTalk 0.9.2, the 0.9 series' second patch release (the administrator's decision D215): main since
@@ -424,142 +433,45 @@ each with its SHA-256 beside it.
 
 ## [0.9.1] - 2026-12-23
 
-ManyTalk 0.9.1, the 0.9 series' patch release (the administrator's decision D213): main since 0.9.0,
-below. It fixes what 0.9.0 left and what the reviews of those fixes found, and brings nothing new.
-The cleanup of `ensure:` runs to its end when a cancellation waits, and a process that accepted a
-cancellation ends cancelled even where a handler outside the cleanup caught an error of it. An
-evaluation, an inspection, a test run and a browser tab answer at their limits beside a cleanup that
-never ends. Six references that a collection could leave stale are held now, five of them in every
-release since 0.1.0; the one a program could meet most easily gave a `ScopeFailure` a wrong `cause`
-when the memory was full. **Images of 0.9.0 run as they are**: image format 2, bytecode 2 and
-runtime layout 12, as in 0.9.0; the fixes of the library's own methods come with a rebuilt image
-(`manytalk build`, or `build --project` for an application's). For macOS on Apple Silicon and
-Windows 11 on x86_64. Built with rustc 1.100.1 (20ddd0171 2026-11-25) on both platforms; the
-archives `manytalk-0.9.1-macos-arm64.tar.gz` and `manytalk-0.9.1-windows-x86_64.zip`, which replace
-0.9.0's as the supported series' (D45), hold `manytalk` (`manytalk.exe` on Windows),
-`kernel.mtimage`, `corpus/`, `spec/`, `claude-code/`, `THIRD-PARTY-NOTICES.txt` and the documents,
-each with its SHA-256 beside it.
+ManyTalk 0.9.1 fixed what 0.9.0 left (the administrator's decision D213): cleanups run whole, a
+cancelled process stays cancelled, limits answer beside a cleanup that never ends, and six references
+that a collection could leave stale are held. Images of 0.9.0 run as they are: image format 2,
+bytecode 2 and runtime layout 12. For macOS on Apple Silicon and Windows 11 on x86_64; built with
+rustc 1.100.1; the archives replaced 0.9.0's (D45).
 
 ### Fixed
 
-- **`ensure:` runs its cleanup whole when a cancellation waits** (0.9.0's known limit, D209; §8.3,
-  §8.5; ADR-003's amendment of slice WS-EN). A cancellation accepted after the receiver of `ensure:`
-  had ended normally skipped the cleanup, or cut it off at its next send, in every release so far;
-  the cleanup now runs to its end and the process is cancelled after it, as when the receiver is left
-  by an error, by `^` or by the cancellation itself. A wait in a cleanup is therefore no
-  cancellation point, however the receiver ended, and **a cleanup that never ends cannot be
-  cancelled**. `ifCurtailed:` is as before.
-- **A handler outside a cancellation's cleanup no longer ends the cancellation** (D212; §8.3, §8.5;
-  ADR-003's amendment of slice WS-CX). When a cleanup that a cancellation runs signalled an error
-  and an `on:do:` outside that cleanup handled it, the process went on as if it had not been
-  cancelled, in every release so far. The handler still runs, but where it returns, falls off its
-  end, retries or retries with another block, the cancellation goes on: its value is dropped,
-  nothing is evaluated again, the remaining cleanups run and the process is cancelled. So it is for
-  `^` out of such a cleanup, and inside a transaction, which is then rolled back where it was
-  committed before. A handler inside the cleanup is as before, and so is an error that nothing
-  handles: the process fails. The failure of a `TaskScope`, a parallel collection or a transaction
-  whose cleanup failed still takes the cancellation's place, and what handles that failure goes on
-  (§8.7, §8.9); a `ScopeFailure` now tells of the cancellation (`cancellation`) where the scope's
-  own body had accepted it. A transaction that retries after such a failure no longer forgets the
-  cancellation (§17.3; ADR-020 E.5): it is delivered at the retry, or, where another error aborts
-  the transaction, after it.
-- **A cleanup that never ends keeps no caller waiting** (§8.3; ADR-035 E.4 as amended; slice
-  WS-LIM). `evaluate` and `inspect` past their limits, a client's cancel, `run_tests` and a browser
-  tab's evaluation waited for a cancelled turn for as long as its cleanup ran. The session now gives
-  it 5 s and answers without it: the error, `timeout` or `evaluationCancelled`, says that it was
-  asked to stop and names the process that still runs in `stillRunning`, and that workspace or tab
-  refuses evaluations with the new tag `evaluatorBusy` until it ends; a second cancel is passed on
-  to it. `run_tests` and a tab's `test.run` give a test cancelled at its limit 2 s, record it as an
-  error naming its process, run the tests after it and list it in `stillRunning`. `close_workspace`
-  names the process it asked to stop. A cancel now ends a call whole: an `inspect` whose object and
-  fields both print for ever was stopped in the first of its four requests and went on in the
-  second, in 0.9.0 too. An evaluation whose cleanup fails after its cancel is `cancelled` in the
-  change journal, with the error's text, where it was `failed`, and the workspace's reply has the
-  error as `failure`. One whose own cleanup was running when the cancel came, and then failed, had
-  no entry in the journal; it is `cancelled` there too. Nothing is ended inside a cleanup, and other
-  workspaces, the endpoint and the image's stop go on. A healthy cleanup of more than 5 s is
-  answered in the same way and ends later. The toolset stays 2.
-- **A task scope's exit could deliver an object that a collection had moved** (ADR-018 E.6). A scope
-  that ended without a join looked up two Symbols for its last states after it had made its failure,
-  or read the value of a `^` or a handler's return through it. One of them, `#successful`, is new to
-  a fresh image: if making it started a collection, the failure or the value was a stale reference,
-  a crash or wrong memory. In every release since the scopes came, and rare: at most once in the
-  life of an image's process, and only if a collection fell on that very place. No report of it is
-  known. The Symbols come first now.
-- **A turn's end used its outcome where a collection had moved it** (ADR-037 C.4), under
-  `--low-latency` alone: an actor's next turn and a failure's report may collect before the ended
-  turn's outcome leaves its process. No wrong result was seen. A debug build now asserts, in every
-  mode, that the outcome is valid there. Found by a sweep for the like of the scope's exit: every
-  test of the image in a process of its own, with a collection at every first allocation.
-- **Four more stale references across a collection**, found by reading for the like of the scope's
-  exit; each now has a test that forces it.
-  - A structured operation whose failure could not be allocated delivered its minimal failure
-    (§27.6.10, row 7) with a `cause` the collection had moved: a program out of memory could meet
-    it.
-  - `manytalk run --eval` and `verify --fixpoint` read a result again to name its class after its
-    `printString` had failed.
-  - A super send straight onto a primitive that collects and then parks kept its class in the frame
-    that issues it again; no method of the image does that.
-  - The projection of a stream whose position is a value of an aborted attempt copied that value
-    out before it read the stream's collection.
-- **About thirty tests that looked twice** (ADR-011 B.2; slice WS-MT): under the parallel executor a
-  parked process may be woken for nothing and run for a moment, and a test that waited until it was
-  parked and then read its row in a second look could miss it. The looks are repeated until they show
-  the parked processes. The tests' defects alone.
-- **A script's hold outlasts a wake for nothing** (ADR-011's fix notes of slice WS-WK). Under the
-  parallel executor a process that a `ScheduleScript` held at a checkpoint could be woken before the
-  release, and where its primitive does not come back to the checkpoint — `ActorControl >> close` at
-  `#actorClosed` — it went on. It now holds until the release, a cancellation, or, in a
-  transaction's family, a doom; the owner of a transactional operation held at `#scopeJoinParked`
-  too.
-- **A candidate waits for its turn through such a wake** (ADR-020 J.3; the same notes). Woken after
-  a preceding position's grant had returned and before its turn, it went on ahead of its turn, was
-  invalidated and ran a second time: work lost, never a wrong result.
-- **`manytalk test` no longer reports its own `Transcript flush` as a leftover turn** (ADR-022 J row
-  8).
-- **A heap test's limit follows the kernel image** (`crates/manytalk/tests/frozen.rs`): 20M was fixed,
-  and a somewhat larger kernel would have outgrown it.
-- **A browser check that failed by chance** (`tools/browser_check.py --edit`; found by the first run
-  of 0.9.1's gate). A class defined in the browser can be followed by the page's word of a gap,
-  below; the check took it for a failure. It now wants the step's own status first and lets only
-  that word take its place, where the image reported a gap. The check's defect alone, as old as the
-  page's reload (0.6.0).
-
-### Changed
-
-- **0.9.0 accepted** (D210) and released; the roadmap moves to the next release. The entries of 0.8.2
-  and 0.8.1 are condensed, each tag holding its full entry.
+- **`ensure:` runs its cleanup whole when a cancellation waits** (D209; ADR-003; WS-EN), however its
+  receiver ended; a wait in a cleanup is no cancellation point.
+- **A handler outside a cancellation's cleanup no longer ends the cancellation** (D212; ADR-003;
+  WS-CX): it runs, and the cancellation goes on after it, inside a transaction too; a `ScopeFailure`
+  tells of the cancellation (`cancellation`).
+- **A cleanup that never ends keeps no caller waiting** (ADR-035 E.4; WS-LIM): `evaluate`, `inspect`,
+  `run_tests` and a browser tab answer 5 s after a cancel at the latest, a cancelled test after 2 s,
+  and name the process in `stillRunning`; the workspace answers `evaluatorBusy` until it ends.
+- **Six stale references across a collection** (ADR-018 E.6, ADR-037 C.4): a task scope's exit, a
+  turn's outcome under `--low-latency`, a minimal failure's `cause`, `run --eval`'s result, a super
+  send onto a primitive that parks, and a projected stream.
+- **A wake for nothing** ends neither a `ScheduleScript`'s hold nor a candidate's wait for its turn
+  (ADR-011, ADR-020 J.3; WS-WK), and `manytalk test` no longer reports its own flush as a leftover.
+- About thirty tests that looked twice, a heap test's fixed limit, and the browser check's `--edit`
+  leg.
 
 ### Known limits
 
-- **A cleanup that never ends cannot be cancelled** (§8.3). Its process goes on until the image
-  stops; the reply that gave up waiting for it names it in `stillRunning`, and its workspace or tab
-  refuses evaluations until it ends. A cleanup that is only slow, more than 5 s after a cancel, is
-  answered in the same way.
-- **A cancel at the very end of an evaluation or a test run** can be answered `evaluationCancelled`
-  or `timeout` while the change journal says `succeeded`: the entry is written before the turn ends,
-  and the journal is right about what ran.
-- **The browser can say that the stream of changes had a gap, or that changes went by unheard, just
-  after a class was defined or versioned**, in place of the class's own status. Nothing is lost: the
-  page has read its lists again, and unsaved text is kept. The image counts code changes once a
-  second for each connected tab against the records that announce them, and a count that falls
-  between a class's change and its record reports a gap first (ADR-035: more notices, never fewer).
-  The compare view opened by such a reload can name "another writer", or the method's writer before,
-  until the record comes. Rare, and in every release since 0.6.0.
-- **What `ensure:` costs now was not timed** (D211): three more instructions for each frame the
-  interpreter pops. It is read with the next full baseline.
-- **The search for stale references is no proof.** Every image test ran in a process of its own with
-  a collection at every first allocation, and the places where compiled Rust code keeps a reference
-  over a call that may collect were read; the Rust tests were not all run under that stress.
-- **The full performance baseline was not measured again** (D207, D213): 0.8.0's stands, and the
-  next one comes with 0.10.0. The release gate runs the three scaling checks again; in 0.9.0's they
-  read 10.52 times for G.5, 9.05 for Q.2 and 3.76 for D38's row.
-- 0.9.0's limits that still hold, as they were: images of 0.8 and older are not read; short pieces
-  of work inside one transaction scale less than we want (D208), on Windows with two modes; the
-  scaling checks count with the JIT on (D206); two interpreter loops read 1 to 2 % slower and a
-  small image's median pause about 5 % longer than in 0.8.2; large hashed collections enumerate in
-  another order than in 0.8; low space is a signal, never an error; and 0.8.2's that 0.9.0 kept.
-  Lifted: the skipped cleanup of `ensure:` (D209).
+What 0.9.2's entry carries over, as it was:
+- **A cleanup that never ends cannot be cancelled** (§8.3). Its process goes on until the image stops,
+  and its workspace or tab refuses evaluations until it ends; one more than 5 s slow is answered in
+  the same way.
+- **A cancel at the very end of an evaluation or a test run** can be answered `evaluationCancelled` or
+  `timeout` while the change journal says `succeeded`; the journal is right.
+- **The browser can say that the stream of changes had a gap just after a class was defined** or
+  versioned, in place of the class's own status (ADR-035). Nothing is lost.
+- **What `ensure:` costs now was not timed** (D211); it is read with the next full baseline.
+- **The search for stale references is no proof**: the Rust tests were not all run under that stress.
+- 0.9.0's limits below that still hold.
+
+The release's full entry is in its tag: `git show v0.9.1:CHANGELOG.md`.
 
 ## [0.9.0] - 2026-12-23
 
