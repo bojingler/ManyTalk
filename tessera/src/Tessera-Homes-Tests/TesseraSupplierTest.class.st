@@ -266,3 +266,58 @@ TesseraSupplierTest >> testOnlyWhatVerifiesAnswersAProbe [
 	self deny: (self probeOf: catalogue answeredBy: (self fetch: catalogue limit: 0)).
 	self deny: (self probeOf: unpublished answeredBy: #unsupported)
 ]
+
+{ #category : #helpers }
+TesseraSupplierTest >> copyOf: aBundle lineage: aLineage timeline: aTimeline home: aHome revision: aRevision items: someItems members: someMembers [
+	"aBundle with these parts in place of its own, under the statement and the credential that it came with."
+	^ TesseraBundle basicNew
+		setKind: aBundle kind lineage: aLineage timeline: aTimeline home: aHome revision: aRevision items: someItems members: someMembers omitted: aBundle omitted completed: aBundle isComplete statement: aBundle statement;
+		setCredential: aBundle credential;
+		complete
+]
+
+{ #category : #tests }
+TesseraSupplierTest >> testARelayedReplyIsJudgedByItsStatement [
+	"§7.10, 'A relayed staging reply'; §6.5.5; §1.2 rule 4: the judgement of an answer asks nowhere who delivered it, so that any relay may; under signatures that are checked it is refused where a relay changes an OID, a content digest, a fact, a position of publication, the order or the number of the items, or attaches the statement to other bytes, and where the lineage, the timeline, the home or the revision is not the one that was asked for. Nothing in the port relays one: all homes of a deployment are in one group, and each node runs a replica of each (docs/profile.md, difference 26)."
+	| suite credential catalogue bundle stager judges items members signed other first |
+	suite := TesseraDigestSuite new.
+	credential := TesseraCredential fromSigned: (suite
+		signRecord: (TesseraTrustRecords machineCredentialSuite: 1 deployment: 'deployment-homes' utf8Encoded lineage: 1 epoch: 1 machine: 'node-1' utf8Encoded roles: { TesseraTrustRecords replicaOfGroup: 3 } publicKey: (suite publicKeyOf: 'node-1'))
+		key: 'issuer').
+	other := self publishCatalogue.
+	catalogue := (self submit: #publishCatalogue:of: with: #(2 8) token: 'another') result oid.
+	signed := [ :its | its signedBy: credential group: 3 suite: suite ].
+	bundle := signed value: (self fetch: catalogue limit: TesseraProfile stagedBytes).
+	stager := TesseraHome newActorBehaviour: { configuration withSuite: suite issuerKey: (suite publicKeyOf: 'issuer'). TesseraPlacingLog new }.
+	judges := [ :its | (stager verifiedBundle: its staging: nil fetch: { catalogue. #read }) notNil ].
+	self assert: (judges value: bundle).
+	items := bundle items.
+	first := items first.
+	members := bundle members.
+	"What a relay changes, the statement staying as it was."
+	{
+		{ 1. other. first at: 3. first at: 4 }.
+		{ 1. first at: 2. first at: 3. TesseraSha384 digestOf: #[] }.
+		{ 2. first at: 2. first at: 3 }.
+		{ 1. first at: 2. (first at: 3) - 1. first at: 4 } } do: [ :changed |
+			self deny: (judges value: (self with: { changed } , items allButFirst members: members in: bundle)) ].
+	self deny: (judges value: (self with: items reversed members: members in: bundle)).
+	self deny: (judges value: (self with: items allButLast members: members allButLast in: bundle)).
+	self deny: (judges value: (self with: items , { items last } members: members in: bundle)).
+	self deny: (judges value: (self with: items members: { members first. members last } , (members copyFrom: 3 to: members size) in: bundle)).
+	self deny: (judges value: (self with: items members: (self fetch: other limit: TesseraProfile stagedBytes) members in: bundle)).
+	self deny: (judges value: (bundle basicCopyWithStatement: bundle statement credential: nil)).
+	"The home and the revision beside the statement are the statement's; the lineage and the timeline beside it are not read."
+	{ { bundle home + 1. bundle revision }. { bundle home. bundle revision + 1 } } do: [ :names | | made |
+		made := self copyOf: bundle lineage: 1 timeline: 1 home: names first revision: (names at: 2) items: items members: members.
+		self deny: (judges value: made) description: names printString ].
+	"A true supplier's statement that names another lineage, timeline or home than was asked, or a revision before the object was published."
+	{ { 2. 1. bundle home. bundle revision }. { 1. 2. bundle home. bundle revision }. { 1. 1. bundle home + 1. bundle revision }. { 1. 1. bundle home. (first at: 3) - 1 } } do: [ :names | | made |
+		made := self copyOf: bundle lineage: names first timeline: (names at: 2) home: (names at: 3) revision: (names at: 4) items: items members: members.
+		self deny: (judges value: (signed value: made)) description: names printString ]
+]
+
+{ #category : #helpers }
+TesseraSupplierTest >> with: someItems members: someMembers in: aBundle [
+	^ self copyOf: aBundle lineage: aBundle lineage timeline: aBundle timeline home: aBundle home revision: aBundle revision items: someItems members: someMembers
+]

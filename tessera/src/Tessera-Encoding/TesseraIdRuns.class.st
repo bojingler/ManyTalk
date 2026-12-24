@@ -76,7 +76,13 @@ TesseraIdRuns >> hash [
 
 { #category : #testing }
 TesseraIdRuns >> includes: anInteger [
-	"Whether anInteger is one of my IDs: a binary search of my runs."
+	"Whether anInteger is one of my IDs."
+	^ (self runHolding: anInteger) notNil
+]
+
+{ #category : #accessing }
+TesseraIdRuns >> runHolding: anInteger [
+	"My run that holds anInteger, { low. high }, or nil where none does: a binary search."
 	| var low var high |
 	low := 1.
 	high := runs size.
@@ -85,8 +91,8 @@ TesseraIdRuns >> includes: anInteger [
 		run := runs at: mid.
 		anInteger < run first
 			ifTrue: [ high := mid - 1 ]
-			ifFalse: [ anInteger > run last ifTrue: [ low := mid + 1 ] ifFalse: [ ^ true ] ] ].
-	^ false
+			ifFalse: [ anInteger > run last ifTrue: [ low := mid + 1 ] ifFalse: [ ^ run ] ] ].
+	^ nil
 ]
 
 { #category : #testing }

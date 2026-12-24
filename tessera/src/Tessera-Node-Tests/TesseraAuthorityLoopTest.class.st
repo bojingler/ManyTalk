@@ -229,7 +229,7 @@ TesseraAuthorityLoopTest >> testAFurtherRangeIsAnsweredByItsNumber [
 
 { #category : #tests }
 TesseraAuthorityLoopTest >> testACloseAtTheAuthorityAndTheClosedRunsAreAnswered [
-	"TM6's slice 6b, records 3 and 4 of the authority's wire: a caller closes its session at the authority's process and is answered with its certification (type 2); another caller's close of an open session is refused, in its own name by the authority and in the owner's by the role; the runs closed at or above an ID come back to a replica as type-3 statements, at most the profile's count however many are asked, with whether more remain."
+	"TM6's slice 6b, records 3 and 4 of the authority's wire: a caller closes its session at the authority's process and is answered with the certification of its closed run (type 3); another caller's close of an open session is refused, in its own name by the authority and in the owner's by the role; the runs closed at or above an ID come back to a replica as type-3 statements, at most the profile's count however many are asked, with whether more remain."
 	| alice bob var answer first second certification run |
 	alice := self linkAs: 'alice'.
 	bob := self linkAs: 'bob'.
@@ -238,13 +238,13 @@ TesseraAuthorityLoopTest >> testACloseAtTheAuthorityAndTheClosedRunsAreAnswered 
 	answer := self ask: (TesseraAuthorityWire closeRequest: 'alice' session: first) on: alice.
 	self assert: answer first equals: #closed.
 	certification := TesseraStatement fromSigned: answer last.
-	self assert: certification statementType equals: 2.
-	self assert: certification body asArray equals: { first }.
+	self assert: certification statementType equals: 3.
+	self assert: certification body asArray equals: { first. first }.
 	self assert: (self ask: (TesseraAuthorityWire closeRequest: 'bob' session: second) on: bob) first equals: #refused.
 	self assert: (self ask: (TesseraAuthorityWire closeRequest: 'alice' session: second) on: bob) last equals: 'a session is closed by its own caller'.
 	answer := self ask: (TesseraAuthorityWire runsRequest: first limit: 1000) on: (self linkAs: 'node-1').
 	self assert: answer first equals: #runs.
-	self assert: (answer at: 2) size equals: 1.
+	self assert: (answer at: 2) asArray equals: { certification signed }.
 	run := TesseraStatement fromSigned: (answer at: 2) first.
 	self assert: run statementType equals: 3.
 	self assert: run body asArray equals: { first. first }.

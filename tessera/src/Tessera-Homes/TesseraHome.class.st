@@ -2,7 +2,7 @@
 Class {
 	#name : #TesseraHome,
 	#superclass : #IdentityObject,
-	#instVars : [ 'configuration', 'log', 'table', 'codec', 'revision', 'completions', 'sessions', 'versionBytes', 'root', 'suite', 'signers', 'floor', 'nextEffect', 'effectLimit', 'outbox', 'blocks', 'appliedTerm', 'leaderTerm', 'appliedIndex', 'queue', 'answered', 'quarantined', 'creditedTime', 'lastTick', 'delays', 'waiting', 'tickEpoch', 'tickOffset', 'waitProbe', 'pendingCopy', 'storedCut', 'qualified', 'restoreChecked', 'captured', 'retired', 'includedRevision', 'checkpointWaiting', 'closed', 'sessionKeys', 'markers', 'records', 'recordStats', 'furtherRanges', 'slotEntries', 'lastWasPublication', 'rangeClosures', 'coverage', 'certifier', 'retiredRanges', 'dispatcher' ],
+	#instVars : [ 'configuration', 'log', 'table', 'codec', 'revision', 'completions', 'sessions', 'versionBytes', 'root', 'suite', 'signers', 'floor', 'nextEffect', 'effectLimit', 'outbox', 'blocks', 'appliedTerm', 'leaderTerm', 'appliedIndex', 'queue', 'answered', 'quarantined', 'creditedTime', 'lastTick', 'delays', 'waiting', 'tickEpoch', 'tickOffset', 'waitProbe', 'pendingCopy', 'storedCut', 'qualified', 'restoreChecked', 'captured', 'retired', 'includedRevision', 'checkpointWaiting', 'closed', 'sessionKeys', 'markers', 'records', 'recordStats', 'furtherRanges', 'slotEntries', 'lastWasPublication', 'rangeClosures', 'coverage', 'certifier', 'retiredRanges', 'dispatcher', 'verified' ],
 	#category : 'Tessera-Homes'
 }
 
@@ -1495,6 +1495,7 @@ TesseraHome >> resetState [
 	versionBytes := Dictionary new.
 	root := nil.
 	suite := configuration suite.
+	verified := Set new.
 	nextEffect := configuration lowEffect.
 	effectLimit := configuration lowEffect - 1.
 	outbox := Dictionary new.
@@ -1618,13 +1619,25 @@ TesseraHome >> applySessionClose: anEntry [
 
 { #category : #admission }
 TesseraHome >> verifiedStatement: someBytes type: aType [
-	"The statement of type aType (R9.3: 1 a session's issuance, 2 a session closed at the authority) that someBytes hold, if it verifies under the floor and the credential that it names, one of the authority's that this machine has met (§6.5.5); nil otherwise. A statement under a credential that it has not met, or that the floor refuses, is stated anew by the authority for whoever asks ('Re-attestation')."
-	| statement signer |
+	"The statement of type aType (R9.3: 1 a session's issuance, 2 a session closed at the authority) that someBytes hold, if it verifies under the floor and the credential that it names, one of the authority's that this machine has met (§6.5.5); nil otherwise. A statement under a credential that it has not met, or that the floor refuses, is stated anew by the authority for whoever asks ('Re-attestation'). A certification of closed sessions comes again and again, with each answer about the runs above a pin and from whoever presents it: its signature is verified once under a floor and the authority's credentials, and its digest remembered (verified, at most verifiedBound of them, which are forgotten together; TM7's slice 7i)."
+	| statement signer mark |
 	someBytes ifNil: [ ^ nil ].
 	statement := [ TesseraStatement fromSigned: someBytes ] on: TesseraTrustRefused, TesseraEncodingError do: [ :e | e return: nil ].
 	(statement notNil and: [ statement statementType = aType ]) ifFalse: [ ^ nil ].
+	mark := aType = 1 ifTrue: [ nil ] ifFalse: [ TesseraSha384 digestOf: someBytes ].
+	(verified includes: mark) ifTrue: [ ^ statement ].
 	signer := signers detect: [ :each | each identity = statement signerIdentity ] ifNone: [ ^ nil ].
-	^ [ statement verifiedWith: suite signer: signer floor: floor roleKind: 2. statement ] on: TesseraTrustRefused, TesseraEncodingError do: [ :e | e return: nil ]
+	[ statement verifiedWith: suite signer: signer floor: floor roleKind: 2 ] on: TesseraTrustRefused, TesseraEncodingError do: [ :e | ^ nil ].
+	mark isNil ifTrue: [ ^ statement ].
+	verified size >= self class verifiedBound ifTrue: [ verified := Set new ].
+	verified add: mark.
+	^ statement
+]
+
+{ #category : #bounds }
+TesseraHome class >> verifiedBound [
+	"The port's own: how many certifications of closed sessions a replica remembers to have verified, 48 bytes each: 64 answers of TesseraProfile certifiedRunsPerAnswer runs."
+	^ 4096
 ]
 
 { #category : #sessions }
@@ -2819,6 +2832,7 @@ TesseraHome >> raiseFloor: aFloor [
 	next := [ aFloor replacing: floor ] on: TesseraTrustRefused do: [ :e | e return: floor ].
 	next == floor ifTrue: [ ^ self ].
 	floor := next.
+	verified := Set new.
 	queue cache dropRefusedBy: floor.
 	dropped := queue ranges dropRefusedBy: floor.
 	queue groupsInOrder do: [ :each | | staging |
@@ -3920,6 +3934,7 @@ TesseraHome >> trustIs: someNews [
 		(someNews at: 2) isEmpty
 			ifTrue: [ signers := (signers reject: [ :each | floor refuses: each ]) asArray ]
 			ifFalse: [ signers := ((someNews at: 2) collect: [ :each | TesseraCredential fromSigned: each ]) asArray ].
+		verified := Set new.
 		log yieldServing: self hasWork ]
 		on: TesseraCrash
 		do: [ :e | e return: log crashed ]

@@ -6137,3 +6137,77 @@ to 7h's first part.
   revocations. The authority writes both; the case across processes runs with a bound of 2.
 - **Not here:** a machine's change of its key pair (7h); an act that changes the roles of a machine
   that stands; a trust journal that drops the floors it no longer needs.
+
+## Implementation notes of slice 7i (certifications signed once, and the sizes of signed objects; TM7; 2026-12-24)
+
+- **A closed run is certified once** (T65; `TesseraAuthority signedOnce:about:body:do:`). The
+  authority keeps the statement of each maximal run of closed sessions (type 3) and gives the same
+  bytes to whoever asks until the run grows. A close answers the certification of the run that holds
+  the session, where it answered one of the session alone (type 2) before: §1.5 takes either, and a
+  home covers the whole run at once. The first run of `closedRunsFrom:limit:` is whole, since cut at
+  the ID that a caller names it would cost a signature for each ID. What expires is signed when a
+  home asks for the runs, not when it expires. An issuance stated anew is kept for its session until
+  it closes, and a lease's statement for its request until Δ_guard has passed.
+- **In memory alone, and under one credential.** What was signed under a credential that is not the
+  authority's present one is given to nobody: all is forgotten when the credential changes, and
+  signed anew when next asked for. The journal keeps none of it, so a start costs one signature for
+  each run that somebody asks for. A machine that holds an earlier statement goes on verifying it as
+  long as the floor lets its credential stand.
+- **What a request costs the authority**, in signatures and verifications, counted over channels on
+  loopback (`TesseraSigningCostTest`, `TesseraCountingSuite`):
+
+  | Request | First | Again |
+  |---|---|---|
+  | an enrollment whose code fails | 0, 0 | 0, 0 |
+  | an enrollment | 2, 1 | 1, 1 |
+  | an opening by a machine of the same issuer and floor | 1, 2 | 1, 2 |
+  | the deployment's facts; a further range; a lookup | 0, 0 | 0, 0 |
+  | a session | 1, 0 | 1, 0 (another session) |
+  | a session's statement anew | 1, 0 | 0, 0 |
+  | a close of an open session | 1, 0 | 0, 0 |
+  | the closed runs, at most 64 | 0, 0 to 64, 0 | 0, 0 |
+  | a lease | 1, 0 | 0, 0 |
+  | a renewal, once an epoch and machine | 1, 0 | 0, 0 |
+  | an operator's account or exclusion | 0, 0 | 0, 0 |
+  | a revocation | 1, 2 | 0, 0 |
+
+- **What bounds the signatures** (§6.3). For closed sessions: one for each session closed, and one
+  for each run and credential. Two requests cost a signature each time. An opening and an enrollment
+  take the authority's proof, after the peer's own has verified, so that a stranger gets none and
+  costs four verifications at most, of an issuer, a floor, a credential and a proof, the first that
+  fails ending the connection; 64 pending connections and the opening deadline of ten seconds bound
+  how many run at once. And a new session is a new statement and a record: at most 100,000 are open,
+  but the text bounds no rate at which a caller opens and closes them. The memory is bounded with
+  the open sessions: a statement takes about 3.5 KiB, one for each run, of which there is at most one
+  more than sessions are open, and one for each open session stated anew. With 100,000 open sessions
+  that is some 350 MB for each kind at the very worst.
+- **A home verifies a certification once** (`TesseraHome verified`): it verified the same statement
+  at every answer before, which a test showed. It keeps the digests of what verified, 4,096 at most
+  and then none, and forgets them when the floor rises or the authority's credentials change. A
+  session's issuance is not among them: the session's record stands for it.
+- **The sizes, with the signatures of TS-1** (`TesseraTrustSizesTest`; §7.10; Appendix A). Under a
+  floor of 1,024 revocations, 54,596 bytes, and for a machine whose credential is the largest that
+  the port signs, 9,473 bytes: an opening 85,830, an enrollment's answer 91,222 (by its parts), a
+  renewal's answer 87,704, each far below its bound of 131,072 bytes or a frame's 16 MiB. An opening
+  of exactly 131,072 bytes is accepted over a connection, and a length one byte over it ends the
+  connection.
+  The statements of types 2, 3, 13 and 14 take 3,473 to 3,539 bytes, one of issuance 4,477 for a
+  caller's name of 1,000 bytes: below the 4 KiB of evidence for what a supplier signs, and the 64 KiB
+  of a control record.
+- **A machine's identity and roles take at most 4,096 bytes**, encoded (`TesseraProfile
+  machineBound`; `TesseraIssuerRecords provision:roles:`). The port's own bound: Appendix A gives a
+  size for the largest opening and none for the names in a credential, of which one long enough
+  would keep its machine from opening any channel. The deployment's identifier stays unbounded.
+- **No staging reply is relayed.** §6.5.5 asks for a signature on a supplier's statement when it is
+  relayed, and lets the secure channel stand for it when the stager fetched it itself. All homes of a
+  deployment are in one group (T52) and each node runs a replica of each, so a stager is supplied by
+  its own node, and nothing relays. The record (R9.3, type 14), its vector (TS-STMT-03) and the
+  judgement are there: `TesseraHome verifiedBundle:staging:fetch:` asks nowhere who delivered an
+  answer, and refuses what a relay changed
+  (`TesseraSupplierTest>>testARelayedReplyIsJudgedByItsStatement`). The home asks for the signature
+  of every answer with objects, a direct one too. §6.5.5 allows that (an answer on its own channel
+  "MAY" rest on it), and §7.10's "Direct and unsigned" does not.
+- **What a second group will need**: `TesseraNodeLoop groupOf:` to place a home in another group;
+  the way of a fetch to one of its nodes, and the role that admits it there; the answer's wire form
+  with the supplier's statement and credential; and either that signature on each answer or the
+  judgement of a direct one by its channel.

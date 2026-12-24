@@ -79,7 +79,8 @@ TesseraAuthorityTest >> testSessionsAreIssuedAndClosedByTheirCaller [
 	self should: [ self ask: authority to: #closeSession:requestedBy: with: { session. 'caller-B' utf8Encoded } ] raise: TesseraAuthorityRefused.
 	self assert: (self ask: authority to: #stateOfSession: with: { session }) equals: #open.
 	closed := TesseraStatement fromSigned: (self ask: authority to: #closeSession:requestedBy: with: { session. 'caller-A' utf8Encoded }).
-	self assert: closed statementType equals: 2.
+	self assert: closed statementType equals: 3.
+	self assert: closed body asArray equals: { session. session }.
 	self assert: (self ask: authority to: #stateOfSession: with: { session }) equals: #closed
 ]
 
@@ -98,11 +99,10 @@ TesseraAuthorityTest >> testSessionsCloseWhenTheirLifetimeEndsOnTheAuthoritysClo
 	none := self ask: authority to: #closeExpiredAt: with: { 60999999 }.
 	self assert: none isEmpty.
 	expired := self ask: authority to: #closeExpiredAt: with: { 61000000 }.
-	self assert: (expired collect: [ :each | (TesseraStatement fromSigned: each) body first ]) asArray equals: { first }.
-	self assert: (TesseraStatement fromSigned: expired first) statementType equals: 2.
+	self assert: expired equals: { { first. first } }.
 	self assert: (self ask: authority to: #stateOfSession: with: { first }) equals: #closed.
 	self assert: (self ask: authority to: #stateOfSession: with: { second }) equals: #open.
-	self assert: (self ask: authority to: #certificationOf: with: { first }) equals: expired first.
+	self assert: (TesseraStatement fromSigned: (self ask: authority to: #certificationOf: with: { first })) statementType equals: 2.
 	again := self ask: authority to: #closeExpiredAt: with: { 50000000 }.
 	self assert: again isEmpty.
 	self assert: (self ask: authority to: #closeExpiredAt: with: { 91000000 }) size equals: 1
@@ -497,7 +497,7 @@ TesseraAuthorityTest >> testTheDeploymentsHomesAreMadeOnceAndTravelInItsFacts [
 
 { #category : #tests }
 TesseraAuthorityTest >> testClosedRunsSplitAtAnOpenSessionAndOnlyClosedRangesAreCertified [
-	"§1.5 L821, L866, L3242 (TM6's slice 6b): the authority answers the maximal runs closed at or above an ID, each its own type-3 statement, as many as asked with whether more remain; an open session splits them, and a range that holds it, or an ID not issued, is not certified. A close of a session already closed is answered with its certification, whoever asks."
+	"§1.5 L821, L866, L3242 (TM6's slice 6b): the authority answers the maximal runs closed at or above an ID, each its own type-3 statement, as many as asked with whether more remain; an open session splits them, and a range that holds it, or an ID not issued, is not certified. The first run is whole where the ID lies within it (TM7's slice 7i). A close of a session already closed is answered with the certification of its run, whoever asks."
 	| authority ids answer bodies cut range |
 	authority := self authorityOn: self memoryStore incarnation: 1 machines: 3.
 	ids := (1 to: 5) collect: [ :each | (TesseraStatement fromSigned: (authority issueSessionTo: 'caller-A' utf8Encoded)) body first ].
@@ -512,7 +512,7 @@ TesseraAuthorityTest >> testClosedRunsSplitAtAnOpenSessionAndOnlyClosedRangesAre
 	self assert: bodies asArray equals: { { ids first. ids at: 2 }. { ids at: 4. ids last } }.
 	self deny: answer last.
 	cut := authority closedRunsFrom: (ids at: 2) limit: 1.
-	self assert: ((cut first collect: [ :each | (TesseraStatement fromSigned: each) body asArray ]) asArray) equals: { { ids at: 2. ids at: 2 } }.
+	self assert: ((cut first collect: [ :each | (TesseraStatement fromSigned: each) body asArray ]) asArray) equals: { { ids first. ids at: 2 } }.
 	self assert: cut last.
 	self assert: (authority closedRunsFrom: ids last + 1 limit: 64) first isEmpty.
 	self should: [ authority certificationFrom: ids first to: ids last ] raise: TesseraAuthorityRefused.
@@ -522,7 +522,7 @@ TesseraAuthorityTest >> testClosedRunsSplitAtAnOpenSessionAndOnlyClosedRangesAre
 	self assert: range body asArray equals: { ids at: 4. ids last }.
 	self assert: (authority stateOfSession: (ids at: 3)) equals: #open.
 	self assert: (authority stateOfSession: ids last + 1) equals: #unknown.
-	self assert: (TesseraStatement fromSigned: (authority closeSession: ids first requestedBy: 'caller-B' utf8Encoded)) body asArray equals: { ids first }.
+	self assert: (TesseraStatement fromSigned: (authority closeSession: ids first requestedBy: 'caller-B' utf8Encoded)) body asArray equals: { ids first. ids at: 2 }.
 	self should: [ authority closeSession: (ids at: 3) requestedBy: 'caller-B' utf8Encoded ] raise: TesseraAuthorityRefused
 ]
 
@@ -627,7 +627,7 @@ TesseraAuthorityTest >> testAnIdNeverIssuedIsNeverClosedNorCertified [
 	self assert: next equals: above.
 	self assert: (again stateOfSession: next) equals: #open.
 	self should: [ again closeSession: next requestedBy: 'caller-A' utf8Encoded ] raise: TesseraAuthorityRefused.
-	self assert: (TesseraStatement fromSigned: (again closeSession: next requestedBy: 'caller-B' utf8Encoded)) body asArray equals: { next }.
+	self assert: (TesseraStatement fromSigned: (again closeSession: next requestedBy: 'caller-B' utf8Encoded)) body asArray equals: { ids first. next }.
 	self assert: again closedRuns equals: { { ids first. next } }
 ]
 

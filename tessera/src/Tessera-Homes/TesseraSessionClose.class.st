@@ -1,4 +1,4 @@
-"I am one delivery of a request to close a session at a home (TESSERA §1.5, 'Closing a session' and 'Evidence for closing a session at a home'; TM4's slice 4d): the session's ID; the requester, the authenticated callerIdentity of a caller that asks the home to close its session, or nil where no caller asks — the identity authority's certification relayed to the home by its deployment —; and a signed statement or nil: a statement of the session's issuance (type 1, R9.3), which a caller presents where the home holds no session record, or the authority's certification that the session is closed at the authority (type 2), which serves whoever presents it. The home commits SessionClose only on that evidence (TesseraHome closeSession:), never on the caller's word."
+"I am one delivery of a request to close a session at a home (TESSERA §1.5, 'Closing a session' and 'Evidence for closing a session at a home'; TM4's slice 4d): the session's ID; the requester, the authenticated callerIdentity of a caller that asks the home to close its session, or nil where no caller asks — the identity authority's certification relayed to the home by its deployment —; and a signed statement or nil: a statement of the session's issuance (type 1, R9.3), which a caller presents where the home holds no session record, or the authority's certification that the session is closed at the authority (type 3 for a run of sessions that holds it, or type 2 for it alone), which serves whoever presents it. The home commits SessionClose only on that evidence (TesseraHome closeSession:), never on the caller's word."
 Class {
 	#name : #TesseraSessionClose,
 	#superclass : #ValueObject,
@@ -39,6 +39,6 @@ TesseraSessionClose >> setSession: aSession requester: aCallerIdentityOrNil stat
 
 { #category : #accessing }
 TesseraSessionClose >> statement [
-	"The signed statement presented, of issuance (type 1) or of closure at the authority (type 2), or nil."
+	"The signed statement presented, of issuance (type 1) or of closure at the authority (type 3 or 2), or nil."
 	^ statement
 ]

@@ -155,7 +155,7 @@ TesseraSessionCloseTest >> coverage [
 
 { #category : #helpers }
 TesseraSessionCloseTest >> closedAtTheAuthority: aSession [
-	"aSession closed at the identity authority at its caller's request, answered with the authority's certification of it (type 2)."
+	"aSession closed at the identity authority at its caller's request, answered with the authority's certification of the closed run that holds it (type 3)."
 	^ (deployment authority request: #closeSession:requestedBy: with: aSession session with: aSession caller) observation value
 ]
 

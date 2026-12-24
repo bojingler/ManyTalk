@@ -136,6 +136,11 @@ run, `beginIssuer:…` adds the further homes.
 - **A step may be run again**, after a stop or a mistake: it makes no second key, issuer or
   credential. The authority's steps need its data directory, so they run while its process does
   not.
+- **Keep the names short.** A machine's name and its roles together take at most 4,096 bytes in
+  their encoding, the names of the callers it speaks for among them; `expect:roles:` and
+  `admit:roles:` refuse more. That is the port's own bound (`TesseraProfile machineBound`): a
+  machine's credential travels in the opening of every channel, which may have 128 KiB (Appendix A).
+  The deployment's name is not bounded, and is in every signed object: a few dozen bytes are plenty.
 - **Back up the authority's data directory together with its keys** and its secrets. Its journal is
   the only record of which key each machine holds.
 

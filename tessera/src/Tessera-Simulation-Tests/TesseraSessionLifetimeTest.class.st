@@ -55,7 +55,7 @@ TesseraSessionLifetimeTest >> testAClosureHoldsAcrossALeaderChangeAndARestartFro
 { #category : #tests }
 TesseraSessionLifetimeTest >> testAnExpiredSessionClosesOnTheAuthoritysCertificationAndNotBefore [
 	"L2400–2404 without the floor (the trust layer's, TM7): yves's session, which the home has never seen and cannot verify without its statement, stays open there for as long as the authority certifies nothing — the home closes nothing on a timer of its own, here for twice T_session of the world's time —; the authority closes it when T_session has ended on its clock, not before (alice's and bob's sessions, issued earlier, end with it); on that certification, relayed to the leader, the home closes it, and a key of it that never ran answers ClosedSession on every replica's state."
-	| issued yves refused open early certifications mine closed gap |
+	| issued yves refused open early expired mine closed gap |
 	(authority request: #sessionLifetime: with: 60000000) observation value.
 	issued := self authorityClock.
 	(authority request: #closeExpiredAt: with: issued) observation value.
@@ -66,11 +66,11 @@ TesseraSessionLifetimeTest >> testAnExpiredSessionClosesOnTheAuthoritysCertifica
 	open := self lookUpSale: 'order-1' session: yves attempt: 1.
 	self assert: open kind = #unrecorded description: 'no timer of the home closes a session'.
 	early := (authority request: #closeExpiredAt: with: issued + 59999999) observation value.
-	self assert: (early noneSatisfy: [ :each | (TesseraStatement fromSigned: each) body first = yves session ]) description: 'not closed at the authority before T_session'.
-	certifications := (authority request: #closeExpiredAt: with: self authorityClock) observation value.
-	mine := certifications select: [ :each | (TesseraStatement fromSigned: each) body first = yves session ].
-	self assert: mine size equals: 1.
-	closed := self close: (TesseraSessionClose session: yves session requester: nil statement: mine first) at: self leader.
+	self assert: (early noneSatisfy: [ :each | yves session between: each first and: each last ]) description: 'not closed at the authority before T_session'.
+	expired := (authority request: #closeExpiredAt: with: self authorityClock) observation value.
+	self assert: (expired anySatisfy: [ :each | yves session between: each first and: each last ]).
+	mine := (authority request: #certificationOf: with: yves session) observation value.
+	closed := self close: (TesseraSessionClose session: yves session requester: nil statement: mine) at: self leader.
 	self assert: closed kind equals: #closed.
 	gap := self lookUpSale: 'order-1' session: yves attempt: 2.
 	self assert: gap kind equals: #closedSession.

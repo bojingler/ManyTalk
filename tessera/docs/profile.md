@@ -36,7 +36,8 @@ into force and the port's own beside them:
   certification of closed runs at least every 6 hours (`certificationIntervalMicros`), and at
   once past 1,024 sessions closed at the home outside coverage since it last asked
   (`certificationCount`); the authority answers at most 64 runs a request, the port's own
-  (`certifiedRunsPerAnswer`).
+  (`certifiedRunsPerAnswer`), each run a statement that it signs once and gives again until the run
+  grows (TM7's slice 7i).
 - **Open sessions** (L3328): at most 100,000 open at the identity authority
   (`openSessionsAtTheAuthority`) and 10,000 recorded and open at a home (`openSessionsAtAHome`),
   each refused `LimitExceeded(openSessions)` past its count.

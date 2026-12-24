@@ -442,6 +442,12 @@ TesseraProfile class >> openingBound [
 ]
 
 { #category : #trust }
+TesseraProfile class >> machineBound [
+	"The port's own (Appendix A bounds neither a machine's identity nor its roles, which its credential carries, and says that the largest opening message fits the opening bound): the identity and the roles of a machine, encoded together, take at most 4,096 bytes. The issuer provisions no other (TesseraIssuerRecords provision:roles:), so that whatever it certifies fits an opening and an enrollment's answer beside the largest floor (TM7's slice 7i)."
+	^ 4096
+]
+
+{ #category : #trust }
 TesseraProfile class >> revocationsBound [
 	"Appendix A, Credentials: a floor statement lists at most 1,024 revoked credentials."
 	^ 1024

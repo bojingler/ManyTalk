@@ -13,6 +13,20 @@ hood slice, and the decisions T1 onward. What comes next is [ROADMAP.md](ROADMAP
 
 ### The security layer (TM7, in progress)
 
+- **The identity authority signs a certification once** (slice 7i; decision T65; §1.5, §6.3). It
+  certifies each maximal run of closed sessions with one signature and gives that statement again to
+  whoever asks, until the run grows or the authority's credential changes. So a close of a session
+  that is closed already, a request for the closed runs, a session stated anew and a repeated lease
+  request cost it no further signature, and what expires is signed only when a home asks. A home
+  verifies a statement of the authority once under a floor.
+  - *A close is answered with the certification of the run* that holds the session (type 3), no
+    longer with one of the session alone (type 2), and the first run of an answer is no longer cut
+    at the ID that was asked for. `closeExpiredAt:` answers the runs that closed, not statements.
+  - *A machine's name and roles* take at most 4,096 bytes in their encoding (`TesseraProfile
+    machineBound`, the port's own), so that every credential fits the opening of a channel. The
+    largest opening, enrollment answer and renewal, with a floor of 1,024 revocations and true
+    signatures, are tested over loopback connections, and an opening at its bound and one byte over
+    it (§7.10).
 - **Credentials change, and a machine can be excluded, while the deployment runs** (slice 7g;
   §6.5.3, §6.5.4, §6.5.5, §6.4.3). The identity authority begins a credential epoch every 30 days,
   and the floor under which nothing is accepted follows one period behind. Every process that has a

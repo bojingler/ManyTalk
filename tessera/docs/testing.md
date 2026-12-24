@@ -107,12 +107,12 @@ schedules. Subclass it, name the root class (`rootClass`, `classNames`), and in 
 - close a session at a node (`close:at:` with a `TesseraSessionClose`): a caller's request, or the
   identity authority's certification relayed (requester `nil`); scale the authority's `T_session`
   (`sessionLifetime:`, no less than 60 s) and report it, and read its clock from the world's time
-  (`closeExpiredAt:`, which moves the authority's clock and answers the certifications of the
-  sessions that closed by it: since TM6's slice 6b the authority closes an expired session before
-  any act of it answers, so a lease act that moves its clock closes them too); ask the authority for
-  the runs closed at or above an ID (`closedRunsFrom:limit:`) or the certification of a closed range
-  (`certificationFrom:to:`), and scale its bound on open sessions (`openSessionsBound:`, Appendix
-  A's 100,000) and report it; a key of a closed session that never ran answers `#closedSession`
+  (`closeExpiredAt:`, which moves the authority's clock and answers the runs of the sessions that
+  closed by it, `{ low. high }` each: since TM6's slice 6b the authority closes an expired session
+  before any act of it answers, so a lease act that moves its clock closes them too); ask the
+  authority for the certifications of the runs closed at or above an ID (`closedRunsFrom:limit:`),
+  each signed once, or for that of a closed range (`certificationFrom:to:`), and scale its bound on
+  open sessions (`openSessionsBound:`, Appendix A's 100,000) and report it; a key of a closed session that never ran answers `#closedSession`
   (§1.4 rule 4, §1.5); scale the disposition period and bound in `configure:`
   (`withDispositionsFor:bound:`, the period no less than 60 s) and report them: a closed session is
   compacted `T_retire` after its closure's inclusion, and its keys answer `#sessionRetired` with
