@@ -2,11 +2,15 @@
 
 Whatever a peer or a store presents is judged here and nowhere else. issuerFrom: verifies an issuer under the trust root, for my deployment and lineage; meetFloor:issuer: installs a floor of higher sequence whole, or refuses it, and ignores any other; judge:issuer: verifies a machine credential under the issuer's key and the floor I then hold. Each signals TesseraTrustRefused, and I keep what I held.
 
-A floor changes what stands, so whoever keeps channels, staged evidence or leases asks to be told of every one I install (whenFloorRises:), before anything more is judged. I am one process's, never shared, and hold no private key: a key has a name (TesseraTrustSuite)."
+A floor changes what stands, so whoever keeps channels, staged evidence or leases asks to be told of every one I install (whenFloorRises:), before anything more is judged.
+
+What I install is durable before it is used, where I have a recorder (recorder:; TesseraTrustStore gives it): the block is given { #floor. signedIssuer. signedFloor } or { #credential. signedIssuer. signedCredential. keyName } once it is judged, before I hold it and before those who watch are told, so that a machine that starts again never holds less than it acted on. A recorder that fails leaves me as I was.
+
+I am one process's, never shared, and hold no private key: a key has a name (TesseraTrustSuite)."
 Class {
 	#name : #TesseraMachineTrust,
 	#superclass : #IdentityObject,
-	#instVars : [ 'suite', 'rootKey', 'deployment', 'lineage', 'machineId', 'issuer', 'credential', 'keyName', 'floor', 'watchers' ],
+	#instVars : [ 'suite', 'rootKey', 'deployment', 'lineage', 'machineId', 'issuer', 'credential', 'keyName', 'floor', 'watchers', 'recorder' ],
 	#category : 'Tessera-Trust'
 }
 
@@ -35,11 +39,12 @@ TesseraMachineTrust >> floor [
 
 { #category : #'own credential' }
 TesseraMachineTrust >> installIssuer: signedIssuer credential: signedCredential key: aKeyName [
-	"Take the credential that signedCredential is as the machine's own, its private key named aKeyName and its issuer certified by signedIssuer, once it verifies as a peer's would and names this machine; TesseraTrustRefused otherwise, and I keep the one I hold. A channel open under the earlier one stays bound to it (§6.5.4, 'Rekeying is not renewal')."
+	"Take the credential that signedCredential is as the machine's own, its private key named aKeyName and its issuer certified by signedIssuer, once it verifies as a peer's would and names this machine, and is recorded; TesseraTrustRefused otherwise, and I keep the one I hold. A channel open under the earlier one stays bound to it (§6.5.4, 'Rekeying is not renewal')."
 	| itsIssuer its |
 	itsIssuer := self issuerFrom: signedIssuer.
 	its := self judge: signedCredential issuer: itsIssuer.
 	its machineId = machineId ifFalse: [ ^ TesseraTrustRefused new signal: 'a credential of another machine' ].
+	self record: { #credential. itsIssuer signed. its signed. aKeyName }.
 	issuer := itsIssuer.
 	credential := its.
 	keyName := aKeyName
@@ -89,14 +94,16 @@ TesseraMachineTrust >> machineId [
 
 { #category : #floor }
 TesseraMachineTrust >> meetFloor: someBytes issuer: anIssuer [
-	"A floor statement reached this machine, from whatever source (§6.5.3, 'Epoch and floor'): the very bytes I hold say nothing new; any other is verified under anIssuer's key, whatever its sequence, since an opening is accepted only once all of it has verified (R9.4, 'Order of checks'); one whose sequence is not higher is then ignored, and one of a higher sequence installed whole, those who watch told before I answer; TesseraTrustRefused, and I keep what I hold, where it is malformed, not mine, does not verify, or withdraws what the held one refuses (TesseraFloor replacing:). Answer the floor I then hold."
-	| met |
+	"A floor statement reached this machine, from whatever source (§6.5.3, 'Epoch and floor'): the very bytes I hold say nothing new; any other is verified under anIssuer's key, whatever its sequence, since an opening is accepted only once all of it has verified (R9.4, 'Order of checks'); one whose sequence is not higher is then ignored, and one of a higher sequence recorded and installed whole, those who watch told before I answer; TesseraTrustRefused, and I keep what I hold, where it is malformed, not mine, does not verify, or withdraws what the held one refuses (TesseraFloor replacing:). Answer the floor I then hold."
+	| met next |
 	(floor notNil and: [ floor signed = someBytes ]) ifTrue: [ ^ floor ].
 	met := TesseraFloor fromSigned: someBytes.
 	self requireMine: met naming: 'a floor'.
 	met verifiedBy: suite issuerKey: anIssuer publicKey.
 	(floor notNil and: [ (met supersedes: floor) not ]) ifTrue: [ ^ floor ].
-	floor := met replacing: floor.
+	next := met replacing: floor.
+	self record: { #floor. anIssuer signed. next signed }.
+	floor := next.
 	watchers do: [ :each | each value: floor ].
 	^ floor
 ]
@@ -133,4 +140,15 @@ TesseraMachineTrust >> suite [
 TesseraMachineTrust >> whenFloorRises: aBlock [
 	"Value aBlock with every floor I install from now on, before anything is judged under it: whoever holds channels, staged evidence or leases drops there what the floor refuses (§6.5.4, 'Ending')."
 	watchers addLast: aBlock
+]
+
+{ #category : #recording }
+TesseraMachineTrust >> recorder: aBlock [
+	"Value aBlock with whatever I install from now on, before I hold it (my class comment names what it is given)."
+	recorder := aBlock
+]
+
+{ #category : #recording }
+TesseraMachineTrust >> record: anArray [
+	recorder isNil ifFalse: [ recorder value: anArray ]
 ]

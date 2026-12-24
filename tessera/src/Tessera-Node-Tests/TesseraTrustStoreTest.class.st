@@ -1,0 +1,205 @@
+"What a machine keeps of its trust (TesseraTrustStore; TESSERA §6.5.3, §7.1; TM7's slice 7e), over a disk in memory: a machine that starts again holds the credential, the key's name and the floor it held; a stop before any record leaves what stood before it, and no floor that anyone was told of is forgotten; a damaged store and one of another root stop the start; provisioning is given once; a key pair's name is used once; a credential is taken for this machine and a key of its own alone. One case runs with TS-1's true keys, in the scratch directory manytalk test grants."
+Class {
+	#name : #TesseraTrustStoreTest,
+	#superclass : #TesseraTrustTestCase,
+	#instVars : [ 'suite' ],
+	#category : 'Tessera-Node-Tests'
+}
+
+{ #category : #helpers }
+TesseraTrustStoreTest >> credentialOfEpoch: anEpoch [
+	^ self credentialOf: 'node-1' roles: { self voter } epoch: anEpoch by: 'issuer'
+]
+
+{ #category : #helpers }
+TesseraTrustStoreTest >> factsOf: aStore [
+	"What aStore holds, encoded for a comparison."
+	| trust |
+	trust := aStore trust.
+	^ TesseraTce encode: (trust isNil
+		ifTrue: [ #() ]
+		ifFalse: [ {
+			aStore provisioning.
+			aStore issuerMachine.
+			(aStore keyNames collect: [ :each | each utf8Encoded ]) asArray.
+			trust floor isNil ifTrue: [ nil ] ifFalse: [ trust floor signed ].
+			trust credential isNil ifTrue: [ nil ] ifFalse: [ trust credential signed ].
+			trust keyName isNil ifTrue: [ nil ] ifFalse: [ trust keyName utf8Encoded ] } ])
+]
+
+{ #category : #helpers }
+TesseraTrustStoreTest >> live: aStore [
+	"A machine's first life: provisioned, a key pair, its credential under a first floor, a higher floor, a renewal, a second key pair."
+	self provision: aStore number: 1.
+	aStore makeKey.
+	aStore installIssuer: (self issuerSignedBy: 'root') floor: (self floor: 7 epoch: 3 revoked: #()) credential: (self credentialOfEpoch: 4).
+	aStore trust meetFloor: (self floor: 8 epoch: 4 revoked: #()) issuer: aStore trust issuer.
+	aStore installIssuer: (self issuerSignedBy: 'root') floor: (self floor: 8 epoch: 4 revoked: #()) credential: (self credentialOfEpoch: 5).
+	aStore makeKey
+]
+
+{ #category : #helpers }
+TesseraTrustStoreTest >> provision: aStore number: aNumber [
+	aStore provisionRootKey: (self suite publicKeyOf: 'root') deployment: self deployment lineage: 1 machine: 'node-1' utf8Encoded issuerMachine: 'authority' utf8Encoded number: aNumber
+]
+
+{ #category : #helpers }
+TesseraTrustStoreTest >> storeOn: aDisk [
+	"The store of a machine's start over aDisk."
+	^ TesseraTrustStore on: (TesseraTrustJournal onDisk: aDisk) suite: self suite
+]
+
+{ #category : #fixtures }
+TesseraTrustStoreTest >> suite [
+	^ suite isNil ifTrue: [ super suite ] ifFalse: [ suite ]
+]
+
+{ #category : #tests }
+TesseraTrustStoreTest >> testACredentialIsThisMachinesOverAKeyOfItsOwn [
+	"Refused: one over a key that the machine never made, one of another machine, one under another issuer's signature, one that the floor beside it refuses. That floor stays, since it verified."
+	| store issuer floor |
+	store := TesseraTrustStore on: TesseraTrustJournal inMemory suite: self suite.
+	self provision: store number: 1.
+	issuer := self issuerSignedBy: 'root'.
+	floor := self floor: 7 epoch: 3 revoked: #().
+	self should: [ store installIssuer: issuer floor: floor credential: (self credentialOfEpoch: 4) ] raise: TesseraTrustRefused.
+	self assert: store trust floor sequence equals: 7.
+	store makeKey.
+	self should: [ store installIssuer: issuer floor: floor credential: (self credentialOf: 'node-2' roles: { self voter } epoch: 4 by: 'issuer') ] raise: TesseraTrustRefused.
+	self should: [ store installIssuer: issuer floor: floor credential: (self suite signRecord: (TesseraTrustRecords machineCredentialSuite: 1 deployment: self deployment lineage: 1 epoch: 4 machine: 'node-2' utf8Encoded roles: { self voter } publicKey: (self suite publicKeyOf: 'node-1')) key: 'issuer') ] raise: TesseraTrustRefused.
+	self should: [ store installIssuer: issuer floor: floor credential: (self credentialOf: 'node-1' roles: { self voter } epoch: 4 by: 'issuer-2') ] raise: TesseraTrustRefused.
+	self should: [ store installIssuer: (self issuerSignedBy: 'root-2') floor: floor credential: (self credentialOfEpoch: 4) ] raise: TesseraTrustRefused.
+	self should: [ store installIssuer: issuer floor: (self floor: 8 epoch: 5 revoked: #()) credential: (self credentialOfEpoch: 4) ] raise: TesseraTrustRefused.
+	self assert: store trust floor sequence equals: 8.
+	self assert: store trust credential isNil.
+	store installIssuer: issuer floor: floor credential: (self credentialOfEpoch: 5).
+	self assert: store isCertified
+]
+
+{ #category : #tests }
+TesseraTrustStoreTest >> testADamagedStoreStopsTheStart [
+	"One byte changed anywhere: nothing is skipped or guessed."
+	| disk size |
+	disk := TesseraMemoryDisk empty.
+	self live: (self storeOn: disk).
+	size := disk sizeOf: 'trust/log/000000000001'.
+	self assert: size > 1000.
+	0 to: size - 1 by: size // 40 do: [ :offset |
+		disk damage: 'trust/log/000000000001' at: offset.
+		self should: [ self storeOn: disk ] raise: TesseraLogFault.
+		disk damage: 'trust/log/000000000001' at: offset ].
+	self assert: (self storeOn: disk) isCertified
+]
+
+{ #category : #tests }
+TesseraTrustStoreTest >> testAMachineStartsAgainWithWhatItHeld [
+	| disk first again |
+	disk := TesseraMemoryDisk empty.
+	first := self storeOn: disk.
+	self deny: first isProvisioned.
+	self deny: first isCertified.
+	self live: first.
+	self assert: first isCertified.
+	disk powerLoss.
+	again := self storeOn: disk.
+	self assert: (self factsOf: again) equals: (self factsOf: first).
+	self assert: again isCertified.
+	self assert: again trust keyName equals: 'node-1'.
+	self assert: again trust floor sequence equals: 8.
+	self assert: again trust credential epoch equals: 5.
+	self assert: again keyNames asArray size equals: 2.
+	again trust meetFloor: (self floor: 9 epoch: 6 revoked: #()) issuer: again trust issuer.
+	self deny: again isCertified.
+	self deny: (self storeOn: disk) isCertified
+]
+
+{ #category : #tests }
+TesseraTrustStoreTest >> testAStopBeforeAnyRecordLosesNothingThatWasActedOn [
+	"The process stops before its record 1, 2 and so on: what the next start holds is what the machine held, and a floor that those who watch were told of is on the disk."
+	| var limit var stopped |
+	limit := 0.
+	stopped := true.
+	[ stopped ] whileTrue: [ | memory journal store told again |
+		memory := TesseraMemoryStore node: 0 quota: 1000000.
+		journal := TesseraTrustJournalProbe on: memory incarnation: 1.
+		journal limit: limit.
+		store := TesseraTrustStore on: journal suite: self suite.
+		told := OrderedCollection new.
+		stopped := [
+			self provision: store number: 1.
+			store trust whenFloorRises: [ :floor | told add: floor sequence ].
+			self live: store.
+			false ] on: TesseraAuthorityUnavailable do: [ :e | e return: true ].
+		journal detach.
+		again := TesseraTrustStore on: (TesseraTrustJournal on: memory incarnation: 2) suite: self suite.
+		self assert: (self factsOf: again) equals: (self factsOf: store).
+		told isEmpty ifFalse: [ self assert: again trust floor sequence equals: told last ].
+		limit := limit + 1 ].
+	"Eight records: provisioning, a key pair, the issuer, two floors, two credentials, a key pair."
+	self assert: limit equals: 9
+]
+
+{ #category : #tests }
+TesseraTrustStoreTest >> testAStoreIsJudgedAsAPeerIs [
+	"Records that are whole, but of another root, another machine or another suite: a disk that someone else wrote gives a machine nothing."
+	| memory records |
+	memory := TesseraMemoryStore node: 0 quota: 1000000.
+	self live: (TesseraTrustStore on: (TesseraTrustJournal on: memory incarnation: 1) suite: self suite).
+	records := (TesseraTrustJournal on: memory incarnation: 1) records.
+	{ 2 -> 2. 3 -> (self suite publicKeyOf: 'root-2'). 4 -> 'deployment-2' utf8Encoded. 5 -> 2. 6 -> 'node-2' utf8Encoded } do: [ :change | | journal altered |
+		journal := TesseraTrustJournal inMemory.
+		altered := records first copy.
+		altered at: change key put: change value.
+		journal append: altered.
+		2 to: records size do: [ :index | journal append: (records at: index) ].
+		self should: [ TesseraTrustStore on: journal suite: self suite ] raise: TesseraTrustRefused ]
+]
+
+{ #category : #tests }
+TesseraTrustStoreTest >> testProvisioningIsGivenOnce [
+	"The same again is no act; anything else is refused, but for a higher number and another machine of the issuer's under it, which keep what the machine holds."
+	| journal store before |
+	journal := TesseraTrustJournal inMemory.
+	store := TesseraTrustStore on: journal suite: self suite.
+	self live: store.
+	before := journal size.
+	self provision: store number: 1.
+	self assert: journal size equals: before.
+	self should: [ self provision: store number: 0 ] raise: TesseraTrustRefused.
+	self should: [ store provisionRootKey: (self suite publicKeyOf: 'root') deployment: self deployment lineage: 1 machine: 'node-2' utf8Encoded issuerMachine: 'authority' utf8Encoded number: 2 ] raise: TesseraTrustRefused.
+	self should: [ store provisionRootKey: (self suite publicKeyOf: 'root-2') deployment: self deployment lineage: 1 machine: 'node-1' utf8Encoded issuerMachine: 'authority' utf8Encoded number: 2 ] raise: TesseraTrustRefused.
+	self should: [ store provisionRootKey: (self suite publicKeyOf: 'root') deployment: self deployment lineage: 1 machine: 'node-1' utf8Encoded issuerMachine: 'authority-2' utf8Encoded number: 1 ] raise: TesseraTrustRefused.
+	self assert: journal size equals: before.
+	self provision: store number: 2.
+	self assert: store provisioning equals: 2.
+	self assert: store isCertified.
+	self assert: (TesseraTrustStore on: journal suite: self suite) provisioning equals: 2
+]
+
+{ #category : #tests }
+TesseraTrustStoreTest >> testWithTrueKeys [
+	"TS-1: the pairs are the runtime's, a name taken there is passed over, and a machine that starts again proves itself with the key its store names."
+	| names |
+	SystemTrust hasKeys ifFalse: [ ^ self skip: 'no directory of keys is granted (manytalk test grants a scratch one)' ].
+	suite := TesseraSignedSuite new.
+	names := #('root' 'issuer' 'node-1' 'node-1.2' 'node-1.3').
+	names do: [ :each | suite destroyKey: each ].
+	[ | disk store again proof |
+	suite makeRootKey: 'root'.
+	suite makeKey: 'issuer'.
+	suite makeKey: 'node-1'.
+	disk := TesseraMemoryDisk empty.
+	store := self storeOn: disk.
+	self provision: store number: 1.
+	self assert: store makeKey equals: 'node-1.2'.
+	self assert: store makeKey equals: 'node-1.3'.
+	store
+		installIssuer: (self issuerSignedBy: 'root')
+		floor: (self floor: 7 epoch: 3 revoked: #())
+		credential: (suite signRecord: (TesseraTrustRecords machineCredentialSuite: 1 deployment: self deployment lineage: 1 epoch: 4 machine: 'node-1' utf8Encoded roles: { self voter } publicKey: (store publicKeyOf: 'node-1.2')) key: 'issuer').
+	again := self storeOn: disk.
+	self assert: again isCertified.
+	self assert: again trust keyName equals: 'node-1.2'.
+	proof := suite sign: #[1 2 3] context: 'TESSERA-TS1:channel' key: again trust keyName.
+	self assert: (suite verify: proof of: #[1 2 3] context: 'TESSERA-TS1:channel' publicKey: again trust credential publicKey) ] ensure: [ names do: [ :each | suite destroyKey: each ] ]
+]

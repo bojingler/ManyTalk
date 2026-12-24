@@ -86,3 +86,26 @@ TesseraTrustSuite >> publicKeyOf: aKeyName [
 	"The public key of the key pair named aKeyName, which this machine holds."
 	^ self subclassResponsibility
 ]
+
+{ #category : #'key pairs' }
+TesseraTrustSuite >> makeKey: aKeyName [
+	"Make a machine's or an issuer's key pair under aKeyName, which must be free, and answer its public key. A suite without key pairs has none to make."
+	^ TesseraTrustRefused new signal: 'a suite without key pairs'
+]
+
+{ #category : #'key pairs' }
+TesseraTrustSuite >> makeRootKey: aKeyName [
+	"Make a trust root's key pair under aKeyName, as makeKey: does; its scheme signs issuers alone (§6.5.2)."
+	^ TesseraTrustRefused new signal: 'a suite without key pairs'
+]
+
+{ #category : #'key pairs' }
+TesseraTrustSuite >> holdsKey: aKeyName [
+	"Whether this machine holds a key pair under aKeyName."
+	^ false
+]
+
+{ #category : #'key pairs' }
+TesseraTrustSuite >> destroyKey: aKeyName [
+	"Destroy the key pair under aKeyName for good, if there is one (§6.5.3, 'Key rotation')."
+]

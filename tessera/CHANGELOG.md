@@ -13,6 +13,16 @@ hood slice, and the decisions T1 onward. What comes next is [ROADMAP.md](ROADMAP
 
 ### The security layer (TM7, in progress)
 
+- **The trust suite TS-1 and a machine's trust store** (slice 7e, first part; §6.5.2, §6.5.3,
+  §7.1). `TesseraSignedSuite` signs and verifies with the runtime's primitives; which scheme a
+  record takes follows from its context alone, and what this machine lacks is
+  `TesseraTrustUnavailable`, never a refusal of a peer. `TesseraTrustStore` keeps a machine's
+  provisioning, the names of its key pairs, its credential and its floors over its starts, each on
+  the disk before it is acted on. No process uses either yet.
+- **A stopped store answers no entries** (§2.1). A log damaged in its first record answered an
+  empty list where any later damage signalled `TesseraLogFault`, so a journal replayed from it,
+  the identity authority's among them, looked empty until its first write was refused
+  (`TesseraFileStore entriesFrom:`, `TesseraMemoryStore entriesFrom:`).
 - **A model of machine trust** (slice 7k): `tessera_trust_model.rs` explores §6.5.3's floor,
   enrollment and key rotation and §6.5.4's ending of channels, with loss, replay, crashes and a
   second party. The rules hold but for the number of credentials that stand, which is three and

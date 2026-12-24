@@ -64,3 +64,14 @@ TesseraDigestSuite >> codeOf: someBytes secret: aSecretName [
 TesseraDigestSuite >> isCode: aCode of: someBytes secret: aMasterName info: moreBytes [
 	^ aCode = (self codeOf: someBytes secret: (self class secretFrom: aMasterName info: moreBytes))
 ]
+
+{ #category : #'key pairs' }
+TesseraDigestSuite >> makeKey: aKeyName [
+	"A name is a pair here: nothing is made or kept."
+	^ self publicKeyOf: aKeyName
+]
+
+{ #category : #'key pairs' }
+TesseraDigestSuite >> makeRootKey: aKeyName [
+	^ self publicKeyOf: aKeyName
+]

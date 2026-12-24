@@ -13,7 +13,7 @@ TesseraTrustTestCase >> caller [
 { #category : #fixtures }
 TesseraTrustTestCase >> credentialOf: aMachine roles: someRoles epoch: anEpoch by: anIssuerName [
 	^ self suite
-		signRecord: (TesseraTrustRecords machineCredentialSuite: 1 deployment: self deployment lineage: 1 epoch: anEpoch machine: aMachine utf8Encoded roles: someRoles publicKey: (TesseraDigestSuite publicKeyOf: aMachine))
+		signRecord: (TesseraTrustRecords machineCredentialSuite: 1 deployment: self deployment lineage: 1 epoch: anEpoch machine: aMachine utf8Encoded roles: someRoles publicKey: (self suite publicKeyOf: aMachine))
 		key: anIssuerName
 ]
 
@@ -35,7 +35,7 @@ TesseraTrustTestCase >> identityOf: aMachine roles: someRoles [
 
 { #category : #fixtures }
 TesseraTrustTestCase >> issuerSignedBy: aRootName [
-	^ self suite signRecord: (TesseraTrustRecords issuerSuite: 1 deployment: self deployment lineage: 1 publicKey: (TesseraDigestSuite publicKeyOf: 'issuer')) key: aRootName
+	^ self suite signRecord: (TesseraTrustRecords issuerSuite: 1 deployment: self deployment lineage: 1 publicKey: (self suite publicKeyOf: 'issuer')) key: aRootName
 ]
 
 { #category : #helpers }
@@ -53,7 +53,7 @@ TesseraTrustTestCase >> suite [
 TesseraTrustTestCase >> trustOf: aMachine roles: someRoles floor: signedFloor [
 	"The trust of aMachine, provisioned, with signedFloor as its floor and a credential of epoch 4."
 	| trust |
-	trust := TesseraMachineTrust suite: self suite rootKey: (TesseraDigestSuite publicKeyOf: 'root') deployment: self deployment lineage: 1 machine: aMachine utf8Encoded.
+	trust := TesseraMachineTrust suite: self suite rootKey: (self suite publicKeyOf: 'root') deployment: self deployment lineage: 1 machine: aMachine utf8Encoded.
 	trust meetFloor: signedFloor issuer: (trust issuerFrom: (self issuerSignedBy: 'root')).
 	trust installIssuer: (self issuerSignedBy: 'root') credential: (self credentialOf: aMachine roles: someRoles epoch: 4 by: 'issuer') key: aMachine.
 	^ trust

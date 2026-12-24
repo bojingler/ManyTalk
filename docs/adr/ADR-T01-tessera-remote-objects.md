@@ -5865,3 +5865,37 @@ with the administrator:
   with a rotation under way is refused by its peers until it does.
 - **The contested mark** can be set by an honest machine's request that a network held back past its
   key rotation.
+
+## Implementation notes of slice 7e, first part (TS-1 and the trust store; TM7; 2026-12-24)
+
+`TesseraSignedSuite` (package `Tessera-Trust`) is TS-1 over `SystemTrust` (F row H8), and
+`TesseraTrustStore` (package `Tessera-Node`) is what a machine keeps of its trust. The programs that
+make a deployment's keys, and the processes' use of both, come next.
+
+- **The scheme follows from the context string.** An ISSUER is signed by the trust root's SLH-DSA,
+  every other record by the composite. No caller chooses, so a root's signature under anything but
+  an issuer verifies for nobody. The runtime signs by the scheme of the pair it is told to use; the
+  suite refuses a signature of the other length before it leaves.
+- **Unavailable is not refused.** A key that is not there, a damaged key file or a host without the
+  suite signals `TesseraTrustUnavailable`. It is this machine's failure: whoever was judging a peer
+  records no refusal for it. What a peer sent can only fail to verify.
+- **Verifying runs in a turn, signing never does.** `trustVerify` is pure; every use of a key is an
+  external effect and is refused in a transaction.
+- **Recorded before used.** `TesseraMachineTrust` gives a floor or a credential to its recorder once
+  it is judged, before it holds it and before those who watch are told. So a machine that stops
+  anywhere starts again with at least what it acted on: a floor that closed a channel is not
+  forgotten. A test stops the store before each of its records.
+- **The store is judged as a peer is.** Its journal (`TesseraTrustJournal`, group `trust`, beside
+  the voter's log) holds the signed objects, and opening it verifies each again under the
+  provisioned root. Records 110 to 114: provisioning, a key pair's name and public key, an issuer, a
+  floor, a credential.
+- **Names of key pairs.** The first is the machine's own name, later ones have a number. A name is
+  never used twice, and a pair that the runtime holds without a record, made just before a stop, is
+  passed over: it is neither taken nor destroyed.
+- **No compaction.** The journal grows by one floor for each rise or revocation and one credential
+  for each renewal. At ten revocations a period this is some hundred kilobytes a month, against a
+  quota of 64 MiB.
+- **A store that stopped is not an empty one.** The damage test found that a log damaged in its
+  first record answered no entries instead of a fault, in the files' store and in the memory's.
+  Nothing was overwritten, since the first write was refused, but a process began as if it had no
+  past. Both signal now.
