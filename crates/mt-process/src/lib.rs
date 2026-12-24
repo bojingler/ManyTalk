@@ -1173,10 +1173,14 @@ impl Process {
         })
     }
 
-    /// The indices of [`frames_below`](Self::frames_below) that have not ended.
+    /// The indices of [`frames_below`](Self::frames_below) that have not ended, and those of the blocks
+    /// that an answer plan governs ([`Marker::Governed`]), which no exit ends (§19.12.7, §8.4; ADR-041
+    /// E).
     pub fn live_frames_below(&self, from: usize) -> impl Iterator<Item = usize> + '_ {
-        self.frames_below(from)
-            .filter_map(|(index, ended)| (!ended).then_some(index))
+        self.frames_below(from).filter_map(|(index, ended)| {
+            let governed = matches!(self.frames[index].marker, Marker::Governed { .. });
+            (!ended || governed).then_some(index)
+        })
     }
 
     /// Whether the frame `index` has ended with an exit whose cleanup runs above it:
@@ -1931,6 +1935,38 @@ mod tests {
         // On top, a cleanup's frame is that of one that has ended.
         p.drop_frames_above(at + 1);
         assert_eq!(p.running_cancellation_cleanup(), None);
+    }
+
+    #[test]
+    fn no_exit_ends_an_answer_plan() {
+        // ADR-041 E (§19.12.7, §8.4): the walk from a cleanup of an exit yields the governed blocks
+        // around it, the process's body among them, and no handler or restart between.
+        let live = |p: &Process| p.live_frames_below(p.frames.len()).collect::<Vec<_>>();
+        let (body, block) = (
+            Marker::Governed { body: true },
+            Marker::Governed { body: false },
+        );
+        let handler = Marker::Handler { active: false };
+        for (exit, expected) in [
+            (Marker::AbortCleanup, vec![6, 4, 2, 1, 0]),
+            (Marker::CancellationCleanup, vec![6, 4, 0]),
+        ] {
+            let mut p = process();
+            let markers = [
+                body,
+                handler,
+                Marker::AbortBoundary,
+                handler,
+                block,
+                Marker::Restart,
+                exit,
+            ];
+            let at = marked_frames(&mut p, &markers);
+            let walked: Vec<_> = live(&p).into_iter().filter(|&i| i >= at).collect();
+            assert_eq!(walked, expected.iter().map(|i| at + i).collect::<Vec<_>>());
+            assert!(p.frame_ended(at + 5) && !p.frame_ended(at + 4));
+            assert_eq!(p.restarts_below(p.frames.len()).next(), None);
+        }
     }
 
     #[test]

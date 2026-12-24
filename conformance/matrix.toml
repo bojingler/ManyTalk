@@ -1301,9 +1301,8 @@ source = "spec/foundation_specification.md:14613"
 class = "I"
 applies_to = "collection timing"
 stage = 1
-tests = []
-status = "missing"
-notes = "WeakReferencesTest>>testASafeCallablesTemplateHoldsItsCaptures shows the safe callable's half. Missing: the arguments of a reachable answer plan (§19.12.6)."
+tests = ["Conformance-Execution.WeakReferencesTest>>testACallableAndAPlanHoldWhatTheyCarry"]
+status = "planned"
 
 [[requirement]]
 id = "F-34.3-329"
@@ -7356,8 +7355,8 @@ text = "a plan entry with an application bound of zero, of a negative integer, o
 source = "spec/foundation_specification.md:15266"
 class = "B"
 stage = 1
-tests = []
-status = "missing"
+tests = ["Conformance-Structured.ConformanceAnswerPlanTest>>testABoundIsAnIntegerOfAtLeastOne"]
+status = "planned"
 
 [[requirement]]
 id = "F-34.3-713"
@@ -7446,8 +7445,8 @@ text = "construction of a plan whose selector is not an exception class, an exce
 source = "spec/foundation_specification.md:15275"
 class = "B"
 stage = 1
-tests = []
-status = "missing"
+tests = ["Conformance-Structured.ConformanceAnswerPlanTest>>testASelectorIsOfOneOfFiveKinds"]
+status = "planned"
 
 [[requirement]]
 id = "F-34.3-722"

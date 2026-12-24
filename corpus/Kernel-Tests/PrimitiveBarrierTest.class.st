@@ -22,7 +22,8 @@ report hands the messageText to the host; the host operations netWrite and fileR
 declaration of ValueClass, whose arguments the host reads without an authority context, so the
 primitive authorizes them first; ScheduleScript's install and Checkpoint reach:; the range
 specifications of temporary footprints, the Array and each pair in it (§4.23.4); the declaration
-of an offerable restart and the Arrays of its kinds (§19.12.2).
+of an offerable restart and the Arrays of its kinds (§19.12.2); the arguments of an
+answer plan's entry (§19.12.6).
 testBuilderCountBeyondTheBufferFails covers a malformed builder that the same reflective stores
 can make, which stopped the runtime before. No §34.3 row of stages 1 and 2 asks for this
 behaviour (F-34.3-033 is managed discard, its alias leg a Rust row), so the tests carry no
@@ -225,6 +226,17 @@ PrimitiveBarrierTest >> testARestartsDeclarationRefusesForeignArrays [
 				should: [ [ ran add: each ] withRestart: #use offering: each do: [ :given | given ] ]
 				raise: OwnershipError ].
 		self assert: ran isEmpty ]
+]
+
+{ #category : #tests }
+PrimitiveBarrierTest >> testAnAnswerPlanRefusesForeignArrays [
+	"The construction of an AnswerPlan reads the Array of an entry's arguments (§19.12.6) with the
+	process's authority. An argument itself is only held: a foreign one makes a plan that goes nowhere."
+	self withKeeper: [ :keeper | | arguments plan |
+		arguments := self foreign: [ Array with: 1 ] keptBy: keeper.
+		self should: [ AnswerPlan on: ZeroDivide choose: #use with: arguments ] raise: OwnershipError.
+		plan := AnswerPlan on: ZeroDivide choose: #use with: { arguments }.
+		self assert: (plan entries first arguments at: 1) == arguments ]
 ]
 
 { #category : #tests }

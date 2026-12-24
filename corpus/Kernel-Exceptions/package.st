@@ -1,7 +1,7 @@
 "Exceptions, handler control and restarts (spec §5.1, §5.4, §5.5, §18, §19.11, §33.3): Exception
 and its control protocol (signal, return:, retry, resume:, pass, outer, restarts, invokeRestart:with:),
-RestartDescription and RestartSelectionError, OfferDescription and AnswerPlan for restarts that are
-offered beyond a process or transaction (§19.12), with InvalidAnswer and OfferStateError, Error, Notification and Warning, the
+RestartDescription and RestartSelectionError, OfferDescription, AnswerPlan and AnswerPlanEntry for
+restarts that are offered beyond a process or transaction (§19.12), with InvalidAnswer and OfferStateError, Error, Notification and Warning, the
 kernel error classes including the §4.11.4 ownership-protocol categories, ExceptionSet, the
 ExceptionEscapeSchema description, the ExportProjection descriptor (ADR-016 §3), and the
 BlockClosure methods on:do:, ensure:, ifCurtailed: and withRestart:do:. Escape schemas are declared in

@@ -54,6 +54,16 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
   the `RestartDescription` answers what was declared as an array literal,
   `#(#(replacement completedValue))`, and `isOfferable` is true. A handler in the process chooses such a
   restart as it does any other, with any arguments.
+- **An answer plan says in advance which restart answers which exception** (§19.12.6; F-34.3-712,
+  F-34.3-721; ADR-041 F). `AnswerPlan on: ParseError choose: #useValue with: { 0 }` has one entry: the
+  exceptions it selects, the name of a restart and its arguments. `on:` takes a class, with its
+  subclasses, or a set, `ZeroDivide , KeyNotFound`; `onExactly:choose:with:` a class without its
+  subclasses; `onTagOf:choose:with:` the tag of the class's escape schema;
+  `onEveryExceptionChoose:with:` selects all. An entry applies once, or as often as `times: 3` at the end
+  says. `aPlan , anotherPlan` tries the entries of the first plan first, and `entries` shows them.
+  Anything else as a selector, a name or a number of times signals `InvalidArgument` at once: `2.0` is no
+  number of times. A plan is read-only, and it may go to another process when all its arguments may. No
+  operation takes one yet.
 - **A restart outside a transaction, chosen inside it, abandons the transaction** (§18.5; ADR-040 F;
   `docs/programming-model/36-restart-out-of-a-transaction.md`). `[ Transaction atomic: [ … ] ]
   withRestart: #refuse do: [ :reason | reason ]`: when a handler in the transaction sends

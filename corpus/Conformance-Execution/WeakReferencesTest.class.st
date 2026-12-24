@@ -31,8 +31,8 @@ And rows of §34.3, stage 1, of the Foundation's 0.10.0:
   the slot, wherever collections fall, one while the transaction is held before its commit
   included (order collectionBeforeTheCommit).
 - F-34.3-335: a referent that a transaction read and did not deliver is cleared afterwards.
-- Half of F-34.3-328, without the ID: a shared object that only a safe callable's template reaches
-  is kept with the callable and cleared after it. The other half asks for answer plans (§19.12.6).
+- F-34.3-328: a shared object that only a safe callable's template or an answer plan's argument
+  reaches is kept with the callable or the plan, and cleared after it.
 
 The referents are made by class-side helpers whose frames have returned (C.5: a frame's
 temporaries hold their objects), the collections forced with RuntimeDiagnostics collectGarbage;
@@ -498,6 +498,17 @@ WeakReferencesTest class >> callableOver: aSharedRegion weaklyIn: aWeakArray [
 ]
 
 { #category : #support }
+WeakReferencesTest class >> planOver: aSharedRegion weaklyIn: aWeakArray [
+	"An answer plan whose argument alone reaches the fresh object of aSharedRegion that slot 2 of
+	aWeakArray holds."
+	^ self withoutSpeculation: [
+		| held |
+		held := aSharedRegion allocateDuring: [ self fresh: 8 ].
+		aWeakArray at: 2 put: held.
+		AnswerPlan on: ZeroDivide choose: #use with: { 1 -> held } ]
+]
+
+{ #category : #support }
 WeakReferencesTest class >> publish: aWeakArray in: aField and: anArray collecting: aSymbol [
 	"F-34.3-331's transaction: it reads both slots of aWeakArray and stores what it read into slot 1 of
 	the SharedStorage aField and of anArray, its owner's, with a forced collection where aSymbol
@@ -578,21 +589,27 @@ WeakReferencesTest >> testAYieldedReferentIsClearedOnceItsTemporaryIsRebound [
 ]
 
 { #category : #tests }
-WeakReferencesTest >> testASafeCallablesTemplateHoldsItsCaptures [
-	| array var callable |
-	"The safe callable's half of F-34.3-328: §34.3 'an object of a shared region that is reachable only
-	through the capture template of a reachable safe callable ...: a weak reference to it not being
-	cleared by a forced collection, and reading as cleared after a collection forced once the callable
-	... is unreachable' (§4.12.4, §6.9). The half with an answer plan waits for those plans
-	(§19.12.6), and the ID with it."
-	array := WeakArray new: 1.
+WeakReferencesTest >> testACallableAndAPlanHoldWhatTheyCarry [
+	<conforms: 'F-34.3-328'>
+	| array var callable var plan |
+	"§34.3 'an object of a shared region that is reachable only through the capture template of a
+	reachable safe callable, or only through the argument values of a reachable answer plan: a weak
+	reference to it not being cleared by a forced collection, and reading as cleared after a collection
+	forced once the callable or the plan is unreachable' (§4.12.4, §6.9, §19.12.6)."
+	array := WeakArray new: 2.
 	callable := WeakReferencesTest callableOver: SharedRegion create weaklyIn: array.
+	plan := WeakReferencesTest planOver: SharedRegion create weaklyIn: array.
 	RuntimeDiagnostics collectGarbage.
-	self assert: (array at: 1) notNil.
 	self assert: 7 equals: callable value.
+	self assert: 8 equals: ((array at: 2) at: 1).
+	self assert: plan entries size > 0.
 	callable := nil.
 	RuntimeDiagnostics collectGarbage.
-	self assert: (array at: 1) isNil
+	self assert: (array at: 1) isNil.
+	self assert: (array at: 2) notNil.
+	plan := nil.
+	RuntimeDiagnostics collectGarbage.
+	self assert: (array at: 2) isNil
 ]
 
 { #category : #tests }

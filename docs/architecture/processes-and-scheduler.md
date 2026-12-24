@@ -4,7 +4,8 @@
 `crates/mt-conformance` · `crates/mt-net` · `crates/mt-authority/src/watch.rs` ·
 `crates/mt-interp/src/actor*.rs` · `crates/mt-interp/src/executor.rs` ·
 `crates/mt-interp/src/structured.rs` · `crates/mt-interp/src/invocations.rs` ·
-`crates/mt-interp/src/plans.rs` · `crates/mt-interp/src/declarations.rs` · `crates/mt-interp/src/allocation.rs` ·
+`crates/mt-interp/src/plans.rs` · `crates/mt-interp/src/declarations.rs` ·
+`crates/mt-interp/src/answer_plans.rs` · `crates/mt-interp/src/allocation.rs` ·
 `crates/mt-interp/src/defaults.rs` · `crates/mt-interp/src/retirement.rs` ·
 `crates/mt-interp/src/families.rs` · `crates/mt-process/src/family.rs` ·
 `crates/mt-interp/src/primitives/concurrency.rs` · `crates/mt-interp/src/primitives/processes.rs` ·
@@ -82,6 +83,14 @@ local one has `nil`. `mt-interp/src/declarations.rs` checks what the program wro
 array literal of pairs before the frame exists, and says whether an argument is an instance of a
 declared kind. It compares representations and asks no authority: whether the argument may cross is the
 boundary engine's question. Every place that takes an answer asks both.
+
+**An answer plan** (`AnswerPlan`, §19.12.6; [ADR-041](../adr/ADR-041-restart-offers.md) E, F) is a
+read-only object that `mt-interp/src/answer_plans.rs` alone makes: rows of selector, restart, arguments
+and bound, checked when it is constructed. The selectors are class objects and schemas, never names.
+Whether its arguments may enter another process is the boundary engine's question when it goes there. An
+activation of `privateGovernedBy:` carries `Marker::Governed`; its temporary holds how often each entry
+has been applied. An exit ends handlers and restarts and no plan, so `live_frames_below` yields such a
+frame from the part it passes over too.
 
 ## The scheduler
 

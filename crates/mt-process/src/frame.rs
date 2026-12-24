@@ -39,7 +39,8 @@ pub enum FrameKind {
 
 /// Frame markers (ADR-003). `Unwind` and `Handler` are set on the activations of methods whose
 /// primitive is `unwindMarker` / `handlerMarker` (`ensure:`, `ifCurtailed:`, `on:do:`), and
-/// `Restart` on those of `restartMarker`'s, the establishments of §5.5 (ADR-040 A);
+/// `Restart` on those of `restartMarker`'s, the establishments of §5.5 (ADR-040 A), and `Governed` on
+/// those of `planMarker`'s, the blocks that an answer plan governs (ADR-041 E);
 /// `RuntimeCleanup` marks native frames with a bounded, non-allocating hook that runs when the
 /// frame is discarded; `AbortBoundary` makes handler search interceptable (§18.2, M5; from M6
 /// also a layer's `NestedBoundary` and a member's `ChildBoundary`, ADR-020 A.2);
@@ -113,6 +114,16 @@ pub enum Marker {
     DefaultAction {
         /// Whether `pass` searched, which signals nothing.
         pass: bool,
+    },
+    /// The activation of a block that an answer plan governs (§19.12.6; ADR-041 E): the plan in its
+    /// argument slot, the counts of its applied entries in the temporary after the arguments. The
+    /// search for a handler asks the plan where it comes to the frame. Unlike a handler or a restart
+    /// the plan does not end with an exit: a signal in a cleanup block has an offer point too
+    /// ([`Process::live_frames_below`](crate::Process::live_frames_below)).
+    Governed {
+        /// Whether the block is the body of a process, whose plan is asked when the default action
+        /// has given up, not by the search.
+        body: bool,
     },
 }
 

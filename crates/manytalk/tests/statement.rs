@@ -488,7 +488,12 @@ fn every_primitive_the_image_uses_is_implemented() {
         mt_facilities::PRIMITIVES,
         mt_tx::PRIMITIVES,
     ]);
-    let markers = ["handlerMarker", "unwindMarker", "restartMarker"];
+    let markers = [
+        "handlerMarker",
+        "unwindMarker",
+        "restartMarker",
+        "planMarker",
+    ];
     let unimplemented: Vec<&str> = report
         .primitive_names
         .iter()

@@ -125,6 +125,18 @@ BlockClosure >> privateWithRestart: aName report: aText offering: aDeclaration d
 ]
 
 { #category : #'*Kernel-Exceptions' }
+BlockClosure >> privateGovernedBy: anAnswerPlan [
+	"My activation governs the receiver by anAnswerPlan (§19.12.6; ADR-041 E): the search for a handler
+	finds it by the marker primitive, which never succeeds, and reads the plan and counts, how often each
+	entry has been applied in this evaluation, from its slots. Before counts are there no exception of the
+	receiver's can be."
+	<primitive: #planMarker>
+	| counts |
+	counts := anAnswerPlan privateCounts.
+	^ self value
+]
+
+{ #category : #'*Kernel-Exceptions' }
 BlockClosure >> on: exceptionSelector do: handlerBlock on: secondSelector do: secondHandler [
 	^ [ self on: exceptionSelector do: handlerBlock ] on: secondSelector do: secondHandler
 ]

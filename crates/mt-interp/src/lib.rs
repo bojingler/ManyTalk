@@ -40,8 +40,8 @@
 //!   its address (ADR-026 B.5 as amended, the administrator's decision D153), and since slice
 //!   WS-M2 as many as the image's methods ask for (ADR-039 C.2; [`MethodCache`]).
 //! - **Primitive failure falls through** to the method body; a marker primitive
-//!   (`unwindMarker`, `handlerMarker`, `restartMarker`) always fails and stamps the activation
-//!   with its marker.
+//!   (`unwindMarker`, `handlerMarker`, `restartMarker`, `planMarker`) always fails and stamps the
+//!   activation with its marker.
 //! - **The allocation path follows the selection for the program only** (ADR-018 C.2–C.3;
 //!   [`allocation`]). What the program allocates takes [`Interpreter::alloc_tag`] — under a
 //!   selected allocation lease its fresh storage —, what the runtime creates for the execution
@@ -167,6 +167,7 @@ pub mod actor_diagnostics;
 pub mod actor_persistence;
 pub mod actors;
 pub mod allocation;
+mod answer_plans;
 pub mod blocks;
 pub mod capture;
 pub mod class_order;

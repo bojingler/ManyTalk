@@ -214,6 +214,16 @@ aPlan , anotherPlan
   them, a tag of a class without an established schema, a name that is no Symbol, and a bound that
   is no integer of at least 1. A set is read once and not kept. `entries` answers the rows as
   `AnswerPlanEntry` values for inspection.
+- **What the forms leave open.** Every form takes `times:`. A bound is any positive Integer, kept as
+  it is given: §19.12.6 names no largest one. The class decides, so `2.0` and a fraction with
+  denominator 1 are refused. A set is an instance of `ExceptionSet` itself, with the sets in it
+  flattened. One of a subclass is refused, because its `handles:` would be code of the application,
+  and so is an empty one. The objects of a plan lie in the process's own region, whatever allocation
+  domain is selected (ADR-018 C.2).
+- **`,`** joins two plans into one, and a plan with a request into a `CapturePlan`, in either order
+  (section G).
+- **An imitation is no plan.** A program can make an object of the class, but not one with the tag
+  VALUE. Whoever uses a plan asks `mt_interp::answer_plans::rows`, which looks at both.
 - **Matching** follows the superclass slots of the class objects from the exact class of the
   exception. It sends nothing (F-34.3-720). A change of the hierarchy between two offer points is
   seen; inside a transaction the code epoch covers it, as it covers method lookup (§28.3).
