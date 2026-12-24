@@ -108,6 +108,14 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
   request to cancel its task, for example. If the member ended in the very moment in which the process
   looked again, its place was lost: the next member went first, once, and did not see the write. The
   write itself was never lost. In 0.9.2 and before.
+- **A copy of a range that a sequence does not have signals `SubscriptOutOfBounds`, however far the
+  range reaches** (ANSI `copyFrom:to:`; `first:`, `last:`, `allButFirst:` and `allButLast:` are made
+  with it). An Array, an OrderedCollection, a WeakArray and a ByteBuffer allocated the copy before
+  they looked at an index: `{ 1. 2. 3 } copyFrom: 1 to: SmallInteger maxVal` and `first: SmallInteger
+  maxVal` ended the process, where no handler of it can help, and a start as far below 1 signalled a
+  plain `Error`. A nearer index was refused as it should be, but only after its copy had been
+  allocated and charged to a lease's quota. The bounds are checked first now. A range without an
+  index (`stop < start`) still answers an empty copy. In 0.9.2 and before.
 
 ### Known limits
 

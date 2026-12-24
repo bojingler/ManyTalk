@@ -265,6 +265,7 @@ OrderedCollection >> , aCollection [
 { #category : #copying }
 OrderedCollection >> copyFrom: start to: stop [
 	| result |
+	(self firstMissingFrom: start to: stop) ifNotNil: [ :index | ^ SubscriptOutOfBounds signalFor: index ].
 	result := self species new: (stop - start + 1 max: 0).
 	start to: stop do: [ :index | result addLast: (self at: index) ].
 	^ result
