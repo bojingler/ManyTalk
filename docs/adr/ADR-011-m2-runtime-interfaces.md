@@ -2309,6 +2309,18 @@ it. Filtering by affected principal is not done.
   once in several hundred seeds on exactly this (`futureValue` failing with "A primitive failed").
   Lazily materialised descriptions are published once (`publish_slot_once_trusted`, a CAS), so
   two observers on different workers agree on one identity (§9.8.4).
+  A `TransferReceiver` handle follows the same rule since the change that added the offers of its
+  producers (ADR-041 K). A settlement writes `RESULT` and `ORIGIN`, then `STATE`, then `nil` into
+  `ENDPOINT`, the last two each behind a release fence (`publish_receiver_slot`). `state` reads
+  `STATE`, and the recipient's `claim`, `abandon` and offer wait read `ENDPOINT`, with an acquire fence.
+  So whoever finds the endpoint's record gone, and therefore takes no lock, finds the terminal state with
+  its result. Before, the recipient could have read an old `STATE` there on another worker, and `claim`
+  then answered `OwnershipError` to it. A test with two threads over the handle alone
+  (`whoever_finds_the_endpoint_cleared_finds_the_settled_state`) finds old states as soon as either fence
+  is missing. No program has been seen to meet one: 900,000 claims in 0.9.2, each about the time its
+  producer failed, met none. Who finds an index reads the record under the endpoints' lock,
+  which orders everything else. The recipient's own stores, a claim's and an abandonment's, and those of
+  its termination use the same function for the sake of the other holders of the handle.
 - *Lost wakes.* A wake that found its target neither waiting nor running cleared the target's
   `wake_pending` flag after the check. Under several workers the clear could land after the
   target was picked and erase the wake of its next park. Parallel mode leaves the flag, so the

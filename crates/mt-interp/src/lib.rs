@@ -230,7 +230,7 @@ pub use primitives::{
     PrimCall, PrimResult, PrimitiveEntry, PrimitiveRegistry, SequentialLending, TxClass,
     primitive_table,
 };
-pub use runtime::{AllocFault, KnownSelectors};
+pub use runtime::{AllocFault, KnownSelectors, publish_receiver_slot};
 pub use send::{
     METHOD_CACHE_SETS_MAX, METHOD_CACHE_SETS_MIN, MethodCache, method_cache_sets_allowed,
     method_cache_sets_for,

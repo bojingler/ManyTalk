@@ -161,6 +161,18 @@ pub(crate) fn rt_set_slot_as<F: mt_heap::StoreForm>(
     })
 }
 
+/// The store of a receiver's `STATE`, or of `nil` into its `ENDPOINT`
+/// ([`transfer_receiver`](mt_core::layout::transfer_receiver)), behind a release fence (ADR-011,
+/// "Handle publication"). Both are read without the endpoints' lock: `STATE` by every holder, and
+/// `ENDPOINT` by the recipient, which takes `nil` for a settled endpoint whose record has gone. A
+/// reader with an acquire fence behind its load so sees all that was written before: with `STATE` the
+/// result and what the producer did, with `ENDPOINT` the terminal `STATE` too. A settlement therefore
+/// writes `RESULT` and `ORIGIN`, then `STATE`, then `ENDPOINT`.
+pub fn publish_receiver_slot(heap: &mut Heap, receiver: Oop, slot: usize, value: Oop) {
+    std::sync::atomic::fence(std::sync::atomic::Ordering::Release);
+    let _ = rt_set_slot(heap, receiver, slot, value);
+}
+
 /// [`rt_set_slot`] for a store into **runtime bookkeeping** (ADR-019 C.11; §16.7.2), exempt from
 /// the debug check because a rollback must not undo it: scheduler, ledger and table state, the
 /// symbol table under its lock, a handle's outcome slots (only settlement writes them), the

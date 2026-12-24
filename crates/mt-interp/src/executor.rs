@@ -138,7 +138,7 @@ use mt_process::{
 };
 use mt_sched::{IdleKind, IdleOutcome, IdleSetting, Reach, Scheduler, SlotState};
 
-use crate::runtime::{rt_bytes, rt_set_slot, rt_slot, small};
+use crate::runtime::{publish_receiver_slot, rt_bytes, rt_set_slot, rt_slot, small};
 use crate::structured::ResultRule;
 use crate::{Interpreter, Step, VmError};
 
@@ -2543,7 +2543,7 @@ impl<'vm> Executor<'vm> {
                 } else {
                     symbols.ready
                 };
-                let _ = rt_set_slot(heap, r.handle, transfer_receiver::STATE, state);
+                publish_receiver_slot(heap, r.handle, transfer_receiver::STATE, state);
             }
             let waiters = std::mem::take(&mut r.waiters);
             let reach =
@@ -2668,8 +2668,8 @@ impl<'vm> Executor<'vm> {
                     } else {
                         symbols.abandoned
                     };
-                    let _ = rt_set_slot(heap, record.handle, transfer_receiver::STATE, state);
-                    let _ = rt_set_slot(heap, record.handle, transfer_receiver::ENDPOINT, nil);
+                    publish_receiver_slot(heap, record.handle, transfer_receiver::STATE, state);
+                    publish_receiver_slot(heap, record.handle, transfer_receiver::ENDPOINT, nil);
                 }
                 if was_ready
                     && let (Some(region), Some(unit)) = (record.region, record.unit)
@@ -2911,10 +2911,12 @@ impl Interpreter {
     /// endpoint `ep` to `Failed` or `Cancelled` with the description as its `RESULT` — and, for a
     /// packed minimal record, its origin as `ORIGIN` (ADR-018 A.1; `producer` is the origin of a
     /// packed cancellation) — and answers the claimers it took off the record, for the caller to
-    /// wake (§4.19.3); a terminal endpoint's handle loses its `ENDPOINT`. The executor's
+    /// wake (§4.19.3); a terminal endpoint's handle loses its `ENDPOINT`, last of all
+    /// ([`publish_receiver_slot`]). The executor's
     /// settlement takes it, and since slice WS-K12 (ADR-028 O.4 item 4) so does the refusal of a
     /// transfer-mode child's materialisation (`childCreate`'s `AfterChildAcceptance` check), which
-    /// left the endpoint `Pending` until its recipient terminated.
+    /// left the endpoint `Pending` until its recipient terminated. A request that settles without a
+    /// turn takes it through `end_endpoint`.
     pub(crate) fn take_endpoint_step(
         &self,
         heap: &mut Heap,
@@ -2941,14 +2943,14 @@ impl Interpreter {
                     if r.handle.is_reference() {
                         let state = symbols.endpoint_state(state);
                         let state = if state.is_null() { nil } else { state };
-                        let _ = rt_set_slot(heap, r.handle, transfer_receiver::STATE, state);
                         let _ = rt_set_slot(heap, r.handle, transfer_receiver::RESULT, payload);
                         let _ = rt_set_slot(heap, r.handle, transfer_receiver::ORIGIN, origin);
+                        publish_receiver_slot(heap, r.handle, transfer_receiver::STATE, state);
                     }
                     waiters = Some(std::mem::take(&mut r.waiters));
                 }
                 if r.state().is_terminal() && r.handle.is_reference() {
-                    let _ = rt_set_slot(heap, r.handle, transfer_receiver::ENDPOINT, nil);
+                    publish_receiver_slot(heap, r.handle, transfer_receiver::ENDPOINT, nil);
                 }
                 waiters
             })

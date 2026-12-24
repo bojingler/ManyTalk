@@ -705,6 +705,13 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
   `FailureDescription basicNew printString` signalled `MessageNotUnderstood`, and so did
   `ProjectedDescription basicNew printString`: the runtime alone fills these objects, and one made by
   `basicNew` has nil in every field. In 0.9.2 and before.
+- **A claim that met the failure of its producer on another processor core** (§4.19.3; ADR-011, "Handle
+  publication"). The recipient reads the state of its `TransferReceiver` without a lock once the
+  endpoint has settled, and nothing ordered that reading after the settlement's writes. The recipient
+  could have found the endpoint settled and its state still pending. `claim` would then have signalled
+  `OwnershipError` instead of the failure of the producer. A test with two threads over the receiver alone
+  shows the old state. No program has been seen to meet it: 900,000 claims in 0.9.2, each about the time
+  its producer failed, met none. In 0.9.2 and before.
 
 ### Known limits
 
