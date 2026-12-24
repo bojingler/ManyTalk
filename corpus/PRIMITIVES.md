@@ -83,6 +83,13 @@ Conventions:
   authority, an ordinary grant, a read-only reference, a forbidden effect — still refuses first.
   Such grants exist in M5 only through the grant API of the Rust harness (`mt_interp::local_grants`);
   M6's closed children establish them.
+- A write to shared storage, a change of code (`globalAtPut`, `classDefine` and its siblings,
+  `behaviorInstallMethod`, `behaviorRemoveSelector`, `valueClassDeclare`) or the establishment of an
+  ordinary grant may be **held back** by a transaction that conflicts kept discarding (§16.8.2;
+  ADR-019's amendment "A bound on the discards of a transaction"). The primitive then parks before any
+  effect, as above, on `WaitReason::Precedence` (kind `#precedence`, a cancellation point), is
+  re-issued from its start and is not held back again. A primitive that writes several elements asks
+  for all of them before the first.
 - Effect categories are those of spec §30.1: *pure*, *immutable read*, *managed read*, *managed
   write* (includes allocation), *process state* (logical-process state), *authority*, *suspension*,
   *creation* (independent creation), *external*, *reflective modification*, *diagnostics*. A

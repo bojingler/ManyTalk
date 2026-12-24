@@ -259,6 +259,7 @@ pub mod grant_versions;
 pub mod grants;
 pub mod mode;
 pub mod orecs;
+pub mod precedence;
 mod quiesce;
 pub mod shared;
 mod shared_tables;

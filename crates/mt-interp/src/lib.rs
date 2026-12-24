@@ -200,6 +200,7 @@ pub mod offers;
 pub mod placeholders;
 mod plans;
 pub mod primitives;
+mod progress;
 pub mod retirement;
 pub mod rules;
 pub mod runtime;
@@ -2289,6 +2290,8 @@ impl Interpreter {
 
     /// [`in_host`](Self::in_host) with `roots` lent beside the interpreter. `call` gets the host
     /// alone: it has no heap to touch, and inside it the interpreter has no host.
+    /// A transaction that wants to run alone does not wait for the call either
+    /// ([`in_operating_system`](Self::in_operating_system)).
     pub(crate) fn in_host_rooted<T>(
         &mut self,
         heap: &mut Heap,
@@ -2306,14 +2309,18 @@ impl Interpreter {
         }
         let sched = Arc::clone(&self.sched);
         let _stalled = sched.mark_stalled();
-        let mut host =
-            std::mem::replace(&mut self.host, Box::new(crate::traits::NullHost::default()));
-        let answer = {
-            let mut both = Both(roots, self);
-            heap.idle(&mut [&mut both], || call(host.as_mut()))
-        };
-        self.host = host;
-        answer
+        self.in_operating_system(|interp| {
+            let mut host = std::mem::replace(
+                &mut interp.host,
+                Box::new(crate::traits::NullHost::default()),
+            );
+            let answer = {
+                let mut both = Both(roots, interp);
+                heap.idle(&mut [&mut both], || call(host.as_mut()))
+            };
+            interp.host = host;
+            answer
+        })
     }
 
     /// The quiescence handshake of ADR-002 (ADR-011 A.2): the caller's process flushes its

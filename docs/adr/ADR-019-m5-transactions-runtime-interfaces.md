@@ -457,7 +457,9 @@ transaction-local conflict with an older attempt (F.3, M6). The transition,
    point — a pending request is delivered there, the boundary pops and `Pending::Terminate(
    Cancelled)` continues below it, so the discarded attempt's cleanups never run (§16.5) — then
    backs off (B.9), waits when `wait` asks (I.3, F.3), and begins a new attempt with steps 2 and
-   4–6 of B.4: a fresh id, the same age, `retries + 1`, no new reservation.
+   4–6 of B.4: a fresh id, the same age, `retries + 1`, no new reservation. *From the 16th discard
+   on it asks for the session's token before that; see the amendment "A bound on the discards of a
+   transaction" below.*
 
 External cancellation requests are not snapshot data (§16.7.2, §17.3): the request word is never
 part of the checkpoint, so a request recorded before or during a retry is delivered at the next
@@ -518,7 +520,9 @@ cancellation point (F-34.3-009, F-34.3-195).
   attempt — seeded decisions under the reference executor, requeues under the parallel one; no
   timer, no sleep.
 - No progress promise under indefinite contention (§36); `RuntimeDiagnostics attempts` reports
-  retries (N). No serial mode after repeated retries (open question 11).
+  retries (N). ~~No serial mode after repeated retries (open question 11).~~ *Replaced by the
+  amendment "A bound on the discards of a transaction" below: §16.8.2 promises progress to a
+  transaction that no event of §16.8.1 disturbs.*
 
 **B.10 Code modification (§28.3).** Code modification is refused inside attempts (H). Another
 process may modify code while an attempt runs, behind H7's world stop, and the method caches
@@ -5451,3 +5455,147 @@ corrupt word. Debug builds check that after the sort, for every entry
 Tests: `locations_that_share_a_stripe_are_locked_once_and_a_colliding_write_is_a_false_conflict`
 and `many_writes_over_few_stripes_lock_each_once_and_validate_their_reads` in `mt-authority`; the
 corpus's transactions of 400 000 writes (`ConformanceRetryTest`).
+
+## Amendment (a bound on the discards of a transaction, 2026-12-24)
+
+§16.8.2 asks more than B.9 gave: "A quiescent transaction completes. After finitely many further
+attempts, one attempt is established". ManyTalk discards attempts for causes that are its own. The
+versions of a byte or word object cover 64 bits, so a neighbouring byte's write fails a validation,
+for as long as somebody goes on writing it. Two locations may share a stripe. Every change of any
+code moves the one code epoch. A commit or a release of Level 0 may hold an orec at the wrong moment,
+and a grant over another part of a region changes the locations of the way up. B.9's backoff bounds
+none of these.
+
+**The bound.** For a transaction in which nothing of §16.8.1 occurs, ManyTalk discards
+
+- at most 32 attempts,
+- one more for each doubling from 2^16 steps up to the length of its body, its closed children
+  included,
+- one more for each time it waited for another process while the others were paused for it.
+
+`docs/architecture/transactions.md` publishes it.
+
+**Two stages.** A transaction counts the attempts that conflicts discarded, from its first one on.
+A wait neither counts nor resets the count. There is one *token* in a session, and it gives its
+holder a *pause* of the others (`mt_authority::precedence`):
+
+| Discards | From the next attempt on |
+|---|---|
+| 16 | **Holding back.** The transaction takes the token. Each further discard leaves a *mark*, what caused it. Whoever is about to change what a mark names waits; everybody else goes on |
+| 32, or a ninth cause, or a cause without a mark | **Alone.** Workers run only this transaction's processes |
+
+Holding back comes first because it touches nobody else: one long transaction that ran alone would
+stop every core, those of processes that never touch its data too. It asks for the token at its retry
+point: rolled back, in no attempt, with no orec and no grant of its own. Whoever finds the token
+taken waits there and can be cancelled; the oldest that asked has it next. So this wait adds no
+discard, and two transactions never hold each other back.
+
+**A mark** is a stripe, a cell or a binding by its place, or the code epoch. The failing validation
+finds the entry again in the logs, on its failure path, and only for the token's holder; nothing is
+recorded in an access. A mark is advice, not a lock. Who passed the test before the mark stood makes
+its one change, which costs one discard more, and D's protocol alone decides what an attempt saw.
+
+| Who is held back | Where |
+|---|---|
+| an ordinary write to shared storage | `shared::plain_write` and `plain_write_unit`, the only two ways of the plain mode, before the orec is claimed |
+| a primitive that writes several elements of a shared object | before its first write, for its whole range |
+| the commit of another transaction | after `#atomicBeforeCommit`, before the first lock |
+| a release of broader Level 0 | before the first lock; it answers a conflict, and the segment's writes run as ordinary code |
+| a change of code | the first line of the primitive, before the world stop |
+| the establishment of an ordinary grant | where its plan is decided |
+
+Each waits before any effect, on `WaitReason::Precedence` (kind `#precedence`), a cancellation point,
+and is then issued again from its start. **Who was held back once passes the next time without a
+test.** One pause at most delays each write.
+
+*What could go round the test.* Compiled code stores in place only for a tag in the process's write
+set, which a shared region's tag never enters; every other store is the interpreter's or a primitive's.
+Level 0 writes shared storage through its release alone. The holder of an exclusive borrow stores in
+place and changes no version, so it discards nobody. The return of a grant, the end of a default lease
+and an actor's acceptance are not held back: they run in settlements and cleanups, which do not wait,
+and the transaction may be waiting for them. Each happens once for a grant, and new grants wait.
+
+**Alone** the pick sets aside every process, driver and helper entry that is not of the
+transaction's family, and a foreign run ends with its quantum. The attempt begins only when no
+foreign run is left, so nobody disturbs it from its start on.
+
+A worker in a call of the host may wait for as long as the operating system likes: for the reader of
+the command's output, or for a free thread of the service pool. Such a run counts as none
+(`Scheduler::go_away`, `progress::Away`). At the call's return the worker sets its word and then
+reads the state; the token's holder changes the state and then reads the words, all in one order, so
+one of the two sees the other. If a pause stands, the worker counts as away on and the process is set
+aside before its next instruction. It does not wait inside the call: a member of the transaction may
+report the error it ends with, and it would wait for its own pause. The guard lets go when the call
+panics. A stop of the world does not wait for output (`Interpreter::in_host`). *Not cured:* it still
+waits for a worker in one of the host's synchronous services, transaction or not.
+
+**When a pause ends:**
+
+1. *The transaction is established or ends otherwise*, by a cancellation too.
+2. *Its steps are used up.* A pause lasts 2^16 steps of the family at first, looked at after each
+   quantum, and twice as many with each further discard. So a body that never ends stops nobody for
+   good (§27.2), and one that is only long gets its time. The attempt runs on beside the others, and
+   the count stays.
+3. *A process of the family waits* for anything but its own family. `Scheduler::park` is the one way
+   to every wait, and `WaitReason::is_for_own_family` classifies each reason in a `match` without a
+   wildcard, so a new reason does not compile until somebody has decided. The token goes back before
+   the process counts as waiting: it may be waiting for a borrow of a process that is held back
+   (§§4.14.2, 16.9). The family's own waits, `#scope` and `#turn`, keep it. Behind them stands a
+   member that runs, or one whose own wait has given the token back.
+
+The token and the marks go back with every end. Then the others are owed as many steps as the pause
+took, one quantum at least, before the next pause begins, whoever asks for it. Nothing is owed any
+more when none of them can run.
+
+**The family is never held back.** Members write into redo buffers and establish only
+transaction-local grants, so they reach none of the points above, and the commit of the token's holder
+passes. While it runs alone, the pick asks a process for its family and a driver for its operation's.
+
+**Members.** A member that runs again because a base read of its own went stale counts as a discard of
+the transaction. Where the count reaches 16 or 32 that way, the outermost attempt is discarded, so
+that the transaction comes to its retry point. A member that runs again because of what its own
+transaction did before it does not count. That happens once to each: n members take at most 2n runs.
+
+**Alone, no cause is left.** Every site that discards an attempt:
+
+| Site | Why not while the transaction runs alone |
+|---|---|
+| `ReadInvalidated`: an extension, a refusal's ground | needs a version changed after the attempt began. Writers are ordinary writes, commits, releases and events of grants, all of others. The family's own make no version: its writes stay in redo buffers, and transaction-local grants and members' default leases are no events |
+| a hold of a location that it reads | none: it is waited for without a bound (the amendment above), and the read then sees the new version or extends |
+| `ValidationFailed` | as the first. A stripe that the transaction both read and locked is told apart by `locked_version` |
+| `OlderHolder` | no other commit runs |
+| `AuthorityChanged` | needs a grant established since the write. The transaction's own returns and registrations are refused inside an attempt |
+| `CodeChanged` | every site that moves the epoch is refused inside an attempt |
+| `Doomed` by a retained read gone stale | as the first |
+| `Doomed` by a wait (I.4, I.5) | possible: a grant of a paused transaction, an outside waiter's count. The transaction then waits at its retry point and gives the token back. §16.8.1 attributes it: a process "holds a grant behind which an access must wait" |
+| `Doomed` at a fatal end | the transaction ends |
+| `Exhausted` | no retry: an abort with `ResourceExhausted` |
+| a collection between or during attempts | stripes are found by identity hash and other orecs lie in the object, so no version changes |
+| Level 0 of the transaction itself | an attempt issues nothing, and an open chain is resolved before `atomic:` |
+
+A transaction that uses up the session's attempt identifiers ends with `ResourceExhausted`, as before.
+
+**Cost.** One word holds the state. While no pause stands, one relaxed load of it and a branch at each
+ordinary write to shared storage, each commit that writes, each quantum's end, each park and each pick
+of an idle worker. Each pick publishes its run with a sequentially consistent store in place of none,
+loads the state in that order and stores once more at its end. Each call of the host adds two such
+stores and a load. Nothing for unshared storage, reads, sends or allocation.
+
+*Layouts.* `AtomicPhase::Retry` and `Attempt` carry the count, `TxRoot` its family's; the phase keeps
+it in one byte, 255 for more, so `NativeKind` stays at 48 bytes. Neither the image nor the bytecode
+changes.
+
+*What a program sees.* A transaction beside a busy writer of a neighbouring byte completes. Now and
+then an ordinary write to shared storage, a method's installation or a borrow waits a moment for a
+transaction. `RuntimeDiagnostics processes` shows such a process waiting on `#precedence`, and
+`waitChains` names the transaction it waits for.
+
+*Rejected.* Running alone at once is the simplest and stops every core for each such transaction.
+Finer versions, one for each byte, cure one cause of five. A lock on what the transaction read would
+need the locations before the attempt, and a lock order across user code.
+
+*Tests.* `ConformanceProgressTest` (F-34.3-429, F-34.3-431): each stage seen, an endless body in each,
+a borrow held by a process that is held back, closed children in each, a body longer than the first
+pause, a cancellation of the one held back, two transactions that both ask. `Level0ProgressTest` for
+speculative accesses (F-34.3-432). In `mt-authority` `precedence::tests`, in `mt-process` the
+classification of the waits.

@@ -4950,3 +4950,25 @@ and by a call after the push; pools, and more than 64 workers; the guard. `mt-in
 the process behind the caller has ended. `manytalk`,
 `output_nobody_reads_holds_up_no_process_queued_behind_it`: a pipe that is read only after every task
 had turns beside the writer.
+
+## Amendment (a transaction that runs alone: the wait kind `#precedence`, a worker that is away, 2026-12-24)
+
+ADR-019's amendment "A bound on the discards of a transaction" (§16.8.2) needs three things of the
+scheduler.
+
+- **`WaitReason::Precedence`**, kind `#precedence`: a process that such a transaction holds back, or a
+  transaction that waits for the session's token. It is a cancellation point and counts for the
+  deadlock report as any wait. `WaitReason::is_for_own_family` classifies every reason.
+- **A worker's published word** (`WorkerRun::turn`): it runs something, or nothing, or it is *away*,
+  in a call of the host that may wait in the operating system. The pick sets it before it asks whether
+  a transaction runs alone, and the transaction asks for the words after it has changed the state, so
+  one of the two sees the other. It is not the word of the diagnostics and is never answered to a
+  program.
+- **Entries set aside** (`Scheduler::put_aside`, `take_back`): while a transaction runs alone, a pick
+  that is not of its family leaves the queues and stays `#runnable`. The end of the pause queues all
+  of them again, in the order they were picked.
+
+A primitive that blocks its worker remains a bug (above). The calls that do it all the same are away:
+output to the command's reader in `Interpreter::in_host`, which also lets a stop of the world pass,
+and the host's synchronous services in `Interpreter::in_operating_system`. A transaction that wants
+to run alone does not wait for them.

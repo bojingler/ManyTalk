@@ -31,6 +31,7 @@
 //! execution and a cached shared verdict must not outlive the install; `basicResize:` refuses a
 //! shared region's object, and `transferUnitDefine` (`mt-facilities`) the region itself.
 
+use mt_authority::precedence::Mark;
 use mt_authority::shared as cells;
 use mt_authority::tm::Decided;
 use mt_authority::{
@@ -2217,6 +2218,10 @@ pub enum BorrowRefusal {
     InvalidFootprint(&'static str),
     /// The authority tables refused, in §4.15.3 step 1's order.
     Grant(GrantRefusal),
+    /// No refusal (§16.8.2; `crate::progress`): the grants are admitted, and a transaction that
+    /// conflicts keep discarding holds changes of what they cover back. The establishment waits for
+    /// the end of its pause and is validated again.
+    HeldBack(Mark),
 }
 
 /// A plan's borrow requests resolved and validated for one operation (ADR-018 B.3 step 1, B.7).
@@ -2472,6 +2477,12 @@ impl Interpreter {
             decided(&all, verdict, ground);
         }
         verdict.verdict.map_err(BorrowRefusal::Grant)?;
+        if issuer.family.is_none()
+            && self.authority.precedence().pauses().holds()
+            && let Some(mark) = self.authority.grants_held_back(heap, &all)
+        {
+            return Err(BorrowRefusal::HeldBack(mark));
+        }
         let mut validated = all.into_iter();
         for (request, ..) in plan.grants.iter_mut() {
             *request = validated.next().expect("one validated request per grant");

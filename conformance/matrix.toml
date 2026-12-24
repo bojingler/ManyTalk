@@ -3274,8 +3274,8 @@ text = "an outer transaction on storage that no other process accesses publishin
 source = "spec/foundation_specification.md:14811"
 class = "B"
 stage = 1
-tests = []
-status = "missing"
+tests = ["Conformance-Transactions.ConformanceProgressTest>>testATransactionPublishesBesideWritersOfItsNeighbours"]
+status = "planned"
 
 [[requirement]]
 id = "F-34.3-430"
@@ -3295,8 +3295,8 @@ source = "spec/foundation_specification.md:14813"
 class = "I"
 applies_to = "internal retry: unattributed discard"
 stage = 1
-tests = []
-status = "missing"
+tests = ["Conformance-Transactions.ConformanceProgressTest>>testStatedDiscardsOfAQuiescentTransactionShowNowhere"]
+status = "planned"
 
 [[requirement]]
 id = "F-34.3-432"
@@ -3306,9 +3306,9 @@ source = "spec/foundation_specification.md:14814"
 class = "I"
 applies_to = "Level 0"
 stage = 8
-tests = []
-status = "missing"
-notes = "Runs only under --level0=broad, so the stage-8 gate requires it; its test comes with the bound on retries (§16.8)."
+tests = ["Conformance-LevelZero.Level0ProgressTest>>testSpeculativeAccessesDoNotDiscardATransactionForever"]
+status = "planned"
+notes = "Runs only under --level0=broad, so the stage-8 gate requires it."
 
 [[requirement]]
 id = "F-34.3-433"

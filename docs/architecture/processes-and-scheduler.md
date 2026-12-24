@@ -200,6 +200,25 @@ See: ADR-011, "Implementation notes (M2 exit)".
   counts first (`Executor::deadlock`), so that a waiter whose wake is still due — the collection's
   leader held between its run's end and its next decision — is not reported.
 
+### A transaction that runs alone
+
+See: §16.8.2; ADR-019's amendment "A bound on the discards of a transaction"; ADR-011's of the same
+date.
+
+A transaction that conflicts keep discarding first holds back those who cause it
+([part 6](transactions.md#the-bound-on-discards)) and then runs alone:
+
+- **The pick** (`Executor::run_one`) publishes the worker's run, then reads the state of
+  `mt_authority::precedence`. While a transaction runs alone, a process, a driver or a helper entry
+  that is not of its family is set aside (`Scheduler::put_aside`). A foreign run ends with its quantum.
+- **The beginning.** The transaction begins its attempt when every other worker rests or is *away*
+  (`Scheduler::others_rest`): in a call of the host that may wait in the operating system
+  (`progress::Away`). A worker that comes back while the pause stands goes on being away until the pause
+  is over.
+- **The end.** After each quantum the family's steps are counted. A park of the family for anything
+  but the family ends the pause, before the process is published as waiting. What was set aside is
+  queued again, who was held back is woken, and the others' steps pay the debt before the next pause.
+
 ### Hand-overs, shared state and code modification
 
 - **Hand-overs.** Owned words are plain relaxed atomics with no fence (ADR-015). Every movement of a

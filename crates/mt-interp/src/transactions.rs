@@ -3031,10 +3031,21 @@ impl Interpreter {
             // transaction-local grants return before anything is locked, so every such grant has
             // ended before the transaction publishes (§4.11.6; F.3, slice WS-A9.3), and the
             // processes waiting for them are woken. A re-arrival after a hold finds none left.
+            let age = attempt.age;
             self.return_local_grants(attempt);
-            // Step 2: a hold parks before any orec is locked; the re-arrival passes.
-            if let Some(step) = self.frame_checkpoint(heap, process, "atomicBeforeCommit") {
-                return step;
+            // Step 2: a hold parks before any orec is locked; the re-arrival passes. So does, at the
+            // same place, a commit that another transaction's marks hold back (§16.8.2;
+            // `crate::progress`): once, and woken it goes on from here.
+            let held_back = process.last_wait == Some(WaitReason::Precedence);
+            if held_back {
+                process.last_wait = None;
+            } else {
+                if let Some(step) = self.frame_checkpoint(heap, process, "atomicBeforeCommit") {
+                    return step;
+                }
+                if let Some(step) = self.commit_waits(heap, process) {
+                    return step;
+                }
             }
             // Step 3 (D.5, B.10): a failed commit — a conflict, or code changed since the attempt
             // began — released what it locked and wrote nothing; the attempt retries from the
@@ -3043,10 +3054,11 @@ impl Interpreter {
                 Ok(deferred) => {
                     // Slice WS-E11: the session's commits.
                     bump(&self.world.tx_counters().worker(self.worker).commits);
+                    self.end_precedence(age);
                     deferred
                 }
-                Err(ModeFault::Conflict(_)) => {
-                    return self.retry_attempt(heap, process, RetryWait::None);
+                Err(ModeFault::Conflict(conflict)) => {
+                    return self.retry_attempt_for(heap, process, RetryWait::None, Some(conflict));
                 }
                 Err(_) => {
                     return Step::Error(VmError::Layout(
@@ -3124,8 +3136,9 @@ impl Interpreter {
     /// cleanups ran tentatively: the attempt rolls back and the cancellation goes on below it,
     /// where the outer cleanups and handlers meet the restored state.
     fn abort_cancelled(&mut self, heap: &mut Heap, process: &mut Process, _index: usize) -> Step {
-        if process.attempt.is_some() {
+        if let Some(age) = process.attempt.as_deref().map(|attempt| attempt.age) {
             self.rollback_attempt(heap, process);
+            self.end_precedence(age);
             // Slice WS-E11: the session's aborts by a cancellation.
             bump(
                 &self
@@ -3161,7 +3174,9 @@ impl Interpreter {
             if conflict.is_some() {
                 return self.retry_attempt_for(heap, process, RetryWait::None, conflict);
             }
+            let age = attempt.age;
             self.rollback_attempt(heap, process);
+            self.end_precedence(age);
             // For the fault-injection build alone, as in `nested_transferred` (ADR-040 F.3).
             mt_ledger::set_transferring(process.pid, true);
             bump(
@@ -3213,7 +3228,7 @@ impl Interpreter {
                 "an abort boundary without transaction hooks (ADR-019 A.6: mt_tx::install)",
             ));
         };
-        if process.attempt.is_some() {
+        if let Some(age) = process.attempt.as_deref().map(|attempt| attempt.age) {
             // Step 4: before the rollback, outside the attempt's chunks (L.3, WS-X1.1's body).
             let Some(failed) = crossing.failure() else {
                 return Step::Error(VmError::Layout("a crossing without its exception"));
@@ -3245,6 +3260,7 @@ impl Interpreter {
             keep_arming(process, index, arming);
             // Step 5.
             self.rollback_attempt(heap, process);
+            self.end_precedence(age);
             // Slice WS-E11: the session's aborts by a crossing exception.
             bump(
                 &self
@@ -3297,10 +3313,10 @@ impl Interpreter {
                 "an abort boundary without transaction hooks (ADR-019 A.6: mt_tx::install)",
             ));
         };
-        let Some(index) = process
+        let Some((index, age)) = process
             .attempt
             .as_ref()
-            .and_then(|attempt| process.live_index(attempt.boundary))
+            .and_then(|attempt| Some((process.live_index(attempt.boundary)?, attempt.age)))
         else {
             return Step::Error(VmError::Layout(
                 "a witness exhaustion outside an attempt (ADR-020 F.6)",
@@ -3310,6 +3326,7 @@ impl Interpreter {
         let operand_base = process.frames[index].operand_base();
         process.stack.truncate(operand_base);
         self.rollback_attempt(heap, process);
+        self.end_precedence(age);
         // Slice WS-E11: the session's aborts by a witness exhaustion.
         bump(
             &self
@@ -3740,14 +3757,17 @@ impl Interpreter {
         if conflict == Some(tm::Conflict::Exhausted) {
             return self.abort_exhausted(heap, process);
         }
-        let Some((boundary, age, retries, cancelling)) = process.attempt.as_ref().map(|attempt| {
-            (
-                attempt.boundary,
-                attempt.age,
-                attempt.retries,
-                attempt.cancelling,
-            )
-        }) else {
+        let Some((boundary, age, retries, discards, cancelling)) =
+            process.attempt.as_ref().map(|attempt| {
+                (
+                    attempt.boundary,
+                    attempt.age,
+                    attempt.retries,
+                    Self::discards_so_far(attempt),
+                    attempt.cancelling,
+                )
+            })
+        else {
             return Step::Error(VmError::Layout("a retry outside an attempt (ADR-019 B.6)"));
         };
         let Some(index) = process.live_index(boundary) else {
@@ -3771,6 +3791,15 @@ impl Interpreter {
             self.begin_atomic_exit(process, index, cancelled);
             return self.abort_cancelled(heap, process, index);
         }
+        // §16.8.2: a conflict's discard counts towards the bound, and its cause is read from the
+        // logs before they go (`crate::progress`). A wait's does not: what it waits for is one of
+        // §16.8.1's conditions.
+        let discards = if wait == RetryWait::None {
+            self.blame_conflict(heap, process, conflict);
+            discards.saturating_add(1)
+        } else {
+            discards
+        };
         // Step 1: no cleanup of the discarded attempt runs (§16.5).
         process.drop_frames_above(index);
         let operand_base = process.frames[index].operand_base();
@@ -3791,6 +3820,7 @@ impl Interpreter {
                 wait,
                 age,
                 retries: retries.saturating_add(1),
+                discards: u8::try_from(discards).unwrap_or(u8::MAX),
                 yields: None,
             },
         });
@@ -3814,7 +3844,10 @@ impl Interpreter {
     ///    WS-A9's in-attempt form installs; `RetryWait::Lease` and `RetryWait::Pending`, a
     ///    transaction-local grant's return or a storage's pending external state to clear, through
     ///    `Interpreter::retry_wait_local`, WS-A9.3; `RetryWait::None` waits for nothing);
-    /// 5. it begins the next attempt ([`begin_next_attempt`](Self::begin_next_attempt)).
+    /// 5. it asks for the session's token once conflicts have discarded the transaction often
+    ///    enough (§16.8.2; [`ask_for_precedence`](Self::ask_for_precedence)), and waits until it has
+    ///    it;
+    /// 6. it begins the next attempt ([`begin_next_attempt`](Self::begin_next_attempt)).
     fn step_retry_point(
         &mut self,
         heap: &mut Heap,
@@ -3826,6 +3859,7 @@ impl Interpreter {
             wait,
             age,
             retries,
+            discards,
             yields,
         } = phase
         else {
@@ -3837,6 +3871,7 @@ impl Interpreter {
                     wait,
                     age,
                     retries,
+                    discards,
                     yields: Some(yields),
                 },
             });
@@ -3863,6 +3898,7 @@ impl Interpreter {
                     .worker(self.worker)
                     .aborts_by_cancellation,
             );
+            self.end_precedence(age);
             pop_frame(process);
             return self.unwind(heap, process, Pending::Terminate(Termination::Cancelled));
         }
@@ -3900,13 +3936,19 @@ impl Interpreter {
             RetryWait::None => {}
         }
         // 5.
-        self.begin_next_attempt(heap, process, index, age, retries)
+        let discards = u32::from(discards);
+        if let Some(step) = self.ask_for_precedence(process, age, discards) {
+            return step;
+        }
+        // 6.
+        self.begin_next_attempt(heap, process, index, age, retries, discards)
     }
 
     /// The next attempt of the transaction aged `age` (ADR-019 B.6 step 3 with B.4's steps 2 and
     /// 4–6): a fresh id and `Process.epoch`, the read version sampled afresh, the code epoch and
     /// the entry checkpoint — the state the rollback restored — taken again, the age kept and
-    /// `retries` the attempts before it; no new reservation (the process keeps the one its entry
+    /// `retries` the attempts before it, `discards` those of them that a conflict discarded; no new
+    /// reservation (the process keeps the one its entry
     /// secured, L.7). The frame becomes the attempt's boundary again (`Body`, marked
     /// `Marker::AbortBoundary`), the attempt is attached to this worker (B.8), `#atomicEntered`
     /// is arrived at — a hold parks before the body, as at the entry — and the block is
@@ -3920,8 +3962,10 @@ impl Interpreter {
         index: usize,
         age: AttemptId,
         retries: u32,
+        discards: u32,
     ) -> Step {
         let Some(id) = self.world.next_attempt_id() else {
+            self.end_precedence(age);
             pop_frame(process);
             return self.signal_well_known(
                 heap,
@@ -3953,7 +3997,9 @@ impl Interpreter {
         process.frames[index].marker = Marker::AbortBoundary;
         let boundary = process.frame_ref(index);
         process.attempt = Some(Box::new(
-            Attempt::new(id, boundary, id.0, rv, code_epoch, checkpoint).retrying(age, retries),
+            Attempt::new(id, boundary, id.0, rv, code_epoch, checkpoint)
+                .retrying(age, retries)
+                .discarded(discards),
         ));
         process.txn = Some(id);
         // ADR-020 I.1: the retried attempt's context is in the family of the transaction's age.

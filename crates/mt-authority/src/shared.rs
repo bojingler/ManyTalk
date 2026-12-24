@@ -1063,7 +1063,9 @@ pub fn plain_read(
 /// binding's `OREC`, a slot's stripe — CAS `Unlocked(v)` to `TxLocked(0)`, store, release
 /// `Unlocked(max(GVC, v) + 1)` without ticking the clock (slice WS-T2.2). The caller validated
 /// `value` for repeated sharing and checked the authority (`shared_store_check`, the reference's
-/// mode, the storage's grants).
+/// mode, the storage's grants). Before the orec is claimed it asks whether a transaction that
+/// conflicts keep discarding holds writes of the location back (§16.8.2; [`crate::precedence`]):
+/// one relaxed load and a branch while none does.
 #[inline]
 pub fn plain_write(
     tables: &SharedTables,
@@ -1071,6 +1073,9 @@ pub fn plain_write(
     location: Location,
     value: Oop,
 ) -> Result<(), ModeFault> {
+    if let Some(mark) = tables.precedence().held_back(tables, heap, location) {
+        return Err(ModeFault::HeldBack(mark));
+    }
     write_location(tables, heap, location, value)
         .map(drop)
         .map_err(ModeFault::Cell)
@@ -1091,7 +1096,7 @@ pub fn plain_read_unit(
 
 /// `mode::Plain`'s write of the bits `mask` selects into the 64-bit unit at `location` of a
 /// shared byte or word object (ADR-019 D.1, D.2): the versioned write under the unit's stripe
-/// (`write_unit`).
+/// (`write_unit`), held back as [`plain_write`] is.
 #[inline]
 pub fn plain_write_unit(
     tables: &SharedTables,
@@ -1100,6 +1105,9 @@ pub fn plain_write_unit(
     mask: u64,
     bits: u64,
 ) -> Result<(), ModeFault> {
+    if let Some(mark) = tables.precedence().held_back(tables, heap, location) {
+        return Err(ModeFault::HeldBack(mark));
+    }
     write_unit(tables, heap, location, mask, bits)
         .map(drop)
         .map_err(ModeFault::Cell)

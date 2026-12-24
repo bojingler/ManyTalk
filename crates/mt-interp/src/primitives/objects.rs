@@ -384,6 +384,13 @@ pub fn basic_at<M: Mode>(
         Err(mt_authority::Denied::Turn) => {
             Ok(fault(interp, heap, process, call, AccessFault::Turn))
         }
+        Err(mt_authority::Denied::HeldBack(mark)) => Ok(fault(
+            interp,
+            heap,
+            process,
+            call,
+            AccessFault::HeldBack(mark),
+        )),
     }
 }
 
@@ -483,6 +490,13 @@ pub fn basic_at_put<M: Mode>(
         Err(mt_authority::Denied::Turn) => {
             Ok(fault(interp, heap, process, call, AccessFault::Turn))
         }
+        Err(mt_authority::Denied::HeldBack(mark)) => Ok(fault(
+            interp,
+            heap,
+            process,
+            call,
+            AccessFault::HeldBack(mark),
+        )),
     }
 }
 
@@ -1147,6 +1161,10 @@ pub fn behavior_install_method(
     process: &mut Process,
     call: &PrimCall,
 ) -> Out {
+    // §16.8.2 (`crate::progress`): a change of code that keeps discarding a transaction waits.
+    if let Some(waits) = interp.code_change_waits(process) {
+        return Ok(waits);
+    }
     // ADR-035 K.2 (slice WS-MV1, the review's M1): a private primitive method changes code
     // only in the load step or for an announcing caller; elsewhere its body announces.
     if !super::code_change_permitted(interp, heap, process, call) {
@@ -1461,6 +1479,10 @@ pub fn behavior_remove_selector(
     process: &mut Process,
     call: &PrimCall,
 ) -> Out {
+    // §16.8.2 (`crate::progress`): a change of code that keeps discarding a transaction waits.
+    if let Some(waits) = interp.code_change_waits(process) {
+        return Ok(waits);
+    }
     // ADR-035 K.2 (slice WS-MV1, the review's M1): a private primitive method changes code
     // only in the load step or for an announcing caller; elsewhere its body announces.
     if !super::code_change_permitted(interp, heap, process, call) {
@@ -2056,6 +2078,10 @@ pub fn value_class_declare(
     process: &mut Process,
     call: &PrimCall,
 ) -> Out {
+    // §16.8.2 (`crate::progress`): a change of code that keeps discarding a transaction waits.
+    if let Some(waits) = interp.code_change_waits(process) {
+        return Ok(waits);
+    }
     // ADR-035 K.2 (slice WS-MV1, the review's M1): a private primitive method changes code
     // only in the load step or for an announcing caller; elsewhere its body announces.
     if !super::code_change_permitted(interp, heap, process, call) {
@@ -2596,6 +2622,7 @@ fn string_bytes(
             Err(mt_authority::Denied::Fault(f)) => return Err(f),
             Err(mt_authority::Denied::Wait(lease)) => return Err(AccessFault::Coordinate(lease)),
             Err(mt_authority::Denied::Turn) => return Err(AccessFault::Turn),
+            Err(mt_authority::Denied::HeldBack(mark)) => return Err(AccessFault::HeldBack(mark)),
         }
     }
     Err(AccessFault::Ownership)

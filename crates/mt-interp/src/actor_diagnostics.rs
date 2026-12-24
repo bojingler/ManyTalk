@@ -174,6 +174,13 @@ fn wait_edge(
         // checkpoint holds — a known edge that ends the chain, never a cycle: the attempt is a
         // scheduler entry, not a process, and depends on nothing a chain could follow.
         WaitReason::Level0(_) => edge.known = true,
+        // §16.8.2 (`crate::progress`): whom a transaction's pause holds back, or who waits for the
+        // session's token, waits for the transaction that has it. Never a cycle: that one gives it
+        // back before it waits for anybody outside its family. Without one the wake is on its way.
+        WaitReason::Precedence => {
+            edge.target_pid = tables.precedence().holder();
+            edge.known = true;
+        }
         // A lease return is followed from WS-A6 on (ADR-018 J), an offer wait to its supervising
         // process from ADR-041's stage R8 on.
         WaitReason::Lease(_)

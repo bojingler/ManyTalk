@@ -1928,6 +1928,10 @@ pub fn lookup(name: &[u8]) -> Option<u16> {
 /// a grant of a position preceding it, so the primitive parks for the candidate's turn, its
 /// receiver and arguments in place, and is issued again after its promotion
 /// (`Interpreter::park_for_turn`).
+///
+/// Nor is `AccessFault::HeldBack` (§16.8.2; [`crate::progress`]): a transaction that conflicts keep
+/// discarding holds the write back, so the primitive parks for the end of its pause and is issued
+/// again (`Interpreter::park_held_back`).
 pub(crate) fn fault(
     interp: &mut Interpreter,
     heap: &mut Heap,
@@ -1940,6 +1944,9 @@ pub(crate) fn fault(
     }
     if fault == AccessFault::Turn {
         return interp.park_for_turn(process);
+    }
+    if let AccessFault::HeldBack(mark) = fault {
+        return interp.park_held_back(process, mark);
     }
     // ADR-028 B.5 (slice WS-L2.1): inside broader Level 0's chain a refusal meant for a
     // transaction and a read that could not be made consistent are barriers, never signalled: the
@@ -2736,5 +2743,46 @@ mod tests {
             symbols,
             ["transactional", "forbidden", "staged", "diagnostic"]
         );
+    }
+
+    /// A call of the host may wait in the operating system, and a transaction that has to run alone
+    /// must not wait for it (§16.8.2; `Interpreter::in_operating_system`). A new primitive with an
+    /// external effect fails here until somebody has decided which of the two it does.
+    #[test]
+    fn every_primitive_that_asks_the_host_parks_or_lets_the_worker_count_as_away() {
+        let parks = ["fileRead", "fileWrite", "netWrite"];
+        let away = [
+            "clockMonotonicMillis",
+            "clockWallMillis",
+            "entropyBytes",
+            "fileAppend",
+            "journalEntry",
+            "journalRecovery",
+            "netClaim",
+            "netClose",
+            "netHandOver",
+            "netListen",
+            "netLocalPort",
+            "netShutdown",
+            "sourcesCompare",
+            "sourcesDiverged",
+            "sourcesRebase",
+            "sourcesSnapshot",
+            "sourcesWritten",
+            "stdioReadLine",
+            "stdioWriteLine",
+            "transcriptFlush",
+            "transcriptWrite",
+            "unhandledException",
+        ];
+        let mut found: Vec<&str> = PRIMITIVES
+            .iter()
+            .filter(|entry| entry.effect == E::External)
+            .map(|entry| entry.name)
+            .collect();
+        found.sort_unstable();
+        let mut known = [&parks[..], &away[..]].concat();
+        known.sort_unstable();
+        assert_eq!(found, known);
     }
 }

@@ -1347,8 +1347,9 @@ enum SpecificationRefusal {
 /// authority"), and `InvalidFootprint` with `malformed` where an element is not there. The other
 /// faults say nothing about the specification. A conflict
 /// is the attempt's own recovery and keeps its kind, never an exception a program can catch
-/// (§16.5; ADR-019 B.6, ADR-020 E.1–E.3); another attempt's transaction-local grant and a
-/// candidate's turn are waited for (§4.16.6; ADR-020 J.3), a guard ends a speculative attempt
+/// (§16.5; ADR-019 B.6, ADR-020 E.1–E.3); another attempt's transaction-local grant, a transaction
+/// that holds writes back (§16.8.2) and a candidate's turn are waited for (§4.16.6; ADR-020 J.3), a
+/// guard ends a speculative attempt
 /// (ADR-022 B.1), and an ordinary grant's suspension signals `AccessSuspended` (§4.15.6).
 fn unread_specification(
     fault: mt_authority::AccessFault,
@@ -1357,7 +1358,7 @@ fn unread_specification(
     use mt_authority::AccessFault as F;
     use mt_core::ErrorCategory as C;
     match fault {
-        F::Conflict(_) | F::Coordinate(_) | F::Turn | F::Guard | F::Suspended => {
+        F::Conflict(_) | F::Coordinate(_) | F::HeldBack(_) | F::Turn | F::Guard | F::Suspended => {
             SpecificationRefusal::Fault(fault)
         }
         F::NoSuchSlot => SpecificationRefusal::Category(C::InvalidFootprint, malformed),

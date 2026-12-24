@@ -544,6 +544,13 @@ pub struct ProcessInfo {
 /// this bit, beyond the 48-bit pid space.
 const RUN_SHELL: u64 = 1 << 63;
 
+/// The word `turn` of a worker that runs a process, a driver or an attempt ([`WorkerRun`]).
+const RUNS: u32 = 1;
+
+/// The word `turn` of a worker whose process is in a call that may wait in the operating system: it
+/// counts as at rest ([`Scheduler::go_away`]).
+const AWAY: u32 = 2;
+
 /// What one worker publishes about the process it runs (ADR-022 L.5 as amended by D43; slice
 /// WS-E9.2), alone on its cache line and written by its worker only: read by the diagnostics only
 /// (§31), never by a scheduling decision. `word` is 0 while the worker runs nothing, else the pid
@@ -557,6 +564,10 @@ const RUN_SHELL: u64 = 1 << 63;
 #[derive(Debug, Default)]
 #[repr(align(128))]
 struct WorkerRun {
+    /// Whether the worker runs anything ([`RUNS`], [`AWAY`], 0): for a transaction that is to run
+    /// alone (§16.8.2; [`Scheduler::others_rest`]). No diagnostic: written and read in the one
+    /// order with the token's state.
+    turn: AtomicU32,
     word: AtomicU64,
     object: AtomicU64,
     steps: AtomicU64,
@@ -1261,6 +1272,9 @@ pub struct Scheduler {
     held_helpers: AtomicUsize,
     picks: Padded<AtomicU64>,
     steals: Padded<AtomicU64>,
+    /// The picked entries that wait until a transaction no longer runs alone (§16.8.2;
+    /// [`Scheduler::put_aside`]).
+    aside: Mutex<Vec<Pid>>,
     /// What each worker publishes about the process it runs (ADR-022 L.5 as amended by D43;
     /// slice WS-E9.2): one record per worker thread — the default pool's, then the secondary
     /// pool's; one in reference mode —, read by the diagnostics only.
@@ -1403,6 +1417,7 @@ impl Scheduler {
             held_helpers: AtomicUsize::new(0),
             picks: Padded(AtomicU64::new(0)),
             steals: Padded(AtomicU64::new(0)),
+            aside: Mutex::default(),
             runs: Self::runs_for(match mode {
                 Mode::Reference { .. } => 1,
                 Mode::Parallel { workers } => workers.max(1) as usize,
@@ -1436,6 +1451,7 @@ impl Scheduler {
     /// Touches every lock once so that its lazy initialisation (a boxed pthread primitive on
     /// macOS) happens here and never inside a settlement, which allocates nothing (§27.6.8).
     fn warm_locks(&self) {
+        drop(lock(&self.aside));
         drop(lock(&self.rng));
         drop(self.queues.lock());
         drop(self.secondary_queue.lock());
@@ -4214,6 +4230,77 @@ impl Scheduler {
         if let Some(run) = self.runs.get(worker.0 as usize) {
             let mark = if shell { RUN_SHELL } else { 0 };
             run.word.store(pid | mark, Ordering::Relaxed);
+        }
+    }
+
+    // --- a transaction that runs alone (§16.8.2; `mt_authority::precedence`) ---
+
+    /// `worker` has picked something and is about to run it. Before it looks whether a transaction
+    /// runs alone (`Precedence::pauses_ordered`): the transaction writes that state and then reads
+    /// this word, so one of the two sees the other.
+    #[inline]
+    pub fn begin_run(&self, worker: WorkerId) {
+        if let Some(run) = self.runs.get(worker.0 as usize) {
+            run.turn.store(RUNS, Ordering::SeqCst);
+        }
+    }
+
+    /// `worker` has ended what it ran: whoever sees it finds all the run wrote.
+    #[inline]
+    pub fn rest(&self, worker: WorkerId) {
+        if let Some(run) = self.runs.get(worker.0 as usize) {
+            run.turn.store(0, Ordering::Release);
+        }
+    }
+
+    /// `worker` enters a call that may wait in the operating system: it counts as at rest until
+    /// [`come_back`](Self::come_back), which takes the word this answers.
+    pub fn go_away(&self, worker: WorkerId) -> u32 {
+        self.runs
+            .get(worker.0 as usize)
+            .map_or(0, |run| run.turn.swap(AWAY, Ordering::SeqCst))
+    }
+
+    /// `worker` is back from such a call.
+    pub fn come_back(&self, worker: WorkerId, before: u32) {
+        if let Some(run) = self.runs.get(worker.0 as usize) {
+            run.turn.store(before, Ordering::SeqCst);
+        }
+    }
+
+    /// Whether every worker but `worker` runs nothing or is in a call that may wait in the
+    /// operating system.
+    pub fn others_rest(&self, worker: WorkerId) -> bool {
+        self.runs
+            .iter()
+            .enumerate()
+            .all(|(w, run)| w == worker.0 as usize || run.turn.load(Ordering::SeqCst) != RUNS)
+    }
+
+    /// Sets aside the entry `id` that a worker has just picked, a process, a driver or a helper
+    /// entry, as long as `alone` answers that a transaction runs alone; whether it did. It stays
+    /// `Runnable`, in no queue, until [`take_back`](Self::take_back). `alone` is asked under the
+    /// list's lock, which `take_back` takes after the state has changed, so none is left behind.
+    pub fn put_aside(&self, id: Pid, alone: impl FnOnce() -> bool) -> bool {
+        let mut aside = lock(&self.aside);
+        if !alone() {
+            return false;
+        }
+        if let Some(slot) = self.slot(id) {
+            slot.set_state(SlotState::Runnable);
+        }
+        aside.push(id);
+        true
+    }
+
+    /// Queues what [`put_aside`](Self::put_aside) set aside, in the order it was picked. Allocates
+    /// nothing: the bands have room for every live process.
+    pub fn take_back(&self) {
+        let aside = std::mem::take(&mut *lock(&self.aside));
+        for &id in &aside {
+            if let Some(slot) = self.slot(id) {
+                self.push_slot(id, &slot, true);
+            }
         }
     }
 

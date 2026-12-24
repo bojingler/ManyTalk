@@ -553,6 +553,7 @@ fn a_retry_drops_the_frames_above_the_boundary_without_their_cleanups() {
                 wait: RetryWait::None,
                 age,
                 retries: 1,
+                discards: 1,
                 yields: None,
             },
         })
@@ -728,6 +729,18 @@ impl Drop for WorkerPool {
 
 /// A session under the parallel executor with `workers` workers, the test thread among them.
 fn open_parallel(workers: u32) -> (Session, WorkerPool) {
+    open_parallel_with(workers, |_, transcript| {
+        Box::new(TestHost {
+            transcript: Arc::clone(transcript),
+        })
+    })
+}
+
+/// [`open_parallel`], every worker with a host that `host` makes.
+fn open_parallel_with(
+    workers: u32,
+    host: impl Fn(&Arc<Scheduler>, &Arc<Mutex<String>>) -> Box<dyn Host + Send>,
+) -> (Session, WorkerPool) {
     let opened =
         open_image_bytes(image_bytes(), HeapConfig::default().base).expect("the image opens");
     let persisted = opened.roots.clone();
@@ -736,9 +749,7 @@ fn open_parallel(workers: u32) -> (Session, WorkerPool) {
     let sched = Arc::new(Scheduler::new(Mode::Parallel { workers }));
     let mut interp = interpreter(&heap, &values, &sched);
     let transcript = Arc::new(Mutex::new(String::new()));
-    interp.set_host(Box::new(TestHost {
-        transcript: Arc::clone(&transcript),
-    }));
+    interp.set_host(host(&sched, &transcript));
     interp
         .restore_actors(&heap, &persisted)
         .expect("the image's actors restore");
@@ -753,7 +764,7 @@ fn open_parallel(workers: u32) -> (Session, WorkerPool) {
                 &worker_heap,
                 Box::new(Semantics(Arc::clone(&values))),
                 Box::new(mt_interp::StubBigIntegers),
-                Box::new(mt_interp::NullHost::default()),
+                host(&sched, &transcript),
             );
             (worker_interp, worker_heap)
         })
@@ -2403,4 +2414,114 @@ fn a_cancellation_and_a_doom_end_a_candidates_wait_after_a_wake_for_nothing() {
         assert_eq!(arrivals(&s, "started C1"), 2, "seed {seed}");
         assert_eq!(s.sched.uninstall_script(), Some(true), "seed {seed}");
     }
+}
+
+/// A host whose output waits, as one whose reader does not read: a piece that begins with `waits`
+/// returns once the checkpoint `until` was passed.
+struct WaitingHost {
+    sched: Arc<Scheduler>,
+    transcript: Arc<Mutex<String>>,
+    until: &'static str,
+}
+
+impl Host for WaitingHost {
+    fn transcript_write(&mut self, bytes: &[u8]) {
+        if bytes.starts_with(b"waits") {
+            let begun = std::time::Instant::now();
+            let passed = || {
+                let trace = self.sched.script_status().trace;
+                trace.iter().any(|name| name == self.until)
+            };
+            while !passed() {
+                if begun.elapsed() > std::time::Duration::from_secs(60) {
+                    self.transcript.lock().unwrap().push_str("for ever");
+                    return;
+                }
+                std::thread::yield_now();
+            }
+        }
+        self.transcript
+            .lock()
+            .unwrap()
+            .push_str(&String::from_utf8_lossy(bytes));
+    }
+
+    fn compile_and_install(
+        &mut self,
+        _heap: &mut Heap,
+        _roots: &mut dyn Roots,
+        _source: &str,
+        _request: CompileRequest,
+    ) -> Result<Oop, HostError> {
+        Err(HostError::Unsupported)
+    }
+
+    fn net_operation(
+        &mut self,
+        _heap: &mut Heap,
+        _roots: &mut dyn Roots,
+        _op: &str,
+        _args: &[Oop],
+    ) -> Result<Oop, HostError> {
+        Err(HostError::Unsupported)
+    }
+}
+
+/// Two workers, one of them in a call of the host that returns once `until` was passed. A transaction
+/// is discarded until it runs alone (`ConformanceProgressTest`), passes `#alone`, goes on for 500
+/// yields and is established. Answers how often `#returned` was passed by then, which the process that
+/// made the call passes next, and the session with its workers.
+fn alone_beside_a_waiting_call(until: &'static str) -> (i64, Session, WorkerPool) {
+    let (mut s, pool) = open_parallel_with(2, move |sched, transcript| {
+        Box::new(WaitingHost {
+            sched: Arc::clone(sched),
+            transcript: Arc::clone(transcript),
+            until,
+        })
+    });
+    let seen = s.int(
+        "| bytes done writer disturber seen | \
+         bytes := SharedRegion create allocateDuring: [ ByteBuffer new: 384 ]. \
+         done := SharedStorage size: 1 initial: 0. \
+         seen := SharedStorage size: 1 initial: 0. \
+         writer := Task execute: [ \
+           ConformanceProgressTest note: #calls. \
+           Transcript show: 'waits'; flush. \
+           ConformanceProgressTest note: #returned ]. \
+         ConformanceProgressTest waitForPass: #calls. \
+         disturber := Task execute: [ ConformanceProgressTest scatterOver: bytes until: done ]. \
+         ConformanceProgressTest increment: bytes whenAlone: [ \
+           ConformanceProgressTest note: #alone. \
+           500 timesRepeat: [ Processor yield ]. \
+           seen at: 1 put: (ConformanceProgressTest passesOf: #returned) ]. \
+         ConformanceProgressTest note: #established. \
+         done at: 1 put: 1. \
+         writer observation value. \
+         disturber observation value. \
+         seen at: 1",
+    );
+    (seen, s, pool)
+}
+
+/// §16.8.2, §27.2 (ADR-019's amendment "A bound on the discards of a transaction"): a worker whose
+/// process waits in the operating system, for a reader that does not read, counts as running nothing.
+/// The transaction that has to run alone begins and is established while the call lasts.
+#[test]
+fn a_transaction_runs_alone_beside_a_call_that_waits_in_the_operating_system() {
+    let (seen, s, pool) = alone_beside_a_waiting_call("established");
+    assert_eq!(seen, 0);
+    drop(pool);
+    let transcript = s.transcript.lock().unwrap();
+    assert!(transcript.contains("waits"), "{transcript}");
+}
+
+/// The call returns while the transaction runs alone: the process that made it goes on only when the
+/// transaction is established.
+#[test]
+fn a_call_that_returns_beside_a_transaction_running_alone_waits_for_its_end() {
+    let (seen, s, pool) = alone_beside_a_waiting_call("alone");
+    assert_eq!(seen, 0);
+    drop(pool);
+    let transcript = s.transcript.lock().unwrap();
+    assert!(transcript.contains("waits"), "{transcript}");
 }

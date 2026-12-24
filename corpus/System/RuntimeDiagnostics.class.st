@@ -11,8 +11,9 @@ Stage 2 (ADR-011 A.1, C.4): processes answers one read-only record { pid. name. 
 waitKind. steps. pool. inTransaction } per process the scheduler knows — pids, never worker
 identities or ledger record indices; state is #runnable, #running, #waiting or #terminal,
 waitKind the logical kind of a wait (#future, #checkpoint, #service, #sleep, #access, ...; from
-M6 #turn, a closed child waiting for its establishment, ADR-020 A.2, declared by slice M6.0) or
-nil, pool the pool the process is eligible for, #default or #secondary (the logical association
+M6 #turn, a closed child waiting for its establishment, ADR-020 A.2, declared by slice M6.0;
+#precedence, a process that a transaction holds back which conflicts kept discarding, or one that
+waits for its turn to do so, §16.8.2) or nil, pool the pool the process is eligible for, #default or #secondary (the logical association
 of §6.6, not a worker; ADR-011 H.1), and inTransaction whether the process runs a transaction —
 inside one of its attempts or at its retry point — as attempts lists it (ADR-019 N, appended in
 M5 so that the earlier indices keep their meaning). ledgerCounts answers the footprint

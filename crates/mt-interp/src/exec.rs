@@ -61,6 +61,7 @@ fn mode_fault(fault: mt_authority::ModeFault) -> AccessFault {
         mt_authority::ModeFault::Access(f) => f,
         mt_authority::ModeFault::Conflict(c) => AccessFault::Conflict(c),
         mt_authority::ModeFault::Cell(_) => AccessFault::NoSuchSlot,
+        mt_authority::ModeFault::HeldBack(mark) => AccessFault::HeldBack(mark),
         // ADR-022 C.4 (slice M8.0): a speculative attempt's guard, answered by no mode yet.
         mt_authority::ModeFault::Guard => AccessFault::Guard,
     }
@@ -82,6 +83,10 @@ enum Exec {
     /// waits for its turn under a `ReExecute` frame (`Interpreter::wait_for_turn`), the verdict
     /// never reaching its evaluation.
     Turn,
+    /// A transaction that conflicts keep discarding holds the write back (§16.8.2:
+    /// `Denied::HeldBack`): the instruction is not executed, its `pc` goes back to it, and the
+    /// process waits for the end of the pause (`Interpreter::wait_held_back`).
+    HeldBack(mt_authority::precedence::Mark),
     /// The worker's attention word is set (ADR-011 A.2): the instruction is not executed, the
     /// step answers `Step::Yield` with `pc` back at the instruction, and the executor parks at
     /// the handshake before stepping the same process on (it tells this yield from a quantum's
@@ -168,6 +173,10 @@ pub(crate) fn step<M: Mode>(
         Exec::Turn => {
             process.frames[fi].pc = pc as u32;
             return interp.wait_for_turn(process);
+        }
+        Exec::HeldBack(mark) => {
+            process.frames[fi].pc = pc as u32;
+            return interp.wait_held_back(process, mark);
         }
         Exec::Attention => {
             process.frames[fi].pc = pc as u32;
@@ -473,11 +482,12 @@ fn exec<M: Mode>(
                 }
                 Err(Denied::Retry) => Ok(Exec::Retry),
                 // ADR-028 I.1 row 4: a wait inside the chain is a barrier.
-                Err(Denied::Wait(_) | Denied::Turn) if M::CHAIN => {
+                Err(Denied::Wait(_) | Denied::Turn | Denied::HeldBack(_)) if M::CHAIN => {
                     Ok(chain_barrier(interp, heap, process))
                 }
                 Err(Denied::Wait(lease)) => Ok(Exec::Wait(lease)),
                 Err(Denied::Turn) => Ok(Exec::Turn),
+                Err(Denied::HeldBack(mark)) => Ok(Exec::HeldBack(mark)),
                 Err(Denied::Fault(f)) if chain_fault::<M>(f) => {
                     Ok(chain_barrier(interp, heap, process))
                 }
@@ -648,11 +658,12 @@ fn exec<M: Mode>(
                     Ok(Exec::Next)
                 }
                 Err(Denied::Retry) => Ok(Exec::Retry),
-                Err(Denied::Wait(_) | Denied::Turn) if M::CHAIN => {
+                Err(Denied::Wait(_) | Denied::Turn | Denied::HeldBack(_)) if M::CHAIN => {
                     Ok(chain_barrier(interp, heap, process))
                 }
                 Err(Denied::Wait(lease)) => Ok(Exec::Wait(lease)),
                 Err(Denied::Turn) => Ok(Exec::Turn),
+                Err(Denied::HeldBack(mark)) => Ok(Exec::HeldBack(mark)),
                 Err(Denied::Fault(f)) if chain_fault::<M>(f) => {
                     Ok(chain_barrier(interp, heap, process))
                 }
@@ -736,11 +747,12 @@ fn exec<M: Mode>(
                     Ok(Exec::Next)
                 }
                 Err(Denied::Retry) => Ok(Exec::Retry),
-                Err(Denied::Wait(_) | Denied::Turn) if M::CHAIN => {
+                Err(Denied::Wait(_) | Denied::Turn | Denied::HeldBack(_)) if M::CHAIN => {
                     Ok(chain_barrier(interp, heap, process))
                 }
                 Err(Denied::Wait(lease)) => Ok(Exec::Wait(lease)),
                 Err(Denied::Turn) => Ok(Exec::Turn),
+                Err(Denied::HeldBack(mark)) => Ok(Exec::HeldBack(mark)),
                 Err(Denied::Fault(f)) if chain_fault::<M>(f) => {
                     Ok(chain_barrier(interp, heap, process))
                 }
@@ -799,6 +811,10 @@ fn exec<M: Mode>(
                             && chain_mode_fault::<M>(fault)
                         {
                             return Ok(chain_barrier(interp, heap, process));
+                        }
+                        // Before the value is popped: the instruction executes again.
+                        if let Err(mt_authority::ModeFault::HeldBack(mark)) = written {
+                            return Ok(Exec::HeldBack(mark));
                         }
                         if pops {
                             process.stack.pop();
@@ -930,11 +946,12 @@ fn exec<M: Mode>(
                     Ok(Exec::Next)
                 }
                 Err(Denied::Retry) => Ok(Exec::Retry),
-                Err(Denied::Wait(_) | Denied::Turn) if M::CHAIN => {
+                Err(Denied::Wait(_) | Denied::Turn | Denied::HeldBack(_)) if M::CHAIN => {
                     Ok(chain_barrier(interp, heap, process))
                 }
                 Err(Denied::Wait(lease)) => Ok(Exec::Wait(lease)),
                 Err(Denied::Turn) => Ok(Exec::Turn),
+                Err(Denied::HeldBack(mark)) => Ok(Exec::HeldBack(mark)),
                 Err(Denied::Fault(f)) if chain_fault::<M>(f) => {
                     Ok(chain_barrier(interp, heap, process))
                 }

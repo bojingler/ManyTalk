@@ -95,6 +95,9 @@ pub(crate) enum Refusal {
     /// view"): the admitting attempt has read something that no longer holds where the plan is
     /// refused, and begins again.
     Conflict(mt_authority::tm::Conflict),
+    /// Nor is this (§16.8.2; [`crate::progress`]): a transaction that conflicts keep discarding holds
+    /// the establishment back, which parks before acceptance until its pause ends.
+    HeldBack(mt_authority::precedence::Mark),
 }
 
 impl From<BorrowRefusal> for Refusal {
@@ -106,6 +109,7 @@ impl From<BorrowRefusal> for Refusal {
                 Refusal::Category(ErrorCategory::InvalidFootprint, reason)
             }
             BorrowRefusal::Grant(refusal) => refusal.into(),
+            BorrowRefusal::HeldBack(mark) => Refusal::HeldBack(mark),
         }
     }
 }
@@ -159,6 +163,7 @@ pub(crate) fn signal_refusal(
     match refusal {
         Refusal::Coordinate(lease) => Ok(interp.park_on_local_grant(heap, process, lease)),
         Refusal::Conflict(conflict) => Ok(interp.retry_for(heap, process, conflict)),
+        Refusal::HeldBack(mark) => Ok(interp.park_held_back(process, mark)),
         // ADR-020 I.5: only a transaction-local request meets a count, and only inside an attempt,
         // which retries and waits for it — a member dooms its transaction (`retry_attempt_for`).
         Refusal::Pending(key) if process.attempt.is_some() => Ok(PrimResult::Control(

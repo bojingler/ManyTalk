@@ -248,6 +248,7 @@ use crate::context::Access;
 use crate::grant_versions::{self, GrantSubject, Ground};
 use crate::mode::ModeFault;
 use crate::orecs::{StripeTable, mix};
+use crate::precedence::Mark;
 use crate::shared::{self, CellError, GVC, Orec};
 use crate::shared_tables::SharedTables;
 
@@ -2229,8 +2230,64 @@ impl<'a> Tx<'a> {
         } else {
             self.commit_writes::<C>(tables, heap)
         };
+        if let Err(ModeFault::Conflict(conflict)) = outcome {
+            self.blame(tables, heap, conflict);
+        }
         self.discard();
         outcome
+    }
+
+    /// Names what discards the attempt by `conflict` to the session's token (§16.8.2;
+    /// [`crate::precedence`]), if the transaction has it: every read that no longer holds, a
+    /// member's retained ones among them, the locations it writes that somebody else holds or has
+    /// changed since `rv` when the commit could not lock, and the code. Before the logs are dropped;
+    /// nothing to do once they are. A comparison for every other transaction. Allocates nothing.
+    pub fn blame(&self, tables: &SharedTables, heap: &SharedHeap, conflict: Conflict) {
+        let precedence = tables.precedence();
+        if !precedence.has(self.age) {
+            return;
+        }
+        if conflict == Conflict::CodeChanged {
+            precedence.blame(self.age, Some(Mark::CODE));
+            return;
+        }
+        if self.reads.is_empty() && self.redo.is_empty() && self.view.is_none() {
+            return;
+        }
+        let mut found = false;
+        let mut blame = |entry: ReadEntry| {
+            if !entry.holds(tables, heap) {
+                found = true;
+                precedence.blame(self.age, Some(Mark::of_entry(tables, heap, entry)));
+            }
+        };
+        self.reads.entries().iter().copied().for_each(&mut blame);
+        if let Some(view) = self.view {
+            for_retained(view.family, view.head, &mut |entry| {
+                blame(entry);
+                true
+            });
+        }
+        if matches!(conflict, Conflict::OlderHolder | Conflict::AuthorityChanged) {
+            for entry in self.redo.entries() {
+                let orec = match entry.location {
+                    Location::Slot { object, slot } => {
+                        shared::stripe_of(tables.stripes(), heap, object, slot).load()
+                    }
+                    at => shared::inline_orec(heap, at).and_then(|orec| orec.load()),
+                };
+                if !matches!(orec, Some(Orec::Unlocked(version)) if version <= *self.rv) {
+                    found = true;
+                    precedence.blame(
+                        self.age,
+                        Some(Mark::of_location(tables, heap, entry.location)),
+                    );
+                }
+            }
+        }
+        if !found {
+            precedence.blame(self.age, None);
+        }
     }
 
     /// Prepares [`Tx::commit`]'s allocation-free step (D.6): reaches the session's stripe table —
@@ -2493,6 +2550,16 @@ impl Tx<'_> {
         let _committing = shared::holders::committing(self.age.0);
         #[cfg(debug_assertions)]
         let _zone = mt_core::no_alloc::NoAllocZone::enter();
+        // §16.8.2 ([`crate::precedence`]): a release cannot wait. Recovered, its writes run as
+        // ordinary code, which waits at the one that is held back.
+        let precedence = tables.precedence();
+        if precedence.pauses().holds()
+            && self.redo.entries[redo.clone()]
+                .iter()
+                .any(|entry| precedence.held_back(tables, heap, entry.location).is_some())
+        {
+            return Err(ModeFault::Conflict(Conflict::OlderHolder));
+        }
         for k in redo.clone() {
             if let Err(fault) = self.lock(stripes, heap, k) {
                 self.release_range_unchanged(heap, stripes, redo.start..k);
@@ -3393,7 +3460,12 @@ impl FrozenReads {
     /// Whether every frozen entry still holds its recorded version (C.4–C.5's revalidation of
     /// R_P: one SeqCst load per entry, as [`revalidate`]'s).
     pub fn holds(&self, tables: &SharedTables, heap: &SharedHeap) -> bool {
-        (0..self.entries.len()).all(|k| self.entry(k).holds(tables, heap))
+        self.all(&mut |entry| entry.holds(tables, heap))
+    }
+
+    /// Whether `each` answers `true` for every frozen entry, asked until it does not.
+    fn all(&self, each: &mut dyn FnMut(ReadEntry) -> bool) -> bool {
+        (0..self.entries.len()).all(|k| each(self.entry(k)))
     }
 
     /// Relocates the frozen oops in place (ADR-020 M; the world is stopped).
@@ -3654,9 +3726,19 @@ fn retained_hold(
     family: &dyn FamilyTm,
     with_delta: bool,
 ) -> bool {
+    for_retained(family, with_delta, &mut |entry| entry.holds(tables, heap))
+}
+
+/// Calls `each` with the retained reads of `family`'s view, as [`retained_hold`] says which, until
+/// it answers `false`; whether it never did.
+fn for_retained(
+    family: &dyn FamilyTm,
+    with_delta: bool,
+    each: &mut dyn FnMut(ReadEntry) -> bool,
+) -> bool {
     let (mut family, mut with_delta) = (family, with_delta);
     loop {
-        if !family.frozen_reads().holds(tables, heap) {
+        if !family.frozen_reads().all(each) {
             return false;
         }
         if with_delta {
@@ -3664,7 +3746,7 @@ fn retained_hold(
                 .delta()
                 .lock()
                 .unwrap_or_else(PoisonError::into_inner);
-            if !revalidate(tables, heap, [delta.reads.entries()]) {
+            if !delta.reads.entries().iter().all(|&entry| each(entry)) {
                 return false;
             }
         }

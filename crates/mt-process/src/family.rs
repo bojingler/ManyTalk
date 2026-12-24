@@ -61,16 +61,33 @@ pub struct TxRoot {
     /// grant, `RetryWait::Grants` for an ordinary one, `RetryWait::Pending` for a count): the
     /// first writer's. A root while set (ADR-020 M).
     pub wait: Mutex<Option<RetryWait>>,
+    /// The discards by conflicts of the transaction (ADR-019 B.9; §16.8.2): those before the
+    /// attempt the root belongs to, and the executions of members that a conflict discarded in it.
+    pub discards: AtomicU32,
 }
 
 impl TxRoot {
-    /// The root of the transaction aged `age`: not doomed, no wait.
+    /// The root of the transaction aged `age`: not doomed, no wait, no discard.
     pub fn new(age: AttemptId) -> TxRoot {
         TxRoot {
             age,
             doomed: AtomicBool::new(false),
             wait: Mutex::new(None),
+            discards: AtomicU32::new(0),
         }
+    }
+
+    /// This root of a transaction that conflicts have discarded `discards` times.
+    pub fn discarded(self, discards: u32) -> TxRoot {
+        self.discards.store(discards, Ordering::Relaxed);
+        self
+    }
+
+    /// One more discard by a conflict; answers how many there are now.
+    pub fn note_discard(&self) -> u32 {
+        self.discards
+            .fetch_add(1, Ordering::Relaxed)
+            .saturating_add(1)
     }
 
     /// Whether the transaction is doomed (one load).

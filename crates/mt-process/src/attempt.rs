@@ -1274,6 +1274,8 @@ pub struct Attempt {
     pub age: AttemptId,
     /// The attempts that came before this one.
     pub retries: u32,
+    /// Of them, those a conflict discarded (B.9; §16.8.2): `RetryWait::None`'s.
+    pub discards: u32,
     /// `Process.epoch` while the attempt runs: frames above the boundary carry it (ADR-006 hook
     /// 3), so a store into an older frame's context is told by a smaller epoch (C.3).
     pub epoch: u64,
@@ -1370,6 +1372,7 @@ impl Attempt {
             kind: AttemptKind::Transaction,
             age: id,
             retries: 0,
+            discards: 0,
             epoch,
             boundary,
             rv,
@@ -1403,6 +1406,13 @@ impl Attempt {
     pub fn retrying(mut self, age: AttemptId, retries: u32) -> Attempt {
         self.age = age;
         self.retries = retries;
+        self
+    }
+
+    /// This record as an attempt of a transaction that conflicts have discarded `discards` times
+    /// (B.9; §16.8.2).
+    pub fn discarded(mut self, discards: u32) -> Attempt {
+        self.discards = discards;
         self
     }
 

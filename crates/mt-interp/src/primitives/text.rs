@@ -3,6 +3,7 @@
 
 use mt_authority::{Access, AccessFault, Denied, Trusted, read_bytes, write_byte_trusted};
 use std::borrow::Cow;
+use std::sync::Arc;
 
 use mt_core::Tag;
 use mt_heap::AllocRequest;
@@ -71,6 +72,7 @@ fn app_bytes_in<'h>(
             Err(Denied::Fault(f)) => return Err(f),
             Err(Denied::Wait(lease)) => return Err(AccessFault::Coordinate(lease)),
             Err(Denied::Turn) => return Err(AccessFault::Turn),
+            Err(Denied::HeldBack(mark)) => return Err(AccessFault::HeldBack(mark)),
         }
     }
     Err(AccessFault::Ownership)
@@ -781,6 +783,24 @@ fn append_to_builder<M: Mode>(
     // region's byte object (J.3) — is written unit by unit through the mode's shared write
     // instead: `Plain`'s versioned writes, an attempt's redo entries, which an abort drops.
     let shared = mt_authority::shares(&interp.authority, heap, buffer);
+    // §16.8.2 (`crate::progress`): the append writes several units and slots and could not wait
+    // between two, so it asks for all of them before the first, and then passes.
+    let units = count / 8..(count + bytes.len()).div_ceil(8);
+    let counts = sb::PLACEHOLDER_BYTE_COUNT.min(sb::PLACEHOLDER_CHARACTER_COUNT)
+        ..sb::PLACEHOLDER_BYTE_COUNT.max(sb::PLACEHOLDER_CHARACTER_COUNT) + 1;
+    let precedence = Arc::clone(interp.authority.precedence());
+    let mut pass = None;
+    if precedence.pauses().holds() && process.txn.is_none() {
+        let held_back = |object, slots| {
+            mt_authority::shares(&interp.authority, heap, object)
+                .then(|| precedence.held_back_range(&interp.authority, heap, object, slots))
+                .flatten()
+        };
+        if let Some(mark) = held_back(buffer, units).or_else(|| held_back(builder, counts)) {
+            return Ok(Some(interp.park_held_back(process, mark)));
+        }
+        pass = Some(mt_authority::precedence::Pass::enter());
+    }
     for (i, b) in bytes.iter().enumerate() {
         let appended = {
             let mut mode = M::access(&mut process.attempt);
@@ -832,6 +852,7 @@ fn append_to_builder<M: Mode>(
             Err(f) => return Ok(Some(fault(interp, heap, process, call, f))),
         }
     }
+    drop(pass);
     Ok(None)
 }
 

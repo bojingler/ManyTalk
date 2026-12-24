@@ -58,10 +58,13 @@ use crate::context::{Access, AuthorityContext};
 use crate::fresh::AllocationGrantRequest;
 use crate::grants::{Coverage, GrantRefusal, GrantRequest, SlotProbe, Verdict, for_each_part};
 use crate::orecs::StripeTable;
-use crate::shared::{CellError, GVC, Orec, OrecAt, holding_for_all, stripe_at, wait_for_hold};
+use crate::precedence::Mark;
+use crate::shared::{
+    CellError, GVC, Orec, OrecAt, cell_count, holding_for_all, stripe_at, wait_for_hold,
+};
 use crate::shared_tables::SharedTables;
 use crate::tables::{AuthorityTables, SubdivisionId};
-use crate::tm::{Conflict, Decided, Decider, ReadEntry};
+use crate::tm::{Conflict, Decided, Decider, Location, ReadEntry};
 
 /// The first unit of a storage's two locations. A storage's cells carry their orecs inline, so no
 /// slot of the object itself takes a stripe.
@@ -601,6 +604,67 @@ impl AuthorityTables {
 }
 
 impl SharedTables {
+    /// The mark that holds the establishment of ordinary grants for `requests` back (§16.8.2;
+    /// [`crate::precedence`]): one that stands for the state of the grants the establishment is about
+    /// to change (`AuthorityTables::shared_grant_changes`), or for a cell whose orec an exclusive
+    /// grant takes. Asked while marks stand.
+    pub fn grants_held_back(&self, heap: &SharedHeap, requests: &[GrantRequest]) -> Option<Mark> {
+        let precedence = self.precedence();
+        let mut found = None;
+        let mut ask = |mark: Mark| {
+            if found.is_none() && precedence.holds_back(mark) {
+                found = Some(mark);
+            }
+        };
+        let tables = self.read();
+        for request in requests {
+            let writes_only = request.kind == LeaseKind::ReadOnly;
+            let mut subject = |subject| {
+                let ops: &[Access] = match writes_only {
+                    true => &[Access::Write],
+                    false => &[Access::Read, Access::Write],
+                };
+                for &op in ops {
+                    if let Some(stripe) = location(self.stripes(), subject, op).stripe() {
+                        ask(Mark::stripe(stripe));
+                    }
+                }
+            };
+            let mut cells = Vec::new();
+            for_each_part(&request.coverage, &mut |part| match *part {
+                Coverage::SharedCells { storage } => {
+                    subject(GrantSubject::Storage(heap.ident_hash(storage)));
+                    if !writes_only {
+                        cells.push(storage);
+                    }
+                }
+                Coverage::Subtree(sub) if tables.shared_region_of_tag(sub.tag()).is_some() => {
+                    let mut walk = vec![sub];
+                    while let Some(at) = walk.pop() {
+                        subject(GrantSubject::Subdivision(at.tag()));
+                        if let Some(record) = tables.subdivision(at.tag()) {
+                            walk.extend_from_slice(&record.children);
+                        }
+                    }
+                }
+                Coverage::Range { sub, .. } if tables.shared_region_of_tag(sub.tag()).is_some() => {
+                    subject(GrantSubject::Subdivision(sub.tag()));
+                }
+                _ => {}
+            });
+            for storage in cells {
+                for index in 0..cell_count(heap, storage).unwrap_or(0) {
+                    ask(Mark::of_location(
+                        self,
+                        heap,
+                        Location::Cell { storage, index },
+                    ));
+                }
+            }
+        }
+        found
+    }
+
     /// [`verdict_at`](Self::verdict_at) for an attempt's access: a refusal comes with what it rests
     /// on. The verdict is taken again after the versions, under the same lock of the tables, and
     /// kept only if it stands ([`Ground`]): a default allocation lease may end between the two.

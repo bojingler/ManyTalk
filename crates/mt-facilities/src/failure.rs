@@ -480,6 +480,8 @@ pub(crate) enum Refused {
 ///   `#unreadable`), never a silent omission (§19.11.6);
 /// - a slot outside its object (`Bounds`) and an orec that is no state word (`Corrupt`) are a
 ///   broken layout, as they were before;
+/// - a write that a transaction's pause holds back (`ModeFault::HeldBack`, §16.8.2) is no read, and a
+///   broken layout here;
 /// - a speculative attempt's guard (`ModeFault::Guard`, ADR-022 C.4; slice M8.0) never reaches an
 ///   export — a shell runs outside every transaction, and its every signal is a guard before any
 ///   handler search (B.2) — and is a defect here, reported as a broken layout.
@@ -487,9 +489,9 @@ pub(crate) fn refused(fault: ModeFault) -> Refused {
     match fault {
         ModeFault::Conflict(Conflict::Exhausted) => Refused::Exhausted,
         ModeFault::Conflict(conflict) => Refused::Retry(conflict),
-        ModeFault::Cell(CellError::Bounds | CellError::Corrupt) | ModeFault::Guard => {
-            Refused::Layout
-        }
+        ModeFault::Cell(CellError::Bounds | CellError::Corrupt)
+        | ModeFault::Guard
+        | ModeFault::HeldBack(_) => Refused::Layout,
         ModeFault::Cell(_) | ModeFault::Access(_) => Refused::Unreadable,
     }
 }

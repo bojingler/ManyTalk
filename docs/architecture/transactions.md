@@ -285,6 +285,32 @@ A conflict met once the process's cancellation has begun inside the attempt (`At
 ends the attempt as a cancellation instead, which a retry would erase. `RetryWait::Grants`'s wait is
 a hook the in-attempt waiting forms install (`RetryWaitHook`).
 
+### The bound on discards
+
+See: §16.8; ADR-019's amendment "A bound on the discards of a transaction"; `mt_authority::precedence`,
+`mt_interp::progress`.
+
+ManyTalk may discard an attempt for causes that lie in the runtime: a neighbour in the same 64-bit
+unit of a byte object, two locations on one stripe, any change of code, an orec held for a moment.
+**The published bound** (§16.8.2): when nothing that §16.8.1 lists happens to a transaction, at most 32
+of its attempts are discarded; one more for each doubling from 2^16 steps up to the length of its body
+with its closed children; and one more for each time it waited for another process during a pause.
+
+1. **From 16 discards on** the transaction has the session's one token. Each cause of a further discard
+   is marked, 8 at most. Whoever is about to change something marked waits before any effect
+   (`#precedence`), passes when it is issued again, and so waits for one pause at most. Everybody else
+   goes on.
+2. **From 32 on**, or when a cause has no mark or no place, workers run its processes alone. The attempt
+   begins when no other run is left.
+
+A pause ends with the transaction, with its steps (2^16, doubled with each further discard), or when a
+process of the family waits for anything but the family. The others are then owed as many steps before
+the next pause. A transaction asks for the token at its retry point, in no attempt, and the oldest one
+has it next.
+
+While no pause stands, an ordinary write to shared storage, a commit that writes, a quantum's end and
+a park pay one relaxed load and a branch each.
+
 ## Grants, suspension and waiting
 
 ### Suspended or missing authority

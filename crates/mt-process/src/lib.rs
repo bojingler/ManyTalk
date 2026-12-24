@@ -274,12 +274,17 @@ pub enum WaitReason {
     /// yet to answer (§19.12.8; ADR-041 I.2): a cancellation point, kind `#offer`. The process
     /// keeps its frames, leases and borrows, and no worker.
     Offer(OfferIdx),
+    /// The pause of a transaction that conflicts keep discarding (§16.8.2;
+    /// `mt_authority::precedence`): a write that one of its marks holds back, before any effect, or
+    /// another transaction that asks for the same token at its retry point. Kind `#precedence`; a
+    /// request to cancel ends it.
+    Precedence,
 }
 
 impl WaitReason {
     /// The logical kind of the wait, as `diag.processes` reports it ("waiting on a future"):
     /// `future`, `claim`, `lease`, `scope`, `mailbox`, `checkpoint`, `service`, `sleep`,
-    /// `access`, `turn`, `level0`, `lowSpace` or `offer`.
+    /// `access`, `turn`, `level0`, `lowSpace`, `offer` or `precedence`.
     pub const fn kind(self) -> &'static str {
         match self {
             WaitReason::Future(_) => "future",
@@ -295,6 +300,30 @@ impl WaitReason {
             WaitReason::Level0(_) => "level0",
             WaitReason::LowSpace => "lowSpace",
             WaitReason::Offer(_) => "offer",
+            WaitReason::Precedence => "precedence",
+        }
+    }
+
+    /// Whether a process of a transaction that waits on this waits for its own family alone: an
+    /// owner for its operation's members, a member for its predecessors. Every other wait may need
+    /// somebody outside, so a transaction that has the others paused (`mt_authority::precedence`)
+    /// lets them go on first. Without a wildcard: a new reason is classified here.
+    pub const fn is_for_own_family(self) -> bool {
+        match self {
+            WaitReason::Scope(_) | WaitReason::Turn(_) => true,
+            WaitReason::Future(_)
+            | WaitReason::Claim(_)
+            | WaitReason::Lease(_)
+            | WaitReason::Mailbox(_)
+            | WaitReason::Checkpoint(_)
+            | WaitReason::Service(_)
+            | WaitReason::Sleep(_)
+            | WaitReason::Access(_)
+            | WaitReason::Level0(_)
+            // §19.12.16: never inside a transaction.
+            | WaitReason::Offer(_)
+            | WaitReason::LowSpace
+            | WaitReason::Precedence => false,
         }
     }
 }
@@ -2262,7 +2291,7 @@ mod tests {
         p.last_wait = p.wait_edge.take();
         assert_eq!(p.take_last_wait(), Some(reason));
         assert_eq!(p.take_last_wait(), None, "consumed once");
-        let kinds: Vec<&str> = [
+        let reasons = [
             WaitReason::Future(ChildIdx::new(0, 0)),
             WaitReason::Claim(EndpointIdx::new(0, 0)),
             WaitReason::Lease(LeaseIdx::new(0, 0)),
@@ -2275,10 +2304,9 @@ mod tests {
             WaitReason::Turn(ScopeIdx::new(0, 0)),
             WaitReason::LowSpace,
             WaitReason::Offer(OfferIdx::new(0, 0)),
-        ]
-        .iter()
-        .map(|r| r.kind())
-        .collect();
+            WaitReason::Precedence,
+        ];
+        let kinds: Vec<&str> = reasons.iter().map(|r| r.kind()).collect();
         assert_eq!(
             kinds,
             [
@@ -2293,9 +2321,17 @@ mod tests {
                 "access",
                 "turn",
                 "lowSpace",
-                "offer"
+                "offer",
+                "precedence"
             ]
         );
+        // §16.8.2: a transaction's pause outlasts only the waits of its family for itself.
+        let own: Vec<&str> = reasons
+            .iter()
+            .filter(|r| r.is_for_own_family())
+            .map(|r| r.kind())
+            .collect();
+        assert_eq!(own, ["scope", "turn"]);
         let mut waiters = WaitList::new();
         waiters.push(mt_core::Pid(p.pid));
         assert_eq!(waiters.drain().count(), 1);
@@ -2486,6 +2522,7 @@ mod tests {
                 },
                 age: mt_core::AttemptId(7),
                 retries: 3,
+                discards: 3,
                 yields: Some(8),
             },
         };
@@ -2584,6 +2621,7 @@ mod tests {
                 wait,
                 age: AttemptId(3),
                 retries: 1,
+                discards: 1,
                 yields: Some(0),
             },
         };
@@ -2661,6 +2699,7 @@ mod tests {
                     wait: RetryWait::Pending { key },
                     age: AttemptId(3),
                     retries: 1,
+                    discards: 1,
                     yields: Some(0),
                 },
             },
@@ -2709,6 +2748,7 @@ mod tests {
                 wait,
                 age: AttemptId(3),
                 retries: 1,
+                discards: 1,
                 yields: Some(0),
             },
         };
@@ -2998,6 +3038,7 @@ mod tests {
                     wait: RetryWait::Pending { key },
                     age: AttemptId(3),
                     retries: 1,
+                    discards: 1,
                     yields: Some(0),
                 },
             },

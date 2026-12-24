@@ -541,6 +541,8 @@ impl Interpreter {
                 if process.pop_frame().is_none() {
                     return Step::Error(VmError::NotRunnable);
                 }
+                // §16.8.2: what a transaction's pause held back once passes now.
+                let _pass = Interpreter::pass_once(process);
                 let lookup = (!lookup_class.is_null()).then_some(lookup_class);
                 // ADR-020 I.5: a re-issued operation that waited registered in a pending count
                 // releases its registration once it has its verdict (`local_grants`); any other
@@ -946,6 +948,9 @@ impl Interpreter {
                             mt_authority::AccessFault::Conflict(c)
                         }
                         mt_authority::ModeFault::Cell(_) => mt_authority::AccessFault::NoSuchSlot,
+                        mt_authority::ModeFault::HeldBack(mark) => {
+                            mt_authority::AccessFault::HeldBack(mark)
+                        }
                         // ADR-022 C.4 (slice M8.0): answered by no mode yet.
                         mt_authority::ModeFault::Guard => mt_authority::AccessFault::Guard,
                     })
@@ -1230,6 +1235,12 @@ impl Interpreter {
             AccessFault::Turn => {
                 return Step::Error(VmError::Layout(
                     "a candidate's wait for its turn reached raise_fault (ADR-020 J.3: it waits, it is never signalled)",
+                ));
+            }
+            // §16.8.2: a write that a transaction's pause holds back waits as these two do.
+            AccessFault::HeldBack(_) => {
+                return Step::Error(VmError::Layout(
+                    "a write that a transaction holds back reached raise_fault (§16.8.2: it waits, it is never signalled)",
                 ));
             }
             // ADR-022 C.4: a speculative attempt's guard is never signalled either — the shell's

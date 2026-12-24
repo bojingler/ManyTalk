@@ -364,6 +364,9 @@ fn mode_failed(
             Some(conflict),
         ))),
         ModeFault::Cell(_) | ModeFault::Access(_) => fail(),
+        // §16.8.2 (`mt_interp::progress`): a transaction that conflicts keep discarding holds the
+        // write back until its pause ends, before any effect; the send is issued again then.
+        ModeFault::HeldBack(mark) => Ok(interp.park_held_back(process, mark)),
         // ADR-022 C.4 (slice M8.0): a speculative attempt's guard. No shared primitive has a
         // `Speculative` instantiation, so the effect gate of that mode drops the attempt before
         // one runs; reaching here is a defect, never a failure into the method body.
@@ -852,6 +855,10 @@ fn access_in<M: transactions::Mode>(
                     write_in::<M>(interp, heap, process, storage, i, value)
                 }
             };
+            // A write that a transaction's pause holds back keeps its turn (§16.8.2).
+            if let Ok(PrimResult::Park(_)) = out {
+                return out;
+            }
             // After the access, its linearization point: the frame leaves, the turn passes on.
             leave_queue(process, queued);
             out

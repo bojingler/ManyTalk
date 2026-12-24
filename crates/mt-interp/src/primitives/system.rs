@@ -134,6 +134,10 @@ pub fn global_at_put(
     process: &mut Process,
     call: &PrimCall,
 ) -> Out {
+    // §16.8.2 (`crate::progress`): a change of code that keeps discarding a transaction waits.
+    if let Some(waits) = interp.code_change_waits(process) {
+        return Ok(waits);
+    }
     // ADR-035 K.2 (slice WS-MV1, the review's M1): a private primitive method changes code
     // only in the load step or for an announcing caller; elsewhere its body announces.
     if !super::code_change_permitted(interp, heap, process, call) {
@@ -722,6 +726,7 @@ fn string_arg(
             Err(Denied::Fault(f)) => return Err(f),
             Err(Denied::Wait(lease)) => return Err(AccessFault::Coordinate(lease)),
             Err(Denied::Turn) => return Err(AccessFault::Turn),
+            Err(Denied::HeldBack(mark)) => return Err(AccessFault::HeldBack(mark)),
         }
     }
     Err(AccessFault::Ownership)
@@ -1095,9 +1100,11 @@ pub fn host_operation(
     let sched = std::sync::Arc::clone(&interp.sched);
     let result = {
         let _stalled = sched.mark_stalled();
-        with_host(interp, heap, process, |host, heap, roots| {
-            host.caller(caller);
-            host.net_operation(heap, roots, name, &args)
+        interp.in_operating_system(|interp| {
+            with_host(interp, heap, process, |host, heap, roots| {
+                host.caller(caller);
+                host.net_operation(heap, roots, name, &args)
+            })
         })
     };
     Ok(match result {
@@ -2068,6 +2075,10 @@ pub fn class_define(
     process: &mut Process,
     call: &PrimCall,
 ) -> Out {
+    // §16.8.2 (`crate::progress`): a change of code that keeps discarding a transaction waits.
+    if let Some(waits) = interp.code_change_waits(process) {
+        return Ok(waits);
+    }
     // ADR-035 K.2 (slice WS-MV1, the review's M1): a private primitive method changes code
     // only in the load step or for an announcing caller; elsewhere its body announces.
     if !super::code_change_permitted(interp, heap, process, call) {
@@ -2210,6 +2221,10 @@ pub fn class_bind(
     process: &mut Process,
     call: &PrimCall,
 ) -> Out {
+    // §16.8.2 (`crate::progress`): a change of code that keeps discarding a transaction waits.
+    if let Some(waits) = interp.code_change_waits(process) {
+        return Ok(waits);
+    }
     // ADR-035 K.2 (slice WS-MV1, the review's M1): a private primitive method changes code
     // only in the load step or for an announcing caller; elsewhere its body announces.
     if !super::code_change_permitted(interp, heap, process, call) {
@@ -2498,6 +2513,10 @@ pub fn class_update(
     process: &mut Process,
     call: &PrimCall,
 ) -> Out {
+    // §16.8.2 (`crate::progress`): a change of code that keeps discarding a transaction waits.
+    if let Some(waits) = interp.code_change_waits(process) {
+        return Ok(waits);
+    }
     // ADR-035 K.2 (slice WS-MV1, the review's M1): a private primitive method changes code
     // only in the load step or for an announcing caller; elsewhere its body announces.
     if !super::code_change_permitted(interp, heap, process, call) {
@@ -2901,6 +2920,10 @@ pub fn global_remove(
     process: &mut Process,
     call: &PrimCall,
 ) -> Out {
+    // §16.8.2 (`crate::progress`): a change of code that keeps discarding a transaction waits.
+    if let Some(waits) = interp.code_change_waits(process) {
+        return Ok(waits);
+    }
     // ADR-035 K.2 (slice WS-MV1, the review's M1): a private primitive method changes code
     // only in the load step or for an announcing caller; elsewhere its body announces.
     if !super::code_change_permitted(interp, heap, process, call) {

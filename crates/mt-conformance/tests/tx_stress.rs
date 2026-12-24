@@ -1640,6 +1640,10 @@ fn region_read(
             }
             // ADR-020 J.3: only a family's candidate waits for its turn; no attempt here is one.
             Err(mt_authority::Denied::Turn) => return Err(mt_authority::AccessFault::Turn),
+            // §16.8.2: a transaction's pause holds back ordinary writes, and this is a read.
+            Err(mt_authority::Denied::HeldBack(mark)) => {
+                return Err(mt_authority::AccessFault::HeldBack(mark));
+            }
         }
     }
 }

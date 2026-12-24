@@ -55,6 +55,7 @@ use crate::context::{Access, AuthorityContext};
 use crate::grant_versions::Ground;
 use crate::grants::{SlotProbe, Verdict};
 use crate::mode::{AccessMode, ModeFault};
+use crate::precedence::Mark;
 use crate::shared_tables::SharedTables;
 use crate::tm::{Decided, Location, VerdictEntry, VerdictOp, VerdictOutcome, VerdictSubject};
 
@@ -189,6 +190,12 @@ pub enum AccessFault {
     /// guarded mode's dispatch answers it (the barrier's `dispatch_guarded`) and the hooks of
     /// such a mode: the `Speculative` mode of `mt-interp`, whose drop slice WS-L1.1 built.
     Guard,
+    /// The barrier's form of [`ModeFault::HeldBack`] (§16.8.2; [`crate::precedence`]): the write is
+    /// authorized, and waits for the end of a pause that a transaction has. As with
+    /// [`Coordinate`](Self::Coordinate) a bytecode parks under a `ReExecute` frame
+    /// ([`Denied::HeldBack`]) and a primitive under its `Resend` frame. Never signalled, never
+    /// cached.
+    HeldBack(Mark),
 }
 
 /// The outcome of a barrier miss.
@@ -211,6 +218,9 @@ pub enum Denied {
     /// candidate's turn, and the frame executes the instruction again once the member is woken,
     /// promoted or still a candidate. Never cached.
     Turn,
+    /// The write waits for the end of a transaction's pause ([`AccessFault::HeldBack`]; §16.8.2):
+    /// parked as [`Wait`](Self::Wait) is. Never cached.
+    HeldBack(Mark),
 }
 
 #[inline]
@@ -709,6 +719,7 @@ pub fn resolve_in<M: AccessMode>(
         Err(Denied::Fault(f)) => Err(f),
         Err(Denied::Wait(lease)) => Err(AccessFault::Coordinate(lease)),
         Err(Denied::Turn) => Err(AccessFault::Turn),
+        Err(Denied::HeldBack(mark)) => Err(AccessFault::HeldBack(mark)),
     }
 }
 
@@ -787,6 +798,7 @@ pub fn resolve_object_in<M: AccessMode>(
             Err(Denied::Fault(f)) => Err(f),
             Err(Denied::Wait(lease)) => Err(AccessFault::Coordinate(lease)),
             Err(Denied::Turn) => Err(AccessFault::Turn),
+            Err(Denied::HeldBack(mark)) => Err(AccessFault::HeldBack(mark)),
         };
     }
     // ADR-019 J.3: a shared region's tag the context cached since the last install round over a
@@ -907,6 +919,7 @@ fn denied(fault: ModeFault) -> Denied {
         // ADR-022 C.4 (slices M8.0, WS-L1.1): a speculative attempt's guard, answered by the
         // hooks of the `Speculative` mode.
         ModeFault::Guard => Denied::Fault(AccessFault::Guard),
+        ModeFault::HeldBack(mark) => Denied::HeldBack(mark),
     }
 }
 
@@ -1212,6 +1225,7 @@ fn fault_of(fault: ModeFault) -> AccessFault {
         Denied::Retry => AccessFault::Ownership,
         Denied::Wait(lease) => AccessFault::Coordinate(lease),
         Denied::Turn => AccessFault::Turn,
+        Denied::HeldBack(mark) => AccessFault::HeldBack(mark),
     }
 }
 
@@ -1232,6 +1246,7 @@ pub fn read_slot_resolving<M: AccessMode>(
         Err(Denied::Fault(f)) => Err(f),
         Err(Denied::Wait(lease)) => Err(AccessFault::Coordinate(lease)),
         Err(Denied::Turn) => Err(AccessFault::Turn),
+        Err(Denied::HeldBack(mark)) => Err(AccessFault::HeldBack(mark)),
     }
 }
 
@@ -1271,6 +1286,7 @@ pub fn write_slot_resolving_as<M: AccessMode, F: StoreForm>(
         Err(Denied::Fault(f)) => Err(f),
         Err(Denied::Wait(lease)) => Err(AccessFault::Coordinate(lease)),
         Err(Denied::Turn) => Err(AccessFault::Turn),
+        Err(Denied::HeldBack(mark)) => Err(AccessFault::HeldBack(mark)),
     }
 }
 
@@ -1284,6 +1300,7 @@ fn fault_after_refill(d: Denied) -> AccessFault {
         Denied::Wait(lease) => AccessFault::Coordinate(lease),
         // ADR-020 J.3: a candidate meeting a preceding position's grant; the primitive parks.
         Denied::Turn => AccessFault::Turn,
+        Denied::HeldBack(mark) => AccessFault::HeldBack(mark),
     }
 }
 
@@ -1652,6 +1669,7 @@ pub fn write_shared_slot_trusted<M: AccessMode>(
         Denied::Retry => AccessFault::Ownership,
         Denied::Wait(lease) => AccessFault::Coordinate(lease),
         Denied::Turn => AccessFault::Turn,
+        Denied::HeldBack(mark) => AccessFault::HeldBack(mark),
     })
 }
 
@@ -4164,6 +4182,11 @@ mod tests {
         assert_eq!(
             write_slot(&mut Plain, &tables, &mut cb, &heap, obj, 1, other),
             Ok(())
+        );
+        assert!(
+            !cb.permits(root, Access::Write),
+            "nor after its writes: compiled code stores in place for a tag of the write set alone, so \
+             every store into a shared region meets the marks of `crate::precedence` (§16.8.2)"
         );
         // The bulk accessors: `Resolution::Shared`, the bytes unit by unit through the mode.
         assert_eq!(

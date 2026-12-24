@@ -367,11 +367,11 @@ impl Interpreter {
         let Some(attempt) = process.attempt.as_deref_mut() else {
             return;
         };
-        let age = attempt.age;
+        let (age, discards) = (attempt.age, attempt.discards);
         let root = Arc::clone(
             attempt
                 .root
-                .get_or_insert_with(|| Arc::new(TxRoot::new(age))),
+                .get_or_insert_with(|| Arc::new(TxRoot::new(age).discarded(discards))),
         );
         let mut family = TxFamily::new(
             root,
@@ -1537,7 +1537,9 @@ impl Interpreter {
     /// - **every other conflict** — a read of its own gone stale (E.1–E.2) — re-executes it: its
     ///   frames above its boundary dropped without their cleanups, its record rolled back
     ///   allocation-free (undo replayed, entry state and name restored, chunks discarded), then
-    ///   [`ChildPhase::Reexecute`].
+    ///   [`ChildPhase::Reexecute`] — unless conflicts have discarded so much of the transaction by
+    ///   now that it asks for the session's token, which it does at its retry point: then this one
+    ///   dooms it (§16.8.2; `Interpreter::member_discarded`).
     pub(crate) fn member_conflict(
         &mut self,
         heap: &mut Heap,
@@ -1558,10 +1560,22 @@ impl Interpreter {
         }) else {
             return Step::Error(VmError::Layout("a member's conflict without its record"));
         };
-        let doomed = root.as_deref().is_some_and(TxRoot::is_doomed)
+        let mut doomed = root.as_deref().is_some_and(TxRoot::is_doomed)
             || conflict == Some(Conflict::Doomed)
             || code_changed
             || wait != RetryWait::None;
+        // §16.8.2 (`crate::progress`): what discards the member's execution is named before its logs
+        // go, and discards the outermost attempt once its transaction has to ask for the token.
+        if doomed {
+            if wait == RetryWait::None {
+                self.blame_conflict(heap, process, conflict);
+            }
+        } else if conflict != Some(Conflict::Exhausted)
+            && let Some(root) = root.as_deref()
+            && let Some(attempt) = process.attempt.as_deref_mut()
+        {
+            doomed = self.member_discarded(heap, root, attempt, conflict);
+        }
         process.drop_frames_above(index);
         let operand_base = process.frames[index].operand_base();
         process.stack.truncate(operand_base);
@@ -2160,7 +2174,7 @@ impl Interpreter {
         scope: ScopeIdx,
         family: &Arc<TxFamily>,
         position: u32,
-        contribution: Box<Contribution>,
+        mut contribution: Box<Contribution>,
     ) -> Option<Step> {
         if contribution.outcome == MemberOutcome::Exhausted {
             return self.establish_exhaustion(heap, process, scope, family, position, contribution);
@@ -2183,6 +2197,8 @@ impl Interpreter {
                 |s, j| family.precedes(s, j, position),
             )
         };
+        let validation =
+            self.weigh_contribution(heap, &family.root, &mut contribution.record, validation);
         match validation {
             Validation::Valid => {
                 self.establish_member(heap, process, scope, family, position, *contribution)

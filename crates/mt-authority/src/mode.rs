@@ -68,6 +68,7 @@ use mt_heap::Heap;
 use crate::barrier::AccessFault;
 use crate::context::Access;
 use crate::grant_versions::Ground;
+use crate::precedence::Mark;
 use crate::shared::CellError;
 use crate::shared_tables::SharedTables;
 use crate::tm::{Conflict, Location, VerdictEntry};
@@ -99,6 +100,10 @@ pub enum ModeFault {
     /// `Guard`), nothing of it observable, and the continuation re-executes the send inline at its
     /// own position (C.7). Declared by slice M8.0, answered since WS-L1.1.
     Guard,
+    /// A transaction that conflicts keep discarding holds writes of the location back, by this mark
+    /// (§16.8.2; [`crate::precedence`]). Only ordinary execution's write answers it, before any
+    /// effect: the process waits until the pause ends and issues the write again. Never a refusal.
+    HeldBack(Mark),
 }
 
 /// An access mode (ADR-019 C.1, A.5); see the module documentation. Implemented by [`Plain`]

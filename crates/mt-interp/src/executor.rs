@@ -124,8 +124,8 @@ use mt_core::layout::{
     transfer_receiver, well_known_classes,
 };
 use mt_core::{
-    AllocationClass, CheckpointId, ChildIdx, EndpointIdx, ErrorCategory, FaultOperation,
-    InjectionPoint, Oop, Pid, PoolId, Tag, WorkerId,
+    AllocationClass, AttemptId, CheckpointId, ChildIdx, EndpointIdx, ErrorCategory, FaultOperation,
+    InjectionPoint, Oop, Pid, PoolId, ScopeIdx, Tag, WorkerId,
 };
 use mt_heap::{AllocError, AllocRequest, Heap, Roots};
 use mt_ledger::{
@@ -250,6 +250,14 @@ fn is_family_member(process: &Process) -> bool {
             FrameKind::Native(NativeKind::ChildBoundary { .. })
         )
     })
+}
+
+/// What names the transaction whose family `process` is in: in an attempt its age, else, for a
+/// member between two of its attempts, the scope of its operation.
+fn family_link(process: &Process) -> (Option<AttemptId>, Option<ScopeIdx>) {
+    let member = is_family_member(process).then_some(process.invocation);
+    let scope = member.flatten().map(|(scope, _)| scope);
+    (process.authority.family, scope)
 }
 
 /// How a run ended for the process a host waits on.
@@ -849,8 +857,98 @@ impl<'vm> Executor<'vm> {
         }
     }
 
-    /// One scheduling decision of the loop of ADR-011 A.1.
+    /// One scheduling decision of the loop of ADR-011 A.1. After it the worker runs nothing, which
+    /// it publishes for a transaction that waits to run alone (§16.8.2; `Scheduler::others_rest`).
     fn run_one(&mut self) -> Progress {
+        let progress = self.decide_and_run();
+        self.sched.rest(self.worker);
+        progress
+    }
+
+    /// The transaction whose family `process` is in.
+    fn family_of(&self, process: &Process) -> Option<AttemptId> {
+        self.family_at(family_link(process))
+    }
+
+    /// The transaction [`family_link`] names.
+    fn family_at(&self, (age, scope): (Option<AttemptId>, Option<ScopeIdx>)) -> Option<AttemptId> {
+        age.or_else(|| Some(self.interp.world.family(scope?)?.root.age))
+    }
+
+    /// A transaction runs alone (§16.8.2, stage 2; [`crate::progress`]) and this worker has picked
+    /// `id`: whether it sets it aside until that is over, which it does with everything but the
+    /// transaction's own processes and the drivers of its operations.
+    #[cold]
+    #[inline(never)]
+    fn set_aside(&self, id: Pid) -> bool {
+        let precedence = self.interp.authority.precedence();
+        let family = if Scheduler::is_helper(id) {
+            None
+        } else if Scheduler::is_driver(id) {
+            self.family_at((None, self.sched.driver_scope(id)))
+        } else {
+            self.sched
+                .with_process(id, |process| family_link(process))
+                .and_then(|link| self.family_at(link))
+        };
+        !precedence.is_family(id, family)
+            && self
+                .sched
+                .put_aside(id, || precedence.pauses_ordered().alone())
+    }
+
+    /// Nothing was left to pick while a pause or a debt stands (§16.8.2): with no other worker
+    /// running anything either, the transaction that has the token waits for somebody, or the
+    /// processes that are owed steps cannot run; whether that changed anything. Before a deadlock is
+    /// suspected and before the virtual clock jumps: whom it wakes can run.
+    #[cold]
+    #[inline(never)]
+    fn nothing_runs(&mut self) -> bool {
+        if self.sched.runnable_count() > 0 || !self.sched.others_rest(self.worker) {
+            return false;
+        }
+        let Some(ended) = self.interp.authority.precedence().nothing_runs() else {
+            return false;
+        };
+        self.interp.pause_ended(ended);
+        true
+    }
+
+    /// `process` has run `steps` while a pause or a debt stands (§16.8.2): a process of the
+    /// transaction that has the token spends them of its pause, any other pays the debt. Whether the
+    /// process's run ends here, since a transaction runs alone and it is none of its family.
+    #[cold]
+    #[inline(never)]
+    fn account(&self, process: &Process, steps: u64) -> bool {
+        let precedence = self.interp.authority.precedence();
+        if precedence.is_family(Pid(process.pid), self.family_of(process)) {
+            if let Some(ended) = precedence.spend(steps) {
+                self.interp.pause_ended(ended);
+            }
+            return false;
+        }
+        if let Some(next) = precedence.pay(steps) {
+            self.sched.wake(next);
+        }
+        precedence.pauses().alone()
+    }
+
+    /// Parks `process` on `reason` (`Scheduler::park`). A process of the transaction that has the
+    /// token gives it back first, unless it waits for its own family: whom it waits for may be held
+    /// back (§16.8.2).
+    fn park(&self, pid: Pid, process: Box<Process>, reason: WaitReason) {
+        let precedence = self.interp.authority.precedence();
+        if !precedence.pauses().none()
+            && !reason.is_for_own_family()
+            && let Some(ended) = precedence.end_of(pid, self.family_of(&process))
+        {
+            self.interp.pause_ended(ended);
+        }
+        let _ = self.sched.park(pid, process, reason);
+    }
+
+    /// [`run_one`](Self::run_one)'s decision and the run it leads to.
+    fn decide_and_run(&mut self) -> Progress {
         // Slice WS-K89 (`mt_authority::watch`, "The choke point"): every store of a cell's value
         // that the runs before this one made was announced once the value was visible.
         debug_assert_eq!(
@@ -873,6 +971,9 @@ impl<'vm> Executor<'vm> {
         // work — one relaxed load unless its state changed, nothing with the trigger off.
         self.sched.note_pick(self.worker, picked.is_some());
         let Some(pid) = picked else {
+            if !self.interp.authority.precedence().pauses().none() && self.nothing_runs() {
+                return Progress::Ran(0);
+            }
             if self.pool_worker {
                 self.idle_wait();
                 return Progress::Idle;
@@ -907,6 +1008,12 @@ impl<'vm> Executor<'vm> {
             self.idle_wait();
             return Progress::Idle;
         };
+        // §16.8.2: the run is published before the look at the pause, so that a transaction that
+        // begins to run alone sees this worker or is seen by it.
+        self.sched.begin_run(self.worker);
+        if self.interp.authority.precedence().pauses_ordered().alone() && self.set_aside(pid) {
+            return Progress::Ran(0);
+        }
         // ADR-022 C.3, C.4 (slice WS-L1.1): a helper entry's id lies beyond the drivers' too, so
         // it is told first.
         if Scheduler::is_helper(pid) {
@@ -932,7 +1039,7 @@ impl<'vm> Executor<'vm> {
                 && self.sched.holds_at_checkpoint(pid, id)
             {
                 self.interp.world.stash_settlement(pid.0, pending);
-                let _ = self.sched.park(pid, process, WaitReason::Checkpoint(id));
+                self.park(pid, process, WaitReason::Checkpoint(id));
                 return Progress::Ran(0);
             }
             // A settlement released from a checkpoint hold, or one parked for another reason
@@ -947,7 +1054,7 @@ impl<'vm> Executor<'vm> {
         if let Some(WaitReason::Checkpoint(_) | WaitReason::Turn(_)) = process.last_wait
             && let Some(reason) = self.waits_on(pid, &mut process)
         {
-            let _ = self.sched.park(pid, process, reason);
+            self.park(pid, process, reason);
             return Progress::Ran(0);
         }
         if let Some(idx) = process.child
@@ -1113,7 +1220,10 @@ impl<'vm> Executor<'vm> {
             // addition per quantum — counted where the heap's clock is steps, the reference
             // executor's (`HeapConfig::clock`); nothing otherwise.
             self.heap.add_steps(process.steps.saturating_sub(start));
-            if step == Step::Yield && self.heap.attention() == 0 {
+            // §16.8.2: one relaxed load for each quantum while no pause and no debt stand.
+            let stops = !self.interp.authority.precedence().pauses().none()
+                && self.account(process, process.steps.saturating_sub(start));
+            if step == Step::Yield && !stops && self.heap.attention() == 0 {
                 // Slice WS-J6b: the scaled quantum's next sub-quantum, without the scheduler,
                 // where this one spent its budget — a `processYield` spends fewer steps and goes
                 // to the run-on test below, as does the scaled quantum's end; a yield on or after
@@ -1174,7 +1284,7 @@ impl<'vm> Executor<'vm> {
                 {
                     self.sched.prefer(producer);
                 }
-                let _ = self.sched.park(pid, process, reason);
+                self.park(pid, process, reason);
             }
             raw @ (Step::Done(_) | Step::Terminated(_) | Step::Error(_)) => {
                 self.settle(pid, process, raw);
@@ -1601,9 +1711,10 @@ impl<'vm> Executor<'vm> {
         let ran = match started {
             Ok(ran) => ran,
             Err(error) => {
-                self.interp.host_mut().report_unhandled(&format!(
-                    "an invocation of a structured operation could not start: {error}"
-                ));
+                let report =
+                    format!("an invocation of a structured operation could not start: {error}");
+                self.interp
+                    .in_operating_system(|interp| interp.host_mut().report_unhandled(&report));
                 n as u64
             }
         };
@@ -1652,9 +1763,10 @@ impl<'vm> Executor<'vm> {
                 Ok(Some(child)) => child,
                 Ok(None) => continue,
                 Err(error) => {
-                    self.interp.host_mut().report_unhandled(&format!(
-                        "an invocation of a structured operation could not start: {error}"
-                    ));
+                    let report =
+                        format!("an invocation of a structured operation could not start: {error}");
+                    self.interp
+                        .in_operating_system(|interp| interp.host_mut().report_unhandled(&report));
                     break;
                 }
             };
@@ -1766,6 +1878,8 @@ impl<'vm> Executor<'vm> {
         }
         self.interp
             .end_attempt_at_settlement(self.heap, &mut process);
+        // §16.8.2: a token the process still has, or waits for, goes back.
+        self.interp.settle_precedence(pid);
         // ADR-022 C.8 (slice WS-L1.1): a process that ends with live speculative attempts drops
         // them; its table goes with it after the last helper's hand-back.
         self.interp.level0_end(self.heap, &mut process);
@@ -1891,7 +2005,7 @@ impl<'vm> Executor<'vm> {
                             hold: None,
                         },
                     );
-                    let _ = self.sched.park(pid, process, reason);
+                    self.park(pid, process, reason);
                     return;
                 }
                 SettlePhase::Assemble
@@ -1931,7 +2045,7 @@ impl<'vm> Executor<'vm> {
                         hold: None,
                     },
                 );
-                let _ = self.sched.park(pid, process, reason);
+                self.park(pid, process, reason);
                 return;
             }
             process.child = None;
@@ -1971,7 +2085,7 @@ impl<'vm> Executor<'vm> {
                 // A wake that arrived meanwhile makes the process runnable again at once; the
                 // loop then resumes the settlement from the stash — or, while the hold is not
                 // released, parks it again there (`run_one`; slice WS-K28).
-                let _ = self.sched.park(pid, process, WaitReason::Checkpoint(id));
+                self.park(pid, process, WaitReason::Checkpoint(id));
                 return;
             }
         };
@@ -2081,9 +2195,9 @@ impl<'vm> Executor<'vm> {
                 self.interp
                     .materialise_ready(self.heap, &mut process, scope, takes_authority)
             {
+                let report = format!("a reduction step could not start: {error}");
                 self.interp
-                    .host_mut()
-                    .report_unhandled(&format!("a reduction step could not start: {error}"));
+                    .in_operating_system(|interp| interp.host_mut().report_unhandled(&report));
             }
         }
         process.child = None;
@@ -2134,9 +2248,9 @@ impl<'vm> Executor<'vm> {
                     self.interp
                         .finish_turn(self.heap, &mut process, turn, idx, failure)
                 {
+                    let report = format!("actor turn end failed: {error}");
                     self.interp
-                        .host_mut()
-                        .report_unhandled(&format!("actor turn end failed: {error}"));
+                        .in_operating_system(|interp| interp.host_mut().report_unhandled(&report));
                 }
             }
             let raw = with_raw_oop(raw, self.interp.scratch[mark]);

@@ -287,3 +287,60 @@ Level0ProgressTest >> testOneWorkerAnswersTheOraclesDigestOverTheChainsKinds [
 	self assert: oracle equals: flagged.
 	self assert: (self delta: #segments from: before to: after) > 0
 ]
+
+{ #category : #bodies }
+Level0ProgressTest class >> strayInto: aCell until: aStop [
+	"Until aStop's flag is set: a send that signals ZeroDivide after its loop, and behind it accesses
+	of aCell. The signal leaves the block, so the program never makes them; only the continuation that
+	runs ahead of the send does, in a segment that the send's failure drops (§26.4). The predictor
+	starts afresh each time, since it would suppress the site after the first drop. Answers the number
+	of sends."
+	| var sends |
+	sends := 0.
+	[ (aStop at: 1) = 0 ] whileTrue: [
+		sends := sends + 1.
+		RuntimeDiagnostics resetLevelZeroPredictor.
+		[ | quotient |
+		  quotient := Level0Kernels quotientsTo: 200 by: 0.
+		  aCell at: 1 put: -1.
+		  aCell at: 2 put: (aCell at: 1).
+		  quotient + 0 ] on: ZeroDivide do: [ :error | error return: 0 ].
+		Processor yield ].
+	^ sends
+]
+
+{ #category : #tests }
+Level0ProgressTest >> testSpeculativeAccessesDoNotDiscardATransactionForever [
+	<conforms: 'F-34.3-432'>
+	"§34.3 'speculative accesses by candidates to the storage of a quiescent transaction not
+	discarding it indefinitely' (§16.8.2). Two processes read and write the transaction's cell in
+	segments that are always dropped, so in the program nobody but the transaction touches it. Each
+	attempt waits, between its read and its write, until two more segments have been dropped. The
+	transaction publishes within the bound that the runtime states, 33 attempts, and no speculative
+	value is ever seen."
+	| cell stop dropped strays before published after |
+	self requireBroadLevelZero.
+	self forgetPredictions.
+	dropped := self class fields indexOf: #recoveredByDrop.
+	cell := SharedStorage size: 2 initial: 0.
+	stop := SharedStorage size: 1 initial: 0.
+	before := RuntimeDiagnostics levelZero.
+	strays := (1 to: 2) collect: [ :i |
+		Task execute: [ Level0ProgressTest strayInto: cell until: stop ] ].
+	published := Transaction atomic: [ | old seen |
+		Level0ProgressTest note: #quiescent432.
+		old := cell at: 1.
+		seen := RuntimeDiagnostics levelZero at: dropped.
+		[ (RuntimeDiagnostics levelZero at: dropped) >= (seen + 2) ]
+			whileFalse: [ Processor yield ].
+		cell at: 1 put: old + 1.
+		self arrivalsAt: #quiescent432 ].
+	after := RuntimeDiagnostics levelZero.
+	stop at: 1 put: 1.
+	strays do: [ :each | self assert: each observation value > 0 ].
+	self assert: published <= 33.
+	self assert: 1 equals: (cell at: 1).
+	self assert: 0 equals: (cell at: 2).
+	self assert: (self delta: #sharedWrites from: before to: after) >= 2.
+	self assert: (self delta: #recoveredByDrop from: before to: after) >= 2
+]

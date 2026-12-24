@@ -966,7 +966,10 @@ impl Interpreter {
             return Step::Error(VmError::NotRunnable);
         }
         process.stack.truncate(frame.receiver_slot());
-        if process.pending.is_none() {
+        // §16.8.2: a write that a transaction's pause held back passes now, so it executes in this
+        // step too.
+        let pass = Self::pass_once(process);
+        if process.pending.is_none() && pass.is_none() {
             return Step::Continue;
         }
         self.pending_renewed = false;
@@ -989,6 +992,7 @@ impl Interpreter {
             process.push_native_fresh(kind, frame.marker, self.nil);
             return step;
         }
+        drop(pass);
         self.after_reissue(process);
         step
     }

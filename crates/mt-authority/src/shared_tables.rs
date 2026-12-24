@@ -44,6 +44,7 @@ use crate::barrier::AccessFault;
 use crate::boundary::BoundaryKinds;
 use crate::context::{Access, AuthorityContext};
 use crate::orecs::StripeTable;
+use crate::precedence::Precedence;
 use crate::tables::{
     AuthorityTables, Domain, EndpointId, FootprintId, FootprintRecord, Principal, Region, RegionId,
     RestoreError, RetiredKind, SharedTagFilter, Subdivision, SubdivisionId, TagBudget,
@@ -87,6 +88,9 @@ pub struct SharedTables {
     shared_epoch: AtomicU64,
     shared_tags: Arc<SharedTagFilter>,
     live_defaults: Arc<std::sync::atomic::AtomicUsize>,
+    /// The precedence of a transaction that conflicts keep discarding (§16.8.2;
+    /// [`crate::precedence`]), shared with the session's scheduler.
+    precedence: Arc<Precedence>,
 }
 
 /// One tag credit an admission secured from the tag budget (ADR-018 D.2, G.3), held by a local
@@ -165,9 +169,11 @@ impl SharedTables {
             shared_epoch: AtomicU64::new(0),
             shared_tags,
             live_defaults,
+            precedence: Arc::default(),
         };
         // A std lock initialises lazily on first use; never inside a settlement.
         drop(shared.read());
+        shared.precedence.warm();
         shared
     }
 
@@ -189,6 +195,12 @@ impl SharedTables {
                 .get_or_init(StripeTable::default)
                 .clone()
         })
+    }
+
+    /// The session's token for a transaction that conflicts keep discarding (§16.8.2).
+    #[inline]
+    pub fn precedence(&self) -> &Arc<Precedence> {
+        &self.precedence
     }
 
     /// The tables for reading (several readers at once; hold it briefly and never across an

@@ -605,6 +605,11 @@ pub enum ReExecuteWait {
     /// from its start after the release, arriving there again (the holder's re-arrival, which
     /// passes). Holds no registration: the hold list's entry is the process's own.
     Level0Checkpoint,
+    /// The end of the pause of a transaction that conflicts keep discarding (§16.8.2;
+    /// `mt_authority::precedence`): one of its marks held the instruction's write back, and the
+    /// process parks on `WaitReason::Precedence`. The instruction then executes from its start and
+    /// passes the marks. A registration left behind wakes for nothing at the pause's end.
+    Precedence,
 }
 
 /// The phase of an `atomicNested:` layer's boundary frame (ADR-020 A.2, B.2, G.3–G.5).
@@ -700,6 +705,9 @@ pub enum AtomicPhase {
         /// The next attempt's `retries` (B.3): the attempts before it, so this is the
         /// `retries`-th consecutive retry, which backs off min(2^retries, 64) yields (B.9).
         retries: u32,
+        /// Of them, those a conflict discarded (B.9; §16.8.2), 255 for more: a retry that waits for
+        /// a grant is none.
+        discards: u8,
         /// `None` until the arrival at `#atomicRetrying` has passed (a hold parks before it, and
         /// the re-arrival passes); then the backoff's yields still to make, counting down (B.9).
         yields: Option<u8>,
