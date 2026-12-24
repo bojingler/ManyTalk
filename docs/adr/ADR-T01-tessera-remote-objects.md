@@ -5685,8 +5685,10 @@ image. Nothing of `Tessera-*` calls it yet.
   rights, lock and damage (`mt-trust`); the options and what the next process finds
   (`manytalk`'s `tests/run.rs`); `SystemTrustTest` under both executors, two workers, `--level0` and
   `--level0=broad`. Both halves of a composite, the root's signatures and the handshake were also
-  checked both ways against OpenSSL 4.1.1, by hand. This slice ran no test on Windows, for which it
-  was linted alone, and was not compiled for Linux.
+  checked both ways against OpenSSL 4.1.1, by hand. On Linux (x86-64) the tests of
+  `mt-trust`, `mt-net` and `mt-platform`, `manytalk`'s unit tests, its `run` and `heap_limit` tests and
+  `SystemTrustTest` under the reference executor passed after the merge. No test ran on Windows, for
+  which the slice was linted alone.
 
 ## Implementation notes of slice 7b (the trust layer's records; TM7; 2026-12-24)
 
