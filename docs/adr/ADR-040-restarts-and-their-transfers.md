@@ -1,6 +1,6 @@
 # ADR-040: Restarts and their transfers — the restart stack in marked activations, one rule for the signal of an exception, and transfers that leave a transaction carrying values and blocks
 
-Status: **Proposed**
+Status: **Accepted** (2026-12-24)
 Date: 2026-12-24
 Spec: §5.5 (all of it), §18.4, §18.5, §8.3 to §8.5, §16.2, §16.5, §16.7.13,
 §16.7.15, §19.3 to §19.5, §19.9, §27.6, §20.14, §6.8.1, §6.8.3; the required tests
@@ -226,9 +226,19 @@ on the context tells whether the activation was entered inside an abandoned scop
   generation. It holds, extracted by F.1, the slots that the block's capture manifest names
   (§6.8.3), and `nil` in every other slot. The activation it names is gone after the transfer, so a
   `^` through it signals `CannotReturn` (§5.4).
-- The receiver is extracted where the manifest says the block uses it, and is `nil` otherwise.
+- The receiver is extracted where the manifest says that the block or a block nested in it uses it,
+  and is `nil` otherwise. `self`, `super` and an instance variable are uses (`codegen.rs`,
+  `mark_self_use`).
 - One table per extraction maps old blocks and contexts to new ones. Blocks that shared a binding
   share the new one, and a block that refers to itself does so again.
+- Reflection shows what was carried. In a rebuilt block, `thisContext` is the new activation of the
+  block, its `receiver` is `nil` where the block does not use its receiver, and `tempNames` answers
+  the captured names as before. Its `home` is the rebuilt context, which is a dead one (§28.1): it
+  identifies the same process and method. A read of its receiver, sender or variables is refused
+  once the rule for dead contexts is built; until then it answers what was carried, else `nil`. The
+  other reader of contexts is the stack that a failed evaluation of the web tools answers. It lists
+  classes and selectors, and shows `UndefinedObject` for a receiver that was not carried. There is
+  no debugger (ADR-021 D.5).
 
 **F.3 No reconstruction after the rollback.** What F.1 builds is the final object. No reference
 leads to it but the transfer's, so no program can observe or change it before the restart's block
@@ -304,8 +314,8 @@ abort boundary is refused with `TransactionBoundaryError` at the point of call.
 | R2, with the floor | 667, 674, 677 | |
 | R3a | 668 to 671 | 669's pending restart transfer with R3b |
 | R3b | 648, 649, 651 to 661, 683 | 655 to 657 order the invalidation with checkpoints |
+| R3b | 689 | recorded as a path this implementation does not have, once R3b has shown two things by fault injection (question 4); `missing` until then |
 | ADR-041 | 641, 650 | need an offer |
-| none | 689 | question 4 |
 
 The other rows between F-34.3-662 and F-34.3-688 are the handler floor's (662 to 666, 672, 673, 675,
 676, 678 to 682, 688) and ADR-041's (684 to 687).
@@ -327,10 +337,20 @@ Tests that assert the old rules are turned round: `TransactionTest`
   replacement. A replacement that the transaction allocated is refused with
   `TransactionBoundaryError`: it is a discarded identity object like any other.
 - An extraction whose transfer is replaced leaves garbage, nothing else.
+- No code of the corpus outside the tests relies on `pass` or `outer` of a non-resumable exception
+  returning. The sources send them at four places: `HttpRequestHandler >> serve:` (twice) and
+  `McpStdio class >> browserToolsOn:token:writer:fallBack:` pass a `NetError`, and
+  `TestCase >> unwrapScopeFailure:` passes a `ScopeFailure` as its last statement. Neither class has
+  a default action that returns, so no statement after a `pass` runs today; if one did, the first
+  two would answer on a broken connection, which the new rule excludes. `outer` is sent by
+  `Exception >> pass` alone.
 - A search and an inspection walk the frames, as handler search does today. Their cost grows with
   the depth of the stack between the signal and the handler or restart.
 
-## Open questions (the proposed reading is what will be built)
+## Questions on the text, and how they were settled
+
+The readings below are what is built. The first and the last go to the administrator, as wording and
+as a question of the text.
 
 1. **§5.5.5, a default action that returns after a non-resumable exception was forwarded.** The text
    gives the `outer` expression that value "for a resumable exception" and is silent on the other
@@ -338,32 +358,34 @@ Tests that assert the old rules are turned round: `TransactionTest`
    exception "will not return" and "is equivalent to #pass"; `pass` without an enclosing handler
    runs the default action "as if no handler had been found when the exception was originally
    signaled"; and for a non-resumable signal "the action taken upon completion of the #defaultAction
-   method is implementation defined". *Proposed:* the value goes to the signal expression, as it
-   does today where nobody handled the signal, and the forwarding handler does not continue.
-   Wording: "For `pass`, and for `outer` on a non-resumable exception, the signal expression has
+   method is implementation defined". *Settled:* the value goes to the signal expression, as it does
+   today where nobody handled the signal, and the forwarding handler does not continue. Proposed
+   wording: "For `pass`, and for `outer` on a non-resumable exception, the signal expression has
    that value, as where no handler accepted the signal, and the forwarding handler does not
    continue."
 2. **§5.5.6, is a signal active during its default action?** ANSI calls a completion there
-   erroneous. *Proposed:* yes, as section B says, since §5.5.5 lets the duration of a signal end
-   when its expression returns or is unwound.
+   erroneous. *Settled:* yes, as section B says, since §5.5.5 lets the duration of a signal end when
+   its expression returns or is unwound. `return:` and `retry` need a handler and signal
+   `CannotReturn` there.
 3. **§18.5, a local restart of the aborted scope, named through the reconstruction.** §18.5 promises
    `TransactionBoundaryError` for a name "that its lapsed offer lists"; F-34.3-650 speaks of "an
    aborted scope's restart". A local restart is described nowhere outside its scope (F-34.3-690).
-   *Proposed:* listed names only; for any other name `RestartSelectionError`.
-4. **F-34.3-689, a reconstruction that fails after the rollback.** By F.3 the event does not occur.
-   §34.3 requires an internal event "only of an implementation whose own execution produces that
-   event". *Proposed:* the row does not apply here. A fault-injection test shows the other row of
-   §18.5's table: every shortage of an extraction is reported at the point of call, with nothing
-   unwound.
+   *Settled:* listed names only; for any other name `RestartSelectionError`.
+4. **F-34.3-689, a reconstruction that fails after the rollback.** By F.3 the event does not occur,
+   and §34.3 requires an internal event "only of an implementation whose own execution produces that
+   event". *Settled:* the row is recorded as a path that this implementation does not have, after
+   R3b has shown two things by fault injection: every shortage of an extraction is reported at the
+   point of call with nothing unwound; and the transfer completes when every allocation between the
+   first rollback and the start of the restart's block would fail. Until then the row is `missing`.
 5. **§18.5, the receiver of a block that does not use it.** "The receiver that the block had,
-   extracted as an argument is." *Proposed:* only a receiver the block or a nested block uses is
+   extracted as an argument is." *Settled:* only a receiver that the block or a nested block uses is
    captured (§6.8.3), so that a block without `self` is not refused for the object whose method
-   created it.
+   created it. F.2 says what reflection shows.
 6. **§18.5, a value from inside that embeds a block from outside.** The text forbids an embedded
-   block of an abandoned scope and is silent on one from outside. *Proposed:* it is a surviving
-   reference and keeps its identity.
+   block of an abandoned scope and is silent on one from outside. *Settled:* it is a surviving
+   reference and keeps its identity (§19.4).
 7. **Which handlers a signal raised in a handler block reaches.** ANSI evaluates a handler block in
    the exception environment of its `on:do:`. From the code, not yet from a run, the search also
    asks the handlers between the first signal point and that `on:do:`, which the first search has
-   passed. The text does not decide it. *Proposed:* leave it as it is in 0.10.0 and decide it as a
-   question of its own.
+   passed. The text does not decide it. *Settled for 0.10.0:* unchanged. R2 pins today's behaviour
+   with a test whose comment says that it is no rule of the text.
