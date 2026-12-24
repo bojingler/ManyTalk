@@ -2626,7 +2626,13 @@ walk.**
   tag (`alloc_under_lease`): the object's header and body words (`Ledger::charge_quota`, one lock
   of the lease table, check and subtract in one atomic step). **A refused allocation charges
   nothing** (WS-D4's question): the counter is not touched when it cannot cover a request, and a
-  charge the heap then refuses is refunded. The lock per quoted allocation is the simplest
+  charge the heap then refuses is refunded. So is the charge of a primitive that allocates and is
+  refused after that, since it answers no object (`Interpreter::refund_refused`; in 0.10.0): a
+  `shallowCopy` whose fill refuses a reference or whose read of a shared receiver meets a fault, and
+  a `StringBuilder`'s larger buffer that the builder may not hold. Inside an attempt the record of
+  its charges loses the words too (`QuotaCharges::take_back`), so that a discard does not credit
+  them twice. What a method written in Smalltalk allocated before it was refused stays charged:
+  each object was made (`deepCopy`, `copyFrom:to:`). The lock per quoted allocation is the simplest
   counter M4.0's record admits; a tree with many parallel invocations contending on it would
   move the counter beside the tables' read lock — taken only if a measurement asks for it.
   Values the runtime completes at once and the objects it creates for the execution are never

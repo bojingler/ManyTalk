@@ -572,7 +572,8 @@ An allocation lease is a fresh subdivision of its destination region (ADR-018 C;
   on to the issuing lease's, or to the region and its owner — consolidation without relabelling an
   object.
 - **Quota.** A tree's quota is one counter in its root lease, charged in `Interpreter::alloc`;
-  exhaustion under a lease is `ResourceExhausted` in the allocating process.
+  exhaustion under a lease is `ResourceExhausted` in the allocating process. A primitive refused
+  after its allocation gives the charge back (`Interpreter::refund_refused`).
 
 **Temporary footprints** are range records over slots of a lease's fresh storage — named slots
 numbered from `NAMED_SLOTS` — that its holder lends through the borrow plans and that end with the

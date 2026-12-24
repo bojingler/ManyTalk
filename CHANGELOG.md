@@ -597,6 +597,15 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
   process-local young space and charged nothing: a child under a quota of 100 words allocated 1000
   without `ResourceExhausted`. Now the objects of a process beneath a quota go where they are
   charged, which takes longer; every other process allocates as before. In 0.9.2 and before.
+- **A copy that is refused takes nothing from a lease's quota** (§28.2; ADR-018 C.6). A
+  `shallowCopy` or `copy` under an allocation lease that ends with `BoundaryViolation` creates no
+  object, but was charged like one: with a quota of 100 words, eight refused copies of a ten-element
+  Array used the lease up. The same held for the buffer that a `StringBuilder` of a shared region is
+  not allowed to grow into. In 0.9.2 and before.
+- **`TransferUnit define:` for a region that was handed over signals `OwnershipError`** (§4.17.5),
+  as every other use of the former owner's region does. While the new owner had not dissolved the
+  unit, it signalled `RegionSealed`, which now tells the owner alone that the region is sealed. In
+  0.9.2 and before.
 
 ## [0.9.2] - 2026-12-24
 

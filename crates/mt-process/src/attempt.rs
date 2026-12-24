@@ -954,6 +954,16 @@ impl QuotaCharges {
         }
     }
 
+    /// Takes `words` of the innermost layer's charge to `lease` back: the primitive whose
+    /// allocation charged them has refused and answers no object, and the ledger has them again
+    /// (ADR-018 C.6), so a later discard must not credit them a second time. Allocation-free.
+    pub fn take_back(&mut self, lease: LeaseIdx, words: u64) {
+        let floor = self.floor.min(self.charges.len());
+        if let Some((_, charged)) = self.charges[floor..].iter_mut().find(|(l, _)| *l == lease) {
+            *charged = charged.saturating_sub(words);
+        }
+    }
+
     /// Every `(lease, words)` charged, for the credit-back of a discard (allocation-free).
     pub fn charges(&self) -> impl Iterator<Item = (LeaseIdx, u64)> + '_ {
         self.charges.iter().copied()
@@ -2314,6 +2324,15 @@ mod tests {
         assert_eq!(quota.charges().collect::<Vec<_>>(), [(one, 15), (two, 3)]);
         quota.clear();
         assert!(quota.is_empty());
+        // ADR-018 C.6: a refused primitive's charge is taken back from the innermost layer's
+        // entry, never from one an enclosing layer or the attempt made.
+        quota.charge(one, 10);
+        quota.set_floor(1);
+        quota.charge(one, 7);
+        quota.take_back(one, 7);
+        quota.take_back(two, 3);
+        assert_eq!(quota.charges().collect::<Vec<_>>(), [(one, 10), (one, 0)]);
+        assert_eq!(quota.charges_above(1).map(|(_, w)| w).sum::<u64>(), 0);
     }
 
     #[test]

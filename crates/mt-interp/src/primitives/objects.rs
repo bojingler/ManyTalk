@@ -506,7 +506,9 @@ pub fn basic_size(
 /// it must pass `Recipient::Owner` of the destination's domain (ADR-018 C.3): a child-private object, or any
 /// other the destination's graph may not hold, ends the copy with `BoundaryViolation` before the
 /// store (§4.21.7; F-34.3-096) — otherwise the copy would launder it into fresh storage, which
-/// store validation then admits unwalked.
+/// store validation then admits unwalked. A copy refused after its allocation, by such a reference
+/// or by a fault at the read of a shared receiver's slot, gives the quota its charge back
+/// ([`Interpreter::refund_refused`]; §28.2).
 ///
 /// Its allocation and its fill in mode `M`'s form (ADR-037 F.3; slice WS-Y4, the review RV-Y4's
 /// N3): `::<Plain>` the global path and the stores with no test of `--low-latency`,
@@ -555,32 +557,49 @@ pub fn shallow_copy<M: Mode>(
     // conflict retrying the attempt.
     let shared = mt_authority::shares(&interp.authority, heap, receiver);
     let copied = if shared {
-        copy_shared(interp, heap, process, receiver, copy, len, rule)?
+        copy_shared(interp, heap, process, receiver, copy, len, rule)
     } else {
-        match heap.format(receiver) {
-            Format::Bytes => {
-                let bytes = heap.bytes(receiver)[..len].to_vec();
-                heap.set_bytes(copy, &bytes);
-            }
-            Format::Words => {
-                for i in 0..len {
-                    let w = heap.word(receiver, i);
-                    heap.set_word(copy, i, w);
-                }
-            }
-            _ => {
-                for i in 0..len {
-                    let v = rt_slot(heap, receiver, i)?;
-                    interp.fill_slot_as::<M::Store>(heap, rule, copy, i, v)?;
-                }
-            }
-        }
-        Ok(())
+        copy_owned::<M>(interp, heap, receiver, copy, len, rule).map(Ok)
     };
-    match copied {
+    if !matches!(copied, Ok(Ok(()))) {
+        interp.refund_refused(heap, process, copy);
+    }
+    match copied? {
         Ok(()) => ret(copy),
         Err(f) => Ok(fault(interp, heap, process, call, f)),
     }
+}
+
+/// [`shallow_copy`]'s copy of `len` slots (bytes, words) of `receiver`, owner-only storage, into
+/// its fresh `copy`: plain loads, each reference filled under `rule` in mode `M`'s store form.
+#[inline(always)]
+fn copy_owned<M: Mode>(
+    interp: &Interpreter,
+    heap: &mut Heap,
+    receiver: Oop,
+    copy: Oop,
+    len: usize,
+    rule: mt_authority::Resolution,
+) -> Result<(), VmError> {
+    match heap.format(receiver) {
+        Format::Bytes => {
+            let bytes = heap.bytes(receiver)[..len].to_vec();
+            heap.set_bytes(copy, &bytes);
+        }
+        Format::Words => {
+            for i in 0..len {
+                let w = heap.word(receiver, i);
+                heap.set_word(copy, i, w);
+            }
+        }
+        _ => {
+            for i in 0..len {
+                let v = rt_slot(heap, receiver, i)?;
+                interp.fill_slot_as::<M::Store>(heap, rule, copy, i, v)?;
+            }
+        }
+    }
+    Ok(())
 }
 
 /// [`shallow_copy`]'s copy of `len` slots (bytes, words) of `receiver`, a region-0 or shared

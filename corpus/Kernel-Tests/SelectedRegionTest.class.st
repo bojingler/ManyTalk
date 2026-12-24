@@ -323,6 +323,27 @@ SelectedRegionTest >> testEveryAllocationIntoARegionHandedOverIsRefused [
 ]
 
 { #category : #'tests - handed over' }
+SelectedRegionTest >> testAUnitOverARegionHandedOverIsRefusedAsNotOwned [
+	"§4.17.5: the region of a unit handed over is its new owner's, sealed or not, and define: says so.
+	A region that its owner has sealed is RegionSealed (§4.17.1)."
+	| region log receiver arguments outcomes |
+	log := SharedStorage size: 8 initial: 0.
+	receiver := self recorder: log.
+	arguments := Array new: 1.
+	outcomes := Array new: 3.
+	region := OwnedRegion create.
+	region allocateDuring: [ | root |
+		root := Array with: #payload.
+		arguments at: 1 put: (TransferResult root: root unit: (TransferUnit define: region)) ].
+	outcomes at: 1 put: (self class outcomeOf: [ TransferUnit define: region ]).
+	receiver send: #receive: withArguments: arguments.
+	outcomes at: 2 put: (self class outcomeOf: [ TransferUnit define: region ]).
+	[ (log at: 1) = 2 ] whileFalse: [ Processor yield ].
+	outcomes at: 3 put: (self class outcomeOf: [ TransferUnit define: region ]).
+	self assert: #(#RegionSealed #OwnershipError #OwnershipError) asArray equals: outcomes
+]
+
+{ #category : #'tests - handed over' }
 SelectedRegionTest >> testChildrenAreNotAcceptedIntoARegionHandedOver [
 	"Children accepted under the sender's stale selection would allocate in the actor's region: none
 	is accepted and none has started, before the turn unsealed the unit and after it. Nor has a

@@ -743,7 +743,10 @@ fn append_to_builder<M: Mode>(
         let kept = match old {
             Ok(Some(kept)) => kept,
             Ok(None) | Err(AccessFault::NoSuchSlot) => return Err(VmError::Layout("buffer copy")),
-            Err(f) => return Ok(Some(fault(interp, heap, process, call, f))),
+            Err(f) => {
+                interp.refund_refused(heap, process, grown);
+                return Ok(Some(fault(interp, heap, process, call, f)));
+            }
         };
         for (i, b) in kept.iter().enumerate() {
             write_byte_trusted(heap, grown, i, *b, Trusted::primitive())
@@ -760,6 +763,8 @@ fn append_to_builder<M: Mode>(
             grown,
         );
         if let Err(f) = written {
+            // The grown buffer is nobody's: its charge goes back (ADR-018 C.6).
+            interp.refund_refused(heap, process, grown);
             return Ok(Some(fault(interp, heap, process, call, f)));
         }
     }

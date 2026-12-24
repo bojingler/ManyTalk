@@ -8,8 +8,9 @@ store validation and the primitive fills, runtime objects in the home region, co
 quotas and exhaustion, temporary footprints — runs over the kernel image in mt-interp's
 tests/allocation_leases.rs (WS-A8), which grants leases through the interpreter's acceptance API;
 the corpus scenarios of the Conformance-Allocation rows arrive with fork:under: (WS-F3.6, WS-D4).
-Two tests here run such scenarios: specifications of temporary footprints that their owner has
-lent, and the default leases of a lease's children, which charge its quota."
+Three tests here run such scenarios: specifications of temporary footprints that their owner has
+lent, operations refused after they have allocated, which charge a quota nothing, and the default
+leases of a lease's children, which charge its quota."
 Class {
 	#name : #AllocationLeaseTest,
 	#superclass : #TestCase,
@@ -152,6 +153,68 @@ AllocationLeaseTest >> testSpecificationsAreArraysOfPairs [
 	self assert: 17 equals: seen size.
 	1 to: 12 do: [ :i | self assert: i -> #InvalidFootprint equals: i -> (seen at: i) ].
 	13 to: 17 do: [ :i | self assert: i -> #ok equals: i -> (seen at: i) ]
+]
+
+{ #category : #fixture }
+AllocationLeaseTest class >> refused: aBlock [
+	^ [ aBlock value. #made ] on: BoundaryViolation do: [ :e | e return: #refused ]
+]
+
+{ #category : #fixture }
+AllocationLeaseTest class >> refusalsWith: aSharedBuilder [
+	"Blocks for the holder of a quoted lease, each of which allocates under it and is refused after
+	that. The first four copy an Array whose last element is private to the holder, which allocates
+	privately outside its lease (§4.21.2): alone, in a transaction that commits, in one that aborts,
+	and in a nested one that is discarded. The last two need a larger buffer for aSharedBuilder, a
+	StringBuilder of a shared region: the holder, and a child of its own in its default lease."
+	| private text |
+	private := Array new: 10.
+	private at: 10 put: (Array new: 1).
+	text := 'a text that no fresh StringBuilder has room for'.
+	^ { [ self refused: [ private shallowCopy ] ].
+		[ Transaction atomic: [ self refused: [ private shallowCopy ] ] ].
+		[ [ Transaction atomic: [ self refused: [ private shallowCopy ]. ZeroDivide signal ] ]
+			on: ZeroDivide do: [ :e | e return: #refused ] ].
+		[ Transaction atomic: [
+			[ Transaction atomicNested: [ self refused: [ private shallowCopy ]. ZeroDivide signal ] ]
+				on: ZeroDivide do: [ :e | e return: #refused ] ] ].
+		[ self refused: [ aSharedBuilder nextPutAll: text ] ].
+		[ TaskScope run: [ :scope |
+			(scope fork: [ AllocationLeaseTest refused: [ aSharedBuilder nextPutAll: text ] ]) value ] ] }
+]
+
+{ #category : #fixture }
+AllocationLeaseTest class >> chargeOf: aBlock under: aLease [
+	"What aBlock answers each of ten times under aLease, whose quota is 100 words, and the outcomes
+	of two allocations after that, of 100 words and of 2 more. A value, since a child answers it."
+	| answers |
+	answers := (1 to: 10) collect: [ :i |
+		[ aLease allocateDuring: aBlock ] on: ResourceExhausted do: [ :e | e return: #exhausted ] ].
+	^ (answers asSet asArray , (#(98 0) collect: [ :size |
+		[ aLease allocateDuring: [ Array new: size ]. #made ]
+			on: ResourceExhausted do: [ :e | e return: #exhausted ] ])) asLiteralArray
+]
+
+{ #category : #tests }
+AllocationLeaseTest >> testWhatIsRefusedAfterItsAllocationChargesNoQuota [
+	"§28.2, ADR-018 C.6: a copy that is refused creates no object, so it charges the quota nothing; nor
+	does the buffer of a StringBuilder that may not hold it. After ten refusals the whole quota is
+	left, and not a word more: a transaction that gives its charges back does not return one twice."
+	| region builder |
+	region := OwnedRegion create.
+	builder := SharedRegion create allocateDuring: [ StringBuilder new ].
+	1 to: 6 do: [ :i |
+		| seen |
+		seen := TaskScope run: [ :scope |
+			(scope
+				fork: [ :authority |
+					AllocationLeaseTest
+						chargeOf: ((AllocationLeaseTest refusalsWith: builder) at: i)
+						under: (authority allocationNamed: #growth) ]
+				under: ((AllocationRequest into: region named: #growth) withQuota: 100)
+					, AllocationRequest private) value ].
+		self assert: i -> #(#refused #made #exhausted) equals: i -> seen ].
+	self assert: 0 equals: builder size
 ]
 
 { #category : #tests }

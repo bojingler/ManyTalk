@@ -857,11 +857,33 @@ pub(crate) fn select_lease(
 /// The words an allocation takes in the heap — its header and its body — which a lease's quota
 /// counts (ADR-018 C.6).
 fn request_words(request: &AllocRequest) -> u64 {
-    let body = match request.format {
-        mt_core::Format::Bytes => request.len.div_ceil(8),
-        _ => request.len,
+    object_words(request.format, request.len)
+}
+
+/// The words of an object of `format` with `len` slots, bytes or words, its header included.
+fn object_words(format: mt_core::Format, len: usize) -> u64 {
+    let body = match format {
+        mt_core::Format::Bytes => len.div_ceil(8),
+        _ => len,
     };
     (mt_heap::HEADER_WORDS + body) as u64
+}
+
+/// The lease whose quota an allocation the program makes now with `tag` charges
+/// (`Interpreter::alloc_unengaged`): the selection's, or without one the default lease's.
+fn charged_quota(process: &Process, tag: Tag) -> Option<LeaseIdx> {
+    match process.authority.alloc_stack.last() {
+        Some(selection) if tag == selection.tag() => selection.quota,
+        Some(_) => None,
+        None => match process.authority.default {
+            Some(mt_authority::DefaultLease {
+                sub: Some(sub),
+                quota,
+                ..
+            }) if tag == sub.tag() => quota,
+            _ => None,
+        },
+    }
 }
 
 impl Interpreter {
@@ -1093,6 +1115,25 @@ impl Interpreter {
             return Ok(object);
         }
         Ok(object)
+    }
+
+    /// Gives back what allocating `object` charged to a lease's quota: the primitive that
+    /// allocated it for the program refuses after the allocation — a store of or into the fresh
+    /// storage is refused, or a read of what it copies meets a fault — and answers no object, and
+    /// a refused allocation charges nothing (ADR-018 C.6; §28.2). Called before anything else is
+    /// allocated or selected, so the quota is the one the allocation charged; inside an attempt
+    /// the record of its charges gives the words back too, so that a discard does not credit them
+    /// again. Nothing for an object that charged no quota. Allocates nothing.
+    #[cold]
+    pub(crate) fn refund_refused(&self, heap: &Heap, process: &mut Process, object: Oop) {
+        let Some(root) = charged_quota(process, heap.tag(object)) else {
+            return;
+        };
+        let words = object_words(heap.format(object), heap.len(object));
+        self.ledger.refund_quota(root, words);
+        if let Some(attempt) = process.attempt.as_deref_mut() {
+            attempt.quota.take_back(root, words);
+        }
     }
 
     /// Invalidates the temporary footprints `ids` a discarded attempt or layer established (ADR-020

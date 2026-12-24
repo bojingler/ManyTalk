@@ -679,7 +679,8 @@ the invoking process's own attempt record (ADR-020 B.2, G, F.5; §20.14; WS-T3.1
   object is logged in its log range ([glossary](../glossary.md), *Log range*).
 - **Bookkeeping.** The undo filter is cleared at every layer's entry and exit, the layer's shared
   writes shadow the enclosing ones in the redo buffer (`put_layered`), and quota charges coalesce
-  above its mark only.
+  above its mark only. A primitive that is refused after it allocated takes its charge back from
+  the innermost layer's entry (`QuotaCharges::take_back`), so that no discard credits it again.
 - **Merge** relabels the layer's chunks into the enclosing label and folds its redo layer.
 - **Discard** replays and truncates its log ranges allocation-free, keeps its reads as its failure
   witness, and reconstructs its failure in the enclosing attempt.
