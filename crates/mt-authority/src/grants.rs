@@ -452,6 +452,16 @@ struct Met {
     pending: Option<(usize, PendingKey)>,
 }
 
+/// Which rule an acceptance meets the pending counts by (ADR-020 I.5).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Acceptance {
+    /// A plan's: a count it does not outrank refuses it ([`AuthorityTables::pending_conflict`]).
+    Plan,
+    /// The grant of a sequential lending to its next member
+    /// ([`AuthorityTables::pending_regrant`]).
+    Regrant,
+}
+
 /// Plans of at most this many requests are checked pair by pair, as every plan was before
 /// ADR-022 J row 4; above it the sweep of [`AuthorityTables::validate_grants`] sorts their ranges.
 const PAIRWISE_DIRECT: usize = 16;
@@ -1377,19 +1387,26 @@ impl AuthorityTables {
         issuer: &AuthorityContext,
         requests: &mut [GrantRequest],
     ) -> Decided<Result<(), GrantRefusal>> {
-        match self.validate_plan(issuer, requests, &mut PlanScratch::default()) {
+        match self.validate_plan(
+            issuer,
+            requests,
+            Acceptance::Plan,
+            &mut PlanScratch::default(),
+        ) {
             Ok(()) => Decided::new(Ok(()), Decider::Own),
             Err((refusal, decider)) => Decided::new(Err(refusal), decider),
         }
     }
 
     /// The verdict of [`validate_grants`](Self::validate_grants) with the decider of a refusal;
-    /// `scratch` is the room of a large plan's pairwise check (a fresh one, or the table's that
+    /// `acceptance` says which rule meets the pending counts, and `scratch` is the room of a large
+    /// plan's pairwise check (a fresh one, or the table's that
     /// [`reserve_grants`](Self::reserve_grants) secured for the acceptance).
     fn validate_plan(
         &self,
         issuer: &AuthorityContext,
         requests: &mut [GrantRequest],
+        acceptance: Acceptance,
         scratch: &mut PlanScratch,
     ) -> Result<(), (GrantRefusal, Decider)> {
         let principal = Principal::of(issuer);
@@ -1425,7 +1442,7 @@ impl AuthorityTables {
                     Decider::Own,
                 ));
             }
-            self.compatible_with_live(issuer, request, i, &mut met)?;
+            self.compatible_with_live(issuer, request, i, acceptance, &mut met)?;
         }
         // ADR-020 D.3's order: another transaction's grant, then a family grant, then a count.
         if let Some((i, lease)) = met.external {
@@ -1758,13 +1775,15 @@ impl AuthorityTables {
     /// for an independent refusal with its decider; otherwise the first transaction-local
     /// conflict of each kind is noted in `met` — another transaction's grant, a family grant with
     /// its decider (ADR-020 I.1, D.3), and for a transaction-local request a pending count that
-    /// holds it back (I.5) — for [`validate_plan`](Self::validate_plan) to answer once every
-    /// request passed every independent check.
+    /// holds it back by the rule of `acceptance` (I.5) — for
+    /// [`validate_plan`](Self::validate_plan) to answer once every request passed every independent
+    /// check.
     fn compatible_with_live(
         &self,
         issuer: &AuthorityContext,
         request: &GrantRequest,
         i: usize,
+        acceptance: Acceptance,
         met: &mut Met,
     ) -> Result<(), (GrantRefusal, Decider)> {
         // A whole-region borrow would cover the fresh storage of the default allocation leases
@@ -1823,7 +1842,13 @@ impl AuthorityTables {
         // transaction-local request meets it whether or not a grant still covers the footprint.
         if met.pending.is_none()
             && let Some(age) = request.class.age()
-            && let Some(key) = self.pending_conflict(&request.coverage, age)
+            && let Some(key) = match acceptance {
+                Acceptance::Plan => self.pending_conflict(&request.coverage, age),
+                Acceptance::Regrant => match self.pending_regrant(&request.coverage, age) {
+                    PendingRegrant::Proceed => None,
+                    PendingRegrant::Doom(key) | PendingRegrant::Wait(key) => Some(key),
+                },
+            }
         {
             met.pending = Some((i, key));
         }
@@ -1959,6 +1984,36 @@ impl AuthorityTables {
         requests: &mut [GrantRequest],
         leases: &[LeaseIdx],
     ) -> Result<(), GrantRefusal> {
+        self.install_accepted(issuer, requests, leases, Acceptance::Plan)
+    }
+
+    /// [`install_grants`](Self::install_grants) for the grant that a sequential lending passes to
+    /// its next member (§4.16.4: "the grant to each invocation has its own acceptance point"): the
+    /// pending counts are met by the rule of a regrant
+    /// ([`pending_regrant`](Self::pending_regrant)).
+    pub fn install_regrant(
+        &mut self,
+        issuer: &AuthorityContext,
+        request: &mut GrantRequest,
+        lease: LeaseIdx,
+    ) -> Result<(), GrantRefusal> {
+        self.install_accepted(
+            issuer,
+            std::slice::from_mut(request),
+            &[lease],
+            Acceptance::Regrant,
+        )
+    }
+
+    /// The acceptance of [`install_grants`](Self::install_grants) and
+    /// [`install_regrant`](Self::install_regrant).
+    fn install_accepted(
+        &mut self,
+        issuer: &AuthorityContext,
+        requests: &mut [GrantRequest],
+        leases: &[LeaseIdx],
+        acceptance: Acceptance,
+    ) -> Result<(), GrantRefusal> {
         assert_eq!(
             requests.len(),
             leases.len(),
@@ -1966,7 +2021,7 @@ impl AuthorityTables {
         );
         // The validation once more, a large plan's pairwise check in the room step 2 reserved.
         let mut scratch = std::mem::take(&mut self.grants.scratch);
-        let validated = self.validate_plan(issuer, requests, &mut scratch);
+        let validated = self.validate_plan(issuer, requests, acceptance, &mut scratch);
         self.grants.scratch = scratch;
         validated.map_err(|(refusal, _)| refusal)?;
         // Nothing grows when step 2 reserved for these requests; an acceptance over the same
@@ -5322,24 +5377,134 @@ mod tests {
         );
         assert_eq!(establish(&w, 45, w.a1), Ok(()));
         assert_eq!(w.t.access_queues().queue_count(), 0, "the count is freed");
-        // An ordinary waiter's count is waited out by a regrant, whatever its age.
+        // An ordinary waiter is waited out by a regrant, whatever the age, once the
+        // transaction-local grant it waited for has returned; until then it is passed by.
         let g = w
             .install(&owner, vec![local(&w, LeaseKind::Exclusive, w.a, 7, 50)], 1)
             .unwrap()[0];
         let (_, key) =
             w.t.register_local_wait(g, Pid(23), PendingWaiter::Ordinary)
                 .expect("the grant lives");
-        assert_eq!(
-            w.t.pending_regrant(&a, mt_core::AttemptId(1)),
-            PendingRegrant::Wait(key)
-        );
-        w.t.release_pending_of(Pid(23));
-        assert_eq!(
-            w.t.pending_regrant(&a, mt_core::AttemptId(1)),
-            PendingRegrant::Proceed
-        );
+        let regrant = |w: &World| w.t.pending_regrant(&a, mt_core::AttemptId(1));
+        assert_eq!(regrant(&w), PendingRegrant::Proceed);
         w.t.take_local_waiters(g);
         w.t.remove_grant(g);
+        assert_eq!(regrant(&w), PendingRegrant::Wait(key));
+        w.t.release_pending_of(Pid(23));
+        assert_eq!(regrant(&w), PendingRegrant::Proceed);
+    }
+
+    #[test]
+    fn a_regrant_waits_only_for_a_waiter_that_no_local_grant_keeps_waiting() {
+        // ADR-020 I.5 with its amendment on whom a regrant waits for (§4.16.6): 20 waits for a
+        // grant that transaction 50 lends in input order. It looks again after each return and
+        // finds, one after the other, a grant of the same transaction, one of transaction 60 and
+        // none: 50's next member does not wait for it, whoever's grant keeps it waiting, and waits
+        // when none does. It asks again when 20, woken and thought able to go on, waits on. An
+        // older transaction's registration dooms in every case. The installation meets the counts
+        // by the same rule, an establishment by I.5's: a registration holds that back all the time.
+        let mut w = world();
+        let owner = w.owner.clone();
+        let age = mt_core::AttemptId(50);
+        let a = Coverage::Subtree(w.a.0);
+        let lent = |w: &World, holder, attempt| local(w, LeaseKind::ReadOnly, w.a, holder, attempt);
+        let returned = |w: &mut World, g| {
+            let woken = w.t.take_local_waiters(g);
+            w.t.remove_grant(g).unwrap();
+            woken.as_slice().to_vec()
+        };
+        let grants = [lent(&w, 7, 50), lent(&w, 8, 50), lent(&w, 9, 60)];
+        let [passed, enclosing, foreign] = w.install(&owner, grants.to_vec(), 0).unwrap()[..]
+        else {
+            panic!("three grants");
+        };
+        let wait = |w: &mut World, g| {
+            let (_, key) =
+                w.t.register_local_wait(g, Pid(20), PendingWaiter::Ordinary)
+                    .expect("the grant lives");
+            key
+        };
+        let key = wait(&mut w, passed);
+        assert_eq!(w.t.pending_regrant(&a, age), PendingRegrant::Proceed);
+        assert_eq!(returned(&mut w, passed), [Pid(20)]);
+        // Woken, it has not looked again: the member waits, and is found when 20 waits on.
+        assert_eq!(w.t.pending_regrant(&a, age), PendingRegrant::Wait(key));
+        for g in [enclosing, foreign] {
+            assert!(w.t.register_regrant_wait(&a, Pid(30), age).is_some());
+            assert_eq!(wait(&mut w, g), key);
+            assert_eq!(w.t.take_waiters_behind(Pid(20)).as_slice(), [Pid(30)]);
+            assert!(w.t.take_waiters_behind(Pid(20)).is_empty());
+            assert_eq!(w.t.pending_regrant(&a, age), PendingRegrant::Proceed);
+            assert!(w.t.register_regrant_wait(&a, Pid(30), age).is_none());
+            // An establishment waits for it all the same.
+            let mut plan = [lent(&w, 10, 50)];
+            assert_eq!(
+                w.t.validate_grants(&owner, &mut plan)
+                    .verdict
+                    .map_err(|r| r.local),
+                Err(Some(LocalConflict::Pending(key)))
+            );
+            assert_eq!(returned(&mut w, g), [Pid(20)]);
+            assert_eq!(w.t.pending_regrant(&a, age), PendingRegrant::Wait(key));
+        }
+        let mut next = lent(&w, 11, 50);
+        assert_eq!(
+            w.t.install_regrant(&owner, &mut next, lease(90))
+                .map_err(|r| r.local),
+            Err(Some(LocalConflict::Pending(key)))
+        );
+        assert!(w.t.grant(lease(90)).is_none());
+        // An older transaction, kept waiting by a grant or not, dooms.
+        let kept = w
+            .install(&owner, vec![lent(&w, 9, 35)], 40)
+            .map_err(|r| r.local);
+        assert_eq!(kept, Err(Some(LocalConflict::Pending(key))));
+        w.t.release_pending_of(Pid(20)).unwrap();
+        let kept = w.install(&owner, vec![lent(&w, 9, 60)], 40).unwrap()[0];
+        let older = PendingWaiter::Transaction {
+            age: mt_core::AttemptId(40),
+        };
+        w.t.register_local_wait(kept, Pid(21), older).unwrap();
+        assert_eq!(w.t.pending_regrant(&a, age), PendingRegrant::Doom(key));
+        returned(&mut w, kept);
+        assert_eq!(w.t.pending_regrant(&a, age), PendingRegrant::Doom(key));
+        w.t.release_pending_of(Pid(21)).unwrap();
+        w.t.install_regrant(&owner, &mut next, lease(90)).unwrap();
+        w.t.remove_grant(lease(90)).unwrap();
+        assert_eq!(w.t.access_queues().queue_count(), 0);
+    }
+
+    #[test]
+    fn a_regrant_judges_a_queued_access_by_every_grant_over_its_storage() {
+        // As above for a storage, whose waiters queue: two live grants keep 20's write waiting, one
+        // of transaction 50 and one of 60, and whichever returns first, 50's next member waits for
+        // it only when both have.
+        for first in [0, 1] {
+            let mut w = world();
+            let storage = Oop::small_integer(504).unwrap();
+            let manager = w.owner.clone();
+            let cells = Coverage::SharedCells { storage };
+            let mut grants = Vec::new();
+            for (n, age) in [50, 60].into_iter().enumerate() {
+                let mut requests =
+                    cells_request(&mut w, storage, LeaseKind::ReadOnly, 7 + n as u64);
+                requests[0].class = GrantClass::TransactionLocal(mt_core::AttemptId(age));
+                grants.push(w.install(&manager, requests, n as u32).unwrap()[0]);
+            }
+            let (queue, ticket) = w.t.enqueue_access(storage, Pid(20), Access::Write, true);
+            let regrant = |w: &World| w.t.pending_regrant(&cells, mt_core::AttemptId(50));
+            let _zone = mt_core::NoAllocZone::enter();
+            assert_eq!(regrant(&w), PendingRegrant::Proceed, "both keep it waiting");
+            w.t.remove_grant(grants[first]).unwrap();
+            assert_eq!(regrant(&w), PendingRegrant::Proceed, "the other one does");
+            w.t.remove_grant(grants[1 - first]).unwrap();
+            assert_eq!(
+                regrant(&w),
+                PendingRegrant::Wait(PendingKey::Storage(storage))
+            );
+            w.t.leave_access_queue(queue, ticket);
+            assert_eq!(regrant(&w), PendingRegrant::Proceed);
+        }
     }
 
     #[test]

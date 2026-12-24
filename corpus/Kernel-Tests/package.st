@@ -240,6 +240,8 @@ SelectedRegionTest BindingCancelledFixture and SelectionCancelledFixture place a
 the binding, or the selection, and the block.
 Slice WS-EQ adds ValueComparisonTest: = and == of values whose parts are shared on 200 levels or
 nest 30000 deep, in children and as the keys of collections too.
+SequentialRegrantTest holds for whom a lending in input order inside a transaction waits before it
+grants its next member the footprint (ADR-020's amendment on whom a regrant waits for).
 Kernel packages never require SUnit; this
 package does, so it loads after the kernel and the system."
 Package { #name : #'Kernel-Tests', #requires : [ #SUnit, #'Kernel-Text' ] }

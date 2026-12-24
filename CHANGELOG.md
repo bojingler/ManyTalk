@@ -557,6 +557,18 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
   cancellation was enough too: accepted just after the selection, or the binding, it ran the cleanup
   blocks further out with the inner region still selected, or the inner value still bound. In 0.9.2
   and before.
+- **A lending in input order inside a transaction no longer waits for an access that waits for the
+  transaction** (§4.16.4, §4.16.6; ADR-020's amendment on whom a regrant waits for). Two forms never
+  ended, both in 0.9.2 too:
+  - A member of a transaction had been lent a storage and lent it on to members of its own, one after
+    the other (`assignment: #sequential`). Another process waited to write the storage. The second
+    member waited for the write to be made first, and the write waited for the outer lending to end.
+  - Two transactions each lent one object for a whole operation and one in input order, and two other
+    processes each needed one object of both.
+
+  Now the next member waits for another process's access only if no lending inside a transaction keeps
+  that access waiting. An access that is passed by goes before the next lending of the storage or
+  object, and before the next member as soon as nothing else keeps it waiting.
 
 ## [0.9.2] - 2026-12-24
 
