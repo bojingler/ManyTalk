@@ -201,6 +201,7 @@ AwaitAccessTest >> testTheWaitingFormsAreCheckedAndPerformedAtOnceWithoutABorrow
 
 { #category : #tests }
 AwaitAccessTest >> testWaitingWritersProceedInTheOrderTheyBeganWaiting [
+	<conforms: 'F-34.3-435'>
 	"F-34.3-216's order waitingWritersInOrder (§4.14.2; ADR-019 I.2, I.4): two writers W1 and W2
 	wait, in that order, while a child holds a read-only borrow of the storage — RuntimeDiagnostics
 	processes reports both waiting on #access, the cell unchanged, and a read, which no read-only
@@ -603,6 +604,7 @@ AwaitAccessTest >> testARetriedAttemptThatNoLongerAwaitsStrandsNothing [
 
 { #category : #'tests - transactions' }
 AwaitAccessTest >> testCancellationWhileWaitingAtTheRetryPointEndsTheTransactionAtItsEntryState [
+	<conforms: 'F-34.3-447'>
 	"ADR-019 I.3, B.6 (§8.7, §16.5, §16.7.2): a transaction waiting at its retry point for a
 	borrow's return is cancelled there: the request wakes it and the retry point delivers it, so
 	the task ends cancelled, no further attempt begins (#atomicEntered once), and the outer

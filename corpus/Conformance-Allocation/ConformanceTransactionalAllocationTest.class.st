@@ -299,6 +299,7 @@ ConformanceTransactionalAllocationTest >> testALocalAllocationExclusionCoordinat
 { #category : #tests }
 ConformanceTransactionalAllocationTest >> testTemporaryFootprintsDieWithTheirLeaseAndTheRetry [
 	<conforms: 'F-34.3-135'>
+	<conforms: 'F-34.3-626'>
 	| trigger log script baseline |
 	"§34.3 'temporary footprints invalidated on lease return and transaction retry' (§4.23.6, §4.23.8:
 	'child or parent rollback invalidates affected temporary descriptors'; ADR-020 H.5, I.6; D35,

@@ -2,8 +2,9 @@
 D.4, E.4, E.6, H.4, H.6, R.1): parent recovery after mixed child outcomes — a success, a failure
 and two siblings the derived decision cancels — committing the successful child's contribution
 and the recovery while the failed and cancelled children's mutations stay absent (F-34.3-004),
-and nested parallel collections inside a transaction (F-34.3-194, tested unconditionally: ADR-020
-Context, D35 question 6): the nested members' writes committing with the outer transaction, a
+and nested parallel collections inside a transaction (ADR-020 Context, D35 question 6; the revision
+of 2026-12-24 withdrew their row F-34.3-194 for F-34.3-380 to F-34.3-385, of which they show
+parts): the nested members' writes committing with the outer transaction, a
 grandchild's handled failure discarding that grandchild's writes only, and an outer abort
 discarding everything. The callbacks are class-side methods that name their processes for their
 logical positions; the transactions run in the test process, since no script holds them.
@@ -33,7 +34,7 @@ ConformanceChildOutcomeTest class >> mixedOutcomeAt: anInteger cells: cells [
 
 { #category : #callbacks }
 ConformanceChildOutcomeTest class >> member: anInteger cells: memberCells grandchildren: grandCells failing: aPair [
-	"F-34.3-194's member at input position anInteger (1 to 3): it writes its cell, then runs a
+	"The nested collections' member at input position anInteger (1 to 3): it writes its cell, then runs a
 	parallelCollect: of its own over three grandchildren — members of a nested family whose parent
 	is this member (ADR-020 H.6) — each writing its cell of grandCells; the grandchild aPair ({
 	member. grandchild }) fails after its write, and its member handles the nested CollectionFailure
@@ -92,9 +93,8 @@ ConformanceChildOutcomeTest >> testParentRecoveryAfterMixedChildOutcomes [
 
 { #category : #tests }
 ConformanceChildOutcomeTest >> testNestedCollectionsCommitWithTheOuterTransaction [
-	<conforms: 'F-34.3-194'>
 	| memberCells grandCells answers |
-	"§34.3 'nested parallel collections inside a transaction' (§20.1, §4.22.9, §4.22.11's
+	"Nested parallel collections inside a transaction (§20.1, §4.22.9, §4.22.11's
 	transactional rollback; ADR-020 H.6; tested unconditionally, D35 question 6): inside
 	Transaction atomic: three callbacks each run a parallelCollect: of their own over three
 	grandchildren. Every member's and grandchild's write commits with the outer transaction but the
@@ -115,9 +115,8 @@ ConformanceChildOutcomeTest >> testNestedCollectionsCommitWithTheOuterTransactio
 
 { #category : #tests }
 ConformanceChildOutcomeTest >> testAnOuterAbortDiscardsNestedCollections [
-	<conforms: 'F-34.3-194'>
 	| memberCells grandCells outcome |
-	"§34.3 'nested parallel collections inside a transaction', the abort (§20.3 'Parent retry
+	"Nested parallel collections inside a transaction, the abort (§20.3 'Parent retry
 	discards child outcomes', §20.8 'If failure escapes the parent, the parent aborts all its
 	tentative contributions', §4.22.9 'descendant successes merged into a subsequently aborted
 	child are also discarded'; ADR-020 H.6, D.4): the same nested collections, and then the outer

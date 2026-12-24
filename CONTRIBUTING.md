@@ -65,7 +65,8 @@ updates the test that carries its `<conforms: 'ID'>` pragma and flips the matrix
 - `tools/spec_matrix.py --check` (no orphaned or missing conformance IDs, and the
   staged-conformance statement's rows as the matrix has them, ADR-021 A.2: since M9 its list of the
   rows of stages 7 and 8 exactly those, each `missing`, `planned` or `passing` behind the flag, and
-  its list of the rows of stage 9 exactly those, none `passing`; ADR-022 A.3, ADR-028 A.4)
+  its lists of what is left out and of the known deviations exactly what the rows of stages 9 and 10
+  await, none `passing`; ADR-022 A.3, ADR-028 A.4)
 - `tools/docs_check.py` (every relative link in a `*.md` file resolves, but for the administrator's
   links that `tools/docs_check_allow.txt` names, none today, and no line outside a fenced code block
   begins with `>>`)

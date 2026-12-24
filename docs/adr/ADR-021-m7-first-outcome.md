@@ -9534,3 +9534,29 @@ the JIT's exits — is shown only where it is already merged
 (`MANYTALK_JIT_STATS`). `ToolSessionTest >> testAnswersThePressureCountersInTheSystemDiagnostics`
 reads the groups, the collections' and the reply's keys their new names; `InspectorPrimitivesTest`
 the three records.
+
+## Amendment (the Foundation revision of 2026-12-24: known deviations apart from what is left out, 2026-12-24)
+
+A.2's statement had one list for what ManyTalk leaves out, and the rows of the highest stages were
+that list. The revision adds requirements that bind every implementation and that ManyTalk does not
+meet yet. A facility that the specification leaves to an implementation and a requirement not met
+are different facts, so the statement has two lists now:
+
+- **What it leaves out** (stage 9 of the matrix): optional facilities, and the variants of an
+  implementation path of §34.3 that ManyTalk does not use. A request for a facility is refused before
+  effect.
+- **The known deviations** (stage 10, new; no §34 stage): required, not met. While the list has an
+  entry, the statement says that ManyTalk does not claim full baseline conformance; before, it called
+  ManyTalk a conforming implementation of the reference language.
+
+A row of these stages names in the matrix's new field `awaits` what it waits for, and the two lists
+have one entry for each name with its number of rows; 223 identifiers one by one would tell a reader
+nothing. `tools/spec_matrix.py --check` compares names and numbers, refuses a `passing` row at either
+stage, and requires the sentence. The rows that a release has to show take stage 1, so that every
+gate requires them, and no gate passes while a row has no stage.
+
+The statement also names the implementation paths of §34.3 and their variants that ManyTalk uses, as
+§34.3 asks. `StagedConformance` gains `paths`, `leftOut` and `deviations`, three Arrays of Symbols
+(row `R-21.1-10`; `R-21.1-09` is the refusal of condition waits, still to be built). `printOn:` is as
+it was. The rows' lists of ADR-022 A.3 and ADR-028 A.4 change in this one point: "the rows of stage 9"
+are the list of what is left out.

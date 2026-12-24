@@ -54,6 +54,7 @@ WriteOnceTest >> testNilIsBindable [
 
 { #category : #tests }
 WriteOnceTest >> testTheRuleRunsOnceInTheReadingProcess [
+	<conforms: 'F-34.3-474'>
 	"A read while unbound evaluates the rule in the reading process and publishes its result; later reads answer it without the rule."
 	| counter w |
 	counter := SharedStorage size: 1 initial: 0.
@@ -101,6 +102,8 @@ WriteOnceTest >> testFirstStoreWinsUnderParallelWriters [
 
 { #category : #tests }
 WriteOnceTest >> testInsideATransactionTheFirstStorePublishesWithTheCommit [
+	<conforms: 'F-34.3-464'>
+	<conforms: 'F-34.3-466'>
 	"ADR-019 K.1; §4.9.1: a read inside a transaction that finds the cell unbound evaluates the rule inside the attempt and stores tentatively — the attempt's later reads answer it, another process still sees the cell unbound — and the commit publishes it; an abort leaves the cell unbound."
 	| script counter w var insideBefore var insideAfter var seenOutside var seenAfter |
 	counter := SharedStorage size: 1 initial: 0.

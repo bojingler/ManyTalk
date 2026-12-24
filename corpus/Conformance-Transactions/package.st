@@ -6,7 +6,7 @@ publication (F-34.3-008), reflection across rollback (F-34.3-010), the allocatio
 restored after an exception, a cancellation and a retry (F-34.3-014) and §17.2's example
 (R-17.2-01); ConformanceRetryTest the cancellation of a retrying attempt (F-34.3-009, F-34.3-195),
 silent conflict recovery (F-34.3-090) and another writer's value standing after an abort
-(F-34.3-198); ConformanceAbortBoundaryTest an ensure: block failing during the final abort
+(R-17.2-02); ConformanceAbortBoundaryTest an ensure: block failing during the final abort
 (F-34.3-196) and the Warning and Notification rule of §18.1 as revised on 2026-10-20 (F-34.3-229,
 F-34.3-230); ConformanceTransactionEffectTest the rejection of observations of terminal
 producers (F-34.3-111). ConformanceTransactionCase is the shared harness, ConformanceTransactionalPair

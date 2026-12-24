@@ -1337,6 +1337,7 @@ TransactionTest >> testACodeChangeRetriesAnInlinedLoopAtItsBackwardJump [
 
 { #category : #tests }
 TransactionTest >> testARedefinedConstantRetriesTheTransaction [
+	<conforms: 'F-34.3-247'>
 	"ADR-019 B.10 (§4.9.1, §28.3): Smalltalk at:put: rebinds a sealed global — code modification —
 	while a transaction that read it is held at a checkpoint: released, the transaction retries
 	and commits the new constant, read twice, never the old beside the new. The reader is compiled

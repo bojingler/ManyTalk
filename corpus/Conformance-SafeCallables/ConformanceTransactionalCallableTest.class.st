@@ -82,6 +82,7 @@ ConformanceTransactionalCallableTest >> testAShareableCallableReachesNoForbidden
 { #category : #tests }
 ConformanceTransactionalCallableTest >> testACallableBuiltInARetriedAttemptIsDiscarded [
 	<conforms: 'F-34.3-155'>
+	<conforms: 'F-34.3-627'>
 	| cell log script var task |
 	"§34.3 'transactional construction being discarded on retry or abort', order callableAcrossRetry
 	(§6.9.10: 'snapshot reads participate in the transaction's valid view; the newly created handle

@@ -1235,13 +1235,16 @@ D109); two cases call for the option, each an advice from the readings below, no
 ManyTalk 0.9 is the reference language — stages 1 to 6 of the specification's sequence under both
 executors, Level 0 disabled (§21.1) — in every execution without `--level0`, restricted Level 0
 (stage 7) with `--level0` (section 11) and broader Level 0 (stage 8) with `--level0=broad` (section
-12). The staged-conformance statement in
-[conformance.md](conformance.md#the-staged-conformance-statement-of-manytalk-09) lists what it
+12). It does not claim full conformance. The staged-conformance statement in
+[conformance.md](conformance.md#the-staged-conformance-statement-of-manytalk-09) lists what the
+specification requires since its revision of 2026-12-24 and ManyTalk does not meet yet, finalizers and
+transfer arguments of messages among them. It also lists what ManyTalk
 leaves out, each refused before it has any effect and each refusal tested: replay, public
 `become:`, unrestricted native integration, describers, persisted non-quiescent images, parcels
 (`manytalk pack` answers "not implemented yet"), a debugger, platforms other than macOS on Apple
 Silicon and Windows on x86_64, and remote access. The image carries its own copy of the statement,
-whose Level 0 field is the session's, `#disabled`, `#restricted` or `#broad`:
+whose Level 0 field is the session's, `#disabled`, `#restricted` or `#broad`, and which answers the two
+lists as `leftOut` and `deviations`:
 
 ```sh
 $ target/release/manytalk run --eval 'StagedConformance current levelZero'

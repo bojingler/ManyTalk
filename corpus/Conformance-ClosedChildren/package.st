@@ -11,7 +11,8 @@ derived cancellation, structured outcomes and callback identity.
   attempt (F-34.3-222, two legs), atomicNested: outside a transaction behaving as atomic:
   (F-34.3-223).
 - ConformanceChildOutcomeTest: parent recovery after mixed child outcomes (F-34.3-004) and
-  nested parallel collections inside a transaction (F-34.3-194, two legs).
+  nested parallel collections inside a transaction (two tests of parts of
+  F-34.3-380 and F-34.3-382).
 - ConformanceChildRecoveryTest: imported environments discarded by a retry and by a member's
   re-execution (F-34.3-043), recovery writes and later outcomes invalidated with the outcome they
   depend on (F-34.3-062, F-34.3-063), attempt-local derived cancellation removed by a retry while

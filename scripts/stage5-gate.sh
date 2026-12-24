@@ -104,7 +104,8 @@ fi_release=./target/fi/release/manytalk
 
 # Stage 4's soak selection (ADR-018 M.5), M5's runtime suites (ADR-019 Q.4) and the M5 suites
 # WS-D5's round 2 added: TransactionFailureTest (WS-X1's failure export, which WS-X1.2 extends),
-# SharedDictionaryTest and SharedQueueTest (WS-C6.1's compound updates inside transactions).
+# SharedDictionaryTest and SharedQueueTest (WS-C6.1's compound updates inside transactions). Since the
+# Foundation revision of 2026-12-24 M7's WriteOnceTest, which shows stage-1 rows of §34.3.
 soak_filters=(
     --filter Conformance- --filter Examples-ProgrammingModel --filter SchedulerTest
     --filter ConcurrencyFacilitiesTest --filter HandOverTest --filter SharedCellLitmusTest
@@ -114,6 +115,7 @@ soak_filters=(
     --filter AllocationLeaseTest --filter TaskScopeTest --filter ParallelCollectionTest
     --filter ReductionTest --filter StructuredPlanTest --filter StructuredTurnTest
     --filter CapturePlanTest --filter TransactionTest --filter TransactionLitmusTest
+    --filter WriteOnceTest
     --filter SharedRegionTest --filter AwaitAccessTest --filter TransactionFailureTest
     --filter SharedDictionaryTest --filter SharedQueueTest
 )

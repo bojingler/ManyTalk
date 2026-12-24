@@ -36,7 +36,10 @@ current:
   notReadable with OwnershipError and never its contents, inspect.elements' pages too since
   WS-E9.2 (cut from 0.1) —, and server.cancelConnection, a control of the listener since WS-E8.4,
   answers unavailable without one and #notFound for a pid it does not hold, reaching no other
-  process's context.
+  process's context;
+- R-21.1-09, condition waits: refused before effect; the refusal is still to be built;
+- R-21.1-10, the paths and variants of §34.3 that ManyTalk uses, what it leaves out and what it does
+  not meet yet, as three Arrays of Symbols that name nothing twice.
 
 Every test runs under both executors, without the flag, with manytalk --level0 and with
 --level0=broad, and in the stage-6 gate's soak."
@@ -100,6 +103,31 @@ StagedConformanceTest >> testTheImageCarriesTheStatement [
 		self assert: (statement printString includesSubstring: 'Level 0 disabled').
 		self deny: (statement printString includesSubstring: 'restricted Level 0').
 		self deny: (statement printString includesSubstring: 'broader Level 0') ]
+]
+
+{ #category : #tests }
+StagedConformanceTest >> testTheStatementNamesItsPathsWhatItLeavesOutAndItsDeviations [
+	"R-21.1-10 (Conformance; §34.3 'An implementation states which of these paths and which of their
+	variants it uses'): the record names them, the facilities left out and, apart from them, the
+	requirements not met yet; no name stands in two lists or twice in one, a used variant's path is
+	used, and an unused variant is named as left out and not as a path. That the lists are the
+	matrix's is tools/tests/test_spec_matrix.py's."
+	<conforms: 'R-21.1-10'>
+	| statement all |
+	statement := StagedConformance current.
+	#(#'internal retry' #'provisional execution' #'Level 0' #'inlining and helping'
+		#'collection timing' #'resource-failure injection')
+		do: [ :each | self assert: (statement paths includes: each) ].
+	self assert: (statement paths includes: #'collection timing: transactional retention').
+	self deny: (statement paths includes: #'collection timing: transactional clearing').
+	self assert: (statement leftOut includes: #'transactional clearing').
+	self assert: (statement leftOut includes: #'condition waits').
+	self assert: (statement leftOut includes: #'replay').
+	self assert: statement deviations notEmpty.
+	all := OrderedCollection new.
+	all addAll: statement paths; addAll: statement leftOut; addAll: statement deviations.
+	self assert: all size equals: all asSet size.
+	self assert: (all allSatisfy: [ :each | each isSymbol ])
 ]
 
 { #category : #tests }

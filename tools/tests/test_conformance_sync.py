@@ -207,7 +207,7 @@ class SyncTests(ToolCase):
         self.assertIn("2 row(s) changed", out)
         coverage = self.coverage_path.read_text(encoding="utf-8")
         self.assertEqual(coverage, matrixlib.render_coverage(matrixlib.load_matrix(self.matrix_path)))
-        self.assertIn(f"| `F-34.3-047` | 1 | planned | general | requirement F-34.3-047 | `{T_UNEQUAL}` |", coverage)
+        self.assertIn(f"| `F-34.3-047` | — | 1 | planned | general | requirement F-34.3-047 | `{T_UNEQUAL}` |", coverage)
 
     def test_layout_identical_to_generator_and_idempotent(self):
         self.reqs[2].notes = "kept note"

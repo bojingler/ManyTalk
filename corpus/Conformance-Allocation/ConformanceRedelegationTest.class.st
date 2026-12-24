@@ -875,6 +875,7 @@ ConformanceRedelegationTest >> testWholeRegionGrantsExcludeLeasesAtEveryLevel [
 { #category : #tests }
 ConformanceRedelegationTest >> testSealingAndLeasesExcludeEachOther [
 	<conforms: 'F-34.3-172'>
+	<conforms: 'F-34.3-269'>
 	| region sealed unit log flag |
 	"§34.3 'whole-region grants and sealing restrictions remaining effective'; §4.22.10: no
 	redelegation allocates into a sealed region or defines a transfer unit; §4.21.2: the

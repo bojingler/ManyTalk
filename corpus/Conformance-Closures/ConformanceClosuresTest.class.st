@@ -14,7 +14,7 @@ Stage 4 (ADR-018 F.2, B.9; WS-D4's skeletons of round 1, which run since WS-F3.6
 the common snapshot of a parallel collection — taken once at admission, a private
 cell per callback initialised from it, the source cell unchanged (F-34.3-039, §6.8.6) — and the
 difference between borrowing the object a cell refers to and borrowing the cell itself
-(F-34.3-040, §6.8.5): a borrow of the referent's storage authorizes its contents while the child's
+(R-6.8.5-01, §6.8.5): a borrow of the referent's storage authorizes its contents while the child's
 binding stays a snapshot, and a borrowed-binding request for a lexical cell is InvalidCapture
 before acceptance, which §6.8.5 permits ('A facility need not support every live-cell
 representation')."
@@ -225,9 +225,10 @@ ConformanceClosuresTest >> testCollectionCallbacksGetPrivateCellsFromOneSnapshot
 
 { #category : #tests }
 ConformanceClosuresTest >> testBorrowingACellsReferentIsNotBorrowingTheCell [
-	<conforms: 'F-34.3-040'>
+	<conforms: 'R-6.8.5-01'>
 	| seen region var box footprint |
-	"§34.3 'borrowed lexical cells distinguished from borrowed referents' (§6.8.5: borrowing an
+	"Borrowed lexical cells distinguished from borrowed referents (F-34.3-040 asks it where borrowed
+	lexical bindings are provided; ManyTalk refuses them) (§6.8.5: borrowing an
 	object referenced by a cell does not also borrow the cell, and borrowing the cell does not also
 	borrow the referenced object; §6.8.7: an accepted authority plan may authorize captures of
 	storage within its borrowed footprints; ADR-018 B.9): the cell box refers to an Array in a

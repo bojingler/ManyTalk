@@ -22,7 +22,9 @@ several files) counts with its worst outcome. Results for tests no row lists are
 Usage:
     tools/conformance_results.py RESULTS.json [MORE.json ...]     apply and write the matrix
     tools/conformance_results.py RESULTS.json --stage N           additionally require every
-                                                                  row of stage 1..N to be passing;
+                                                                  row of stage 1..N to be passing
+                                                                  and every row that is not
+                                                                  withdrawn to have a stage;
                                                                   exit 1 otherwise
     tools/conformance_results.py RESULTS.json --require-mode M    require every ingested file to
                                                                   declare run.mode M (reference or
@@ -56,7 +58,7 @@ import sys
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from matrixlib import COVERAGE, MATRIX, Requirement, display_path, load_matrix, write_coverage, write_matrix
+from matrixlib import COVERAGE, DEVIATION_STAGE, MATRIX, Requirement, display_path, load_matrix, write_coverage, write_matrix
 
 RESULT_STATUSES = ("passed", "failed", "error", "skipped")
 SEVERITY = {"skipped": 0, "passed": 1, "failed": 2, "error": 3}
@@ -190,6 +192,12 @@ def stage_gate(reqs: list[Requirement], stage: int) -> list[Requirement]:
     return [r for r in reqs if 1 <= r.stage <= stage and r.status not in ("passing", "withdrawn")]
 
 
+def unstaged_rows(reqs: list[Requirement]) -> list[Requirement]:
+    """Rows of stage 0 that are not ``withdrawn``: a gate passes over them, so a release that had one
+    would leave a requirement out without saying so."""
+    return [r for r in reqs if r.stage == 0 and r.status != "withdrawn"]
+
+
 def describe_run(run: dict) -> str:
     keys = ("tool", "mode", "seed", "seeds", "image", "started", "duration_ms")
     parts = [f"{k}={run[k]}" for k in keys if k in run]
@@ -234,7 +242,7 @@ def soak_gate(reqs: list[Requirement], outcomes: dict[str, TestResult], seeds: i
     with ``seeds_run >= seeds``, or ``skipped`` with a message. Skips are reported, not failed,
     so that a fault-injection test skipped in a build without the feature stays visible."""
     offenders, skips = [], []
-    top = 9 if stage is None else stage
+    top = DEVIATION_STAGE if stage is None else stage
     seen: set[str] = set()
     for r in reqs:
         if not 1 <= r.stage <= top or r.status == "withdrawn":
@@ -347,6 +355,13 @@ def main(argv: list[str]) -> int:
         write_coverage(reqs, args.coverage)
         print(f"conformance_results: wrote {display_path(args.matrix)} and {display_path(args.coverage)}")
     if args.stage is not None:
+        unstaged = unstaged_rows(reqs)
+        for r in unstaged:
+            print(f"conformance_results: row {r.id} has no stage: {r.text}", file=sys.stderr)
+        if unstaged:
+            print(f"conformance_results: stage gate {args.stage} FAILED: {len(unstaged)} row(s) without a stage",
+                  file=sys.stderr)
+            gate_failed = True
         offenders = stage_gate(reqs, args.stage)
         total = sum(1 for r in reqs if 1 <= r.stage <= args.stage and r.status != "withdrawn")
         if offenders:

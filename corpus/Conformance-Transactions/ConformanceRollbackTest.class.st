@@ -270,6 +270,7 @@ ConformanceRollbackTest >> testAllocationDomainRestoredWhenAnAttemptIsCancelled 
 { #category : #tests }
 ConformanceRollbackTest >> testAllocationDomainRestoredAcrossARetry [
 	<conforms: 'F-34.3-014'>
+	<conforms: 'F-34.3-234'>
 	| cell log script var task |
 	"§34.3 'allocation-domain restoration on exception, cancellation, and transaction retry', the
 	retry leg, order allocationDomainAcrossRetry (§17.3, §16.5; ADR-019 B.6, C.4, Q.5): under
@@ -331,6 +332,7 @@ ConformanceRollbackTest >> testOuterVariableAssignedInAnAbortedTransactionIsRest
 { #category : #tests }
 ConformanceRollbackTest >> testEveryForcedRetryRestartsFromZero [
 	<conforms: 'R-17.2-01'>
+	<conforms: 'F-34.3-430'>
 	| counter log script var task |
 	"§17.2's normative example, the retry leg, order retryRestartsFromZero (§16.5, §17.2; ADR-019
 	B.6, C.3, Q.5): a task runs attempts := 0. Transaction atomic: [ attempts := attempts + 1.

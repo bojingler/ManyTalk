@@ -239,6 +239,7 @@ WeakReferencesTest >> testABorrowersReadsOfLentStorageAreExplainedByOneState [
 { #category : #tests }
 WeakReferencesTest >> testASlotIsClearedOnlyWhenNothingElseReachesItsReferent [
 	<conforms: 'R-28.4-03'>
+	<conforms: 'F-34.3-276'>
 	"A referent the test's temporaries reach, one a strong Array reaches and one a region-0 global
 	reaches are kept through collections; one that only weak slots reach — of one array, or of two
 	— is cleared from every slot; a referent the strong Array let go is cleared by the next

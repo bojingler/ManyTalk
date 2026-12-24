@@ -267,6 +267,22 @@ fn the_image_carries_the_statement_the_binary_prints() {
     );
     assert_eq!(eval(&image, "StagedConformance current replay"), "#absent");
     assert_eq!(eval(&image, "StagedConformance current isValue"), "true");
+    // R-21.1-10 (the Foundation revision of 2026-12-24): what is left out and what is not met yet are
+    // two lists; tools/tests/test_spec_matrix.py compares both with the matrix.
+    assert_eq!(
+        eval(
+            &image,
+            "StagedConformance current leftOut includes: #'condition waits'"
+        ),
+        "true"
+    );
+    assert_eq!(
+        eval(
+            &image,
+            "StagedConformance current deviations includes: #'finalizers'"
+        ),
+        "true"
+    );
     // ADR-022 A.1, A.3 (slice M8.0): `run`, `test`, `serve` and `verify --fixpoint` accept
     // `--level0` under both executors; the session's mode is the record's one fact of the session —
     // `#restricted` with the flag, `#disabled` without —, and nothing speculates yet, so a doit

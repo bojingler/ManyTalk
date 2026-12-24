@@ -50,7 +50,23 @@ class RenderTests(ToolCase):
         self.assertIn("| Foundation §34.3 required interaction tests | 1 | 0 | 0 | 1 | 0 | 0 |", coverage)
         self.assertIn("| Normative examples and hand-selected requirements | 2 | 2 | 0 | 0 | 0 | 0 |", coverage)
         self.assertIn("**1 of 6 requirements passing.**", coverage)
-        self.assertIn("| `F-34.3-001` | 1 | passing | general | requirement F-34.3-001 | `P.C>>testA` |", coverage)
+        self.assertIn("| `F-34.3-001` | — | 1 | passing | general | requirement F-34.3-001 | `P.C>>testA` |", coverage)
+
+    def test_the_class_of_a_test_and_what_a_row_awaits(self):
+        reqs = [req("F-34.3-001", status="passing", tests=["P.C>>testA"]), req("F-34.3-002", stage=9),
+                req("F-34.3-003", stage=10), req("F-34.3-004", status="withdrawn")]
+        for r, class_, applies_to, awaits in zip(reqs, "BFIB", ("", "condition waits", "internal retry", ""),
+                                                 ("", "condition waits", "finalizers", "")):
+            r.class_, r.applies_to, r.awaits = class_, applies_to, awaits
+        self.write_matrix(reqs)
+        text = self.matrix_path.read_text(encoding="utf-8")
+        # A B test names no path or feature, and a row that awaits nothing says nothing.
+        self.assertEqual((text.count("\nclass = "), text.count("\napplies_to = "), text.count("\nawaits = ")), (4, 2, 2))
+        self.assertEqual(matrixlib.load_matrix(self.matrix_path), reqs)
+        coverage = matrixlib.render_coverage(reqs)
+        self.assertIn("| B | 2 | 0 | 0 | 1 | 0 | 1 |", coverage)
+        self.assertIn("| 9 (condition waits) |", coverage)
+        self.assertIn("| 10 (finalizers) |", coverage)
 
     def test_load_entries_of_missing_file_is_empty(self):
         self.assertEqual(matrixlib.load_entries(self.root / "nope.toml"), {})

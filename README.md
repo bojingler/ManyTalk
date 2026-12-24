@@ -25,9 +25,10 @@ where a baseline JIT is on by default (`--jit off` the opt-out); the reference e
 command's default, stays interpreted. Implicit speculation (Level 0) is an experiment behind
 `--level0` and `--level0=broad`, off by default; so is a process-local young space behind
 `--low-latency`, in which each process collects its short-lived objects without stopping the
-others ([ADR-037](docs/adr/ADR-037-process-local-young-space.md)). What it leaves out is refused
-before any effect, with a test: see the
-[staged-conformance statement](docs/conformance.md#the-staged-conformance-statement-of-manytalk-09).
+others ([ADR-037](docs/adr/ADR-037-process-local-young-space.md)). ManyTalk does not claim full
+conformance: the [staged-conformance
+statement](docs/conformance.md#the-staged-conformance-statement-of-manytalk-09) lists what it leaves
+out, and what the specification requires and it does not meet yet.
 
 | Release | Date | What it brought |
 |---|---|---|

@@ -143,7 +143,7 @@ streams = ["WS-T1", "WS-X1", "WS-D5"]
 assertion = "ConformanceAbortBoundaryTest: the body writes owned state and signals E1 (an Error); the in-scope ensure: block, run while the final abort unwinds, signals E2 (ConformanceCleanupFailure): the outside handler receives E2 reconstructed - its class and text, never E1's -, every write is discarded and the outer ensure:, run after the rollback, finds the restored state."
 
 [[row]]
-id = "F-34.3-198"
+id = "R-17.2-02"
 facility = "shared-memory"
 form = "interleaving"
 package = "Conformance-Transactions"

@@ -115,6 +115,7 @@ ActorMailboxTest >> testFullRejectingMailboxRefusesAnEnvelopeWithoutTransfer [
 { #category : #tests }
 ActorMailboxTest >> testCancellationBeforeAcceptanceLeavesTheWaitingSendUnaccepted [
 	<conforms: 'C-6-008'>
+	<conforms: 'F-34.3-554'>
 	| log flag kept actor base script row |
 	"Companion §3.3–3.4, order 'cancellation first': the sender waits on the full waiting
 	mailbox; the busy turn ends, the queued message starts and its slot is handed to the sender,
@@ -161,6 +162,7 @@ ActorMailboxTest >> testCancellationBeforeAcceptanceLeavesTheWaitingSendUnaccept
 { #category : #tests }
 ActorMailboxTest >> testAcceptanceBeforeCancellationKeepsTheAcceptedMessage [
 	<conforms: 'C-6-008'>
+	<conforms: 'F-34.3-555'>
 	| log flag kept actor base script |
 	"Companion §3.4, order 'acceptance first': the woken sender's acceptance completes — the
 	request is established with its reply handle and the envelope's unit moves into the actor —

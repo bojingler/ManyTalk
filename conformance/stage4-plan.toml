@@ -119,7 +119,7 @@ streams = ["WS-F3", "WS-D4"]
 assertion = "ConformanceClosuresTest: base := 100 snapshotted with under: #(base); each of three callbacks assigns its own cell twice and answers 102, 104 and 106 - each from the snapshot, not a running sum - and the source cell stays 100; a later operation snapshots the cell's later contents (7 gives 9) and leaves it 7."
 
 [[row]]
-id = "F-34.3-040"
+id = "R-6.8.5-01"
 facility = "capture-boundary"
 form = "sunit"
 package = "Conformance-Closures"

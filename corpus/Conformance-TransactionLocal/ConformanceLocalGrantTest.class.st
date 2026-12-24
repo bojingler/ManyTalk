@@ -599,6 +599,7 @@ ConformanceLocalGrantTest >> testRepeatedLocalGrantsDoNotStarveAWriter [
 { #category : #tests }
 ConformanceLocalGrantTest >> testLocalGrantsAppearOnlyAsDiagnostics [
 	<conforms: 'F-34.3-091'>
+	<conforms: 'F-34.3-433'>
 	| shared var leases var grants holderPid |
 	"§34.3 'diagnostic grant observations remaining distinct from ordinary authority inspection'
 	(§4.16.7: transaction-local grants 'do not create ordinary externally inspectable borrow

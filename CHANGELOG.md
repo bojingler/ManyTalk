@@ -7,6 +7,31 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
 
 ## [Unreleased]
 
+### Changed
+
+- **The Foundation Specification and the Companion of 2026-12-24.** No section is renumbered and no
+  conformance ID changes its meaning. §34.3 gives each required test a class: observable by any
+  program (B), of an optional feature (F), or of an implementation path that test instrumentation
+  forces (I). The conformance matrix gains 629 rows, 943 in all: 594 tests of §34.3, 29 examples of
+  §33.6, two exhaustion rows of §27.6.10 and four hand-selected ones. 409 of the new rows are to be
+  shown before the next release; 19 of them have a test already.
+- **ManyTalk no longer claims full conformance.** The new text requires what ManyTalk does not meet
+  yet, finalizers, transfer arguments of messages and a layout change that reaches existing instances
+  among it. The staged-conformance statement (`docs/conformance.md`) lists these **known deviations**,
+  12 names with 115 rows, apart from **what ManyTalk leaves out**, 10 names with 108 rows. It also names
+  the implementation paths of §34.3 that ManyTalk uses. A program asks the image with `StagedConformance
+  current paths`, `leftOut` and `deviations`; `printOn:` answers what it did.
+- **Two rows go from passing to missing**: F-34.3-198 (another process writes a captured cell between
+  snapshot and abort) and F-34.3-040 (borrowed cells and borrowed referents). The new text asks them of
+  an implementation with live shared or with borrowed lexical bindings, which ManyTalk leaves out. No
+  test went: the tests of the two show R-17.2-02 and R-6.8.5-01 now, which say what they test.
+  F-34.3-142, "every exhaustion scenario", is open again until the two new scenarios have their tests.
+- **F-34.3-194 is withdrawn** for F-34.3-380 to F-34.3-385, which ask more of nested parallel
+  collections inside a transaction. Its two tests go on running and carry no ID, since they show
+  parts of the new rows only.
+- **No stage gate passes while a row of the matrix has no stage** (`tools/conformance_results.py
+  --stage N`).
+
 ## [0.9.2] - 2026-12-24
 
 ManyTalk 0.9.2, the 0.9 series' second patch release (the administrator's decision D215): main since

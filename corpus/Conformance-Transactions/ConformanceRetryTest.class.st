@@ -3,12 +3,12 @@ C.3, D.3–D.5, P, Q.1): cancellation during retry (F-34.3-009, orders cancelDur
 cancelBeforeConflict), internal conflict recovery that no other execution notices (F-34.3-090,
 order conflictRecoveryIsSilent), cancellation delivered at the retry point or in the retried
 body, with ensure: blocks (F-34.3-195, orders cancelAtRetryPoint and cancelInRetriedBody), and
-another process's write standing after an abort — over a shared cell (F-34.3-198, order
+another process's write standing after an abort — over a shared cell (R-17.2-02, order
 otherWriterBeforeAbort) and for a child's snapshot of a lexical cell. Each attempt a script
 holds runs in a task named after its role, whose body is a class-side method of this class; the
 scripts bind the runtime-internal checkpoints #atomicEntered, #atomicBeforeCommit,
 #atomicCommitted and #atomicRetrying by occurrence, since a retried attempt arrives at them
-again (ADR-018 I). Written by WS-D5 in round 1; the lexical leg of F-34.3-198 runs since
+again (ADR-018 I). Written by WS-D5 in round 1; the lexical leg of R-17.2-02 runs since
 WS-T1.1, every scripted order since WS-T1.2 (TL2 over SharedStorage cells inside attempts and
 the retry), which made the attempts that a commit must retry write the cell they read: a
 read-only attempt commits at its read version without validation (ADR-019 D.5). M6 adds
@@ -95,7 +95,7 @@ ConformanceRetryTest class >> retryInsideProtectedBlockReading: aCell log: aLog 
 
 { #category : #tasks }
 ConformanceRetryTest class >> writeCellThenAbort: aCell log: aLog [
-	"F-34.3-198's task (role attempt198): an attempt reads aCell, writes it, is held at #held198
+	"R-17.2-02's task (role attempt198): an attempt reads aCell, writes it, is held at #held198
 	and signals an Error carrying what it read; the task logs the handler's text and the cell."
 	| seen |
 	Processor activeProcess name: 'attempt198'.
@@ -345,15 +345,15 @@ ConformanceRetryTest >> testCancellationInTheRetriedBodyRunsItsEnsureOnce [
 
 { #category : #tests }
 ConformanceRetryTest >> testAnotherWritersValueStandsAfterAnAbort [
-	<conforms: 'F-34.3-198'>
+	<conforms: 'R-17.2-02'>
 	| cell log script var task |
-	"§34.3 'transactional captured cell written by another process between snapshot and abort
-	(§17.2's no-physical-snapshot rule)', order otherWriterBeforeAbort (§17.2: rollback 'must not
-	overwrite another process's valid changes by restoring an old physical snapshot'; ADR-019
-	C.3, D.4): a task's attempt reads a shared cell (1), writes it (101) and is held at #held198;
-	the test writes the cell (7) and releases it; the attempt signals an Error and aborts. An
-	attempt's shared writes wait in its redo buffer, so the abort writes nothing: the test's
-	value stands, and the task's handler got the value its attempt had read."
+	"§17.2's no-physical-snapshot rule over a shared cell (F-34.3-198 asks the same of a live
+	shared lexical binding, which ManyTalk does not provide), order otherWriterBeforeAbort (§17.2:
+	rollback 'must not overwrite another process's valid changes by restoring an old physical
+	snapshot'; ADR-019 C.3, D.4): a task's attempt reads a shared cell (1), writes it (101) and is
+	held at #held198; the test writes the cell (7) and releases it; the attempt signals an Error and
+	aborts. An attempt's shared writes wait in its redo buffer, so the abort writes nothing: the
+	test's value stands, and the task's handler got the value its attempt had read."
 	cell := SharedStorage size: 1 initial: 1.
 	log := self newLog.
 	script := ScheduleScript named: #otherWriterBeforeAbort.
@@ -373,9 +373,9 @@ ConformanceRetryTest >> testAnotherWritersValueStandsAfterAnAbort [
 
 { #category : #tests }
 ConformanceRetryTest >> testAChildsSnapshotIsUntouchedByTheParentsAbort [
-	<conforms: 'F-34.3-198'>
+	<conforms: 'R-17.2-02'>
 	| var count child seen |
-	"§34.3 the no-physical-snapshot rule for lexical state (§17.2, §6.8.5; ADR-019 C.3: a lexical
+	"The no-physical-snapshot rule for lexical state (§17.2, §6.8.5; ADR-019 C.3: a lexical
 	cell is never shared by two processes — captures are snapshots): a future snapshots this
 	method's var cell count (5); once the method's attempt has written count (100), the child
 	increments its own copy; then the attempt aborts. The abort restores the method's cell from
