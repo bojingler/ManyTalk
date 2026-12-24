@@ -15,8 +15,8 @@ from dataclasses import dataclass
 
 from . import carrier
 from .primitives import MLDSA65, MLDSA65_SIGNATURE, CompositeKey
-from .records import CHANNEL_CONTEXT, DIRECTORY, JOURNAL, MACHINE_CONTEXT, OPENING_BOUND
-from .records import Machine, Refused, Signed, signed_by
+from .records import CHANNEL_CONTEXT, DIRECTORY, FLOOR_CONTEXT, JOURNAL, MACHINE_CONTEXT
+from .records import OPENING_BOUND, Floor, Machine, Refused, Signed, signed_by
 
 INITIATOR, RESPONDER = "initiator", "responder"
 OPEN, ENROLLMENT, ROTATION = "open", "enroll", "rotate"
@@ -45,9 +45,11 @@ class Variant:
 class Play:
     """The variants that one side plays, and what they need to be played."""
 
-    def __init__(self, names=(), side=None, recorded: bytes = b"", secret: bytes | None = None):
+    def __init__(self, names=(), side=None, recorded: bytes = b"", secret: bytes | None = None,
+                 peer_credential: bytes | None = None, house=None):  # fmt: skip
         self.variants = [VARIANTS[name] for name in names]
         self.side, self.recorded, self.secret = side, recorded, secret
+        self.peer_credential, self.house = peer_credential, house
         self.settings: dict = {}  # switches of the carrier that are not hostile
         self.played: set[str] = set()  # a variant that had no occasion shows by its absence
 
@@ -79,6 +81,8 @@ class Play:
 
 
 VARIANTS: dict[str, Variant] = {}
+# What a variant cannot be played without, by the name of the option that gives it.
+NEEDS = {"recorded": "recorded", "proof-names-responder": "peer_credential"}
 HONEST_PLAY = Play()
 
 
@@ -185,6 +189,40 @@ _variant(
 )
 
 
+# Floors that a faulty issuer signs: true signatures, of the next sequence. A machine can refuse
+# one only by the floor that it holds: it must have met the revocation, or the suite, before.
+
+
+def _next_floor(change):
+    def resigned(play, signed: Signed) -> Signed:
+        held = Floor.parse(signed.tbs)
+        made = dataclasses.replace(change(held), sequence=held.sequence + 1)
+        return signed_by(play.house.key, made, FLOOR_CONTEXT)
+
+    return resigned
+
+
+def _without(name: str):
+    def dropped(held: Floor) -> Floor:
+        if not getattr(held, name):
+            raise Refused("played", f"the floor has nothing to drop: its {name} are none")
+        return dataclasses.replace(held, **{name: ()})
+
+    return dropped
+
+
+for _name, _what, _change in (
+    ("lowered", "its epoch lowered", lambda held: dataclasses.replace(held, epoch=held.epoch - 1)),
+    ("revocations-dropped", "its epoch kept and its revocations dropped", _without("revoked")),
+    ("suites-dropped", "its retired suites dropped", _without("retired")),
+):
+    NEEDS[f"floor-{_name}"] = "issuer"
+    _variant(
+        f"floor-{_name}", OPENING | ANSWERER, "floor", f"the issuer's next floor with {_what}",
+        signed_floor=_next_floor(_change),
+    )
+
+
 # The context: sent altered, or sent as it should be and altered in the binding alone.
 
 
@@ -247,8 +285,18 @@ _variant(
     proof=lambda play, proof: dataclasses.replace(proof, binding=secrets.token_bytes(48)),
 )
 _variant(
-    "proof-peer", OPENING | ANSWERER, "proof-peer", "a proof to another peer",
+    "proof-peer", OPENING | ANSWERER, "proof-peer", "a proof that names a credential of nobody",
     proof=lambda play, proof: dataclasses.replace(proof, peer=secrets.token_bytes(48)),
+)
+_variant(
+    "proof-names-responder", OPENER, "proof-peer",
+    "an initiator's proof that names the responder's credential",
+    proof=lambda play, proof: dataclasses.replace(proof, peer=play.peer_credential),
+)
+_variant(
+    "proof-names-nobody", ACCEPTER, "proof-peer",
+    "a responder's proof that names no credential of the initiator",
+    proof=_replaced(peer=None),
 )
 _variant(
     "proof-own", OPENING | ANSWERER, "proof-own", "a proof of another credential",

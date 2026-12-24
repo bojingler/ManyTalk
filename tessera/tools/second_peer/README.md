@@ -2,10 +2,10 @@
 
 A second implementation of TESSERA's machine trust (TESSERA §6.5), in Python over OpenSSL. The gate
 of TESSERA §7.10 runs it against the product: two peers that share no code above the primitives. It
-is written from the specification and its edition 17 alone, by an author who read neither the
-product's code nor its documents, and it must stay so: a change that copies from the product, or
-that is made only to agree with it, takes the worth from the gate. It is a test peer. No deployment
-uses it.
+is written from the text of the specification alone, with its edition 17 and `P0-default-23`, by an
+author who read neither the product's code nor its documents, and it must stay so: a change that
+copies from the product, or that is made only to agree with it, takes the worth from the gate. It
+is a test peer. No deployment uses it.
 
 It needs a Python that is linked to OpenSSL 3.5 or later, and nothing else. It was run with Python
 3.14 and 3.15, over OpenSSL 3.5 and 4.1. `python3 -m second_peer probe` says what is lacking, and
@@ -25,15 +25,22 @@ python3 -m second_peer provision --dir issuer --root root.json --side one.json -
 python3 -m second_peer issue     --dir issuer --side authority.json
 python3 -m second_peer listen    --side authority.json --issuer issuer --connections 1
 python3 -m second_peer enroll    --side one.json --port PORT
-python3 -m second_peer connect   --side one.json --port PORT --peer HEX --peer-credential HEX
-                                 --role replica:3 --peer-role replica:3 --key-update
+python3 -m second_peer connect   --side one.json --port PORT --peer HEX --role replica:3
+                                 --peer-role replica:3 --key-update
 python3 -m second_peer order     --dir issuer --caller HEX --key HEX --machine HEX
 python3 -m second_peer rotate    --side one.json --port PORT --order HEX
 ```
 
-`withdraw`, `revoke`, `advance`, `raise-floor` and `state` are the issuer's other acts, `sign` and
-`verify` make and check a signed statement, `relay` is a machine in the middle, and `variants`
-lists the hostile variants. `--help` after any of them gives its arguments.
+`withdraw`, `revoke`, `disable`, `new-master`, `advance`, `raise-floor` and `state` are the
+issuer's other acts, `sign` and `verify` make and check a signed statement, `relay` is a machine in
+the middle, and `variants` lists the hostile variants. `--help` after any of them gives its
+arguments.
+
+A master secret that is lost is answered in two steps. `new-master --dir issuer` makes another and
+raises the provisioning number of every enabled record, and `new-secret --dir issuer --side
+one.json` gives one machine its new number and secret. The machine keeps its keys, and a rotation
+that has no answer yet. Where the other implementation is the issuer, write the two fields
+`provisioning` and `enrollment_secret` into the side's file.
 
 Each process prints one JSON object a line. `listening` has the port. `opened` has the peer, its
 role and the binding. The last line of a connection is `done`, with its `outcome`, or `refused`,
@@ -62,17 +69,17 @@ hexadecimal, numbers are numbers. A harness can write it for either implementati
 |---|---|
 | `profile`, `deployment`, `lineage`, `machine` | the names that every context carries |
 | `trust_root` | the public key of the trust root, 48 bytes |
-| `authority` | the machine identity of the issuer's machine, for an enrollment and a rotation |
-| `provisioning`, `enrollment_secret` | what the machine was provisioned with |
+| `authority` | the machine identity of the issuer's machine, which is configuration as its address is |
+| `provisioning`, `enrollment_secret` | what the machine was provisioned with, or given since |
 | `private_key` | 64 bytes as RFC 10073 serializes them: the ML-DSA-65 seed, the Ed25519 key |
 | `credential`, `issuer`, `floor` | the signed objects that it holds, each as `[tbs, signature]` |
-| `peers` | for each machine, the identity of the credential under which it was last met |
-| `rotation` | the `order` and the new `private_key` of a rotation that has no answer yet |
+| `rotation` | the `order` and the new `private_key`, stored in one step, of a rotation that has no answer yet |
 | `pools` | `callers` and `others`: smaller pools of channels than the profile's, for a test |
 
 The process replaces the file whole at each change. An issuer is a directory of two files:
 `keys.json` has its private key and the enrollment master secret, and `state.json` has the rest and
-no secret.
+no secret: the records, the orders, the credentials that the floor has not passed, and a digest of
+every key that was ever certified.
 
 ## Hostile variants
 
@@ -87,6 +94,7 @@ refuse.
 | Suite conformance: classical key agreement, or an algorithm outside the suite | `group-classical`, `group-beside`, `suite-other`, `scheme-other` |
 | Suite conformance: a component signature missing. Both components are used | `credential-`, `floor-`, `proof-`, `issued-` and `request-`, each with a half and a change, as listed below |
 | Suite conformance: the suite, the profile, the lineage or an identity altered | `context-suite`, `context-profile`, `context-lineage`, `context-deployment`, `context-initiator`, `context-responder`, and in the binding alone `bound-suite`, `bound-profile`, `bound-lineage`, `bound-deployment`, `bound-initiator`, `bound-responder` |
+| Two independent peers: a first contact, and one after the other has renewed | `proof-names-responder` with `--peer-credential HEX`, `proof-names-nobody` |
 | Two independent peers: a role not held | `role-not-held`, `role-not-held-responder` |
 | Two independent peers: the three uses of a hash | `composite-sha384`, `digest-sha512` |
 | Two independent peers: a wrong secret | `secret-other` with `--secret-of FILE` |
@@ -102,11 +110,17 @@ refuse.
 | A missed rotation, exclusion, an old credential | `refused-credential`, with `revoke` or `raise-floor` at the issuer |
 | A lost answer, and a crash in the transition | `lose-answer`, `stop-before-commit` |
 | The secret is not enough, a secret taken, a lost key pair | `key-other` |
+| A first enrollment over a key that was certified before | not a variant: `enroll` with a side's file that has the `private_key` of another |
+| A departure in good order, provisioning again | not a variant: `disable`, `provision` and `revoke` at the issuer |
+| A lost master secret | not a variant: `new-master`, `new-secret`, and the fields of a side's file |
 | A wrong secret | `code-wrong`, `secret-other`, `number-earlier`, `request-other-machine` |
 | A request that is not of this connection, and a replayed opening | `recorded` with `--recorded TRANSCRIPT`, `request-binding`, and `relay` |
 | A false issuer | `false-issuer`, `issued-other-issuer`, `recorded`, and the variants of the proof |
 | Nothing else on the connection | `message-behind-request`, `message-behind-answer`, `message-with-answer` |
 | Both halves are needed | `code-wrong`, `secret-other`, `old-signature-missing`, `old-signature-other`, `key-other` |
+| Two statements at one epoch: what a machine must refuse | `floor-lowered`, `floor-revocations-dropped`, `floor-suites-dropped`, each with `--issuer DIR` |
+| Two statements at one epoch: what it must install | not a variant: `advance` and `raise-floor` after `revoke` |
+| Three epochs | not a variant: `found --period SECONDS --most-revoked N` |
 | No order, no rotation | `order-unknown`, or `--order` with one that is used, withdrawn or another machine's |
 | Two requests at once | not a variant: `rotate --two-keys` |
 | A refusal taken as proof that a rotation committed | `enroll-while-rotating` |
@@ -117,6 +131,11 @@ The halves: `credential-mldsa-missing`, `credential-mldsa-altered`, `credential-
 `proof-ed25519-missing`, `proof-ed25519-altered`, `issued-mldsa-missing`, `issued-mldsa-altered`,
 `issued-ed25519-missing`, `issued-ed25519-altered`, `request-mldsa-missing`,
 `request-mldsa-altered`, `request-ed25519-missing` and `request-ed25519-altered`.
+
+The three floors with a true signature and a false content are signed with the key of the issuer
+that `--issuer` names, for `connect` as for `listen`. The other side can refuse one only by the
+floor that it holds, so let it meet the issuer's true floor first. That floor must list a
+revocation, or a retired suite, which `found --retired-suite 2` gives it.
 
 **What no peer can play alone.** A run needs the product on the other side for all of it, and more
 than one connection of one peer for these: every case that has a group commit, a home, a lease or a
@@ -134,15 +153,9 @@ two implementations can differ exactly here.
 
 **The opening.**
 
-- *The initiator knows the responder's credential beforehand.* R9.4 has the initiator send its
-  whole opening first, and its proof names the responder's credential, which it has not received
-  yet. It takes the identity from `peers`: given by hand, or learned from the last opening with
-  that machine in either direction. Without one it refuses to connect (`peer-unknown`). A responder
-  that has changed its credential since refuses the opening (`proof-peer`) and says nothing.
-  With `--initiator-names nobody`, `listen` and `connect` take the other reading: the initiator's
-  proof carries `null` there, as the responder's does to an enrollee. ManyTalk's port reads it so.
-  Both sides of a run must read it alike, and only the administrator of the specification can say
-  which is meant. This implementation keeps its own reading unless it is told.
+- *An initiator's proof that names any credential in the responder's place is refused*
+  (`proof-peer`), whether it names the right one or not. R9.4 says that it carries `null`, and lists
+  no check of that.
 - *A ClientHello that offers anything beside the one version, group, suite and scheme is refused*,
   and so is one with a pre-shared key or early data. A stock TLS responder would pick what it knows
   and go on. What offers no algorithm is let pass: `psk_key_exchange_modes`, a session identifier
@@ -158,9 +171,11 @@ two implementations can differ exactly here.
   opening.
 - *A floor statement is verified whatever its sequence.* One that is not higher and not genuine
   refuses the opening. One that is genuine and not higher is ignored.
-- *A revocation dropped too early is seen only in part.* A floor lists identities and no epochs.
-  This peer refuses an omission where the epoch did not move, or where the credential is its own.
-- *A later floor that no longer retires a suite is refused.*
+- *Where the epoch of a floor rises, no revocation is missed*, not even one of the side's own
+  credential, whose epoch it knows.
+- *A side reads no further frame while its peer has not taken the last answer.* It holds one frame
+  for a channel, which is no more than the unsent bound, and closes a channel whose peer has not
+  taken it whole within `--idle` seconds, by default the profile's stall time.
 - *Any issuer credential that the trust root signed for the lineage is taken*, and none is pinned.
 
 **The records.**
@@ -169,22 +184,32 @@ two implementations can differ exactly here.
 - A sorted array ascends strictly, so a role, a revocation or a suite named twice is malformed.
 - An `MCRED` with no role is well-formed and may act in none.
 - A floor with more than 1,024 revocations is malformed for its reader, too.
+- *The bound on names is the issuer's to keep.* It counts the encoding of the machine identity and
+  that of the array of roles, heads included, and of a deployment identity the bytes alone. No side
+  refuses a credential for the length of its names.
 
 **Enrollment and rotation.**
 
-- *The enrollee knows the identity of the issuer's machine*, because its context must name it.
-  TESSERA §6.5.3 does not list it among what provisioning gives.
-- *A first enrollment over a key that this issuer has certified before, for any machine, is
-  refused* and marked. Checks 6 and 7 of R9.5 alone would grant the old key of an excluded machine
-  once the epoch had advanced, and TESSERA §7.10 wants it refused.
+- *A first enrollment that is refused over a key certified before marks the record*, also where the
+  key was another machine's.
+- *A new secret raises the number of every enabled record at once*, and of no disabled one. A
+  machine that had not enrolled yet makes its first enrollment under the new number.
 - *A refusal because the floor revokes the credential that would be issued sets no mark*: it is
-  under neither of the two rules that §6.5.3 names for the mark.
+  under neither of the two rules that §6.5.3 names for the mark. No request reaches it, since no
+  enabled record holds a key whose credential was revoked.
 - *A repeated request gets the same signed bytes.* If the roles of the record have changed at the
   same epoch, it gets a new credential: R9.5 counts the roles among what determines a credential.
 - *Bytes behind a request refuse it* if they have come before it is judged. Bytes behind an answer
   close the connection and are reported. The answer stands.
 - *A rotation signs its floor before it issues.* Where that floor makes the issuer advance its
   epoch, the credential is at the new epoch.
-- *A forced rise issues to no machine first*, because no bytes of a renewal are fixed. The machines
-  enroll again. Whether a rotation period has passed before `raise-floor` is the operator's to
-  know.
+- *A forced rise issues to no machine first*, in reach or not, because no bytes of a renewal are
+  fixed. The machines enroll again. Where the revocations at the newest epoch alone pass the bound,
+  the epoch advances before the floor rises to it.
+- *The issuer does what is due whenever its state is opened*, by a request or by a command, and
+  measures the rotation period on the machine's monotonic timer. After a pause of several periods
+  it advances once.
+- *`advance` and `raise-floor` take the operator's word that a period has passed.* `advance` raises
+  the floor to the epoch that it leaves, before it advances.
+- *A credential that the floor has passed is dropped*, and can no longer be revoked. `disable`
+  excludes its machine.

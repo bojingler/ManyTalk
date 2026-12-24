@@ -17,7 +17,7 @@ from pathlib import Path
 from . import carrier, exchanges, hostile, primitives, tce
 from .exchanges import OPENING_SECONDS, Channel, Connection
 from .hostile import Play
-from .issuer import IssuerHouse, make_root
+from .issuer import ROTATION_SECONDS, IssuerHouse, make_root
 from .records import (
     AUTHORITY,
     CALLER,
@@ -143,14 +143,15 @@ def play_of(arguments, side: Side) -> Play:
     names = arguments.hostile or []
     if unknown := [name for name in names if name not in hostile.VARIANTS]:
         raise Unusable(f"no hostile variant: {', '.join(unknown)}")
-    recorded, secret = b"", None
-    if "recorded" in names:
-        if arguments.recorded is None:
-            raise Unusable("the variant `recorded` needs --recorded")
-        recorded = recorded_bytes(arguments.recorded, "sent")
-    if arguments.secret_of:
-        secret = Side.load(arguments.secret_of).secret
-    return Play(names, side, recorded, secret)
+    for name in names:
+        needed = hostile.NEEDS.get(name)
+        if needed and getattr(arguments, needed, None) is None:
+            raise Unusable(f"the variant `{name}` needs --{needed.replace('_', '-')}")
+    recorded = recorded_bytes(arguments.recorded, "sent") if "recorded" in names else b""
+    secret = Side.load(arguments.secret_of).secret if arguments.secret_of else None
+    issuer = getattr(arguments, "issuer", None)
+    house = IssuerHouse(issuer) if issuer else None
+    return Play(names, side, recorded, secret, getattr(arguments, "peer_credential", None), house)
 
 
 def settings_of(arguments, play: Play) -> None:
@@ -207,7 +208,7 @@ def run(arguments, number: int, sock, responder: bool, play: Play, start: float,
 
 def listen(arguments) -> int:
     side = Side.load(arguments.side)
-    side.initiator_names = arguments.initiator_names == "responder"
+    play_of(arguments, side)  # what cannot be played is said here, and not in a thread
     house = IssuerHouse(arguments.issuer) if arguments.issuer else None
     if house:
         exchanges.stand_at_home(side, house)
@@ -304,10 +305,7 @@ def side_by_side(actions: list) -> bool:
 
 def connect(arguments) -> int:
     side = Side.load(arguments.side)
-    side.initiator_names = arguments.initiator_names == "responder"
-    if arguments.peer_credential:
-        given = {arguments.peer.hex(): arguments.peer_credential.hex()}
-        side.update(peers={**side.fields.get("peers", {}), **given})
+    play_of(arguments, side)  # as in `listen`
 
     def one(number: int) -> bool:
         def exchange(connection: Connection) -> dict:
@@ -416,6 +414,8 @@ def found(arguments) -> int:
         read_master(arguments.master),
         arguments.profile,
         arguments.most_revoked,
+        arguments.period,
+        tuple(sorted(set(arguments.retired_suite or []))),
     )
     public = house.credential.public_key.hex()
     say("issuer", public_key=public, signed=house.signed.encoded().hex())
@@ -433,7 +433,7 @@ def provision(arguments) -> int:
     if arguments.side.exists():
         before = read_owner_only(arguments.side)
         # Provisioned again: the old key pair is discarded, and with it all that rested on it.
-        kept = {name: before[name] for name in ("floor", "peers", "pools") if name in before}
+        kept = {name: before[name] for name in ("floor", "pools") if name in before}
     else:
         kept = {}
     with house.open() as book:
@@ -451,6 +451,23 @@ def provision(arguments) -> int:
     }
     write_owner_only(arguments.side, fields)
     say("provisioned", machine=arguments.machine.hex(), provisioning=number)
+    return 0
+
+
+def new_master(arguments) -> int:
+    with IssuerHouse(arguments.dir).open() as book:
+        raised = book.new_master(read_master(arguments.master))
+    say("new-master", provisioning=raised)
+    return 0
+
+
+def new_secret(arguments) -> int:
+    """Give a machine its number and secret again. It keeps its keys, and a rotation under way."""
+    side = Side.load(arguments.side)
+    with IssuerHouse(arguments.dir).open() as book:
+        number, secret = book.secret(side.machine)
+    side.update(provisioning=number, enrollment_secret=secret.hex())
+    say("new-secret", machine=side.machine.hex(), provisioning=number)
     return 0
 
 
@@ -484,6 +501,8 @@ def administer(arguments) -> int:
             say("withdraw", state=book.withdraw(arguments.caller, arguments.order))
         elif act == "revoke":
             book.revoke(arguments.caller, arguments.key, arguments.credential)
+        elif act == "disable":
+            book.disable(arguments.machine)
         elif act == "advance":
             book.advance()
         elif act == "raise-floor":
@@ -497,6 +516,7 @@ def administer(arguments) -> int:
             floor=book.signed_floor.encoded().hex(),
             revoked=[identity.hex() for identity in floor.revoked],
             records=book.state["records"],
+            certified_keys=book.state["certified_keys"],
             orders=book.state["orders"],
             revocations=book.state["revocations"],
         )
@@ -578,9 +598,6 @@ def parser() -> argparse.ArgumentParser:
     playing.add_argument("--recorded", type=Path, help="the transcript whose bytes are sent again")
     playing.add_argument("--secret-of", type=Path, help="the side whose secret `secret-other` uses")
     playing.add_argument("--plain-hello", action="store_true", help="no middlebox compatibility")
-    reading = argparse.ArgumentParser(add_help=False)
-    reading.add_argument("--initiator-names", choices=("responder", "nobody"), default="responder",
-                         help="whose credential an initiator's proof names; see README.md")
     reaching = argparse.ArgumentParser(add_help=False, parents=[playing])
     reaching.add_argument("--port", type=int, required=True)
     house = argparse.ArgumentParser(add_help=False)
@@ -590,7 +607,7 @@ def parser() -> argparse.ArgumentParser:
     asked.add_argument("--key", type=octets, required=True, help="the key of the request")
 
     what = "listen on 127.0.0.1 and answer what comes"
-    made = command("listen", listen, what, side, playing, reading)
+    made = command("listen", listen, what, side, playing)
     made.add_argument("--issuer", type=Path, help="act as the authority, with this issuer")
     made.add_argument("--connections", type=int, default=1, help="end after so many; 0 for no end")
     made.add_argument("--lifetime", type=float, default=120.0, help="end after so many seconds")
@@ -599,11 +616,13 @@ def parser() -> argparse.ArgumentParser:
     made.add_argument("--certificate", choices=carrier.CERTIFICATES, help="the carrier's own")
 
     what = "open a secure channel and send frames"
-    made = command("connect", connect, what, side, reaching, reading)
+    made = command("connect", connect, what, side, reaching)
     made.add_argument("--peer", type=octets, required=True, help="the machine at the port")
     made.add_argument("--role", type=role, required=True, help="the role that this side acts in")
     made.add_argument("--peer-role", type=role, required=True)
-    made.add_argument("--peer-credential", type=octets, help="its credential identity, if new")
+    made.add_argument("--peer-credential", type=octets,
+                      help="its credential's identity, which only `proof-names-responder` uses")
+    made.add_argument("--issuer", type=Path, help="the issuer whose key signs a hostile floor")
     made.add_argument("--frame", type=octets, action="append", help="a frame; may be repeated")
     made.add_argument("--key-update", action="store_true", help="update keys between frames")
     made.add_argument("--rekey-records", type=int, help="update keys after so many records")
@@ -629,12 +648,21 @@ def parser() -> argparse.ArgumentParser:
     made.add_argument("--master", type=Path, help="a file with `master_secret`, to be used")
     made.add_argument("--profile", type=octets, default=PROFILE)
     made.add_argument("--most-revoked", type=int, default=1024, help="scaled for a unit test")
+    made.add_argument("--period", type=float, default=ROTATION_SECONDS,
+                      help="the rotation period, in seconds")
+    made.add_argument("--retired-suite", type=int, action="append",
+                      help="a suite that the first floor retires, for a run on such a floor")
     made = command("provision", provision, "make or renew a machine's record", house)
     made.add_argument("--root", type=Path, required=True, help="the trust root's file")
     made.add_argument("--side", type=Path, required=True, help="the side's file to write")
     made.add_argument("--machine", type=octets, required=True)
     made.add_argument("--role", type=role, action="append", required=True)
     made.add_argument("--authority", type=octets, required=True, help="the issuer's machine")
+    made = command("disable", administer, "exclude a machine, with nothing revoked", house)
+    made.add_argument("--machine", type=octets, required=True)
+    made = command("new-master", new_master, "replace a master secret that is lost", house)
+    made.add_argument("--master", type=Path, help="a file with `master_secret`, to be used")
+    command("new-secret", new_secret, "give a machine its number and secret again", house, side)
     made = command("issue", issue, "issue a credential out of band", house)
     made.add_argument("--side", type=Path, help="install it here; or give the next two")
     made.add_argument("--machine", type=octets)
@@ -645,8 +673,10 @@ def parser() -> argparse.ArgumentParser:
     made.add_argument("--order", type=octets, required=True)
     made = command("revoke", administer, "revoke a credential", house, asked)
     made.add_argument("--credential", type=octets, required=True, help="its identity")
-    command("advance", administer, "advance the credential epoch", house)
-    made = command("raise-floor", administer, "raise the floor's epoch", house)
+    what = "advance the credential epoch, as when a rotation period has passed"
+    command("advance", administer, what, house)
+    what = "raise the floor's epoch, as when a rotation period has passed"
+    made = command("raise-floor", administer, what, house)
     made.add_argument("--epoch", type=int, required=True)
     command("state", administer, "show the issuer's state", house)
 

@@ -219,7 +219,9 @@ def _judge(side: Side, message: list, named: tuple, number: int, binding: bytes,
     proof, and `own` this side's credential, or None for an enrollee. Answers the peer's
     credential and the issuer.
     """
-    met = own.identity if own and (number or side.initiator_names) else None
+    # A responder names the credential that it has just judged. An initiator speaks first, and
+    # names none but its own (R9.4).
+    met = own.identity if own and number == 1 else None
     signed = (message[0], message[1], message[3], message[4])
     signed_machine, signed_issuer, signed_proof, signed_floor = map(_signed, signed)
     issuer = check_issuer(signed_issuer, side.trust_root, side.deployment, side.lineage)
@@ -256,22 +258,16 @@ def open_channel(side: Side, connection: Connection, machine: bytes, role, peer_
     """As the initiator: open a channel to `machine`, acting in `role`, with it in `peer_role`."""
     play = connection.play
     own = _own(side, play)
-    # R9.4 has the initiator prove itself first, over the identity of the responder's credential.
-    # It must therefore know that credential before it hears from the responder (README.md).
-    known = side.peer_credential(machine) if side.initiator_names else None
-    if known is None and side.initiator_names:
-        raise Refused("peer-unknown", "no credential identity is known of this peer")
     names = side.profile, side.deployment, side.lineage
     context = Context(*names, (side.machine, role), (machine, peer_role))
     sent = play.at("context", context)
     binding = connection.binding(play.at("bound-context", sent))
-    message = _opening(side, play, sent, Proof(0, binding, own.identity, known))
+    message = _opening(side, play, sent, Proof(0, binding, own.identity, None))
     connection.send_message(message)
     answer = connection.read_message(5)
     if answer[2] != sent.tbs():
         raise Refused("context", "the responder sends another context back")
     peer, _ = _judge(side, answer, sent.responder, 1, binding, own, play)
-    side.remember_peer(peer)
     return Channel(side, connection, own, peer, peer_role)
 
 
@@ -303,7 +299,6 @@ def _accept_channel(side: Side, connection: Connection, message: list, idle: flo
     context = _check_context(side, message[2], play, enrollment=False)
     binding = connection.binding(context)
     peer, _ = _judge(side, message, context.initiator, 0, binding, own, play)
-    side.remember_peer(peer)
     channel = Channel(side, connection, own, peer, context.initiator[1], idle)
     # A hostile side may prove itself over another context than the one that it was sent.
     sent = play.at("context", context)

@@ -12,7 +12,8 @@ from .tce import Malformed
 SUITE = 1
 PROFILE = b"MT-P0-1-v6"
 REPLICA, AUTHORITY, DIRECTORY, JOURNAL, RECIPIENT, PUBLISHER, CALLER, ENROLLEE = range(1, 9)
-MOST_REVOKED = 1024  # Appendix A, "Credentials"
+MOST_REVOKED = 1024  # Appendix A, "Credentials", as the next two
+NAMES_BOUND, DEPLOYMENT_BOUND = 4096, 256
 OPENING_BOUND = 131072  # Appendix A, "Channels and pending connections"
 SECRET_BYTES = 48
 
@@ -170,17 +171,16 @@ class Floor(_Record):
             return "it is revoked"
         return None
 
-    def follows(self, held: "Floor", epochs: dict[bytes, int]) -> str | None:
+    def follows(self, held: "Floor") -> str | None:
         """Why this statement, of higher sequence, may not replace `held`, or None if it may.
 
-        A statement lists identities alone, so a machine sees that a revocation was dropped too
-        early only where the epoch did not move, or where `epochs` tells it the credential's.
+        A revocation names no epoch. Where the floor's epoch rises, nobody but the issuer can tell
+        one that fell below it from one withdrawn, and nothing is refused for it (§6.5.3).
         """
         if self.epoch < held.epoch:
             return "it lowers the epoch"
-        for identity in set(held.revoked) - set(self.revoked):
-            if epochs.get(identity, held.epoch) >= self.epoch:
-                return "it drops a revocation at or above its epoch"
+        if self.epoch == held.epoch and set(held.revoked) - set(self.revoked):
+            return "it keeps the epoch and drops a revocation"
         if set(held.retired) - set(self.retired):
             return "it brings a retired suite back"
         return None
@@ -217,7 +217,8 @@ class Context(_Record):
 
 @dataclass(frozen=True)
 class Proof(_Record):
-    """`CHPROOF`. `peer` is None in the answer to an enrollment and nowhere else."""
+    """`CHPROOF`. `peer` is the initiator's credential in a responder's proof. It is None in an
+    initiator's, which has seen no credential of the responder, and in the answer to an enrollee."""
 
     side: int
     binding: bytes

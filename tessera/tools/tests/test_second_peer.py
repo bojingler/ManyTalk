@@ -209,17 +209,17 @@ class Encoding(unittest.TestCase):
     def test_floors_that_follow(self):
         one, two = b"\1" * 48, b"\2" * 48
 
-        def floor(epoch, *revoked, retired=()):
+        def floor(epoch, *revoked, retired=(2,)):
             return Floor(DEPLOYMENT, 1, 5, epoch, revoked, retired)
 
         held = floor(3, one)
-        self.assertIsNone(floor(3, one, two).follows(held, {}))
-        self.assertIsNone(floor(4).follows(held, {}))
-        self.assertIsNone(floor(4).follows(held, {one: 3}))
-        self.assertIn("lowers", floor(2, one).follows(held, {}))
-        self.assertIn("drops", floor(3, two).follows(held, {}))
-        self.assertIn("drops", floor(4).follows(held, {one: 4}))
-        self.assertIn("retired", floor(3, one).follows(floor(3, one, retired=(2,)), {}))
+        self.assertIsNone(floor(3, one, two).follows(held))
+        self.assertIsNone(floor(3, one, retired=(2, 3)).follows(held))
+        self.assertIsNone(floor(4).follows(held))  # only the issuer knows the epoch of `one`
+        self.assertIn("lowers", floor(2, one).follows(held))
+        self.assertIn("drops", floor(3, two).follows(held))
+        for epoch in (3, 4):
+            self.assertIn("retired", floor(epoch, one, retired=(3,)).follows(held))
 
 
 @needs_suite
@@ -353,7 +353,7 @@ class World:
         cls.template = directory / "template"
         root = directory / "root.json"
         public = issuer.make_root(root)
-        house = IssuerHouse.found(cls.template, root, DEPLOYMENT, 1, [ADMIN])
+        house = IssuerHouse.found(cls.template, root, DEPLOYMENT, 1, [ADMIN], retired=(2,))
         cls.sides = {}
         for machine, roles in (
             (AUTHORITY, [AUTHORITY_ROLE]),
@@ -374,9 +374,6 @@ class World:
         self.public = unhex(self.sides[ONE]["trust_root"])
         made = {machine: Side(None, dict(fields)) for machine, fields in self.sides.items()}
         self.authority, self.one, self.two = made[AUTHORITY], made[ONE], made[TWO]
-        for side in made.values():
-            for other in made.values():
-                side.remember_peer(other.credential)
 
     def state(self) -> dict:
         return json.loads((self.house.directory / "state.json").read_text())
@@ -387,6 +384,24 @@ class World:
     def act(self, name: str, *arguments):
         with self.house.open() as book:
             return getattr(book, name)(*arguments)
+
+    @property
+    def floor(self) -> Floor:
+        return Floor.parse(self.signed_floor.tbs)
+
+    @property
+    def signed_floor(self) -> Signed:
+        return Signed.parse(unhex(self.state()["floor"]))
+
+    def revoke(self, side: Side) -> Signed:
+        """Revoke the credential that a side holds. Answers the floor that lists it."""
+        self.act("revoke", ADMIN, b"key", side.credential.identity)
+        return self.signed_floor
+
+    def new_secret(self, side: Side) -> None:
+        """Give a machine its number and secret again, out of band."""
+        number, secret = self.act("secret", side.machine)
+        side.update(provisioning=number, enrollment_secret=secret.hex())
 
     def order(self, machine: bytes, key: bytes = b"1") -> bytes:
         return unhex(self.act("order", ADMIN, key, machine))
@@ -527,19 +542,26 @@ class Channels(unittest.TestCase):
         passed = [(turned[e["direction"]], e["bytes"]) for e in one.transcript["passed"]]
         self.assertEqual(passed, [(e["direction"], e["bytes"]) for e in two.transcript["passed"]])
 
-    def test_the_reading_in_which_an_initiator_names_nobody(self):
-        """Its proof then carries `null`. The two sides must read R9.4 alike (README.md)."""
+    def test_a_first_contact_and_one_after_a_renewal(self):
+        """Nothing is known of the other's credential, and an initiator names its own alone."""
         world = self.world
-        world.one.initiator_names = world.two.initiator_names = False
-        world.one.update(peers=None)  # nothing need be known of the responder
-        asked, answered = world.open(world.one, world.two)
-        self.opened(asked, answered)
-        world.two.initiator_names = True
-        asked, answered = world.open(world.one, world.two)
-        self.assertEqual((asked.check, answered.check), ("closed", "proof-peer"))
-        world.one.initiator_names, world.two.initiator_names = True, False
-        asked, answered = world.open(world.one, world.two)
-        self.assertEqual((asked.check, answered.check), ("closed", "proof-peer"))
+        for renewed in (None, world.two, world.one):
+            if renewed:
+                before = renewed.credential.identity
+                if renewed is world.two:
+                    world.act("advance")
+                world.renew(renewed)
+                self.assertNotEqual(renewed.credential.identity, before)
+            for first, second in ((world.one, world.two), (world.two, world.one)):
+                asked, answered = world.open(first, second)
+                self.opened(asked, answered)
+                for end, side, peer in ((asked, first, None), (answered, second, first)):
+                    sent = next(entry["bytes"] for entry in end.connection.transcript["passed"]
+                                if entry["direction"] == "sent")  # fmt: skip
+                    signed = Signed.of(tce.decode(unhex(sent)[4:])[3])
+                    proof = records.Proof.parse(signed.tbs)
+                    self.assertEqual(proof.own, side.credential.identity)
+                    self.assertEqual(proof.peer, peer and peer.credential.identity)
 
     def test_the_certificate_of_the_carrier_changes_nothing(self):
         for kind in carrier.CERTIFICATES:
@@ -579,20 +601,32 @@ class Channels(unittest.TestCase):
         self.assertEqual(asked.connection.carrier.key_updates_sent, 3)
         self.assertEqual(answered.connection.carrier.key_updates_sent, 3)
 
-    def test_a_peer_that_the_initiator_does_not_know(self):
-        world = self.world
-        world.one.update(peers=None)
-        asked, answered = world.open(world.one, world.two)
-        self.assertEqual((asked.check, answered.check), ("peer-unknown", "closed"))
-        # An earlier credential of the responder names another peer than the one that answers.
-        world.one.update(peers={TWO.hex(): bytes(48).hex()})
-        asked, answered = world.open(world.one, world.two)
-        self.assertEqual((asked.check, answered.check), ("closed", "proof-peer"))
-        # Whoever is opened to learns the opener's credential, and can open to it afterwards.
-        world.two.update(peers={ONE.hex(): world.one.credential.identity.hex()})
-        world.one.update(peers=None)
-        self.opened(*world.open(world.two, world.one))
-        self.opened(*world.open(world.one, world.two))
+    def test_a_peer_that_does_not_read(self):
+        """It is not heard while it takes nothing, holds up nobody else, and is closed in time."""
+        world, sent = self.world, []
+
+        def ask(connection):
+            channel = exchanges.open_channel(world.one, connection, TWO, REPLICA, REPLICA)
+            try:
+                while True:
+                    channel.send(bytes(exchanges.FRAME_BOUND))
+                    sent.append(time.monotonic())
+            finally:
+                world.one.leave(channel)
+
+        with ThreadPoolExecutor(1) as pool:
+            running = pool.submit(meet, ask, answerer=world.two, answer_seconds=2.0)
+            while not world.two.channels and not running.done():
+                time.sleep(0.01)
+            self.opened(*world.open(world.one, world.two))
+            self.assertFalse(running.done())
+            asked, answered = running.result()
+        self.assertEqual((asked.check, answered.check), ("closed", "deadline"))
+        heard = [entry for entry in answered.connection.transcript["passed"]
+                 if entry["direction"] == "received"]  # fmt: skip
+        # Its opening, and what the buffers of the two sockets took off the responder's hands.
+        self.assertLessEqual(len(heard), 1 + 8)
+        self.assertLessEqual(len(sent), 16)
 
     def test_a_machine_in_the_middle(self):
         world = self.world
@@ -626,15 +660,10 @@ class Channels(unittest.TestCase):
         asked, answered = world.open(world.two, world.one)
         self.assertEqual((asked.check, answered.check), ("no-floor", "closed"))
 
-    def revoke(self, side) -> Signed:
-        world = self.world
-        world.act("revoke", ADMIN, b"key", side.credential.identity)
-        return world.act("__getattribute__", "signed_floor")
-
     def test_a_floor_spreads_with_an_opening(self):
         """An old floor (§7.10): installed before the peer is judged, by either side."""
         world = self.world
-        floor = self.revoke(world.two)
+        floor = world.revoke(world.two)
         self.opened(*world.open(world.two, world.one))  # neither has seen it
         world.authority.take_floor(floor, world.house.credential)
         asked, answered = world.open(
@@ -649,6 +678,23 @@ class Channels(unittest.TestCase):
         self.assertEqual(world.two.floor.sequence, 2)
         asked, answered = world.open(world.two, world.one)
         self.assertEqual((asked.check, answered.check), ("own-standing", "closed"))
+
+    def test_a_floor_that_rises_without_the_revocations_below_it(self):
+        """What a correct issuer signs at a rise is installed, whoever's revocation it dropped."""
+        world = self.world
+        floor = world.revoke(world.one)
+        for side in (world.one, world.two):
+            side.take_floor(floor, world.house.credential)
+        self.assertEqual(world.floor.revoked, (world.one.credential.identity,))
+        world.act("advance")
+        world.renew(world.authority)
+        world.act("raise_floor", 2)
+        self.assertEqual((world.floor.epoch, world.floor.revoked), (2, ()))
+        world.authority.take_floor(world.signed_floor, world.house.credential)
+        asked, answered = world.open(world.authority, world.two, AUTHORITY_ROLE)
+        self.assertEqual((asked.check, answered.check), ("closed", "own-standing"))
+        self.assertEqual(world.two.floor, world.floor)
+        self.assertTrue(world.one.take_floor(world.signed_floor, world.house.credential))
 
     def long_lived(self, revoked: Side) -> None:
         """An open channel in use, while its initiator installs a floor that refuses a side."""
@@ -667,7 +713,7 @@ class Channels(unittest.TestCase):
 
         def install():
             steps.wait()
-            world.one.take_floor(self.revoke(revoked), world.house.credential)
+            world.one.take_floor(world.revoke(revoked), world.house.credential)
             steps.wait()
 
         thread = threading.Thread(target=install)
@@ -723,7 +769,6 @@ class Enrollments(unittest.TestCase):
         record = world.record(side.machine)
         self.assertEqual(record["certified_key"], side.key().public.hex())
         self.assertFalse(record["contested"])
-        side.remember_peer(world.one.credential)
         self.assertIsNone(world.open(side, world.one)[0].check)
 
     def test_a_lost_answer(self):
@@ -761,6 +806,7 @@ class Enrollments(unittest.TestCase):
         self.assertIsNone(world.enroll(world.one)[0].check)
         for _ in range(2):
             world.act("advance")
+        self.assertEqual(world.floor.epoch, 2)
         world.act("raise_floor", 3)
         self.assertEqual(world.enroll(thief)[1].check, "certified-key")
         self.assertIsNone(world.enroll(world.one)[0].check)
@@ -769,23 +815,21 @@ class Enrollments(unittest.TestCase):
     def test_a_lapse(self):
         world = self.world
         for _ in range(2):
-            world.act("advance")
-        world.act("raise_floor", 2)
+            world.act("advance")  # the second raises the floor past the first epoch before it
         world.renew(world.two)
-        world.two.take_floor(world.act("__getattribute__", "signed_floor"), world.house.credential)
-        world.two.remember_peer(world.one.credential)
+        world.two.take_floor(world.signed_floor, world.house.credential)
         self.assertEqual(world.open(world.one, world.two)[1].check, "standing")
         # The authority's own machine lapsed as well, and is issued its credential at home.
         self.assertIsNone(world.enroll(world.one)[0].check)
         self.assertEqual(world.authority.credential.epoch, 3)
-        world.one.remember_peer(world.two.credential)
         self.assertIsNone(world.open(world.one, world.two)[0].check)
 
     def test_no_signature_is_verified_before_the_code(self):
         world = self.world
         before = world.state()
-        side = world.newcomer(machine=ONE)  # provisioned again, so its number is 2
-        side.update(private_key=world.one.private_key.hex())
+        side = Side(None, dict(world.one.fields))
+        world.act("new_master")
+        world.new_secret(side)  # its number is 2, and it keeps its key
         stranger = Side(None, {**side.fields, "machine": b"nobody".hex()})
         plays = [(side, name) for name in ("code-wrong", "secret-other", "number-earlier")]
         with mock.patch.object(issuer, "composite_verifies") as verified:
@@ -803,11 +847,11 @@ class Enrollments(unittest.TestCase):
         self.assertFalse(world.record(ONE)["contested"])
 
     def test_exclusion_and_provisioning_again(self):
-        world = self.world
-        world.act("revoke", ADMIN, b"key", world.one.credential.identity)
+        world, identity = self.world, self.world.one.credential.identity
+        world.act("revoke", ADMIN, b"key", identity)
         self.assertFalse(world.record(ONE)["enabled"])
         self.assertEqual(world.enroll(world.one)[1].check, "record")
-        world.act("revoke", ADMIN, b"key", world.one.credential.identity)  # the same again
+        world.act("revoke", ADMIN, b"key", identity)  # the same again
         self.assertEqual(len(world.state()["revocations"]), 1)
         with self.assertRaises(Refused):
             world.act("revoke", b"somebody", b"key", world.two.credential.identity)
@@ -815,12 +859,143 @@ class Enrollments(unittest.TestCase):
             world.act("revoke", ADMIN, b"key", b"node-2")
         again = world.newcomer(machine=ONE)
         self.assertEqual(world.enroll(world.one)[1].check, "record")
-        # The old key under the new number: refused, at the epoch of its credential and later.
+        # The old key under the new number: refused before the floor has passed its credential and
+        # after, when nothing at the issuer but a digest still knows the key.
         old = Side(None, {**again.fields, "private_key": world.one.private_key.hex()})
         self.assertEqual(world.enroll(old)[1].check, "certified-key")
-        world.act("advance")
+        self.assertTrue(world.record(ONE)["contested"])
+        for _ in range(2):
+            world.act("advance")
+        kept = [Machine.parse(Signed.parse(unhex(one)).tbs) for one in world.state()["issued"]]
+        self.assertNotIn(world.one.key().public, [one.public_key for one in kept])
         self.assertEqual(world.enroll(old)[1].check, "certified-key")
+        world.act("revoke", ADMIN, b"key", identity)  # and again, though it is dropped
+        self.assertTrue(world.record(ONE)["enabled"])
         self.assertIsNone(world.enroll(again)[0].check)
+        self.assertEqual(world.record(ONE)["certified_key"], again.key().public.hex())
+
+    def test_a_departure_in_good_order(self):
+        """A machine is provisioned again only once no credential of it stands at the floor."""
+        for passed in (False, True):
+            with self.subTest(passed=passed):
+                world = World(self)
+                world.act("disable", ONE)
+                self.assertEqual(world.enroll(world.one)[1].check, "record")
+                self.assertEqual(world.floor.sequence, 1)  # nothing is revoked for it
+                before = world.state()
+                with self.assertRaises(Refused) as refused:
+                    world.newcomer(machine=ONE)
+                self.assertEqual(refused.exception.check, "provision")
+                self.assertEqual(world.state(), before)
+                if passed:
+                    world.act("advance")
+                    world.act("raise_floor", 2)
+                    self.assertEqual(world.floor.revoked, ())
+                else:
+                    world.revoke(world.one)
+                again = world.newcomer(machine=ONE)
+                self.assertIsNone(world.enroll(again)[0].check)
+                self.assertFalse(world.record(ONE)["contested"])
+
+    def test_one_holder(self):
+        """What the rule still guards, where an issuer provisioned too early all the same."""
+        world = self.world
+        with world.house.open() as book:
+            book.record(ONE)["certified_key"] = None
+            book.commit()
+        newcomer = Side(None, {**world.one.fields, "private_key": None})
+        newcomer.update()
+        self.assertEqual(world.enroll(newcomer)[1].check, "one-holder")
+        self.assertTrue(world.record(ONE)["contested"])
+
+    def test_a_new_secret(self):
+        """A lost master secret: the numbers rise, and the keys, marks and orders stay."""
+        world = self.world
+        one, two, fresh = world.one, world.two, world.newcomer()
+        thief = Side(None, {**two.fields, "private_key": None, "credential": None})
+        thief.update()
+        world.enroll(thief)
+        world.newcomer(b"node-4")
+        world.act("disable", b"node-4")
+        order, before = world.order(ONE), world.state()
+        lost = hostile.Play(["stop-before-commit"], world.authority)
+        world.rotate(one, order, answer_play=lost)  # a rotation under way
+        self.assertEqual(world.state(), before)
+        old_master = world.house.secret(ONE, 1)
+        raised = world.act("new_master")
+        self.assertEqual(raised, {of.hex(): 2 for of in (AUTHORITY, ONE, TWO, b"node-3")})
+        self.assertNotEqual(IssuerHouse(world.house.directory).secret(ONE, 1), old_master)
+        after = world.state()
+        for machine in raised:
+            before["records"][machine]["provisioning"] = 2
+        self.assertEqual(after, before)
+        self.assertTrue(world.record(TWO)["contested"])
+        # Under the old secret, with the old number and with the new one, nothing and no mark.
+        for number, check in ((1, "record"), (2, "code")):
+            one.update(provisioning=number)
+            self.assertEqual(world.rotate(one)[1].check, check)
+        self.assertFalse(world.record(ONE)["contested"])
+        world.new_secret(two)
+        copy = Side(None, {**two.fields, "private_key": None, "credential": None})
+        copy.update()
+        self.assertEqual(world.enroll(copy)[1].check, "certified-key")  # beside a credential
+        self.assertIsNone(world.enroll(two)[0].check)
+        for _ in range(2):
+            world.act("advance")
+        self.assertEqual(world.enroll(copy)[1].check, "certified-key")  # and at a lapse
+        two.take_floor(world.signed_floor, world.house.credential)
+        self.assertEqual(world.open(one, two)[1].check, "own-standing")
+        world.renew(two)
+        self.assertEqual(world.open(one, two)[1].check, "standing")
+        # The rotation comes back by itself once the secret is there, and a first enrollment under
+        # the second number is still a first one.
+        world.new_secret(one)
+        self.assertEqual(world.rotate(one)[0].result[0], "new-key")
+        self.assertIsNone(world.open(one, two)[0].check)
+        world.new_secret(fresh)
+        self.assertIsNone(world.enroll(fresh)[0].check)
+        self.assertEqual([world.record(of)["contested"] for of in (ONE, b"node-3")], [False] * 2)
+        with self.assertRaises(Refused):
+            world.act("secret", b"node-4")  # its record is disabled
+
+    def test_the_largest_names(self):
+        """Names at the bounds of Appendix A, under the largest floor, fit every message."""
+        scratch = Path(World.scratch.name)
+        directory, root = Path(tempfile.mkdtemp(dir=scratch)), scratch / "root.json"
+        with self.assertRaises(Refused):
+            IssuerHouse.found(directory / "over", root, bytes(257), 1)
+        house = IssuerHouse.found(directory / "issuer", root, bytes(256), 1)
+        # Four bytes are the roles, one without a scope, and three the head of the identity.
+        names = {of: of.ljust(4096 - 4 - 3, b"-") for of in (AUTHORITY, b"node-3")}
+        sides = []
+        for role, machine in zip((AUTHORITY_ROLE, (records.DIRECTORY, None)), names.values()):
+            with self.assertRaises(Refused) as refused:
+                provision(house, self.world.public, machine + b"-", [role])
+            self.assertEqual(refused.exception.check, "names")
+            side = provision(house, self.world.public, machine, [role])
+            side.update(deployment=bytes(256).hex(), authority=names[AUTHORITY].hex())
+            sides.append(side)
+        with house.open() as book:
+            most = tuple(number.to_bytes(48, "big") for number in range(1024))
+            floor = Floor(bytes(256), 1, 2, 1, most)
+            book.state["floor"] = records.signed_by(
+                house.key, floor, records.FLOOR_CONTEXT
+            ).encoded().hex()
+            book.commit()
+        exchanges.stand_at_home(sides[0], house)
+        asked, _ = meet(lambda c: exchanges.enroll(sides[1], c), answerer=sides[0], house=house)
+        self.assertIsNone(asked.check)
+
+        def ask(connection):
+            role = (records.DIRECTORY, None)
+            exchanges.open_channel(sides[1], connection, names[AUTHORITY], role, AUTHORITY_ROLE)
+
+        opened, _ = meet(ask, answerer=sides[0])
+        self.assertIsNone(opened.check)
+        largest = [max(len(entry["bytes"]) // 2 for entry in end.connection.transcript["passed"])
+                   for end in (opened, asked)]  # fmt: skip
+        # The figures of Appendix A: about 93 KiB and about 102 KiB.
+        self.assertEqual([round(size / 1024) for size in largest], [93, 102])
 
     def test_a_replayed_request(self):
         world = self.world
@@ -882,7 +1057,8 @@ class Rotations(unittest.TestCase):
                 self.assertEqual(side.credential.public_key, side.key().public)
                 record, state = world.record(ONE), world.state()
                 self.assertEqual(record["certified_key"], side.key().public.hex())
-                self.assertEqual(record["replaced_keys"], [key.hex()])
+                digests = [primitives.sha384(of).hex() for of in (key, side.key().public)]
+                self.assertLess(set(digests), set(state["certified_keys"]))
                 self.assertEqual((record["provisioning"], record["contested"]), (1, False))
                 (order,) = state["orders"].values()
                 self.assertEqual(order["state"], "used")
@@ -931,6 +1107,30 @@ class Rotations(unittest.TestCase):
                 again = sequence if committed or withdrawn else sequence + 1
                 self.assertEqual(side.floor.sequence, again)
                 self.assertFalse(world.record(ONE)["contested"])
+
+    def test_the_order_is_stored_with_the_new_key(self):
+        """In one step: a machine that stopped at any instant can ask again, or never asked."""
+        world = self.world
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory, "side.json")
+            side, order = Side(path, dict(world.one.fields)), world.order(ONE)
+            side.update()
+            seen = []
+
+            def replace(draft, target):
+                seen.append(json.loads(Path(draft).read_text()).get("rotation"))
+                raise OSError("stopped before the file was replaced")
+
+            with mock.patch.object(os, "replace", replace), self.assertRaises(OSError):
+                side.rotation(order)
+            self.assertEqual([set(one) for one in seen], [{"order", "private_key"}])
+            self.assertNotIn("rotation", Side.load(path).fields)
+            lost = hostile.Play(["lose-answer"], world.authority)
+            world.rotate(side, order, answer_play=lost)
+            again = Side.load(path)  # after a crash it knows its order, and no one tells it again
+            asked, answered = world.rotate(again)
+            self.assertEqual(asked.result[0], "new-key")
+            self.assertEqual(answered.result.judged, "already-rotated")
 
     def test_no_order_no_rotation(self):
         world = self.world
@@ -997,6 +1197,7 @@ class Rotations(unittest.TestCase):
         for number in range(6):
             world.rotate(world.one, world.order(ONE, bytes([number])))
             floor = world.one.floor
+            self.assertEqual(floor.retired, (2,))  # carried on, at a forced rise as well
             seen.append((len(floor.revoked), floor.epoch, world.act("__getattribute__", "epoch")))
             self.assertIsNone(floor.refuses(world.one.credential))
         self.assertEqual(seen[:4], [(1, 1, 1), (2, 1, 2), (3, 1, 2), (4, 1, 2)])
@@ -1004,6 +1205,45 @@ class Rotations(unittest.TestCase):
         self.assertLessEqual(max(length for length, _, _ in seen), 4)
         self.assertEqual(world.authority.floor, world.one.floor)
         self.assertIsNone(world.enroll(world.two)[0].check)
+
+
+    def test_three_epochs(self):
+        """The rotation period runs from the last advance, and the floor rises when it is due."""
+        world, now = self.world, 0
+        world.house.clock = lambda: now
+        with world.house.open() as book:
+            book.state.update(period=60, began={"1": 0}, most_revoked=4)
+            book.commit()
+        began, passed, seen = {1: 0}, {}, []
+        for now in range(260):
+            if now in (70, 75, 125):  # the second fills half of the list, and the third again
+                side = world.newcomer(b"node-%d" % now)
+                world.renew(side)
+                world.revoke(side)
+            epoch, floor = world.act("__getattribute__", "epoch"), world.floor
+            self.assertEqual(floor.retired, (2,))
+            self.assertLessEqual(epoch - floor.epoch, 2)
+            for of in range(1, epoch + 1):
+                began.setdefault(of, now)
+                if of < floor.epoch:
+                    passed.setdefault(of, now)
+            if (epoch, floor.epoch) not in seen:
+                seen.append((epoch, floor.epoch))
+        # Epochs 3 and 4 came early. Each other one came a whole period after the last.
+        self.assertEqual(began, {1: 0, 2: 60, 3: 75, 4: 125, 5: 185, 6: 245})
+        self.assertEqual(passed, {of: began[of + 1] + 60 for of in range(1, 5)})
+        self.assertTrue(all(passed[of] - began[of] <= 120 for of in passed))
+        self.assertEqual(seen[:5], [(1, 1), (2, 1), (3, 1), (3, 2), (4, 2)])
+        self.assertEqual([len(entry) for entry in (began, world.state()["began"])], [6, 2])
+
+    def test_an_advance_by_hand_raises_the_floor_first(self):
+        world = self.world
+        for epoch in range(2, 5):
+            self.assertEqual(world.act("advance"), epoch)
+            self.assertEqual(world.floor.epoch, epoch - 1)
+        with self.assertRaises(Refused):
+            world.act("raise_floor", 3)
+        world.act("raise_floor", 4)
 
 
 @needs_suite
@@ -1069,15 +1309,9 @@ class Hostile(unittest.TestCase):
     def play(self, variant, side: str, exchange: str):
         world = World(self)
         one, two, authority = world.one, world.two, world.authority
-        # Provisioned a second time, so that there is an earlier number to name.
-        key, again = one.private_key.hex(), world.newcomer(machine=ONE)
-        with world.house.open() as book:
-            book.state["issued"] = [entry for entry in book.state["issued"]
-                                    if entry != one.fields["credential"]]  # fmt: skip
-            book.commit()
-        kept = {name: one.fields[name] for name in ("floor", "peers")}
-        one.update(**{**again.fields, **kept, "private_key": key})
-        world.renew(one)
+        # A new secret, so that there is an earlier number to name.
+        world.act("new_master")
+        world.new_secret(one)
         order = world.order(ONE) if exchange == ROTATION else None
         answerer, peer_role = two if exchange == OPEN else authority, REPLICA
         hostile_side = one if side == INITIATOR else answerer
@@ -1087,16 +1321,23 @@ class Hostile(unittest.TestCase):
         if variant.name == "role-not-held-responder":
             peer_role = (records.DIRECTORY, None)
         if variant.name == "refused-credential":
-            world.act("revoke", ADMIN, b"key", hostile_side.credential.identity)
-            floor = world.act("__getattribute__", "signed_floor")
-            hostile_side.take_floor(floor, world.house.credential)
-        play = hostile.Play([variant.name], hostile_side, secret=two.secret)
+            hostile_side.take_floor(world.revoke(hostile_side), world.house.credential)
+        if hostile.NEEDS.get(variant.name) == "issuer":
+            revoked = world.newcomer()
+            world.renew(revoked)
+            floor = world.revoke(revoked)
+            for side_of in (one, two, authority):
+                side_of.take_floor(floor, world.house.credential)
+        play = hostile.Play([variant.name], hostile_side, secret=two.secret, house=world.house,
+                            peer_credential=answerer.credential.identity)  # fmt: skip
         waits = variant.name in ("silent", "length-at-bound")
         options = {"seconds": 1.0 if waits and side == RESPONDER else 8.0,
                    "answer_seconds": 1.0 if waits and side == INITIATOR else 8.0,
                    "answerer": answerer}  # fmt: skip
         options["ask_play" if side == INITIATOR else "answer_play"] = play
         before, held = world.state(), dict(one.fields)
+        honest_side = answerer if side == INITIATOR else one
+        floor = honest_side.floor
         if exchange == OPEN:
             asked, answered = world.open(one, peer_role=peer_role, **options)
         elif exchange == ENROLLMENT:
@@ -1118,6 +1359,8 @@ class Hostile(unittest.TestCase):
             self.assertEqual(world.record(ONE)["contested"], marked)
             before["records"][ONE.hex()]["contested"] = marked
             self.assertEqual(after, before)
+        if honest.check == "floor":
+            self.assertEqual(honest_side.floor, floor)
         if exchange != OPEN:
             self.assertEqual(one.fields["credential"], held["credential"])
             self.assertEqual(one.fields["private_key"], held["private_key"])
@@ -1179,6 +1422,7 @@ class CommandLine(unittest.TestCase):
         directory = tempfile.TemporaryDirectory()
         self.addCleanup(directory.cleanup)
         self.at = Path(directory.name)
+        self.printed: list[str] = []
 
     def call(self, *words, status=0) -> list[dict]:
         done = subprocess.run(
@@ -1205,26 +1449,33 @@ class CommandLine(unittest.TestCase):
         self.printed.append(out)
         return [json.loads(line) for line in out.splitlines()]
 
+    def provision(self, name: str, machine: bytes, status=0) -> list[dict]:
+        role = "authority" if machine == AUTHORITY else "replica:3"
+        return self.call("provision", "--dir", self.at / "issuer", "--root", self.at / "root.json",
+                         "--side", self.at / f"{name}.json", "--machine", machine.hex(),
+                         "--role", role, "--authority", AUTHORITY.hex(), status=status)  # fmt: skip
+
+    def deployment(self) -> tuple[Path, dict]:
+        """An issuer whose own machine has its credential, and two machines that are provisioned."""
+        house, root = self.at / "issuer", self.at / "root.json"
+        self.call("root", "--out", root)
+        self.call("found", "--dir", house, "--root", root, "--deployment", DEPLOYMENT.hex(),
+                  "--lineage", 1, "--administrator", ADMIN.hex(), "--retired-suite", 2)
+        machines = {"authority": AUTHORITY, "one": ONE, "two": TWO}
+        for name, machine in machines.items():
+            self.provision(name, machine)
+        sides = {name: self.at / f"{name}.json" for name in machines}
+        self.call("issue", "--dir", house, "--side", sides["authority"])
+        return house, sides
+
     def test_a_deployment_by_hand(self):
-        self.printed: list[str] = []
-        at, call = self.at, self.call
-        house, root, seen = at / "issuer", at / "root.json", at / "transcripts"
-        sides = {name: at / f"{name}.json" for name in ("authority", "one", "two")}
-        machines = {"authority": AUTHORITY.hex(), "one": ONE.hex(), "two": TWO.hex()}
-        call("root", "--out", root)
-        call("found", "--dir", house, "--root", root, "--deployment", DEPLOYMENT.hex(),
-             "--lineage", 1, "--administrator", ADMIN.hex())  # fmt: skip
-        for name, side in sides.items():
-            role = "authority" if name == "authority" else "replica:3"
-            call("provision", "--dir", house, "--root", root, "--side", side, "--machine",
-                 machines[name], "--role", role, "--authority", machines["authority"])  # fmt: skip
-        call("issue", "--dir", house, "--side", sides["authority"])
+        call, seen = self.call, self.at / "transcripts"
+        house, sides = self.deployment()
         at_issuer = ("--side", sides["authority"], "--issuer", house, "--transcript", seen)
         process, port = self.listen(*at_issuer, "--connections", 3)
         for name in ("one", "two"):
             (done,) = call("enroll", "--side", sides[name], "--port", port, "--transcript", seen)
             self.assertEqual(done["outcome"], "installed")
-        identity = done["credential"]
         (wrong,) = call("enroll", "--side", sides["one"], "--port", port, "--hostile",
                         "code-wrong", status=3)  # fmt: skip
         self.assertEqual((wrong["check"], wrong["played"]), ("closed", ["code-wrong"]))
@@ -1234,7 +1485,7 @@ class CommandLine(unittest.TestCase):
         reach = ("--peer", TWO.hex(), "--role", "replica:3", "--peer-role", "replica:3")
         process, port = self.listen("--side", sides["two"], "--transcript", seen)
         opened, done = call("connect", "--side", sides["one"], "--port", port, *reach,
-                            "--peer-credential", identity, "--key-update")  # fmt: skip
+                            "--key-update")  # fmt: skip
         self.assertEqual((done["echoed"], done["key_updates_received"]), (2, 1))
         there, closed = self.ended(process)
         self.assertEqual((there["binding"], closed["echoed"]), (opened["binding"], 2))
@@ -1252,6 +1503,43 @@ class CommandLine(unittest.TestCase):
         given = ("--credential", signed["credential"], "--issuer-credential", signed["issuer"])
         call("verify", "--side", sides["two"], *given, "--statement", signed["statement"])
         self.secrets_stay(seen)
+
+    def test_the_acts_of_an_issuer_and_its_faults(self):
+        call = self.call
+        house, sides = self.deployment()
+        two = call("issue", "--dir", house, "--side", sides["two"])[0]["identity"]
+        call("issue", "--dir", house, "--side", sides["one"])
+        reach = ("--peer", TWO.hex(), "--peer-role", "replica:3", "--hostile")
+        one = ("connect", "--side", sides["one"], *reach, "proof-names-responder")
+        (said,) = call(*one, "--port", 1, "--role", "replica:3", status=2)
+        self.assertIn("--peer-credential", said["why"])
+        for words, check in (
+            ((*one, "--peer-credential", two, "--role", "replica:3"), "proof-peer"),
+            (("connect", "--side", sides["authority"], *reach, "floor-suites-dropped",
+              "--issuer", house, "--role", "authority"), "floor"),
+        ):  # fmt: skip
+            process, port = self.listen("--side", sides["two"])
+            (closed,) = call(*words, "--port", port, status=3)
+            self.assertEqual((closed["check"], closed["played"]), ("closed", [words[words.index(
+                "--hostile") + 1]]))  # fmt: skip
+            self.assertEqual(self.ended(process, status=3)[0]["check"], check)
+        call("disable", "--dir", house, "--machine", TWO.hex())
+        before = sides["two"].read_text()
+        self.assertEqual(self.provision("two", TWO, status=3)[0]["check"], "provision")
+        self.assertEqual(sides["two"].read_text(), before)
+        (raised,) = call("new-master", "--dir", house)
+        self.assertEqual(raised["provisioning"], {AUTHORITY.hex(): 2, ONE.hex(): 2})
+        (told,) = call("new-secret", "--dir", house, "--side", sides["one"])
+        self.assertEqual(told["provisioning"], 2)
+        call("new-secret", "--dir", house, "--side", sides["two"], status=3)
+        process, port = self.listen("--side", sides["authority"], "--issuer", house)
+        self.assertEqual(call("enroll", "--side", sides["one"], "--port", port)[0]["epoch"], 1)
+        self.ended(process)
+        for name, epoch in (("advance", 1), ("advance", 2)):
+            self.assertEqual(call(name, "--dir", house)[0]["floor_epoch"], epoch)
+        (state,) = call("state", "--dir", house)
+        self.assertEqual((state["epoch"], len(state["certified_keys"])), (3, 3))
+        self.provision("two", TWO)  # the floor has passed its credential
 
     def secrets_stay(self, transcripts: Path) -> None:
         """No private key and no secret is printed or in a transcript, and files are private."""
@@ -1272,7 +1560,6 @@ class CommandLine(unittest.TestCase):
                     self.assertFalse(half and half in text, name)
 
     def test_what_cannot_start(self):
-        self.printed = []
         path = self.at / "side.json"
         path.write_text("{}")
         for mode in (0o644, 0o600):

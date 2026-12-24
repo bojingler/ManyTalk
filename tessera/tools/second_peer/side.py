@@ -76,8 +76,6 @@ class Side:
         self.path, self.fields = path, fields
         self.lock = threading.RLock()
         self.channels: set = set()
-        # Whether an initiator's proof names the responder's credential (README.md, the readings).
-        self.initiator_names = True
         for name in ("profile", "deployment", "lineage", "machine", "trust_root"):
             if name not in fields:
                 raise Unusable(f"the side's file lacks `{name}`")
@@ -137,7 +135,8 @@ class Side:
     def rotation(self, order: bytes | None) -> tuple[bytes, CompositeKey]:
         """The order and the new key pair of the rotation that runs, or that starts here.
 
-        A machine asks with one new key pair until it has an answer, and never with two (R9.6).
+        A machine asks with one new key pair until it has an answer, and never with two (R9.6). The
+        pair and its order become durable in one step, so that it can ask again after a crash.
         """
         with self.lock:
             pending = self.fields.get("rotation")
@@ -159,8 +158,7 @@ class Side:
             offered, held = check_floor(signed, issuer), self.floor
             if held and offered.sequence <= held.sequence:
                 return False
-            own = self.credential
-            if held and (why := offered.follows(held, {own.identity: own.epoch} if own else {})):
+            if held and (why := offered.follows(held)):
                 raise Refused("floor", why)
             self.update(floor=signed.encoded().hex())
             for channel in list(self.channels):
@@ -176,17 +174,6 @@ class Side:
         if rotated is not None:
             changes["rotation"] = None
         self.update(**changes)
-
-    def peer_credential(self, machine: bytes) -> bytes | None:
-        """The identity of the credential under which the side last met `machine`."""
-        value = self.fields.get("peers", {}).get(machine.hex())
-        return None if value is None else bytes.fromhex(value)
-
-    def remember_peer(self, peer: Machine) -> None:
-        with self.lock:
-            if self.peer_credential(peer.machine) != peer.identity:
-                known = {**self.fields.get("peers", {}), peer.machine.hex(): peer.identity.hex()}
-                self.update(peers=known)
 
     def admit(self, channel, though_refused: bool = False) -> None:
         """Count a channel among the open ones, if both credentials stand and its pool has a place.
