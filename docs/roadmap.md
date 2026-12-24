@@ -10,13 +10,15 @@ repository's history (`git show v0.4.0:docs/roadmap.md`).
 
 ## Where things stand
 
-**ManyTalk 0.9.1** (2026-12-23), the 0.9 series' patch release (D213), is the current release: both
-release gates passed but for the full baseline D207 leaves to 0.10.0 and one browser check that was
-itself at fault and is mended, and the administrator accepted it (D214). It fixes what 0.9.0 left: a
-cleanup runs whole and an accepted cancellation goes on, limits answer beside a cleanup that never
-ends, and six references that a collection could leave stale are held. 0.9.0 opened the series, whose theme is size: the symbol
-table and the method dictionaries are hashed (image format 2, ADR-038, ADR-039), and a heap that
-runs low says so before it is full (D200). The 0.9 series is the one supported series (D45).
+**ManyTalk 0.9.2** (2026-12-24), the 0.9 series' second patch release (D215), is the current release:
+both release gates passed but for the full baseline D207 leaves to 0.10.0 and one test's time budget
+on a loaded machine, which passed when repeated, and the administrator accepted it (D216). It fixes
+what a comparison of the specification with the code found: regions refuse allocation once sealed or
+handed over, a transaction takes returned authority only under a view with the return, and comparing
+deep or shared values neither crashes nor stalls. 0.9.1 made cleanups and cancellations whole.
+0.9.0 opened the series, whose theme is size: the symbol table and the method dictionaries are
+hashed (image format 2, ADR-038, ADR-039), and a heap that runs low says so before it is full
+(D200). The 0.9 series is the one supported series (D45).
 - **Platforms and formats:** macOS on Apple Silicon and Windows 11 on x86_64; image format 2,
   bytecode 2, runtime layout 12. An image of format 1 is refused (D201): rebuild it with
   `manytalk build`.
@@ -35,31 +37,18 @@ runs low says so before it is full (D200). The 0.9 series is the one supported s
 - **MCP:** `manytalk mcp`, `serve --mcp`, application projects and the Claude Code plugin
   `manytalk` with its guide ([ADR-035](adr/ADR-035-claude-code-mcp.md)).
 
-**On main since 0.9.1**, without a timed run or an optimization, each slice reviewed; 0.9.2 is cut
-from it (D215):
+**Released in 0.9.2** (the CHANGELOG's `[0.9.2]` has each), without an optimization (D211), each slice
+reviewed:
 - **Allocation under a selected region that is sealed or was handed over is refused**, and the
   refusal reaches the program (WS-RG; ADR-018); capabilities a program forged are refused with it.
 - **An attempt takes authority given back while it runs only under a view with the event** (WS-RA;
   ADR-019): the return of a borrow and of an allocation lease, and an actor's acceptance of a unit.
 - **Comparing values is linear in their stored size and needs no native stack** (WS-EQ; ADR-001).
 
-**Released in 0.9.1** (the CHANGELOG's `[0.9.1]` has each), without a timed run or an optimization
-(D211), each slice reviewed:
-- **`ensure:` runs its cleanup whole** (D209; WS-EN), however its receiver ended; not timed: three
-  more instructions a frame the interpreter pops, read with the next full baseline. About thirty
-  tests that looked twice are mended with it (WS-MT).
-- **An accepted cancellation goes on** after an error in its cleanup was handled outside it (D212;
-  WS-CX); ADR-003 names the sentence of the specification that decides each case.
-- **`evaluate`, `inspect`, `run_tests`, a browser tab and the test runner answer at their limits**
-  beside a cleanup that never ends, which nothing cuts off (WS-LIM; ADR-035's notes).
-- **A wake for nothing** ends neither a schedule script's hold nor a candidate's wait for its turn,
-  and the test runner's own flush turn stays out of a test's leftovers (WS-WK; ADR-011, ADR-020 and
-  ADR-022).
-- **Six references that a collection could leave stale** are roots now, five of them in every
-  release since 0.1.0. Two reviews looked for them: one ran every image test in a process of its own
-  with a collection at every first allocation, one listed every reference the compiler keeps over a
-  call that may collect and read those places. The Rust tests under the same stress were not run
-  through: most pass their time limits there.
+**Released in 0.9.1:** cleanups that run whole, a cancellation that goes on after an error in one,
+limits that answer beside a cleanup that never ends, wakes for nothing outlasted, and six stale
+references held. The CHANGELOG has it in short, and `git show v0.9.2:docs/roadmap.md` the slices one
+by one.
 
 **Released in 0.9.0:** the hashed symbol table and method dictionaries and a method cache of the
 image's size, low space, trusted slot reads in one locate, resized objects that carry their size,
@@ -77,9 +66,6 @@ The [README](../README.md) gives the status in short, a line per release.
 ## What comes next
 
 Each round starts on the administrator's word. Since D167 the JIT's slices run in D164's order.
-
-**0.9.2**, the patch release of what is above (D215): both release gates on its commit, then the
-administrator's acceptance.
 
 **0.10.0**, the changes to the Foundation that the administrator announced, and with them the
 next full §34.4 baseline (D207), about 5½ hours of a quiet machine. F-34.3-194's reference and the
