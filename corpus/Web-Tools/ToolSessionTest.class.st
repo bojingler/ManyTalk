@@ -3663,13 +3663,14 @@ ToolSessionTest >> testATabsCancelledTestRunIsAnsweredBesideACleanupThatNeverEnd
 
 { #category : #'support - cleanups' }
 ToolSessionTest >> evaluateOnceFree: aSession from: anId [
-	"The printString of 3 + 4 once aSession evaluates again after a turn it gave up: asked again, under the next id, as long as it is refused evaluatorBusy — the turn ends some steps after its cleanup."
+	"The printString of 3 + 4 once aSession evaluates again after a turn it gave up: asked again, under the next id, as long as it is refused evaluatorBusy — the turn ends some steps after its cleanup, or once a test runner in it left its test. That runner's grace is a sleep, and the reference executor's clock moves only while every process sleeps, so I sleep before I ask again."
 	| var id |
 	id := anId.
 	[ connection queue: '{"id": ', id printString, ', "op": "eval.evaluate", "args": {"source": "3 + 4"}}'.
 	self serve: aSession until: [ (self reply: id on: connection) notNil ].
 	(self reply: id on: connection) includesKey: 'result' ] whileFalse: [
 		self assert: 'evaluatorBusy' equals: (((self reply: id on: connection) at: 'error') at: 'tag').
+		SystemClock sleepMillis: 1.
 		id := id + 1 ].
 	^ ((self reply: id on: connection) at: 'result') at: 'printString'
 ]
