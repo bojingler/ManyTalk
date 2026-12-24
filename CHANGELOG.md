@@ -52,14 +52,28 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
   cancellation was enough too: accepted just after the selection, or the binding, it ran the cleanup
   blocks further out with the inner region still selected, or the inner value still bound. In 0.9.2
   and before.
+- **A borrow of shared storage that was lent on works, and its return opens the storage to nobody
+  but its lender** (§4.15.2, §4.15.4–4.15.6, §4.16.1; ADR-018's amendment on sub-leases of a
+  storage).
+  A child that holds an exclusive borrow of a `SharedStorage` with `delegation: #partition` can lend
+  the whole storage on to a child of its own. Until now the inner child got `AccessSuspended` for its
+  own reads and writes. When it had returned the storage, everybody could read and write the cells,
+  although the outer borrow was still live. Now the innermost holder reads and writes, everybody
+  else waits or gets `AccessSuspended`, and each return gives the cells back to the next holder
+  outside. The same holds inside a transaction: a closed child that has returned such a storage no
+  longer lets others read what the transaction has not committed. A program that relied on the open
+  storage now gets `AccessSuspended`; it can use `awaitAt:` and `awaitAt:put:`, or wait for the outer
+  child to end.
+- **A transaction notices when storage it had lent on comes back** (§3.4.1, §16.3; the same
+  amendment). The holder of an exclusive borrow of a `SharedStorage` could read other shared storage
+  in a transaction, get the cells back from a read-only borrow it had issued, write them and commit,
+  although what it had read was no longer current. The transaction now runs again, also when a closed
+  child of it makes the access. 0.9.2's entry on storage that comes back names this case as not
+  covered.
 
 ### Known limits
 
 Found while 0.9.2 was being tested, in 0.9.1 as well; 0.9.2's release page names them:
-- **An exclusively lent `SharedStorage` cannot be lent on exclusively** (§4.15.4). The holder of the
-  inner borrow is refused with `AccessSuspended` at its first access; if the program goes on after
-  that error, or the inner borrow returns unused, the storage is open to every process although the
-  outer borrow still holds. Lend it on read-only, or return the outer borrow first.
 - **A process that ends without claiming a transfer result does not cancel its producer** (§4.20.2,
   §4.20.4), which runs to its end. Send the receiver `abandon` before the process ends.
 - **A failure of a parallel collection inside another one is reported without its cause** (§19.11.9):

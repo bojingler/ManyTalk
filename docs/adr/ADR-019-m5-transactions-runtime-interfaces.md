@@ -4860,7 +4860,9 @@ Broader Level 0's chain is ordinary execution, not one view, and takes authority
 - The return of a read-only sub-lease of a `SharedStorage` whose cells the issuer itself holds under
   an ordinary exclusive grant (C.2). The holder's cells are `Granted`, a state without a version, so
   the return leaves nothing for the holder's attempt to compare: having read other shared storage
-  before the return, it can write the cells after it and commit a write skew.
+  before the return, it can write the cells after it and commit a write skew. (Covered since
+  ADR-018's amendment on sub-leases of a shared storage: the return records its position in the
+  holder's grant.)
 - A value another execution completes in place while the attempt holds a reference to it. The
   completion turns owner-only storage into immutable storage, which every execution may read, and
   records no position: the attempt can combine an older shared read with the completed contents.

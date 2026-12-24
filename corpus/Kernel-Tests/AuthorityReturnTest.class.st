@@ -330,6 +330,17 @@ AuthorityReturnTest >> arrivalsAt: aSymbol round: aString [
 ]
 
 { #category : #rounds }
+AuthorityReturnTest >> assertSubLeaseRound: aKind attempting: aSelector [
+	"The attempt that read the flag before the return and reached the storage after it ran again and
+	saw both from after it."
+	self
+		assert: #(1 1)
+		equals: (AuthorityReturnTest subLeaseRound: aKind attempting: aSelector).
+	self assert: 2 equals: (self arrivalsAt: #attemptRead round: aSelector).
+	self assert: 0 equals: (self arrivalsAt: #mixed round: aSelector)
+]
+
+{ #category : #rounds }
 AuthorityReturnTest >> borrowRound: aString setting: aNumber reading: aReading [
 	| region array footprint |
 	region := OwnedRegion create.
@@ -746,6 +757,126 @@ AuthorityReturnTest >> testALeaseTreeReturnedInAnAttempt [
 			{ first. array at: 1 } ] ].
 	self assert: #(1 1) equals: seen.
 	self assert: 2 equals: (self arrivalsAt: #attemptRead round: 'tree')
+]
+
+{ #category : #accesses }
+AuthorityReturnTest class >> childOfAChildReads: aStorage of: aFootprint [
+	^ (#(1)
+		parallelCollect: [ :i | self childReads: aStorage of: aFootprint ]
+		under: (BorrowRequest mode: #exclusive footprint: { aFootprint } delegation: #partition assignment: #each)) first
+]
+
+{ #category : #accesses }
+AuthorityReturnTest class >> childReads: aStorage of: aFootprint [
+	^ (#(1)
+		parallelCollect: [ :i | aStorage at: 1 ]
+		under: (BorrowRequest exclusiveEach: { aFootprint })) first
+]
+
+{ #category : #accesses }
+AuthorityReturnTest class >> childWrites: aStorage of: aFootprint [
+	^ (#(1)
+		parallelCollect: [ :i | aStorage at: 1 put: 1 ]
+		under: (BorrowRequest exclusiveEach: { aFootprint })) first
+]
+
+{ #category : #accesses }
+AuthorityReturnTest class >> holderReads: aStorage of: aFootprint [
+	^ aStorage at: 1
+]
+
+{ #category : #accesses }
+AuthorityReturnTest class >> holderWrites: aStorage of: aFootprint [
+	^ aStorage at: 1 put: 1
+]
+
+{ #category : #accesses }
+AuthorityReturnTest class >> readingChildReads: aStorage of: aFootprint [
+	^ (#(1) parallelCollect: [ :i | aStorage at: 1 ] under: (BorrowRequest readOnly: aFootprint)) first
+]
+
+{ #category : #rounds }
+AuthorityReturnTest class >> subLeaseRound: aKind attempting: aSelector [
+	"The holder of an exclusive borrow of a shared storage lends it on, aKind being #exclusive: or
+	#readOnly:, and begins an attempt; the sub-lease's holder sets the flag, writes the storage if it
+	may, and returns it. Then the attempt performs aSelector with the storage and its footprint.
+	Answers what the attempt saw: the flag and aSelector's answer."
+	| control storage flag |
+	control := SharedStorage managedSize: 1 initial: 0.
+	storage := control readWrite.
+	flag := SharedStorage size: 1 initial: 0.
+	^ TaskScope run: [ :outer |
+		(outer
+			fork: [ :mine | | footprint |
+				footprint := mine leases first footprint.
+				TaskScope run: [ :inner |
+					inner
+						fork: [ :theirs |
+							Checkpoint await: (self mark: #attemptRead round: aSelector).
+							flag at: 1 put: 1.
+							aKind = #exclusive: ifTrue: [ storage at: 1 put: 1 ].
+							theirs leases first return.
+							Checkpoint reach: (self mark: #givenBack round: aSelector) ]
+						under: (BorrowRequest perform: aKind with: footprint).
+					self
+						attemptRound: aSelector
+						flag: flag
+						reading: [ self perform: aSelector with: storage with: footprint ] ] ]
+			under: (BorrowRequest exclusive: control footprint delegation: #partition)) value ]
+]
+
+{ #category : #tests }
+AuthorityReturnTest >> testASubLeaseOfAStorageReturnsInTheAttemptOfAClosedChild [
+	"The access that meets the return is a closed child's, under a borrow within the transaction: the
+	cells came back to the transaction as a whole, so the child's view needs the return as its
+	parent's does. A read under an exclusive and under a read-only borrow, and a write; then a read
+	of a closed child's closed child, whose borrow stands two levels under the one the cells came
+	back to."
+	self assertSubLeaseRound: #exclusive: attempting: #childReads:of:.
+	self assertSubLeaseRound: #exclusive: attempting: #readingChildReads:of:.
+	self assertSubLeaseRound: #readOnly: attempting: #childWrites:of:.
+	self assertSubLeaseRound: #exclusive: attempting: #childOfAChildReads:of:
+]
+
+{ #category : #tests }
+AuthorityReturnTest >> testASubLeaseOfAStorageReturnsInTheHoldersAttempt [
+	"The cells the holder gets back carry no version, being its own: the return is found by its
+	position. A read-only sub-lease gives back the right to write alone: an attempt that read the
+	flag before it and writes the storage after it would stand on both sides of the return."
+	self assertSubLeaseRound: #exclusive: attempting: #holderReads:of:.
+	self assertSubLeaseRound: #readOnly: attempting: #holderWrites:of:
+]
+
+{ #category : #tests }
+AuthorityReturnTest >> testAReadFromBeforeALendingDoesNotOutliveItsReturns [
+	"An attempt of another process read one cell before the storage was lent and lent on; both
+	holders wrote, and both borrows returned. The cells come back above every version from before
+	the first of them, so the attempt cannot keep its read."
+	| control storage seen |
+	control := SharedStorage managedSize: 2 initial: 0.
+	storage := control readWrite.
+	seen := SharedStorage size: 2 initial: nil.
+	Task execute: [ | pair |
+		pair := AuthorityReturnTest attemptRound: 'lent' flag: storage reading: [ storage at: 2 ].
+		seen at: 1 put: (pair at: 1).
+		seen at: 2 put: (pair at: 2).
+		Checkpoint reach: #seenLent ].
+	Checkpoint await: #attemptReadlent.
+	TaskScope run: [ :outer |
+		outer
+			fork: [ :mine |
+				storage at: 1 put: 1.
+				TaskScope run: [ :inner |
+					inner
+						fork: [ storage at: 2 put: 1 ]
+						under: (BorrowRequest exclusive: mine leases first footprint) ].
+				nil ]
+			under: (BorrowRequest exclusive: control footprint delegation: #partition) ].
+	Checkpoint reach: #givenBacklent.
+	Checkpoint await: #seenLent.
+	self assert: 1 equals: (seen at: 1).
+	self assert: 1 equals: (seen at: 2).
+	self assert: 2 equals: (self arrivalsAt: #attemptRead round: 'lent')
 ]
 
 { #category : #tests }

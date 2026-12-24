@@ -399,16 +399,23 @@ fn ordinary_in_attempt<M: transactions::Mode>(
     op: Access,
 ) -> Out {
     if cells::has_grants(heap, storage) {
-        let decided = interp
-            .authority
-            .read()
-            .shared_verdict(&process.authority, storage, op);
+        let (decided, position) = {
+            let tables = interp.authority.read();
+            (
+                tables.shared_verdict(&process.authority, storage, op),
+                tables.storage_returned_since(&process.authority, storage, op),
+            )
+        };
         if mt_interp::local_grants::process_awaits_turn(process, decided.decider) {
             return Ok(interp.park_for_turn(process));
         }
         record_shared_verdict(process, storage, op, decided);
         match decided.verdict {
-            SharedVerdict::Admitted => {}
+            SharedVerdict::Admitted => {
+                if let Some(out) = take_cells_back::<M>(interp, heap, process, position) {
+                    return out;
+                }
+            }
             SharedVerdict::Suspended => {
                 return signal_well_known(
                     interp,
@@ -429,6 +436,31 @@ fn ordinary_in_attempt<M: transactions::Mode>(
         }
     }
     perform::<M>(interp, heap, process, call, (storage, i), op)
+}
+
+/// The attempt's access under a grant over cells that came back from what was lent on over them at
+/// clock position `position`, 0 for every other access (§3.4.1; ADR-018's amendment on sub-leases
+/// of a storage): under a view that contains the return, else the attempt retries. `None` to go
+/// on.
+fn take_cells_back<M: transactions::Mode>(
+    interp: &mut Interpreter,
+    heap: &mut Heap,
+    process: &mut Process,
+    position: u64,
+) -> Option<Out> {
+    if position == 0 {
+        return None;
+    }
+    let taken = M::access(&mut process.attempt).takes_cells_back(&interp.authority, heap, position);
+    match taken {
+        Ok(()) => None,
+        Err(conflict) => Some(mode_failed(
+            interp,
+            heap,
+            process,
+            ModeFault::Conflict(conflict),
+        )),
+    }
 }
 
 /// The text of the `OwnershipError` of an access a grant of the accessor's own transaction
@@ -856,13 +888,14 @@ fn await_in_attempt<M: transactions::Mode>(
         // The ancestry first: the ledger's lock and the tables' never nest.
         let ancestry = interp.ledger.structured_ancestry(Pid(process.pid));
         let scheduled = is_scheduled(interp, process);
-        let (decided, at_once) = {
+        let (decided, at_once, position) = {
             let tables = interp.authority.read();
             let decided = tables.shared_verdict(&process.authority, storage, op);
             let at_once = decided.verdict == SharedVerdict::Suspended
                 && (!scheduled
                     || tables.suspended_by_ancestry(&process.authority, storage, op, &ancestry));
-            (decided, at_once)
+            let position = tables.storage_returned_since(&process.authority, storage, op);
+            (decided, at_once, position)
         };
         // ADR-020 J.3 (slice WS-F4.2): a candidate's verdict decided by a preceding position.
         if mt_interp::local_grants::process_awaits_turn(process, decided.decider) {
@@ -881,7 +914,11 @@ fn await_in_attempt<M: transactions::Mode>(
             SharedVerdict::Suspended => Some(at_once),
         };
         match suspended {
-            None => {}
+            None => {
+                if let Some(out) = take_cells_back::<M>(interp, heap, process, position) {
+                    return out;
+                }
+            }
             Some(true) => {
                 return signal_well_known(
                     interp,
