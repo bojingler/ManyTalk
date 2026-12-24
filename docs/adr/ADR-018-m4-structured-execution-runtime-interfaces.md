@@ -4807,6 +4807,49 @@ retired with its new owner is selected as a region that admits nothing.
 selection: a concatenation's and `printString`'s builder, and the argument Array of `send:with:`.
 An error whose message is built that way in such a region is therefore reported as the refusal.
 
+**Reports from a handler (the review of the slice).** A handler runs on the signaller's stack,
+before the selection is left, so in such a region its own allocations are refused, and one that
+reported a failure lost it: `TestResult >> runCase:` let the refusal out of the run, an evaluation
+answered `RegionSealed` in place of the failure. The code that reports on a program's code now
+builds the report inside `AllocationDomain select: nil during: [ … ]`, around the report alone,
+never around the program's code, its handlers or its cleanups: `TestResult >> runCase:`,
+`TestRunner class >> runCase:selector:stackInto:`, the texts of `assert:equals:`, `should:raise:`
+and `shouldnt:raise:`, `ToolSession`'s `evaluationFailure:warnings:`, `failureText:` and
+`printStringOf:`, and `PackageManager`'s report on a class-side `initialize` that failed. The
+failure an actor's turn, a task or a structured child reports is encoded by the runtime and was
+kept already. A program's own handler is not helped: it selects the default domain itself, and it
+makes an exception set before the block, since `,` allocates it. `Warning >> defaultAction` writes
+on the `Transcript` under the program's selection and is refused there.
+
+**The runtime's own objects (§4.17.1, §4.11.2, §28.2; the same review).** `transferUnitDefine` read
+the region from the descriptor in the handle's slot, asking for the classes alone. An `OwnedRegion`
+and a `RegionDescriptor` made by `basicNew` and filled by `instVarAt:put:` therefore sealed the
+process's home region, and sending the unit handed it to an actor. The sender's next exception lay
+in a region the sender could not write, so `begin_signal` was refused; `fault` built that refusal in
+the same region and signalled it in the same native call, and so on until the native stack ended. No
+way to that recursion was found without a forged object: a program holds no handle, control or
+descriptor of its home region, and an exception it made in a region it gave away is refused once,
+the refusal being made at home. `define:` now takes the region from the control the handle holds,
+which must be runtime-protected, and requires the descriptor to be that control's own
+(`Interpreter::owned_region_parts`). The same question was asked of every primitive that takes an
+object the runtime made; these had omitted it and ask now, each with one comparison of the tag, for
+`Tag::RUNTIME` on a handle and `Tag::VALUE` on a read-only descriptor:
+
+- `transferUnitUnseal`, the unit of `transferResultCreate`, and a `TransferResult` in an envelope or
+  at a settlement (`transfer_unit_parts`, `transfer_result_parts`);
+- the `TransferReceiver` of `actorSend`; `actorMessageSelector` and `actorMessageRun`; `actorClose`,
+  `actorState` and `actorControlReference` for an `ActorControl`; `childAuthorityAt`;
+- every use of a `FootprintDescriptor` (`footprint_of`, `footprintRelease`) and `regionIsSealed`;
+- the destination of an `AllocationRequest`, which read any object with a slot as a descriptor: an
+  Integer there ended the run, and a `RegionControl` was taken for a region. Both are
+  `InvalidArgument`; `into:` takes an `OwnedRegion` or a `RegionDescriptor`, as it is documented.
+
+Two properties remain. The boundary engine admits an instance of a protocol class by its class
+before it looks at the tag, so a forged one crosses a boundary; the primitives refuse it there, and
+its slots stay its maker's. The walk over a union's parts has no bound of its depth: 60 000 unions
+nested in each other, which a program can make without forging anything, end the native stack;
+20 000 do not.
+
 No layout and no image format changes. Allocation by an owner into a region it has lent as a whole
 is not part of this amendment.
 

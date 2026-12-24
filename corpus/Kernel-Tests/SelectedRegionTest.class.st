@@ -14,7 +14,10 @@ allocation went into the new owner's region.
 
 The tests make what they need in the region's block, their logs above all, before they select it.
 A unit is out of its sender's hands when the send returns, in escrow or with the actor, so the
-tests of a hand-over wait for no turn unless they say so."
+tests of a hand-over wait for no turn unless they say so.
+
+The tests of nested selections leave an inner selection by every exit: its end, an exception and
+retry, ^, and a cancellation."
 Class {
 	#name : #SelectedRegionTest,
 	#superclass : #TestCase,
@@ -223,6 +226,37 @@ SelectedRegionTest >> testChildrenAreNotAcceptedIntoASealedRegion [
 ]
 
 { #category : #'tests - sealed' }
+SelectedRegionTest >> testACollectionsResultIsRefusedThoughItsChildrenAllocateElsewhere [
+	"§4.21.2: private children may run while the selected region is sealed, or gone, since they
+	allocate in regions of their own; parallelCollect: allocates its result where its invoker does
+	(§4.12.2), so it is refused, before a child has started."
+	| region log outcomes array plan receiver arguments slots var unit |
+	log := SharedStorage size: 2 initial: 0.
+	slots := SharedStorage size: 8 initial: 0.
+	receiver := self recorder: slots.
+	outcomes := Array new: 5.
+	arguments := Array new: 1.
+	array := Array with: 1 with: 2.
+	plan := AllocationRequest private.
+	region := OwnedRegion create.
+	region allocateDuring: [ | root |
+		root := Array with: #payload.
+		unit := TransferUnit define: region.
+		outcomes at: 1 put: (self class outcomeOf: [
+			array parallelCollect: [ :each | SelectedRegionTest startChild: each in: log ] under: plan ]).
+		outcomes at: 2 put: (log at: 1) + (log at: 2).
+		unit unseal.
+		outcomes at: 3 put: (self class outcomeOf: [
+			array parallelCollect: [ :each | each ] under: plan ]).
+		arguments at: 1 put: (TransferResult root: root unit: (TransferUnit define: region)).
+		receiver send: #receive: withArguments: arguments.
+		outcomes at: 4 put: (self class outcomeOf: [
+			array parallelCollect: [ :each | SelectedRegionTest startChild: each in: log ] under: plan ]).
+		outcomes at: 5 put: (log at: 1) + (log at: 2) ].
+	self assert: #(#RegionSealed 0 #made #OwnershipError 0) equals: outcomes
+]
+
+{ #category : #'tests - sealed' }
 SelectedRegionTest >> testATransactionIsRefusedInASealedRegion [
 	"§4.12.2 Transactions: the binding and the allocations are transactional; the refusal is the
 	transaction's failure, and the selection is in force after it."
@@ -373,6 +407,78 @@ SelectedRegionTest >> testASelectionComesBackWhenItsRegionWasHandedOverMeanwhile
 		outcomes at: 3 put: (self class outcomeOf: [ Array new: 1 ]) ].
 	self assert: #(#made true #OwnershipError) equals: outcomes.
 	self assert: AllocationDomain current isNil
+]
+
+{ #category : #fixture }
+SelectedRegionTest >> returnFrom: inner sealing: outer noting: anArray [
+	"Leave the selection of inner, inside that of outer, by ^ from the innermost block, outer sealed
+	there; note in anArray what an ensure: block between the two meets."
+	outer allocateDuring: [
+		[ inner allocateDuring: [ TransferUnit define: outer. ^ #returned ] ]
+			ensure: [
+				anArray at: 1 put: AllocationDomain current == outer control.
+				anArray at: 2 put: (self class outcomeOf: [ Array new: 1 ]) ] ].
+	^ #ended
+]
+
+{ #category : #'tests - nested selections' }
+SelectedRegionTest >> testAReturnThroughNestedSelectionsRestoresEach [
+	"§4.12.2 Exit: ^ through both selections gives the outer region back, sealed meanwhile, to the
+	cleanup between them, and the default domain to the caller."
+	| log |
+	log := Array new: 2.
+	self assert: #returned equals: (self returnFrom: OwnedRegion create sealing: OwnedRegion create noting: log).
+	self assert: #(true #RegionSealed) equals: log.
+	self assert: AllocationDomain current isNil
+]
+
+{ #category : #'tests - nested selections' }
+SelectedRegionTest >> testAnExceptionThroughANestedSelectionRestoresTheOuterOne [
+	"A handler between the selections runs under the inner one, which is left when it returns or
+	retries: the block evaluated again runs under the outer region, sealed meanwhile."
+	| outer inner log |
+	log := Array new: 4.
+	outer := OwnedRegion create.
+	inner := OwnedRegion create.
+	outer allocateDuring: [ | var runs |
+		runs := 0.
+		[
+			runs := runs + 1.
+			runs = 1
+				ifTrue: [ inner allocateDuring: [ TransferUnit define: outer. Error signal ] ]
+				ifFalse: [
+					log at: 2 put: AllocationDomain current == outer control.
+					log at: 3 put: (self class outcomeOf: [ Array new: 1 ]) ] ]
+			on: Error
+			do: [ :e | log at: 1 put: AllocationDomain current == inner control. e retry ].
+		log at: 4 put: runs ].
+	self assert: #(true true #RegionSealed 2) equals: log.
+	self assert: AllocationDomain current isNil
+]
+
+{ #category : #'tests - nested selections' }
+SelectedRegionTest >> testACancellationInANestedSelectionRestoresTheOuterOne [
+	"§8.5: the cleanup between the selections runs under the outer region, sealed meanwhile, and is
+	refused an allocation; the task ends cancelled. The task tells when it is inside both, and
+	yields until the cancellation reaches it."
+	| log task |
+	log := SharedStorage size: 3 initial: 0.
+	task := Task execute: [ | outer inner |
+		outer := OwnedRegion create.
+		inner := OwnedRegion create.
+		outer allocateDuring: [
+			[ inner allocateDuring: [
+				TransferUnit define: outer.
+				log at: 1 put: 1.
+				[ true ] whileTrue: [ Processor yield ] ] ]
+				ensure: [
+					log at: 2 put: AllocationDomain current == outer control.
+					log at: 3 put: (SelectedRegionTest outcomeOf: [ Array new: 1 ]) ] ] ].
+	[ (log at: 1) = 1 ] whileFalse: [ Processor yield ].
+	task cancel.
+	self assert: task awaitOutcome isCancelled.
+	self assert: (log at: 2).
+	self assert: #RegionSealed equals: (log at: 3)
 ]
 
 { #category : #'tests - nested selections' }

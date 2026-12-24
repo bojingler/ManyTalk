@@ -19,8 +19,11 @@ what a future answers are no members of a region and are made as ever, and an ex
 process's default domain then, so that a refusal can be signalled and handled. Everything else is
 refused, whoever's code asks for it: printString and a concatenation, whose builder is allocated,
 and the Array that send:with: makes of its argument. Make such an Array before define: and pass it
-to send:withArguments:. A handler runs before the selection is left, one outside the block too
-(Exception return: leaves it).
+to send:withArguments:. The set of on: RegionSealed, OwnershipError do: is allocated as well: a
+handler for it written inside the block is refused before the protected block starts, so make the
+set before (refusals := RegionSealed, OwnershipError) and write on: refusals do: inside. A handler
+runs before the selection is left, one outside the block too (Exception return: leaves it); one that
+reports a failure does so in the default domain, AllocationDomain select: nil during: [ ... ].
 
 I have no instances; OwnedRegion allocateDuring: is the usual entry point."
 Class {

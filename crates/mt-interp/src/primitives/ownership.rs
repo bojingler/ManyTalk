@@ -242,6 +242,49 @@ fn control_region(
     Ok(u32::try_from(id).ok().map(RegionId))
 }
 
+impl Interpreter {
+    /// The region a `RegionDescriptor` the runtime made names, `None` for anything else (slice
+    /// WS-RG; §28.2). Its constructors leave a descriptor read-only (`Tag::VALUE`), which no
+    /// program can give an instance of the class: a `RegionDescriptor basicNew` whose id its maker
+    /// wrote — another region's, the home region's — is none.
+    pub fn region_of_descriptor(&self, heap: &Heap, descriptor: Oop) -> Option<RegionId> {
+        if !descriptor.is_reference()
+            || heap.tag(descriptor) != Tag::VALUE
+            || self.global_class(heap, global_names::REGION_DESCRIPTOR)
+                != heap.class_index_of(descriptor)
+            || heap.len(descriptor) < region_descriptor_object::PLACEHOLDER_REGION_ID + 1
+        {
+            return None;
+        }
+        let id = rt_int(
+            heap,
+            descriptor,
+            region_descriptor_object::PLACEHOLDER_REGION_ID,
+        );
+        u32::try_from(id.ok()?).ok().map(RegionId)
+    }
+
+    /// The region an `OwnedRegion` stands for and its `RegionDescriptor`, both from the
+    /// `RegionControl` it holds, `None` unless the runtime made that control and the descriptor
+    /// beside it is the control's own (slice WS-RG; §4.17.1, §28.2). The handle itself is an
+    /// ordinary object of its owner, whose slots the owner may write, so what it names is decided
+    /// by the runtime-protected control (`control_region`): a handle made by `basicNew`, or a
+    /// real one given another descriptor, names no region its control does not.
+    pub fn owned_region_parts(&self, heap: &Heap, owned: Oop) -> Option<(RegionId, Oop)> {
+        if !self.is_instance_of_well_known(heap, owned, well_known_classes::OWNED_REGION)
+            || heap.len(owned) <= owned_region_object::PLACEHOLDER_CONTROL
+        {
+            return None;
+        }
+        let slot = |object, index| rt_slot(heap, object, index).ok();
+        let control = slot(owned, owned_region_object::PLACEHOLDER_CONTROL)?;
+        let region = control_region(self, heap, control).ok()??;
+        let descriptor = slot(control, rc::PLACEHOLDER_DESCRIPTOR)?;
+        (slot(owned, owned_region_object::PLACEHOLDER_DESCRIPTOR)? == descriptor)
+            .then_some((region, descriptor))
+    }
+}
+
 /// `RegionControl >> descriptor`.
 pub fn region_control_descriptor(
     interp: &mut Interpreter,
@@ -267,17 +310,7 @@ pub fn region_is_sealed(
     process: &mut Process,
     call: &PrimCall,
 ) -> Out {
-    let descriptor = call.receiver(process);
-    if interp.global_class(heap, global_names::REGION_DESCRIPTOR) != heap.class_index_of(descriptor)
-    {
-        return Ok(PrimResult::Fail);
-    }
-    let id = rt_int(
-        heap,
-        descriptor,
-        region_descriptor_object::PLACEHOLDER_REGION_ID,
-    )?;
-    let Some(id) = u32::try_from(id).ok().map(RegionId) else {
+    let Some(id) = interp.region_of_descriptor(heap, call.receiver(process)) else {
         return Ok(PrimResult::Fail);
     };
     // A retired region (ADR-018 G.3) answers what it answered when it retired — sealed or not
@@ -573,8 +606,12 @@ fn unsealed_or_signal(
 }
 
 /// The footprint id a `FootprintDescriptor` carries, `None` for anything else.
+///
+/// Slice WS-RG: a descriptor the runtime made. Every constructor leaves it read-only
+/// (`Tag::VALUE`), so a `FootprintDescriptor basicNew:` naming a real footprint's id beside a
+/// target, a region or parts of its maker's choice describes nothing (§4.11.2, §28.2).
 fn footprint_of(interp: &Interpreter, heap: &Heap, oop: Oop) -> Option<FootprintId> {
-    if !oop.is_reference() {
+    if !oop.is_reference() || heap.tag(oop) != Tag::VALUE {
         return None;
     }
     let class = interp.global_class(heap, global_names::FOOTPRINT_DESCRIPTOR)?;

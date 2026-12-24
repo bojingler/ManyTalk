@@ -1548,16 +1548,20 @@ PackageManager >> abandoned: aClass by: anError since: anEpoch advances: anInteg
 	text — and C.8's sentence when ADR-011 E.3 refused a class-side store of a fresh identity
 	object, which passes at boot and not at run time. The unbound class is announced as
 	#classDeclared, covering the anInteger advances its definition and installations made from
-	anEpoch, so that the notifier counts them (slice WS-MV1)."
-	| refusal |
-	SystemChangeNotifier notify: (SystemChange kind: #classDeclared ofClass: aClass since: anEpoch advances: anInteger).
-	refusal := self refusalFor: anError concerning: nil.
-	(anError isKindOf: BoundaryViolation) ifFalse: [ ^ refusal ].
-	^ CodeChangeRefusal
-		tag: #refused
-		text: refusal text , '; ' , self class classSideStateText
-		reason: refusal reason
-		properties: nil
+	anEpoch, so that the notifier counts them (slice WS-MV1). Built in the turn's default
+	allocation domain: initialize's handler runs under the domain initialize selected, and a region
+	it sealed or handed over refuses every allocation (section 4.12.2)."
+	^ AllocationDomain select: nil during: [ | refusal |
+		SystemChangeNotifier notify: (SystemChange kind: #classDeclared ofClass: aClass since: anEpoch advances: anInteger).
+		refusal := self refusalFor: anError concerning: nil.
+		(anError isKindOf: BoundaryViolation)
+			ifFalse: [ refusal ]
+			ifTrue: [
+				CodeChangeRefusal
+					tag: #refused
+					text: refusal text , '; ' , self class classSideStateText
+					reason: refusal reason
+					properties: nil ] ]
 ]
 
 { #category : #defining }
