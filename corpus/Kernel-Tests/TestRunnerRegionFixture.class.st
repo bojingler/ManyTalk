@@ -2,10 +2,12 @@
 region that admits no allocation (spec §4.12.2, §4.17; ADR-018's notes of slice WS-RG): the
 handlers that record its outcome run on its stack, under its selection. Each test passes when
 TestRunnerFixture is not armed — which is how manytalk test meets it — and, when TestRunnerTest arms
-it, ends in its own way inside a region it sealed, or inside one it handed over to an actor."
+it, ends in its own way inside a region it sealed, or inside one it handed over to an actor.
+testSignalsTheErrorItWasGiven signals the exception signalling: gave it, for SelectedRegionTest."
 Class {
 	#name : #TestRunnerRegionFixture,
 	#superclass : #TestCase,
+	#instVars : [ 'error' ],
 	#category : 'Kernel-Tests'
 }
 
@@ -34,6 +36,16 @@ TestRunnerRegionFixture >> whenArmedInARegionHandedOver: aBlock [
 		arguments at: 1 put: (TransferResult root: root unit: (TransferUnit define: region)).
 		receiver send: #receive: withArguments: arguments.
 		aBlock value ]
+]
+
+{ #category : #fixture }
+TestRunnerRegionFixture >> signalling: anException [
+	error := anException
+]
+
+{ #category : #tests }
+TestRunnerRegionFixture >> testSignalsTheErrorItWasGiven [
+	error isNil ifFalse: [ error signal ]
 ]
 
 { #category : #tests }

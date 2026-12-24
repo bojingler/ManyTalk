@@ -59,8 +59,8 @@
 //! failed before the slice; the doits run under both executors and both Level 0 forms.
 //!
 //! WS-RG (§4.17.1, §4.11.2, §28.2): the primitives that take a capability or a descriptor the
-//! runtime made — of regions, transfer units and results, footprints, receivers, actors, messages
-//! and children — and asked only for its class. Each takes the runtime's own object now: a
+//! runtime made — of regions, transfer units and results, footprints, receivers, actors, messages,
+//! children and processes — and asked only for its class. Each takes the runtime's own object now: a
 //! runtime-protected one, or a read-only descriptor of one of the runtime's classes, neither of
 //! which a program can make. An `OwnedRegion` is its owner's own object, so `define:` decides by
 //! the control the handle holds and by that control's descriptor. The first test's doit ended the
@@ -1044,6 +1044,43 @@ fn an_allocation_request_names_a_region_the_runtime_described() {
         ),
         "#(#ScopeFailure #ScopeFailure #ScopeFailure 2 2)",
         "an allocation lease names a region by the runtime's descriptor",
+    );
+}
+
+#[test]
+fn an_allocation_request_for_a_shared_region_is_refused_as_not_owned() {
+    // A `SharedRegion` and its descriptor name a region that is nobody's to lease: the acceptance
+    // answers `OwnershipError`. A forged one, or no region at all, is no destination.
+    check_everywhere(
+        "| into | into := [ :destination | [ TaskScope run: [ :scope | \
+             (scope fork: [ 1 ] under: (AllocationRequest into: destination named: #x)) value ] ] \
+             on: Error do: [ :e | e return: (e messageText substrings: ' ') last ] ]. \
+         (OrderedCollection new) add: (into value: SharedRegion create); \
+             add: (into value: SharedRegion create descriptor); \
+             add: (into value: (SharedRegion basicNew: 8)); add: (into value: 5); asArray",
+        "#('OwnershipError' 'OwnershipError' 'InvalidArgument' 'InvalidArgument')",
+        "a lease of a shared region is refused for its ownership",
+    );
+}
+
+#[test]
+fn a_forged_process_answers_no_name() {
+    // The boundary engine admits a `Process` by its class (ADR-018 I.1), so a `Process basicNew:`
+    // crosses into a future; there `name` answered the object its maker kept in the slot, which
+    // the future's process does not own. The runtime's own processes answer, across futures too.
+    check_everywhere(
+        "| fake kept outcome | fake := Process basicNew: 16. kept := Array with: 42. \
+         1 to: 16 do: [ :i | fake basicAt: i put: kept ]. \
+         outcome := [ :block | block on: Error do: [ :e | e return: e class name ] ]. \
+         { outcome value: [ [ fake name ] future value ]. outcome value: [ fake name ]. \
+           outcome value: [ Process basicNew name ]. \
+           outcome value: [ [ fake name: 'x' ] future value ]. \
+           outcome value: [ [ Processor activeProcess name: 'x'. \
+               Processor activeProcess name ] future value ]. \
+           outcome value: [ [ Processor activeProcess name: 'y'. \
+               Processor activeProcess ] future value name ] }",
+        "#(#Error #Error #Error #OwnershipError 'x' 'y')",
+        "a name is read of the runtime's own process objects",
     );
 }
 

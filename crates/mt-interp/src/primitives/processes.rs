@@ -3,8 +3,8 @@
 
 use mt_authority::AccessFault;
 use mt_bytecode::layout::block;
-use mt_core::Oop;
 use mt_core::layout::{context, process_object, well_known_classes};
+use mt_core::{Oop, Tag};
 use mt_heap::Heap;
 use mt_process::Process;
 
@@ -43,8 +43,13 @@ pub fn process_yield(
     ret(call.receiver(process))
 }
 
+/// Whether `oop` is a `Process` the runtime made: runtime-protected, as each constructor of one
+/// allocates it (slice WS-RG; §28.2). The boundary engine admits the class, so a `Process
+/// basicNew:` crossed to another process, which read there what its maker kept in it.
 fn is_process(interp: &Interpreter, heap: &Heap, oop: Oop) -> bool {
     interp.is_instance_of_well_known(heap, oop, well_known_classes::PROCESS)
+        && heap.len(oop) >= process_object::SLOT_COUNT
+        && heap.tag(oop) == Tag::RUNTIME
 }
 
 /// `Process >> name`.

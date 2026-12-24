@@ -32,7 +32,7 @@ pub mod concurrency;
 mod exceptions;
 mod numbers;
 mod objects;
-mod ownership;
+pub(crate) mod ownership;
 mod processes;
 mod speculative;
 mod system;
@@ -1642,6 +1642,14 @@ pub static PRIMITIVES: &[PrimitiveEntry] = &[
         objects::object_is_shared,
     )
     .safe(),
+    // Slice WS-RG, last so that no row's index moves: whether the selected domain admits an
+    // allocation now, `AllocationDomain reporting:`'s question.
+    entry(
+        "allocationDomainAdmits",
+        E::ProcessState,
+        ownership::allocation_domain_admits,
+    )
+    .safe(),
 ];
 
 /// The primitive registry of one interpreter (ADR-011 C.4): the tables in order, every name
@@ -2490,7 +2498,8 @@ mod tests {
         // `transactionStats` and `jitStats`, the session's transaction totals and the JIT's
         // reading (ADR-019 N, ADR-036 as amended); slice WS-LS1's `lowSpaceStats`, the heap's
         // low-space levels (ADR-032 E.11); slice WS-M2's `methodCacheStats`, the method cache's
-        // sets in force (ADR-039 I).
+        // sets in force (ADR-039 I); slice WS-RG's `allocationDomainAdmits`, whether the selected
+        // domain admits an allocation.
         assert_eq!(
             PRIMITIVES.len(),
             137 + 20
@@ -2516,6 +2525,7 @@ mod tests {
                 + 1
                 + 2
                 + 2
+                + 1
                 + 1
                 + 1
         );

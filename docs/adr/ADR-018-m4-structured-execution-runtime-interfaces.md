@@ -4811,14 +4811,24 @@ An error whose message is built that way in such a region is therefore reported 
 before the selection is left, so in such a region its own allocations are refused, and one that
 reported a failure lost it: `TestResult >> runCase:` let the refusal out of the run, an evaluation
 answered `RegionSealed` in place of the failure. The code that reports on a program's code now
-builds the report inside `AllocationDomain select: nil during: [ … ]`, around the report alone,
-never around the program's code, its handlers or its cleanups: `TestResult >> runCase:`,
+builds the report inside `AllocationDomain reporting: [ … ]`, around the report alone, never around
+the program's code, its handlers or its cleanups. `reporting:` evaluates its block once: under the
+selection where that admits allocations, exactly as before, and in the process's default domain only
+where it refuses them. It asks first, with the primitive `allocationDomainAdmits`
+(`AllocationDomain admitsAllocation`), which answers by the decision each allocation takes
+(`Interpreter::selected_target`) and adds nothing to the path of an allocation. The condition
+matters because a report prints the program's objects, and a `printOn:` may keep a collection it
+makes in its receiver: made at home while the region admits allocations, as the slice's first form
+did, that collection made the region's unit impossible to send (`BoundaryViolation`). In a sealed
+region this remains: the collection cannot be made in the region, the owner may still store it
+there, and the unit is refused with `BoundaryViolation` while the slot holds it; 0.9.1 did not
+finish such a report. `reporting:` is used by `TestResult >> runCase:`,
 `TestRunner class >> runCase:selector:stackInto:`, the texts of `assert:equals:`, `should:raise:`
 and `shouldnt:raise:`, `ToolSession`'s `evaluationFailure:warnings:`, `failureText:` and
 `printStringOf:`, and `PackageManager`'s report on a class-side `initialize` that failed. The
 failure an actor's turn, a task or a structured child reports is encoded by the runtime and was
-kept already. A program's own handler is not helped: it selects the default domain itself, and it
-makes an exception set before the block, since `,` allocates it. `Warning >> defaultAction` writes
+kept already. A program's own handler uses `reporting:` the same way, and it makes an exception set
+before the block, since `,` allocates it. `Warning >> defaultAction` writes
 on the `Transcript` under the program's selection and is refused there.
 
 **The runtime's own objects (§4.17.1, §4.11.2, §28.2; the same review).** `transferUnitDefine` read
@@ -4840,15 +4850,21 @@ object the runtime made; these had omitted it and ask now, each with one compari
 - the `TransferReceiver` of `actorSend`; `actorMessageSelector` and `actorMessageRun`; `actorClose`,
   `actorState` and `actorControlReference` for an `ActorControl`; `childAuthorityAt`;
 - every use of a `FootprintDescriptor` (`footprint_of`, `footprintRelease`) and `regionIsSealed`;
+- `processName`, which the boundary engine's admission of a `Process basicNew:` by its class let
+  read in another process what its maker kept in the slot (0.9.1 too);
 - the destination of an `AllocationRequest`, which read any object with a slot as a descriptor: an
   Integer there ended the run, and a `RegionControl` was taken for a region. Both are
-  `InvalidArgument`; `into:` takes an `OwnedRegion` or a `RegionDescriptor`, as it is documented.
+  `InvalidArgument`; `into:` takes an `OwnedRegion` or a `RegionDescriptor`, as it is documented. A
+  `SharedRegion`, which names a region nobody can lease, is `OwnershipError` as before.
 
 Two properties remain. The boundary engine admits an instance of a protocol class by its class
-before it looks at the tag, so a forged one crosses a boundary; the primitives refuse it there, and
-its slots stay its maker's. The walk over a union's parts has no bound of its depth: 60 000 unions
-nested in each other, which a program can make without forging anything, end the native stack;
-20 000 do not.
+before it looks at the tag, so a forged one crosses a boundary. Read class by class, every primitive
+that takes one of the admitted classes and reads its slots asks for the runtime's own object, or
+compares it with the active process: the slots of a forged one stay its maker's. A method of the
+class that reads its instance variables by bytecodes, as `Outcome`'s do, goes through the barrier,
+which refuses another process's object. The walk over a union's parts has no bound of its depth:
+60 000 unions nested in each other, which a program can make without forging anything, end the
+native stack; 20 000 do not.
 
 No layout and no image format changes. Allocation by an owner into a region it has lent as a whole
 is not part of this amendment.

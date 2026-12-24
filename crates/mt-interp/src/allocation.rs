@@ -370,9 +370,12 @@ impl Interpreter {
         let source = field(ar::SOURCE);
         let mut resolved = if destination != nil && !destination.is_null() {
             // Slice WS-RG: a descriptor the runtime made. Before it any object of one slot was
-            // read as one, and an Integer ended the run with a panic.
+            // read as one, and an Integer ended the run with a panic. A `SharedRegion` names its
+            // region, which the acceptance refuses (`OwnershipError`) as it does its descriptor's.
+            let shared = || crate::primitives::ownership::shared_region_of(self, heap, destination);
             let region = self
                 .region_of_descriptor(heap, destination)
+                .or_else(|| shared().ok().flatten())
                 .ok_or(malformed("the destination is a RegionDescriptor"))?;
             AllocationGrantRequest::into(holder, region)
         } else {
