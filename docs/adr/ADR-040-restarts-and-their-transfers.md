@@ -154,8 +154,8 @@ has no live frame.
 (ADR-041's declaration, `nil` for a local restart), `isOfferable`, `isStandard`,
 `abandonsTransaction`. It names no block and no activation.
 
-The primitive `exceptionRestarts` answers the application's restarts as rows; the corpus puts the
-standard restart in front and makes the values. `abandonsTransaction` is true when an abort boundary
+The primitive `exceptionRestarts` answers the application's restarts as rows, one for each name; the
+corpus puts the standard restart in front and makes the values. `abandonsTransaction` is true when an abort boundary
 lies between the restart's frame and the signal's frame. A transaction that the handler entered
 since lies above the signal's frame and is not counted (§18.5). The primitive reads no slot of the
 exception, so an exception of another process answers `CannotReturn` and not `OwnershipError`
@@ -186,7 +186,8 @@ After step 5 the stack is that of the establishment point: the handler that chos
 can establish it anew.
 
 `RestartSelectionError` is an `Error` with a typed escape schema (`messageText`, `restartName`). The
-runtime finds it by name, as it finds `TransactionBoundaryError`: no well-known position is taken.
+corpus signals it: the primitive answers `nil` for a name that is not there and the parameter count
+for a wrong number of arguments, so the runtime needs neither the class nor a well-known position.
 
 ### F. A transfer that leaves transactions
 
@@ -299,9 +300,12 @@ receiving label and answers the final operands or the refusal. The body is `mt-t
 |---|---|---|
 | `restartMarker` | `BlockClosure >> privateWithRestart:report:offering:do:` | pure |
 | `exceptionRestarts` | `Exception >> primRestarts` | process state |
-| `restartInvoke` | `Exception >> primInvokeRestart:withArguments:` | process state |
+| `restartInvoke` | `Exception >> primInvokeRestart:withArguments:standard:` | process state |
 | `exceptionPass` | `Exception >> pass` | process state |
-| `exceptionAnswer` | `Exception >> primAnswer:`, the value of a default action after `pass` | process state |
+| `exceptionAnswer` | `Exception >> primAnswer:`, the value of a default action after `pass` or `outer` | process state |
+
+`exceptionOuter` stays and moves to `Exception >> primOuter`, which `outer` sends for a resumable
+exception.
 
 `mt-process` gains `Marker::Restart`, `Marker::DefaultAction { pass }`, `Pending::Restart` and the
 flag `pass` in `HandlerSearch` and `HandlerRun`. The object header, the bytecode (version 2), the
@@ -312,8 +316,8 @@ image format and the runtime layout do not change through this decision.
 | Stage | Builds | Files | Needs |
 |---|---|---|---|
 | R2 | A to E, without step 3 of E | `mt-process` `frame.rs`, `lib.rs`; `mt-interp` `unwind.rs`, `send.rs`, `primitives/exceptions.rs`, `primitives/mod.rs`; `corpus/Kernel-Exceptions`, `PRIMITIVES.md` | the walk of C |
-| R3a | F.1 without blocks, F.4 for completions, F.5, F.6, F.7 | `mt-interp` `transactions.rs`, `unwind.rs`, `primitives/exceptions.rs`; `mt-tx` | the walk of C |
-| R3b | F.2; F.4 for restarts | `mt-tx/src/transfer.rs`, `mt-interp/src/unwind.rs` | R2, R3a |
+| R3a | F.1 without blocks, F.4, F.5, F.6, F.7 | `mt-interp` `transactions.rs`, `unwind.rs`, `primitives/exceptions.rs`; `mt-tx` | the walk of C |
+| R3b | F.2 | `mt-tx/src/transfer.rs`, `mt-interp/src/unwind.rs` | R2, R3a |
 
 F.2 is built. Until F.4 is built for restarts, a restart beyond an abort boundary is refused with
 `TransactionBoundaryError` at the point of call.
@@ -337,6 +341,50 @@ Tests that assert the old rules are turned round: `TransactionTest`
 (`…AHandlersReturnBelowTheBoundaryCommits`, `…RetryBelowTheBoundaryCommits`,
 `…OuterAndPassFromBelowTheBoundaryAreRefused`) and `NestedTransactionTest`
 (`…TransfersOutOfALayerMergeIt`, `…OuterAndPassBelowALayerAreRefusedInsideIt`) in R3a.
+
+## Implementation notes (stage R2)
+
+Built: A to E, without step 3 of E. What the sections above leave open:
+
+- **The standard restart is chosen in the same primitive.** The corpus tells it whether the name is
+  `#resume` and the exception `isResumable`; the runtime adds that it is no reconstruction, and the
+  transfer is `Pending::Resume` to the signal's frame. `exceptionRestarts` answers the runtime's half
+  as its first element.
+- **Every search for a signal's frame is `signal_of`**: `resume:`, `resignalAs:`, `primAnswer:`, the
+  inspection and the invocation. `return:`, `retry`, `retryUsing:`, `pass` and `outer` look up the
+  active handler (`find_handler`), as before. `Pending::Resume` names that frame (`signal`, in place
+  of `run`), which may be the activation of a default action.
+- **`outer` of a reconstruction is a `pass`**, whatever its class answers for `isResumable`: the
+  runtime decides it in `exceptionOuter`.
+- **The arguments are read at the point of call**, into an Array of the runtime in the process's home
+  region. A cleanup on the way that changes the Array a program gave changes nothing, and a selected
+  allocation lease does not receive it.
+- **A transfer that would leave a transaction or a layer** signals `TransactionBoundaryError` where it
+  is sent, before anything unwinds: a restart outside, and `invokeRestart: #resume` of a signal
+  outside. F.4 for restarts replaces the refusal, on the mechanism that completions use already. A
+  discarded block among the arguments stays refused until R3b (F.2).
+- **What a default action's value means after a crossing** (F.6, with question 1). The reconstruction
+  is signalled anew, at the entry of the transaction, and it is not resumable. When no handler takes
+  it, its default action runs there. Whose value the action's answer is depends on which signal has
+  crossed (§18.5, "The offer point of a forwarded exception"):
+  - *`outer` of a resumable exception* raised a signal in the transaction. It ended with the
+    transaction, and the reconstruction stands in its place at the entry. The transaction's expression
+    has the value, and the handler goes on after it. `outer` itself has not returned.
+  - *`pass`, and `outer` of any other exception,* raised none: "The signal that continues was raised
+    beyond the boundary." That signal's expression has the value, as without the transaction, and the
+    handler does not go on (§5.5.5).
+
+  So `pass` travels with the crossing (`Pending::Forward`, `NativeKind::Forwarded`), through every
+  scope that the exception leaves. An `outer` or a `pass` that a later handler sends to the
+  reconstruction is a `pass`, by the rule above: nothing can resume it.
+- **A `Warning` or `Notification` that a handler of a transaction forwards from inside a closed child**
+  crosses the transaction too when no further handler of the transaction takes it (§18.1): its
+  reconstruction is a forwarded exception, not one signalled in the transaction for the first time.
+- **A running default action is recognised by its marker** where the return of an allocation lease asks
+  what still uses its storage (§4.21.9; `allocation_lease_in_use`), no longer by the primitive of its
+  method.
+- **Question 7's test** is `ConformanceRestartTest >>
+  testWhichHandlersASignalOfAHandlerBlockReaches`.
 
 ## Consequences
 

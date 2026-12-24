@@ -10,7 +10,7 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
 ### Added
 
 - **The owner of a task scope cancels it and goes on: `TaskScope >> cancel`** (§10.5, §10.7, §10.8;
-  F-34.3-412 to F-34.3-415, F-34.3-417, F-34.3-418, F-34.3-420, F-34.3-421, F-34.3-425; ADR-018's
+  F-34.3-412 to F-34.3-418, F-34.3-420, F-34.3-421, F-34.3-425; ADR-018's
   amendment). To take the first result and stop the rest, write `result := first value. scope
   cancel. scope join. result`. `cancel` requests the cancellation of the unfinished children and
   answers the scope at once. The join, or the end of the body, waits for their cleanup and returns:
@@ -34,6 +34,17 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
   an initialization rule with an external effect. The comments of `parallelCollect:`,
   `parallelReduceFixed:initial:`, `parallelReduce:initial:` and `ScopedResult >> value` show the
   wrapped private result, a mistake that the operation does not report, and what to write instead.
+- **Restarts: code around a signal offers recoveries, and a handler chooses one** (§5.5; ADR-040).
+  `aBlock withRestart: #useValue do: [ :value | value ]` establishes a restart while the block runs. A
+  handler of an exception signalled in it sends `invokeRestart: #useValue with: 3`: the stack unwinds
+  to the `withRestart:do:` expression, whose value the restart's block answers, and the code around it
+  goes on. `withRestart:report:do:` adds a text for people. `restarts` answers what a signal sees as
+  `RestartDescription`s, innermost first, and `hasRestart:` asks for one name. A resumable exception has
+  a restart of its own, `#resume`, which does what `resume:` does. A name that is not there, or a
+  wrong number of arguments, signals `RestartSelectionError` with nothing unwound. Restarts belong to
+  the process that established them: a future, a task, a callback of a parallel collection and an actor
+  start without any. **Not built yet**: choosing a restart outside a transaction that the handler is
+  in (§18.5). It signals `TransactionBoundaryError` where it is sent, and the transaction goes on.
 
 ### Changed
 
@@ -71,6 +82,16 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
 - **Rebuild your images.** The runtime layout is 14 and the image format 3: an image of 0.9 holds its
   literals as Arrays and is refused with the remedy, `manytalk build` (ADR-042 B). The bytecode is
   unchanged.
+- **`pass` hands an exception on for good** (§5.5.5; ADR-040 B). The handler that sends it does not go
+  on. For an exception that is not resumable, where no further handler accepted it and its default
+  action returned, `pass` answered that value and the statements after it ran. Now the value is that of
+  the `signal` send, as where nobody handled it. A resumable exception behaved so before. **What to
+  write instead**: do what is to be done before `pass`.
+- **`outer` of an exception that is not resumable is `pass`** (§5.5.5), so it does not return either. Of
+  a resumable exception it is as before.
+- **`resume:` and `resignalAs:` work in a default action** (§5.5.5, §5.5.6): a signal lasts until its
+  expression ends, so `defaultAction` can resume the exception it is run for. They signalled an
+  `Error`. `return:`, `retry`, `pass` and `outer` need a handler and signal `CannotReturn` there.
 - **The Foundation Specification and the Companion of 2026-12-24.** No section is renumbered and no
   conformance ID changes its meaning. §34.3 gives each required test a class: observable by any
   program (B), of an optional feature (F), or of an implementation path that test instrumentation
@@ -133,13 +154,16 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
 - **`pass` and `outer` of an exception handled outside the transaction discard it** (§18.5). They signalled
   `TransactionEffectError` inside. The handlers that enclose the forwarding one now receive a
   reconstruction after the rollback, a handler established around the transaction is not asked, and
-  neither operation returns, also for a `Warning` or a `Notification`.
-- **`return:`, `retry`, `retryUsing:`, `resume:`, `resignalAs:`, `isNested`, `pass` and `outer` of an
-  exception signal `CannotReturn` while no handler of it is running** (§5.5.6, §8.3, §18.4), an
-  `Error`. The first six signalled a plain `Error`, and `pass` and `outer` ran the exception's default
-  action. The exception was never signalled, its signal has ended, or another process signalled it; or
-  its own `defaultAction` sends the message, which runs because no handler took the exception. That is
-  so too in a cleanup of an exit that ended the handler.
+  neither operation returns, also for a `Warning` or a `Notification`. When nobody takes one of these,
+  its default action's value goes, after `pass`, to the `signal` send as without a transaction, and
+  after `outer` to the `atomic:` expression, behind which the handler goes on.
+- **`return:`, `retry`, `retryUsing:`, `isNested`, `pass` and `outer` of an exception signal
+  `CannotReturn` while no handler of it is running, and `resume:` and `resignalAs:` once its signal has
+  ended** (§5.5.6, §8.3, §18.4), an `Error`. All but `pass` and `outer` signalled a plain `Error`, and
+  those two ran the exception's default action. The exception was never signalled, its signal has ended,
+  or another process signalled it; or, for the first six, its own `defaultAction` sends the message,
+  which runs because no handler took the exception. That is so too in a cleanup of an exit that ended the
+  handler.
 - **A cancelled evaluation whose cleanup fails** is told as cancelled with the error as `failure`, as
   before; its entry in the change journal says `#cancelled` and no longer has the error's text
   (ADR-035 E.3, J.9). `run_tests` records a test that ends so as one that passed its limit.

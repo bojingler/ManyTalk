@@ -59,6 +59,24 @@ use crate::send::activate_method;
 use crate::transactions::Mode;
 use crate::{Interpreter, Step, VmError};
 
+/// The argument slots of the activation that establishes a restart
+/// (`BlockClosure >> privateWithRestart:report:offering:do:`; ADR-040 A).
+pub(crate) const RESTART_NAME: usize = 0;
+/// See [`RESTART_NAME`]: the report text, or nil.
+pub(crate) const RESTART_REPORT: usize = 1;
+/// See [`RESTART_NAME`]: the offer declaration, nil for a local restart.
+pub(crate) const RESTART_DECLARATION: usize = 2;
+/// See [`RESTART_NAME`]: the restart's block.
+pub(crate) const RESTART_BLOCK: usize = 3;
+
+/// The handler that forwards an exception out of a transaction or a layer which it has entered
+/// (§18.5): its `on:do:` frame, below the boundary, and whether it does so with `pass`.
+#[derive(Clone, Copy)]
+pub(crate) struct Forwarder {
+    pub(crate) handler: FrameRef,
+    pub(crate) pass: bool,
+}
+
 /// The value on top of frame `index`'s operand area, if any.
 fn pop_operand(process: &mut Process, index: usize) -> Option<Oop> {
     if process.stack.len() > process.frames[index].operand_base() {
@@ -183,9 +201,13 @@ impl Interpreter {
                 Some(i) => i + 1,
                 None => return Step::Error(VmError::Layout("handler frame vanished")),
             },
-            Pending::Resume { run, .. } => match process.live_index(run) {
+            Pending::Resume { signal, .. } => match process.live_index(signal) {
                 Some(i) => i,
-                None => return Step::Error(VmError::Layout("handler continuation vanished")),
+                None => return Step::Error(VmError::Layout("a signal's frame vanished")),
+            },
+            Pending::Restart { frame, .. } => match process.live_index(frame) {
+                Some(i) => i,
+                None => return Step::Error(VmError::Layout("restart frame vanished")),
             },
             Pending::Forward { handler, .. } => match process.live_index(handler) {
                 Some(i) => i,
@@ -332,18 +354,18 @@ impl Interpreter {
                 Step::Continue
             }
             Pending::Resume {
-                run,
+                signal,
                 value,
                 evaluate,
             } => {
-                let Some(i) = process.live_index(run) else {
-                    return Step::Error(VmError::Layout("handler continuation vanished"));
+                let Some(i) = process.live_index(signal) else {
+                    return Step::Error(VmError::Layout("a signal's frame vanished"));
                 };
                 process.drop_frames_above(i);
                 if !evaluate {
                     return self.return_from_top(heap, process, value);
                 }
-                // Slice WS-L1a (ANSI's `resignalAs:`): the `HandlerRun` frame leaves without a
+                // Slice WS-L1a (ANSI's `resignalAs:`): the signal's frame leaves without a
                 // value, its handler re-armed, and the block runs in its place over the waiting
                 // send, which receives what the block answers: the signal environment restored.
                 let Some(f) = process.pop_frame() else {
@@ -356,6 +378,29 @@ impl Interpreter {
             Pending::Forward { .. } => Step::Error(VmError::Layout(
                 "a forwarded exception that no abort boundary took (§18.5)",
             )),
+            // ADR-040 E: the restart's block runs above the establishing activation, whose
+            // `self value` it answers for, with the handlers and restarts of that point.
+            Pending::Restart { frame, arguments } => {
+                let Some(i) = process.live_index(frame) else {
+                    return Step::Error(VmError::Layout("restart frame vanished"));
+                };
+                process.drop_frames_above(i);
+                let f = &mut process.frames[i];
+                f.marker = Marker::None;
+                let operands = f.operand_base();
+                process.stack.truncate(operands);
+                let selector = require(self.selectors.value_with_arguments, "valueWithArguments:");
+                let (block, selector) = match self.read_temp(heap, process, i, RESTART_BLOCK) {
+                    Ok(block) => match selector {
+                        Ok(s) => (block, s),
+                        Err(e) => return Step::Error(e),
+                    },
+                    Err(e) => return Step::Error(e),
+                };
+                process.stack.push(block);
+                process.stack.push(arguments);
+                self.send(heap, process, selector, 1, None)
+            }
             Pending::Terminate(termination) => {
                 process.drop_all_frames();
                 process.state = ProcessState::Terminated(termination);
@@ -378,9 +423,18 @@ impl Interpreter {
         #[cfg(feature = "interp-stats")]
         crate::interp_stats::count(crate::interp_stats::Counter::NativeSteps);
         match kind {
-            NativeKind::HandlerSearch { exception, cursor } => {
-                self.step_handler_search::<M>(heap, process, index, exception, cursor as usize)
-            }
+            NativeKind::HandlerSearch {
+                exception,
+                cursor,
+                pass,
+            } => self.step_handler_search::<M>(
+                heap,
+                process,
+                index,
+                exception,
+                cursor as usize,
+                pass,
+            ),
             NativeKind::HandlerRun { handler, .. } => {
                 let Some(value) = pop_operand(process, index) else {
                     return Step::Error(VmError::StackUnderflow);
@@ -388,6 +442,25 @@ impl Interpreter {
                 self.unwind(heap, process, Pending::HandlerReturn { handler, value })
             }
             NativeKind::UnwindContinue(_) => self.end_cleanup(heap, process),
+            // §5.5.5, §18.5: nobody took the reconstruction of a passed exception, and its default
+            // action has answered. The signal that was passed has that value, as it has without the
+            // transaction, and the handler that passed it does not go on.
+            NativeKind::Forwarded {
+                handler,
+                pass: true,
+                ..
+            } => {
+                let value = pop_operand(process, index).unwrap_or(self.nil);
+                let Some(signal) = process.signal_handled_by(handler) else {
+                    return Step::Error(VmError::Layout("a passed exception without its signal"));
+                };
+                let pending = Pending::Resume {
+                    signal: process.frame_ref(signal),
+                    value,
+                    evaluate: false,
+                };
+                self.unwind(heap, process, pending)
+            }
             NativeKind::AfterFault(_) | NativeKind::Forwarded { .. } => {
                 let completion = match kind {
                     NativeKind::AfterFault(completion) => completion,
@@ -529,25 +602,19 @@ impl Interpreter {
     }
 
     /// The primitive behind a native frame fails after all: pop the frame and activate the
-    /// method body over the receiver and arguments that are still in place.
+    /// method body, marked `marker`, over the receiver and arguments that are still in place.
     fn native_fail_into_body(
         &mut self,
         heap: &mut Heap,
         process: &mut Process,
         index: usize,
+        marker: Marker,
     ) -> Step {
         let f = process.frames[index];
         process.drop_frames_above(index);
         process.pop_frame();
         process.stack.truncate(f.operand_base());
-        match activate_method(
-            self,
-            heap,
-            process,
-            f.code,
-            f.num_temps as usize,
-            Marker::None,
-        ) {
+        match activate_method(self, heap, process, f.code, f.num_temps as usize, marker) {
             Ok(()) => Step::Continue,
             Err(e) => Step::Error(e),
         }
@@ -560,12 +627,16 @@ impl Interpreter {
         index: usize,
         exception: Oop,
         mut cursor: usize,
+        pass: bool,
     ) -> Step {
         if let Some(answer) = pop_operand(process, index)
             && answer == self.true_object
         {
-            return self.accept_handler(heap, process, index, exception, cursor);
+            return self.accept_handler(heap, process, index, exception, cursor, pass);
         }
+        // Nobody accepts: the body runs the default action, and the signal lasts until it has
+        // returned (§5.5.5; ADR-040 B).
+        let unhandled = Marker::DefaultAction { pass };
         let boundary = |i: usize| match process.frames[i].marker {
             Marker::AbortBoundary => true,
             Marker::ScopeBoundary => self.is_error(heap, exception),
@@ -575,16 +646,19 @@ impl Interpreter {
             FrameKind::Native(NativeKind::Forwarded {
                 exception: crossed,
                 handler,
-            }) if crossed == exception => process.live_index(handler),
+                pass,
+            }) if crossed == exception => process.live_index(handler).map(|i| (i, pass)),
             _ => None,
         };
+        let mut pass = pass;
         let i = loop {
             // §18.5: a handler that has entered a transaction or a layer forwards the exception
             // out of it. The search goes on below the handler, where nothing is asked before the
             // scope between is discarded: the exception crosses its boundary first.
             if crate::transactions::boundary_above(process, cursor) {
                 let handler = process.frame_ref(cursor);
-                return self.abort_boundary_crossing(heap, process, exception, Some(handler));
+                let forwarder = Some(Forwarder { handler, pass });
+                return self.abort_boundary_crossing(heap, process, exception, forwarder);
             }
             // The innermost handler that has not ended (§8.3, §18.4), unless a boundary lies
             // nearer. Below the cleanup of a cancellation there is none, but the boundaries there
@@ -602,10 +676,10 @@ impl Interpreter {
                         .flatten()
                 });
             let Some(i) = found else {
-                return self.native_fail_into_body(heap, process, index);
+                return self.native_fail_into_body(heap, process, index, unhandled);
             };
             match forwarded(i) {
-                Some(handler) => cursor = handler,
+                Some(forwarder) => (cursor, pass) = forwarder,
                 None => break i,
             }
         };
@@ -617,7 +691,7 @@ impl Interpreter {
             // or predicate below runs, and the attempt aborts.
             Marker::AbortBoundary => {
                 if self.stays_inside_attempt(heap, process, exception, i) {
-                    return self.native_fail_into_body(heap, process, index);
+                    return self.native_fail_into_body(heap, process, index, unhandled);
                 }
                 return self.abort_boundary_crossing(heap, process, exception, None);
             }
@@ -653,20 +727,24 @@ impl Interpreter {
     /// interception arrives at `#atomicAbortIntercepted` (a hold parks the search frame, which
     /// steps here again), and the attempt aborts — the in-scope cleanups run tentatively, then
     /// the unwind reaches the boundary frame, which exports, rolls back and signals the
-    /// reconstruction below itself. With `forwarder`, the `on:do:` frame below the boundary whose
-    /// handler forwards the exception from inside, the search goes on below that frame (§18.5).
+    /// reconstruction below itself. With `forwarder`, a handler established below the boundary
+    /// that forwards the exception from inside, the search goes on below that handler (§18.5).
     pub(crate) fn abort_boundary_crossing(
         &mut self,
         heap: &mut Heap,
         process: &mut Process,
         exception: Oop,
-        forwarder: Option<FrameRef>,
+        forwarder: Option<Forwarder>,
     ) -> Step {
         if let Some(step) = self.abort_intercepted(heap, process) {
             return step;
         }
         let pending = match forwarder {
-            Some(handler) => Pending::Forward { handler, exception },
+            Some(Forwarder { handler, pass }) => Pending::Forward {
+                handler,
+                exception,
+                pass,
+            },
             None => Pending::Terminate(Termination::Unhandled(exception)),
         };
         self.unwind(heap, process, pending)
@@ -682,11 +760,15 @@ impl Interpreter {
         index: usize,
         exception: Oop,
         handler_index: usize,
+        pass: bool,
     ) -> Step {
         let handler = process.frame_ref(handler_index);
         let run = process.frame_ref(index);
-        process.frames[index].kind =
-            FrameKind::Native(NativeKind::HandlerRun { exception, handler });
+        process.frames[index].kind = FrameKind::Native(NativeKind::HandlerRun {
+            exception,
+            handler,
+            pass,
+        });
         process.frames[handler_index].marker = Marker::Handler { active: true };
         process.push_handler(HandlerActivation {
             exception,
@@ -840,7 +922,11 @@ impl Interpreter {
         }
         let cursor = process.frames.len() as u32;
         process.push_native(
-            NativeKind::HandlerSearch { exception, cursor },
+            NativeKind::HandlerSearch {
+                exception,
+                cursor,
+                pass: false,
+            },
             Marker::None,
             0,
         );
@@ -848,9 +934,11 @@ impl Interpreter {
         PrimResult::Pushed
     }
 
-    /// `exceptionOuter`: continues the search below the active handler's `on:do:` frame. Where that
-    /// handler has entered a transaction or a layer, the search's first step makes the exception
-    /// cross its boundary (§18.5), so that no handler beyond it runs on tentative state. An
+    /// `exceptionOuter` and, with `pass`, `exceptionPass`: continues the search below the active
+    /// handler's `on:do:` frame. `outer` is a signal of its own, `pass` is none (§5.5.5), and
+    /// `outer` of a reconstruction, which nothing can resume, is `pass`. Where that handler has
+    /// entered a transaction or a layer, the search's first step makes the exception cross its
+    /// boundary (§18.5), so that no handler beyond it runs on tentative state. An
     /// exception that no active handler handles — signalled nowhere, or its handler ended with the
     /// exit whose cleanup runs — has nothing to continue: `CannotReturn` at the send (§5.5.6, §8.3).
     pub(crate) fn begin_outer(
@@ -858,6 +946,7 @@ impl Interpreter {
         heap: &mut Heap,
         process: &mut Process,
         call: &PrimCall,
+        pass: bool,
     ) -> PrimResult {
         let exception = call.receiver(process);
         let Some(handler_index) = process
@@ -877,6 +966,7 @@ impl Interpreter {
             NativeKind::HandlerSearch {
                 exception,
                 cursor: handler_index as u32,
+                pass: pass || self.refuses_resumption(heap, exception).is_some(),
             },
             Marker::None,
             0,
@@ -910,7 +1000,7 @@ impl Interpreter {
                 None => {
                     let Some(dict_class) = self.global(heap, global_names::IDENTITY_DICTIONARY)
                     else {
-                        return self.native_fail_into_body(heap, process, index);
+                        return self.native_fail_into_body(heap, process, index, Marker::None);
                     };
                     let new_sized = match require(self.selectors.new_sized, "new:") {
                         Ok(s) => s,
@@ -1199,22 +1289,23 @@ impl Interpreter {
     }
 
     /// Signals `failure`, the reconstruction of an exception that crossed a transaction's or a
-    /// layer's boundary, at the operation's send. Where the handler of the `on:do:` frame
-    /// `forwarder` forwarded it from inside, its search goes on below that frame (§18.5): the
-    /// handlers it established around the transaction are not asked.
+    /// layer's boundary, at the operation's send. Where `forwarder` forwarded it from inside, its
+    /// search goes on below that handler (§18.5): those it established around the transaction are
+    /// not asked.
     pub(crate) fn signal_crossed(
         &mut self,
         heap: &mut Heap,
         process: &mut Process,
         failure: Oop,
-        forwarder: Option<FrameRef>,
+        forwarder: Option<Forwarder>,
     ) -> Step {
-        let Some(handler) = forwarder else {
+        let Some(Forwarder { handler, pass }) = forwarder else {
             return self.signal_failure(heap, process, failure);
         };
         let below = NativeKind::Forwarded {
             exception: failure,
             handler,
+            pass,
         };
         self.signal_above(heap, process, below, failure)
     }

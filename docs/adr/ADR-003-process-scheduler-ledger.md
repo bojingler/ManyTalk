@@ -783,6 +783,24 @@ resumability first; it now asks for the running handler before (`Exception >> re
 fail and the bodies in the corpus signal (`Exception >> signalNotActive:`); `exceptionOuter` signals
 itself, because its body is the default action.
 
+## Amendment (restarts and the frame of a signal; ADR-040, 2026-12-24)
+
+§5.5 adds restarts. ADR-040 decides them; this is what changes in the records of this one.
+
+- **`Marker`** gains `Restart`, the establishment of a restart, and `DefaultAction { pass }`, the
+  activation of `signal`, `outer` or `pass` whose search found no handler and which runs the default
+  action. Both come after the others, so no tag byte moves. The marker stays 2 bytes.
+- **`NativeKind::HandlerSearch` and `HandlerRun`** gain the flag `pass`: the search was begun by
+  `pass`, which signals nothing (§5.5.5). `NativeKind` stays 48 bytes.
+- **`Pending::Resume`** names the frame of the signal (`signal`), a handler's or a default action's,
+  where it named the handler's (`run`). **`Pending::Restart { frame, arguments }`** is new: the
+  transfer to an establishing activation. `Pending` stays 32 bytes.
+- **`Process::signal_of`** and **`Process::restarts_below`** read the walk of live frames above, so
+  what an exit has ended is no signal and no restart either.
+- **`resume:` and `resignalAs:`** ask for the signal and not for its handler, so they work while the
+  `defaultAction` runs, which the amendment before this one excludes. The other messages that it names
+  need a handler and signal `CannotReturn` there.
+
 ## Evidence
 
 `spikes/flat-loop` (2026-10-17; `RESULTS.md` there has the details). A throwaway flat interpreter

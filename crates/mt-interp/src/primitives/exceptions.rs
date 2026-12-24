@@ -2,12 +2,16 @@
 //! lives in [`crate::unwind`].
 
 use mt_core::Oop;
+use mt_core::layout::well_known_classes;
 use mt_heap::Heap;
-use mt_process::{Marker, Pending, Process};
+use mt_process::{FaultCompletion, Marker, Pending, Process};
 
 use super::{PrimCall, PrimResult};
+use crate::placeholders::global_names;
+use crate::runtime::{rt_set_slot, small};
 use crate::transactions::Mode;
-use crate::{Interpreter, VmError};
+use crate::unwind::{RESTART_BLOCK, RESTART_DECLARATION, RESTART_NAME, RESTART_REPORT};
+use crate::{Interpreter, NonResumable, VmError};
 
 type Out = Result<PrimResult, VmError>;
 
@@ -99,26 +103,9 @@ fn complete(
             heap,
             process,
             call,
-            crate::placeholders::global_names::TRANSACTION_BOUNDARY_ERROR,
+            global_names::TRANSACTION_BOUNDARY_ERROR,
             "an object that the abandoned transaction allocated cannot leave it with a handler completion: it is discarded with the transaction (§18.5, §19.5); complete the transaction first, or pass a value",
         )),
-    }
-}
-
-/// Signals `class` with `message` at the send `call`, before any effect of it.
-fn refuse(
-    interp: &mut Interpreter,
-    heap: &mut Heap,
-    process: &mut Process,
-    call: &PrimCall,
-    class: &'static str,
-    message: &str,
-) -> PrimResult {
-    process.stack.truncate(call.base - 1);
-    let completion = mt_process::FaultCompletion::PushValue;
-    match interp.signal_named(heap, process, class, message, completion) {
-        Some(step) => PrimResult::Control(step),
-        None => PrimResult::Fail,
     }
 }
 
@@ -145,11 +132,11 @@ pub fn exception_resume(
 
 /// `Exception >> primResumeEvaluating: aBlock` (slice WS-L1a; ANSI's `resignalAs:`, §5.5.4): the
 /// unwind of `exceptionResume` to the receiver's signal environment — the frames above its
-/// `HandlerRun` frame dropped, their `ensure:` and `ifCurtailed:` blocks run —, then the
-/// `HandlerRun` frame dropped too, its handler re-armed, and `aBlock` evaluated in its place, so
+/// signal's frame dropped, their `ensure:` and `ifCurtailed:` blocks run —, then that
+/// frame dropped too, its handler re-armed, and `aBlock` evaluated in its place, so
 /// that the block's value is the value of the waiting `signal` (or `outer`). Refuses a
 /// reconstruction as `exceptionResume` does; does not ask `isResumable` (ANSI's `resignalAs:`
-/// applies to any exception). Fails outside an active handler of the receiver.
+/// applies to any exception). Fails while the receiver is not signalled.
 pub fn exception_resume_evaluating(
     interp: &mut Interpreter,
     heap: &mut Heap,
@@ -167,24 +154,14 @@ fn resume(
     call: &PrimCall,
     evaluate: bool,
 ) -> Out {
-    let receiver = call.receiver(process);
-    let kind = interp.non_resumable_kind(receiver).or_else(|| {
-        interp
-            .is_instance_of_well_known(
-                heap,
-                receiver,
-                mt_core::layout::well_known_classes::TRANSACTION_FAILURE,
-            )
-            .then_some(crate::NonResumable::Boundary)
-    });
-    if let Some(kind) = kind {
+    if let Some(kind) = interp.refuses_resumption(heap, call.receiver(process)) {
         let (class, message) = match kind {
-            crate::NonResumable::Boundary => (
-                crate::placeholders::global_names::TRANSACTION_BOUNDARY_ERROR,
+            NonResumable::Boundary => (
+                global_names::TRANSACTION_BOUNDARY_ERROR,
                 "an exception reconstructed at a transaction's abort boundary cannot be resumed: its signal point was discarded with the aborted attempt",
             ),
-            crate::NonResumable::Reconstructed => (
-                crate::placeholders::global_names::PROTECTED_SEMANTICS_ERROR,
+            NonResumable::Reconstructed => (
+                global_names::PROTECTED_SEMANTICS_ERROR,
                 "a reconstructed exception cannot be resumed",
             ),
         };
@@ -193,16 +170,179 @@ fn resume(
     if call.arity == 0 {
         return Ok(PrimResult::Fail);
     }
+    answer_signal(interp, heap, process, call, evaluate)
+}
+
+/// Signals an instance of the global class `class` at the send of the primitive, before effect.
+fn refuse(
+    interp: &mut Interpreter,
+    heap: &mut Heap,
+    process: &mut Process,
+    call: &PrimCall,
+    class: &str,
+    message: &str,
+) -> PrimResult {
+    process.stack.truncate(call.base - 1);
+    match interp.signal_named(heap, process, class, message, FaultCompletion::PushValue) {
+        Some(step) => PrimResult::Control(step),
+        None => PrimResult::Fail,
+    }
+}
+
+/// The unwind to the receiver's signal (§5.5.5, `Process::signal_of`), whose expression has the
+/// first argument as its value, or with `evaluate` what that block answers there. Fails while the
+/// receiver is not signalled in this process.
+fn answer_signal(
+    interp: &mut Interpreter,
+    heap: &mut Heap,
+    process: &mut Process,
+    call: &PrimCall,
+    evaluate: bool,
+) -> Out {
     let value = call.arg(process, 0);
-    let Some(activation) = process.find_handler(receiver) else {
+    let Some(signal) = process.signal_of(call.receiver(process)) else {
         return Ok(PrimResult::Fail);
     };
+    let signal = process.frame_ref(signal);
     let pending = Pending::Resume {
-        run: activation.run,
+        signal,
         value,
         evaluate,
     };
     complete(interp, heap, process, call, pending)
+}
+
+/// `Exception >> primAnswer: aValue` (§5.5.5; ADR-040 B): the value of the default action that ran
+/// because no handler accepted a forwarded exception is that of the signal: of `outer`, or after a
+/// `pass` of the signal expression that was passed, whose handler does not go on.
+pub fn exception_answer(
+    interp: &mut Interpreter,
+    heap: &mut Heap,
+    process: &mut Process,
+    call: &PrimCall,
+) -> Out {
+    answer_signal(interp, heap, process, call, false)
+}
+
+/// `Exception >> primRestarts` (§5.5.3; ADR-040 D): the restarts that the signal of the receiver
+/// sees, as a read-only Array: whether the signal can be resumed as far as the runtime knows — the
+/// receiver is no reconstruction —, then for each selectable restart, innermost first, its name,
+/// report text, parameter count, offer declaration and whether choosing it at the signal point
+/// abandons a transaction. The standard restart is not among them. Fails while the receiver is not
+/// signalled in this process, before anything of it is read (§5.5.6).
+pub fn exception_restarts(
+    interp: &mut Interpreter,
+    heap: &mut Heap,
+    process: &mut Process,
+    call: &PrimCall,
+) -> Out {
+    const ROW: usize = 5;
+    let exception = call.receiver(process);
+    let Some(signal) = process.signal_of(exception) else {
+        return Ok(PrimResult::Fail);
+    };
+    let resumable = interp.refuses_resumption(heap, exception).is_none();
+    let mut rows = vec![interp.boolean(resumable)];
+    for (index, abandons) in process.restarts_below(signal) {
+        let slot = |i| interp.read_temp(heap, process, index, i);
+        let name = slot(RESTART_NAME)?;
+        if rows[1..].iter().step_by(ROW).any(|&inner| inner == name) {
+            continue;
+        }
+        let parameters = interp.block_arity(heap, slot(RESTART_BLOCK)?);
+        rows.extend([
+            name,
+            slot(RESTART_REPORT)?,
+            small(parameters.unwrap_or(0) as i64),
+            slot(RESTART_DECLARATION)?,
+            interp.boolean(abandons),
+        ]);
+    }
+    let record = super::ownership::read_only_record(interp, heap, process, &rows)?;
+    Ok(PrimResult::Return(record))
+}
+
+/// `Exception >> primInvokeRestart: aName withArguments: anArray standard: aBoolean` (§5.5.4;
+/// ADR-040 E): the transfer to the innermost restart named `aName` that the receiver's signal sees,
+/// or with `aBoolean` to the signal itself, its standard restart — which a reconstruction does not
+/// have. Answers, with nothing unwound, nil when no restart has the name and the number of
+/// arguments it takes when `anArray` has another. The arguments are read here, into an Array of the
+/// runtime, so that no cleanup on the way changes them. Fails while the receiver is not signalled in
+/// this process.
+///
+/// A transfer out of a transaction or a layer is refused with `TransactionBoundaryError`: it would
+/// abandon the scope and carry its arguments out (§18.5), which slice R3 builds.
+pub fn restart_invoke(
+    interp: &mut Interpreter,
+    heap: &mut Heap,
+    process: &mut Process,
+    call: &PrimCall,
+) -> Out {
+    let exception = call.receiver(process);
+    let (name, array) = (call.arg(process, 0), call.arg(process, 1));
+    let standard = call.arg(process, 2) == interp.boolean(true)
+        && interp.refuses_resumption(heap, exception).is_none();
+    let Some(signal) = process.signal_of(exception) else {
+        return Ok(PrimResult::Fail);
+    };
+    if !interp.is_instance_of_well_known(heap, array, well_known_classes::ARRAY) {
+        return Ok(PrimResult::Fail);
+    }
+    let (target, parameters) = if standard {
+        (signal, 1)
+    } else {
+        let mut named = None;
+        for (index, _) in process.restarts_below(signal) {
+            if interp.read_temp(heap, process, index, RESTART_NAME)? == name {
+                named = Some(index);
+                break;
+            }
+        }
+        let Some(index) = named else {
+            return Ok(PrimResult::Return(interp.nil));
+        };
+        let block = interp.read_temp(heap, process, index, RESTART_BLOCK)?;
+        (index, interp.block_arity(heap, block).unwrap_or(0))
+    };
+    if interp.logical_len(heap, array) != parameters {
+        return Ok(PrimResult::Return(small(parameters as i64)));
+    }
+    let leaves = |frame: &mt_process::Frame| frame.marker == Marker::AbortBoundary;
+    if process.frames[target..].iter().any(leaves) {
+        return Ok(refuse(
+            interp,
+            heap,
+            process,
+            call,
+            global_names::TRANSACTION_BOUNDARY_ERROR,
+            "the restart lies outside the transaction: choosing it from inside is not supported yet (§18.5); return from atomic: first",
+        ));
+    }
+    let arguments = match super::read_arguments(interp, heap, process, array, parameters) {
+        Ok(arguments) => arguments,
+        Err(f) => return Ok(super::fault(interp, heap, process, call, f)),
+    };
+    let target = process.frame_ref(target);
+    let pending = if standard {
+        Pending::Resume {
+            signal: target,
+            value: arguments[0],
+            evaluate: false,
+        }
+    } else {
+        let mark = interp.scratch.len();
+        interp.scratch.extend_from_slice(&arguments);
+        let held = interp.new_runtime_array(heap, process, parameters)?;
+        for i in 0..parameters {
+            rt_set_slot(heap, held, i, interp.scratch[mark + i])?;
+        }
+        interp.scratch.truncate(mark);
+        Pending::Restart {
+            frame: target,
+            arguments: held,
+        }
+    };
+    Ok(PrimResult::Control(interp.unwind(heap, process, pending)))
 }
 
 /// `Exception >> enclosingHandlerSelectors` (slice WS-L1a; ANSI's `isNested`, §5.5.4): the
@@ -241,7 +381,7 @@ pub fn exception_enclosing_selectors(
     Ok(PrimResult::Return(record))
 }
 
-/// `Exception >> outer`, which `pass` sends: the search goes on with the handlers that enclose the
+/// `Exception >> primOuter`: a signal of its own (§5.5.5), whose search goes on with the handlers that enclose the
 /// one that forwards. Inside a transaction or a layer which that handler has entered, the exception
 /// crosses the scope's boundary first, and its reconstruction goes to the same handlers (§18.5):
 /// none of them runs on the tentative state, and `outer` does not return.
@@ -255,7 +395,17 @@ pub fn exception_outer(
     process: &mut Process,
     call: &PrimCall,
 ) -> Out {
-    Ok(interp.begin_outer(heap, process, call))
+    Ok(interp.begin_outer(heap, process, call, false))
+}
+
+/// `Exception >> pass`: the search of `outer`, which signals nothing (§5.5.5; ADR-040 B).
+pub fn exception_pass(
+    interp: &mut Interpreter,
+    heap: &mut Heap,
+    process: &mut Process,
+    call: &PrimCall,
+) -> Out {
+    Ok(interp.begin_outer(heap, process, call, true))
 }
 
 /// `Error >> defaultAction`: report and terminate the process after its cleanups (§8.3). The

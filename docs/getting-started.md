@@ -149,6 +149,20 @@ Unhandled MessageNotUnderstood
   UndefinedObject>>DoIt
 ```
 
+A handler can do more than answer a value for the whole `on:do:` expression. Code near the error
+can offer a named recovery, a **restart** (§5.5), and the handler, which knows what the program
+wants, chooses it. The rest goes on from there:
+
+```sh
+$ target/release/manytalk run --eval '[ #(1 0 4) collect: [ :each |
+    [ 12 / each ] withRestart: #useValue do: [ :value | value ] ] ]
+  on: ZeroDivide do: [ :e | e invokeRestart: #useValue with: 0 ]'
+#(12 0 3)
+```
+
+`e restarts` lists what can be chosen, and `hasRestart:` asks for one name. A restart serves only the
+process that established it.
+
 Compile errors (syntax, undeclared variables, the ManyTalk policy rules such as a statement after
 `^`) are reported with line and column before anything runs. `run`, `test` and `serve` find their
 image in this order: `--image`, else `$MANYTALK_IMAGE` (a value naming no file is an error), else

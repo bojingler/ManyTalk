@@ -153,6 +153,7 @@ mod tests {
         let run = |handler| NativeKind::HandlerRun {
             exception: Oop::NULL,
             handler,
+            pass: false,
         };
         native(&mut p, run(inside));
         assert!(p.rule_restricts());

@@ -1659,6 +1659,21 @@ pub static PRIMITIVES: &[PrimitiveEntry] = &[
         E::ProcessState,
         crate::rules::prim_process_local_rule_value,
     ),
+    // Restarts (§5.5; ADR-040 G), last so that no other primitive's index moves. The marker is the
+    // interpreter's, as the other two.
+    PrimitiveEntry::placeholder("restartMarker", E::Pure),
+    entry(
+        "exceptionRestarts",
+        E::ProcessState,
+        exceptions::exception_restarts,
+    ),
+    entry("restartInvoke", E::ProcessState, exceptions::restart_invoke),
+    entry("exceptionPass", E::ProcessState, exceptions::exception_pass),
+    entry(
+        "exceptionAnswer",
+        E::ProcessState,
+        exceptions::exception_answer,
+    ),
 ];
 
 /// The primitive registry of one interpreter (ADR-011 C.4): the tables in order, every name
@@ -2388,15 +2403,18 @@ mod tests {
             (E::Pure, TxClass::Transactional, false)
         );
         assert!(placeholder.fun_in_attempt.is_none() && placeholder.fun_speculative.is_none());
-        // The kernel table's placeholders are the two exception markers, which the interpreter
+        // The kernel table's placeholders are the three exception markers, which the interpreter
         // resolves itself (`send::resolve_primitive`).
         let placeholders: Vec<&str> = PRIMITIVES
             .iter()
             .filter(|e| !e.implemented)
             .map(|e| e.name)
             .collect();
-        assert_eq!(placeholders, ["handlerMarker", "unwindMarker"]);
-        assert_eq!(implemented_count(), PRIMITIVES.len() - 2);
+        assert_eq!(
+            placeholders,
+            ["handlerMarker", "unwindMarker", "restartMarker"]
+        );
+        assert_eq!(implemented_count(), PRIMITIVES.len() - 3);
         #[cfg(target_pointer_width = "64")]
         assert_eq!(
             std::mem::size_of::<PrimitiveEntry>(),
@@ -2509,10 +2527,10 @@ mod tests {
         // reading (ADR-019 N, ADR-036 as amended); slice WS-LS1's `lowSpaceStats`, the heap's
         // low-space levels (ADR-032 E.11); slice WS-M2's `methodCacheStats`, the method cache's
         // sets in force (ADR-039 I); slice WS-RG's `allocationDomainAdmits`, whether the selected
-        // domain admits an allocation; and `writeOnceRuleValue`, `effectsRestricted` and
+        // domain admits an allocation; `writeOnceRuleValue`, `effectsRestricted` and
         // `processLocalRuleValue`, the evaluation of an initialization rule and what a write-once
-        // one may do (§4.9.4, §4.9.5, §6.4); without `identityEqual` and `identityHash`, operations
-        // of the runtime (§1.7.4).
+        // one may do (§4.9.4, §4.9.5, §6.4); and the five of the restarts (§5.5, ADR-040 G);
+        // without `identityEqual` and `identityHash`, operations of the runtime (§1.7.4).
         assert_eq!(
             PRIMITIVES.len(),
             137 - 2
@@ -2543,6 +2561,7 @@ mod tests {
                 + 1
                 + 1
                 + 3
+                + 5
         );
         assert_eq!(primitive_table().len(), PRIMITIVES.len());
         let registry = PrimitiveRegistry::default();

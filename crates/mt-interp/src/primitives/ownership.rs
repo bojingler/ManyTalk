@@ -44,7 +44,7 @@ use mt_core::{
 };
 use mt_heap::{AllocRequest, Heap, SharedHeap};
 use mt_ledger::{GrantClass, Holder, Issuer, LeaseInit, LeaseKind, Reservation, ReturnStep};
-use mt_process::{FaultCompletion, FrameKind, NativeKind, Process, WaitReason};
+use mt_process::{FaultCompletion, FrameKind, Marker, NativeKind, Process, WaitReason};
 
 use super::objects::{indexed_size, instance_size};
 use super::{PrimCall, PrimResult, fault, int_arg};
@@ -53,7 +53,6 @@ use crate::placeholders::{
     region_control_object as rc, region_descriptor_object,
 };
 use crate::runtime::{rt_int, rt_set_slot, rt_slot, small};
-use crate::send::Resolved;
 use crate::{Interpreter, VmError};
 
 /// Sets the marks of the `SharedStorage` whose cells the installed grant of `request` covers
@@ -2671,7 +2670,7 @@ fn holder_or_signal(
 ///   activations of `AllocationDomain class >> select:during:` are what is asked;
 /// - an activation of a block in the lease's fresh storage;
 /// - an active signal of an exception in it: its handler searched for or running, or its default
-///   action running in the body of `signal` or `outer`.
+///   action running (`Marker::DefaultAction`).
 ///
 /// The process's own blocks lie in its default domain (C.2), so the last two arise for a settled
 /// descendant's, whose storage consolidated into the lease (§4.22.6). One walk of the frames at an
@@ -2707,6 +2706,12 @@ fn allocation_lease_in_use(
                 NativeKind::HandlerSearch { exception, .. }
                 | NativeKind::HandlerRun { exception, .. },
             ) if in_fresh_storage(exception) => return Ok(Some(SIGNALLING)),
+            FrameKind::Method
+                if matches!(frame.marker, Marker::DefaultAction { .. })
+                    && in_fresh_storage(frame.receiver) =>
+            {
+                return Ok(Some(SIGNALLING));
+            }
             FrameKind::Method if domain == Some(frame.receiver) => {
                 let selector = rt_slot(heap, frame.code, mt_bytecode::layout::method::SELECTOR)?;
                 if crate::runtime::symbol_is(heap, selector, b"select:during:") {
@@ -2717,26 +2722,10 @@ fn allocation_lease_in_use(
                     }
                 }
             }
-            FrameKind::Method
-                if in_fresh_storage(frame.receiver)
-                    && is_signal_body(interp, heap, frame.code)? =>
-            {
-                return Ok(Some(SIGNALLING));
-            }
             _ => {}
         }
     }
     Ok(None)
-}
-
-/// Whether `method` is `Exception >> signal` or `outer`, by its primitive: an activation of its
-/// body runs the default action of its receiver, for which no handler was found.
-fn is_signal_body(interp: &Interpreter, heap: &Heap, method: Oop) -> Result<bool, VmError> {
-    let Resolved::Primitive(id) = interp.resolve_primitive(heap, method)? else {
-        return Ok(false);
-    };
-    let name = interp.registry.entry(id).name;
-    Ok(name == "exceptionSignal" || name == "exceptionOuter")
 }
 
 /// `BorrowLease >> return`, `AllocationLease >> return` (`leaseReturn`, ADR-018 B.6; §4.16.1):

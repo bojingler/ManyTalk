@@ -63,6 +63,19 @@ retained in its description. A failure that a scope, a parallel operation or a t
 a cancelled owner goes the same way (`Interpreter::signal_failure`). A `^` out of either cleanup ends
 the cleanup, and the exit goes on (§8.3, §8.9, §18.4; ADR-003's amendment of slice NF1).
 
+**Handlers, signals and restarts are frames** ([ADR-040](../adr/ADR-040-restarts-and-their-transfers.md)
+A, B). An activation of `on:do:` carries `Marker::Handler`, one that establishes a restart
+(`withRestart:do:`, §5.5) `Marker::Restart`, with the name, the text and the block in its argument
+slots. The signal of an exception is the frame of its search or of its running handler, or the
+activation that runs its default action (`Marker::DefaultAction`). `pass` pushes such a frame too, with
+a flag that says it is no signal. `Process::signal_of` answers the innermost live one without the
+flag. From it follow the restarts an exception sees (`Process::restarts_below`), where a resumption
+returns to, and whether it is signalled in this process at all. Nothing is kept beside the stack, so a
+rollback, a retry and a new process need no rule for restarts. Choosing one is an unwind like a
+handler's `return:` (`Pending::Restart`): down to the establishing activation, whose marker goes, and the
+restart's block runs above it. A transfer that would leave a transaction is refused at the send
+(`TransactionBoundaryError`) until §18.5 is built.
+
 ## The scheduler
 
 The scheduler runs N workers (default cores − 1) over per-worker deques and a global injection

@@ -1579,33 +1579,32 @@ fn exceptions(w: &mut World) {
             &[ps(), pnil(), send(0, 1), ret()],
         ),
     );
-    // pass ^ self isResumable ifTrue: [self resume: self outer] ifFalse: [self outer]
+    // pass <exceptionPass> ^ self primAnswer: self defaultAction
     w.install(
         c,
         false,
-        &method(
+        &prim_method(
             c,
             "pass",
             &[],
             &[],
-            vec![sym("isResumable"), sym("outer"), sym("resume:")],
-            &[
-                ps(),
-                send(0, 0),
-                jf("no"),
-                ps(),
-                ps(),
-                send(1, 0),
-                send(2, 1),
-                ret(),
-                label("no"),
-                ps(),
-                send(1, 0),
-                ret(),
-            ],
+            vec![sym("defaultAction"), sym("primAnswer:")],
+            &[ps(), ps(), send(0, 0), send(1, 1), ret()],
+            "exceptionPass",
         ),
     );
-    // outer <exceptionOuter> ^ self defaultAction
+    w.install(
+        c,
+        false,
+        &fails(
+            c,
+            "primAnswer:",
+            &["v"],
+            "exceptionAnswer",
+            "noActiveHandler",
+        ),
+    );
+    // outer <exceptionOuter> ^ self primAnswer: self defaultAction
     w.install(
         c,
         false,
@@ -1614,8 +1613,8 @@ fn exceptions(w: &mut World) {
             "outer",
             &[],
             &[],
-            vec![sym("defaultAction")],
-            &[ps(), send(0, 0), ret()],
+            vec![sym("defaultAction"), sym("primAnswer:")],
+            &[ps(), ps(), send(0, 0), send(1, 1), ret()],
             "exceptionOuter",
         ),
     );

@@ -4,8 +4,10 @@ logical process (spec §5.4, §6.8.8); by the evaluation of another process's bl
 a return, before its body begins (§6.8.11); and by return:, retry, retryUsing:, resume:, resignalAs:,
 outer, pass and isNested sent to an exception that no active handler handles (§5.5.6): one that was
 never signalled, whose handler has completed, whose default action runs, or whose handler ended with
-a cancellation or a transaction's abortive exit whose cleanup sends it (§8.3, §18.4). The transfer
-does not happen; it cancels nothing and chooses no result."
+a cancellation or a transaction's abortive exit whose cleanup sends it (§8.3, §18.4). While the
+default action runs the signal is active: resume:, resignalAs: and the messages about restarts work
+there, and signal me in the other cases. The transfer does not happen; it cancels nothing and chooses
+no result."
 Class {
 	#name : #CannotReturn,
 	#superclass : #Error,

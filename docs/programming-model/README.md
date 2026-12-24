@@ -92,6 +92,7 @@ answers, and what to write (§1.11; ADR-042; `ArrayLiteralTest` in `corpus/Confo
 | 28 | *Withdrawn (revision of 2026-10-19): allocation redelegation has no depth bound* | — | — | withdrawn |
 | 29 | [Minimal safe failure delivery and authority return under allocator exhaustion](29-minimal-failure-under-exhaustion.md) | 4 | M4 | executable (`Example29MinimalFailureUnderExhaustion`; needs `--features fault-injection`) |
 | 30 | [Graph growth under a structured child's default allocation lease, without an allocation plan](30-default-allocation-growth.md) | 4 | M4 | executable (`Example30DefaultAllocationGrowth`) |
+| 31 | [A handler choosing a named restart within one process, with an `ensure:` block on the way](31-named-restart.md) | 1 | 0.10.0 | executable (`Example31NamedRestart`) |
 | 39 | [The wrapped private result: refused when returned directly, delivered and unusable when returned inside an array](39-wrapped-private-result.md) | 1 | 0.10.0 | executable (`Example39WrappedPrivateResult`) |
 | 40 | [A cleanup block that waits while cancellation is requested for its process](40-cleanup-that-waits.md) | 1 | 0.10.0 | executable (`Example40CleanupWaits`) |
 | 41 | [A handler for a scope failure, which runs for a failed child and not for a cancelled owner](41-scope-failure-handler.md) | 1 | 0.10.0 | executable (`Example41ScopeFailureHandler`) |

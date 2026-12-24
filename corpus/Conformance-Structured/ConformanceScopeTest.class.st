@@ -40,11 +40,11 @@ of §34.3 that a TaskScope carries.
 - F-34.3-411, F-34.3-422 and F-34.3-423: a fork into an open scope whose sibling has failed is
   accepted, never signals on that account, and its body does not begin (§10.5, §8.2); the race
   between the two in either order.
-- F-34.3-412 to F-34.3-415, F-34.3-417, F-34.3-418, F-34.3-420 and F-34.3-421: the owner cancels
-  its own scope (cancel, §10.5) and goes on: without children, after its only child succeeded,
-  with the first result while a sibling waits, leaving without a join; what is not contained, a
-  failing cleanup and the owner's own cancellation; a fork after it, and a cancel after the
-  scope has settled. F-34.3-416 has its handler's half here.
+- F-34.3-412 to F-34.3-418, F-34.3-420 and F-34.3-421: the owner cancels its own scope (cancel,
+  §10.5) and goes on: without children, after its only child succeeded, with the first result
+  while a sibling waits, leaving without a join, its handlers and restarts in force; what is not
+  contained, a failing cleanup and the owner's own cancellation; a fork after it, and a cancel
+  after the scope has settled.
 - F-34.3-425: the owner's failure handler runs and the owner continues, whether a failure or the
   owner's cancel cancelled the children.
 - F-34.3-197 ('actor termination with pending transfers and children holding borrows of actor
@@ -973,26 +973,33 @@ ConformanceScopeTest >> testAScopeItsOwnerCancelledIsLeftWithoutAJoin [
 ]
 
 { #category : #tests }
-ConformanceScopeTest >> testTheOwnersHandlersStayInForceAfterItCancelledTheScope [
+ConformanceScopeTest >> testTheOwnersHandlersAndRestartsStayInForceAfterItCancelledTheScope [
+	<conforms: 'F-34.3-416'>
 	| log answer |
-	"§10.5: the owner is not cancelled, and its handlers stay in force. This is the handler's
-	half of F-34.3-416; the row is shown once the restart's half stands beside it. Handlers the
-	owner established outside the scope and inside it, before it cancelled the scope, receive
-	what it signals after the join, and a resumed one lets it go on."
+	"§10.5: the owner is not cancelled, and its handlers and restarts stay in force, those it
+	established outside the scope and those inside it, before it cancelled the scope. They
+	receive what it signals after the join: a resumed signal lets it go on, a chosen restart
+	inside the scope too, and one outside leaves the scope."
 	log := self newLog.
-	answer := [ TaskScope run: [ :scope |
-			[ scope fork: [ ConformanceStructuredCase spinUntilCancelled ].
-			  scope cancel.
-			  scope join.
-			  self log: (Notification signal: 'outside') in: log.
-			  self log: [ 1 / 0 ] value in: log.
+	answer := [ [ TaskScope run: [ :scope |
+			[ [ scope fork: [ ConformanceStructuredCase spinUntilCancelled ].
+			    scope cancel.
+			    scope join.
+			    self log: (Notification signal: 'outside') in: log.
+			    self log: [ 1 / 0 ] value in: log ]
+					withRestart: #inside
+					do: [ :given | self log: given in: log. 1 / 0 ].
 			  #continued ]
 				on: ZeroDivide
-				do: [ :error | error return: #handledInside ] ] ]
+				do: [ :error | (error hasRestart: #inside)
+					ifTrue: [ error invokeRestart: #inside with: #chosenInside ]
+					ifFalse: [ error invokeRestart: #outside with: #chosenOutside ] ] ] ]
+				withRestart: #outside
+				do: [ :given | given ] ]
 		on: Notification
 		do: [ :notification | notification resume: #resumedOutside ].
-	self assert: #handledInside equals: answer.
-	self assert: #(#resumedOutside) asArray equals: (self entriesOf: log)
+	self assert: #chosenOutside equals: answer.
+	self assert: #(#resumedOutside #chosenInside) asArray equals: (self entriesOf: log)
 ]
 
 { #category : #tests }

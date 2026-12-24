@@ -2,11 +2,11 @@
 completion from inside a transaction'; §18.4; ADR-040 F): return:, retry, retryUsing: and resume: of the
 exception it handles abandon every scope they leave (F-34.3-390, F-34.3-404), what they carry is
 extracted at the send or refused there (F-34.3-392, F-34.3-395), and pass and outer cross the boundary
-to the handlers that enclose the forwarding one (F-34.3-398). In a cleanup block of a scope whose exit
+to the handlers that enclose the forwarding one (F-34.3-398, F-34.3-399). In a cleanup block of a scope whose exit
 has begun each of them takes the exit's place (F-34.3-668, F-34.3-670).
 
-The tests without an ID show parts of rows that also need a restart (F-34.3-391, F-34.3-396,
-F-34.3-399, F-34.3-669), and what the text says beyond the rows. The blocks that such an operation
+The tests without an ID show parts of rows that also need a restart out of a transaction (F-34.3-391,
+F-34.3-396, F-34.3-669), and what the text says beyond the rows. The blocks that such an operation
 carries out are ConformanceTransferredBlockTest's. What an abandoned transaction did is discarded, so a
 cleanup block reports through a note:, which no rollback takes back."
 Class {
@@ -314,38 +314,92 @@ ConformanceHandlerTransferTest >> testPassAndOuterInsideATransactionDiscardIt [
 
 { #category : #tests }
 ConformanceHandlerTransferTest >> testOnlyASignalReachesAHandlerAroundTheTransaction [
-	"F-34.3-399 but for the restart (§18.5): the handler that the forwarding handler established around
-	the transaction does not enclose it, so pass and outer do not ask it; a re-signal is a signal of the
-	transaction, whose search begins there."
+	<conforms: 'F-34.3-399'>
+	"§18.5: the handler that the forwarding handler established around the transaction does not enclose
+	it, so pass and outer do not ask it; a re-signal is a signal of the transaction, whose search
+	begins there. The restart that it established at the same place is visible to the reconstruction
+	in each case: the signal point, the entry of the transaction, decides that."
 	#(#(#pass #enclosing) #(#outer #enclosing) #(#signal #around)) do: [ :row |
-		#(#transaction #child) do: [ :way | | pair answer |
+		#(#transaction #child) do: [ :way | | pair seen answer |
 			pair := self pair.
+			seen := [ :e :place | { place. e messageText. e restarts collect: [ :each | each name ] } ].
 			answer := [ [ ConformanceCleanupFailure signal: 'forwarded'. #late ]
 				on: ConformanceCleanupFailure
 				do: [ :e |
-					[ self run: [ pair left: #tentative. self forward: e with: row first ] in: way ]
+					[ [ self run: [ pair left: #tentative. self forward: e with: row first ] in: way ]
 						on: ConformanceCleanupFailure
-						do: [ :inner | inner return: { #around. inner messageText. inner == e } ] ] ]
+						do: [ :inner | inner return: (seen value: inner value: #around) ] ]
+						withRestart: #use
+						do: [ :given | given ] ] ]
 				on: Error
-				do: [ :outer | outer return: { #enclosing. outer messageText. false } ].
-			self assert: { row last. 'forwarded'. false } equals: answer.
+				do: [ :outer |
+					self deny: outer isResumable.
+					outer invokeRestart: #use with: (seen value: outer value: #enclosing) ].
+			self assert: { row last. 'forwarded'. #(#use) asArray } equals: answer.
 			self assert: #entry equals: pair left ] ]
 ]
 
 { #category : #tests }
 ConformanceHandlerTransferTest >> testAForwardedNotificationThatNobodyTakes [
-	"§18.5, §18.3: with no enclosing handler the reconstruction has its default action at the entry of
-	the transaction, whose expression answers nil; pass and outer do not return."
-	#(#pass #outer) do: [ :operation | | pair answer |
-		pair := self pair.
-		answer := [ Notification signal: 'forwarded'. #late ] on: Notification do: [ :n | | value |
-			value := Transaction atomic: [
-				pair left: #tentative.
-				self forward: n with: operation.
-				self class note: #wentOn ].
-			{ value. pair left } ].
-		self assert: { nil. #entry } equals: answer ].
+	"§5.5.5, §18.5: the reconstruction is signalled at the entry of the transaction and has its default
+	action there. The signal of outer was raised in the transaction and ended with it: the
+	transaction's expression has the action's value, nil, and the handler goes on after it, though
+	outer does not return. pass raised no signal: the one that it passed goes on and has the value, as
+	without a transaction, and the handler does not go on."
+	#(#(#outer #afterTheTransaction 1) #(#pass #afterTheSignal 0)) do: [ :row |
+		#(#transaction #child) do: [ :way | | pair start answer |
+			pair := self pair.
+			start := self markTraceStart.
+			answer := [ { #afterTheSignal. Notification signal: 'forwarded' } ] on: Notification do: [ :n | | value |
+				value := self
+					run: [
+						pair left: #tentative.
+						self forward: n with: row first.
+						self class note: #returned ]
+					in: way.
+				self class note: #wentOn.
+				{ #afterTheTransaction. value } ].
+			self assert: { row at: 2. nil } equals: answer.
+			self assert: (row at: 3) equals: (self arrivalsAt: #wentOn since: start).
+			self assert: #entry equals: pair left ] ].
+	self assert: 0 equals: (self arrivalsAt: #returned)
+]
+
+{ #category : #tests }
+ConformanceHandlerTransferTest >> testANotificationThatEveryHandlerPassesOutOfATransaction [
+	"§5.5.5, §18.5: the second handler passes the reconstruction out of a transaction of its own. Nobody
+	takes that one either, and the value of its default action goes back through both signals to the
+	first; no handler goes on, and their cleanup blocks run."
+	| answer |
+	answer := [ [ { #late. Notification signal: 'forwarded' } ]
+		on: Notification
+		do: [ :n | [ Transaction atomic: [ n pass ]. self class note: #wentOn ] ensure: [ self class note: #cleanup ] ] ]
+		on: Notification
+		do: [ :n | [ Transaction atomic: [ n pass ]. self class note: #wentOn ] ensure: [ self class note: #cleanup ] ].
+	self assert: { #late. nil } equals: answer.
+	self assert: 2 equals: (self arrivalsAt: #cleanup).
 	self assert: 0 equals: (self arrivalsAt: #wentOn)
+]
+
+{ #category : #tests }
+ConformanceHandlerTransferTest >> testAWarningForwardedOutOfAChildLeavesTheTransactionToo [
+	"§18.1, §18.5: the handler lies in the transaction and forwards from a child that it has entered. The
+	search goes on where it goes on without the child: no further handler of the transaction takes the
+	Warning, which a handler has forwarded, so it crosses the transaction's boundary as well."
+	#(#pass #outer) do: [ :operation |
+		#(#here #child) do: [ :place | | pair answer |
+			pair := self pair.
+			answer := [ Transaction atomic: [
+				pair left: #parent.
+				[ Warning signal: 'forwarded' ] on: Warning do: [ :w |
+					place == #child
+						ifTrue: [ Transaction atomicNested: [ self forward: w with: operation ] ]
+						ifFalse: [ self forward: w with: operation ] ].
+				#wentOn ] ]
+				on: Warning
+				do: [ :w | w return: w messageText ].
+			self assert: 'forwarded' equals: answer.
+			self assert: #entry equals: pair left ] ]
 ]
 
 { #category : #tests }

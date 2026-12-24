@@ -45,5 +45,7 @@ ConformanceInitializationRuleTest what a rule may read and do (F-34.3-475 to -48
 ConformanceProcessLocalTest the rule of a process-local binding (§6.4; F-34.3-491 to -501), over the
 harness ConformanceBindingCase and the actor ConformanceRuleActor. ConformanceContextTest covers reified
 contexts (§28.1): the sender chain of a process and of its children (F-34.3-598), and reads through
-a live context, outside a transaction and inside an attempt (F-34.3-599)."
+a live context, outside a transaction and inside an attempt (F-34.3-599). ConformanceRestartExitTest
+covers restarts where control leaves the code that established them (§5.5, §8.3, §18.4, ADR-040;
+F-34.3-643 to -645, -647, -667, -674, -677)."
 Package { #name : #'Conformance-Transactions', #requires : [ #SUnit, #'Kernel-Transactions', #'Kernel-Shared', #'Kernel-Concurrency', #'Kernel-Ownership', #'Kernel-Transfer', #'Kernel-Structured', #'Kernel-Actors' ] }

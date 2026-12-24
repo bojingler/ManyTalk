@@ -2650,8 +2650,8 @@ text = "the same with a handler and a restart that the forwarding handler establ
 source = "spec/foundation_specification.md:14743"
 class = "B"
 stage = 1
-tests = []
-status = "missing"
+tests = ["Conformance-Transactions.ConformanceHandlerTransferTest>>testOnlyASignalReachesAHandlerAroundTheTransaction"]
+status = "planned"
 
 [[requirement]]
 id = "F-34.3-400"
@@ -3000,8 +3000,8 @@ text = "a handler and a restart that the owner established before it cancelled t
 source = "spec/foundation_specification.md:14782"
 class = "B"
 stage = 1
-tests = []
-status = "missing"
+tests = ["Conformance-Structured.ConformanceScopeTest>>testTheOwnersHandlersAndRestartsStayInForceAfterItCancelledTheScope"]
+status = "planned"
 
 [[requirement]]
 id = "F-34.3-417"
@@ -6496,8 +6496,8 @@ text = "a handler invoking a named restart, with `ensure:` blocks between the si
 source = "spec/foundation_specification.md:15181"
 class = "B"
 stage = 1
-tests = []
-status = "missing"
+tests = ["Conformance-Execution.ConformanceRestartTest>>testAHandlerChoosesANamedRestart"]
+status = "planned"
 
 [[requirement]]
 id = "F-34.3-629"
@@ -6506,8 +6506,8 @@ text = "the innermost of several same-named restarts being selected, and `restar
 source = "spec/foundation_specification.md:15182"
 class = "B"
 stage = 1
-tests = []
-status = "missing"
+tests = ["Conformance-Execution.ConformanceRestartTest>>testTheInnermostOfSeveralRestartsWithOneNameIsChosen"]
+status = "planned"
 
 [[requirement]]
 id = "F-34.3-630"
@@ -6516,8 +6516,8 @@ text = "`resume:` and invocation of `#resume` being equivalent for a resumable e
 source = "spec/foundation_specification.md:15183"
 class = "B"
 stage = 1
-tests = []
-status = "missing"
+tests = ["Conformance-Execution.ConformanceRestartTest>>testTheStandardRestartIsResume"]
+status = "planned"
 
 [[requirement]]
 id = "F-34.3-631"
@@ -6526,8 +6526,8 @@ text = "an application restart named `#resume` around a non-resumable signal: `h
 source = "spec/foundation_specification.md:15184"
 class = "B"
 stage = 1
-tests = []
-status = "missing"
+tests = ["Conformance-Execution.ConformanceRestartTest>>testAnApplicationsResumeAroundASignalThatIsNotResumable"]
+status = "planned"
 
 [[requirement]]
 id = "F-34.3-632"
@@ -6536,8 +6536,8 @@ text = "the same application restart around a resumable signal being shadowed by
 source = "spec/foundation_specification.md:15185"
 class = "B"
 stage = 1
-tests = []
-status = "missing"
+tests = ["Conformance-Execution.ConformanceRestartTest>>testTheStandardRestartShadowsAnApplicationsResume"]
+status = "planned"
 
 [[requirement]]
 id = "F-34.3-633"
@@ -6546,8 +6546,8 @@ text = "a resumable exception forwarded with `outer` and resumed by the enclosin
 source = "spec/foundation_specification.md:15186"
 class = "B"
 stage = 1
-tests = []
-status = "missing"
+tests = ["Conformance-Execution.ConformanceRestartTest>>testAResumptionReturnsAtTheOuterExpression"]
+status = "planned"
 
 [[requirement]]
 id = "F-34.3-634"
@@ -6556,8 +6556,8 @@ text = "the same exception forwarded with `pass`: the value returned at the sign
 source = "spec/foundation_specification.md:15187"
 class = "B"
 stage = 1
-tests = []
-status = "missing"
+tests = ["Conformance-Execution.ConformanceRestartTest>>testAResumptionAfterPassReturnsAtTheSignal"]
+status = "planned"
 
 [[requirement]]
 id = "F-34.3-635"
@@ -6566,8 +6566,8 @@ text = "the forwarding handler resuming the exception after its `outer` expressi
 source = "spec/foundation_specification.md:15188"
 class = "B"
 stage = 1
-tests = []
-status = "missing"
+tests = ["Conformance-Execution.ConformanceRestartTest>>testAResumptionAfterOuterHasReturnedIsOfTheFirstSignal"]
+status = "planned"
 
 [[requirement]]
 id = "F-34.3-636"
@@ -6576,8 +6576,8 @@ text = "`outer` on a non-resumable exception forwarding as `pass` does: no stand
 source = "spec/foundation_specification.md:15189"
 class = "B"
 stage = 1
-tests = []
-status = "missing"
+tests = ["Conformance-Execution.ConformanceRestartTest>>testOuterOfAnExceptionThatIsNotResumableIsPass"]
+status = "planned"
 
 [[requirement]]
 id = "F-34.3-637"
@@ -6586,8 +6586,8 @@ text = "a restart that the forwarding handler established around its `outer` exp
 source = "spec/foundation_specification.md:15190"
 class = "B"
 stage = 1
-tests = []
-status = "missing"
+tests = ["Conformance-Execution.ConformanceRestartTest>>testARestartAroundOuterIsVisibleAndOneAroundPassIsNot"]
+status = "planned"
 
 [[requirement]]
 id = "F-34.3-638"
@@ -6596,8 +6596,8 @@ text = "a handler that the forwarding handler established around its `pass` or `
 source = "spec/foundation_specification.md:15191"
 class = "B"
 stage = 1
-tests = []
-status = "missing"
+tests = ["Conformance-Execution.ConformanceRestartTest>>testAHandlerAroundAForwardingIsAskedOnlyByASecondSignal"]
+status = "planned"
 
 [[requirement]]
 id = "F-34.3-639"
@@ -6606,8 +6606,8 @@ text = "a non-resumable exception signaled in a handler for a resumable one not 
 source = "spec/foundation_specification.md:15192"
 class = "B"
 stage = 1
-tests = []
-status = "missing"
+tests = ["Conformance-Execution.ConformanceRestartTest>>testASecondSignalDoesNotSeeTheFirstOnesResume"]
+status = "planned"
 
 [[requirement]]
 id = "F-34.3-640"
@@ -6616,8 +6616,8 @@ text = "the first signal remaining resumable through its own exception while the
 source = "spec/foundation_specification.md:15193"
 class = "B"
 stage = 1
-tests = []
-status = "missing"
+tests = ["Conformance-Execution.ConformanceRestartTest>>testTheFirstSignalStaysResumableWhileTheSecondIsHandled"]
+status = "planned"
 
 [[requirement]]
 id = "F-34.3-641"
@@ -6636,8 +6636,8 @@ text = "invocation of an unknown restart name signaling the restart-selection er
 source = "spec/foundation_specification.md:15195"
 class = "B"
 stage = 1
-tests = []
-status = "missing"
+tests = ["Conformance-Execution.ConformanceRestartTest>>testAChoiceThatIsNotThereUnwindsNothing"]
+status = "planned"
 
 [[requirement]]
 id = "F-34.3-643"
@@ -6646,8 +6646,8 @@ text = "a child process starting with an empty restart stack and unable to see o
 source = "spec/foundation_specification.md:15196"
 class = "B"
 stage = 1
-tests = []
-status = "missing"
+tests = ["Conformance-Transactions.ConformanceRestartExitTest>>testAChildSeesNoRestartOfItsCreator"]
+status = "planned"
 
 [[requirement]]
 id = "F-34.3-644"
@@ -6657,8 +6657,8 @@ source = "spec/foundation_specification.md:15197"
 class = "I"
 applies_to = "inlining and helping"
 stage = 1
-tests = []
-status = "missing"
+tests = ["Conformance-Transactions.ConformanceRestartExitTest>>testACallbackSeesNoRestartOfItsCreator"]
+status = "planned"
 
 [[requirement]]
 id = "F-34.3-645"
@@ -6667,8 +6667,8 @@ text = "restart inspection or invocation through an exception from another proce
 source = "spec/foundation_specification.md:15198"
 class = "B"
 stage = 1
-tests = []
-status = "missing"
+tests = ["Conformance-Transactions.ConformanceRestartExitTest>>testTheRestartsOfAnotherProcessesExceptionAreNotReached"]
+status = "planned"
 
 [[requirement]]
 id = "F-34.3-646"
@@ -6688,8 +6688,8 @@ source = "spec/foundation_specification.md:15200"
 class = "I"
 applies_to = "internal retry"
 stage = 1
-tests = []
-status = "missing"
+tests = ["Conformance-Transactions.ConformanceRestartExitTest>>testARetryDiscardsEstablishmentsAndChoices"]
+status = "planned"
 
 [[requirement]]
 id = "F-34.3-648"
@@ -6890,8 +6890,8 @@ text = "a restart that the scope established outside the cleanup block not being
 source = "spec/foundation_specification.md:15220"
 class = "B"
 stage = 1
-tests = []
-status = "missing"
+tests = ["Conformance-Transactions.ConformanceRestartExitTest>>testAnAbortiveExitsCleanupSeesNoRestartOfTheScope"]
+status = "planned"
 
 [[requirement]]
 id = "F-34.3-668"
@@ -6960,8 +6960,8 @@ text = "a cleanup block signaling during the cancellation control transfer of it
 source = "spec/foundation_specification.md:15227"
 class = "B"
 stage = 1
-tests = []
-status = "missing"
+tests = ["Conformance-Transactions.ConformanceRestartExitTest>>testACancellationsCleanupSeesNoRestartFromBefore"]
+status = "planned"
 
 [[requirement]]
 id = "F-34.3-675"
@@ -6990,8 +6990,8 @@ text = "cancellation delivered inside a transaction, with a handler within a cle
 source = "spec/foundation_specification.md:15230"
 class = "B"
 stage = 1
-tests = []
-status = "missing"
+tests = ["Conformance-Transactions.ConformanceRestartExitTest>>testACancelledTransactionsCleanupSeesNoRestartBeyondIt"]
+status = "planned"
 
 [[requirement]]
 id = "F-34.3-678"
@@ -9203,8 +9203,8 @@ group = "programming-model"
 text = "A handler choosing a named restart within one process, with `ensure:` cleanup running during the transfer"
 source = "spec/foundation_specification.md:14203"
 stage = 1
-tests = []
-status = "missing"
+tests = ["Examples-ProgrammingModel.Example31NamedRestart>>testAHandlerChoosesHowTheLookupGoesOn"]
+status = "planned"
 
 [[requirement]]
 id = "E-33.6-32"

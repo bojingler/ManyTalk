@@ -5005,8 +5005,8 @@ records that whatever happens to the owner. The first observation therefore asks
 request was accepted while the scope settled (`ScopeRecord::observed_acceptance`); a repeated one
 knows of the request it accepts itself.
 
-**Tests.** `ConformanceScopeTest` (F-34.3-411 to F-34.3-415, F-34.3-417, F-34.3-418, F-34.3-420 to
-F-34.3-423, F-34.3-425, and the handler's half of F-34.3-416), `TaskScopeTest`, `TransactionTest`,
+**Tests.** `ConformanceScopeTest` (F-34.3-411 to F-34.3-418, F-34.3-420 to F-34.3-423,
+F-34.3-425), `TaskScopeTest`, `TransactionTest`,
 `mt_ledger::scopes`' unit tests, and `mt-interp/tests/structured.rs`, where a test's own primitive
 cancels one fork alone: the join delivers that scope's cancellation to the owner, and returns where
 the owner has cancelled the scope as well (§8.8, §10.5).

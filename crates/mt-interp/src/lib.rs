@@ -40,7 +40,8 @@
 //!   its address (ADR-026 B.5 as amended, the administrator's decision D153), and since slice
 //!   WS-M2 as many as the image's methods ask for (ADR-039 C.2; [`MethodCache`]).
 //! - **Primitive failure falls through** to the method body; a marker primitive
-//!   (`unwindMarker`, `handlerMarker`) always fails and stamps the activation with its marker.
+//!   (`unwindMarker`, `handlerMarker`, `restartMarker`) always fails and stamps the activation
+//!   with its marker.
 //! - **The allocation path follows the selection for the program only** (ADR-018 C.2–C.3;
 //!   [`allocation`]). What the program allocates takes [`Interpreter::alloc_tag`] — under a
 //!   selected allocation lease its fresh storage —, what the runtime creates for the execution
@@ -2606,6 +2607,21 @@ impl Interpreter {
             .find(|&kind| {
                 lock(self.non_resumable_table(kind)).contains(&self.shared_heap, exception)
             })
+    }
+
+    /// Why nothing can resume `exception`, whatever its class answers (§18.3, §5.5.5): what it was
+    /// reconstructed at. A `TransactionFailure`, exactly that class, without a record is of the
+    /// boundary's kind, since the runtime creates it only there (ADR-019 L.6, L.7). Such an
+    /// exception has no standard restart.
+    pub(crate) fn refuses_resumption(&self, heap: &Heap, exception: Oop) -> Option<NonResumable> {
+        self.non_resumable_kind(exception).or_else(|| {
+            self.is_instance_of_well_known(
+                heap,
+                exception,
+                mt_core::layout::well_known_classes::TRANSACTION_FAILURE,
+            )
+            .then_some(NonResumable::Boundary)
+        })
     }
 
     /// Whether `exception` was reconstructed — from a failure description or at an abort

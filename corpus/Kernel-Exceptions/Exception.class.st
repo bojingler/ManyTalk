@@ -5,9 +5,22 @@ activation is still intact when a handler decides. The handler then chooses one 
 transfer: return: (unwind to the on:do: and answer a value there), retry / retryUsing: (unwind
 and evaluate the protected block, or another block, again), resume: (answer a value from the
 signal send, resumable exceptions only), pass / outer (hand the exception to the next enclosing
-handler). Falling off the end of a handler block is return: of its value. Unwinding runs ensure:
-and ifCurtailed: blocks (§8.3). A language exception never undoes preceding ordinary mutations
-(§5.1).
+handler), or invokeRestart: (choose a recovery that code around the signal has established with
+withRestart:do:). Falling off the end of a handler block is return: of its value. Unwinding runs
+ensure: and ifCurtailed: blocks (§8.3). A language exception never undoes preceding ordinary
+mutations (§5.1).
+
+outer signals a resumable exception again: a handler reached through it resumes the outer
+expression and sees the restarts around it. pass signals nothing: the next handler handles the
+signal that the passing one handled, which does not go on. outer of an exception that is not
+resumable is pass (§5.5.5).
+
+restarts describes the restarts that the signal sees, hasRestart: asks for one by name, and
+invokeRestart:, invokeRestart:with: and invokeRestart:withArguments: choose one: the stack unwinds
+to the withRestart:do: expression, whose value the restart's block then answers. A resumable
+exception has a restart of its own, #resume, which is what resume: does. All of them serve the
+process that signals the exception, while the signal lasts; elsewhere they signal CannotReturn
+(§5.5.6).
 
 A handler that has entered a transaction and sends one of these to its exception inside the block
 leaves the transaction, and what the block did is discarded (§18.5; the class comment of Transaction).
@@ -136,12 +149,12 @@ Exception >> resume: anObject [
 	has no signal point to resume, whatever isResumable answers, so the runtime refuses it first
 	(primRefuseIfReconstructed): one delivered across a transaction's abort boundary signals
 	TransactionBoundaryError (§18.3), one reconstructed from a future's failure description
-	ProtectedSemanticsError (F-34.3-185). While no handler of it is running, any other exception
-	signals CannotReturn, resumable or not (enclosingHandlerSelectors, signalNotActive:; §5.5.6);
-	while one is, an exception that is not resumable is refused with an Error."
+	ProtectedSemanticsError (F-34.3-185). Any other exception whose signal has ended signals
+	CannotReturn, resumable or not (primRestarts, signalNotActive:; §5.5.6). While the signal lasts,
+	in a handler as in the default action, one that is not resumable is refused with an Error."
 	self primRefuseIfReconstructed.
 	self isResumable ifFalse: [
-		self enclosingHandlerSelectors.
+		self primRestarts.
 		^ self error: self class name, ' is not resumable' ].
 	^ self primResume: anObject
 ]
@@ -153,22 +166,120 @@ Exception >> resume [
 
 { #category : #'handler control' }
 Exception >> pass [
-	"Hand the receiver to the next enclosing handler; if that handler resumes, the resumption
-	value is returned from the original signal send."
-	^ self isResumable ifTrue: [ self resume: self outer ] ifFalse: [ self outer ]
+	"Hand the receiver to the next enclosing handler, as if the running one had not accepted it: I
+	do not return. If that handler resumes, the value is that of the original signal send, and so
+	is the value of the default action where there is no such handler (§5.5.5). Outside an active
+	handler: CannotReturn, as return: says."
+	<primitive: #exceptionPass>
+	^ self primAnswer: self defaultAction
 ]
 
 { #category : #'handler control' }
 Exception >> outer [
-	"Continue the handler search above the current handler frame. If the outer handler
-	resumes, its resumption value is answered here, in the inner handler; if it returns or
-	retries, the inner handler is unwound with everything else; if there is none, the
-	primitive fails and defaultAction runs. CannotReturn when no handler of the receiver is
-	running: there is no search to continue (§5.5.6); so for pass. Inside a transaction that the
-	inner handler has entered neither returns: the transaction is discarded first, and the outer
-	handlers receive a reconstruction (§18.5)."
+	"Signal the receiver again to the handlers that enclose the running one. If one of them
+	resumes, its value is answered here, in the inner handler; if it returns or retries, the inner
+	handler is unwound with everything else; if there is none, I answer what the default action
+	answers. An exception that is not resumable is passed (§5.5.5). Outside an active handler:
+	CannotReturn, as return: says. Inside a transaction that the handler has entered I do not
+	return: the transaction is discarded first, and the outer handlers receive a reconstruction
+	(§18.5). When none takes it, the handler goes on after the transaction."
+	^ self isResumable ifTrue: [ self primOuter ] ifFalse: [ self pass ]
+]
+
+{ #category : #restarts }
+Exception >> restarts [
+	"The restarts that a handler of the receiver can choose (§5.5.3): an Array of
+	RestartDescription, innermost first, one for each name. They are those that the process has
+	established around the signal, before or within the handler's protected block; the one of the
+	signal itself, #resume, is the first when the receiver is resumable."
+	| rows standard found |
+	rows := self primRestarts.
+	standard := rows first and: [ self isResumable ].
+	found := OrderedCollection new.
+	standard ifTrue: [ found add: RestartDescription standard ].
+	2 to: rows size by: 5 do: [ :i |
+		(standard and: [ (rows at: i) == #resume ]) ifFalse: [
+			found add: (RestartDescription
+				name: (rows at: i)
+				reportText: (rows at: i + 1)
+				parameterCount: (rows at: i + 2)
+				parameters: (rows at: i + 3)
+				abandonsTransaction: (rows at: i + 4)) ] ].
+	^ found asArray
+]
+
+{ #category : #restarts }
+Exception >> hasRestart: aName [
+	"Whether a restart named aName can be chosen. The name alone counts: whether the receiver can be
+	resumed is what isResumable answers (§5.5.5)."
+	^ self restarts anySatisfy: [ :each | each name == aName ]
+]
+
+{ #category : #restarts }
+Exception >> invokeRestart: aName [
+	"Choose the restart aName, which takes no argument; see invokeRestart:withArguments:."
+	^ self transferToRestart: aName arguments: (Array new: 0)
+]
+
+{ #category : #restarts }
+Exception >> invokeRestart: aName with: anObject [
+	"Choose the restart aName, which takes one argument; see invokeRestart:withArguments:."
+	^ self transferToRestart: aName arguments: (Array with: anObject)
+]
+
+{ #category : #restarts }
+Exception >> invokeRestart: aName withArguments: anArray [
+	"Choose the innermost restart named aName (§5.5.4): unwind to its withRestart:do: expression,
+	running the ensure: blocks on the way, evaluate its block there with the arguments, and make
+	that block's value the value of the expression. I do not return. #resume of a resumable
+	exception is resume:. When there is no such restart, or it takes another number of arguments,
+	nothing is unwound and RestartSelectionError is signalled here, so that a handler may choose
+	otherwise."
+	^ self transferToRestart: aName arguments: anArray asArray
+]
+
+{ #category : #private }
+Exception >> transferToRestart: aName arguments: anArray [
+	"The primitive answers only when it found nothing to transfer to."
+	| parameterCount |
+	parameterCount := self
+		primInvokeRestart: aName
+		withArguments: anArray
+		standard: (aName == #resume and: [ self isResumable ]).
+	^ RestartSelectionError signalFor: aName taking: parameterCount given: anArray size
+]
+
+{ #category : #private }
+Exception >> primInvokeRestart: aName withArguments: anArray standard: aBoolean [
+	"Transfer to the restart, or to the signal itself when aBoolean says that aName means its own.
+	Answer nil when no restart has the name, and the number of its parameters when anArray has
+	another size."
+	<primitive: #restartInvoke>
+	^ self signalNotActive: #invokeRestart:
+]
+
+{ #category : #private }
+Exception >> primRestarts [
+	"Whether anything can resume the receiver — a reconstruction nothing can —, then five elements for
+	each restart around the signal, innermost first: name, report text, number of parameters, offer
+	declaration, and whether it lies outside a transaction that contains the signal."
+	<primitive: #exceptionRestarts>
+	^ self signalNotActive: #restarts
+]
+
+{ #category : #private }
+Exception >> primOuter [
+	"The search of outer for a resumable exception, a signal of its own."
 	<primitive: #exceptionOuter>
-	^ self defaultAction
+	^ self primAnswer: self defaultAction
+]
+
+{ #category : #private }
+Exception >> primAnswer: anObject [
+	"Unwind to the receiver's signal and make anObject the value of its expression, whether or not
+	the receiver is resumable: the value of a default action after pass or outer."
+	<primitive: #exceptionAnswer>
+	^ self signalNotActive: #pass
 ]
 
 { #category : #'handler control' }
@@ -216,7 +327,8 @@ Exception >> signalNotActive: aSelector [
 	action runs, its handler ended with the exit whose cleanup sends the message (§8.3, §18.4), or
 	another process signalled it. There is no on:do: activation to complete, so it signals
 	CannotReturn where it is sent, as a non-local return to a home that has returned does (§5.4),
-	and transfers nothing."
+	and transfers nothing. The messages that need the signal and no handler — resume:, resignalAs:
+	and those about restarts — work in the default action, and come here in the other cases."
 	^ CannotReturn signal: aSelector , ': no handler of the exception is running'
 ]
 

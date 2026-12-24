@@ -471,7 +471,7 @@ fn every_primitive_the_image_uses_is_implemented() {
     // ADR-021 A.2: the native surface is the primitive table alone. `manytalk inspect` reports
     // the primitives the image uses; every one of them is an entry of this binary's registry
     // (`session::primitive_registry`'s three tables) and implemented — not the always-failing
-    // placeholder a vocabulary slice registers for a later stream (M7.0) — or one of the two
+    // placeholder a vocabulary slice registers for a later stream (M7.0) — or one of the three
     // exception markers the interpreter resolves itself (`send::resolve_primitive`).
     let Some(image) = kernel("primitives") else {
         return;
@@ -488,7 +488,7 @@ fn every_primitive_the_image_uses_is_implemented() {
         mt_facilities::PRIMITIVES,
         mt_tx::PRIMITIVES,
     ]);
-    let markers = ["handlerMarker", "unwindMarker"];
+    let markers = ["handlerMarker", "unwindMarker", "restartMarker"];
     let unimplemented: Vec<&str> = report
         .primitive_names
         .iter()

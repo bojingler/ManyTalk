@@ -15,5 +15,8 @@ ephemeron keeps its value part exactly while its key is reached from elsewhere, 
 as its key, and exposes no aborted or retried attempt's allocation. Of the Foundation's 0.10.0
 (F-34.3-289, F-34.3-331, F-34.3-335; stage 1): a referent read into a temporary since rebound, a
 published field agreeing with the weak slot it was read from, and a referent that a transaction
-read and did not deliver."
+read and did not deliver. 0.10.0 adds restarts (§5.5, ADR-040): ConformanceRestartTest establishes,
+sees and chooses them in one process (F-34.3-628 to F-34.3-640, F-34.3-642), with
+ConformanceChosenException, whose resumability and default action a test gives;
+Conformance-Transactions has those that meet another process, a cancellation or a transaction."
 Package { #name : #'Conformance-Execution', #requires : [ #SUnit ] }

@@ -394,6 +394,8 @@ pub struct KnownSelectors {
     pub value: Oop,
     /// `value:`
     pub value1: Oop,
+    /// `valueWithArguments:`: a restart's block evaluated (ADR-040 E).
+    pub value_with_arguments: Oop,
     /// `new:`
     pub new_sized: Oop,
     /// `at:put:`
@@ -446,6 +448,7 @@ impl KnownSelectors {
             signal: find("signal"),
             value: find("value"),
             value1: find("value:"),
+            value_with_arguments: find("valueWithArguments:"),
             new_sized: find("new:"),
             at_put: find("at:put:"),
             identical: special_selector(mt_bytecode::SpecialSelector::Identical, "=="),
@@ -466,6 +469,7 @@ impl KnownSelectors {
             &mut self.signal,
             &mut self.value,
             &mut self.value1,
+            &mut self.value_with_arguments,
             &mut self.new_sized,
             &mut self.at_put,
             &mut self.identical,

@@ -42,6 +42,10 @@
 //!   [`Marker::AbortCleanup`] (§8.3, §18.4): no non-local return goes past either, and what was
 //!   established below — a scope's down to its boundary — has ended; every search walks
 //!   [`Process::live_frames_below`].
+//! - **Signals and restarts** (§5.5; ADR-040 A, B): a restart is the activation that establishes it
+//!   ([`Marker::Restart`]), and the signal of an exception is a frame too
+//!   ([`Process::signal_of`]): the restarts it sees are those below that frame
+//!   ([`Process::restarts_below`]), and a resumption returns to it.
 //! - **Cancellation** (§8): `requested` is set by anyone, delivered only when `mask_depth == 0`
 //!   at a safepoint; the runtime raises the mask while a cleanup runs, whether the unwinder or the
 //!   `ensure:` activation itself runs it. Once accepted, the process's transfer is under way until
@@ -1271,6 +1275,53 @@ impl Process {
         self.push_native(kind, marker, 0)
     }
 
+    /// The frame of the signal `exception` is in (§5.5.5; ADR-040 B): the innermost live one a
+    /// search for its handler, a handler of it or its default action runs from, and not one that
+    /// `pass` pushed, which signals nothing. None while it is not signalled in this process, or
+    /// when its signal has ended with an exit ([`live_frames_below`](Self::live_frames_below)).
+    pub fn signal_of(&self, exception: Oop) -> Option<usize> {
+        self.live_frames_below(self.frames.len()).find(|&index| {
+            let frame = &self.frames[index];
+            match frame.kind {
+                FrameKind::Native(
+                    NativeKind::HandlerSearch {
+                        exception: of,
+                        pass,
+                        ..
+                    }
+                    | NativeKind::HandlerRun {
+                        exception: of,
+                        pass,
+                        ..
+                    },
+                ) => of == exception && !pass,
+                _ => {
+                    frame.marker == Marker::DefaultAction { pass: false }
+                        && frame.receiver == exception
+                }
+            }
+        })
+    }
+
+    /// The frame of the signal that the running handler of the `on:do:` frame `handler` handles.
+    pub fn signal_handled_by(&self, handler: FrameRef) -> Option<usize> {
+        let mut running = self.handlers.iter().rev();
+        let activation = running.find(|h| h.handler == handler)?;
+        self.signal_of(activation.exception)
+    }
+
+    /// The establishments of restarts whose extent contains the frame `signal`, innermost first
+    /// (§5.5.3; ADR-040 B), each with whether an abort boundary lies between: a restart that
+    /// abandons a transaction (§18.5).
+    pub fn restarts_below(&self, signal: usize) -> impl Iterator<Item = (usize, bool)> + '_ {
+        let mut abandons = false;
+        self.live_frames_below(signal).filter_map(move |index| {
+            let marker = self.frames[index].marker;
+            abandons |= marker == Marker::AbortBoundary;
+            (marker == Marker::Restart).then_some((index, abandons))
+        })
+    }
+
     /// Records a handler activation.
     pub fn push_handler(&mut self, activation: HandlerActivation) {
         self.handlers.push(activation);
@@ -1677,6 +1728,7 @@ mod tests {
             NativeKind::HandlerRun {
                 exception: int(2),
                 handler: bottom,
+                pass: false,
             },
             Marker::RuntimeCleanup,
             int(2),
@@ -1879,6 +1931,86 @@ mod tests {
         // On top, a cleanup's frame is that of one that has ended.
         p.drop_frames_above(at + 1);
         assert_eq!(p.running_cancellation_cleanup(), None);
+    }
+
+    #[test]
+    fn a_signal_is_its_innermost_live_frame_that_pass_did_not_push() {
+        // ADR-040 B (§5.5.5): `outer` and a second `signal` begin a signal of their own, `pass`
+        // none; the default action's activation is the signal's frame while it runs.
+        let mut p = process();
+        let bottom = marked_frames(&mut p, &[Marker::Handler { active: true }]);
+        let handler = p.frame_ref(bottom);
+        let e = int(5);
+        let search = |p: &mut Process, exception, pass| {
+            let kind = NativeKind::HandlerSearch {
+                exception,
+                cursor: 0,
+                pass,
+            };
+            p.push_native_fresh(kind, Marker::None, exception);
+            p.frames.len() - 1
+        };
+        assert_eq!(p.signal_of(e), None);
+        let first = search(&mut p, e, false);
+        p.frames[first].kind = FrameKind::Native(NativeKind::HandlerRun {
+            exception: e,
+            handler,
+            pass: false,
+        });
+        let other = search(&mut p, int(6), false);
+        assert_eq!(
+            (p.signal_of(e), p.signal_of(int(6))),
+            (Some(first), Some(other))
+        );
+        search(&mut p, e, true);
+        assert_eq!(p.signal_of(e), Some(first), "pass signals nothing");
+        assert_eq!(p.signal_handled_by(handler), None);
+        p.push_handler(HandlerActivation {
+            exception: e,
+            handler,
+            run: p.frame_ref(first),
+        });
+        assert_eq!(p.signal_handled_by(handler), Some(first));
+        let outer = search(&mut p, e, false);
+        assert_eq!(p.signal_of(e), Some(outer));
+        p.drop_frames_above(outer - 1);
+        assert_eq!(p.signal_of(e), Some(first), "the earlier signal again");
+        // Default actions: after a pass, then of a signal.
+        for (pass, expected) in [(true, Some(first)), (false, None)] {
+            p.stack.push(e);
+            method_frame(&mut p, 0, 0);
+            let at = p.frames.len() - 1;
+            p.frames[at].receiver = e;
+            p.frames[at].marker = Marker::DefaultAction { pass };
+            assert_eq!(p.signal_of(e), expected.or(Some(at)));
+        }
+        // An exit ends the signals below its cleanup.
+        marked_frames(&mut p, &[Marker::CancellationCleanup]);
+        assert_eq!(p.signal_of(e), None);
+    }
+
+    #[test]
+    fn the_restarts_of_a_signal_are_the_live_ones_below_it() {
+        // ADR-040 B, C (§5.5.3): innermost first, each with whether it abandons a transaction;
+        // without those of a scope whose abortive exit runs its cleanup.
+        let restarts = |p: &Process| p.restarts_below(p.frames.len()).collect::<Vec<_>>();
+        let mut p = process();
+        let at = marked_frames(
+            &mut p,
+            &[
+                Marker::Restart,
+                Marker::AbortBoundary,
+                Marker::Restart,
+                Marker::None,
+                Marker::Restart,
+            ],
+        );
+        assert_eq!(restarts(&p), [(at + 4, false), (at + 2, false), (at, true)]);
+        assert_eq!(p.restarts_below(at + 1).next(), Some((at, false)));
+        let inside = marked_frames(&mut p, &[Marker::AbortCleanup, Marker::Restart]) + 1;
+        assert_eq!(restarts(&p), [(inside, false), (at, true)]);
+        marked_frames(&mut p, &[Marker::CancellationCleanup]);
+        assert_eq!(restarts(&p), []);
     }
 
     #[test]

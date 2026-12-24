@@ -38,7 +38,8 @@ pub enum FrameKind {
 }
 
 /// Frame markers (ADR-003). `Unwind` and `Handler` are set on the activations of methods whose
-/// primitive is `unwindMarker` / `handlerMarker` (`ensure:`, `ifCurtailed:`, `on:do:`);
+/// primitive is `unwindMarker` / `handlerMarker` (`ensure:`, `ifCurtailed:`, `on:do:`), and
+/// `Restart` on those of `restartMarker`'s, the establishments of §5.5 (ADR-040 A);
 /// `RuntimeCleanup` marks native frames with a bounded, non-allocating hook that runs when the
 /// frame is discarded; `AbortBoundary` makes handler search interceptable (§18.2, M5; from M6
 /// also a layer's `NestedBoundary` and a member's `ChildBoundary`, ADR-020 A.2);
@@ -102,6 +103,17 @@ pub enum Marker {
     /// [`Marker::AbortBoundary`] frame below. The handlers beyond that boundary stay active. Set by
     /// [`Process::arm_cleanup`](crate::Process::arm_cleanup).
     AbortCleanup,
+    /// The activation that establishes a restart (§5.5.2; ADR-040 A), its name, report text, offer
+    /// declaration and block the argument slots 0 to 3. An invocation clears the marker as it
+    /// evaluates the block there, so that the restart is no longer live.
+    Restart,
+    /// The activation of the body that runs because no handler accepted an exception, its receiver:
+    /// of `signal`, `outer` or `pass`. The exception's signal lasts until it returns (§5.5.5;
+    /// ADR-040 B).
+    DefaultAction {
+        /// Whether `pass` searched, which signals nothing.
+        pass: bool,
+    },
 }
 
 /// What a runtime-raised fault completion does with the value a resumed exception answers.
@@ -157,14 +169,15 @@ pub enum Pending {
         /// Replacement for the protected block, or `Oop::NULL`.
         block: Oop,
     },
-    /// `exceptionResume`: discard everything above the `HandlerRun` frame `run` and make
-    /// `value` the value of the waiting `signal` / `outer`. With `evaluate`
+    /// `exceptionResume`, and the standard restart (§5.5.5): discard everything above the frame
+    /// `signal` of the exception's signal ([`Process::signal_of`](crate::Process::signal_of)) and
+    /// make `value` the value of the waiting `signal` / `outer`. With `evaluate`
     /// (`exceptionResumeEvaluating`, slice WS-L1a: ANSI's `resignalAs:`), `value` is a block
-    /// of no argument that runs in place of the `HandlerRun` frame, once it and the handler are
+    /// of no argument that runs in place of that frame, once it and the handler are
     /// gone, so that what the block answers is the waiting send's value.
     Resume {
-        /// The `HandlerRun` native frame.
-        run: FrameRef,
+        /// The frame of the signal: a search's, a handler's `HandlerRun`, or the default action's.
+        signal: FrameRef,
         /// The resumption value, or with `evaluate` the block to run in the frame's place.
         value: Oop,
         /// Whether `value` is a block to evaluate in the signal environment.
@@ -179,6 +192,17 @@ pub enum Pending {
         handler: FrameRef,
         /// The exception; what its export left once the scope is discarded.
         exception: Oop,
+        /// Whether the handler sent `pass`, which signals nothing: the signal it is handling goes
+        /// on (§5.5.5). The signal of an `outer` was raised in the scope and ends with it.
+        pass: bool,
+    },
+    /// `restartInvoke`: evaluate the block of the restart that the activation `frame` establishes
+    /// with `arguments`, its value the value of the protected block (§5.5.4; ADR-040 E).
+    Restart {
+        /// The activation marked [`Marker::Restart`].
+        frame: FrameRef,
+        /// The runtime's Array of the arguments, fixed at the point of call.
+        arguments: Oop,
     },
     /// Unwind everything and terminate the process.
     Terminate(Termination),
@@ -187,14 +211,16 @@ pub enum Pending {
 /// The state of a native continuation frame.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum NativeKind {
-    /// `exceptionSignal` / `exceptionOuter`: searching handler frames below `cursor` for one
-    /// whose `exceptionSelector handles: exception`; `code` holds the method to activate when
-    /// no handler accepts (the primitive then fails into its body).
+    /// `exceptionSignal` / `exceptionOuter` / `exceptionPass`: searching handler frames below
+    /// `cursor` for one whose `exceptionSelector handles: exception`; `code` holds the method to
+    /// activate when no handler accepts (the primitive then fails into its body).
     HandlerSearch {
         /// The exception being signalled.
         exception: Oop,
         /// Frames at or above this index are not searched.
         cursor: u32,
+        /// Whether `pass` searches: the exception's signal stays the one below (§5.5.5).
+        pass: bool,
     },
     /// The runtime continuation above the signal context while a handler block runs; a normal
     /// return of the handler block becomes `exceptionReturn` of its value, a resumption makes
@@ -204,6 +230,8 @@ pub enum NativeKind {
         exception: Oop,
         /// The `on:do:` frame whose handler runs.
         handler: FrameRef,
+        /// Whether the search was one of `pass` (§5.5.5).
+        pass: bool,
     },
     /// Pushed above an `Unwind` frame whose cleanup is running; when the cleanup returns, the
     /// unwind continues with the pending transfer. Decrements the cancellation mask on discard.
@@ -212,15 +240,18 @@ pub enum NativeKind {
     /// the bytecode's stack effect with the resumption value. With [`FaultCompletion::Negate`],
     /// pushed below the send of `=` that decides a `~=`; completes it with the negated answer.
     AfterFault(FaultCompletion),
-    /// `AfterFault(FaultCompletion::PushValue)` below the signal of `exception`, the
-    /// reconstruction of one that `handler` forwarded out of a transaction (§18.5; slice NF1). A
-    /// search for `exception` that comes to this frame goes on below `handler`, so that no handler
-    /// is asked that the forwarding handler established around the transaction.
+    /// Below the signal of `exception`, the reconstruction of one that `handler` forwarded out of a
+    /// transaction (§18.5; slice NF1). A search for `exception` that comes to this frame goes on
+    /// below `handler`, so that no handler is asked that this one established around the
+    /// transaction. The value of the signal, which only a default action gives it, is that of the
+    /// transaction's expression, or after `pass` of the signal that was passed (§5.5.5).
     Forwarded {
         /// The reconstruction.
         exception: Oop,
         /// The `on:do:` frame whose handler forwards it.
         handler: FrameRef,
+        /// Whether it does so with `pass`.
+        pass: bool,
     },
     /// A native `allocateDuring:`: restores the allocation-domain stack to `depth` on every
     /// exit (`RuntimeCleanup` hook).
@@ -911,7 +942,8 @@ impl Pending {
             Pending::HandlerReturn { handler, .. }
             | Pending::Retry { handler, .. }
             | Pending::Forward { handler, .. } => Some(handler),
-            Pending::Resume { run, .. } => Some(run),
+            Pending::Resume { signal, .. } => Some(signal),
+            Pending::Restart { frame, .. } => Some(frame),
             Pending::Terminate(_) => None,
         }
     }
@@ -948,6 +980,7 @@ impl Pending {
             | Pending::HandlerReturn { value, .. }
             | Pending::Resume { value, .. } => visitor(value),
             Pending::Retry { block, .. } => visitor(block),
+            Pending::Restart { arguments, .. } => visitor(arguments),
             Pending::Forward { exception, .. }
             | Pending::Terminate(Termination::Unhandled(exception)) => visitor(exception),
             Pending::Terminate(Termination::Cancelled) => {}

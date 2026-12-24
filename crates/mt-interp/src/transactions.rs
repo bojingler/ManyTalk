@@ -277,13 +277,13 @@ use mt_ledger::MinimalFailure;
 use mt_process::attempt::{ChunkRanges, EntryCheckpoint, Labels, UndoEntry, Undone};
 use mt_process::family::{MemberOutcome, SlotView, TxFamily};
 use mt_process::{
-    AtomicPhase, Attempt, ChildPhase, ExitTransfer, FaultCompletion, FrameKind, FrameRef, Layer,
-    Marker, MemberMode, NativeKind, NestedPhase, Pending, Process, RetryWait, Termination,
-    WaitReason,
+    AtomicPhase, Attempt, ChildPhase, ExitTransfer, FaultCompletion, FrameKind, Layer, Marker,
+    MemberMode, NativeKind, NestedPhase, Pending, Process, RetryWait, Termination, WaitReason,
 };
 
 use crate::primitives::{PrimCall, PrimResult};
 use crate::runtime::{rt_slot, small};
+use crate::unwind::Forwarder;
 use crate::{Interpreter, Step, VmError};
 
 /// The session's transaction totals as one worker counts them (slice WS-E11; ADR-019 N as
@@ -2770,6 +2770,8 @@ impl Interpreter {
     /// other exception signalled inside the attempt; one whose active handler lies below the
     /// boundary (an attempt entered in a handler block) and that is signalled anew with `signal` is
     /// not forwarded either. `pass` and `outer` of that one do not come here: they cross (§18.5).
+    /// What crossed a layer in this way was forwarded by a handler of the attempt, whose search
+    /// goes on in it with the reconstruction (`NativeKind::Forwarded`): that one crosses too.
     pub(crate) fn stays_inside_attempt(
         &self,
         heap: &Heap,
@@ -2782,10 +2784,15 @@ impl Interpreter {
         {
             return false;
         }
-        !process
-            .find_handler(exception)
-            .and_then(|activation| process.live_index(activation.handler))
-            .is_some_and(|handler| handler > boundary)
+        let forwarded = |frame: &mt_process::Frame| {
+            matches!(frame.kind, FrameKind::Native(NativeKind::Forwarded { exception: crossed, .. })
+                if crossed == exception)
+        };
+        !process.frames[boundary..].iter().any(forwarded)
+            && !process
+                .find_handler(exception)
+                .and_then(|activation| process.live_index(activation.handler))
+                .is_some_and(|handler| handler > boundary)
     }
 
     /// The arrival at `#atomicAbortIntercepted` (ADR-019 P, L.1; WS-T1.3): an exception crossing
@@ -3922,10 +3929,13 @@ fn boundary_transfer(process: &Process, index: usize) -> Option<Pending> {
 }
 
 /// What the export left in the aborting boundary frame at `index` in the crossing exception's
-/// place, and the frame whose handler forwards the exception from below the boundary (§18.5).
-fn held_crossing(process: &Process, index: usize) -> Option<(Oop, Option<FrameRef>)> {
+/// place, and the handler below the boundary that forwards the exception (§18.5).
+fn held_crossing(process: &Process, index: usize) -> Option<(Oop, Option<Forwarder>)> {
     let mut pending = boundary_transfer(process, index)?;
-    let forwarder = pending.target();
+    let forwarder = match pending {
+        Pending::Forward { handler, pass, .. } => Some(Forwarder { handler, pass }),
+        _ => None,
+    };
     pending.failure().map(|held| (*held, forwarder))
 }
 
