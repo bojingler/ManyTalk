@@ -8,8 +8,8 @@ play it, in which exchange, and at which check an honest peer of this implementa
 import dataclasses
 import hashlib
 import secrets
+import select
 import socket
-import threading
 import time
 from dataclasses import dataclass
 
@@ -70,12 +70,12 @@ class Play:
         self.played |= found
         return bool(found)
 
-    def false_credential(self, request) -> tuple[str, Signed]:
+    def false_credential(self, request) -> Signed:
         """What a false issuer issues: a credential signed by a key that it made itself."""
         key = getattr(request, "new_key", None) or request.public_key
         names = request.deployment, request.lineage, 1 << 20, request.machine
         made = Machine(*names, ((DIRECTORY, None),), key)
-        return "falsely", signed_by(CompositeKey.generate(), made, MACHINE_CONTEXT)
+        return signed_by(CompositeKey.generate(), made, MACHINE_CONTEXT)
 
 
 VARIANTS: dict[str, Variant] = {}
@@ -353,6 +353,12 @@ _variant(
     "lose-answer", ASKER | ANSWERER, {RESPONDER: "closed"}, "the answer lost, by either side"
 )
 _variant(
+    "issued-other-issuer", ANSWERER, "issued", "a credential that another key signed",
+    issued=lambda play, signed: Signed(
+        signed.tbs, CompositeKey.generate().sign(signed.tbs, MACHINE_CONTEXT)
+    ),
+)
+_variant(
     "false-issuer", ANSWERER, "role",
     "an answer from a machine that is no identity authority, over a credential of its own making",
     ("own-role",),
@@ -379,29 +385,22 @@ def relay(listener: socket.socket, port: int, seconds: float) -> dict:
     behind = socket.create_connection(("127.0.0.1", port))
     ends = [carrier.Carrier(toward, True, deadline), carrier.Carrier(behind, False, deadline)]
     passed = [0, 0]
-    for end in ends:
-        end.handshake()
-
-    def carry(at: int) -> None:
-        source, target = ends[at], ends[1 - at]
-        try:
-            while True:
-                prefix = source.receive(4)
-                data = source.receive(int.from_bytes(prefix, "big"))
-                target.send(prefix + data)
+    try:
+        for end in ends:
+            end.handshake()
+        while time.monotonic() < deadline:
+            ready = [at for at in (0, 1) if ends[at].arrived()]
+            for at in ready:
+                prefix = ends[at].receive(4)
+                data = ends[at].receive(int.from_bytes(prefix, "big"))
+                ends[1 - at].send(prefix + data)
                 passed[at] += 1
-        except Refused:
-            for end in ends:
-                try:
-                    end.sock.shutdown(socket.SHUT_RDWR)
-                except OSError:
-                    pass
-
-    threads = [threading.Thread(target=carry, args=(at,)) for at in (0, 1)]
-    for thread in threads:
-        thread.start()
-    for thread in threads:
-        thread.join()
-    for end in ends:
-        end.sock.close()
+            if not ready:
+                left = max(0.0, deadline - time.monotonic())
+                select.select([end.sock for end in ends], [], [], left)
+    except Refused:
+        pass  # one side has closed its connection, and so the other's is closed
+    finally:
+        for end in ends:
+            end.close()
     return {"from_initiator": passed[0], "from_responder": passed[1]}

@@ -103,14 +103,16 @@ class Connection:
             raise Refused("shape", f"not an array of {' or '.join(map(str, sizes))}")
         return message
 
+    def exported(self, context: Context) -> bytes:
+        return self.carrier.exporter(context.exporter_context())
+
     def binding(self, context: Context) -> bytes:
-        """The exporter of this connection over a context (R9.4)."""
-        digest = context.exporter_context()
-        binding = self.carrier.exporter(digest)
+        """The exporter of this connection over a context (R9.4), noted in the transcript."""
+        binding = self.exported(context)
         self.transcript["exporter"] = {
             "label": EXPORTER_LABEL.decode(),
             "context": context.tbs().hex(),
-            "context_digest": digest.hex(),
+            "context_digest": context.exporter_context().hex(),
             "binding": binding.hex(),
         }
         return binding
@@ -125,7 +127,7 @@ class Channel:
         self.refused: str | None = None
         self.rekey_records = REKEY_RECORDS
         self._rekeyed = time.monotonic(), 0
-        side.admit(self)
+        side.admit(self, connection.play.ignores("own-standing"))
 
     def refuse(self, why: str) -> None:
         """The side's floor refuses one of the two credentials: nothing more is acted on."""
@@ -298,15 +300,16 @@ def _accept_channel(side: Side, connection: Connection, message: list, idle: flo
     play = connection.play
     own = _own(side, play)
     context = _check_context(side, message[2], play, enrollment=False)
-    sent = play.at("context", context)
-    binding = connection.binding(play.at("bound-context", sent))
+    binding = connection.binding(context)
     peer, _ = _judge(side, message, context.initiator, 0, binding, own, play)
     side.remember_peer(peer)
     channel = Channel(side, connection, own, peer, context.initiator[1], idle)
+    # A hostile side may prove itself over another context than the one that it was sent.
+    sent = play.at("context", context)
+    bound = connection.exported(play.at("bound-context", sent))
+    proof = Proof(1, bound, own.identity, peer.identity)
     try:
-        connection.send_message(
-            _opening(side, play, sent, Proof(1, binding, own.identity, peer.identity))
-        )
+        connection.send_message(_opening(side, play, sent, proof))
     except BaseException:
         side.leave(channel)
         raise
@@ -463,7 +466,7 @@ def _grant(side: Side, connection: Connection, message: list, house: IssuerHouse
     ):
         raise Refused("request", "it names other than its context does")
     binding = connection.binding(play.at("bound-context", context))
-    if request.binding != connection.carrier.exporter(context.exporter_context()):
+    if request.binding != connection.exported(context):
         raise Refused("request-binding", "a request of another connection")
     if connection.carrier.more(wait=False):
         raise Refused("further-bytes", "more than the request on an enrollment connection")

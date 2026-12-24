@@ -110,17 +110,16 @@ class Book:
     def _add_revocations(self, identities: set[bytes]) -> None:
         """Sign the next floor with these revocations, by a forced rise if they do not fit."""
         held, bound = self.floor, self.state["most_revoked"]
-        revoked = set(held.revoked) | identities
-        if len(revoked) <= bound:
-            self._sign_floor(held.epoch, revoked)
-            if 2 * len(revoked) >= bound and not self.state["advanced_early"]:
+        rises_to, revoked = held.epoch, set(held.revoked) | identities
+        if len(revoked) > bound:
+            epochs = {credential.identity: credential.epoch for _, credential in self._issued()}
+            while len(kept := {one for one in revoked if epochs[one] >= self.epoch}) > bound:
                 self.state["epoch"] += 1
-                self.state["advanced_early"] = True
-            return
-        epochs = {credential.identity: credential.epoch for _, credential in self._issued()}
-        while len(kept := {one for one in revoked if epochs[one] >= self.epoch}) > bound:
+            rises_to, revoked = self.epoch, kept
+        self._sign_floor(rises_to, revoked)
+        if 2 * len(revoked) >= bound and not self.state["advanced_early"]:
             self.state["epoch"] += 1
-        self._sign_floor(self.epoch, kept)
+            self.state["advanced_early"] = True
 
     def contest(self, machine: bytes) -> None:
         """Set the contested mark, once, durably."""

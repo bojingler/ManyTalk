@@ -186,12 +186,18 @@ class Side:
                 known = {**self.fields.get("peers", {}), peer.machine.hex(): peer.identity.hex()}
                 self.update(peers=known)
 
-    def admit(self, channel) -> None:
-        """Count a channel among the open ones, if its pool has a place and the floor stands."""
+    def admit(self, channel, though_refused: bool = False) -> None:
+        """Count a channel among the open ones, if both credentials stand and its pool has a place.
+
+        A floor may have come since the peer was judged, by another connection. Only a hostile
+        side asks to be let in though its own credential is refused.
+        """
         with self.lock:
             floor = self.floor
-            if why := floor.refuses(channel.peer) or floor.refuses(channel.own):
+            if why := floor.refuses(channel.peer):
                 raise Refused("standing", why)
+            if (why := floor.refuses(channel.own)) and not though_refused:
+                raise Refused("own-standing", why)
             as_caller = channel.peer_role[0] == CALLER
             name, places = ("callers", CALLER_POOL) if as_caller else ("others", PEER_POOL)
             taken = [(other.peer_role[0] == CALLER) == as_caller for other in self.channels]

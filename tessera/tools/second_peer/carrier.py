@@ -181,6 +181,16 @@ def _certificate(kind: str, key: primitives.Key) -> int:
     return made
 
 
+def _ready(sock: socket.socket, write: bool, seconds: float) -> bool:
+    """Wait for a socket. `poll`, where there is one, holds for more than 1,024 descriptors."""
+    if hasattr(select, "poll"):
+        poll = select.poll()
+        poll.register(sock, select.POLLOUT if write else select.POLLIN)
+        return bool(poll.poll(max(1, seconds * 1000)))
+    ready = select.select([] if write else [sock], [sock] if write else [], [], seconds)
+    return bool(ready[0] or ready[1])
+
+
 def _pairs(data: bytes) -> set[int]:
     return {int.from_bytes(data[at : at + 2], "big") for at in range(0, len(data), 2)}
 
@@ -210,7 +220,8 @@ class Carrier:
         self.context = context = lib.SSL_CTX_new(lib.TLS_method())
         for command, number in ((_LOWEST, TLS13), (_HIGHEST, TLS13), (_CACHE_MODE, 0)):
             lib.SSL_CTX_ctrl(context, command, number, None)
-        lib.SSL_CTX_set_options(context, _NO_TICKET)
+        if not settings.tickets:
+            lib.SSL_CTX_set_options(context, _NO_TICKET)
         if not settings.middlebox_compatible:
             lib.SSL_CTX_clear_options(context, _COMPATIBLE)
         lib.SSL_CTX_set_num_tickets(context, settings.tickets)
@@ -319,14 +330,11 @@ class Carrier:
 
     def _wait(self, write: bool = False) -> None:
         left = self.deadline - time.monotonic()
-        if left > 0:
-            sockets = [self.sock]
-            try:
-                ready = select.select([] if write else sockets, sockets if write else [], [], left)
-            except (OSError, ValueError) as failure:
-                raise Refused("closed", "the connection was closed") from failure
-            if ready[0] or ready[1]:
+        try:
+            if left > 0 and _ready(self.sock, write, left):
                 return
+        except (OSError, ValueError) as failure:
+            raise Refused("closed", "the connection was closed") from failure
         raise Refused("deadline", "the time for this connection is over")
 
     def _fill(self, wait: bool = True) -> bool:
@@ -417,10 +425,14 @@ class Carrier:
             have += self._run(lib.SSL_read, byref(out, have), count - have)
         return out.raw[:count]
 
+    def arrived(self, wait: bool = False) -> bool:
+        """Whether a byte of the peer is there to be read; with `wait`, once there is one."""
+        return self._run(lib.SSL_peek, ctypes.create_string_buffer(1), 1, wait=wait) > 0
+
     def more(self, wait: bool) -> bool:
         """Whether the peer has sent anything further; with `wait`, once it sends or closes."""
         try:
-            return self._run(lib.SSL_peek, ctypes.create_string_buffer(1), 1, wait=wait) > 0
+            return self.arrived(wait)
         except Refused:
             return False
 
