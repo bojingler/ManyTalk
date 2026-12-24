@@ -28,10 +28,11 @@
 //!   the `signalContext` store into an exception older than the attempt.
 //! - **The boundary frame** (B.5, B.7, L.2–L.4; `Interpreter::step_atomic_boundary`). The
 //!   unwinder hands it every transfer that leaves the attempt (`Interpreter::unwind`), as it hands
-//!   a scope's exit its own. A normal return and every valid transfer out of the attempt commit:
+//!   a scope's exit its own. A normal return and a non-local return out of the attempt commit:
 //!   `#atomicBeforeCommit`, the commit (D.5; without a shared write no lock and no tick, and since
 //!   WS-T1.2 through TL2), the chunks relabelled committed, `#atomicCommitted`, then the transfer
-//!   completes. An `Error`
+//!   completes. The completion of a handler that entered the transaction abandons it (§18.5, below).
+//!   An `Error`
 //!   that no handler inside accepts crosses (the handler search ends at the boundary; in WS-T1.1
 //!   no other exception crossed, and WS-T1.3 brings L.1's rule, below):
 //!   its in-scope cleanups run, the hook [`TxHooks::export`] reads it before the rollback, the
@@ -93,8 +94,7 @@
 //!   included (F-34.3-111) —; a `Staged` one names the staging (closed child transactions,
 //!   stage 6). `send_in::<Plain>` reads no class. The rows whose answer would be another
 //!   execution's state for another receiver — `processName`, `processPriority`,
-//!   `processIsTerminated` — refuse such a receiver in their `fun_in_attempt` arms, and
-//!   `exceptionOuter`'s refuses an exception whose active handler lies below the boundary (L.1).
+//!   `processIsTerminated` — refuse such a receiver in their `fun_in_attempt` arms.
 //! - **The boundary's rule for exceptions** (L.1; §18.1 as revised, decision D33): the handler
 //!   search ends at the boundary for a `Warning` or `Notification` that no handler inside is
 //!   handling (`Interpreter::stays_inside_attempt`) — its default action runs at the signal
@@ -180,8 +180,8 @@
 //!   objects written in place but logged (`Attempt::owns`: they bypass the TM), shared ones
 //!   shadowing the enclosing entry (`tx()` builds `Tx::in_layer`).
 //! - **The boundary** (`Interpreter::step_nested_boundary`): the unwinder stops at it and handler
-//!   search ends at it by L.1's rule, as at the attempt's. Every transfer whose target lies below
-//!   merges the layer (G.3: `Heap::commit_attempt(label, Some(enclosing))`,
+//!   search ends at it by L.1's rule, as at the attempt's. The block's value and a non-local
+//!   return merge the layer (G.3: `Heap::commit_attempt(label, Some(enclosing))`,
 //!   `RedoBuffer::fold_above(mark, enclosing mark)`, the layer popped with its checkpoint dropped,
 //!   `#nestedMerged`); a crossing exception is exported, the layer discarded and the
 //!   reconstruction signalled at the send in the enclosing attempt (G.4, `#nestedRolledBack`); a
@@ -217,13 +217,26 @@
 //!   reservation only when it delivers it — at the outer boundary as at the nested ones, and for
 //!   F.6's outer exhaustion ([`Interpreter::retry_attempt_for`]), whose minimal failure is a
 //!   `ResourceExhausted`'s. An export that retries leaves the reservation unarmed.
-//! - **`outer` and `pass` below a layer** (ADR-019 L.1, D33; §18.1, §20.14: "handlers outside it
-//!   are across the child's abort boundary"): `exceptionOuter`'s attempt function refuses, before
-//!   effect, an exception whose active handler lies below the innermost open abort boundary — a
-//!   layer's `NestedBoundary` while a layer is open, else the attempt's or the member's boundary
-//!   — with `TransactionEffectError` inside it.
 //! - **The witness exhaustion of an export** (F.6): a read of the export past the read set's bound
 //!   answers [`Export::Exhausted`], which takes F.6's path at every boundary.
+//!
+//! # What slice NF1 builds: a handler that has entered a transaction (§18.5; ADR-040 F)
+//!
+//! `return:`, `retry`, `retryUsing:`, `resume:` and `resignalAs:` of an exception whose handler lies
+//! below a transaction's or a layer's boundary abandon every scope they leave, innermost first;
+//! none commits.
+//!
+//! - **Extraction** (`Interpreter::extract_operand`, [`TxHooks::extract`]): before anything
+//!   unwinds, what the completion carries is made fit for the scope that goes on, once for all the
+//!   scopes it leaves; what cannot leave them is refused at the send.
+//! - **At each boundary**, once the scope's cleanups have run: a layer is discarded
+//!   (`#nestedRolledBack`), its reads kept as the enclosing attempt's evidence; an attempt whose
+//!   reads or code no longer hold is retried, the transfer going with it, and a valid one is rolled
+//!   back (`#atomicRolledBack`). Then the unwind goes on
+//!   (`Interpreter::abort_transfer`, `Interpreter::nested_transferred`).
+//! - **`pass` and `outer`** cross the boundary as a failure, which carries the position of the
+//!   handler that forwards (`Pending::Forward`): the reconstruction's search goes on below it
+//!   (`Interpreter::signal_crossed`).
 //!
 //! # What slice WS-E11 adds: the session's totals (ADR-019 N as amended; §31)
 //!
@@ -231,8 +244,8 @@
 //! transactions' ends where the boundary frame decides them — never per read, store or send: a
 //! commit (`Interpreter::commit_exit`'s success), a retry at the retry point
 //! ([`Interpreter::retry_attempt_for`]'s step 3, a conflict's or a wait's), an abort by a crossing
-//! exception, a cancellation — inside the attempt, or delivered at the retry point — or a witness
-//! exhaustion. `RuntimeDiagnostics transactions` answers
+//! exception or by the completion of a handler outside, a cancellation — inside the attempt, or
+//! delivered at the retry point — or a witness exhaustion. `RuntimeDiagnostics transactions` answers
 //! them summed (primitive `transactionStats`), the web tools' System view shows them beside
 //! `diag.attempts`' live ones.
 //!
@@ -264,8 +277,9 @@ use mt_ledger::MinimalFailure;
 use mt_process::attempt::{ChunkRanges, EntryCheckpoint, Labels, UndoEntry, Undone};
 use mt_process::family::{MemberOutcome, SlotView, TxFamily};
 use mt_process::{
-    AtomicPhase, Attempt, ChildPhase, ExitTransfer, FaultCompletion, FrameKind, Layer, Marker,
-    MemberMode, NativeKind, NestedPhase, Pending, Process, RetryWait, Termination, WaitReason,
+    AtomicPhase, Attempt, ChildPhase, ExitTransfer, FaultCompletion, FrameKind, FrameRef, Layer,
+    Marker, MemberMode, NativeKind, NestedPhase, Pending, Process, RetryWait, Termination,
+    WaitReason,
 };
 
 use crate::primitives::{PrimCall, PrimResult};
@@ -291,7 +305,8 @@ pub struct TxCounters {
     /// that suspends a waiting access (I.3), another attempt's transaction-local grant (F.3) or a
     /// pending state to clear.
     pub waits: AtomicU64,
-    /// Outer attempts an exception crossed (L.2–L.4): rolled back, its failure exported.
+    /// Outer attempts an exception ended: one that crossed (L.2–L.4), rolled back, its failure
+    /// exported, or one whose handler outside was completed inside (§18.5).
     pub aborts_by_exception: AtomicU64,
     /// Outer transactions a cancellation ended: inside an attempt (B.7: rolled back, the
     /// cancellation going on below) or at the retry point (B.6 step 3's delivery, the attempt
@@ -519,6 +534,37 @@ pub type ExportFailure =
 pub type Reconstruct =
     fn(&mut Interpreter, &mut Heap, &mut Process, Export, Oop) -> Result<Oop, VmError>;
 
+/// The scopes that the completion of a handler leaves, one or more, as its operands' extraction
+/// needs them (§18.5; ADR-040 F.1). Attempts and layers draw their labels from one counter, so in
+/// one process an inner scope's is larger than that of every scope around it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Abandoned {
+    /// The label of the outermost of them: the transfer discards an object exactly when
+    /// `Heap::attempt_of` answers a label not below it.
+    pub outermost: AttemptId,
+    /// The label of the scope that goes on, whose chunks take the copies; `None` when the
+    /// transaction itself is left, and they go outside any attempt.
+    pub receiving: Option<AttemptId>,
+}
+
+impl Abandoned {
+    /// Whether `oop` is discarded with the scopes.
+    pub fn discards(self, heap: &Heap, oop: Oop) -> bool {
+        oop.is_reference()
+            && heap
+                .attempt_of(oop)
+                .is_some_and(|label| label >= self.outermost)
+    }
+}
+
+/// `TxHooks::extract` (§18.5, §§19.3–19.5; ADR-040 F.1, F.7): before anything unwinds, replaces the
+/// operands of a transfer that abandons the scopes given by what may leave them — an operand that is
+/// not discarded by itself, a discarded completed value by a copy. `false` when one can do neither:
+/// the send refuses the transfer, and nothing has happened. The operands are the argument, which the
+/// implementation roots across its allocations; a shortage is an ordinary allocation failure.
+pub type Extract =
+    fn(&mut Interpreter, &mut Heap, &mut Process, &mut [Oop], Abandoned) -> Result<bool, VmError>;
+
 /// The transaction hooks (ADR-019 A.6, L): function pointers that `mt_tx::install` sets, as
 /// `mt_facilities::install` sets the `FailureEncoder`, because their bodies need the facilities'
 /// encoder and reconstructor, which live above this crate. Copied into every sibling interpreter.
@@ -530,6 +576,8 @@ pub struct TxHooks {
     pub export: ExportFailure,
     /// The reconstruction after the rollback ([`Reconstruct`]).
     pub reconstruct: Reconstruct,
+    /// The extraction before a handler completion leaves a transaction ([`Extract`]).
+    pub extract: Extract,
 }
 
 /// `RetryWait::Grants`'s wait at the retry point (ADR-019 I.3, B.6 step 3; §4.14.2: "Inside a
@@ -2019,7 +2067,7 @@ pub fn attempt_row(process: &Process, waiting: bool) -> Option<AttemptRow> {
             match process.frames[index].kind {
                 FrameKind::Native(NativeKind::AtomicBoundary {
                     phase: AtomicPhase::Exit { transfer },
-                }) => !matches!(transfer, ExitTransfer::Pending(Pending::Terminate(_))),
+                }) => !matches!(transfer, ExitTransfer::Pending(pending) if pending.abandons()),
                 _ => false,
             }
         });
@@ -2719,7 +2767,8 @@ impl Interpreter {
     /// (`Process::find_handler`), and crosses; so does every other exception. A new exception
     /// signalled inside a handler block has no activation of its own and is treated like any
     /// other exception signalled inside the attempt; one whose active handler lies below the
-    /// boundary (an attempt entered in a handler block) is not forwarded either.
+    /// boundary (an attempt entered in a handler block) and that is signalled anew with `signal` is
+    /// not forwarded either. `pass` and `outer` of that one do not come here: they cross (§18.5).
     pub(crate) fn stays_inside_attempt(
         &self,
         heap: &Heap,
@@ -2814,8 +2863,8 @@ impl Interpreter {
         }
     }
 
-    /// The exit of the attempt (B.5, B.7): an exception's crossing and a cancellation abort, every
-    /// other transfer commits.
+    /// The exit of the attempt (B.5, B.7; §18.4, §18.5): the block's value and a non-local return
+    /// commit; an exception's crossing, a cancellation and the completion of a handler below abort.
     fn step_atomic_exit(
         &mut self,
         heap: &mut Heap,
@@ -2827,16 +2876,18 @@ impl Interpreter {
             ExitTransfer::Pending(Pending::Terminate(Termination::Cancelled)) => {
                 self.abort_cancelled(heap, process, index)
             }
-            ExitTransfer::Pending(Pending::Terminate(Termination::Unhandled(exception))) => {
-                self.abort_crossing(heap, process, index, exception)
+            ExitTransfer::Pending(
+                pending @ (Pending::Terminate(Termination::Unhandled(_)) | Pending::Forward { .. }),
+            ) => self.abort_crossing(heap, process, index, pending),
+            ExitTransfer::Pending(pending) if pending.abandons() => {
+                self.abort_transfer(heap, process, index)
             }
             _ => self.commit_exit(heap, process, index, transfer),
         }
     }
 
-    /// B.5: the block's return, or a transfer whose target lies below the boundary — a non-local
-    /// return to a home below, `return:`, `retry`, `retryUsing:` or `resume:` of an exception
-    /// whose handler is below — commits before the transfer becomes visible (§18.4).
+    /// B.5: the block's return, or a non-local return to a home below the boundary, commits before
+    /// the transfer becomes visible (§18.4).
     fn commit_exit(
         &mut self,
         heap: &mut Heap,
@@ -2961,6 +3012,50 @@ impl Interpreter {
         switched(self.unwind(heap, process, Pending::Terminate(Termination::Cancelled)))
     }
 
+    /// §18.5 (ADR-040 F.4; slice NF1): the completion of a handler below the boundary reached it
+    /// after the in-scope cleanups ran. The attempt it abandons must have been valid, or the
+    /// completion had no justification (§16.7.13): its reads and its code are compared as a commit
+    /// compares them, and one that does not hold is retried, the transfer going with it (§16.5). A
+    /// valid one rolls back and the transfer goes on below; what it carries was extracted at the
+    /// send.
+    fn abort_transfer(&mut self, heap: &mut Heap, process: &mut Process, index: usize) -> Step {
+        if let Some(attempt) = process.attempt.as_deref() {
+            let conflict = if !self.commit_code_epoch(attempt) {
+                Some(tm::Conflict::CodeChanged)
+            } else if !tm::revalidate(&self.authority, heap, [attempt.reads.entries()]) {
+                Some(tm::Conflict::ValidationFailed)
+            } else {
+                None
+            };
+            if conflict.is_some() {
+                return self.retry_attempt_for(heap, process, RetryWait::None, conflict);
+            }
+            self.rollback_attempt(heap, process);
+            bump(
+                &self
+                    .world
+                    .tx_counters()
+                    .worker(self.worker)
+                    .aborts_by_exception,
+            );
+        }
+        // After the rollback, which the record's absence records (P).
+        if let Some(step) = self.frame_checkpoint(heap, process, "atomicRolledBack") {
+            return switched(step);
+        }
+        switched(self.leave_boundary(heap, process, index))
+    }
+
+    /// The aborted boundary frame at `index` pops, and the transfer it holds — read afresh: a
+    /// collection during a hold moved what it carries — goes on below.
+    fn leave_boundary(&mut self, heap: &mut Heap, process: &mut Process, index: usize) -> Step {
+        let Some(pending) = boundary_transfer(process, index) else {
+            return Step::Error(VmError::Layout("an aborting boundary frame"));
+        };
+        pop_frame(process);
+        self.unwind(heap, process, pending)
+    }
+
     /// L.2–L.4, as round 1 builds them: an exception crossed — its in-scope cleanups have run —;
     /// the export reads it before the rollback, the rollback restores, the boundary frame pops
     /// and the reconstruction is signalled at the `atomic:` send, so handler selection starts
@@ -2971,12 +3066,14 @@ impl Interpreter {
     /// and the frame's operand stack the [`Arming`] the export answered (ADR-020 F.5: the
     /// reservation is armed only when it is delivered). A witness exhaustion of the export
     /// (`Export::Exhausted`, F.6) aborts without a retry ([`Interpreter::retry_attempt_for`]).
+    /// `crossing` is the transfer that holds the exception: a `Pending::Forward` names the handler
+    /// below that forwards it, where the reconstruction's search goes on (§18.5).
     fn abort_crossing(
         &mut self,
         heap: &mut Heap,
         process: &mut Process,
         index: usize,
-        exception: Oop,
+        crossing: Pending,
     ) -> Step {
         let Some(hooks) = self.tx_hooks else {
             return Step::Error(VmError::Layout(
@@ -2985,7 +3082,11 @@ impl Interpreter {
         };
         if process.attempt.is_some() {
             // Step 4: before the rollback, outside the attempt's chunks (L.3, WS-X1.1's body).
-            let export = match (hooks.export)(self, heap, process, exception) {
+            let mut crossing = crossing;
+            let Some(exception) = crossing.failure() else {
+                return Step::Error(VmError::Layout("a crossing without its exception"));
+            };
+            let export = match (hooks.export)(self, heap, process, *exception) {
                 Ok(export) => export,
                 Err(e) => return Step::Error(e),
             };
@@ -3007,11 +3108,8 @@ impl Interpreter {
                     );
                 }
             };
-            self.begin_atomic_exit(
-                process,
-                index,
-                ExitTransfer::Pending(Pending::Terminate(Termination::Unhandled(held))),
-            );
+            *exception = held;
+            self.begin_atomic_exit(process, index, ExitTransfer::Pending(crossing));
             keep_arming(process, index, arming);
             // Step 5.
             self.rollback_attempt(heap, process);
@@ -3029,15 +3127,8 @@ impl Interpreter {
             return switched(step);
         }
         // The export, read afresh: a collection during a hold moved it.
-        let held = match process.frames[index].kind {
-            FrameKind::Native(NativeKind::AtomicBoundary {
-                phase:
-                    AtomicPhase::Exit {
-                        transfer:
-                            ExitTransfer::Pending(Pending::Terminate(Termination::Unhandled(held))),
-                    },
-            }) => held,
-            _ => return Step::Error(VmError::Layout("an aborting AtomicBoundary frame")),
+        let Some((held, forwarder)) = held_crossing(process, index) else {
+            return Step::Error(VmError::Layout("an aborting AtomicBoundary frame"));
         };
         let export = self.kept_export(process, index, held);
         // Step 6: the receiving continuation; the mode switched with the rollback.
@@ -3053,7 +3144,7 @@ impl Interpreter {
         if failure == process.reserved_failure {
             process.reserved_failure = Oop::NULL;
         }
-        switched(self.signal_failure(heap, process, failure))
+        switched(self.signal_crossed(heap, process, failure, forwarder))
     }
 
     /// ADR-020 F.6's outer attempt under a witness exhaustion (slice WS-F4.1, with WS-X2.1): its
@@ -3759,6 +3850,82 @@ fn layer_open_at(process: &Process, index: usize) -> bool {
         .is_some_and(|layer| process.live_index(layer.boundary) == Some(index))
 }
 
+/// Whether an open abort boundary of `process` — the innermost layer's, else the attempt's — lies
+/// above the frame `index`.
+pub(crate) fn boundary_above(process: &Process, index: usize) -> bool {
+    process.txn.is_some()
+        && process
+            .attempt
+            .as_deref()
+            .map(|attempt| {
+                attempt
+                    .layers
+                    .last()
+                    .map_or(attempt.boundary, |layer| layer.boundary)
+            })
+            .and_then(|frame| process.live_index(frame))
+            .is_some_and(|boundary| boundary > index)
+}
+
+/// The scopes that a transfer to the frame `target` leaves (§18.5; ADR-040 F.1): the attempt when
+/// its boundary lies above it, else the layers whose boundaries do. `None` when it leaves none.
+fn abandoned_beyond(process: &Process, target: usize) -> Option<Abandoned> {
+    if !boundary_above(process, target) {
+        return None;
+    }
+    let attempt = process.attempt.as_deref()?;
+    let mut receiving = None;
+    std::iter::once((attempt.boundary, attempt.id))
+        .chain(
+            attempt
+                .layers
+                .iter()
+                .map(|layer| (layer.boundary, layer.label)),
+        )
+        .find_map(|(boundary, label)| {
+            if process
+                .live_index(boundary)
+                .is_some_and(|index| index > target)
+            {
+                return Some(Abandoned {
+                    outermost: label,
+                    receiving,
+                });
+            }
+            receiving = Some(label);
+            None
+        })
+}
+
+/// The transfer that reached the attempt's or the layer's boundary frame at `index`, in its exit.
+fn boundary_transfer(process: &Process, index: usize) -> Option<Pending> {
+    match process.frames[index].kind {
+        FrameKind::Native(
+            NativeKind::AtomicBoundary {
+                phase:
+                    AtomicPhase::Exit {
+                        transfer: ExitTransfer::Pending(pending),
+                    },
+            }
+            | NativeKind::NestedBoundary {
+                phase:
+                    NestedPhase::Exit {
+                        transfer: ExitTransfer::Pending(pending),
+                    },
+            },
+        ) => Some(pending),
+        _ => None,
+    }
+}
+
+/// What the export left in the aborting boundary frame at `index` in the crossing exception's
+/// place, and the frame whose handler forwards the exception from below the boundary (§18.5).
+fn held_crossing(process: &Process, index: usize) -> Option<(Oop, Option<FrameRef>)> {
+    let mut pending = boundary_transfer(process, index)?;
+    let forwarder = pending.target();
+    pending.failure().map(|held| (*held, forwarder))
+}
+
 /// Keeps `arming` on the operand stack of the aborting boundary frame at `index` — an attempt's or
 /// a layer's, whose transfer holds the export — from the export to the reconstruction, across a
 /// hold at `#atomicRolledBack` or `#nestedRolledBack` (ADR-020 F.5; slice WS-X2.1): the tag at the
@@ -3772,6 +3939,36 @@ fn keep_arming(process: &mut Process, index: usize, arming: Arming) {
 }
 
 impl Interpreter {
+    /// `pending`, the completion of a handler, as it may leave the transactions and layers that the
+    /// handler has entered (§18.5; ADR-040 F.1): with what it carries extracted, relative to all of
+    /// them at once, before anything unwinds, so that no cleanup on the way changes it. `None` when
+    /// that cannot leave them. As it is when it leaves none, or carries nothing.
+    pub(crate) fn extract_operand(
+        &mut self,
+        heap: &mut Heap,
+        process: &mut Process,
+        mut pending: Pending,
+    ) -> Result<Option<Pending>, VmError> {
+        let abandoned = pending
+            .target()
+            .and_then(|target| process.live_index(target))
+            .and_then(|target| abandoned_beyond(process, target));
+        if let Some(abandoned) = abandoned
+            && let Some(operand) = pending.operand()
+        {
+            let Some(hooks) = self.tx_hooks else {
+                return Err(VmError::Layout(
+                    "a transaction without its hooks (ADR-019 A.6: mt_tx::install)",
+                ));
+            };
+            let operands = std::slice::from_mut(operand);
+            if !(hooks.extract)(self, heap, process, operands, abandoned)? {
+                return Ok(None);
+            }
+        }
+        Ok(Some(pending))
+    }
+
     /// The export the aborting boundary frame at `index` keeps for its reconstruction (ADR-019
     /// L.4; ADR-020 F.5): `held`, its transfer's — the description, or a minimal record packed in
     /// a SmallInteger, whose origin is the process — and the [`Arming`] [`keep_arming`] left on
@@ -3809,7 +4006,8 @@ impl Interpreter {
     /// — a walk of the senders —, which then lives and dies with its frame's label rather than
     /// with the layer's discard. A label the record does not have, or a record not attached to
     /// this worker, allocates where the worker allocates now. A GC point, as any allocation.
-    pub(crate) fn alloc_in_enclosing_label(
+    /// `TxHooks::extract` places there what a handler completion carries out of a layer (§18.5).
+    pub fn alloc_in_enclosing_label(
         &mut self,
         heap: &mut Heap,
         process: &mut Process,
@@ -3897,8 +4095,9 @@ impl Interpreter {
         }
     }
 
-    /// The layer's exit (ADR-020 G.3–G.5): a cancellation and an exception's crossing discard it,
-    /// every other transfer merges it.
+    /// The layer's exit (ADR-020 G.3–G.5; §18.4, §18.5): the block's value and a non-local return
+    /// merge it; a cancellation, an exception's crossing and the completion of a handler below
+    /// discard it.
     fn step_nested_exit(
         &mut self,
         heap: &mut Heap,
@@ -3908,19 +4107,21 @@ impl Interpreter {
     ) -> Step {
         match transfer {
             ExitTransfer::Pending(Pending::Terminate(Termination::Cancelled)) => {
-                self.nested_cancelled(heap, process, index)
+                self.nested_transferred(heap, process, index)
             }
-            ExitTransfer::Pending(Pending::Terminate(Termination::Unhandled(exception))) => {
-                self.nested_crossing(heap, process, index, exception)
+            ExitTransfer::Pending(
+                pending @ (Pending::Terminate(Termination::Unhandled(_)) | Pending::Forward { .. }),
+            ) => self.nested_crossing(heap, process, index, pending),
+            ExitTransfer::Pending(pending) if pending.abandons() => {
+                self.nested_transferred(heap, process, index)
             }
             _ => self.nested_merged(heap, process, index, transfer),
         }
     }
 
-    /// G.3: the block's return, a valid non-local return out of it, or any transfer whose target
-    /// lies below the frame — `return:`, `retry`, `retryUsing:` or `resume:` of an exception
-    /// handled below — merges the layer into the enclosing attempt ([`merge_layer`]), arrives at
-    /// `#nestedMerged` — after the merge, so a hold resumes after it — and completes the transfer:
+    /// G.3: the block's return, or a valid non-local return out of it, merges the layer into the
+    /// enclosing attempt ([`merge_layer`]), arrives at `#nestedMerged` — after the merge, so a hold
+    /// resumes after it — and completes the transfer:
     /// the block's value answers `atomicNested:`, or the unwind goes on below, where the next
     /// boundary — an enclosing layer's, the attempt's — acts on it in turn. Nothing is published:
     /// the merged writes are the enclosing attempt's tentative state until its commit, and its
@@ -3953,19 +4154,20 @@ impl Interpreter {
         }
     }
 
-    /// G.5: a cancellation delivered within the block reached the frame after the layer's in-scope
-    /// cleanups ran inside it: the layer is discarded — the cleanups' changes included (§20.7) —,
-    /// the frame arrives at `#nestedRolledBack`, pops, and the cancellation goes on outward through
-    /// the enclosing attempt (§8.7): the layer's boundary does not stop it.
-    fn nested_cancelled(&mut self, heap: &mut Heap, process: &mut Process, index: usize) -> Step {
+    /// G.5: a cancellation delivered within the block, or the completion of a handler that has
+    /// entered the layer (§18.5; ADR-040 F.4), reached the frame after the layer's in-scope
+    /// cleanups ran inside it: the layer is discarded — the cleanups' changes included (§20.7), its
+    /// reads kept as the enclosing attempt's evidence (§16.7.15) —, the frame arrives at
+    /// `#nestedRolledBack`, pops, and the transfer goes on outward through the enclosing attempt
+    /// (§8.7): the layer's boundary does not stop it.
+    fn nested_transferred(&mut self, heap: &mut Heap, process: &mut Process, index: usize) -> Step {
         if layer_open_at(process, index) {
             self.discard_layer(heap, process, index);
         }
         if let Some(step) = self.frame_checkpoint(heap, process, "nestedRolledBack") {
             return step;
         }
-        pop_frame(process);
-        self.unwind(heap, process, Pending::Terminate(Termination::Cancelled))
+        self.leave_boundary(heap, process, index)
     }
 
     /// G.4: an exception that no handler inside the block accepted crossed the layer's boundary —
@@ -3992,7 +4194,8 @@ impl Interpreter {
     /// reservation, which the layer's entry allocated in the enclosing label's chunks and its
     /// discard left as that label's spare, armed only then. A reconstruction is therefore the
     /// enclosing attempt's: an outer abort refuses it as a surviving reference (F-34.3-222's
-    /// placement leg), and a parent's retry discards it.
+    /// placement leg), and a parent's retry discards it. `crossing` holds the exception, and the
+    /// handler below that forwards it where one does (§18.5), as at the attempt's boundary.
     ///
     /// [`discard_layer`]: Interpreter::discard_layer
     fn nested_crossing(
@@ -4000,7 +4203,7 @@ impl Interpreter {
         heap: &mut Heap,
         process: &mut Process,
         index: usize,
-        exception: Oop,
+        crossing: Pending,
     ) -> Step {
         let Some(hooks) = self.tx_hooks else {
             return Step::Error(VmError::Layout(
@@ -4021,7 +4224,11 @@ impl Interpreter {
             {
                 let _ = heap.end_attempt(worker, label);
             }
-            let (held, arming) = match (hooks.export)(self, heap, process, exception) {
+            let mut crossing = crossing;
+            let Some(exception) = crossing.failure() else {
+                return Step::Error(VmError::Layout("a crossing without its exception"));
+            };
+            let (held, arming) = match (hooks.export)(self, heap, process, *exception) {
                 Ok(Export::Description {
                     description,
                     arming,
@@ -4040,11 +4247,8 @@ impl Interpreter {
                 }
                 Err(e) => return Step::Error(e),
             };
-            self.begin_nested_exit(
-                process,
-                index,
-                ExitTransfer::Pending(Pending::Terminate(Termination::Unhandled(held))),
-            );
+            *exception = held;
+            self.begin_nested_exit(process, index, ExitTransfer::Pending(crossing));
             keep_arming(process, index, arming);
             self.discard_layer(heap, process, index);
         }
@@ -4053,15 +4257,8 @@ impl Interpreter {
             return step;
         }
         // The export, read afresh: a collection during a hold moved it.
-        let held = match process.frames[index].kind {
-            FrameKind::Native(NativeKind::NestedBoundary {
-                phase:
-                    NestedPhase::Exit {
-                        transfer:
-                            ExitTransfer::Pending(Pending::Terminate(Termination::Unhandled(held))),
-                    },
-            }) => held,
-            _ => return Step::Error(VmError::Layout("an aborting NestedBoundary frame")),
+        let Some((held, forwarder)) = held_crossing(process, index) else {
+            return Step::Error(VmError::Layout("an aborting NestedBoundary frame"));
         };
         let export = self.kept_export(process, index, held);
         pop_frame(process);
@@ -4083,7 +4280,7 @@ impl Interpreter {
             *attempt.spare_slot() = Oop::NULL;
         }
         // At the send, in the enclosing attempt: no mode switch.
-        self.signal_failure(heap, process, failure)
+        self.signal_crossed(heap, process, failure, forwarder)
     }
 
     /// ADR-020 B.2's merge of the innermost layer, whose `NestedBoundary` frame lies at `index`:

@@ -34,14 +34,9 @@ pub fn exception_return(
     let Some(activation) = process.find_handler(call.receiver(process)) else {
         return Ok(PrimResult::Fail);
     };
-    Ok(PrimResult::Control(interp.unwind(
-        heap,
-        process,
-        Pending::HandlerReturn {
-            handler: activation.handler,
-            value,
-        },
-    )))
+    let handler = activation.handler;
+    let pending = Pending::HandlerReturn { handler, value };
+    complete(interp, heap, process, call, pending)
 }
 
 /// `Exception >> retry`.
@@ -54,14 +49,15 @@ pub fn exception_retry(
     let Some(activation) = process.find_handler(call.receiver(process)) else {
         return Ok(PrimResult::Fail);
     };
-    Ok(PrimResult::Control(interp.unwind(
+    let handler = activation.handler;
+    let block = Oop::NULL;
+    complete(
+        interp,
         heap,
         process,
-        Pending::Retry {
-            handler: activation.handler,
-            block: Oop::NULL,
-        },
-    )))
+        call,
+        Pending::Retry { handler, block },
+    )
 }
 
 /// `Exception >> retryUsing:`.
@@ -75,14 +71,55 @@ pub fn exception_retry_using(
     let Some(activation) = process.find_handler(call.receiver(process)) else {
         return Ok(PrimResult::Fail);
     };
-    Ok(PrimResult::Control(interp.unwind(
+    let handler = activation.handler;
+    complete(
+        interp,
         heap,
         process,
-        Pending::Retry {
-            handler: activation.handler,
-            block,
-        },
-    )))
+        call,
+        Pending::Retry { handler, block },
+    )
+}
+
+/// Begins `pending`, the completion of a handler (§5.5.5). Where it leaves a transaction or a layer
+/// that the handler has entered, what it carries is extracted first, for all of them at once, and
+/// the scopes are abandoned on the way (§18.5; `Interpreter::extract_operand`). What cannot leave
+/// them is refused here, before anything has unwound: `TransactionBoundaryError`.
+fn complete(
+    interp: &mut Interpreter,
+    heap: &mut Heap,
+    process: &mut Process,
+    call: &PrimCall,
+    pending: Pending,
+) -> Out {
+    match interp.extract_operand(heap, process, pending)? {
+        Some(pending) => Ok(PrimResult::Control(interp.unwind(heap, process, pending))),
+        None => Ok(refuse(
+            interp,
+            heap,
+            process,
+            call,
+            crate::placeholders::global_names::TRANSACTION_BOUNDARY_ERROR,
+            "an object that the abandoned transaction allocated cannot leave it with a handler completion: it is discarded with the transaction (§18.5, §19.5); complete the transaction first, or pass a value",
+        )),
+    }
+}
+
+/// Signals `class` with `message` at the send `call`, before any effect of it.
+fn refuse(
+    interp: &mut Interpreter,
+    heap: &mut Heap,
+    process: &mut Process,
+    call: &PrimCall,
+    class: &'static str,
+    message: &str,
+) -> PrimResult {
+    process.stack.truncate(call.base - 1);
+    let completion = mt_process::FaultCompletion::PushValue;
+    match interp.signal_named(heap, process, class, message, completion) {
+        Some(step) => PrimResult::Control(step),
+        None => PrimResult::Fail,
+    }
 }
 
 /// `Exception >> primResume:` and, by arity, `Exception >> primRefuseIfReconstructed` (ADR-019
@@ -151,19 +188,7 @@ fn resume(
                 "a reconstructed exception cannot be resumed",
             ),
         };
-        process.stack.truncate(call.base - 1);
-        return Ok(
-            match interp.signal_named(
-                heap,
-                process,
-                class,
-                message,
-                mt_process::FaultCompletion::PushValue,
-            ) {
-                Some(step) => PrimResult::Control(step),
-                None => PrimResult::Fail,
-            },
-        );
+        return Ok(refuse(interp, heap, process, call, class, message));
     }
     if call.arity == 0 {
         return Ok(PrimResult::Fail);
@@ -172,15 +197,12 @@ fn resume(
     let Some(activation) = process.find_handler(receiver) else {
         return Ok(PrimResult::Fail);
     };
-    Ok(PrimResult::Control(interp.unwind(
-        heap,
-        process,
-        Pending::Resume {
-            run: activation.run,
-            value,
-            evaluate,
-        },
-    )))
+    let pending = Pending::Resume {
+        run: activation.run,
+        value,
+        evaluate,
+    };
+    complete(interp, heap, process, call, pending)
 }
 
 /// `Exception >> enclosingHandlerSelectors` (slice WS-L1a; ANSI's `isNested`, §5.5.4): the
@@ -219,7 +241,10 @@ pub fn exception_enclosing_selectors(
     Ok(PrimResult::Return(record))
 }
 
-/// `Exception >> outer`.
+/// `Exception >> outer`, which `pass` sends: the search goes on with the handlers that enclose the
+/// one that forwards. Inside a transaction or a layer which that handler has entered, the exception
+/// crosses the scope's boundary first, and its reconstruction goes to the same handlers (§18.5):
+/// none of them runs on the tentative state, and `outer` does not return.
 pub fn exception_outer(
     interp: &mut Interpreter,
     heap: &mut Heap,
@@ -227,72 +252,6 @@ pub fn exception_outer(
     call: &PrimCall,
 ) -> Out {
     Ok(interp.begin_outer(heap, process, call))
-}
-
-/// `Exception >> outer` inside a transaction's attempt, the row's `fun_in_attempt` (ADR-019 L.1,
-/// the `outer`/`pass` bullet; §18.2; WS-T1.3): an attempt entered in a handler block may send
-/// `outer` — or `pass`, which reaches it — to the exception that handler handles; the search
-/// would continue from the handler's `on:do:` frame, below the boundary, never meet the marker,
-/// and run outside handlers' predicates and blocks on the attempt's tentative state ("an outside
-/// handler must never execute against the aborting scope's tentative state"). Such an exception —
-/// its active handler frame below the attempt's boundary frame — is therefore refused, before
-/// effect, with `TransactionEffectError` inside the attempt: code that means to forward it does so
-/// after `atomic:` returns. Its `return:`, `retry`, `retryUsing:` and `resume:` stay transfers out
-/// of the attempt, which commit (B.5). An exception handled inside the attempt goes on as outside
-/// ([`exception_outer`]): a forwarded `Warning` or `Notification` then crosses (L.1).
-///
-/// **The same rule at a layer's boundary** (ADR-020 G.4, T3.1's open item 7, decided by slice
-/// WS-X2.1; §20.14: "handlers established inside the block are in scope under §18.1; handlers
-/// outside it are across the child's abort boundary"; §18.2; D33): the boundary that counts is
-/// the **innermost open abort boundary** — the innermost `atomicNested:` layer's `NestedBoundary`
-/// frame while a layer is open, else the attempt's (a family member's `ChildBoundary` for a
-/// member, below which its own process has no handler). A layer entered in a handler block of the
-/// enclosing attempt that forwards that handler's exception would run the enclosing attempt's
-/// handlers — across the layer's boundary — on the layer's tentative state, so it is refused
-/// alike, inside the layer, where its handlers may handle the refusal or let it cross as the
-/// layer's failure; the layer's merge or discard comes first, and the code forwards after
-/// `atomicNested:` returns. A `return:`, `retry`, `retryUsing:` or `resume:` of such an exception
-/// is a transfer out of the layer, which merges it (G.3).
-pub fn exception_outer_in_attempt(
-    interp: &mut Interpreter,
-    heap: &mut Heap,
-    process: &mut Process,
-    call: &PrimCall,
-) -> Out {
-    let exception = call.receiver(process);
-    let (boundary, layered) = process.attempt.as_ref().map_or((None, false), |attempt| {
-        let frame = attempt
-            .layers
-            .last()
-            .map_or(attempt.boundary, |layer| layer.boundary);
-        (process.live_index(frame), !attempt.layers.is_empty())
-    });
-    let handler = process
-        .find_handler(exception)
-        .and_then(|activation| process.live_index(activation.handler));
-    if let (Some(boundary), Some(handler)) = (boundary, handler)
-        && handler < boundary
-    {
-        let message = if layered {
-            "outer or pass of an exception whose handler lies below an atomicNested: layer's abort boundary: refused inside the layer, so that no handler across the layer's boundary runs on its tentative state (ADR-020 G.4, ADR-019 L.1; §20.14, §18.2); forward it after atomicNested: returns"
-        } else {
-            "outer or pass of an exception whose handler lies below the transaction's abort boundary: refused inside the transaction, so that no outside handler runs on its tentative state (ADR-019 L.1; §18.2); forward it after atomic: returns"
-        };
-        process.stack.truncate(call.base - 1);
-        return Ok(
-            match interp.signal_named(
-                heap,
-                process,
-                crate::placeholders::global_names::TRANSACTION_EFFECT_ERROR,
-                message,
-                mt_process::FaultCompletion::PushValue,
-            ) {
-                Some(step) => PrimResult::Control(step),
-                None => PrimResult::Fail,
-            },
-        );
-    }
-    exception_outer(interp, heap, process, call)
 }
 
 /// `Error >> defaultAction`: report and terminate the process after its cleanups (§8.3). The

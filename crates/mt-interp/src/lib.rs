@@ -236,7 +236,7 @@ pub use traits::{
     EscapeSchemaSpec, ExportProjectionSpec, Host, HostCaller, HostError, IntegerOp, NullHost,
     SchemaDefault, StubBigIntegers, StubValues, ValueSemantics,
 };
-pub use transactions::{Arming, Export, ReservationSite, TxHooks};
+pub use transactions::{Abandoned, Arming, Export, ReservationSite, TxHooks};
 
 /// The default speculation window (ADR-020 J.2; D35, stream default 11; slice WS-F4.2): 16
 /// positions past a family's frontier may run ahead as candidates — the drivers' claim chunk,

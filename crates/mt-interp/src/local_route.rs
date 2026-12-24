@@ -77,6 +77,7 @@ fn native_kind_name(kind: &mt_process::NativeKind) -> &'static str {
         K::HandlerRun { .. } => "nativeHandlerRun",
         K::UnwindContinue(_) => "nativeUnwindContinue",
         K::AfterFault(_) => "nativeAfterFault",
+        K::Forwarded { .. } => "nativeForwarded",
         K::AllocateDuring { .. } => "nativeAllocateDuring",
         K::Resend { .. } => "nativeResend",
         K::FaultScope => "nativeFaultScope",
@@ -92,7 +93,8 @@ impl Interpreter {
     /// kinds the audit read run as the bytecodes do — `BuildDictionary`'s steps (read with its
     /// row), a handler search's `handles:` sends and a handler's return (`HandlerSearch`,
     /// `HandlerRun`), an unwind's continuation (`UnwindContinue`), a fault's completion
-    /// (`AfterFault`), `allocateDuring:`'s return (`AllocateDuring`), a parked send reissued
+    /// (`AfterFault`, `Forwarded`), `allocateDuring:`'s return (`AllocateDuring`), a parked send
+    /// reissued
     /// (`Resend`: the reissued primitive is routed by its own row at `send_at`), the fault
     /// scope's answer (`FaultScope`) and a parked access re-executed (`ReExecute`): each moves its
     /// own process's frames and stack, sends in its own process and keeps nothing past the step
@@ -119,6 +121,7 @@ impl Interpreter {
                 | K::HandlerRun { .. }
                 | K::UnwindContinue(_)
                 | K::AfterFault(_)
+                | K::Forwarded { .. }
                 | K::AllocateDuring { .. }
                 | K::Resend { .. }
                 | K::FaultScope

@@ -1115,6 +1115,64 @@ TransactionalCollectionTest >> testAFailureWithAnAcceptedCancellationEndsTheOwne
 	self assert: (out at: 1) isNil
 ]
 
+{ #category : #tasks }
+TransactionalCollectionTest class >> collectOnceThenGoOn [
+	"In a task named 'ownerTJA': one callback, in a process named 'C0TJA', then cancellation points."
+	Processor activeProcess name: 'ownerTJA'.
+	Transaction atomic: [ #(1) parallelCollect: [ :i | Processor activeProcess name: 'C0TJA'. i ] ].
+	Processor yield; checkCancellation.
+	^ #wentOn
+]
+
+{ #category : #waiting }
+TransactionalCollectionTest >> stepsOf: aString [
+	"The steps of the process named aString, or 0: a row has no name while a worker runs its process."
+	^ (RuntimeDiagnostics processes detect: [ :row | (row at: 2) = aString ] ifNone: [ ^ 0 ]) at: 6
+]
+
+{ #category : #waiting }
+TransactionalCollectionTest >> outcomeWhenCancelledWhile: aString isHeldAt: aSymbol thenOwnerWaitsOn: aKind [
+	"The outcome of the task of collectOnceThenGoOn, cancelled while its process aString is held at the
+	checkpoint aSymbol; the owner has taken a step for the request, and waits on aKind, before the
+	release. Where the owner is the one held, the callback's process has ended before the request."
+	| script var outcome |
+	script := ScheduleScript named: #acceptanceInAHeldJoinTJA.
+	script checkpoint: aSymbol for: aString occurrence: 1.
+	script checkpoint: #cancelledTJA.
+	script order: #cancelledTJA before: aSymbol.
+	self runSchedule: script during: [
+		| before task steps |
+		before := RuntimeDiagnostics processes collect: [ :row | row at: 1 ].
+		task := Task execute: [ TransactionalCollectionTest collectOnceThenGoOn ].
+		self waitUntil: aString waitsOn: #checkpoint.
+		self waitUntil: 'ownerTJA' waitsOn: aKind.
+		aString = 'ownerTJA' ifTrue: [
+			[ (RuntimeDiagnostics processes reject: [ :row | before includes: (row at: 1) ]) size > 1 ]
+				whileTrue: [ Processor yield ] ].
+		steps := self stepsOf: 'ownerTJA'.
+		task cancel.
+		[ (self stepsOf: 'ownerTJA') > steps ] whileFalse: [ Processor yield ].
+		self waitUntil: 'ownerTJA' waitsOn: aKind.
+		Checkpoint reach: #cancelledTJA.
+		outcome := task observation awaitOutcome ].
+	^ outcome
+]
+
+{ #category : #'tests - cancellation' }
+TransactionalCollectionTest >> testAnAcceptanceInAHeldJoinIsDelivered [
+	"§8.3, §8.9, order acceptanceInAHeldJoinTJA: the join of the operation accepts the cancellation of
+	its owner, and delivers it when it ends. First the request comes before the owner has accepted
+	anything: the only callback is held. Then the operation has settled and the owner is held at the
+	callback's establishment: the step that accepts the request ends at the hold again, and the one
+	after the release does not answer the operation's result in its place."
+	self assert: (self
+		outcomeWhenCancelledWhile: 'C0TJA' isHeldAt: #childCompleted thenOwnerWaitsOn: #scope) isCancelled.
+	self assert: (self
+		outcomeWhenCancelledWhile: 'ownerTJA'
+		isHeldAt: #childEstablished
+		thenOwnerWaitsOn: #checkpoint) isCancelled
+]
+
 { #category : #'tests - cancellation' }
 TransactionalCollectionTest >> testAnAcceptanceOutlivesAConflict [
 	"ADR-020 E.5's second leg (§17.3): as the first, but the crossing is held at

@@ -57,7 +57,7 @@ commit in part, live attempts never seeing an inconsistent view — testZombieNe
 and unscripted —, SB, MP and IRIW with transactional writers and readers). WS-T1.3 adds to
 TransactionTest the effect gate per category, another process's observations refused, the
 boundary's rule for Warning and Notification with their forwarding, a failed assertion and a
-skip inside a transaction, outer and pass from below the boundary refused, a hold at
+skip inside a transaction, a hold at
 #atomicAbortIntercepted, afterCommit: and isActive, the Transcript's deferral to the commit,
 retries forced by code changes at a send, a backward jump and a rebound constant, and
 RuntimeDiagnostics attempts with the processes' mark (ADR-019 H, L.1, B.10, N), with the fixtures

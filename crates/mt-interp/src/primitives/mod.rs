@@ -19,8 +19,7 @@
 //! each the `InAttempt` instantiation of a function generic over `transactions::Mode` (C.5); since
 //! WS-T1.2 the facilities' `sharedAt` and `sharedAtPut` (TL2); since WS-T1.3 the observations
 //! `processName`, `processPriority` and `processIsTerminated`, which refuse another process
-//! (H.1), `exceptionOuter`, which refuses an exception handled below the boundary (L.1), and
-//! `mt-tx`'s `afterCommit`, which registers inside an attempt (H.4).
+//! (H.1), and `mt-tx`'s `afterCommit`, which registers inside an attempt (H.4).
 //!
 //! **The effect gate** (H.1; slice WS-T1.3): `Interpreter::send_in::<InAttempt>` refuses a
 //! `Forbidden` or `Staged` row with `TransactionEffectError` before its function runs, whatever
@@ -1139,14 +1138,11 @@ pub static PRIMITIVES: &[PrimitiveEntry] = &[
         E::ProcessState,
         exceptions::exception_resume,
     ),
-    // Inside an attempt `outer` (and `pass`) of an exception handled below the boundary is
-    // refused (ADR-019 L.1).
     entry(
         "exceptionOuter",
         E::Unclassified,
         exceptions::exception_outer,
-    )
-    .in_attempt(exceptions::exception_outer_in_attempt),
+    ),
     entry(
         "unhandledException",
         E::External,
@@ -2660,7 +2656,6 @@ mod tests {
                 "processIsTerminated",
                 "contextTempAtPut",
                 "exceptionSignal",
-                "exceptionOuter",
                 "globalAt",
                 "globalBoundClasses"
             ]

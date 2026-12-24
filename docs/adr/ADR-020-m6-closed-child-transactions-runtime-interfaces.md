@@ -885,6 +885,11 @@ three legs: F with C handled and committed, with no second cancellation; an acce
 forced retry; and F with C handled, then an abort by another exception, the request delivered after
 it (R.4).
 
+*Amended 2026-12-24 (slice NF1): a step of the join that ends at a hold.* The join takes several steps,
+and a script can hold the owner between them. What the join delivers is therefore read from the
+process, whose transfer began with the acceptance (`Cancellation::is_under_way`), and not from the
+step that accepted: once the scope had settled, that step alone knew.
+
 *Amended 2026-12-23 (slice WS-CX): a cancellation accepted in the attempt whose place a failure
 took* (§8.7; ADR-003's amendment of the slice). Its cleanup failed, and the exception reached a
 layer's boundary or the attempt's own. Until then nothing in the attempt recorded the cancellation,
@@ -1105,7 +1110,9 @@ change: the block runs in `InAttempt`, in the invoking process, with its dynamic
 process-local state and handlers (§20.14's second paragraph). A flattened `atomic:` inside a layer
 evaluates in place (ADR-019 B.2), and an `atomicNested:` inside a layer pushes a deeper one.
 
-**G.3 Success.** The block's normal return, a valid non-local return out of it, or any transfer
+**G.3 Success.** *Since slice NF1 (2026-12-24, ADR-019's amendment) `return:`, `retry`, `retryUsing:` and
+`resume:` of an exception handled below discard the layer and go on outward, as a cancellation does
+(§18.5).* The block's normal return, a valid non-local return out of it, or any transfer
 whose target lies below the frame — `return:`, `retry`, `retryUsing:`, `resume:` of an exception
 handled below — reaches the frame through the unwinder's stop at the innermost boundary (ADR-019
 B.5); the frame merges the layer (B.2), arrives at `#nestedMerged` (after the merge, so a hold
@@ -3135,6 +3142,9 @@ tentative state (§18.2). So `exceptionOuter`'s attempt function refuses, before
 the layer, an exception whose active handler lies below the innermost layer's `NestedBoundary`,
 with `TransactionEffectError`; a handler inside the layer may handle it, otherwise it crosses as the
 layer's failure. A transfer out (`return:`, `retry`, `resume:`) still merges the layer (G.3).
+*Both replaced by slice NF1 (2026-12-24, ADR-019's amendment): a forwarded exception crosses the
+layer's boundary, and its search goes on below the forwarding handler; a completion discards the
+layer (§18.5).*
 
 Departures from F and S:
 1. **`Attempt.report`** (a layout change of the record, A.2 amended): F.2 does not say where the

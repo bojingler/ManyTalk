@@ -2559,8 +2559,8 @@ text = "`return:` performed inside a transaction that the handler has entered, f
 source = "spec/foundation_specification.md:14733"
 class = "B"
 stage = 1
-tests = []
-status = "missing"
+tests = ["Conformance-Transactions.ConformanceHandlerTransferTest>>testReturnInsideATransactionAbandonsIt"]
+status = "planned"
 
 [[requirement]]
 id = "F-34.3-391"
@@ -2579,8 +2579,8 @@ text = "`return:` inside such a transaction with a value that cannot be exported
 source = "spec/foundation_specification.md:14735"
 class = "B"
 stage = 1
-tests = []
-status = "missing"
+tests = ["Conformance-Transactions.ConformanceHandlerTransferTest>>testAnObjectOfTheTransactionCannotBeReturned"]
+status = "planned"
 
 [[requirement]]
 id = "F-34.3-393"
@@ -2609,8 +2609,8 @@ text = "the same with a block literal that reads a temporary holding an object t
 source = "spec/foundation_specification.md:14738"
 class = "B"
 stage = 1
-tests = []
-status = "missing"
+tests = ["Conformance-Transactions.ConformanceHandlerTransferTest>>testAReplacementBlockOverAnObjectOfTheTransactionIsRefused"]
+status = "planned"
 
 [[requirement]]
 id = "F-34.3-396"
@@ -2639,8 +2639,8 @@ text = "`pass` and `outer` performed inside such a transaction: the transaction 
 source = "spec/foundation_specification.md:14741"
 class = "B"
 stage = 1
-tests = []
-status = "missing"
+tests = ["Conformance-Transactions.ConformanceHandlerTransferTest>>testPassAndOuterInsideATransactionDiscardIt"]
+status = "planned"
 
 [[requirement]]
 id = "F-34.3-399"
@@ -2699,8 +2699,8 @@ text = "a handler established in a transaction that enters a synchronous `atomic
 source = "spec/foundation_specification.md:14747"
 class = "B"
 stage = 1
-tests = []
-status = "missing"
+tests = ["Conformance-Transactions.ConformanceHandlerTransferTest>>testAHandlerOfTheTransactionAbandonsTheChildAlone"]
+status = "planned"
 
 [[requirement]]
 id = "F-34.3-197"
@@ -6897,8 +6897,8 @@ text = "a cleanup block performing `return:` on an exception whose handler was e
 source = "spec/foundation_specification.md:15220"
 class = "B"
 stage = 1
-tests = []
-status = "missing"
+tests = ["Conformance-Transactions.ConformanceHandlerTransferTest>>testAReturnInACleanupReplacesTheCrossingFailure"]
+status = "planned"
 
 [[requirement]]
 id = "F-34.3-669"
@@ -6917,8 +6917,8 @@ text = "`pass` performed in such a cleanup block: the reconstruction of the forw
 source = "spec/foundation_specification.md:15222"
 class = "B"
 stage = 1
-tests = []
-status = "missing"
+tests = ["Conformance-Transactions.ConformanceHandlerTransferTest>>testPassInACleanupReplacesTheExit"]
+status = "planned"
 
 [[requirement]]
 id = "F-34.3-671"

@@ -412,7 +412,8 @@ layout changes.
 The checkpoint of §17.1 is thus `{ boundary frame, operand height, log marks (zero for an outer
 attempt), rv, per-process snapshot }`, ADR-003's "never a stack copy".
 
-**B.5 Exit and commit (§16.1, §18.4).** An attempt commits when its block returns to the boundary
+**B.5 Exit and commit (§16.1, §18.4).** *Of the transfers named here only the non-local return still
+commits; the amendment of slice NF1 below has the others.* An attempt commits when its block returns to the boundary
 frame (`Body` becomes `Exit { Normal }`) and when the unwinder hands the boundary a control
 transfer whose target lies below it — a non-local return to a home below, or the `return:`,
 `retry`, `retryUsing:` or `resume:` of an exception whose handler is below (an attempt entered in
@@ -1150,7 +1151,7 @@ the receiver's identity, before effect. The Context's ad hoc checks stay as asse
 | External (12) | Forbidden (§16.6; clocks and entropy, §30.4) | no default action reaches `unhandledException` inside an attempt: an `Error`, `TestFailure` or `TestSkipped` unhandled in scope crosses (L.1) |
 | ReflectiveModification (6) | Forbidden (§28.3; schema establishment, §19.11.12, F-34.3-187) | — |
 | Diagnostics (17) | Diagnostic | — |
-| Unclassified (8) | Transactional: their effect is the code they run, which the gate sees | Forbidden: `actorMessageRun`, the entry send of a turn (ADR-017 C.5): a turn never begins inside an attempt; `exceptionOuter` refuses an exception handled below the boundary (L.1) |
+| Unclassified (8) | Transactional: their effect is the code they run, which the gate sees | Forbidden: `actorMessageRun`, the entry send of a turn (ADR-017 C.5): a turn never begins inside an attempt. (`exceptionOuter` refused an exception handled below the boundary, L.1, until slice NF1) |
 | M5's own (O) | `atomicRun`, `transactionIsActive`, `afterCommit`, `sharedAwaitAt`, `sharedAwaitAtPut`: Transactional; `sharedRegionCreate`: Forbidden; `attemptsSnapshot`: Diagnostic | — |
 
 **H.3 The other facilities.** §16.6's classifications of the minimum ownership protocol hold
@@ -1489,7 +1490,8 @@ decision on open question 9 added to the Foundation (roadmap D33):
 - **The scope boundary differs.** It lets non-`Error` exceptions pass (ADR-018 E.6): it guards no
   tentative state, and an abort boundary does, so there an outer handler can see an exception only
   after the rollback.
-- **`outer` and `pass` from below the boundary** (question 9's second half, its default kept). An
+- **`outer` and `pass` from below the boundary** (question 9's second half, its default kept until the
+  amendment of slice NF1 below, which takes the alternative named here). An
   attempt entered in a handler block can send `outer` or `pass` to the exception being handled.
   Its search continues from the handler's `on:do:` frame, below the boundary, never meets the
   marker, and would run outside handlers' predicates and blocks in the `InAttempt` mode on the
@@ -4899,3 +4901,53 @@ that lent ones are waited for or signal `AccessSuspended`. In `mt-interp`
 - **K.1** for an unbound cell without a rule: the read is `UnboundBinding`, and what it saw is an
   entry of the read set like any other, so that a transaction that wrote what it concluded from the
   signal is validated against a later first store (F-34.3-490).
+
+## Amendment (a handler that has entered a transaction; slice NF1, 2026-12-24)
+
+B.5 let every transfer out of an attempt commit, and L.1 refused `outer` and `pass` of an exception
+handled below the boundary. The Foundation of 2026-12-24 decides both otherwise (§18.5): "A handler
+completes outside the transactions that it has entered. A handler-completion operation that leaves a
+transaction scope abandons that scope." ADR-040 F has the design, which the transfers of restarts share;
+this slice builds it for completions and for forwarding (its stage R3a). A layer behaves as an attempt
+does (ADR-020 G.3, G.4).
+
+| What reaches the boundary | An attempt | A layer |
+|---|---|---|
+| The block's value, a non-local return | commits | merges |
+| `return:`, `retry`, `retryUsing:`, `resume:`, `resignalAs:` of an exception handled below | validated, then rolled back; an invalid one retries, and the transfer goes with its frames | discarded; its reads stay in the record's read set |
+| An exception that crosses, forwarded ones included | as L.2 to L.4 | as ADR-020 G.4 |
+| A cancellation | as B.7 | as ADR-020 G.5 |
+
+- **Extraction.** `Interpreter::extract_operand` finds the outermost scope the transfer leaves, by the
+  boundary frames above its target, and the label of the scope that goes on. The hook `TxHooks::extract`
+  (`mt_tx::transfer`) answers what may leave: an object that no abandoned scope allocated as itself, a
+  completed value that one allocated as a copy, each component once. It looks at everything before it
+  allocates, so a refusal, `TransactionBoundaryError` at the send, has done nothing. A transfer that
+  leaves no scope costs a look at one field of the process record.
+- **Validation without a commit.** `Interpreter::abort_transfer` compares the code epoch and the read
+  set (`tm::revalidate`) as a commit does, with no lock and no tick, before the rollback. §16.7.13 asks
+  for it: the completion is the visible consequence of what the attempt read. An exception's crossing
+  has it from its export (L.3).
+- **Forwarding.** The crossing carries the `on:do:` frame of the forwarding handler
+  (`Pending::Forward`). The reconstruction is signalled at the scope's entry above a native frame that
+  names it (`NativeKind::Forwarded`), and a search for this exception that comes to the frame goes on
+  below the handler. `Interpreter::step_handler_search` looks for an open boundary between itself and
+  the frame below which it searches before it asks anybody, so an exception forwarded through several
+  scopes crosses them one after another.
+- **In a cleanup of an abortive exit** (ADR-003's amendment of the slice) such an operation takes the
+  exit's place: its target lies beyond the boundary, and the frames of the pending exit go with those
+  above it. The cleanups that a completion's unwinding runs in a scope it abandons are cleanups of an
+  abortive exit themselves (`Marker::AbortCleanup`): a `^` out of one is not performed.
+- **Counters.** `TransactionStats` counts an attempt that a completion abandons with the aborts by an
+  exception.
+
+**Not built.** A block made inside a scope that the transfer abandons is refused as every other object
+of the scope is, until ADR-040's stage R3b: `retryUsing:` takes a block made before the transaction, and
+`resignalAs:`, whose block is its own, is refused inside a transaction its handler has entered.
+
+**What it means for a program.** A handler that enters a transaction and sends `return:` inside its block
+loses what the block wrote, and nothing says so. The transaction completes first, and the handler returns
+after it: `[ … ] on: LedgerBusy do: [ :e | e return: (Transaction atomic: [ … ]) ]`.
+
+**Tests.** `ConformanceHandlerTransferTest`; `ConformanceAbortiveExitTest` for a completion that is
+pending. They take the place of `TransactionTest`'s and `NestedTransactionTest`'s tests of the old rule.

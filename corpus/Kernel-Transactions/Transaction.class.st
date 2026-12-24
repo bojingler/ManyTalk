@@ -13,22 +13,37 @@ The receiver and the selectors are corpus choices (ADR-019 B.1, H.4, the owner's
 question 2; ADR-020 G.1).
 
 atomic: evaluates its block as one atomic, isolated execution and answers the block's value
-(§16.1). Each attempt reads a consistent view (§16.3); a conflict retries the block from its
-start, internally — no exception, no cancellation, no callback reaches the application (§16.5) —,
-and the writes of a discarded attempt never become visible: a block may run more than once, so an
-effect that must happen once belongs after the transaction, or in afterCommit:. The transaction
-commits when the block returns and on every valid transfer out of it — a non-local return to a
-home below, the return:, retry, retryUsing: or resume: of an exception whose handler lies below
-(§18.4) —, publishing every write at once. An exception that no handler inside accepts crosses the
-abort boundary and aborts the transaction: the rollback restores every owner-only and shared
-location it wrote, discards its allocations, and restores its dynamic bindings, process-local
-state, allocation domain and process name; the handlers outside then receive a fresh
-reconstruction — a typed instance of the original class, as its escape schema declares, or a
-TransactionFailure — that cannot be resumed (§18.1–18.3, §19). A Warning or a Notification stays
-inside unless a handler there forwards it with pass, outer or signal (§18.1 as revised on
-2026-10-20). A cancellation delivered inside rolls the transaction back and goes on outward; a
-code change by another process dooms it, so it never runs old code and new together (ADR-019
-B.10).
+(§16.1). Each attempt reads a consistent view (§16.3); a conflict retries the block from its start,
+internally — no exception, no cancellation, no callback reaches the application (§16.5) —, and the
+writes of a discarded attempt never become visible: a block may run more than once, so an effect
+that must happen once belongs after the transaction, or in afterCommit:. The transaction commits
+when the block returns and on a non-local return to a home below (§18.4), publishing every write at
+once. An exception that no handler inside accepts crosses the abort boundary and aborts the
+transaction: the rollback restores every owner-only and shared location it wrote, discards its
+allocations, and restores its dynamic bindings, process-local state, allocation domain and process
+name; the handlers outside then receive a fresh reconstruction — a typed instance of the original
+class, as its escape schema declares, or a TransactionFailure — that cannot be resumed (§18.1–18.3,
+§19). A Warning or a Notification stays inside unless a handler there forwards it with pass, outer
+or signal (§18.1 as revised on 2026-10-20).
+
+A handler that enters a transaction. A handler completes outside the transactions that it has
+entered: return:, retry, retryUsing: and resume: of the exception it handles, sent inside the
+block, abandon the transaction, and what the block wrote is gone, with no error that says so
+(§18.5). To keep the work, let the transaction complete and choose the recovery after it:
+
+	[ self debit: amount ] on: LedgerBusy do: [ :busy | | receipt |
+		receipt := Transaction atomic: [ self queueDebit: amount ].
+		busy return: receipt ]
+
+What such an operation carries out must be older than the transaction or a completed value; for any
+other object the send signals TransactionBoundaryError, and the block goes on. A block made inside
+the transaction is refused the same way until ADR-040's stage R3b. pass and outer of that exception
+discard the transaction before any other handler is asked; the handlers that enclose the forwarding
+one receive a reconstruction, and neither operation returns. Inside atomicNested: all this holds
+for the block, and the enclosing transaction goes on.
+
+A cancellation delivered inside rolls the transaction back and goes on outward; a code change by
+another process dooms it, so it never runs old code and new together (ADR-019 B.10).
 
 Nesting. Inside a transaction, atomic: evaluates its block in place: nested atomic: blocks are
 flattened, the default (§20.1). Their writes are the enclosing attempt's, and an exception
@@ -44,14 +59,12 @@ the attempt, in the same process, with its dynamic bindings, process-local state
 			on: AuditFailure
 			do: [ :failure | ledger noteUnaudited: amount ] ].
 
-When its block completes, or leaves by a valid transfer out, its writes, execution-state changes
+When its block completes, or leaves by a non-local return, its writes, execution-state changes
 and allocations merge into the enclosing attempt — still tentative, published only by the outer
 commit. An exception that no handler inside the block accepts discards the block's whole
 contribution (§20.4) and is reconstructed in the enclosing attempt, whose handlers may recover and
 commit (§20.8): they meet the state from before the block, never its partial writes, and resuming
-the reconstruction signals TransactionBoundaryError (§18.3). Handlers outside the block are
-across its boundary: outer and pass of an exception whose handler lies below the layer are refused
-inside it with TransactionEffectError (ADR-020's notes of WS-X2.1). A cancellation discards the
+the reconstruction signals TransactionBoundaryError (§18.3). A cancellation discards the
 block's writes and goes on outward; an invalidated read retries the whole outer transaction.
 Outside a transaction atomicNested: behaves as atomic: in every respect.
 
@@ -147,8 +160,9 @@ Transaction class >> atomic: aBlock [
 Transaction class >> privateAtomic: aBlock [
 	"The atomicRun primitive (ADR-019 B.1-B.7, L): reserves the receiving domain's
 	TransactionFailure (ResourceExhausted before any effect when it cannot), begins an attempt
-	above a boundary frame and activates aBlock in the attempt's mode; commits on every valid
-	exit, aborts an exception's crossing and a cancellation; inside a transaction it evaluates
+	above a boundary frame and activates aBlock in the attempt's mode; commits when the block
+	returns or a non-local return leaves it, aborts an exception's crossing, the completion of a
+	handler below (§18.5) and a cancellation; inside a transaction it evaluates
 	aBlock in place (flattened nesting). Fails for anything but a block of no argument, and in a
 	runtime without the transaction hooks."
 	<primitive: #atomicRun>
@@ -162,9 +176,10 @@ Transaction class >> atomicNested: aBlock [
 	"Evaluate aBlock, a block of no argument, as a closed child of the enclosing transaction and
 	answer its value (spec §20.14; ADR-020 G). The block runs in this process, with its dynamic
 	bindings, process-local state and handlers, and sees the enclosing transaction's writes.
-	When it returns, or leaves by a non-local return or a handler's return:, retry or resume:
-	below, its writes and allocations merge into the enclosing transaction: still tentative,
-	published only by the outer commit and discarded by an outer abort. An exception that no
+	When it returns, or leaves by a non-local return, its writes and allocations merge into the
+	enclosing transaction: still tentative, published only by the outer commit and discarded by an
+	outer abort. A handler's return:, retry or resume: that leaves the block discards them (§18.5), and
+	the enclosing transaction goes on. An exception that no
 	handler inside the block accepts discards them — every owned, lexical and shared write the
 	block made, its allocations, its afterCommit: registrations, its quota charges, its dynamic and
 	process-local state and its allocation domain — and reaches the enclosing transaction's
@@ -191,9 +206,10 @@ Transaction class >> privateAtomicNested: aBlock [
 	it reserves the layer's TransactionFailure (ResourceExhausted before any effect when it
 	cannot), opens a layer of the attempt — a fresh label, the marks of its logs, its entry
 	checkpoint — above a nested abort boundary frame, arrives at #nestedEntered and activates
-	aBlock; the frame merges the layer (#nestedMerged) on every valid exit, discards it
-	(#nestedRolledBack) on a crossing exception, whose reconstruction it signals at this send, and
-	on a cancellation, which goes on outward. Outside a transaction it is atomicRun's entry
+	aBlock; the frame merges the layer (#nestedMerged) when the block returns or a non-local return
+	leaves it, discards it (#nestedRolledBack) on a crossing exception, whose reconstruction it
+	signals at this send, and on the completion of a handler below or a cancellation, which go on
+	outward. Outside a transaction it is atomicRun's entry
 	(§20.14; F-34.3-223). Fails for anything but a block of no argument, and in a runtime without
 	the transaction hooks."
 	<primitive: #atomicNestedRun>

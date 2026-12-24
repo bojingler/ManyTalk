@@ -9,6 +9,9 @@ handler). Falling off the end of a handler block is return: of its value. Unwind
 and ifCurtailed: blocks (§8.3). A language exception never undoes preceding ordinary mutations
 (§5.1).
 
+A handler that has entered a transaction and sends one of these to its exception inside the block
+leaves the transaction, and what the block did is discarded (§18.5; the class comment of Transaction).
+
 When no handler accepts the exception, defaultAction runs in the signalling context and its
 result is the value of signal. The control transfers are primitives of the interpreter; the
 per-exception handler bookkeeping is runtime-protected state, not an instance variable.
@@ -95,7 +98,10 @@ Exception >> return: anObject [
 	"Unwind to the on:do: activation whose handler is running (running ensure: blocks on the
 	way) and make anObject its value. Outside an active handler nothing is unwound, and the
 	send signals CannotReturn (§5.5.6): so in a cleanup of a cancellation, or of a transaction's
-	abortive exit, for an exception whose handler was running as that exit began (§8.3, §18.4)."
+	abortive exit, for an exception whose handler was running as that exit began (§8.3, §18.4).
+	A transaction that the handler has entered and that this leaves is abandoned (§18.5): anObject
+	is then older than the transaction or a completed value, or the send signals
+	TransactionBoundaryError. So for the other three."
 	<primitive: #exceptionReturn>
 	^ CannotReturn signal: 'return: outside an active handler'
 ]
@@ -116,7 +122,8 @@ Exception >> retry [
 { #category : #'handler control' }
 Exception >> retryUsing: aBlock [
 	"Unwind to the on:do: activation and evaluate aBlock in place of its protected block, with
-	the handler re-established. Outside an active handler: CannotReturn, as return: says."
+	the handler re-established. Outside an active handler: CannotReturn, as return: says. Inside a
+	transaction that the handler has entered, aBlock is one that was made before it (§18.5)."
 	<primitive: #exceptionRetryUsing>
 	^ CannotReturn signal: 'retryUsing: outside an active handler'
 ]
@@ -152,7 +159,8 @@ Exception >> outer [
 	resumes, its resumption value is answered here, in the inner handler; if it returns or
 	retries, the inner handler is unwound with everything else; if there is none, the
 	primitive fails and defaultAction runs. Outside an active handler: CannotReturn, as return:
-	says; so for pass."
+	says; so for pass. Inside a transaction that the inner handler has entered neither returns: the
+	transaction is discarded first, and the outer handlers receive a reconstruction (§18.5)."
 	<primitive: #exceptionOuter>
 	^ self defaultAction
 ]
@@ -165,7 +173,9 @@ Exception >> resignalAs: replacementException [
 	replacementException there, in place of the receiver: every handler of that environment sees
 	it, the one that was active included, and what its signal answers is the value of the
 	receiver's signal (or outer), whether or not the receiver is resumable. A reconstruction,
-	whose signal point is gone, is refused first, as resume: refuses it."
+	whose signal point is gone, is refused first, as resume: refuses it. Inside a transaction that
+	the handler has entered: TransactionBoundaryError, until a block made there can leave it
+	(§18.5; ADR-040, stage R3b)."
 	self primRefuseIfReconstructed.
 	^ self primResumeEvaluating: [ replacementException signal ]
 ]

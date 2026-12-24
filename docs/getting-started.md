@@ -972,6 +972,25 @@ Transaction atomic: [
 The layer's `#recorded` is gone and the handler's recovery committed; the flattened block's write
 stayed. Outside a transaction `atomicNested:` behaves as `atomic:`.
 
+**A handler that enters a transaction.** `return:`, `retry` and `resume:` of the exception it handles
+abandon a transaction they leave: what the block wrote is gone, and no error says so (§18.5). To keep
+the work, let the transaction complete and return after it:
+
+```smalltalk
+| lost kept answers |
+lost := SharedStorage size: 1 initial: #entry.
+kept := SharedStorage size: 1 initial: #entry.
+answers := {
+    [ Error signal: 'busy' ] on: Error do: [ :e |
+        Transaction atomic: [ lost at: 1 put: #written. e return: 7 ] ].
+    [ Error signal: 'busy' ] on: Error do: [ :e |
+        e return: (Transaction atomic: [ kept at: 1 put: #written. 7 ]) ] }.
+{ answers. lost at: 1. kept at: 1 }
+"#(#(7 7) #entry #written)"
+```
+
+A `^` out of the block commits, as reaching its end does.
+
 **Parallel collections inside a transaction.** `parallelCollect:`, `parallelDo:` and the
 reductions run inside `Transaction atomic:` too: every callback is a closed child transaction,
 and the transaction establishes their outcomes in input order — a success merges, a failure

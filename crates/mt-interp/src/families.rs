@@ -2019,11 +2019,14 @@ impl Interpreter {
                 "an acceptor's step without its family (ADR-020 D.1)",
             ));
         };
-        let mut c_now = false;
         if accepts && process.cancel.is_requested() && process.cancel.accept_in_join() {
             process.begin_cancellation();
-            c_now = !self.cancel_structured(scope, CancelSource::OwnerAccepted);
+            self.cancel_structured(scope, CancelSource::OwnerAccepted);
         }
+        // An acceptance is not undone (§8.9): a step that accepted may have ended at a hold, after
+        // the scope settled, and this one delivers what that one accepted. The transfer can only
+        // have begun in this join, which began unmasked: whatever a transfer runs is masked.
+        let c_now = accepts && process.cancel.is_under_way();
         // Slice WS-K29 (ADR-011 A.1, B.4): a step after a park at a checkpoint hold — at
         // `#scopeJoinParked` or one of the owner's arrivals — leaves the hold list first, since
         // the step may end the join without arriving there again: settled, or abandoned after a

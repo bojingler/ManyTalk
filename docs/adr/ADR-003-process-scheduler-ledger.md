@@ -678,9 +678,10 @@ on holds; what it says a handler decides, does not.
 
 - `Marker::CancellationCleanup` for a cleanup of the process's cancellation, as before;
 - **`Marker::AbortCleanup`**, new and after the others, so that no tag byte moves, for a cleanup of a
-  transaction's or a closed child's abortive exit: `arm_cleanup` gives it where a failure is pending
-  and the nearest boundary below is an open `AbortBoundary`, with no task scope's boundary and no
-  marked cleanup between.
+  transaction's or a closed child's abortive exit: `arm_cleanup` gives it where a failure is pending,
+  or the completion of a handler beyond the boundary (§18.5; ADR-019's amendment of the slice), and the
+  nearest boundary below is an open `AbortBoundary`, with no task scope's boundary and no marked
+  cleanup between.
 
 **One walk.** `Process::live_frames_below(from)` answers the indices of the frames below `from`,
 innermost first, without those that have ended with such an exit. At a cancellation's mark it ends.
@@ -704,7 +705,8 @@ which a handler in the cleanup can handle.
 
 **A non-local return out of the cleanup is not performed**, wherever its home lies, and nothing is
 signalled for it (§8.3, §18.4). `Interpreter::unwind` ends the cleanup at the innermost mark above
-the target's frame, as the cleanup's own return does. A block whose home has returned is told by the
+the target's frame, as the cleanup's own return does. The completion of a handler beyond the
+scope's boundary is performed, since it abandons the scope in the exit's place (§18.4). A block whose home has returned is told by the
 home's frame generation (`blocks::home_generation`), kept where the home object still names it: a
 home entered while the cleanup ran signals `CannotReturn` as everywhere, one entered before makes a
 return that leaves the cleanup and is not performed. The text does not speak of a home that was

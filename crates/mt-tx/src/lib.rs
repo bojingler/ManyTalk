@@ -53,6 +53,11 @@
 //! layer's discard in the enclosing label; and the reservation is armed only when
 //! [`export::reconstruct`] delivers it, with the `mt_interp::Arming` [`export::export`] answered.
 //!
+//! # Slice NF1 (§18.5; ADR-040 F.1, F.7)
+//!
+//! [`transfer::extract`]: what a handler completion carries out of a transaction that the handler
+//! has entered, made fit to leave it before anything unwinds.
+//!
 //! The acceptor loop, witnesses and closed children are built by M6's round-1 streams (§20,
 //! ADR-006 "Closed children", ADR-020): the families in `mt_interp::families`, the layers in
 //! `mt_interp::transactions`.
@@ -62,13 +67,15 @@ use mt_interp::transactions;
 use mt_interp::{Interpreter, PrimitiveEntry, TxHooks};
 
 pub mod export;
+pub mod transfer;
 
-/// The hooks [`install`] sets (ADR-019 A.6): [`export::reserve_failure`], [`export::export`]
-/// and [`export::reconstruct`].
+/// The hooks [`install`] sets (ADR-019 A.6): [`export::reserve_failure`], [`export::export`],
+/// [`export::reconstruct`] and [`transfer::extract`].
 pub const HOOKS: TxHooks = TxHooks {
     reserve_failure: export::reserve_failure,
     export: export::export,
     reconstruct: export::reconstruct,
+    extract: transfer::extract,
 };
 
 /// Installs the transaction hooks into `interp` (ADR-019 A.6): called where the primitive
@@ -444,7 +451,6 @@ mod tests {
                 "processIsTerminated",
                 "contextTempAtPut",
                 "exceptionSignal",
-                "exceptionOuter",
                 "globalAt",
                 "globalBoundClasses",
                 "sharedAt",

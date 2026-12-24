@@ -1,6 +1,6 @@
 "The rows of §34.3 on the cleanup blocks of a transaction's abortive exit (spec §18.4; ADR-003's notes
-of slice NF1): once a failure crosses the abort boundary of a transaction or of a closed child, its
-scope is discarded, and a cleanup block changes what leaves it and never whether it is kept. A
+of slice NF1): once a failure crosses the abort boundary of a transaction or of a closed child, or the
+completion of a handler beyond it leaves (ConformanceHandlerTransferTest), its scope is discarded, and a cleanup block changes what leaves it and never whether it is kept. A
 non-local return out of a cleanup block is not performed, wherever its home lies (F-34.3-662,
 F-34.3-663), one whose home was entered while the cleanup block ran is (F-34.3-664); a handler of the
 scope outside the cleanup block has ended (F-34.3-665, F-34.3-671), one within it has not
@@ -209,32 +209,40 @@ ConformanceAbortiveExitTest >> testAHandlerWithinTheCleanupHandlesItsSignal [
 { #category : #tests }
 ConformanceAbortiveExitTest >> testACompletionOfAnEndedHandlerTransfersNoControl [
 	<conforms: 'F-34.3-671'>
-	"§18.4, first row: a handler of the scope is running when its body signals the failure, and a
-	cleanup block of the handler completes the handler's exception. The handler has ended, so every
-	completion signals CannotReturn at the send and moves nothing. The failure crosses."
-	#(#return #retry #retryUsing #resume) do: [ :way | | pair caught |
-		pair := self pair.
-		caught := [ Transaction atomic: [
-				pair left: #tentative.
-				[ Warning signal: 'handled in the scope'. self class note: #wentOn ]
-					on: Warning
-					do: [ :w |
-						[ Error signal: 'crossing' ] ensure: [
-							[ way == #return ifTrue: [ w return: 1 ].
-							  way == #retry ifTrue: [ w retry ].
-							  way == #retryUsing ifTrue: [ w retryUsing: [ 1 ] ].
-							  way == #resume ifTrue: [ w resume: 1 ].
-							  self class note: #wentOn ]
-								on: CannotReturn
-								do: [ :e | self class note: #cannotReturn. e return: nil ].
-							self class note: #cleanupEnded ] ].
-				self class note: #wentOn ] ]
-			on: Error
-			do: [ :e | e return: e messageText ].
-		self assert: 'crossing' equals: caught.
-		self assert: #entry equals: pair left ].
-	self assert: 4 equals: (self arrivalsAt: #cannotReturn).
-	self assert: 4 equals: (self arrivalsAt: #cleanupEnded).
+	"§18.4, first row: a handler of the scope is running when the exit begins, with a failure or with the
+	completion of a handler beyond the boundary, and a cleanup block of the handler completes the
+	handler's exception. The handler has ended, so every completion signals CannotReturn at the send
+	and moves nothing. The failure crosses, or the pending completion arrives."
+	#(#failure #completion) do: [ :pending |
+		#(#return #retry #retryUsing #resume) do: [ :way | | pair answer |
+			pair := self pair.
+			answer := [ Error signal: 'outside' ] on: Error do: [ :outside |
+				[ Transaction atomic: [
+					pair left: #tentative.
+					[ Warning signal: 'handled in the scope'. self class note: #wentOn ]
+						on: Warning
+						do: [ :w |
+							[ pending == #failure
+								ifTrue: [ Error signal: 'crossing' ]
+								ifFalse: [ outside return: 'the completion' ] ]
+								ensure: [
+									[ way == #return ifTrue: [ w return: 1 ].
+									  way == #retry ifTrue: [ w retry ].
+									  way == #retryUsing ifTrue: [ w retryUsing: [ 1 ] ].
+									  way == #resume ifTrue: [ w resume: 1 ].
+									  self class note: #wentOn ]
+										on: CannotReturn
+										do: [ :e | self class note: #cannotReturn. e return: nil ].
+									self class note: #cleanupEnded ] ].
+					self class note: #wentOn ] ]
+					on: Error
+					do: [ :e | e return: e messageText ] ].
+			self
+				assert: (pending == #failure ifTrue: [ 'crossing' ] ifFalse: [ 'the completion' ])
+				equals: answer.
+			self assert: #entry equals: pair left ] ].
+	self assert: 8 equals: (self arrivalsAt: #cannotReturn).
+	self assert: 8 equals: (self arrivalsAt: #cleanupEnded).
 	self assert: 0 equals: (self arrivalsAt: #wentOn)
 ]
 

@@ -31,7 +31,7 @@ use mt_interp::{
 };
 use mt_process::Process;
 use mt_sched::{Mode, Scheduler};
-use mt_tx::export;
+use mt_tx::{export, transfer};
 use mt_values::Values;
 
 static IMAGE: OnceLock<Vec<u8>> = OnceLock::new();
@@ -414,6 +414,7 @@ fn an_export_that_answers_a_retry_retries_the_attempt_and_the_next_one_delivers(
         reserve_failure: export::reserve_failure,
         export: retrying_export,
         reconstruct: export::reconstruct,
+        extract: transfer::extract,
     });
     RETRIES_LEFT.store(1, Ordering::SeqCst);
     EXPORTS.store(0, Ordering::SeqCst);
@@ -499,6 +500,7 @@ fn an_export_that_retries_leaves_the_reservation_unarmed() {
         reserve_failure: export::reserve_failure,
         export: unarming_export,
         reconstruct: export::reconstruct,
+        extract: transfer::extract,
     });
     UNARMED_RETRIES_LEFT.store(2, Ordering::SeqCst);
     ARMED_BY_AN_EXPORT.store(0, Ordering::SeqCst);

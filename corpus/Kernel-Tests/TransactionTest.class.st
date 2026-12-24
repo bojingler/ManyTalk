@@ -29,7 +29,7 @@ termination refused — an explicit lease return is ConformanceLeaseReturnTest's
 handler inside accepts stays inside, one an inner handler forwards with outer, pass or signal
 crosses as a non-resumable reconstruction, a forwarded Notification subclass without a schema
 crosses as a TransactionFailure that answers nil unhandled, a failed assertion and a skip cross
-as themselves, outer and pass of an exception handled below the boundary are refused, a hold at
+as themselves, a hold at
 #atomicAbortIntercepted precedes the in-scope unwinding), deferred effects (H.4: afterCommit:
 blocks run after the commit in registration order, also before a transfer out completes and
 across a hold at #atomicCommitted, none for an abort and one attempt's only across a retry, a
@@ -190,32 +190,6 @@ TransactionTest >> testAReturnToAnActivationOfTheAttemptStaysInside [
 	answer := Transaction atomic: [ (#(1 2 3) includes: 2) -> (self escapeFrom: holder) ].
 	self assert: (true -> #made) equals: answer.
 	self should: [ (holder at: 1) value: 3 ] raise: CannotReturn
-]
-
-{ #category : #tests }
-TransactionTest >> testAHandlersReturnBelowTheBoundaryCommits [
-	"ADR-019 B.5: a transaction entered in a handler block commits when the exception it handles
-	returns from the handler below the boundary."
-	| var cell answer |
-	cell := 0.
-	answer := [ 1 / 0 ] on: ZeroDivide do: [ :e |
-		Transaction atomic: [ cell := cell + 1. e return: #returned ] ].
-	self assert: #returned equals: answer.
-	self assert: 1 equals: cell
-]
-
-{ #category : #tests }
-TransactionTest >> testAHandlersRetryBelowTheBoundaryCommits [
-	"ADR-019 B.5: retry of an exception whose handler lies below the boundary is a transfer out of
-	the transaction: it commits, then the protected block runs again."
-	| var runs var cell answer |
-	runs := 0.
-	cell := 0.
-	answer := [ runs := runs + 1. runs = 1 ifTrue: [ 1 / 0 ]. #second ]
-		on: ZeroDivide do: [ :e | Transaction atomic: [ cell := cell + 10. e retry ] ].
-	self assert: #second equals: answer.
-	self assert: 2 equals: runs.
-	self assert: 10 equals: cell
 ]
 
 { #category : #tests }
@@ -732,27 +706,6 @@ TransactionTest >> testAForwardedSchemalessNotificationCrossesAsATransactionFail
 			on: TransactionSchemalessNotificationFixture do: [ :n | n outer ] ].
 	self assert: answer isNil.
 	self assert: #(nil 7) asArray equals: (Transaction atomic: [ { TransactionSchemalessNotificationFixture signal: 'stays'. 7 } ])
-]
-
-{ #category : #tests }
-TransactionTest >> testOuterAndPassFromBelowTheBoundaryAreRefused [
-	"ADR-019 L.1 (§18.2): inside a transaction entered in a handler block, outer and pass of the
-	exception that handler handles are refused before effect with TransactionEffectError — the
-	search would continue below the boundary and run outside handlers on the attempt's tentative
-	state —; handled inside, the refusal lets the transaction commit. return: of that exception
-	is a transfer out of the transaction, which commits (B.5). The handler further out never runs."
-	| var further refusals |
-	further := false.
-	refusals := [ [ Warning signal: 'below' ]
-			on: Warning
-			do: [ :w | Transaction atomic: [
-					{ self faultOf: [ w outer ].
-					  self faultOf: [ w pass ] } ] ] ]
-		on: Warning do: [ :w | further := true. w resume: nil ].
-	self assert: #(#TransactionEffectError #TransactionEffectError) asArray equals: refusals.
-	self deny: further.
-	self assert: #returned equals: ([ Warning signal: 'below' ] on: Warning do: [ :w |
-		Transaction atomic: [ w return: #returned ] ])
 ]
 
 { #category : #fixture }

@@ -1093,18 +1093,11 @@ impl Process {
     /// that began in that cleanup has left it in turn. That transfer has taken the exit's place
     /// (§18.4), so the return ends the cleanup it runs now, and it goes on.
     pub fn return_floor(&self, mark: usize) -> usize {
-        let leaves = |i: usize, pending: Pending| {
-            let target = match pending {
-                Pending::Return { home, .. } => home,
-                Pending::HandlerReturn { handler, .. } | Pending::Retry { handler, .. } => handler,
-                Pending::Resume { run, .. } => run,
-                Pending::Terminate(_) => {
-                    return !self.frames[mark..i].iter().any(|frame| {
-                        matches!(frame.marker, Marker::AbortBoundary | Marker::ScopeBoundary)
-                    });
-                }
-            };
-            self.live_index(target).is_some_and(|target| target < mark)
+        let leaves = |i: usize, pending: Pending| match pending.target() {
+            Some(target) => self.live_index(target).is_some_and(|target| target < mark),
+            None => !self.frames[mark..i]
+                .iter()
+                .any(|frame| matches!(frame.marker, Marker::AbortBoundary | Marker::ScopeBoundary)),
         };
         (mark + 1..self.frames.len())
             .rev()
@@ -1190,21 +1183,29 @@ impl Process {
             != Some(index)
     }
 
-    /// Whether a failure that leaves the frame `index` unwinds a transaction or a layer toward its
-    /// boundary, so that a cleanup run there is one of the scope's abortive exit (§18.4): the
-    /// boundary lies nearest below, with no task scope's, and no cleanup of an exit, between.
-    fn leaves_an_attempt(&self, index: usize) -> bool {
-        self.frames[..index]
-            .iter()
-            .rev()
-            .find_map(|frame| match frame.marker {
-                Marker::AbortBoundary => Some(true),
-                Marker::ScopeBoundary | Marker::CancellationCleanup | Marker::AbortCleanup => {
-                    Some(false)
-                }
-                _ => None,
-            })
-            .unwrap_or(false)
+    /// Whether `pending`, which unwinds the frame `index`, abandons the transaction or the layer
+    /// the frame runs in, so that a cleanup run there is one of the scope's abortive exit (§18.4,
+    /// §18.5): the scope's boundary lies nearest below, with no task scope's, and no cleanup of an
+    /// exit, between, and the transfer is a failure or goes beyond the boundary.
+    fn abandons_its_scope(&self, index: usize, pending: Pending) -> bool {
+        let nearest = self.frames[..index].iter().rposition(|frame| {
+            matches!(
+                frame.marker,
+                Marker::AbortBoundary
+                    | Marker::ScopeBoundary
+                    | Marker::CancellationCleanup
+                    | Marker::AbortCleanup
+            )
+        });
+        let Some(boundary) = nearest.filter(|&i| self.frames[i].marker == Marker::AbortBoundary)
+        else {
+            return false;
+        };
+        pending.abandons()
+            && pending
+                .target()
+                .and_then(|target| self.live_index(target))
+                .is_none_or(|target| target < boundary)
     }
 
     /// Arms the cleanup of the `Unwind` frame `index` for the pending transfer: drops the frames
@@ -1213,9 +1214,9 @@ impl Process {
     /// marked [`Marker::CancellationCleanup`] when an accepted cancellation runs it: `pending` is
     /// the cancellation, or a failure that took its place (§8.5), which is one that finds such a
     /// frame above `index`: it left that cleanup unhandled, or a cleanup it ran has ended, whose
-    /// frame the unwinder leaves on the stack until here. Any other failure that unwinds a
-    /// transaction or a layer marks it [`Marker::AbortCleanup`]. Answers the location of the
-    /// frame's first argument, the cleanup block.
+    /// frame the unwinder leaves on the stack until here. Any other transfer that abandons the
+    /// transaction or the layer the frame runs in marks it [`Marker::AbortCleanup`]. Answers the
+    /// location of the frame's first argument, the cleanup block.
     pub fn arm_cleanup(
         &mut self,
         index: usize,
@@ -1225,15 +1226,12 @@ impl Process {
     ) -> TempLocation {
         let marker = match pending {
             Pending::Terminate(Termination::Cancelled) => Marker::CancellationCleanup,
-            Pending::Terminate(Termination::Unhandled(_)) => {
-                if self.cancellation_cleanup_above(index).is_some() {
-                    Marker::CancellationCleanup
-                } else if self.leaves_an_attempt(index) {
-                    Marker::AbortCleanup
-                } else {
-                    Marker::RuntimeCleanup
-                }
+            Pending::Terminate(Termination::Unhandled(_))
+                if self.cancellation_cleanup_above(index).is_some() =>
+            {
+                Marker::CancellationCleanup
             }
+            _ if self.abandons_its_scope(index, pending) => Marker::AbortCleanup,
             _ => Marker::RuntimeCleanup,
         };
         self.drop_frames_above(index);
@@ -1884,9 +1882,10 @@ mod tests {
     }
 
     #[test]
-    fn a_failure_that_leaves_a_transaction_marks_its_cleanups() {
-        // Slice NF1 (§18.4): the boundary nearest below decides; another transfer's cleanup, and
-        // one inside a cleanup of the exit, has no mark.
+    fn a_transfer_that_abandons_a_transaction_marks_its_cleanups() {
+        // Slice NF1 (§18.4, §18.5): the boundary nearest below decides, for the completion of a
+        // handler with the handler below it; another transfer's cleanup, and one inside a cleanup
+        // of the exit, has no mark.
         let unhandled = Pending::Terminate(Termination::Unhandled(int(9)));
         let returning = Pending::Return {
             home: FrameRef {
@@ -1926,6 +1925,29 @@ mod tests {
             let index = marked_frames(&mut p, &markers) + below.len();
             p.arm_cleanup(index, pending, Oop::NULL, 10);
             assert_eq!(p.frames[index + 1].marker, marker, "{below:?} {pending:?}");
+        }
+        let handler = Marker::Handler { active: true };
+        for (below, marker) in [
+            (vec![handler, Marker::AbortBoundary], Marker::AbortCleanup),
+            (vec![Marker::AbortBoundary, handler], Marker::RuntimeCleanup),
+            (
+                vec![handler, Marker::AbortBoundary, Marker::AbortCleanup],
+                Marker::RuntimeCleanup,
+            ),
+            (vec![handler], Marker::RuntimeCleanup),
+        ] {
+            let mut p = process();
+            let mut markers = below.clone();
+            markers.push(ensure);
+            let first = marked_frames(&mut p, &markers);
+            let target = first + below.iter().position(|m| *m == handler).unwrap();
+            let pending = Pending::Retry {
+                handler: p.frame_ref(target),
+                block: Oop::NULL,
+            };
+            let index = first + below.len();
+            p.arm_cleanup(index, pending, Oop::NULL, 10);
+            assert_eq!(p.frames[index + 1].marker, marker, "{below:?}");
         }
     }
 

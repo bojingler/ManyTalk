@@ -242,7 +242,7 @@ instantiation, so ordinary execution pays nothing (ADR-019 H, L.1, B.10, N; WS-T
 - `send_in::<InAttempt>` compares the attempt's code epoch before the lookup and refuses a
   `Forbidden` or `Staged` primitive (`PrimitiveEntry::tx`) before its function runs.
 - The rows whose answer depends on the receiver refuse in their `fun_in_attempt`: another
-  process's name, priority, termination; `outer` of an exception handled below the boundary.
+  process's name, priority, termination.
 - The code epoch is also compared where code metadata is read without a send — `InAttempt`'s
   backward jump, its reads of sealed bindings and class-side slots — and at the commit and at the
   export, each a retry.
@@ -496,6 +496,29 @@ kind. A typed reconstruction at a boundary takes an entry of the boundary kind, 
 under exhaustion allocates nothing. `exceptionResume` dispatches on the kind
 (`TransactionBoundaryError` or `ProtectedSemanticsError`) and, by arity, serves
 `Exception >> resume:`'s check before `isResumable`.
+
+### A handler that has entered a transaction
+
+A handler may enter a transaction, and code inside it may complete or forward the exception the
+handler handles. Such an operation abandons every attempt and layer it leaves (§18.5; ADR-019's
+amendment of slice NF1, ADR-040 F); only the block's value and a non-local return commit.
+
+- **At the send.** `Interpreter::extract_operand` makes the value or the replacement block fit to
+  leave, for all the scopes at once: the hook `TxHooks::extract` (`mt_tx::transfer`) copies a completed
+  value that one of them allocated, into the chunks of the scope that goes on or outside the attempt,
+  and refuses any other object of theirs with `TransactionBoundaryError`. Nothing has unwound then.
+- **At each boundary**, innermost first and after the scope's cleanups, the frame finds a pending
+  transfer that abandons (`Pending::abandons`). A layer is discarded and its reads stay in the read
+  set. An attempt compares its code epoch and its read set as a commit does; an invalid one retries,
+  which drops the transfer, and a valid one is rolled back. Then the unwind goes on below.
+- **`pass` and `outer`** cross as a failure that names the forwarding handler's frame
+  (`Pending::Forward`). `NativeKind::Forwarded` below the reconstruction's signal makes its search go
+  on below that handler, so handlers it established around the transaction are not asked.
+- **During an exit.** A cleanup that such an unwind runs is one of the scope's abortive exit
+  (`Marker::AbortCleanup`), and a completion or a forwarding inside such a cleanup takes the pending
+  exit's place (§18.4).
+
+A block made inside an abandoned scope is refused until ADR-040's stage R3b rebuilds it.
 
 ### Reading what the failing execution sees
 
@@ -759,9 +782,8 @@ F.2, F.5, F.6, G.4; §19.9: "after a child abort, they belong to the parent tran
   the origin in its `Export`, the boundary frame keeps them across a hold, and `deliver_reserved`
   writes them with the reason and the record, so an export that retries leaves the reservation
   unarmed.
-- **Forwarding.** `outer` and `pass` of an exception whose handler lies below a layer's boundary
-  are refused inside the layer, as below a transaction's (ADR-019 L.1, D33), and an export's read
-  that cannot join the read set takes F.6's path at every boundary.
+- **Exhausted witnesses.** An export's read that cannot join the read set takes F.6's path at every
+  boundary.
 
 ## The corpus's transactions
 
@@ -832,9 +854,10 @@ ADR-008; WS-E6.1, WS-E7.1):
   live attempts, `RuntimeDiagnostics transactions` (primitive `transactionStats`) answers what ended
   since the session began: the commits, the retries — those that wait for nothing beyond the
   backoff, the conflicts, and those that wait for a grant or a pending state —, and the aborts by a
-  crossing exception, a cancellation (inside the attempt or delivered at its retry point) and a
+  crossing exception or the completion of a handler outside, a cancellation (inside the attempt or
+  delivered at its retry point) and a
   witness exhaustion. The boundary frame counts them where it ends an outer attempt (`commit_exit`'s
-  success, `retry_attempt_for`'s step 3, `abort_crossing`, `abort_cancelled`, `step_retry_point`'s
+  success, `retry_attempt_for`'s step 3, `abort_crossing`, `abort_transfer`, `abort_cancelled`, `step_retry_point`'s
   delivery, `abort_exhausted`), never per read, store or send, one relaxed increment in the worker's
   own `TxCounters` on a cache line of its own (`TxSessionCounters`, the `World`'s last field and one
   without a niche, so that the fields the step and the send read keep their offsets); the retries

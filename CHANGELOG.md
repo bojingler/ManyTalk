@@ -101,6 +101,23 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
   within what the block itself calls is as before, and so is a handler the block establishes. **What to
   write instead**: handle the error with `on:do:` inside the transaction, around the part that may
   fail.
+- **A handler that leaves a transaction it has entered abandons it** (§18.5; ADR-019's amendment of slice
+  NF1, ADR-040 F). When a handler enters `Transaction atomic:` or `atomicNested:` and the block sends
+  `return:`, `retry`, `retryUsing:`, `resume:` or `resignalAs:` to the exception the handler handles, the
+  transaction used to commit, or the closed child to merge. **Now what the block wrote is discarded, and no
+  error says so**: such a program loses writes that it used to keep. The operation itself arrives as
+  before, with its value. A `^` out of the block still commits. **What to write instead**: let the
+  transaction complete and return after it, `[ … ] on: LedgerBusy do: [ :e | e return: (Transaction atomic: [
+  … ]) ]`. To find such places, look for `atomic:` and `atomicNested:` inside handler blocks.
+- **What such an operation carries must be able to leave the transaction** (§18.5). An object older than
+  the transaction goes as itself and a completed value as a copy; for any other object the block made, a
+  block among them, the send signals `TransactionBoundaryError` before anything unwinds, and the
+  transaction goes on. So `retryUsing:` takes a block that was made before the transaction, and
+  `resignalAs:` cannot be used there. §18.5 also lets blocks made inside leave; that is not built yet.
+- **`pass` and `outer` of an exception handled outside the transaction discard it** (§18.5). They signalled
+  `TransactionEffectError` inside. The handlers that enclose the forwarding one now receive a
+  reconstruction after the rollback, a handler established around the transaction is not asked, and
+  neither operation returns, also for a `Warning` or a `Notification`.
 - **`return:`, `retry`, `retryUsing:`, `resume:`, `pass` and `outer` of an exception that no handler is
   handling signal `CannotReturn`** (§8.3, §18.4), an `Error`. The first four signalled a plain `Error`,
   and `pass` and `outer` ran the exception's default action. That is so too in a cleanup of an exit
@@ -254,6 +271,9 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
   although what it had read was no longer current. The transaction now runs again, also when a closed
   child of it makes the access. 0.9.2's entry on storage that comes back names this case as not
   covered.
+- **A schedule script no longer loses the cancellation of a transactional collection's owner** (§8.9). When
+  the script held the owner at one of its checkpoints after the last callback had settled, a request made
+  there was consumed, and the collection answered its result.
 
 ## [0.9.2] - 2026-12-24
 

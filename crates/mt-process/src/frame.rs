@@ -96,7 +96,8 @@ pub enum Marker {
     /// [`Process::continue_cancellation`](crate::Process::continue_cancellation).
     CancellationCleanup,
     /// The [`NativeKind::UnwindContinue`] frame of a cleanup that the abortive exit of a
-    /// transaction or of an `atomicNested:` layer runs (§18.4; slice NF1): what is true below a
+    /// transaction or of an `atomicNested:` layer runs, whether a failure or the completion of a
+    /// handler beyond the boundary leaves it (§18.4, §18.5; slice NF1): what is true below a
     /// [`Marker::CancellationCleanup`] is true here down to the scope's boundary, the innermost
     /// [`Marker::AbortBoundary`] frame below. The handlers beyond that boundary stay active. Set by
     /// [`Process::arm_cleanup`](crate::Process::arm_cleanup).
@@ -169,6 +170,16 @@ pub enum Pending {
         /// Whether `value` is a block to evaluate in the signal environment.
         evaluate: bool,
     },
+    /// `exceptionOuter` in a transaction or a layer that the handler of `exception` has entered
+    /// (§18.5; slice NF1): the exception crosses the scope's boundary as its failure, and once it
+    /// is reconstructed its search goes on below the `on:do:` frame `handler`, which forwards it.
+    /// A boundary completes it, never the unwinder.
+    Forward {
+        /// The `on:do:` frame, below the boundary.
+        handler: FrameRef,
+        /// The exception; what its export left once the scope is discarded.
+        exception: Oop,
+    },
     /// Unwind everything and terminate the process.
     Terminate(Termination),
 }
@@ -201,6 +212,16 @@ pub enum NativeKind {
     /// the bytecode's stack effect with the resumption value. With [`FaultCompletion::Negate`],
     /// pushed below the send of `=` that decides a `~=`; completes it with the negated answer.
     AfterFault(FaultCompletion),
+    /// `AfterFault(FaultCompletion::PushValue)` below the signal of `exception`, the
+    /// reconstruction of one that `handler` forwarded out of a transaction (§18.5; slice NF1). A
+    /// search for `exception` that comes to this frame goes on below `handler`, so that no handler
+    /// is asked that the forwarding handler established around the transaction.
+    Forwarded {
+        /// The reconstruction.
+        exception: Oop,
+        /// The `on:do:` frame whose handler forwards it.
+        handler: FrameRef,
+    },
     /// A native `allocateDuring:`: restores the allocation-domain stack to `depth` on every
     /// exit (`RuntimeCleanup` hook).
     AllocateDuring {
@@ -267,8 +288,9 @@ pub enum NativeKind {
     /// A transaction's boundary frame (ADR-019 A.4, B.4–B.7; §16.1, §17.1, §18.2): `atomicRun`
     /// pushes it over its receiver and argument and activates the block above it, marked
     /// [`Marker::AbortBoundary`] while the body runs. It commits when the block returns to it or
-    /// the unwinder hands it a transfer whose target lies below (B.5), retries internally (B.6)
-    /// and aborts an exception's crossing (L.1–L.4); its phase records what is done, so a hold at
+    /// the unwinder hands it a non-local return (B.5), retries internally (B.6) and aborts for
+    /// the completion of a handler below (§18.5) and for an exception's crossing (L.1–L.4); its
+    /// phase records what is done, so a hold at
     /// a post-effect checkpoint resumes the frame instead of re-sending (ADR-019 P). Pushed by
     /// `atomicRun` and stepped by `mt_interp::transactions` (WS-T1.1; the `Retry` phase,
     /// WS-T1.2's, is marked [`Marker::None`]: the rolled-back attempt is gone, the next one not
@@ -316,9 +338,10 @@ pub enum NativeKind {
     },
     /// The boundary frame of an `atomicNested:` layer (ADR-020 A.2, B.2, G; §20.14), marked
     /// [`Marker::AbortBoundary`] while the layer's block runs above it: it merges the layer when
-    /// the block returns or a transfer whose target lies below reaches it, and discards it — the
-    /// failure exported in the layer's view and reconstructed in the enclosing attempt — when an
-    /// exception crosses, or a cancellation, which goes on outward. Declared by slice M6.0;
+    /// the block returns or a non-local return reaches it, and discards it — the failure exported
+    /// in the layer's view and reconstructed in the enclosing attempt — when an exception crosses,
+    /// and for the completion of a handler below (§18.5) or a cancellation, which go on outward.
+    /// Declared by slice M6.0;
     /// `atomicNestedRun` pushes it and `mt_interp::transactions` steps it since WS-T3.1. Its
     /// phase records what reached it, and the layer's presence on the attempt record whether the
     /// merge or the discard is done, so a hold at `#nestedMerged` or `#nestedRolledBack` resumes
@@ -500,8 +523,9 @@ pub enum AtomicPhase {
     Body,
     /// The attempt exits: what reached the frame — the block's value on its operand stack
     /// ([`ExitTransfer::Normal`]), a transfer out of the attempt, a cancellation, or an
-    /// exception's crossing (`Pending::Terminate(Unhandled(e))`) — is committed or aborted and
-    /// then completed (B.5, B.7, L.2). Once the commit is done the frame is no abort boundary
+    /// exception's crossing (`Pending::Terminate(Unhandled(e))`, `Pending::Forward`) — is
+    /// committed or aborted and then completed (B.5, B.7, L.2, §18.5). Once the commit is done the
+    /// frame is no abort boundary
     /// any more ([`Marker::None`]) and the `afterCommit:` blocks the attempt registered wait on
     /// its operand stack, above the block's value, until the arrival at `#atomicCommitted` has
     /// passed (WS-T1.3).
@@ -798,7 +822,8 @@ impl NativeKind {
     pub fn trace(&mut self, visitor: &mut dyn FnMut(&mut Oop)) {
         match self {
             NativeKind::HandlerSearch { exception, .. }
-            | NativeKind::HandlerRun { exception, .. } => visitor(exception),
+            | NativeKind::HandlerRun { exception, .. }
+            | NativeKind::Forwarded { exception, .. } => visitor(exception),
             NativeKind::UnwindContinue(pending) => pending.trace(visitor),
             NativeKind::BuildDictionary {
                 dictionary,
@@ -875,6 +900,44 @@ const _: () = assert!(
 );
 
 impl Pending {
+    /// The frame the transfer goes to, for a forwarded exception the one below which its search
+    /// goes on; `None` when the process ends.
+    pub fn target(self) -> Option<FrameRef> {
+        match self {
+            Pending::Return { home, .. } => Some(home),
+            Pending::HandlerReturn { handler, .. }
+            | Pending::Retry { handler, .. }
+            | Pending::Forward { handler, .. } => Some(handler),
+            Pending::Resume { run, .. } => Some(run),
+            Pending::Terminate(_) => None,
+        }
+    }
+
+    /// Whether the transfer abandons the transactions and layers it leaves (§18.4, §18.5): every
+    /// one but a non-local return, which commits them.
+    pub fn abandons(self) -> bool {
+        !matches!(self, Pending::Return { .. })
+    }
+
+    /// The value or the block that the completion of a handler carries to its target.
+    pub fn operand(&mut self) -> Option<&mut Oop> {
+        match self {
+            Pending::HandlerReturn { value, .. } | Pending::Resume { value, .. } => Some(value),
+            Pending::Retry { block, .. } if !block.is_null() => Some(block),
+            _ => None,
+        }
+    }
+
+    /// The failure that the transfer carries across a boundary: an exception, or what its export
+    /// left in its place.
+    pub fn failure(&mut self) -> Option<&mut Oop> {
+        match self {
+            Pending::Forward { exception, .. }
+            | Pending::Terminate(Termination::Unhandled(exception)) => Some(exception),
+            _ => None,
+        }
+    }
+
     /// Visits every oop the transfer holds.
     pub fn trace(&mut self, visitor: &mut dyn FnMut(&mut Oop)) {
         match self {
@@ -882,7 +945,8 @@ impl Pending {
             | Pending::HandlerReturn { value, .. }
             | Pending::Resume { value, .. } => visitor(value),
             Pending::Retry { block, .. } => visitor(block),
-            Pending::Terminate(Termination::Unhandled(exception)) => visitor(exception),
+            Pending::Forward { exception, .. }
+            | Pending::Terminate(Termination::Unhandled(exception)) => visitor(exception),
             Pending::Terminate(Termination::Cancelled) => {}
         }
     }
