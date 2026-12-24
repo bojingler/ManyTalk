@@ -600,22 +600,25 @@ fn two_processes_exchange_a_request() {
             &exchange,
             &lines,
         )));
-        for (tag, said) in [
+        // Two processes say one line each, and either may be the first.
+        let expected = [
             (
                 AUTHORITY,
                 "tessera authority: the machine caller is contested",
             ),
             (THIEF, "no credential was issued"),
-        ] {
+        ];
+        let deadline = Instant::now() + Duration::from_secs(20);
+        while let Some((tag, said)) = expected.iter().find(|(tag, said)| {
+            let from = format!("{tag}: ");
+            !seen
+                .iter()
+                .any(|line| line.starts_with(&from) && line.contains(said))
+        }) {
+            let left = deadline.saturating_duration_since(Instant::now());
             assert!(
-                wait_for_line(
-                    &received,
-                    Duration::from_secs(20),
-                    &mut seen,
-                    |from, line| from == tag && line.contains(said)
-                )
-                .is_some(),
-                "{said}: {seen:#?}\n{}",
+                wait_for_line(&received, left, &mut seen, |_, _| true).is_some(),
+                "{tag} did not say: {said}: {seen:#?}\n{}",
                 errors(&dir)
             );
         }
