@@ -1,0 +1,181 @@
+"I am this port's side of the run between two peers that share no code (TESSERA §7.10, 'Two independent peers'; TM7's slice 7f). The other side is tessera/tools/second_peer, and tessera/tools/two_peer_run.py plays the two against each other. Each case starts me in a process of my own, on directories made for the run (manytalk run --data-dir --keys-dir --secrets-dir --eval), and reads the lines I write. Every one begins with 'gate: '.
+
+As the responder (serve:, and serveDesk: on the issuer's machine) I listen on a port that I name first, 'listening <port>'. Of each connection I then say how it ended: 'closed <n>' for a channel on which I sent n frames back, 'granted' for a key that was certified, 'refused <why>' for everything else. 'opened <machine> <epoch>' comes before a 'closed'. As the initiator (openTo:at:role:peerRole:, enrollAt:) I make one connection and say the same of it, 'enrolled <identity> <epoch>' for a credential that I hold now.
+
+The frames on an open channel are the run's own, since the specification fixes none: a length in four bytes and that many bytes, which the responder sends back as they are. All the rest is what TESSERA's processes use, from the connections down (TesseraConnections); I admit any role that this machine's credential holds."
+Class {
+	#name : #TesseraGatePeer,
+	#superclass : #IdentityObject,
+	#instVars : [ 'connections', 'desk', 'lengths', 'echoed', 'ended' ],
+	#category : 'Tessera-Node-Tests'
+}
+
+{ #category : #running }
+TesseraGatePeer class >> enrollAt: aPort [
+	"Ask the issuer's machine at the loopback port aPort, once, to certify this machine's key (§6.5.3, 'Enrollment')."
+	| store connections link |
+	store := self store.
+	connections := TesseraConnections trust: store trust.
+	link := connections askAt: aPort millis: 5000 with: [ :exporter | store enrollmentOver: exporter ].
+	link isNil ifTrue: [ ^ self say: 'refused nobody listens' ].
+	[ link isClosed ] whileFalse: [
+		TesseraConnections wait: { connections } millis: 100.
+		connections step ].
+	link isDone ifFalse: [ ^ self say: 'refused ' , link failure ].
+	self say: 'enrolled ' , (TesseraTce hexOf: store trust credential identity) , ' ' , store trust credential epoch printString
+]
+
+{ #category : #running }
+TesseraGatePeer class >> openTo: aMachineName at: aPort role: aRole peerRole: anotherRole [
+	"Open one channel to the machine aMachineName at the loopback port aPort, and send two frames, which must come back as they went."
+	| connections link sent |
+	connections := TesseraConnections trust: self store trust.
+	link := [ connections openTo: aMachineName utf8Encoded port: aPort role: aRole peerRole: anotherRole millis: 5000 ]
+		on: NetError, TesseraTrustRefused
+		do: [ :e | e return: e class name , ': ' , (e messageText ifNil: [ '' ]) ].
+	link isNil ifTrue: [ ^ self say: 'refused nobody listens' ].
+	link isString ifTrue: [ ^ self say: 'refused ' , link ].
+	self say: 'opened ' , (TesseraTce hexOf: link channel peer machineId) , ' ' , link channel peer epoch printString.
+	sent := { 'hello' utf8Encoded. ByteArray new: 20000 }.
+	sent do: [ :each |
+		link socket write: (TesseraFrames headerOf: each size) , each.
+		(TesseraFrames lengthOf: (link socket next: 4 timeout: 5000)) = each size ifFalse: [ ^ self say: 'refused another length came back' ].
+		(link socket next: each size timeout: 5000) = each ifFalse: [ ^ self say: 'refused another frame came back' ] ].
+	link close.
+	self say: 'closed ' , sent size printString
+]
+
+{ #category : #running }
+TesseraGatePeer class >> say: aString [
+	Transcript show: 'gate: ' , aString; cr
+]
+
+{ #category : #running }
+TesseraGatePeer class >> serve: aCount [
+	"Accept channels until aCount connections ended."
+	self new setConnections: (TesseraConnections trust: self store trust) desk: nil; serve: aCount
+]
+
+{ #category : #running }
+TesseraGatePeer class >> serveDesk: aCount [
+	"On the issuer's machine: answer requests to certify a key, and channels beside them, until aCount connections ended."
+	| issuer |
+	issuer := TesseraAuthorityMain issuingAuthorityOn: SystemData suite: TesseraSignedSuite new.
+	self new setConnections: (TesseraConnections trust: issuer trust) desk: (issuer deskWith: TesseraTrustSuite masterSecretName); serve: aCount
+]
+
+{ #category : #statements }
+TesseraGatePeer class >> sign: someParts [
+	"Say this machine's signed statement of the type, the subject, the fence and the body that someParts are (§6.5.5; R9.3, STMT), with its credential and its issuer."
+	| trust record |
+	trust := self store trust.
+	record := TesseraTrustRecords
+		statementSuite: trust suite suiteNumber
+		deployment: trust deployment
+		lineage: trust lineage
+		type: someParts first
+		signer: trust credential identity
+		subject: (someParts at: 2)
+		fence: (someParts at: 3)
+		body: (someParts at: 4).
+	self say: 'signed ' , (TesseraTce hexOf: (trust suite signRecord: record key: trust keyName))
+		, ' ' , (TesseraTce hexOf: trust credential signed)
+		, ' ' , (TesseraTce hexOf: trust issuer signed)
+]
+
+{ #category : #running }
+TesseraGatePeer class >> store [
+	"What this machine was provisioned with, and holds since."
+	^ TesseraTrustStore on: (TesseraTrustJournal onDisk: SystemData) suite: TesseraSignedSuite new
+]
+
+{ #category : #statements }
+TesseraGatePeer class >> verify: aStatement credential: aCredential issuer: anIssuer [
+	"Say whether this machine relies on another's statement, all three in hexadecimal: the credential under the issuer that the trust root signed and under this machine's floor, then the statement by a signer whose role may make it (§6.5.5, 'Verification')."
+	| trust |
+	trust := self store trust.
+	[ | statement type kind signer |
+		statement := TesseraStatement fromSigned: (TesseraTce bytesFromHex: aStatement).
+		type := statement statementType.
+		kind := (#(11 14) includes: type) ifTrue: [ 1 ] ifFalse: [ type = 10 ifTrue: [ 6 ] ifFalse: [ 2 ] ].
+		signer := trust judge: (TesseraTce bytesFromHex: aCredential) issuer: (trust issuerFrom: (TesseraTce bytesFromHex: anIssuer)).
+		statement verifiedWith: trust suite signer: signer floor: trust floor roleKind: kind.
+		self say: 'accepted ' , type printString ]
+		on: TesseraTrustRefused, TesseraEncodingError
+		do: [ :e | self say: 'refused ' , (e messageText ifNil: [ e class name ]) ]
+]
+
+{ #category : #desk }
+TesseraGatePeer >> answer: someBytes exporter: aBlock [
+	"My desk's answer to a request to certify a key; a refusal passes on to the connection, whose end I then report."
+	| answer |
+	answer := desk answer: someBytes exporter: aBlock.
+	self over: 'granted'.
+	^ answer
+]
+
+{ #category : #private }
+TesseraGatePeer >> echo: aLink [
+	"Send back each whole frame that aLink holds; whether the peer has not closed it."
+	[ true ] whileTrue: [ | size |
+		size := lengths at: aLink.
+		[ aLink available >= (size ifNil: [ 4 ]) ] whileFalse: [ | more |
+			more := aLink tesseraPull: 1.
+			more = #data ifFalse: [ ^ more ~= #closed ] ].
+		size isNil
+			ifTrue: [ lengths at: aLink put: (TesseraFrames lengthOf: (aLink take: 4)) ]
+			ifFalse: [ | data |
+				data := aLink take: size.
+				aLink socket write: (TesseraFrames headerOf: size) , data.
+				lengths at: aLink put: nil.
+				echoed := echoed + 1 ] ]
+]
+
+{ #category : #desk }
+TesseraGatePeer >> isRequest: someBytes [
+	^ TesseraIssuerDesk isRequest: someBytes
+]
+
+{ #category : #private }
+TesseraGatePeer >> opened: aLink [
+	self class say: 'opened ' , (TesseraTce hexOf: aLink channel peer machineId) , ' ' , aLink channel peer epoch printString.
+	lengths at: aLink put: nil
+]
+
+{ #category : #private }
+TesseraGatePeer >> over: aString [
+	ended := ended + 1.
+	self class say: aString
+]
+
+{ #category : #running }
+TesseraGatePeer >> serve: aCount [
+	| port |
+	port := connections
+		listenOn: 0
+		admitting: [ :context | true ]
+		whenOpen: [ :link | self opened: link ]
+		desk: (desk isNil ifTrue: [ nil ] ifFalse: [ self ]).
+	self class say: 'listening ' , port printString.
+	[ ended < aCount ] whileTrue: [
+		TesseraConnections wait: { connections } millis: 100.
+		connections step.
+		lengths keys asArray do: [ :link |
+			([ link isOpen and: [ self echo: link ] ] on: NetError do: [ :e | e return: false ]) ifFalse: [
+				lengths removeKey: link.
+				link close.
+				self over: 'closed ' , echoed printString ] ] ].
+	connections close
+]
+
+{ #category : #initialization }
+TesseraGatePeer >> setConnections: someConnections desk: aDeskOrNil [
+	connections := someConnections.
+	desk := aDeskOrNil.
+	lengths := Dictionary new.
+	echoed := 0.
+	ended := 0.
+	connections reporter: [ :link :text |
+		lengths removeKey: link ifAbsent: [ nil ].
+		self over: 'refused ' , text ]
+]

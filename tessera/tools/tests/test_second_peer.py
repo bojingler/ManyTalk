@@ -527,6 +527,20 @@ class Channels(unittest.TestCase):
         passed = [(turned[e["direction"]], e["bytes"]) for e in one.transcript["passed"]]
         self.assertEqual(passed, [(e["direction"], e["bytes"]) for e in two.transcript["passed"]])
 
+    def test_the_reading_in_which_an_initiator_names_nobody(self):
+        """Its proof then carries `null`. The two sides must read R9.4 alike (README.md)."""
+        world = self.world
+        world.one.initiator_names = world.two.initiator_names = False
+        world.one.update(peers=None)  # nothing need be known of the responder
+        asked, answered = world.open(world.one, world.two)
+        self.opened(asked, answered)
+        world.two.initiator_names = True
+        asked, answered = world.open(world.one, world.two)
+        self.assertEqual((asked.check, answered.check), ("closed", "proof-peer"))
+        world.one.initiator_names, world.two.initiator_names = True, False
+        asked, answered = world.open(world.one, world.two)
+        self.assertEqual((asked.check, answered.check), ("closed", "proof-peer"))
+
     def test_the_certificate_of_the_carrier_changes_nothing(self):
         for kind in carrier.CERTIFICATES:
             for compatible in (True, False):

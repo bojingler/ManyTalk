@@ -76,6 +76,8 @@ class Side:
         self.path, self.fields = path, fields
         self.lock = threading.RLock()
         self.channels: set = set()
+        # Whether an initiator's proof names the responder's credential (README.md, the readings).
+        self.initiator_names = True
         for name in ("profile", "deployment", "lineage", "machine", "trust_root"):
             if name not in fields:
                 raise Unusable(f"the side's file lacks `{name}`")

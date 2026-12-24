@@ -1,0 +1,875 @@
+#!/usr/bin/env python3
+"""Play TESSERA's machine trust between two peers that share no code (TESSERA §7.10, "Two
+independent peers"): this port, and ``second_peer`` beside this file, which was written from the
+specification alone.
+
+Every case makes one connection, or one statement, between a process of the port
+(``TesseraGatePeer`` in the project's image) and one of the second peer, on 127.0.0.1 and on
+directories made for the case. What each side says of it must be what is written here:
+
+- **statements**: each verifies the other's signed statement of every type of Phase 0, and refuses
+  it with one byte changed, in what is signed and in each half of the signature, and refuses one
+  that the signer's role does not permit;
+- **enroll**: each enrolls at the other, which is the issuer for the run under a master secret of
+  its own, and as the issuer or the machine that asks it refuses the other's hostile variants;
+- **open**: each opens a channel to the other and accepts one, both derive one binding, frames pass
+  both ways, and each refuses the other's hostile variants;
+- **carrier**: other certificates change nothing, and a machine in the middle is refused by both;
+- **reading**: the two read R9.4 differently in one point, what an initiator's proof names (the
+  second peer's README, "The opening"). The cases above run with the port's reading on both sides.
+  Here each side keeps its own, and each must refuse the other there and nowhere else.
+
+A refusal counts only for the reason that is written beside the variant, and only if the second
+peer had an occasion to play it. After a refused enrollment the machine
+enrolls honestly, as if nothing had been.
+
+Usage, from anywhere:
+    python3 -B tessera/tools/two_peer_run.py [--manytalk BIN] [--image IMG] [--only TEXT]
+                                             [--report FILE] [--transcripts DIR] [--jobs N]
+
+``--manytalk`` defaults to ``target/release/manytalk`` under the repository, ``--image`` to the
+project's image built into a scratch directory. ``--only`` runs the cases whose name holds TEXT,
+``--report`` writes the results as JSON, ``--transcripts`` keeps what the second peer saw pass.
+Exit codes: 0 every case went as written, 1 one did not, 2 a bad argument, or a lacking binary or
+OpenSSL. Standard library only.
+"""
+
+from __future__ import annotations
+
+import argparse
+import concurrent.futures
+import hashlib
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+import time
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Callable
+
+TOOLS = Path(__file__).resolve().parent
+ROOT = TOOLS.parent.parent
+PROFILE, DEPLOYMENT = "MT-P0-1-v6", "gate"
+LIMIT = 60.0  # seconds for one process; an opening ends by itself after ten
+
+# What the port says when it refuses a variant of the second peer. "" stands for one that changes
+# nothing: a ticket or early data that is offered is passed over, and the handshake is a whole one.
+CARRIER = "the secure carrier of connection .* failed"
+SIGNATURE = "a signature that does not verify"
+OTHER_CONNECTION = "a proof bound to another connection"
+OTHER_CREDENTIAL = "a proof under another credential than the one presented"
+LATE = "an opening not done at the opening deadline"
+ENDED = "the connection ended during its opening"
+HALVES = [f"{half}-{how}" for half in ("mldsa", "ed25519") for how in ("missing", "altered")]
+ANYONE = {
+    **dict.fromkeys(("group-classical", "suite-other"), CARRIER),
+    "length-over": "an opening message over the opening bound",
+    **dict.fromkeys(("silent", "length-at-bound"), LATE),
+}
+WHO_PROVES = {  # a side with a credential: either of an opening, and the issuer's machine
+    **ANYONE,
+    **{f"{what}-{half}": SIGNATURE for what in ("credential", "floor", "proof") for half in HALVES},
+    "composite-sha384": SIGNATURE,
+    "digest-sha512": OTHER_CREDENTIAL,
+    "proof-own": OTHER_CREDENTIAL,
+    "proof-side": "a proof of the other side",
+    "proof-peer": "a proof to a side with another credential",
+    **dict.fromkeys(("proof-binding", "recorded"), OTHER_CONNECTION),
+}
+AN_INITIATOR = {
+    **dict.fromkeys(("group-beside", "scheme-other"), CARRIER),
+    **dict.fromkeys(("ticket", "early-data"), ""),
+    "early-message": "bytes behind an opening message that is not answered yet",
+}
+A_RESPONDER = {"scheme-other-responder": CARRIER, "tickets-given": ""}
+NAMES = ("suite", "profile", "lineage", "deployment", "initiator", "responder")
+BOUND = dict.fromkeys((f"bound-{name}" for name in NAMES), OTHER_CONNECTION)
+# As the responder of an opening, as its initiator, as the issuer that is asked to certify a key,
+# and as the machine that asks.
+PORT_ANSWERS_OPENING = {
+    **WHO_PROVES, **AN_INITIATOR, **BOUND,
+    **{f"context-{name}": "a context of another suite, deployment or lineage"
+       for name in ("suite", "lineage", "deployment")},
+    "context-profile": "a context of another profile version",
+    "context-initiator": "a credential of another machine than the context names",
+    "context-responder": "a context that names another responder",
+    "role-not-held": "a role that the credential does not hold",
+    "refused-credential": "a credential that the floor refuses",
+}  # fmt: skip
+PORT_OPENS = {
+    **WHO_PROVES, **A_RESPONDER, **BOUND,
+    **{f"context-{name}": "another context than the one sent" for name in NAMES},
+    "role-not-held-responder": "a role that the credential does not hold",
+    "refused-credential": "a credential that the floor refuses",
+    "early-message": "malformed: no opening message",
+}  # fmt: skip
+PORT_ISSUES = {
+    **ANYONE, **AN_INITIATOR,
+    **{f"request-{half}": "a request not signed by the key it names" for half in HALVES},
+    **dict.fromkeys(("recorded", "request-binding", "request-other-machine"),
+                    "a request that is not of this connection"),
+    **dict.fromkeys(("code-wrong", "secret-other"), "a code that does not verify"),
+    "key-other": "a request that the record refuses",
+    "message-behind-request": "bytes behind an opening message that is not answered yet",
+    "message-behind-answer": "",
+}  # fmt: skip
+PORT_ENROLLS = {
+    **WHO_PROVES, **A_RESPONDER,
+    **{f"issued-{half}": SIGNATURE for half in HALVES},
+    "issued-other-issuer": SIGNATURE,
+    "false-issuer": "a machine that is no identity authority",
+    "early-message": "malformed: no answer to a request to certify a key",
+    "message-with-answer": "",
+    **dict.fromkeys(("lose-answer", "stop-before-commit"), ENDED),
+}  # fmt: skip
+# Variants without a case yet, and why.
+NOT_PLAYED = {
+    "number-earlier": "needs a machine that was provisioned twice",
+    "enroll-while-rotating": "needs key rotation in the port",
+}
+
+
+class Failed(Exception):
+    """A case, or a step before the cases, that did not go as written."""
+
+
+@dataclass(frozen=True)
+class Case:
+    name: str
+    play: Callable[[Path], str]
+
+
+def hexed(text: str) -> str:
+    return text.encode().hex()
+
+
+def literal(data: bytes) -> str:
+    """The Smalltalk literal of some bytes."""
+    return "#[" + " ".join(map(str, data)) + "]"
+
+
+class Gate:
+    """The two programs, and the machines that are made once and copied for every case."""
+
+    def __init__(self, manytalk: Path, image: Path, work: Path, transcripts: Path | None):
+        self.manytalk, self.image, self.work = manytalk, image, work
+        self.transcripts = transcripts
+
+    # The second peer.
+
+    def _peer(self, arguments) -> list[str]:
+        return [sys.executable, "-B", "-m", "second_peer", *map(str, arguments)]
+
+    @staticmethod
+    def _events(text: str) -> list[dict]:
+        return [json.loads(line) for line in text.splitlines() if line.startswith("{")]
+
+    def peer(self, *arguments) -> list[dict]:
+        """Run one command of the second peer to its end, and answer its events."""
+        ran = subprocess.run(
+            self._peer(arguments), cwd=TOOLS, capture_output=True, text=True, timeout=LIMIT
+        )
+        events = self._events(ran.stdout)
+        if not events:
+            raise Failed(f"second_peer {arguments[0]}: {(ran.stderr or ran.stdout).strip()[-600:]}")
+        return events
+
+    def peer_listens(self, *arguments) -> tuple[subprocess.Popen, int]:
+        """Start the second peer as a responder, and answer its process and its port."""
+        process = subprocess.Popen(
+            self._peer(("listen", "--lifetime", LIMIT / 2, *arguments)),
+            cwd=TOOLS, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
+        )  # fmt: skip
+        line = process.stdout.readline()
+        if not line.startswith("{"):
+            process.kill()
+            raise Failed(f"second_peer listen: {line}{process.communicate()[0][-600:]}")
+        return process, json.loads(line)["port"]
+
+    def peer_ended(self, process: subprocess.Popen) -> list[dict]:
+        try:
+            return self._events(process.communicate(timeout=LIMIT)[0])
+        finally:
+            process.kill()
+
+    # The port.
+
+    def _port(self, machine: Path, expression: str, connect: int | None) -> list[str]:
+        command = [str(self.manytalk), "run", "--image", str(self.image), "--no-step-limit"]
+        for name in ("data", "keys", "secrets"):
+            (machine / name).mkdir(mode=0o700, parents=True, exist_ok=True)
+            command += [f"--{name}-dir", str(machine / name)]
+        if connect:
+            command += ["--connect", str(connect)]
+        return [*command, "--eval", expression]
+
+    @staticmethod
+    def _said(text: str) -> list[str]:
+        return [line[6:] for line in text.splitlines() if line.startswith("gate: ")]
+
+    def port(self, machine: Path, expression: str, connect: int | None = None) -> list[str]:
+        """Evaluate `expression` in a process of the port, and answer the lines it said."""
+        ran = subprocess.run(
+            self._port(machine, expression, connect), capture_output=True, text=True, timeout=LIMIT
+        )
+        if ran.returncode:
+            raise Failed(f"manytalk run: {(ran.stderr + ran.stdout).strip()[-800:]}")
+        return self._said(ran.stdout + ran.stderr) or [ran.stdout.strip()]
+
+    def port_listens(self, machine: Path, expression: str) -> tuple[subprocess.Popen, int]:
+        process = subprocess.Popen(
+            self._port(machine, expression, None),
+            stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
+        )  # fmt: skip
+        seen = ""
+        for line in process.stdout:
+            seen += line
+            if line.startswith("gate: listening "):
+                return process, int(line.split()[-1])
+        raise Failed(f"manytalk run: {seen.strip()[-800:]}")
+
+    def port_ended(self, process: subprocess.Popen) -> list[str]:
+        try:
+            text = process.communicate(timeout=LIMIT)[0]
+        finally:
+            process.kill()
+        if process.returncode:
+            raise Failed(f"manytalk run: {text.strip()[-800:]}")
+        return self._said(text)
+
+    # The machines.
+
+    def prepare(self) -> None:
+        """Two deployments of one name and lineage: the issuer of the one is the port's, with the
+        machines `port-1` and `peer-1`, and of the other the second peer's, with `guest-1` of the
+        port and `host-1`, `stray-1` of the second peer."""
+        self._found_ports()
+        self._found_peers()
+
+    def _step(self, machine: Path, expression: str) -> str:
+        return self.port(machine, f"TesseraTrustSetup here {expression}")[0]
+
+    def _carry(self, name: str, one: Path, other: Path, kind: str = "data") -> None:
+        for machine in (one, other):
+            (machine / kind).mkdir(mode=0o700, parents=True, exist_ok=True)
+        shutil.copy2(one / kind / name, other / kind / name)
+
+    def _found_ports(self) -> None:
+        root, issuer, one = (self.work / name for name in ("root", "issuer", "port-1"))
+        self._step(root, "makeRoot")
+        self._carry("root.pub", root, issuer)
+        self._step(issuer, f"makeIssuerFor: '{DEPLOYMENT}' machine: 'issuer-1' root: 'root.pub'")
+        self._carry("issuer.req", issuer, root)
+        self._step(root, "certifyIssuer: 'issuer.req'")
+        self._carry("issuer.cert", root, issuer)
+        self._step(
+            issuer,
+            "beginIssuer: 'issuer.cert' voters: 1 leaseMillis: 20000 homes: 1; makeEnrollmentSecret; "
+            f"expect: 'port-1' roles: {ROLES_OF_PORT}; expect: 'peer-1' roles: {ROLES_OF_PEER}",
+        )
+        self._carry("port-1.prov", issuer, one)
+        self._carry("port-1.p1", issuer, one, "secrets")
+        self._step(one, "takeIn: 'port-1.prov'")
+        (trust_root,) = self.port(
+            one, "TesseraGatePeer say: (TesseraTce hexOf: TesseraGatePeer store trust rootKey)"
+        )
+        secret = (issuer / "secrets/peer-1.p1").read_bytes()[12:60]
+        side = {
+            "profile": hexed(PROFILE), "deployment": hexed(DEPLOYMENT), "lineage": 1,
+            "machine": hexed("peer-1"), "trust_root": trust_root, "authority": hexed("issuer-1"),
+            "provisioning": 1, "enrollment_secret": secret.hex(),
+        }  # fmt: skip
+        write_private(self.work / "peer-1-asking.json", json.dumps(side).encode())
+        self.peer("key", "--side", self.work / "peer-1-asking.json")  # one key in every case
+        # The two enroll once for all cases that need a certified machine.
+        shutil.copytree(issuer, self.work / "issuer-asked")
+        shutil.copy2(self.work / "peer-1-asking.json", self.work / "peer-1.json")
+        process, port = self.port_listens(self.work / "issuer-asked", "TesseraGatePeer serveDesk: 2")
+        self.peer("enroll", "--side", self.work / "peer-1.json", "--port", port)
+        said = self.port(one, f"TesseraGatePeer enrollAt: {port}", port)
+        granted = self.port_ended(process)
+        if granted != ["granted", "granted"] or not said[-1].startswith("enrolled "):
+            raise Failed(f"the port's issuer: {granted}, its machine: {said}")
+
+    def _found_peers(self) -> None:
+        root, house = self.work / "peers-root.json", self.work / "peers-issuer"
+        self.peer("root", "--out", root)
+        self.peer(
+            "found", "--dir", house, "--root", root, "--deployment", hexed(DEPLOYMENT),
+            "--lineage", 1, "--administrator", hexed("operator"),
+        )  # fmt: skip
+        roles = {
+            "issuer-2": ["authority"],
+            "guest-1": ["replica:1", "caller:" + hexed("alice")],
+            "host-1": ["replica:2", "publisher", "caller:" + hexed("bob")],
+            "stray-1": ["replica:2"],
+        }
+        for machine, held in roles.items():
+            side = self.work / f"{machine}.json"
+            self.peer(
+                "provision", "--dir", house, "--root", root, "--side", side, "--machine",
+                hexed(machine), "--authority", hexed("issuer-2"),
+                *(word for role in held for word in ("--role", role)),
+            )  # fmt: skip
+        for machine in ("issuer-2", "stray-1"):
+            side = self.work / f"{machine}.json"
+            (issued,) = self.peer("issue", "--dir", house, "--side", side)
+        self.peer(
+            "revoke", "--dir", house, "--caller", hexed("operator"), "--key", "01",
+            "--credential", issued["identity"],
+        )  # fmt: skip
+        self.peer("issue", "--dir", house, "--side", self.work / "host-1.json")
+        # The machine that was revoked learns the floor that says so.
+        stray, host = (
+            json.loads((self.work / f"{name}.json").read_text()) for name in ("stray-1", "host-1")
+        )
+        stray["floor"] = host["floor"]
+        write_private(self.work / "stray-1.json", json.dumps(stray).encode())
+        # The port's machine, and the same machine told that `host-1` is the issuer's.
+        self._provision_guest(self.work / "guest-1-asking", "issuer-2")
+        self._provision_guest(self.work / "guest-1-misled", "host-1")
+        shutil.copytree(self.work / "guest-1-asking", self.work / "guest-1")
+        said, events = self.enroll_at_peer(self.work / "enrolled-once", self.work / "guest-1")
+        if not said.startswith("enrolled ") or events[-1].get("outcome") != "enrolled":
+            raise Failed(f"the second peer's issuer: {events}, the port's machine: {said}")
+
+    def _provision_guest(self, guest: Path, issuer: str) -> None:
+        given = json.loads((self.work / "guest-1.json").read_text())
+        (guest / "secrets").mkdir(mode=0o700, parents=True)
+        secret = guest / "secrets" / f"guest-1.p{given['provisioning']}"
+        write_private(secret, secret_file(bytes.fromhex(given["enrollment_secret"])))
+        self.port(
+            guest,
+            "| store | store := TesseraGatePeer store. "
+            f"store provisionRootKey: {literal(bytes.fromhex(given['trust_root']))} "
+            f"deployment: '{DEPLOYMENT}' utf8Encoded lineage: 1 machine: 'guest-1' utf8Encoded "
+            f"issuerMachine: '{issuer}' utf8Encoded number: {given['provisioning']}. "
+            "store keyToEnroll. TesseraGatePeer say: 'provisioned'",
+        )
+
+    # One connection of each kind, its responder first, and what both sides said of it.
+
+    def _kept(self, place: Path) -> list:
+        return ["--transcript", place / "transcripts"]
+
+    def enroll_at_port(self, place: Path, issuer: Path, side: Path, *more):
+        process, port = self.port_listens(issuer, "TesseraGatePeer serveDesk: 1")
+        events = self.peer("enroll", "--side", side, "--port", port, *self._kept(place), *more)
+        return self.port_ended(process)[-1], events
+
+    def enroll_at_peer(self, place: Path, guest: Path, *more, side="issuer-2.json"):
+        house = place / "peers-issuer"
+        if not house.exists():
+            shutil.copytree(self.work / "peers-issuer", house)
+            shutil.copy2(self.work / side, place)
+        process, port = self.peer_listens(
+            "--side", place / side, "--issuer", house, *self._kept(place), *more
+        )
+        said = self.port(guest, f"TesseraGatePeer enrollAt: {port}", port)[-1]
+        return said, self.peer_ended(process)
+
+    def open_at_port(self, place: Path, machine: str, side: str, *more, through=None):
+        shutil.copytree(self.work / machine, place / machine)
+        shutil.copy2(self.work / side, place)
+        process, port = self.port_listens(place / machine, "TesseraGatePeer serve: 1")
+        events = self.peer(
+            "connect", "--side", place / side, "--port", through(port) if through else port,
+            "--peer", hexed(machine), "--role", "replica:2", "--peer-role", "replica:1",
+            "--key-update", *self._kept(place), *more,
+        )  # fmt: skip
+        return self.port_ended(process), events
+
+    def open_at_peer(self, place: Path, machine: str, side: str, *more, role="{ 1. 2 }",
+                     through=None):  # fmt: skip
+        shutil.copytree(self.work / machine, place / machine)
+        shutil.copy2(self.work / side, place)
+        process, port = self.peer_listens("--side", place / side, *self._kept(place), *more)
+        port = through(port) if through else port
+        name = side.removesuffix(".json")
+        said = self.port(
+            place / machine,
+            f"TesseraGatePeer openTo: '{name}' at: {port} role: {{ 1. 1 }} peerRole: {role}",
+            port,
+        )
+        return said, self.peer_ended(process)
+
+
+ROLES_OF_PORT = "{ { 1. 1 }. { 6. nil }. { 7. 'alice' utf8Encoded } }"
+ROLES_OF_PEER = "{ { 1. 2 }. { 6. nil }. { 7. 'bob' utf8Encoded } }"
+AGREED = ("--initiator-names", "nobody")
+# A hostile side waits longer than an opening may take, so that it is the port that ends it.
+PATIENT = ("--deadline", 15)
+
+
+def write_private(path: Path, data: bytes) -> None:
+    path.unlink(missing_ok=True)
+    with os.fdopen(os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), "wb") as out:
+        out.write(data)
+
+
+def secret_file(secret: bytes) -> bytes:
+    """An enrollment secret as `manytalk` keeps one (crates/mt-trust/src/keys.rs)."""
+    body = b"MT-TRUST" + bytes([1, 3]) + len(secret).to_bytes(2, "big") + secret
+    return body + hashlib.sha384(body).digest()
+
+
+def expect(condition: bool, *seen) -> None:
+    if not condition:
+        raise Failed("; ".join(map(str, seen))[:1600])
+
+
+def expect_reason(wanted: str | None, said: str, *seen) -> str:
+    """`said`, which must be a refusal for the reason that is written for the variant."""
+    expect(said.startswith("refused "), said, *seen)
+    expect(wanted is not None, f"no reason is written for this: {said}", *seen)
+    expect(re.search(wanted, said) is not None, f"refused for another reason than {wanted!r}", said)
+    return said.removeprefix("refused ")
+
+
+def expect_played(variant: str, events: list[dict]) -> None:
+    expect(variant in events[-1].get("played", []), f"{variant} had no occasion", events[-1])
+
+
+# The cases.
+
+
+def statements(gate: Gate) -> list[Case]:
+    items = [[1, bytes(range(16)), 320, bytes(48)], [2, bytes(range(1, 17)), 7]]
+    encoded = tce_of(items)
+    request, digest = bytes(range(16, 32)), hashlib.sha384(b"a manifest").digest()
+    staged = [len(items), hashlib.sha384(encoded).digest()]
+    # type: who signs, the subject, the fence, the body
+    shapes = {
+        1: ("issuer", (1, None, None), (1, 1005), [1005, b"alice"]),
+        2: ("issuer", (1, None, None), (1, 1005), [1005]),
+        3: ("issuer", (None, None, None), (2, 2000), [1001, 2000]),
+        10: ("machine", (1, 7, None), (5, 314), digest),
+        11: ("machine", (1, 7, None), (5, 315), digest),
+        13: ("issuer", (None, None, 3), (7, 1), [b"port-1", request, 3600000]),
+        14: ("machine", (1, 7, None), (5, 320), staged),
+    }
+
+    def shape(kind: int, group: int) -> tuple:
+        signer, subject, fence, body = shapes[kind]
+        return signer, (*subject[:2], group) if kind in (11, 14) else subject, fence, body
+
+    def by_port(place: Path, kind: int, by: str = "") -> tuple[str, str, str]:
+        signer, *parts = shape(kind, 1)
+        name = by or {"issuer": "issuer-asked", "machine": "port-1"}[signer]
+        shutil.copytree(gate.work / name, place / name)
+        text = " ".join(smalltalk(part) + "." for part in [kind, *parts])
+        said = gate.port(place / name, f"TesseraGatePeer sign: {{ {text} }}")[-1]
+        expect(said.startswith("signed "), said)
+        return tuple(said.split()[1:])
+
+    def by_peer(kind: int, by: str = "") -> tuple[str, str, str]:
+        signer, subject, fence, body = shape(kind, 2)
+        side = by or {"issuer": "issuer-2.json", "machine": "host-1.json"}[signer]
+        (signed,) = gate.peer(
+            "sign", "--side", gate.work / side, "--type", kind, "--subject", joined(subject),
+            "--fence", joined(fence), "--body", tce_of(body).hex(),
+        )  # fmt: skip
+        return signed["statement"], signed["credential"], signed["issuer"]
+
+    def peer_judges(kind: int, statement: str, credential: str, issuer: str) -> dict:
+        more = ["--items", encoded.hex()] if kind == 14 else []
+        return gate.peer(
+            "verify", "--side", gate.work / "peer-1.json", "--statement", statement,
+            "--credential", credential, "--issuer-credential", issuer, *more,
+        )[-1]  # fmt: skip
+
+    def ports_play(kind: int) -> Callable[[Path], str]:
+        def play(place: Path) -> str:
+            statement, *chain = by_port(place, kind)
+            accepted = peer_judges(kind, statement, *chain)
+            expect(accepted.get("event") == "accepted" and accepted["type"] == kind, accepted)
+            changed = altered(statement)
+            for where, bytes_changed in changed.items():
+                refused = peer_judges(kind, bytes_changed, *chain)
+                expect(refused.get("event") == "refused", where, refused)
+            return f"accepted, and refused with a byte changed in {', '.join(changed)}"
+
+        return play
+
+    def peers_play(kind: int) -> Callable[[Path], str]:
+        def play(place: Path) -> str:
+            shutil.copytree(gate.work / "guest-1", place / "guest-1")
+            statement, *chain = by_peer(kind)
+            given = {"as signed": statement, **altered(statement)}
+            asked = " ".join(
+                f"TesseraGatePeer verify: '{each}' credential: '{chain[0]}' issuer: '{chain[1]}'."
+                for each in given.values()
+            )
+            said = gate.port(place / "guest-1", asked)
+            expect(len(said) == len(given) and said[0] == f"accepted {kind}", said)
+            for where, line in zip(list(given)[1:], said[1:]):
+                expect(line.startswith("refused "), where, line)
+            return f"accepted, and refused with a byte changed in {', '.join(list(given)[1:])}"
+
+        return play
+
+    def ports_role(place: Path) -> str:
+        refused = peer_judges(13, *by_port(place, 13, "port-1"))
+        expect(refused.get("check") == "role", refused)
+        return refused["why"]
+
+    def peers_role(place: Path) -> str:
+        shutil.copytree(gate.work / "guest-1", place / "guest-1")
+        statement, credential, issuer = by_peer(13, "host-1.json")
+        said = gate.port(
+            place / "guest-1",
+            f"TesseraGatePeer verify: '{statement}' credential: '{credential}' issuer: '{issuer}'",
+        )[-1]
+        return expect_reason("without the role", said)
+
+    cases = [Case(f"statements/port signs type {kind}", ports_play(kind)) for kind in shapes]
+    cases += [Case(f"statements/peer signs type {kind}", peers_play(kind)) for kind in shapes]
+    cases.append(Case("statements/port signs without the role", ports_role))
+    cases.append(Case("statements/peer signs without the role", peers_role))
+    return cases
+
+
+def enrollments(gate: Gate, variants: list[dict]) -> list[Case]:
+    def at_port(variant: str) -> Callable[[Path], str]:
+        def play(place: Path) -> str:
+            enrolled = variant == "key-other"
+            shutil.copytree(gate.work / ("issuer-asked" if enrolled else "issuer"), place / "issuer")
+            side = place / "peer-1.json"
+            shutil.copy2(gate.work / ("peer-1.json" if enrolled else "peer-1-asking.json"), side)
+            shutil.copy2(side, place / "before.json")
+            more = ["--hostile", variant, *PATIENT]
+            if variant == "secret-other":
+                more += ["--secret-of", gate.work / "guest-1.json"]
+            if variant == "recorded":
+                gate.enroll_at_port(place / "earlier", place / "issuer", side)
+                more += ["--recorded", *(place / "earlier/transcripts").glob("initiator-*.json")]
+                shutil.copy2(place / "before.json", side)
+            said, events = gate.enroll_at_port(place, place / "issuer", side, *more)
+            expect_played(variant, events)
+            wanted = PORT_ISSUES.get(variant)
+            if wanted == "":
+                expect(said == "granted", said, events)
+                result = said
+            else:
+                result = expect_reason(wanted, said, events)
+                expect(events[-1]["event"] == "refused", events)
+            # Whatever was asked before, the machine itself is served as if nothing had been.
+            shutil.copy2(place / "before.json", side)
+            said, events = gate.enroll_at_port(place, place / "issuer", side)
+            expect(said == "granted" and events[-1].get("outcome") == "installed", said, events)
+            return result
+
+        return play
+
+    def at_peer(variant: str) -> Callable[[Path], str]:
+        def play(place: Path) -> str:
+            guest, side = place / "guest-1", "issuer-2.json"
+            if variant == "false-issuer":
+                side = "host-1.json"
+            misled = side == "host-1.json"
+            shutil.copytree(gate.work / f"guest-1-{'misled' if misled else 'asking'}", guest)
+            more = ["--hostile", variant, *PATIENT]
+            if variant == "recorded":
+                earlier = gate.work / "enrolled-once/transcripts"
+                more += ["--recorded", *earlier.glob("responder-*.json")]
+            said, events = gate.enroll_at_peer(place, guest, *more, side=side)
+            expect_played(variant, events)
+            wanted = PORT_ENROLLS.get(variant)
+            if wanted == "":
+                expect(said.startswith("enrolled "), said, events)
+                return said
+            result = expect_reason(wanted, said, events)
+            if misled:
+                return result
+            said, events = gate.enroll_at_peer(place, guest)
+            expect(said.startswith("enrolled "), said, events)
+            return result
+
+        return play
+
+    def twice(place: Path) -> str:
+        """A lost answer costs nothing: the same key gets the same credential."""
+        shutil.copytree(gate.work / "issuer", place / "issuer")
+        side = place / "peer-1.json"
+        shutil.copy2(gate.work / "peer-1-asking.json", side)
+        said, events = gate.enroll_at_port(place, place / "issuer", side, "--hostile", "lose-answer")
+        again = [gate.enroll_at_port(place, place / "issuer", side) for _ in range(2)]
+        given = {events[-1]["credential"] for _, events in again}
+        expect(said == "granted" and len(given) == 1, said, events, again)
+        return "the same credential each time"
+
+    cases = [Case("enroll/peer asks again after a lost answer", twice)]
+    for variant in variants:
+        name = variant["name"]
+        if name in NOT_PLAYED:
+            continue
+        if "initiator enroll" in variant["where"] and name != "lose-answer":
+            cases.append(Case(f"enroll/peer asks: {name}", at_port(name)))
+        if "responder enroll" in variant["where"]:
+            cases.append(Case(f"enroll/peer issues: {name}", at_peer(name)))
+    return cases
+
+
+def openings(gate: Gate, variants: list[dict]) -> list[Case]:
+    def bindings(events: list[dict]) -> set:
+        return {event["binding"] for event in events if "binding" in event}
+
+    def at_port(place: Path) -> str:
+        said, events = gate.open_at_port(place, "port-1", "peer-1.json", *AGREED)
+        expect(said == [f"opened {hexed('peer-1')} 1", "closed 2"], said, events)
+        expect(events[-1].get("outcome") == "channel" and events[-1]["echoed"] == 2, events)
+        expect(events[-1]["key_updates_sent"] == 1, events)
+        return f"a channel, two frames, one key update, binding {bindings(events).pop()[:16]}"
+
+    def at_peer(place: Path) -> str:
+        said, events = gate.open_at_peer(place, "port-1", "peer-1.json", *AGREED)
+        expect(said == [f"opened {hexed('peer-1')} 1", "closed 2"], said, events)
+        expect(events[-1].get("outcome") == "channel" and events[-1]["echoed"] == 2, events)
+        return f"a channel, two frames, binding {bindings(events).pop()[:16]}"
+
+    def variant_at_port(variant: str) -> Callable[[Path], str]:
+        def play(place: Path) -> str:
+            more = [*AGREED, "--hostile", variant, *PATIENT]
+            machine, side = "port-1", "peer-1.json"
+            if variant == "refused-credential":
+                machine, side = "guest-1", "stray-1.json"
+            if variant == "recorded":
+                earlier = place / "earlier"
+                earlier.mkdir()
+                gate.open_at_port(earlier, machine, side, *AGREED)
+                more += ["--recorded", *(earlier / "transcripts").glob("initiator-*.json")]
+            said, events = gate.open_at_port(place, machine, side, *more)
+            expect_played(variant, events)
+            wanted = PORT_ANSWERS_OPENING.get(variant)
+            if wanted == "":
+                expect(said[-1] == "closed 2", said, events)
+                return "a channel as ever"
+            expect(len(said) == 1, said, events)
+            return expect_reason(wanted, said[0], events)
+
+        return play
+
+    def variant_at_peer(variant: str) -> Callable[[Path], str]:
+        def play(place: Path) -> str:
+            more = [*AGREED, "--hostile", variant, *PATIENT]
+            machine, side = "port-1", "peer-1.json"
+            role = "{ 3. nil }" if variant == "role-not-held-responder" else "{ 1. 2 }"
+            if variant == "refused-credential":
+                machine, side = "guest-1", "stray-1.json"
+            if variant == "recorded":
+                earlier = place / "earlier"
+                earlier.mkdir()
+                gate.open_at_peer(earlier, machine, side, *AGREED)
+                more += ["--recorded", *(earlier / "transcripts").glob("responder-*.json")]
+            said, events = gate.open_at_peer(place, machine, side, *more, role=role)
+            expect_played(variant, events)
+            wanted = PORT_OPENS.get(variant)
+            if wanted == "":
+                expect(said[-1] == "closed 2", said, events)
+                return "a channel as ever"
+            expect(len(said) == 1, said, events)
+            return expect_reason(wanted, said[0], events)
+
+        return play
+
+    cases = [Case("open/peer opens", at_port), Case("open/port opens", at_peer)]
+    for variant in variants:
+        name = variant["name"]
+        if "initiator open" in variant["where"]:
+            cases.append(Case(f"open/peer opens: {name}", variant_at_port(name)))
+        if "responder open" in variant["where"]:
+            cases.append(Case(f"open/peer accepts: {name}", variant_at_peer(name)))
+    return cases
+
+
+def carriers(gate: Gate) -> list[Case]:
+    def certificate(kind: str) -> Callable[[Path], str]:
+        def play(place: Path) -> str:
+            more = [*AGREED, "--certificate", kind]
+            said, events = gate.open_at_peer(place, "port-1", "peer-1.json", *more)
+            expect(said[-1] == "closed 2", said, events)
+            return "a channel as ever"
+
+        return play
+
+    def relayed(opens: str) -> Callable[[Path], str]:
+        def play(place: Path) -> str:
+            between: list[subprocess.Popen] = []
+
+            def through(port: int) -> int:
+                process = subprocess.Popen(
+                    gate._peer(("relay", "--port", port, "--lifetime", 20)),
+                    cwd=TOOLS, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
+                )  # fmt: skip
+                between.append(process)
+                return json.loads(process.stdout.readline())["port"]
+
+            opening = gate.open_at_port if opens == "peer" else gate.open_at_peer
+            said, events = opening(place, "port-1", "peer-1.json", *AGREED, through=through)
+            passed = gate.peer_ended(between[0])[-1]
+            expect(passed["event"] == "relayed" and passed["from_initiator"] == 1, passed)
+            expect(events[-1]["event"] == "refused" and len(said) == 1, said, events)
+            if opens == "peer":
+                return expect_reason("bound to another connection", said[0])
+            expect(events[-1]["check"] == "proof-binding", events)
+            return events[-1]["why"]
+
+        return play
+
+    kinds = ("other-name", "expired", "issued")
+    cases = [Case(f"carrier/peer's certificate: {kind}", certificate(kind)) for kind in kinds]
+    return cases + [
+        Case(f"carrier/{opens} opens through a machine in the middle", relayed(opens))
+        for opens in ("peer", "port")
+    ]
+
+
+def readings(gate: Gate) -> list[Case]:
+    def at_port(place: Path) -> str:
+        credential = json.loads((gate.work / "port-1.identity").read_text())
+        more = ["--peer-credential", credential]
+        said, events = gate.open_at_port(place, "port-1", "peer-1.json", *more)
+        expect(len(said) == 1, said, events)
+        return expect_reason("a proof to a side with another credential", said[0], events)
+
+    def at_peer(place: Path) -> str:
+        said, events = gate.open_at_peer(place, "port-1", "peer-1.json")
+        expect(said[-1].startswith("refused "), said, events)
+        expect(events[-1].get("check") == "proof-peer", events)
+        return events[-1]["check"]
+
+    return [
+        Case("reading/peer opens and names the responder's credential", at_port),
+        Case("reading/port opens and names none", at_peer),
+    ]
+
+
+# Values, as each of the two takes them.
+
+
+def tce_of(value) -> bytes:
+    if str(TOOLS) not in sys.path:
+        sys.path.insert(0, str(TOOLS))
+    from second_peer import tce
+
+    return tce.encode(list(value) if isinstance(value, tuple) else value)
+
+
+def smalltalk(value) -> str:
+    if value is None:
+        return "nil"
+    if isinstance(value, bytes):
+        return literal(value)
+    if isinstance(value, (list, tuple)):
+        return "{ " + " ".join(f"{smalltalk(each)}." for each in value) + " }"
+    return str(value)
+
+
+def joined(numbers: tuple) -> str:
+    return ",".join("null" if number is None else str(number) for number in numbers)
+
+
+def altered(statement: str) -> dict[str, str]:
+    """The signed object, `[tbs, signature]`, with one byte changed in each part that counts: near
+    the end of what is signed, and in the ML-DSA half and the Ed25519 half of the signature."""
+    data = bytes.fromhex(statement)
+    half = 64  # the Ed25519 signature is the last of the object
+    signature = 3309 + half
+    places = {
+        "the record": len(data) - signature - 3 - 1,
+        "the ML-DSA half": len(data) - half - 1000,
+        "the Ed25519 half": len(data) - 20,
+    }
+    return {
+        where: (data[:at] + bytes([data[at] ^ 1]) + data[at + 1 :]).hex()
+        for where, at in places.items()
+    }
+
+
+# The run.
+
+
+def build(manytalk: Path, image: Path) -> None:
+    command = [manytalk, "build", "--project", ROOT / "tessera", "--kernel", ROOT / "corpus"]
+    ran = subprocess.run([*command, "-o", image], capture_output=True, text=True, check=False)
+    if ran.returncode:
+        raise Failed(f"manytalk build: {(ran.stdout + ran.stderr).strip()[-1600:]}")
+
+
+def play(gate: Gate, number: int, case: Case) -> dict:
+    place = gate.work / f"case-{number}"
+    place.mkdir()
+    start = time.monotonic()
+    try:
+        passed, why = True, case.play(place)
+    except (Failed, subprocess.TimeoutExpired, OSError, KeyError, ValueError) as failure:
+        passed, why = False, f"{type(failure).__name__}: {failure}"
+    seconds = round(time.monotonic() - start, 2)
+    if gate.transcripts:
+        for kept in sorted(place.glob("transcripts/*.json")):
+            name = re.sub(r"[^A-Za-z0-9]+", "-", case.name).strip("-")
+            shutil.copy2(kept, gate.transcripts / f"{name}-{kept.name.split('-')[0]}.json")
+    return {"case": case.name, "passed": passed, "result": why, "seconds": seconds}
+
+
+def main(arguments: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(prog="two_peer_run", description=__doc__.split("\n", 1)[0])
+    parser.add_argument("--manytalk", type=Path, default=ROOT / "target/release/manytalk")
+    parser.add_argument("--image", type=Path)
+    parser.add_argument("--only", default="")
+    parser.add_argument("--report", type=Path)
+    parser.add_argument("--transcripts", type=Path)
+    parser.add_argument("--jobs", type=int, default=min(8, os.cpu_count() or 1))
+    given = parser.parse_args(arguments)
+    manytalk = given.manytalk.resolve()
+    if not manytalk.is_file():
+        print(f"two_peer_run: no binary {manytalk}", file=sys.stderr)
+        return 2
+    if given.transcripts:
+        given.transcripts.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(prefix="two-peers-") as scratch:
+        work = Path(scratch)
+        image = given.image.resolve() if given.image else work / "gate.mtimage"
+        gate = Gate(manytalk, image, work, given.transcripts)
+        (probe,) = gate.peer("probe")
+        if probe["lacking"]:
+            print(f"two_peer_run: {probe['openssl']} lacks {probe['lacking']}", file=sys.stderr)
+            return 2
+        try:
+            if not given.image:
+                build(manytalk, image)
+            gate.prepare()
+            (identity,) = gate.port(
+                work / "port-1",
+                "TesseraGatePeer say: (TesseraTce hexOf: TesseraGatePeer store trust credential identity)",
+            )
+            (work / "port-1.identity").write_text(json.dumps(identity))
+        except Failed as failure:
+            print(f"two_peer_run: {failure}", file=sys.stderr)
+            return 1
+        variants = [event for event in gate.peer("variants") if event["event"] == "variant"]
+        cases = [
+            *statements(gate), *enrollments(gate, variants), *openings(gate, variants),
+            *carriers(gate), *readings(gate),
+        ]  # fmt: skip
+        cases = [case for case in cases if given.only in case.name]
+        with concurrent.futures.ThreadPoolExecutor(given.jobs) as pool:
+            results = list(pool.map(lambda pair: play(gate, *pair), enumerate(cases, 1)))
+    failed = [result for result in results if not result["passed"]]
+    for result in results:
+        print(f"{'ok    ' if result['passed'] else 'FAILED'} {result['case']}: {result['result']}")
+    for name, why in NOT_PLAYED.items():
+        print(f"not played: {name}, which {why}")
+    print(f"two_peer_run: {len(results)} cases, {len(failed)} failed")
+    if given.report:
+        report = {"openssl": probe["openssl"], "cases": results, "not_played": NOT_PLAYED}
+        given.report.write_text(json.dumps(report, indent=1) + "\n")
+    return 1 if failed or not results else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

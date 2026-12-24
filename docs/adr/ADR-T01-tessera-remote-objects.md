@@ -5800,6 +5800,28 @@ the gate, so a disagreement is settled by the specification's text or by a findi
 - **Frames.** Inside a channel the specification fixes no message, so the run uses echoed frames of a
   length in four bytes and the bytes, which the port's side of the harness has to answer too.
 
+### The run (after slice 7f)
+
+`tessera/tools/two_peer_run.py` plays the two against each other, 168 cases in half a minute: each
+signs, enrolls, opens and accepts, and each refuses the other's hostile variants. The port's side is
+the class `TesseraGatePeer` among the tests, one process for one connection, over the same
+connections, desk and trust store as TESSERA's processes.
+
+- **The run did not wait for the answer.** The second peer keeps its reading of the initiator's proof
+  unless it is told the other (`--initiator-names nobody`). The run tells it, and plays two cases
+  without: each side then refuses the other at that field and at nothing before it. So the two are
+  shown to agree in all else. Whatever the administrator answers, one side changes in one place.
+- **A refusal counts for its reason alone.** For each variant and place the tool holds the words with
+  which the port refuses. A variant that had no occasion fails its case, and a test compares the
+  tables with what the second peer can play, so a new variant without an outcome is seen.
+- **What the run found.** The port's carrier took an initiator that offered the classical group beside
+  the hybrid one, since the library passes over what it does not know and uses the right one. §7.10
+  wants a peer refused that offers an algorithm outside the suite, so the responder now refuses it.
+  A ticket or early data that is offered is no algorithm: it is passed over, and the handshake is a
+  whole one.
+- **Not yet played:** key rotation (slice 7h), and a request under an earlier provisioning number,
+  which needs a machine that was provisioned twice (7g).
+
 ## Implementation notes of slices 7f to 7h, the issuer's records (TM7; 2026-12-24)
 
 `TesseraIssuerRecords` (package `Tessera-Authority`) is the state that §6.4.1's item 8 gives the

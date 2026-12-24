@@ -207,6 +207,7 @@ def run(arguments, number: int, sock, responder: bool, play: Play, start: float,
 
 def listen(arguments) -> int:
     side = Side.load(arguments.side)
+    side.initiator_names = arguments.initiator_names == "responder"
     house = IssuerHouse(arguments.issuer) if arguments.issuer else None
     if house:
         exchanges.stand_at_home(side, house)
@@ -303,6 +304,7 @@ def side_by_side(actions: list) -> bool:
 
 def connect(arguments) -> int:
     side = Side.load(arguments.side)
+    side.initiator_names = arguments.initiator_names == "responder"
     if arguments.peer_credential:
         given = {arguments.peer.hex(): arguments.peer_credential.hex()}
         side.update(peers={**side.fields.get("peers", {}), **given})
@@ -576,6 +578,9 @@ def parser() -> argparse.ArgumentParser:
     playing.add_argument("--recorded", type=Path, help="the transcript whose bytes are sent again")
     playing.add_argument("--secret-of", type=Path, help="the side whose secret `secret-other` uses")
     playing.add_argument("--plain-hello", action="store_true", help="no middlebox compatibility")
+    reading = argparse.ArgumentParser(add_help=False)
+    reading.add_argument("--initiator-names", choices=("responder", "nobody"), default="responder",
+                         help="whose credential an initiator's proof names; see README.md")
     reaching = argparse.ArgumentParser(add_help=False, parents=[playing])
     reaching.add_argument("--port", type=int, required=True)
     house = argparse.ArgumentParser(add_help=False)
@@ -584,7 +589,8 @@ def parser() -> argparse.ArgumentParser:
     asked.add_argument("--caller", type=octets, required=True, help="who asks for the act")
     asked.add_argument("--key", type=octets, required=True, help="the key of the request")
 
-    made = command("listen", listen, "listen on 127.0.0.1 and answer what comes", side, playing)
+    what = "listen on 127.0.0.1 and answer what comes"
+    made = command("listen", listen, what, side, playing, reading)
     made.add_argument("--issuer", type=Path, help="act as the authority, with this issuer")
     made.add_argument("--connections", type=int, default=1, help="end after so many; 0 for no end")
     made.add_argument("--lifetime", type=float, default=120.0, help="end after so many seconds")
@@ -592,7 +598,8 @@ def parser() -> argparse.ArgumentParser:
     made.add_argument("--idle", type=float, default=OPENING_SECONDS, help="wait for a frame")
     made.add_argument("--certificate", choices=carrier.CERTIFICATES, help="the carrier's own")
 
-    made = command("connect", connect, "open a secure channel and send frames", side, reaching)
+    what = "open a secure channel and send frames"
+    made = command("connect", connect, what, side, reaching, reading)
     made.add_argument("--peer", type=octets, required=True, help="the machine at the port")
     made.add_argument("--role", type=role, required=True, help="the role that this side acts in")
     made.add_argument("--peer-role", type=role, required=True)

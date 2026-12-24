@@ -13,7 +13,8 @@ the tests that need it skip and say so.
 
 ## Running it
 
-From `tessera/tools`, one process for one side, on 127.0.0.1 alone:
+`two_peer_run.py`, beside this directory, runs it against ManyTalk's port, all cases. By hand, from
+`tessera/tools`, one process for one side, on 127.0.0.1 alone:
 
 ```text
 python3 -m second_peer root      --out root.json
@@ -138,6 +139,10 @@ two implementations can differ exactly here.
   yet. It takes the identity from `peers`: given by hand, or learned from the last opening with
   that machine in either direction. Without one it refuses to connect (`peer-unknown`). A responder
   that has changed its credential since refuses the opening (`proof-peer`) and says nothing.
+  With `--initiator-names nobody`, `listen` and `connect` take the other reading: the initiator's
+  proof carries `null` there, as the responder's does to an enrollee. ManyTalk's port reads it so.
+  Both sides of a run must read it alike, and only the administrator of the specification can say
+  which is meant. This implementation keeps its own reading unless it is told.
 - *A ClientHello that offers anything beside the one version, group, suite and scheme is refused*,
   and so is one with a pre-shared key or early data. A stock TLS responder would pick what it knows
   and go on. What offers no algorithm is let pass: `psk_key_exchange_modes`, a session identifier

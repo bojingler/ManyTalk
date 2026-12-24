@@ -116,8 +116,14 @@ hood slice, and the decisions T1 onward. What comes next is [ROADMAP.md](ROADMAP
 - **A second implementation of the machine trust** (slice 7j; §7.10, "Two independent peers"):
   [tools/second_peer](tools/second_peer/README.md), in Python over OpenSSL, written from the
   specification alone by an author who read nothing of the port. It opens channels, enrolls and
-  rotates keys, acts as an issuer, and plays 71 hostile variants. The run against the port comes
-  once the port enrolls (slice 7f).
+  rotates keys, acts as an issuer, and plays 71 hostile variants.
+- **The two run against each other** (§7.10): [tools/two_peer_run.py](tools/two_peer_run.py), 168
+  cases. Each verifies the other's statements, enrolls at the other, opens a channel to it and
+  accepts one, and refuses its hostile variants for the reason that is written there. The two read
+  one field of the opening differently, which only the specification can settle; the run shows that
+  difference and that there is no other.
+  - *The carrier is stricter:* a responder refuses an initiator that offers an algorithm beside the
+    suite's, where it used to pass over it.
 - **Malformed signed bytes are refused as such**: a credential, a floor, a statement or a proof
   whose signed part is no canonical encoding is a `TesseraTrustRefused`, where the decoder's own
   error came through before.

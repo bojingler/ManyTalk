@@ -144,6 +144,10 @@ ManyTalk bytecode, not `TIS-1` (T1): edition 16's `CODE` vectors are not reprodu
   and `operating` teach the pages above. Both are kept true in the same commit as the code they
   describe (T36), and `python3 -B tessera/tools/plugin_check.py` checks the plugin against the
   project, its marked examples evaluated in the project's image.
+- [tools/second_peer](tools/second_peer/README.md): a second implementation of the machine trust,
+  written from the specification alone. `python3 -B tessera/tools/two_peer_run.py` runs it against
+  this one (TESSERA §7.10); it needs a release build of `manytalk` and a Python linked to OpenSSL
+  3.5 or later.
 
 ## Histories
 

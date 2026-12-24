@@ -219,6 +219,7 @@ def _judge(side: Side, message: list, named: tuple, number: int, binding: bytes,
     proof, and `own` this side's credential, or None for an enrollee. Answers the peer's
     credential and the issuer.
     """
+    met = own.identity if own and (number or side.initiator_names) else None
     signed = (message[0], message[1], message[3], message[4])
     signed_machine, signed_issuer, signed_proof, signed_floor = map(_signed, signed)
     issuer = check_issuer(signed_issuer, side.trust_root, side.deployment, side.lineage)
@@ -241,7 +242,7 @@ def _judge(side: Side, message: list, named: tuple, number: int, binding: bytes,
         ("proof-side", proof.side, number),
         ("proof-binding", proof.binding, binding),
         ("proof-own", proof.own, peer.identity),
-        ("proof-peer", proof.peer, own.identity if own else None),
+        ("proof-peer", proof.peer, met),
     ):
         if found != wanted:
             raise Refused(check, "the proof is of another channel")
@@ -257,8 +258,8 @@ def open_channel(side: Side, connection: Connection, machine: bytes, role, peer_
     own = _own(side, play)
     # R9.4 has the initiator prove itself first, over the identity of the responder's credential.
     # It must therefore know that credential before it hears from the responder (README.md).
-    known = side.peer_credential(machine)
-    if known is None:
+    known = side.peer_credential(machine) if side.initiator_names else None
+    if known is None and side.initiator_names:
         raise Refused("peer-unknown", "no credential identity is known of this peer")
     names = side.profile, side.deployment, side.lineage
     context = Context(*names, (side.machine, role), (machine, peer_role))
