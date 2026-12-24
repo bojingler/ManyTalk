@@ -282,9 +282,10 @@ ConformanceActorProbe >> handOutRetaining [
 { #category : #transfer }
 ConformanceActorProbe >> handOutWithCleanupUntil: aFlag [
 	"A request in transfer mode whose turn is parked until it is cancelled. Its cleanup block then
-	runs until the first cell of the SharedReference aFlag is not 0."
-	self note: #handOutStarted.
-	[ Checkpoint await: #neverArrivesInConformanceActorProbe ]
+	runs until the first cell of the SharedReference aFlag is not 0. The start is noted inside the
+	protected block: whoever has seen the note cancels a turn whose cleanup block will run."
+	[ self note: #handOutStarted.
+	  Checkpoint await: #neverArrivesInConformanceActorProbe ]
 		ensure: [
 			[ (aFlag at: 1) = 0 ] whileTrue: [ Processor yield ].
 			self note: #handOutCleanedUp ].
