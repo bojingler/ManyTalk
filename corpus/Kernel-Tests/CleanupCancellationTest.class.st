@@ -1214,6 +1214,101 @@ CleanupCancellationTest >> testAReturnInsideACancellationsCleanupKeepsTheFailure
 ]
 
 { #category : #'tests - accepted' }
+CleanupCancellationTest >> testAnErrorThatLeavesTheCleanupEndsItsHandlers [
+	"§8.3, §8.5: the first error has escaped the cleanup when the cleanup it runs signals another. The
+	handler around the two, which the cancellation's cleanup had established, has ended: it is not asked,
+	neither for a Notification, which has its default action, nor for the second error, which takes the
+	first one's place. One that the inner cleanup establishes is asked."
+	| log task |
+	log := self newLog.
+	task := Task execute: [
+		CleanupCancellationTest startIn: log.
+		[ CleanupCancellationTest cancelIn: log ] ensure: [
+			CleanupCancellationTest note: 2 in: log.
+			[ [ Error signal: 'the first' ] ensure: [
+				[ 1 / 0 ] on: ZeroDivide do: [ :e | CleanupCancellationTest note: 7 in: log. e return: nil ].
+				Notification signal.
+				CleanupCancellationTest note: 8 in: log.
+				1 / 0 ] ]
+				on: ZeroDivide , Notification
+				do: [ :e | CleanupCancellationTest note: 5 in: log. e return: nil ].
+			CleanupCancellationTest note: 3 in: log ].
+		CleanupCancellationTest note: 4 in: log ].
+	self assert: #ZeroDivide equals: (self failureOf: task in: log) className.
+	self assert: 1278 equals: (log at: 2)
+]
+
+{ #category : #fixture }
+CleanupCancellationTest class >> failSignalling: aSymbol in: aLog [
+	"The body of a cancellation's cleanup. An error leaves it from inside a handler that it has
+	established, and the cleanup that the error runs signals what aSymbol says."
+	[ [ ZeroDivide signal ] ensure: [
+		(#(#notification #resumed) includes: aSymbol) ifTrue: [ Notification signal ].
+		aSymbol == #handledInside ifTrue: [
+			[ Notification signal ]
+				on: Notification
+				do: [ :n | self note: 7 in: aLog. n return: 0 ] ].
+		aSymbol == #error ifTrue: [ Error signal: 'the second' ].
+		self note: 8 in: aLog ] ]
+		on: Notification
+		do: [ :n |
+			self note: 5 in: aLog.
+			aSymbol == #resumed ifTrue: [ n resume: 0 ].
+			n return: 0 ].
+	self note: 3 in: aLog
+]
+
+{ #category : #'tests - accepted' }
+CleanupCancellationTest >> testAnErrorThatLeavesTheCleanupIsTheOutcome [
+	"§8.5: the task ends as failed, whatever the cleanup that the error runs signals: nothing, a
+	Notification that the ended handler would have completed or resumed, one that a handler of that
+	cleanup completes, or another error, which is then the outcome."
+	#(#(#nothing 8) #(#notification 8) #(#resumed 8) #(#handledInside 78) #(#error 0)) do: [ :row |
+		| kind log place task failure |
+		kind := row first.
+		log := self newLog.
+		place := self newCheckpoint.
+		task := Task execute: [
+			[ CleanupCancellationTest spinAt: place ]
+				ensure: [ CleanupCancellationTest failSignalling: kind in: log ].
+			CleanupCancellationTest note: 4 in: log ].
+		failure := self failureOf: task cancelledAt: place.
+		self
+			assert: (kind == #error ifTrue: [ #Error ] ifFalse: [ #ZeroDivide ])
+			equals: failure className.
+		self assert: row last equals: (log at: 2) ]
+]
+
+{ #category : #'tests - accepted' }
+CleanupCancellationTest >> testACancelledJoinInAnErrorsCleanupKeepsTheError [
+	"§8.4, §8.5: an error has escaped the cleanup of the transfer, and a cleanup that it runs joins the
+	cancelled scope once more. The join ends that cleanup, the innermost, and what goes on is the
+	transfer with the error in the cancelled outcome's place."
+	| log task name outcome |
+	log := self newLog.
+	name := self newCheckpoint asString.
+	task := Task execute: [
+		Processor activeProcess name: name.
+		TaskScope run: [ :scope |
+			scope fork: [ [ true ] whileTrue: [ Processor yield ] ].
+			[ [ CleanupCancellationTest note: 1 in: log. scope join ] ensure: [
+				CleanupCancellationTest note: 2 in: log.
+				[ Error signal: 'inside' ] ensure: [
+					CleanupCancellationTest note: 8 in: log.
+					scope join.
+					CleanupCancellationTest note: 6 in: log ].
+				CleanupCancellationTest note: 3 in: log ] ]
+				ensure: [ CleanupCancellationTest note: 9 in: log ] ].
+		CleanupCancellationTest note: 4 in: log ].
+	[ RuntimeDiagnostics processes anySatisfy: [ :row |
+		(row at: 2) = name and: [ (row at: 5) == #scope ] ] ] whileFalse: [ Processor yield ].
+	task cancel.
+	outcome := task observation awaitOutcome.
+	self assert: 'inside' equals: (self failureIn: outcome) causes first messageText.
+	self assert: 1289 equals: (log at: 2)
+]
+
+{ #category : #'tests - accepted' }
 CleanupCancellationTest >> testTheBlockOfIfCurtailedAsACancellationsCleanup [
 	"ifCurtailed: runs its block for the cancellation as ensure: does, under the same rule."
 	| log task |

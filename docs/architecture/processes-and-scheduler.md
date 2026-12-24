@@ -57,7 +57,9 @@ An accepted cancellation begins a transfer that lasts as long as the process
 (`Process::begin_cancellation`, `Cancellation::is_under_way`), and **a cleanup of an exit is a floor
 for handlers**. The `UnwindContinue` frame of a cancellation's cleanup carries
 `Marker::CancellationCleanup`, that of a cleanup of a transaction's or a closed child's abortive exit
-`Marker::AbortCleanup`. `Process::live_frames_below` is the one walk every search for a handler reads:
+`Marker::AbortCleanup`. A transfer that leaves such a cleanup and takes the exit's place marks the
+cleanups that it runs inside it as well (`Process::exit_mark`), so what the left cleanup block had
+established ends with it. `Process::live_frames_below` is the one walk every search for a handler reads:
 it ends at the first mark and jumps from the second to the boundary of the scope that is left. So an
 error in a cancellation's cleanup asks no handler outside the cleanup; it takes the cancelled
 outcome's place, the cleanups that remain run, and the process ends as failed with the cancellation

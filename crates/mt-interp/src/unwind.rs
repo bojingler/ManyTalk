@@ -220,18 +220,17 @@ impl Interpreter {
         // §8.3, §18.4 (ADR-003's amendments of slices WS-CX and NF1): a cleanup of a cancellation or
         // of a scope's abortive exit is as far as a non-local return goes. One whose home lies
         // below it is not performed — it would commit the scope —: it is turned to the frame that
-        // continues the cleanup, which `complete_unwind` ends there; where a failure has left that
-        // cleanup, to the one the failure runs (`Process::return_floor`). What it meets above — a
-        // cleanup inside the cleanup, a scope or a transaction it opened — acts first, as for every
-        // transfer: such a transaction commits. The mask is up in every such cleanup, so an
+        // continues the cleanup, which `complete_unwind` ends there. Where a failure has left that
+        // cleanup, the one the failure runs is marked too and is the innermost. What it meets above
+        // — a cleanup inside the cleanup, a scope or a transaction it opened — acts first, as for
+        // every transfer: such a transaction commits. The mask is up in every such cleanup, so an
         // unmasked process has none. A completion finds its handler only where the handler has not
         // ended (`Process::find_handler`): in the cleanup, or beyond the scope's boundary, and
         // then it replaces the exit and discards the scope in its place.
         if process.cancel.mask_depth != 0
             && matches!(pending, Pending::Return { .. })
-            && let Some(mark) = process.exit_cleanup_above(floor)
+            && let Some(running) = process.exit_cleanup_above(floor)
         {
-            let running = process.return_floor(mark);
             pending = Pending::Return {
                 home: process.frame_ref(running),
                 value: self.nil,

@@ -203,6 +203,15 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
   within what the block itself calls is as before, and so is a handler the block establishes. **What to
   write instead**: handle the error with `on:do:` inside the transaction, around the part that may
   fail.
+- **What leaves a cleanup ends the handlers and restarts of that cleanup** (§8.3, §8.5, §18.4; ADR-003's
+  amendment of slice NF1). While a cancellation or a failing transaction runs a cleanup block, a second
+  failure can escape that block. An `on:do:` that the block had put around it was still asked by an
+  `ensure:` block further inside, and by answering it made the second failure disappear: the first
+  failure left the transaction in its place, and a cancelled task whose cleanup had failed ended as
+  cancelled. Now the second failure leaves, and the task ends as failed. The same holds in a
+  transaction for `return:` and the other completions, and for a chosen restart, whose target lies
+  outside the transaction. A handler that the inner `ensure:` block establishes itself is asked as
+  before.
 - **A handler that leaves a transaction it has entered abandons it** (§18.5; ADR-019's amendment of slice
   NF1, ADR-040 F). When a handler enters `Transaction atomic:` or `atomicNested:` and the block sends
   `return:`, `retry`, `retryUsing:`, `resume:` or `resignalAs:` to the exception the handler handles, the

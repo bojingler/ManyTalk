@@ -677,12 +677,13 @@ on holds; what it says a handler decides, does not.
 **Two marks on the stack.** The frame that goes on with a transfer once a cleanup has ended,
 `UnwindContinue`, carries
 
-- `Marker::CancellationCleanup` for a cleanup of the process's cancellation, as before;
+- `Marker::CancellationCleanup` for a cleanup of the process's cancellation, as before, and for one
+  that a failure runs inside such a cleanup on its way out of it;
 - **`Marker::AbortCleanup`**, new and after the others, so that no tag byte moves, for a cleanup of a
   transaction's or a closed child's abortive exit: `arm_cleanup` gives it where a failure is pending,
   or the completion of a handler beyond the boundary (§18.5; ADR-019's amendment of the slice), and the
-  nearest boundary below is an open `AbortBoundary`, with no task scope's boundary and no marked
-  cleanup between.
+  nearest boundary below is an open `AbortBoundary`, with no task scope's boundary and no cleanup of a
+  cancellation between. A cleanup of the scope's own exit between them changes nothing.
 
 **One walk.** `Process::live_frames_below(from)` answers the indices of the frames below `from`,
 innermost first, without those that have ended with such an exit. At a cancellation's mark it ends.
@@ -714,9 +715,19 @@ return that leaves the cleanup and is not performed. The text does not speak of 
 entered in an earlier cleanup block of the same exit and has returned: here it counts as one entered
 before.
 
-**A failure that has left the cleanup** has taken the exit's place. A return executed in a cleanup
-that this failure runs on its way ends that one (`Process::return_floor`), and the failure goes on;
-the return does not bring back what the failure replaced.
+**A transfer that leaves the cleanup** takes the exit's place: a failure, and in a scope's abortive
+exit the completion of a handler, or the choice of a restart, beyond the boundary. The cleanups that it
+runs on its way are cleanups of the exit too, those inside the cleanup that it leaves included, and
+carry the mark (`Process::exit_mark`). So the handlers and restarts that the left cleanup block had
+established have ended with it: "A cleanup block runs with those that it establishes itself" (§8.3,
+§18.4). A return executed in such a cleanup ends that one, and the transfer goes on; the return does
+not bring back what the transfer replaced. A cancellation that an operation delivers there ends that
+cleanup alone (§8.4), and a failure that has escaped is still the outcome (§8.5).
+
+*Corrected on 2026-12-24.* `arm_cleanup` had looked no further than the nearest marked cleanup and gave
+the inner one no mark. A handler of the left cleanup block was asked, and by completing it ended the
+transfer that had replaced the exit: the first failure crossed instead of the second, and a cancelled
+process whose cleanup had failed ended as cancelled.
 
 **The transfer lasts as long as the process** (§8.1, §8.3, §8.9). `Cancellation.under_way` is set
 where the transfer begins (`Process::begin_cancellation`): at the acceptance at a cancellation point,

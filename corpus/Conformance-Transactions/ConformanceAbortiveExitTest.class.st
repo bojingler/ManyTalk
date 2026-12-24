@@ -194,6 +194,86 @@ ConformanceAbortiveExitTest >> testAHandlerWithinTheCleanupHandlesItsSignal [
 ]
 
 { #category : #tests }
+ConformanceAbortiveExitTest >> testATransferOutOfTheCleanupEndsItsHandlers [
+	"§18.4: a second failure, the completion of a handler beyond the boundary, or the choice of a restart
+	there leaves the cleanup block of the first failure and takes its place. The handler that this
+	cleanup block established around it has ended with that: a cleanup block which the new transfer runs
+	may handle its own signal, and the transfer arrives; a Notification has its default action, and it
+	arrives as well; a failure crosses the boundary in the transfer's place. The ended handler is asked
+	for none of them."
+	| signals |
+	signals := [ :kind |
+		kind == #handles ifTrue: [
+			[ ConformanceCleanupFailure signal: 'handled' ]
+				on: ConformanceCleanupFailure
+				do: [ :e | e return: nil ] ].
+		kind == #notifies ifTrue: [ Notification signal ].
+		kind == #fails ifTrue: [ ConformanceCleanupFailure signal: 'the third' ] ].
+	#(#(#failure 'the second') #(#completion 'the completion') #(#restart 'the restart')) do: [ :row |
+		#(#transaction #child) do: [ :way |
+			#(#handles #notifies #fails) do: [ :kind | | pending pair answer |
+				pending := row first.
+				pair := self pair.
+				answer := [ [ [ Warning signal: 'outside' ] on: Warning do: [ :w |
+					self
+						run: [
+							pair left: #tentative.
+							[ Error signal: 'the first' ] ensure: [
+								[ [ pending == #failure ifTrue: [ Error signal: 'the second' ].
+									pending == #completion ifTrue: [ w return: 'the completion' ].
+									w invokeRestart: #outside with: 'the restart' ]
+									ensure: [ self class note: #second. signals value: kind ] ]
+									on: ConformanceCleanupFailure , Notification
+									do: [ :e | self class note: #endedHandler. e return: nil ].
+								self class note: #wentOn ] ]
+						in: way ] ]
+					withRestart: #outside
+					do: [ :given | given ] ]
+					on: Error
+					do: [ :e | e return: e messageText ].
+				self
+					assert: (kind == #fails ifTrue: [ 'the third' ] ifFalse: [ row last ])
+					equals: answer.
+				self assert: #entry equals: pair left ] ] ].
+	self assert: 18 equals: (self arrivalsAt: #second).
+	self assert: 0 equals: (self arrivalsAt: #endedHandler).
+	self assert: 0 equals: (self arrivalsAt: #wentOn)
+]
+
+{ #category : #tests }
+ConformanceAbortiveExitTest >> testACompletionOutOfTheCleanupReplacesWhatWasLeaving [
+	"§18.4, §18.5: the completion of a handler beyond the boundary arrives from a cleanup block of the
+	transaction, whatever that block interrupts: another completion of the same handler, a failure, or a
+	normal end. The write is discarded. The handler of the cleanup block that it leaves has ended and is
+	asked for nothing that a cleanup block on the way signals; that signal has its default action."
+	#(#completion #failure #normalEnd) do: [ :leaving |
+		#(#nothing #notification #warning #resumed) do: [ :signalled | | pair answer |
+			pair := self pair.
+			answer := [ [ ZeroDivide signal ] on: ZeroDivide do: [ :g |
+				Transaction atomic: [
+					[ pair left: #tentative.
+						leaving == #completion ifTrue: [ g return: 5 ].
+						leaving == #failure ifTrue: [ KeyNotFound signal ].
+						5 ]
+						ensure: [
+							[ [ g return: 1 ]
+								ensure: [
+									(#(#notification #resumed) includes: signalled)
+										ifTrue: [ Notification signal ].
+									signalled == #warning ifTrue: [ Warning signal: 'on the way' ] ] ]
+								on: Notification , Warning
+								do: [ :n |
+									self class note: #endedHandler.
+									signalled == #resumed ifTrue: [ n resume: 0 ].
+									n return: 0 ] ] ] ] ]
+				on: Error
+				do: [ :e | e return: e class name ].
+			self assert: 1 equals: answer.
+			self assert: #entry equals: pair left ] ].
+	self assert: 0 equals: (self arrivalsAt: #endedHandler)
+]
+
+{ #category : #tests }
 ConformanceAbortiveExitTest >> testACompletionOfAnEndedHandlerTransfersNoControl [
 	<conforms: 'F-34.3-671'>
 	"§18.4, first row: a handler of the scope is running when the exit begins, with a failure, with the

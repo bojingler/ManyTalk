@@ -202,6 +202,42 @@ ConformanceRestartExitTest >> testACancellationsCleanupSeesNoRestartFromBefore [
 ]
 
 { #category : #fixtures }
+ConformanceRestartExitTest class >> failInACleanup [
+	"The body of a cleanup block of an exit: a failure leaves it from inside the restart #outside, which
+	this block has established, and runs a cleanup block of its own there."
+	[ [ Error signal: 'the second' ] ensure: [ self cleanupNaming: #outside ] ]
+		withRestart: #outside
+		do: [ :given | self note: #outsideRan ]
+]
+
+{ #category : #tests }
+ConformanceRestartExitTest >> testAFailureThatLeavesACleanupEndsItsRestarts [
+	"§18.4, §5.5.3: the second failure has taken the first one's place when its own cleanup block runs.
+	The restart that the first failure's cleanup block had established is not there any more."
+	| caught |
+	caught := [ Transaction atomic: [
+		[ Error signal: 'the first' ] ensure: [ ConformanceRestartExitTest failInACleanup ] ] ]
+			on: Error
+			do: [ :e | e return: e messageText ].
+	self assert: 'the second' equals: caught.
+	self assertACleanupSawNoOuterRestart
+]
+
+{ #category : #'tests - cancellation' }
+ConformanceRestartExitTest >> testAFailureThatLeavesACancellationsCleanupEndsItsRestarts [
+	"§8.3, §8.5: the same in the cleanup block of a cancellation. The task ends as failed."
+	| task outcome |
+	task := Task execute: [
+		[ ConformanceTransactionCase note: #runningCleanup.
+			ConformanceTransactionCase spinUntilCancelled ]
+				ensure: [ ConformanceRestartExitTest failInACleanup ] ].
+	outcome := self cancel: task at: #runningCleanup.
+	self assert: outcome isFailed.
+	self assert: 'the second' equals: outcome failureDescription messageText.
+	self assertACleanupSawNoOuterRestart
+]
+
+{ #category : #fixtures }
 ConformanceRestartExitTest class >> chooseWithCleanup: aPlace [
 	"The task of F-34.3-683: a choice with two cleanup blocks on its way, out of a transaction or not. The
 	first is held at #inCleanup683, and both yield, which is a cancellation point outside cleanup."
