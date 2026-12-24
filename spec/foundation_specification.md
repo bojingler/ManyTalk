@@ -90,7 +90,7 @@ A staged implementation may expose a declared subset. It must:
 3. Preserve all semantic prerequisites of the facilities it exposes.
 4. Not describe a restricted subset as full baseline conformance.
 
-Replay, condition waits (§16.9), image save and restore (§28.7), unrestricted native integration, public `become:`, and graph-promotion facilities are optional extensions unless explicitly identified otherwise.
+Replay, condition waits (§16.9), image save and restore (§28.7), a cancellation capability for one child of a task scope (§8.11.4), unrestricted native integration, public `become:`, and graph-promotion facilities are optional extensions unless explicitly identified otherwise.
 
 Full baseline conformance includes:
 
@@ -14400,6 +14400,7 @@ An **F** test applies to an implementation that provides the capability or exten
 | Replay | Optional capability | §32 |
 | Condition waits | Optional capability | §16.9 |
 | Image save and restore | Optional capability | §28.7 |
+| Cancellation capability for one child of a task scope | Optional capability | §§8.11.4, 8.11.5, 10.5 |
 | Live shared lexical bindings | Extension | §6.8.5, §17.2 |
 | Borrowed lexical bindings | Extension | §6.8.5 |
 | Quota protocol | Applies only where a supported protocol is selected | §4.21.2, §4.22.2, §27.6.3 |
@@ -14781,7 +14782,7 @@ Full baseline conformance includes §6.8, §11.9, and the corpus helper of §33.
 - **B** a handler and a restart that the owner established before it cancelled the scope still being in force after the join;
 - **B** a scope that its owner has cancelled, with a child whose cancellation cleanup signals an unhandled exception: the join signaling the scope failure, and a handler of the owner handling it;
 - **B** a cancellation of the owner accepted while it joins a scope that it has cancelled: the join not returning, and the owner ending as cancelled;
-- **F** (cancellation of a single child) a child cancelled through a cancellation capability in a scope that its owner does not cancel: the join delivering cancellation to the owner; and the same scope cancelled by its owner before it settles: the join returning;
+- **F** (cancellation of a scope child) a child cancelled through a cancellation capability in a scope that its owner does not cancel: the join delivering cancellation to the owner; and the same scope cancelled by its owner before it settles: the join returning;
 - **B** a fork after scope cancellation by the owner being accepted, its child settling as cancelled without running its body;
 - **B** scope cancellation by the owner after the scope has settled as Successful leaving the recorded outcome unchanged, a repeated join returning the scope;
 - **B** the same outcome when the owner has first observed and handled the no-result condition of the failed child;
@@ -15231,7 +15232,7 @@ Where A aborts, this outcome is a **B** test. Where A retries, it is an **I** te
 - **B** a second cancellation request recorded for a process during its cancellation control transfer, while a cleanup block of the transfer waits in a waiting access: the wait lasting until the access is granted, the cleanup block and the remaining cleanup blocks running once each to completion, and the process ending as cancelled with one terminal outcome;
 - **B** an explicit cancellation check inside a cleanup block with a request pending: the check returning, the cleanup block completing, and the request delivered at the first cancellation point outside the block;
 - **B** a join inside a cleanup block of a scope whose recorded outcome is Cancelled, during a cancellation control transfer that is already under way: the cleanup block ending at the join, a cleanup block nested around the join running, and the remaining cleanup blocks running once each, with the process ending as cancelled;
-- **F** (cancellation of a single child) the same join on a normal exit, where a child of the scope was cancelled through a cancellation capability and the owner did not cancel the scope: the same observations, with the process ending as cancelled;
+- **F** (cancellation of a scope child) the same join on a normal exit, where a child of the scope was cancelled through a cancellation capability and the owner did not cancel the scope: the same observations, with the process ending as cancelled;
 - **B** a task scope opened inside a cleanup block during the cancellation control transfer of its process: its forks accepted without a cancellation request, its children running their bodies, and its join returning the scope;
 - **B** a cancellation request recorded while a cleanup block of a restart transfer runs: the cleanup block completing, and the cancellation accepted either between two cleanup blocks, in place of the transfer, or after the restart’s block has begun, and in neither case inside a cleanup block;
 - **B** an offer wait inside a cleanup block of a supervised child for which cancellation is then requested: the offer abandoned, a later answer not taking effect, the signal proceeding as unhandled at its signal point, the remaining cleanup blocks running once each, and the child ending as a failure;

@@ -117,7 +117,7 @@ StagedConformance class >> initialize [
 			#'explicit migration'
 			#'live shared lexical bindings'
 			#'borrowed lexical bindings'
-			#'cancellation of a single child'
+			#'cancellation of a scope child'
 			#'kept waiting attempt'
 			#'transactional clearing'
 			#'provisional execution: nested operations in a candidate')

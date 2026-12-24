@@ -3638,8 +3638,8 @@ rows that wait for it. `docs/coverage.md` lists the rows.
   write; a boundary takes a snapshot instead
 - **borrowed lexical bindings** (§6.8.5): 1 row — a loan of the variable itself; the request is refused
   (`R-6.8.5-01`)
-- **cancellation of a single child** (§8.11.4, §8.11.5): 2 rows — a capability that cancels one child
-  of a scope, and through it the scope and the owner
+- **cancellation of a scope child** (§8.11.4, §8.11.5, §10.5): 2 rows — a capability that cancels one
+  child of a scope, and through it the scope and the owner
 - **kept waiting attempt** (§4.14.2, §34.3): 2 rows — a variant of the internal retry that ManyTalk
   does not use
 - **transactional clearing** (§28.4, §34.3): 2 rows — a variant of the collection's timing that
