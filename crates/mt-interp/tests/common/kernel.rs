@@ -2271,42 +2271,45 @@ fn values(w: &mut World) {
             &[ps(), send(0, 0), ret()],
         ),
     );
-    // Array >> do: aBlock | i | i := 1. [i <= self basicSize] whileTrue: [aBlock value: (self basicAt: i). i := i + 1]
-    w.install(
-        "Array",
-        false,
-        &method(
-            "Array",
-            "do:",
-            &["aBlock"],
-            &["i"],
-            vec![int(1), sym("basicSize"), sym("basicAt:"), sym("value:")],
-            &[
-                pl(0),
-                pst(1),
-                label("loop"),
-                pt(1),
-                ps(),
-                send(1, 0),
-                sp(S::LessOrEqual),
-                jf("end"),
-                pt(0),
-                ps(),
-                pt(1),
-                send(2, 1),
-                send(3, 1),
-                pop(),
-                pt(1),
-                pl(0),
-                sp(S::Plus),
-                pst(1),
-                jb("loop"),
-                label("end"),
-                ps(),
-                ret(),
-            ],
-        ),
-    );
+    // Array >> do: aBlock, and the same for an array literal
+    // | i | i := 1. [i <= self basicSize] whileTrue: [aBlock value: (self basicAt: i). i := i + 1]
+    for class in ["Array", "LiteralArray"] {
+        w.install(
+            class,
+            false,
+            &method(
+                class,
+                "do:",
+                &["aBlock"],
+                &["i"],
+                vec![int(1), sym("basicSize"), sym("basicAt:"), sym("value:")],
+                &[
+                    pl(0),
+                    pst(1),
+                    label("loop"),
+                    pt(1),
+                    ps(),
+                    send(1, 0),
+                    sp(S::LessOrEqual),
+                    jf("end"),
+                    pt(0),
+                    ps(),
+                    pt(1),
+                    send(2, 1),
+                    send(3, 1),
+                    pop(),
+                    pt(1),
+                    pl(0),
+                    sp(S::Plus),
+                    pst(1),
+                    jb("loop"),
+                    label("end"),
+                    ps(),
+                    ret(),
+                ],
+            ),
+        );
+    }
 }
 
 fn scripts(w: &mut World) {

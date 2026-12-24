@@ -190,6 +190,8 @@ Step 1 of the sequence, for M2. Everything the record left open, and what the im
 - **The plan value** (`corpus/Kernel-Closures/CapturePlan.class.st`). The name and the three Array
   fields `snapshotting`, `borrowing`, `allocating` stay; `allocating` is an Array like the others,
   and every empty facet holds one shared empty literal Array (`CapturePlan class >> noEntries`).
+  *Since ADR-042* `snapshotting` is a `LiteralArray` however the plan was made, so two plans of the
+  same names and no request are `=` and `==`.
   **Deviation: a fourth field, `snapshotKey`.** A value's equality is the runtime's (§1.7.3–1.7.4:
   `=` and `hash` cannot be overridden), and an Array is an identity object, which contributes its
   identity to a value's key (§1.4), so two plans over equal but distinct name Arrays would be

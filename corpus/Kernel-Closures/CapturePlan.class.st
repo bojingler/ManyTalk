@@ -127,44 +127,38 @@ CapturePlan class >> build: aBlock [
 
 { #category : #private }
 CapturePlan class >> noEntries [
-	"The one empty Array every empty facet holds: a literal, read-only and identical on every
-	call, so that plans without requests have equal equality keys (§1.4: an Array contributes
-	its identity)."
+	"The array every empty facet holds: a literal, the same value wherever it is written (§1.11)."
 	^ #()
 ]
 
 { #category : #private }
 CapturePlan class >> namesFrom: cellNames [
-	"cellNames as a read-only Array of distinct Symbols in first-occurrence order: a read-only
-	Array without repetitions is kept, so a literal stays a shareable constant; anything else is
-	copied into a read-only Array (Array >> asReadOnlyCopy, ADR-018 F.7); nil is the empty facet.
-	InvalidArgument for anything but a collection of Symbols."
-	| names distinct |
+	"cellNames as a LiteralArray of distinct Symbols in first-occurrence order (ADR-042 D): a
+	literal without repetitions is kept as it is; nil is the empty facet. InvalidArgument for
+	anything but a collection of Symbols."
+	| distinct |
 	cellNames isNil ifTrue: [ ^ self noEntries ].
 	cellNames isSymbol ifTrue: [ ^ InvalidArgument signal: 'a capture plan names its cells with an Array of Symbols: write #(', cellNames, ')' ].
 	cellNames isCollection ifFalse: [ ^ InvalidArgument signal: 'a capture plan names its cells with an Array of Symbols, not ', cellNames printString ].
-	names := cellNames asArray.
-	names do: [ :each | each isSymbol ifFalse: [ ^ InvalidArgument signal: 'a capture plan names its cells with Symbols, not ', each printString ] ].
-	names isEmpty ifTrue: [ ^ self noEntries ].
+	cellNames do: [ :each | each isSymbol ifFalse: [ ^ InvalidArgument signal: 'a capture plan names its cells with Symbols, not ', each printString ] ].
+	cellNames isEmpty ifTrue: [ ^ self noEntries ].
 	distinct := OrderedCollection new.
-	names do: [ :each | (distinct includes: each) ifFalse: [ distinct add: each ] ].
-	(distinct size = names size and: [ names isReadOnly ]) ifTrue: [ ^ names ].
-	^ distinct asArray asReadOnlyCopy
+	cellNames do: [ :each | (distinct includes: each) ifFalse: [ distinct add: each ] ].
+	(distinct size = cellNames size and: [ cellNames isKindOf: LiteralArray ]) ifTrue: [ ^ cellNames ].
+	^ distinct asLiteralArray
 ]
 
 { #category : #private }
 CapturePlan class >> requestsFrom: requests [
-	"requests as a read-only Array no other object can change (a read-only Array is kept,
+	"requests as an array no other object can change (a literal or a read-only Array is kept,
 	anything else copied with asReadOnlyCopy, ADR-018 F.7), or the empty facet for nil or an
 	empty collection. The elements are validated by the accepting operation
 	(asStructuredPlanFor:, ADR-018 B.3)."
-	| array |
 	requests isNil ifTrue: [ ^ self noEntries ].
 	requests isCollection ifFalse: [ ^ InvalidArgument signal: 'a request facet of a capture plan is an Array, not ', requests printString ].
-	array := requests asArray.
-	array isEmpty ifTrue: [ ^ self noEntries ].
-	array isReadOnly ifTrue: [ ^ array ].
-	^ array asReadOnlyCopy
+	requests isEmpty ifTrue: [ ^ self noEntries ].
+	(requests isArray and: [ requests isReadOnly ]) ifTrue: [ ^ requests ].
+	^ requests asArray asReadOnlyCopy
 ]
 
 { #category : #private }
@@ -197,7 +191,8 @@ CapturePlan >> setSnapshotting: names borrowing: borrowRequests allocating: allo
 
 { #category : #accessing }
 CapturePlan >> snapshotting [
-	"The names of the cells I snapshot: an Array of distinct Symbols in first-occurrence order."
+	"The names of the cells I snapshot: a LiteralArray of distinct Symbols in first-occurrence
+	order."
 	^ self exposed: snapshotting
 ]
 
@@ -309,7 +304,7 @@ CapturePlan >> namesABinding: aBorrowingEntry [
 	(aBorrowingEntry isKindOf: BorrowRequest) ifFalse: [ ^ false ].
 	footprint := aBorrowingEntry footprint.
 	footprint isSymbol ifTrue: [ ^ true ].
-	^ (footprint isKindOf: Array) and: [ footprint anySatisfy: [ :each | each isSymbol ] ]
+	^ footprint isArray and: [ footprint anySatisfy: [ :each | each isSymbol ] ]
 ]
 
 { #category : #composing }

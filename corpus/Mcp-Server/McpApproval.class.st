@@ -83,7 +83,7 @@ McpApproval class >> canonicalTextOf: anObject [
 			out nextPutAll: (Json render: key); nextPutAll: ':'; nextPutAll: (self canonicalTextOf: (anObject at: key ifAbsent: [ anObject at: key asSymbol ])) ].
 		out nextPutAll: '}'.
 		^ out contents ].
-	((anObject isKindOf: SequenceableCollection) and: [ (anObject isKindOf: String) not ]) ifTrue: [
+	((anObject isKindOf: SequenceableCollection) or: [ anObject isKindOf: LiteralArray ]) ifTrue: [
 		out := StringBuilder new.
 		out nextPutAll: '['.
 		anObject doWithIndex: [ :each :index |

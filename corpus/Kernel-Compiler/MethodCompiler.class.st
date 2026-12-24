@@ -108,9 +108,9 @@ MethodCompiler class >> warningsFor: aString in: aBehavior [
 	under a debug build's collector stress. A source without a block literal draws no warning and is
 	not compiled. The browser's save answers these warnings (ToolSession >> methodWarningsFor:in:)."
 	| policy nodeAndModel node |
-	(aString isString and: [ (aString includes: $[) not ]) ifTrue: [ ^ #() ].
+	(aString isString and: [ (aString includes: $[) not ]) ifTrue: [ ^ Array new: 0 ].
 	policy := ScopeAnalyser temporariesPolicyOf: aBehavior.
-	nodeAndModel := [ self nodeAndModelFor: aString in: aBehavior policy: policy ] on: CompileError do: [ :error | ^ #() ].
+	nodeAndModel := [ self nodeAndModelFor: aString in: aBehavior policy: policy ] on: CompileError do: [ :error | ^ Array new: 0 ].
 	node := nodeAndModel at: 1.
 	^ BoundaryWarning
 		textsOf: (BoundaryRules warningsOf: node model: (nodeAndModel at: 2) scope: (ScopeAnalyser for: aBehavior) table: (BoundaryRules tableFromImageFor: (BoundaryRules selectorsSentIn: node)))

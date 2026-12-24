@@ -381,8 +381,8 @@ CodeGenerator >> debugTextOf: aNode [
 
 { #category : #literals }
 CodeGenerator >> literalValueOf: aNode [
-	"The value a literal node puts in a literal frame (codegen::convert_literal): a read-only
-	Array for a literal array, else the node's value; a scaled decimal the lowering refuses is
+	"The value a literal node puts in a literal frame (codegen::convert_literal): a
+	LiteralArray for #( ... ), else the node's value; a scaled decimal the lowering refuses is
 	refused."
 	aNode isLiteralArrayNode ifTrue: [
 		self checkArrayLiteral: aNode.
@@ -983,7 +983,7 @@ CodeGenerator >> literal: aLiteralNode [
 
 { #category : #expressions }
 CodeGenerator >> literalArray: aLiteralArrayNode [
-	"#( ) is a read-only identity Array literal (ADR-004), pushed, never constructed."
+	"#( ) is a LiteralArray, a completed value (spec §1.11; ADR-042), pushed, never constructed."
 	self checkArrayLiteral: aLiteralArrayNode.
 	self emit: #pushLiteral a: (self literalIndexOf: aLiteralArrayNode literalValue key: (self keyOfLiteralNode: aLiteralArrayNode) at: aLiteralArrayNode).
 	^ #value

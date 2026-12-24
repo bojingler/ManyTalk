@@ -204,6 +204,7 @@ pub const CLASSES: &[ClassDef] = &[
     value("String", "Object", &[], Format::Bytes),
     value("Symbol", "String", &[], Format::Bytes),
     value("ByteArray", "Object", &[], Format::Bytes),
+    value("LiteralArray", "Object", &[], Format::Pointers),
     id("Array", "Object", &[]),
     runtime("BlockClosure", "Object", 3, Format::Pointers),
     runtime("Context", "Object", 10, Format::Pointers),
@@ -829,7 +830,13 @@ impl World {
                 let pragma = self.table(2);
                 let sel = self.intern(&p.selector);
                 self.set_h(pragma, 0, sel);
-                let args = self.lower_literal(&Literal::Array(p.arguments.clone()), h);
+                let class = self.array_class();
+                let args = self
+                    .alloc(AllocRequest::pointers(class, p.arguments.len()).with_tag(Tag::VALUE));
+                for (j, argument) in p.arguments.iter().enumerate() {
+                    let l = self.lower_literal(argument, h);
+                    self.set_h(args, j, l);
+                }
                 self.set_h(pragma, 1, args);
                 self.set_h(pragmas, i, pragma);
             }
@@ -950,12 +957,21 @@ impl World {
             Literal::True => self.true_,
             Literal::False => self.false_,
             Literal::Array(items) => {
-                let class = self.array_class();
-                let h = self.alloc(AllocRequest::pointers(class, items.len()).with_tag(Tag::VALUE));
-                for (i, item) in items.iter().enumerate() {
-                    let l = self.lower_literal(item, home);
+                let elements: Vec<Handle> = items
+                    .iter()
+                    .map(|item| self.lower_literal(item, home))
+                    .collect();
+                let class = self.classes["LiteralArray"].index;
+                let h = self.alloc(
+                    AllocRequest::pointers(class, items.len())
+                        .in_branch(Branch::Value)
+                        .with_tag(Tag(IMAGE_SHARED_TAG)),
+                );
+                for (i, l) in elements.into_iter().enumerate() {
                     self.set_h(h, i, l);
                 }
+                let oop = self.roots_oop(h);
+                StubValues.complete(&mut self.heap, oop).unwrap();
                 h
             }
             Literal::Block(b) => self.lower_block(b, home),

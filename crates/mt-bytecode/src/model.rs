@@ -174,7 +174,7 @@ impl TempDecl {
 /// A literal of a method or block.
 ///
 /// Literal policy (ADR-004): `String`, `Symbol` and `ByteArray` are values; a literal
-/// `Array` is a read-only identity array (a literal, not a construction); `CapturePlan` is the
+/// `Array` is an array literal, a value (§1.11; not a construction); `CapturePlan` is the
 /// completed `CapturePlan` value of a literal plan argument (ADR-022 J row 3, slice WS-B8.1),
 /// pushed like any other plain literal; `Block` is the nested `CompiledBlock` instantiated by
 /// `createBlock`; `Global` and `ClassVariable` are binding references accessed through the
@@ -208,7 +208,7 @@ pub enum Literal {
     Symbol(String),
     /// A character.
     Character(char),
-    /// A read-only identity array.
+    /// An array literal, a value of the class `LiteralArray` (§1.11; ADR-042).
     Array(Vec<Literal>),
     /// A capture plan of snapshot names, built once (ADR-013 §2; ADR-022 J row 3, slice
     /// WS-B8.1): the plan argument of an `under:` form written as a literal Symbol array —

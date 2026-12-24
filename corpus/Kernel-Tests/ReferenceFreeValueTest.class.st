@@ -38,14 +38,17 @@ ReferenceFreeValueTest >> testCompletionRecordsTheMark [
 	self assert: (RuntimeDiagnostics isReferenceFree: (1 to: 10)).
 	self assert: (RuntimeDiagnostics isReferenceFree: #key -> 'value').
 	self assert: (RuntimeDiagnostics isReferenceFree: (ReferenceFreeLinkFixture chainOf: 1000 payload: 'x')).
-	"An identity reference anywhere below a value leaves its mark clear — read-only identity
-	objects such as literal arrays are identity references too."
+	"An array literal, whose elements are all reference-free, and a value that holds one (ADR-042)."
+	self assert: (RuntimeDiagnostics isReferenceFree: #(1 (two 'three') #[4])).
+	self assert: (RuntimeDiagnostics isReferenceFree: #key -> #(1 2)).
+	"An identity reference anywhere below a value leaves its mark clear — a read-only Array is an
+	identity reference too."
 	self deny: (RuntimeDiagnostics isReferenceFree: #key -> OrderedCollection new).
-	self deny: (RuntimeDiagnostics isReferenceFree: #key -> #(1 2)).
+	self deny: (RuntimeDiagnostics isReferenceFree: #key -> { 1. 2 } asReadOnlyCopy).
 	self deny: (RuntimeDiagnostics isReferenceFree: (ReferenceFreeLinkFixture payload: 1 next: (ReferenceFreeLinkFixture payload: Object next: nil))).
 	"Identity objects never carry the mark."
 	self deny: (RuntimeDiagnostics isReferenceFree: OrderedCollection new).
-	self deny: (RuntimeDiagnostics isReferenceFree: #(1 2 3)).
+	self deny: (RuntimeDiagnostics isReferenceFree: { 1. 2. 3 } asReadOnlyCopy).
 	self deny: (RuntimeDiagnostics isReferenceFree: Object)
 ]
 

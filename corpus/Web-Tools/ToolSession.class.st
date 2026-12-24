@@ -1443,7 +1443,7 @@ ToolSession >> evaluate: args id: id [
 	source := args at: 'source' ifAbsent: [ nil ].
 	(source isKindOf: String) ifFalse: [ ^ self replyError: id tag: 'badRequest' text: 'eval.evaluate needs a source string' ].
 	handles := args at: 'arguments' ifAbsent: [ nil ].
-	(handles isNil or: [ (handles isKindOf: Array) and: [ handles allSatisfy: [ :each | each isInteger ] ] ])
+	(handles isNil or: [ handles isArray and: [ handles allSatisfy: [ :each | each isInteger ] ] ])
 		ifFalse: [ ^ self replyError: id tag: 'badRequest' text: 'arguments must be an array of inspector handles: the Integers eval.evaluate and inspect.fields answered' ].
 	printLimit := args at: 'printLimit' ifAbsent: [ nil ].
 	(printLimit isNil or: [ printLimit isInteger and: [ printLimit >= 1 ] ])
@@ -4121,7 +4121,7 @@ ToolSession >> removeProtocol: args id: id [
 	protocol := self stringArgument: 'protocol' of: args.
 	(protocol isNil or: [ protocol isEmpty ]) ifTrue: [ ^ self replyError: id tag: 'badRequest' text: 'code.removeProtocol needs a protocol string' ].
 	confirmed := args at: 'selectors' ifAbsent: [ nil ].
-	(confirmed isNil or: [ (confirmed isKindOf: Array) and: [ confirmed allSatisfy: [ :each | each isKindOf: String ] ] ])
+	(confirmed isNil or: [ confirmed isArray and: [ confirmed allSatisfy: [ :each | each isKindOf: String ] ] ])
 		ifFalse: [ ^ self replyError: id tag: 'badRequest' text: 'selectors must be an array of strings: the methods of the protocol the page asked about' ].
 	selectors := Behavior selectorsIn: behavior protocol: protocol.
 	selectors isEmpty ifTrue: [ ^ self replyError: id tag: 'notFound' text: (Behavior nameOf: behavior) asString, ' has no method in the protocol ', protocol, ': a protocol without a method lives in a browser session only (Tonel stores no empty protocol, ADR-005)' ].
@@ -4510,7 +4510,7 @@ ToolSession >> updateClass: aClass header: aString definition: aDefinition packa
 	outcome := [ self applyCodeChange: (ClassUpdate className: (Behavior nameOf: aClass) asSymbol definition: aString comment: aCommentOrNil) ]
 		on: Error
 		do: [ :e | ^ self replyRefused: id error: e selector: nil ].
-	(outcome isRefusal and: [ outcome tag == #stale and: [ expecting isKindOf: Array ] ]) ifTrue: [
+	(outcome isRefusal and: [ outcome tag == #stale and: [ expecting isArray ] ]) ifTrue: [
 		^ self replyClassStale: id class: (self boundClassNamed: (Behavior nameOf: aClass)) ].
 	outcome isRefusal ifTrue: [ ^ self reply: id refusal: outcome ].
 	result := self describeClassChange: outcome.
@@ -4526,7 +4526,7 @@ ToolSession >> methodTriplesOf: args id: id [
 	| methods |
 	methods := args at: 'methods' ifAbsent: [ nil ].
 	methods isNil ifTrue: [ ^ #() ].
-	(methods isKindOf: Array) ifFalse: [
+	methods isArray ifFalse: [
 		self replyError: id tag: 'badRequest' text: 'methods must be an array of { side, source, category }'.
 		^ nil ].
 	^ methods collect: [ :each |
@@ -4600,7 +4600,7 @@ ToolSession >> definePackage: args id: id [
 	(redefine isNil or: [ redefine == true or: [ redefine == false ] ]) ifFalse: [ ^ self replyError: id tag: 'badRequest' text: 'redefine must be true or false' ].
 	redefine == true ifTrue: [ ^ self redefinePackage: name args: args id: id ].
 	requires := (args at: 'requires' ifAbsent: [ nil ]) ifNil: [ #() ].
-	((requires isKindOf: Array) and: [ requires allSatisfy: [ :each | each isKindOf: String ] ]) ifFalse: [
+	(requires isArray and: [ requires allSatisfy: [ :each | each isKindOf: String ] ]) ifFalse: [
 		^ self replyError: id tag: 'badRequest' text: 'requires must be an array of package names' ].
 	comment := args at: 'comment' ifAbsent: [ nil ].
 	(comment isNil or: [ comment isKindOf: String ]) ifFalse: [ ^ self replyError: id tag: 'badRequest' text: 'comment must be a string or null' ].
@@ -4624,7 +4624,7 @@ ToolSession >> redefinePackage: aName args: args id: id [
 	(self applicationPackages ifNotNil: [ :application | self kernelRefusalOfPackage: aName change: 'redefining the package ', aName application: application ])
 		ifNotNil: [ :refusal | ^ self replyRefusedKernel: id text: refusal properties: { aName } ].
 	givenRequires := (args includesKey: 'requires') ifTrue: [ (args at: 'requires') ifNil: [ #() ] ] ifFalse: [ nil ].
-	(givenRequires isNil or: [ (givenRequires isKindOf: Array) and: [ givenRequires allSatisfy: [ :each | each isKindOf: String ] ] ]) ifFalse: [
+	(givenRequires isNil or: [ givenRequires isArray and: [ givenRequires allSatisfy: [ :each | each isKindOf: String ] ] ]) ifFalse: [
 		^ self replyError: id tag: 'badRequest' text: 'requires must be an array of package names' ].
 	givenComment := args at: 'comment' ifAbsent: [ nil ].
 	(givenComment isNil or: [ givenComment isKindOf: String ]) ifFalse: [ ^ self replyError: id tag: 'badRequest' text: 'comment must be a string or null' ].
@@ -4692,7 +4692,7 @@ ToolSession >> isPackageBase: aBase [
 	requires := aBase at: 'requires' ifAbsent: [ #() ].
 	comment := aBase at: 'comment' ifAbsent: [ nil ].
 	state := aBase at: 'state' ifAbsent: [ nil ].
-	^ ((requires isKindOf: Array) and: [ requires allSatisfy: [ :each | each isKindOf: String ] ])
+	^ (requires isArray and: [ requires allSatisfy: [ :each | each isKindOf: String ] ])
 		and: [ (comment isNil or: [ comment isKindOf: String ])
 		and: [ state isNil or: [ state isKindOf: String ] ] ]
 ]
@@ -5586,7 +5586,7 @@ ToolSession >> watchView: args id: id [
 	(self isViewName: name) ifFalse: [
 		^ self replyError: id tag: 'badRequest' text: 'changes.watch needs a view: a name of 1 to ', self class viewNameLimit printString, ' letters, digits, - or _' ].
 	items := args at: 'items' ifAbsent: [ nil ].
-	(items isKindOf: Array) ifFalse: [
+	items isArray ifFalse: [
 		^ self replyError: id tag: 'badRequest' text: 'changes.watch needs items: an array of aspects { kind, class?, side?, selector?, package? }' ].
 	aspects := OrderedCollection new.
 	items do: [ :each | | aspect |
@@ -6008,7 +6008,7 @@ ToolSession >> pushFloorIfChanged [
 	floorNow := word isNil
 		ifTrue: [ [ self askSourcesWriter: #hostFloor with: #() ] on: Error do: [ :error | error return: nil ] ]
 		ifFalse: [ nil ].
-	aside := ((floorNow isKindOf: Array) and: [ floorNow size >= 3 ]) ifTrue: [ floorNow at: 3 ] ifFalse: [ nil ].
+	aside := (floorNow isArray and: [ floorNow size >= 3 ]) ifTrue: [ floorNow at: 3 ] ifFalse: [ nil ].
 	self pushEvent: 'session.floor' data: (Dictionary new
 		at: 'readOnly' put: word;
 		at: 'before' put: floorWord;
@@ -6024,7 +6024,7 @@ ToolSession >> diskChanges: args id: id [
 	| paths entries |
 	sourcesWriter isNil ifTrue: [ ^ self replyError: id tag: 'unavailable' text: 'code.diskChanges reads a sources root (manytalk serve --project or --sources-dir, manytalk mcp --project)' ].
 	paths := args at: 'paths' ifAbsent: [ nil ].
-	(paths isNil or: [ (paths isKindOf: Array) and: [ paths allSatisfy: [ :each | each isKindOf: String ] ] ])
+	(paths isNil or: [ paths isArray and: [ paths allSatisfy: [ :each | each isKindOf: String ] ] ])
 		ifFalse: [ ^ self replyError: id tag: 'badRequest' text: 'paths must be an array of paths relative to the sources root (Shapes/Shape.class.st)' ].
 	entries := self askSourcesWriter: #diskChangesOf: with: { paths ifNotNil: [ :each | each asArray asReadOnlyCopy ] }.
 	self reply: id result: (Dictionary new
@@ -6065,11 +6065,11 @@ ToolSession >> loadRequestsOf: args id: id [
 	"code.loadFromDisk's files as { path. hash or nil. keep } triples, or nil after replying badRequest."
 	| files |
 	files := args at: 'files' ifAbsent: [ nil ].
-	((files isKindOf: Array) and: [ files notEmpty and: [ files allSatisfy: [ :each |
+	(files isArray and: [ files notEmpty and: [ files allSatisfy: [ :each |
 		(each isKindOf: Dictionary)
 			and: [ ((each at: 'path' ifAbsent: [ nil ]) isKindOf: String)
 			and: [ ((each at: 'hash' ifAbsent: [ nil ]) isNil or: [ (each at: 'hash') isKindOf: String ])
-			and: [ | keep | keep := each at: 'keep' ifAbsent: [ #() ]. (keep isKindOf: Array) and: [ keep allSatisfy: [ :key | key isKindOf: String ] ] ] ] ] ] ] ])
+			and: [ | keep | keep := each at: 'keep' ifAbsent: [ #() ]. keep isArray and: [ keep allSatisfy: [ :key | key isKindOf: String ] ] ] ] ] ] ] ])
 		ifFalse: [
 			self replyError: id tag: 'badRequest' text: 'code.loadFromDisk needs files: [{ path, hash, keep? }], each a file code.diskChanges answered — hash as it answered it (null for a file gone), keep the keys of targets changed in both whose image version stays'.
 			^ nil ].
@@ -6295,7 +6295,7 @@ ToolSession >> adoptPackage: aTarget path: aPath application: someApplicationPac
 	((read at: 4) == record temporaries and: [ (read at: 5) == record classVariables ]) ifFalse: [
 		^ aPath, ' declares the policies #temporaries ', (read at: 4) printString, ' and #classVariables ', (read at: 5) printString, ' where the image''s ', name, ' has ', record temporaries printString, ' and ', record classVariables printString, ': a package''s policies are the build''s (ADR-012 §6, ADR-014 §6), so nothing was taken in — restart from the files to take them in' ].
 	base := SourcesWriter partsOfPackageText: (aTarget at: 10).
-	((read at: 6) asArray printString = ((base isKindOf: Array) ifTrue: [ base at: 6 ] ifFalse: [ #() printString ])) ifFalse: [
+	((read at: 6) asArray printString = (base isArray ifTrue: [ base at: 6 ] ifFalse: [ #() printString ])) ifFalse: [
 		^ aPath, ' changes its #globals or a key a package record does not hold, which the build reads and a running image keeps: nothing was taken in — restart from the files to take it in' ].
 	someApplicationPackagesOrNil ifNotNil: [ :application |
 		(self kernelRefusalOfPackage: name change: 'redefining the package ', name application: application) ifNotNil: [ :text | ^ text ] ].

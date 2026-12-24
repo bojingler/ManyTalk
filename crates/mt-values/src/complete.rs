@@ -17,7 +17,9 @@ impl Values {
     /// deferred reference, not refer to the value itself and, when it is a value-branch
     /// reference, be completed already; every declared constraint must hold; a Fraction must be
     /// a reduced ratio of Integers with a positive denominator, and a ScaledDecimal (D175) such
-    /// a ratio followed by its scale, a non-negative SmallInteger. Byte and word values go through
+    /// a ratio followed by its scale, a non-negative SmallInteger. A LiteralArray has no named
+    /// field: each of its elements must be what an array literal may hold (§1.11), and its hash
+    /// is made of its elements' in order. Byte and word values go through
     /// [`Values::complete_bytes`]. Then the semantic hash is computed from the descriptor's
     /// domain and key (or the privileged domain's canonical key) and `Heap::complete_value`
     /// sets COMPLETED with the reference-free mark of ADR-016 §2 (FORMAT bit 14, computed from
@@ -60,6 +62,9 @@ impl Ctx {
 
     fn complete_pointers(&self, heap: &mut Heap, oop: Oop) -> Result<(), CompletionError> {
         let class = heap.class_index(oop);
+        if class == self.known.literal_array {
+            return self.complete_literal_array(heap, oop);
+        }
         let descriptor = heap
             .classes()
             .get(class)
@@ -141,6 +146,34 @@ impl Ctx {
             mixer.finish()
         };
         heap.complete_value(oop, hash)?;
+        Ok(())
+    }
+
+    /// Completes an array literal (§1.11): every element of the vocabulary, no identity reference
+    /// among them, so that the value is reference-free by its construction. An element is
+    /// completed already, hence never the array itself.
+    fn complete_literal_array(&self, heap: &mut Heap, oop: Oop) -> Result<(), CompletionError> {
+        let len = heap.len(oop);
+        let mut mixer = Mixer::new(self.salt, DomainId::LITERAL_ARRAY);
+        for field in 0..len {
+            let element = heap.slot(oop, field);
+            if element.is_null() {
+                return Err(CompletionError::FieldNotInitialised { field });
+            }
+            let admitted = match heap.class_index_of(element) {
+                Some(class) => {
+                    self.known.is_literal_element(class)
+                        && (element.is_immediate() || heap.is_completed(element))
+                }
+                None => false,
+            };
+            if !admitted {
+                return Err(CompletionError::NotALiteralElement { field });
+            }
+            mixer.word(self.semantic_hash(heap, element) as u64);
+        }
+        mixer.word(len as u64);
+        heap.complete_value(oop, mixer.finish())?;
         Ok(())
     }
 

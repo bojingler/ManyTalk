@@ -618,7 +618,7 @@ RuntimeDiagnostics class >> ownerOf: anObject [
 	identity hash of the owning actor's reference (what actors shows as referenceHash), #image for
 	the boot's shared storage (region 0: the sealed bindings, the forms' facilities), #shared for
 	a shared region of ordinary objects (§4.14.5), #runtime for runtime-protected metadata (a
-	class, a method), #readOnly for a read-only identity object (a literal Array, a descriptor),
+	class, a method), #readOnly for a read-only identity object (a read-only Array, a descriptor),
 	#escrow or #discarded for a unit in escrow or discarded, #retired for an object whose region
 	went with its owner; never a tag, an address, a record index or a worker. referenceFree is
 	isReferenceFree:. Reading the domain reads none of the object's contents. The inspector's

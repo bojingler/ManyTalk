@@ -155,7 +155,7 @@ WeakReferencesTest >> testAnAbortedAttemptsAllocationIsNeverExposed [
 		on: Error
 		do: [ :e | e return: #aborted ].
 	self assert: outcome equals: #aborted.
-	self assert: (self notesBeginningWith: 'w01own:') equals: #(#'w01own:kept').
+	self assert: (self notesBeginningWith: 'w01own:') equals: #(#'w01own:kept') asArray.
 	self assert: (array at: 1) == pre.
 	self assert: (array at: 2) isNil.
 	RuntimeDiagnostics collectGarbage.
@@ -283,11 +283,11 @@ WeakReferencesTest >> testAStoreIntoAWeakSlotRefusesAValue [
 	at:put:, basicAt:put: and the constructors alike, decided by the value's branch (no value is
 	ever a weak referent, so none is ever cleared); nil and every identity object, a read-only one
 	included, are stored."
-	| held literal array values |
+	| held readOnly array values |
 	held := WeakReferencesTest fresh: 1.
-	literal := #(1 2).
+	readOnly := { 1. 2 } asReadOnlyCopy.
 	array := WeakArray with: held with: nil.
-	values := { 3. -7. $a. true. false. 'text'. #symbol. 3 / 4. 2.5. 100000000000000000000. 1 -> 2. #key -> (OrderedCollection new) }.
+	values := { 3. -7. $a. true. false. 'text'. #symbol. 3 / 4. 2.5. 100000000000000000000. 1 -> 2. #(1 2). #key -> (OrderedCollection new) }.
 	values do: [ :value |
 		self should: [ array at: 1 put: value ] raise: InvalidArgument.
 		self should: [ array basicAt: 2 put: value ] raise: InvalidArgument.
@@ -296,7 +296,7 @@ WeakReferencesTest >> testAStoreIntoAWeakSlotRefusesAValue [
 		self should: [ WeakIdentitySet new add: value ] raise: InvalidArgument.
 		self assert: (array at: 1) == held.
 		self assert: (array at: 2) isNil ].
-	self assert: (array at: 2 put: literal) == literal.
+	self assert: (array at: 2 put: readOnly) == readOnly.
 	self assert: (array basicAt: 2 put: nil) isNil.
 	self assert: (array at: 1 put: nil) isNil.
 	self assert: (array at: 1) isNil
@@ -394,11 +394,11 @@ WeakReferencesTest >> testAStoreIntoAnEphemeronsKeyRefusesAValue [
 	any change, decided by the value's branch, so no value is ever a key and none is ever cleared
 	—, while the value part takes any object; nil and identity objects, a read-only one included,
 	are stored as the key."
-	| key literal ephemeron values |
+	| key readOnly ephemeron values |
 	key := WeakReferencesTest fresh: 1.
-	literal := #(1 2).
+	readOnly := { 1. 2 } asReadOnlyCopy.
 	ephemeron := Ephemeron key: key value: nil.
-	values := { 3. -7. $a. true. false. 'text'. #symbol. 3 / 4. 2.5. 100000000000000000000. 1 -> 2. #key -> (OrderedCollection new) }.
+	values := { 3. -7. $a. true. false. 'text'. #symbol. 3 / 4. 2.5. 100000000000000000000. 1 -> 2. #(1 2). #key -> (OrderedCollection new) }.
 	values do: [ :value |
 		self should: [ Ephemeron key: value value: 1 ] raise: InvalidArgument.
 		self should: [ ephemeron instVarAt: 1 put: value ] raise: InvalidArgument.
@@ -406,7 +406,7 @@ WeakReferencesTest >> testAStoreIntoAnEphemeronsKeyRefusesAValue [
 		self assert: ephemeron key == key.
 		self assert: (ephemeron value: value) == value.
 		self assert: ephemeron value == value ].
-	self assert: (ephemeron instVarAt: 1 put: literal) == literal.
+	self assert: (ephemeron instVarAt: 1 put: readOnly) == readOnly.
 	self assert: (ephemeron instVarAt: 1 put: key) == key.
 	self deny: ephemeron isCleared
 ]
@@ -433,7 +433,7 @@ WeakReferencesTest >> testAnAbortedAttemptsAllocationIsNeverExposedThroughAnEphe
 		on: Error
 		do: [ :e | e return: #aborted ].
 	self assert: outcome equals: #aborted.
-	self assert: (self notesBeginningWith: 'w04own:') equals: #(#'w04own:kept').
+	self assert: (self notesBeginningWith: 'w04own:') equals: #(#'w04own:kept') asArray.
 	self assert: ephemeron key == key.
 	self assert: ephemeron value == previous.
 	self assert: (holder at: 1) isNil.

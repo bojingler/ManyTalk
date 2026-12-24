@@ -88,13 +88,14 @@ fn build_inspect_verify_the_corpus() {
     // version 9 (ADR-021 E.4 b, slice WS-A11.3): the ASCII kind, which most byte values carry;
     // version 10 (ADR-023 B.2, D.2, slice WS-W2.1): the weak format under the weak policy;
     // version 11 (D205, slice WS-PF6): H0 bit 7, RESIZED;
-    // version 12 (ADR-038 B, slice WS-S1): the symbol table hashed, its tombstones counted.
+    // version 12 (ADR-038 B, slice WS-S1): the symbol table hashed, its tombstones counted;
+    // version 14, with image format 3 (ADR-042 B): LiteralArray, the class of array literals.
     assert!(
-        out.contains("well-known classes: 76 of 76 present"),
+        out.contains("well-known classes: 77 of 77 present"),
         "{out}"
     );
-    assert!(out.contains("layout version:   12"), "{out}");
-    assert!(out.contains("format version:   2"), "{out}");
+    assert!(out.contains("layout version:   14"), "{out}");
+    assert!(out.contains("format version:   3"), "{out}");
     assert!(out.contains("of the ASCII kind (ADR-021 E.4 b)"), "{out}");
     assert!(out.contains("segment 2 (heap)"), "{out}");
     assert!(out.contains("descriptors:      "), "{out}");
@@ -143,8 +144,8 @@ fn build_inspect_verify_the_corpus() {
     let mut bytes = std::fs::read(&image).unwrap();
     assert_eq!(
         bytes[8..16],
-        2u64.to_le_bytes(),
-        "the image records format 2"
+        3u64.to_le_bytes(),
+        "the image records format 3"
     );
     bytes[8..16].copy_from_slice(&1u64.to_le_bytes());
     std::fs::write(&format1, &bytes).unwrap();
@@ -162,7 +163,7 @@ fn build_inspect_verify_the_corpus() {
         let err = stderr(&refused);
         assert!(
             err.contains(&format!(
-                "{format1_text}: unsupported image format version 1: this ManyTalk reads format 2; \
+                "{format1_text}: unsupported image format version 1: this ManyTalk reads format 3; \
                  rebuild it with `manytalk build` (or `build --project`)"
             )),
             "{args:?}: {err}"
@@ -206,14 +207,14 @@ fn build_inspect_verify_the_corpus() {
     let mut bytes = std::fs::read(&image).unwrap();
     let flags_at = 8 + 8 + 8 + 8 + 32;
     let flags = u64::from_le_bytes(bytes[flags_at..flags_at + 8].try_into().unwrap());
-    assert_eq!(flags & 0xFFFF, 12, "the image records runtime layout 12");
+    assert_eq!(flags & 0xFFFF, 14, "the image records runtime layout 14");
     bytes[flags_at..flags_at + 8].copy_from_slice(&((flags & !0xFFFF) | 11).to_le_bytes());
     std::fs::write(&old, &bytes).unwrap();
     let verified = manytalk(&["verify", corpus_text, old.to_str().unwrap()]);
     assert_eq!(verified.status.code(), Some(1));
     let out = stdout(&verified);
     assert!(
-        out.contains("layout version:   image 11, this build 12"),
+        out.contains("layout version:   image 11, this build 14"),
         "{out}"
     );
     assert!(out.contains("mismatch: runtime layout version"), "{out}");
@@ -223,7 +224,7 @@ fn build_inspect_verify_the_corpus() {
     let out = stdout(&inspected);
     assert!(out.contains("layout version:   11"), "{out}");
     assert!(
-        out.contains("note: this build expects bytecode version 2 and layout version 12"),
+        out.contains("note: this build expects bytecode version 2 and layout version 14"),
         "{out}"
     );
     std::fs::remove_file(&old).unwrap();
@@ -326,7 +327,7 @@ fn usage_and_unimplemented_commands() {
     assert!(version.status.success());
     assert_eq!(
         stdout(&version),
-        "manytalk 0.9.2 (image format 2, bytecode 2, runtime layout 12)\n"
+        "manytalk 0.9.2 (image format 3, bytecode 2, runtime layout 14)\n"
     );
     let flag = manytalk(&["--version"]);
     assert!(flag.status.success());

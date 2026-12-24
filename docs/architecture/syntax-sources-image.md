@@ -91,7 +91,7 @@ from M4 `fork:under:` and the parallel collection operations. The corpus passes 
 
 - **Building a plan.** The argument is a `CapturePlan` composed with `,` from snapshot names,
   `BorrowRequest`s and `AllocationRequest`s, or built with a cascade (`CapturePlan build:`).
-- **The snapshot shorthand.** A literal Symbol array is resolved against the compiler's capture
+- **The snapshot shorthand.** An array literal of Symbols is resolved against the compiler's capture
   manifest at compile time. Both compilers compile such a literal in the `under:` position to a
   capture-plan literal (`mt_bytecode::Literal::CapturePlan`, pushed by `pushLiteral`; no
   bytecode, verifier or image format change): the completed plan that its standard form
@@ -273,6 +273,10 @@ The image format carries:
   state, value descriptors, equality domains, escape-schema descriptors, code-modification epoch;
 - the heap, the symbol table among its objects: special object 5, `{ SYMBOLS. SIZE. TOMBSTONES }`,
   hashed ([part 4](processes-and-scheduler.md#hand-overs-shared-state-and-code-modification)).
+
+**Image format 3**, with runtime layout 14 (ADR-042 B), is format 2 with other literals: an array
+literal, a capture plan's names and an array literal among a pragma's arguments are completed
+`LiteralArray`s (§1.11), where format 2 has read-only Arrays.
 
 **Image format 2** (ADR-038, ADR-039 G; the administrator's decision D201; WS-S1) is the hashed
 symbol table and the hashed method dictionaries, with runtime layout 12. The builder places the

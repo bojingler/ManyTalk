@@ -6,7 +6,7 @@
 //! [`LiveHeap`] is the [`ImageBuilder`] over a heap restored from an image. It uses the same
 //! [`CodeLowerer`] as the boot, so a method compiled at run time has exactly the layout of a
 //! method of the image: the `CompiledMethod`/`CompiledBlock` slots of `mt_bytecode::layout`,
-//! read-only literal arrays and manifests, binding literals that are the image's own binding
+//! array literals, read-only manifests, binding literals that are the image's own binding
 //! objects. What differs from the boot:
 //!
 //! - **Symbols** are interned into the image's symbol table, which is **hashed** by the Symbols'
@@ -755,6 +755,7 @@ pub fn code_classes(view: &ImageView<'_>, values: &Values) -> Result<CodeClasses
     };
     Ok(CodeClasses {
         array: required("Array")?,
+        literal_array: index("LiteralArray"),
         byte_array: required("ByteArray")?,
         string: index("String"),
         large_integer: index("LargeInteger"),

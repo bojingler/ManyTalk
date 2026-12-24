@@ -6,7 +6,7 @@
 `crates/mt-interp/src/subclasses.rs` · `corpus/Kernel-Objects` · `corpus/Kernel-Collections` ·
 `corpus/Kernel-Numbers` · `corpus/Kernel-Text` · `corpus/Kernel-Exceptions` ·
 `corpus/Kernel-Closures` · `corpus/Kernel-Values` · `corpus/System` · `corpus/SUnit` ·
-`tools/baseline_check.py`
+`tools/baseline_check.py` · `tools/literal_arrays.py`
 
 The image is built from the corpus's Tonel sources in three phases: Rust lowering, an in-image boot
 that runs the corpus's own initialisation, and self-hosting, reached as the in-image compiler and
@@ -69,6 +69,22 @@ The corpus is ManyTalk-native rather than an import of a standard library:
   application code keeps working;
 - classic behaviour the kernel deliberately lacks is logged in `docs/compatibility-plan.md` for a
   deferred compatibility parcel rather than built into the kernel.
+
+## Array literals and Arrays
+
+`#( … )` is a `LiteralArray` (Kernel-Collections), a value below `ValueSequence`; `Array` stays the
+mutable identity collection (§1.11; ADR-042). The two share the reading protocol, since both roots
+have it (ADR-010), and never compare equal.
+
+- **Between them:** `asArray` answers a new mutable Array, `asLiteralArray` the literal with the same
+  elements or `ValueConstructionError`. Derived sequences (`collect:`, `,`, `copyFrom:to:`) are Arrays.
+- **`isArray`** is the question for "an array of either kind", in the corpus as in the primitives that
+  take an Array of arguments, names or specifications (`Interpreter::is_array`). Primitives that write
+  into their argument ask for `Array`.
+- **A method answers one kind** where its answer is compared: the package manager's classification
+  compares a header's lists with a class's, so each of them is an `Array`, the empty one too.
+- **`tools/literal_arrays.py`** finds the comparisons a literal takes part in and converts the
+  assertions from what the tests saw (ADR-042 G).
 
 ## The library's everyday protocol
 

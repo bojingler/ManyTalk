@@ -552,7 +552,7 @@ fn literal_from_heap(
             interp, heap, oop,
         )?)));
     }
-    if known(well_known_classes::ARRAY) {
+    if known(well_known_classes::LITERAL_ARRAY) {
         let items = elements(heap, oop, "a literal array")?
             .into_iter()
             .map(|item| literal_from_heap(interp, heap, item, false))
@@ -614,16 +614,14 @@ fn plan_literal(
     }
     for facet in ["borrowing", "allocating"] {
         let requests = plan.field(heap, oop, facet)?;
-        if !interp.is_instance_of_well_known(heap, requests, well_known_classes::ARRAY)
-            || heap.len(requests) != 0
-        {
+        if !interp.is_array(heap, requests) || heap.len(requests) != 0 {
             return Err(format!(
                 "a capture-plan literal holds snapshot names only, not {facet} requests"
             ));
         }
     }
     let names = plan.field(heap, oop, "snapshotting")?;
-    if !interp.is_instance_of_well_known(heap, names, well_known_classes::ARRAY) {
+    if !interp.is_array(heap, names) {
         return Err("a capture-plan literal's names are not an Array".to_string());
     }
     let names = elements(heap, names, "a capture-plan literal's names")?
@@ -758,7 +756,7 @@ fn symbol(interp: &Interpreter, heap: &Heap, oop: Oop, what: &str) -> Converted<
 
 fn value_elements(interp: &Interpreter, heap: &Heap, oop: Oop, what: &str) -> Converted<Vec<Oop>> {
     value(interp, heap, oop, what)?;
-    if !interp.is_instance_of_well_known(heap, oop, well_known_classes::ARRAY) {
+    if !interp.is_array(heap, oop) {
         return Err(format!("{what} is not an Array"));
     }
     elements(heap, oop, what)
@@ -1161,7 +1159,7 @@ fn literal_from_model(
         let (text, value) = large_integer_text(rt_bytes(heap, oop).map_err(layout)?);
         return Ok(Literal::Integer { text, value });
     }
-    if known(well_known_classes::ARRAY) {
+    if known(well_known_classes::LITERAL_ARRAY) {
         let items = elements(heap, oop, "a literal array")?
             .into_iter()
             .map(|item| literal_from_model(interp, heap, classes, item))

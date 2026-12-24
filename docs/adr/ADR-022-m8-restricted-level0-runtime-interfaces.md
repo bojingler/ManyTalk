@@ -2827,7 +2827,8 @@ and `compiledMethodAssemble` share the lowering; the assembly converts a model's
 every evaluation: equal (`=`) to the standard form's plan, hashing and printing alike, a constant
 (`#admissible` for repeated sharing); not `==` to a plan the standard form builds at run time, whose
 snapshot Array is the call site's own literal Array, as two plans built at two sites are not `==`
-either (§1.2's representation identity counts an identity object by identity).
+either (§1.2's representation identity counts an identity object by identity). *Since ADR-042* the
+snapshot array is a `LiteralArray`, a value, so such plans are `==` too.
 
 **The façades.** `CapturePlan >> asCapturePlan` already answered itself, so the façades took a
 prebuilt plan as it was; what they still paid on it was the test for requests, `hasRequests`

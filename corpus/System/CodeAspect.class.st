@@ -203,7 +203,7 @@ CodeAspect class >> classesReferredToBy: aCompiledCode [
 	| found |
 	found := OrderedCollection new.
 	self literalsOf: aCompiledCode do: [ :each |
-		((each isKindOf: Array) and: [ each size >= 2 and: [ (each at: 1) isKindOf: Symbol ] ]) ifTrue: [ | name |
+		(each isArray and: [ each size >= 2 and: [ (each at: 1) isKindOf: Symbol ] ]) ifTrue: [ | name |
 			name := each at: 1.
 			((found includes: name) not and: [ (Behavior isClass: (each at: 2)) and: [ (Behavior nameOf: (each at: 2)) asSymbol == name and: [ (Smalltalk includesKey: name) not or: [ (Smalltalk bindingAt: name) == each ] ] ] ])
 				ifTrue: [ found add: name ] ] ].

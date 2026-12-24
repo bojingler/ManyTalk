@@ -189,7 +189,7 @@ SequenceableCollection >> swap: firstIndex with: secondIndex [
 SequenceableCollection >> sorted: sortBlock [
 	"A new Array of my elements ordered by the two-argument sortBlock (true when its first
 	argument may precede its second): a stable top-down merge sort over copies, so the
-	receiver is never modified and a read-only literal sorts like any other sequence."
+	receiver is never modified and a read-only Array sorts like any other sequence."
 	| size half |
 	size := self size.
 	size <= 1 ifTrue: [ ^ Array withAll: self ].
@@ -248,8 +248,8 @@ SequenceableCollection >> shuffled [
 { #category : #'random numbers' }
 SequenceableCollection >> shuffledBy: aRandom [
 	"A copy with the elements in an order drawn from aRandom: Durstenfeld's Fisher-Yates shuffle,
-	from the last index down to 2, each swapped with one drawn from 1 to it. A read-only receiver,
-	a literal array, is its own copy: its elements are shuffled in a writable copyFrom:to:."
+	from the last index down to 2, each swapped with one drawn from 1 to it. A read-only receiver
+	(asReadOnlyCopy) is its own copy: its elements are shuffled in a writable copyFrom:to:."
 	| copy |
 	copy := self isReadOnly ifTrue: [ self copyFrom: 1 to: self size ] ifFalse: [ self copy ].
 	copy size to: 2 by: -1 do: [ :index | copy swap: index with: (aRandom nextInt: index) ].

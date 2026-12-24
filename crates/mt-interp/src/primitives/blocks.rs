@@ -85,9 +85,7 @@ pub fn block_value_with_arguments(
     call: &PrimCall,
 ) -> Out {
     let (closure, array) = (call.receiver(process), call.arg(process, 0));
-    if !is_block(interp, heap, closure)
-        || !interp.is_instance_of_well_known(heap, array, well_known_classes::ARRAY)
-    {
+    if !is_block(interp, heap, closure) || !interp.is_array(heap, array) {
         return Ok(PrimResult::Fail);
     }
     // The Array's size as Smalltalk sees it (RV-PF6's finding 3: `basicResize:` may have shrunk
@@ -379,9 +377,7 @@ pub fn safe_callable_value_with_arguments(
     call: &PrimCall,
 ) -> Out {
     let (callable, array) = (call.receiver(process), call.arg(process, 0));
-    if !is_safe_callable(interp, heap, callable)
-        || !interp.is_instance_of_well_known(heap, array, well_known_classes::ARRAY)
-    {
+    if !is_safe_callable(interp, heap, callable) || !interp.is_array(heap, array) {
         return Ok(PrimResult::Fail);
     }
     // The Array's size as Smalltalk sees it (RV-PF6's finding 3: `basicResize:` may have shrunk

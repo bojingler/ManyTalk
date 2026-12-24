@@ -528,6 +528,10 @@ pub fn known_classes(heap: &Heap, interp: &Interpreter) -> Option<mt_values::Kno
         fraction: interp.well_known_class(w::FRACTION)?,
         character: interp.well_known_class(w::CHARACTER)?,
         scaled_decimal: None,
+        literal_array: interp.well_known_class(w::LITERAL_ARRAY)?,
+        undefined_object: interp.well_known_class(w::UNDEFINED_OBJECT)?,
+        true_class: interp.well_known_class(w::TRUE_CLASS)?,
+        false_class: interp.well_known_class(w::FALSE_CLASS)?,
     };
     Some(known.with_scaled_decimal_of(heap).unwrap_or(known))
 }
@@ -633,6 +637,14 @@ impl Interpreter {
             (Some(a), Some(b)) => a == b,
             _ => false,
         }
+    }
+
+    /// Whether `oop` is an array a primitive reads its arguments, names or elements from: an
+    /// `Array`, asked first, or a `LiteralArray` (ADR-042 D). A primitive that stores into its
+    /// argument asks for the `Array` alone.
+    pub fn is_array(&self, heap: &Heap, oop: Oop) -> bool {
+        self.is_instance_of_well_known(heap, oop, well_known_classes::ARRAY)
+            || self.is_instance_of_well_known(heap, oop, well_known_classes::LITERAL_ARRAY)
     }
 
     /// The well-known class index or the error naming the class.

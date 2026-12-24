@@ -72,8 +72,9 @@ workspace façade over the same privileged primitive. Extension methods live in
 - `'text'`, `#symbol` and `#[1 2 3]` literals are **values** (`String`, `Symbol`, `ByteArray`
   have immutable representation and protected value equality; mutable text uses `StringBuilder`
   and `ByteBuffer`, which are identity objects).
-- `#(1 2 3)` literal arrays are **read-only identity `Array`s** (immutable-content identity
-  objects, §19.11.4). Reason: §1.1 makes `=` false across branches, and the specification's own
+- `#(1 2 3)` array literals are **values of the class `LiteralArray`** since 0.10.0 (§1.11;
+  ADR-042, which replaces the rest of this item). *Until 0.9.2:* read-only identity `Array`s
+  (immutable-content identity objects, §19.11.4). Reason then: §1.1 makes `=` false across branches, and the specification's own
   normative assertion `answers = #(#denied #updated)` (§20.13.2) compares a `parallelCollect:`
   result — allocated in the invoking execution's allocation domain, hence an identity collection
   (§11.4) — with a literal; the literal must therefore be an identity object. Read-only
@@ -180,6 +181,8 @@ Both closed at the acceptance review (2026-10-18):
 
 - ~~Whether nested literal arrays inside `#(...)` are also read-only identity arrays (default
   yes).~~ *Closed:* yes, as built: a store into `#(#(1 2)) first` raises `ImmutableError`.
+  *Since ADR-042* a nested literal is a `LiteralArray` as the outer one is; the store is rejected
+  as before.
 - ~~Selector flavour where the specification leaves a corpus choice (decision queue item 9).~~
   *Closed:* the specification's illustrative selectors, VisualWorks flavour for packaging and
   parcels; compatibility aliases belong to the compatibility parcel (decision D9,

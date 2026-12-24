@@ -1293,7 +1293,7 @@ fn text_of(interp: &Interpreter, heap: &Heap, oop: Oop) -> Option<String> {
 
 /// Whether `oop` is an `Array`.
 fn is_array(interp: &Interpreter, heap: &Heap, oop: Oop) -> bool {
-    interp.is_instance_of_well_known(heap, oop, well_known_classes::ARRAY)
+    interp.is_array(heap, oop)
 }
 
 /// The elements of an Array argument element.
@@ -2980,7 +2980,7 @@ pub fn object_id(
 /// for an actor-owned region's, `#image` for region 0 (the boot's shared storage, the sealed
 /// bindings and the forms' facilities), `#shared` for a shared region of ordinary objects
 /// (§4.14.5), `#runtime` for runtime-protected metadata (classes, methods), `#readOnly` for a
-/// read-only identity object (a literal Array, a descriptor), `#escrow` and `#discarded` for a
+/// read-only identity object (a read-only Array, a descriptor), `#escrow` and `#discarded` for a
 /// unit in escrow or discarded, `#retired` for an object whose region retired with its owner;
 /// never a tag, an address, a record index or a worker (§31, hook 10). `referenceFree` is the
 /// header's mark of ADR-016 §2 (`isReferenceFree:`). Reading the domain takes no authority over

@@ -11,7 +11,9 @@ ManyTalk form. Every row below holds for this release.
 |---|---|---|
 | `String new: 5`, then `at:put:` | a String is a value: `at:put:` is not understood | build text with `StringBuilder` |
 | `WriteStream on: String new`, `String new writeStream` | a String is a value: both answer a `StringBuilder` (so do `WriteStream with: 'abc'`, seeded, and `String streamContents:`), whose `contents` is the String; `ReadWriteStream on: String new` answers a `TextReadWriteStream`, which reads back | nothing to change; `StringBuilder new` names the builder directly |
-| `#(1 2 3) at: 1 put: 9` | a literal Array is read-only (`ImmutableError`), and so is its `copy` | `Array withAll: #(1 2 3)`, `Array new: n`, a brace array `{ 1. 2. 3 }` |
+| `#(1 2 3) at: 1 put: 9` | an array literal is a value (`ImmutableError`), and so is its `copy` | `#(1 2 3) asArray`, `Array new: n`, a brace array `{ 1. 2. 3 }` |
+| `(aCollection collect: […]) = #(2 4)` is true | false, and nothing signals: a literal (`LiteralArray`) equals literals only, the answer is an `Array` | `… = #(2 4) asArray`, `… = { 2. 4 }`, or `… asLiteralArray = #(2 4)`; in a test `self assert: #(2 4) asArray equals: …` |
+| `x isKindOf: Array`, `x class == Array` for a literal | false: its class is `LiteralArray` | `x isArray`, true of both |
 | `#abc = 'abc'` is true in Pharo | a Symbol never equals a String | compare `aSymbol asString = aString`, or Symbols with Symbols |
 | in-place `sort`, `sort:` | nothing sorts in place; `SortedCollection`, `asSortedCollection`, `asSortedCollection:` keep a collection in its sort block's order and refuse positional adds (`addFirst:`, `at:put:`) | `sorted`, `sorted:` answer a new Array; a `SortedCollection` keeps one sorted |
 | `(1 to: 3) == (1 to: 3)` is false | an `Interval` is a value: true | nothing to change, unless code relied on identity |

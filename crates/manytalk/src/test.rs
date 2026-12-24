@@ -994,11 +994,7 @@ fn ask_class(
         .map(|(outcome, _)| outcome);
     let mut selectors =
         settle(session, &what(test_selectors), outcome).map_err(|e| (test_selectors, e))?;
-    let array = mt_core::layout::well_known_classes::ARRAY;
-    if !session
-        .interp
-        .is_instance_of_well_known(&session.heap, selectors, array)
-    {
+    if !session.interp.is_array(&session.heap, selectors) {
         let until = deadline();
         let outcome = session
             .send_since(pid, selectors, "asArray", &[], budget, until)
@@ -1011,10 +1007,7 @@ fn ask_class(
         .map_err(|e| (test_selectors, e))?;
     }
     session.forget(pid);
-    if !session
-        .interp
-        .is_instance_of_well_known(&session.heap, selectors, array)
-    {
+    if !session.interp.is_array(&session.heap, selectors) {
         let answered = session.describe(selectors);
         return Err((
             test_selectors,

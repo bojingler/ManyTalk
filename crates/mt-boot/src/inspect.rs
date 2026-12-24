@@ -834,6 +834,10 @@ pub fn known_classes(view: &ImageView<'_>) -> Result<KnownClasses, InspectError>
         fraction: index("Fraction")?,
         character: index("Character")?,
         scaled_decimal: None,
+        literal_array: index("LiteralArray")?,
+        undefined_object: index("UndefinedObject")?,
+        true_class: index("True")?,
+        false_class: index("False")?,
     }
     .with_scaled_decimal_of(view.heap)
     .map_err(|e| InspectError::Layout(e.to_string()))

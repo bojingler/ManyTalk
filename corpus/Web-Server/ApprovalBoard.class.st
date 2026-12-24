@@ -93,7 +93,7 @@ ApprovalBoard >> answer: aNumber decision: aDecision by: aSessionNumber [
 ApprovalBoard >> isPlainRecord: anObject size: anInteger [
 	"Whether anObject is an Array of at least anInteger plain values — nil, Booleans, Integers, Symbols, Strings, Arrays of such —, its first an Integer, each told by its class without a message to it (SystemChange class >> isPlainData:; slice WS-MV6)."
 	| first |
-	(SystemChange classOf: anObject) == Array ifFalse: [ ^ false ].
+	(SystemChange isArray: anObject) ifFalse: [ ^ false ].
 	(SystemChange isPlainData: anObject) ifFalse: [ ^ false ].
 	anObject size >= anInteger ifFalse: [ ^ false ].
 	first := SystemChange classOf: (anObject at: 1).

@@ -585,6 +585,7 @@ mod tests {
         let float = define(Format::Words, Branch::Value, 0);
         let fraction = define(Format::Pointers, Branch::Value, 2);
         let character = define(Format::Pointers, Branch::Value, 0);
+        let literal_array = define(Format::Pointers, Branch::Value, 0);
         let mut roots = RootSet::new();
         let mut completer = ValuesCompleter::new();
         assert!(completer.values().is_none());
@@ -620,6 +621,7 @@ mod tests {
             fraction: None,
             character: Some(character),
             scaled_decimal: None,
+            literal_array: None,
         };
         let error = completer.install(&heap, &core).unwrap_err();
         assert!(
@@ -628,6 +630,15 @@ mod tests {
         );
         let core = CoreClasses {
             fraction: Some(fraction),
+            ..core
+        };
+        let error = completer.install(&heap, &core).unwrap_err();
+        assert!(
+            matches!(&error, CompleterError::Rejected(why) if why.contains("LiteralArray")),
+            "{error}"
+        );
+        let core = CoreClasses {
+            literal_array: Some(literal_array),
             ..core
         };
         completer.install(&heap, &core).unwrap();

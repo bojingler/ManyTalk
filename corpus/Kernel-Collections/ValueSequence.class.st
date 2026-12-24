@@ -1,5 +1,5 @@
-"I am the abstract value root of the immutable indexable sequences: Interval here, String,
-Symbol and ByteArray in Kernel-Text (spec §33.1 distinguishes immutable sequences from the
+"I am the abstract value root of the immutable indexable sequences: Interval and
+LiteralArray (the class of #( ... ), spec §1.11) here, String, Symbol and ByteArray in Kernel-Text (spec §33.1 distinguishes immutable sequences from the
 owned mutable collections, which descend from Collection). I am the value-branch root of the
 Iterable contract (ADR-010): the specification puts every object in exactly one branch (§1), so
 I cannot share a superclass with Iterable and repeat its protocol method by method instead, the
@@ -265,6 +265,12 @@ ValueSequence >> reversed [
 { #category : #converting }
 ValueSequence >> asArray [
 	^ Array withAll: self
+]
+
+{ #category : #converting }
+ValueSequence >> asLiteralArray [
+	"As Collection >> asLiteralArray."
+	^ LiteralArray withAll: self
 ]
 
 { #category : #converting }

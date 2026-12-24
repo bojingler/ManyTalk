@@ -203,9 +203,9 @@ pub(crate) fn request_facets(interp: &Interpreter, heap: &Heap, plan: Oop) -> (O
 /// `borrowing` or `allocating` facet). Allocates nothing.
 pub(crate) fn has_requests(interp: &Interpreter, heap: &Heap, plan: Oop) -> bool {
     let (borrowing, allocating) = request_facets(interp, heap, plan);
-    [borrowing, allocating].iter().any(|&facet| {
-        interp.is_instance_of_well_known(heap, facet, w::ARRAY) && heap.len(facet) > 0
-    })
+    [borrowing, allocating]
+        .iter()
+        .any(|&facet| interp.is_array(heap, facet) && heap.len(facet) > 0)
 }
 
 /// The index of `plan`'s sequential borrow request in its borrowing facet (B.7), if any.
@@ -224,7 +224,7 @@ pub(crate) fn sequential_request(interp: &Interpreter, heap: &Heap, plan: Oop) -
 
 /// The elements of an Array facet (none for `nil` or anything that is not an Array).
 fn elements(interp: &Interpreter, heap: &Heap, facet: Oop) -> Vec<Oop> {
-    if !interp.is_instance_of_well_known(heap, facet, w::ARRAY) {
+    if !interp.is_array(heap, facet) {
         return Vec::new();
     }
     (0..heap.len(facet))

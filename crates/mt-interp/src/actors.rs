@@ -1630,7 +1630,7 @@ pub fn prim_send(
         return Ok(PrimResult::Fail);
     };
     if !interp.is_instance_of_well_known(heap, selector, well_known_classes::SYMBOL)
-        || !interp.is_instance_of_well_known(heap, arguments, well_known_classes::ARRAY)
+        || !interp.is_array(heap, arguments)
     {
         return Ok(PrimResult::Fail);
     }

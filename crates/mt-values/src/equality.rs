@@ -46,6 +46,8 @@ pub(crate) enum Repr {
     String,
     Symbol,
     ByteArray,
+    /// An array literal (§1.11): compared element by element.
+    LiteralArray,
     /// A declared value class of a nominal domain.
     Nominal(DomainId),
     /// A value class without a descriptor (never completed through this crate).
@@ -131,9 +133,9 @@ impl Values {
     /// Semantic equality (`semanticEqual` for a value receiver, §1.1):
     /// identity objects by identity; operands from different branches or domains unequal;
     /// values of the same nominal domain componentwise over the key (value components by
-    /// semantic equality, identity components by identity, immediates by value); numbers by
-    /// exact value; text, symbols and bytes by content; characters by scalar. Construction
-    /// storage equals only itself.
+    /// semantic equality, identity components by identity, immediates by value); array literals of
+    /// one length element by element (§1.11); numbers by exact value; text, symbols and bytes by
+    /// content; characters by scalar. Construction storage equals only itself.
     ///
     /// Bounded as [`representation_identical`] is.
     ///
@@ -167,6 +169,7 @@ impl Values {
                 Repr::String => Some(DomainId::TEXT),
                 Repr::Symbol => Some(DomainId::SYMBOL),
                 Repr::ByteArray => Some(DomainId::BYTES),
+                Repr::LiteralArray => Some(DomainId::LITERAL_ARRAY),
                 Repr::Nominal(d) => Some(d),
                 Repr::Undeclared => None,
             },
@@ -218,6 +221,8 @@ impl Ctx {
                     Repr::Symbol
                 } else if class == k.byte_array {
                     Repr::ByteArray
+                } else if class == k.literal_array {
+                    Repr::LiteralArray
                 } else {
                     heap.classes()
                         .get(class)
@@ -355,6 +360,9 @@ impl Ctx {
                 (Repr::String, Repr::String)
                 | (Repr::Symbol, Repr::Symbol)
                 | (Repr::ByteArray, Repr::ByteArray) => same_content(heap, Format::Bytes, a, b),
+                (Repr::LiteralArray, Repr::LiteralArray) if heap.len(a) == heap.len(b) => {
+                    Look::Parts(Parts::fields(heap, a, b))
+                }
                 (Repr::Nominal(da), Repr::Nominal(db)) if da == db && ca == cb => {
                     match heap.format(a) {
                         format @ (Format::Bytes | Format::Words) => {

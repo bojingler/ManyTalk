@@ -144,7 +144,7 @@ impl ClassIndex {
 /// The 32-bit ownership tag in H1 (ADR-001 LEAF_SUBDIVISION, ADR-002).
 ///
 /// `0` is runtime-protected storage; `1` marks immutable contents — a completed value (no mutable
-/// domain, §4.3) or a read-only identity object such as a literal array, a value descriptor or a
+/// domain, §4.3) or a read-only identity object such as an `asReadOnlyCopy`, a value descriptor or a
 /// capture manifest (equality semantics come from the BRANCH bit, not from the tag); any other
 /// value is an index into the subdivision table of `mt-authority`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -155,7 +155,7 @@ impl Tag {
     pub const RUNTIME: Tag = Tag(0);
     /// Immutable contents: reads succeed for every execution, writes fail with `ImmutableError`.
     /// Completed values carry it (set by `complete_value`), and so do read-only identity objects
-    /// (literal arrays, descriptors, manifests), whose BRANCH bit still says identity.
+    /// (read-only Arrays, descriptors, manifests), whose BRANCH bit still says identity.
     pub const VALUE: Tag = Tag(1);
     /// Alias of [`Tag::VALUE`] naming the general meaning of tag 1.
     pub const IMMUTABLE: Tag = Tag(1);

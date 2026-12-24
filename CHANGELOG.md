@@ -25,6 +25,39 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
 
 ### Changed
 
+- **An array literal is a value, and equals no mutable array** (§1.11; ADR-042). `#(1 2)` was a
+  read-only `Array`, a new object wherever it was written. It is now an instance of `LiteralArray`, a
+  value as a String or a Symbol is. What a program sees differently:
+
+  | Expression | Until 0.9.2 | Now |
+  |---|---|---|
+  | `#(1 2) == #(1 2)` | false | true |
+  | `#(1 2) = { 1. 2 }`, `{ 1. 2 } = #(1 2)` | true | **false** |
+  | `(#(1 2) collect: [ :each | each ]) = #(1 2)` | true | **false** |
+  | `#(1 2) class`, `#(1 2) isKindOf: Array` | `Array`, true | `LiteralArray`, **false** |
+  | `#(1 2) isKindOf: Collection`, `#(1 2) isValue` | true, false | **false**, true |
+  | `#(1 2) asArray` | the literal itself, read-only | a new mutable `Array` |
+
+  The false comparisons signal nothing. **What to write instead:** where the answer is an `Array`,
+  compare it with one, `#(1 2) asArray` or `{ 1. 2 }`; or convert the answer, `answer asLiteralArray =
+  #(1 2)`. For a literal of literals the outer one is a brace array: `{ #(1 2) asArray. #(3 4) asArray
+  }`. Ask `isArray`, true of both, where either form may come. A key of a Dictionary or a member of a
+  Set is found by the form it was stored in. `assert:equals:` names the two classes, or the element
+  that differs, when the two sides print alike. The kernel's own methods that answer an `Array` answer
+  an empty `Array` where there is nothing, no `#()`.
+
+  **How to find the places in your program:** `python3 -B tools/literal_arrays.py <your sources>` lists
+  every assertion, comparison, key and class test that a literal takes part in; with `--observe` and
+  `--convert` it converts the assertions from what your tests see (ADR-042 G). By hand, search your
+  sources for `#(` beside `equals:`, `=`, `~=`, `includes:` or `at:`, and for `isKindOf: Array`.
+
+  Unchanged: the reading protocol, the printed form, `at:put:` signalling `ImmutableError`, `copy`
+  answering the literal, and `collect:`, `select:`, `,` and `copyFrom:to:` answering a mutable `Array`.
+- **`asLiteralArray`** (new; `Collection`, `ValueSequence`) answers the literal with the receiver's
+  elements, `==` to a written one. An element that no literal can hold is a `ValueConstructionError`.
+- **Rebuild your images.** The runtime layout is 14 and the image format 3: an image of 0.9 holds its
+  literals as Arrays and is refused with the remedy, `manytalk build` (ADR-042 B). The bytecode is
+  unchanged.
 - **The Foundation Specification and the Companion of 2026-12-24.** No section is renumbered and no
   conformance ID changes its meaning. §34.3 gives each required test a class: observable by any
   program (B), of an optional feature (F), or of an implementation path that test instrumentation
@@ -122,14 +155,14 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
   shown. `Transaction restrictsEffects` answers whether the running code is held to this.
 - **A parallel collection or reduction over an empty input is refused for what refuses it over any
   other input** (§11.2, §12.3; ADR-018's amendment of 2026-12-24). An empty receiver still runs no
-  callback and answers `#()`, itself or the initial value. Until now it passed over a capture the
-  callback may not have, a plan's footprint that is unregistered or another process's, a sealed or
-  otherwise refused destination of a lease, and an initial value that may not cross to a callback;
-  the program failed at its first use with an element. Those now signal the same error as over one
-  element: `BoundaryViolation`, `InvalidFootprint`, `OwnershipError`, `RegionSealed`,
+  callback and answers an empty `Array`, itself or the initial value. Until now it passed over a
+  capture the callback may not have, a plan's footprint that is unregistered or another process's, a
+  sealed or otherwise refused destination of a lease, and an initial value that may not cross to a
+  callback; the program failed at its first use with an element. Those now signal the same error as
+  over one element: `BoundaryViolation`, `InvalidFootprint`, `OwnershipError`, `RegionSealed`,
   `BorrowConflict`. A program that relied on it lends the captured storage in its plan, registers
-  the footprint before the operation, or does not run the operation when there is nothing to do.
-  The recursive builder of §4.22.11 runs unchanged.
+  the footprint before the operation, or does not run the operation when there is nothing to do. The
+  recursive builder of §4.22.11 runs unchanged.
 - **`parallelCollectTransfer:` allocates its result collection in the selected allocation domain and
   is refused where that cannot hold the units** (§11.9.9; ADR-018 F.5): under a selected shared
   region or explicit allocation lease with `BoundaryViolation`, in a sealed region with

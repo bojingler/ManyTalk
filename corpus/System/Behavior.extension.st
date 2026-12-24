@@ -102,11 +102,11 @@ Behavior class >> primDefine: aClassDefinition [
 { #category : #'*System' }
 Behavior class >> nameInDefinition: aClassDefinition [
 	"The #name a ClassDefinition — key -> value Associations or { key. value } pairs — gives, as a Symbol, or nil (slice WS-MV3b: the name an evaluation's declaration would take)."
-	(aClassDefinition isKindOf: Array) ifFalse: [ ^ nil ].
+	aClassDefinition isArray ifFalse: [ ^ nil ].
 	aClassDefinition do: [ :each |
 		(each isKindOf: Association)
 			ifTrue: [ each key == #name ifTrue: [ ^ (each value isKindOf: String) ifTrue: [ each value asSymbol ] ifFalse: [ nil ] ] ]
-			ifFalse: [ ((each isKindOf: Array) and: [ each size = 2 and: [ (each at: 1) == #name ] ]) ifTrue: [
+			ifFalse: [ (each isArray and: [ each size = 2 and: [ (each at: 1) == #name ] ]) ifTrue: [
 				^ ((each at: 2) isKindOf: String) ifTrue: [ (each at: 2) asSymbol ] ifFalse: [ nil ] ] ] ].
 	^ nil
 ]

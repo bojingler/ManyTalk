@@ -1108,7 +1108,7 @@ fn safe_callable_construction_validates_captures_and_gives_private_cells() {
         log[0]
     );
     assert_eq!(int_of(log[1]), 3, "a String value is admissible");
-    assert_eq!(int_of(log[2]), 3, "a read-only literal array is admissible");
+    assert_eq!(int_of(log[2]), 3, "an array literal is admissible");
     assert!(
         w.is_symbol(log[3], "invalidCapture"),
         "lexical self on process-owned storage: {:?}",

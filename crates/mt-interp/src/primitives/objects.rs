@@ -90,7 +90,7 @@ pub fn object_class_of(
     ret(interp.class_of(heap, call.arg(process, 0))?)
 }
 
-/// `Object >> isReadOnly`: completed values, literal arrays and other `Tag::VALUE` objects.
+/// `Object >> isReadOnly`: completed values and other `Tag::VALUE` objects.
 pub fn object_is_read_only(
     interp: &mut Interpreter,
     heap: &mut Heap,
@@ -159,7 +159,7 @@ pub fn perform_with_arguments(
 ) -> Out {
     let (selector, array) = (call.arg(process, 0), call.arg(process, 1));
     if !interp.is_instance_of_well_known(heap, selector, well_known_classes::SYMBOL)
-        || !interp.is_instance_of_well_known(heap, array, well_known_classes::ARRAY)
+        || !interp.is_array(heap, array)
     {
         return Ok(PrimResult::Fail);
     }
@@ -1945,7 +1945,8 @@ pub fn value_is_completed(
 }
 
 /// `ValueObject class >> fromFields:` (§1.9): construction storage filled from `anArray` in
-/// field order, then completed; one acceptance (a rejected completion fails into
+/// field order — for `LiteralArray` its elements, as many as the Array has (§1.11) —, then
+/// completed; one acceptance (a rejected completion fails into
 /// `ValueConstructionError`). The receiver a recorded class (slice WS-K34: a forged one's
 /// `CLASS_INDEX` and `KIND` named the class to construct).
 pub fn value_from_fields(
@@ -1957,7 +1958,7 @@ pub fn value_from_fields(
     let (class, fields) = (call.receiver(process), call.arg(process, 0));
     if !interp.is_recorded_behavior(heap, class)
         || class_kind(heap, class)? != class_object::KIND_VALUE
-        || !interp.is_instance_of_well_known(heap, fields, well_known_classes::ARRAY)
+        || !interp.is_array(heap, fields)
     {
         return Ok(PrimResult::Fail);
     }
@@ -1972,10 +1973,17 @@ pub fn value_from_fields(
     let Some(record) = heap.classes().get(index) else {
         return Ok(PrimResult::Fail);
     };
-    let expected = interp
-        .numeric_values(heap)
-        .and_then(|v| v.describe_class(heap, index))
-        .map_or(record.instance_size as usize, |d| d.field_names.len());
+    // An array literal has as many elements as it is given (§1.11; ADR-042 B); completion checks
+    // each of them.
+    let is_literal = interp.well_known_class(well_known_classes::LITERAL_ARRAY) == Some(index);
+    let expected = if is_literal {
+        interp.logical_len(heap, fields)
+    } else {
+        interp
+            .numeric_values(heap)
+            .and_then(|v| v.describe_class(heap, index))
+            .map_or(record.instance_size as usize, |d| d.field_names.len())
+    };
     if record.format != Format::Pointers || interp.logical_len(heap, fields) != expected {
         return Ok(PrimResult::Fail);
     }
@@ -1987,7 +1995,8 @@ pub fn value_from_fields(
         return Ok(fault(interp, heap, process, call, f));
     }
     // Completed at once: a value, never fresh storage (ADR-018 C.2, C.3).
-    let object = interp.alloc_runtime_instance(heap, process, index, 0)?;
+    let indexed = if is_literal { expected } else { 0 };
+    let object = interp.alloc_runtime_instance(heap, process, index, indexed)?;
     // The allocation was a GC point: the fields are read again, through the barrier in the
     // process's mode as before (ADR-019 C.11: a region-0 Array's elements are shared locations),
     // which allocates nothing; the object is the attempt's own inside one, so the fill is the
@@ -2045,7 +2054,7 @@ pub fn value_class_declare(
         interp.nil
     };
     if !interp.is_instance_of_well_known(heap, name, well_known_classes::SYMBOL)
-        || !interp.is_instance_of_well_known(heap, fields, well_known_classes::ARRAY)
+        || !interp.is_array(heap, fields)
         || process.txn.is_some()
     {
         return Ok(PrimResult::Fail);
@@ -2674,7 +2683,7 @@ pub fn method_bytecodes(
 
 /// `CompiledMethod >> literals`, `CompiledBlock >> literals` (ADR-021 B.2): a fresh `Array` copy
 /// of the literal frame — immediates, values, the image's binding objects, nested
-/// `CompiledBlock`s, read-only literal Arrays — in literal order, for the fixpoint's comparison
+/// `CompiledBlock`s, `LiteralArray`s — in literal order, for the fixpoint's comparison
 /// (B.4); no address is exposed (§31), and a binding object or a block is answered as the
 /// reference the frame holds, so that two frames compare it by identity.
 pub fn method_literals(

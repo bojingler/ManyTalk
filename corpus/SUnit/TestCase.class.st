@@ -210,9 +210,45 @@ TestCase >> assert: expected equals: actual [
 	"Fail unless expected = actual, describing both. The description is built only when the
 	assertion fails: printing a large operand — WebSocketFrameTest's 64 KB payloads — costs far
 	more than comparing it, and a passing assertion never shows the text (ADR-017, owner
-	question 2 of the WS-K2 fix notes)."
+	question 2 of the WS-K2 fix notes). An array literal equals no Array (ADR-042): expect
+	#(1 2) asArray, or { 1. 2 }, where the answer is an Array."
 	expected = actual ifFalse: [
-		self signalFailure: (AllocationDomain reporting: [ 'Expected ', expected printString, ' but was ', actual printString ]) ]
+		self signalFailure: (AllocationDomain reporting: [ self textExpecting: expected notAnswering: actual ]) ]
+]
+
+{ #category : #private }
+TestCase >> textExpecting: expected notAnswering: actual [
+	"What a failed assert:equals: says. Two objects that print alike are told apart by their
+	classes: an array literal and an Array with its elements, which are never equal (spec §1.11;
+	ADR-042), a String and a number's text. Where the two are arrays of one class, the first element
+	that tells them apart is named (elementTelling:from:)."
+	| wanted found |
+	wanted := expected printString.
+	found := actual printString.
+	wanted = found ifFalse: [ ^ 'Expected ', wanted, ' but was ', found ].
+	expected class == actual class ifFalse: [ ^ 'Expected ', (self textWithClass: expected), ' but was ', (self textWithClass: actual) ].
+	^ 'Expected ', wanted, ' but was ', found, ((self elementTelling: expected from: actual) ifNil: [ '' ] ifNotNil: [ :text | ': ', text ])
+]
+
+{ #category : #private }
+TestCase >> elementTelling: expected from: actual [
+	"The first element that differs between two arrays of one size, with its class on either side,
+	'element 2 is a, not b', however deep; nil when no class tells the two apart."
+	(expected isArray and: [ actual isArray and: [ expected size = actual size ] ]) ifFalse: [ ^ nil ].
+	1 to: expected size do: [ :index |
+		| wanted found |
+		wanted := expected at: index.
+		found := actual at: index.
+		wanted = found ifFalse: [
+			wanted class == found class ifFalse: [
+				^ 'element ', index printString, ' is ', (self textWithClass: found), ', not ', (self textWithClass: wanted) ].
+			^ (self elementTelling: wanted from: found) ifNotNil: [ :text | 'in element ', index printString, ', ', text ] ] ].
+	^ nil
+]
+
+{ #category : #private }
+TestCase >> textWithClass: anObject [
+	^ anObject printString, ' (', anObject class printString, ')'
 ]
 
 { #category : #asserting }

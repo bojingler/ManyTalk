@@ -29,7 +29,7 @@
 //! - **Values** are completed by the [`crate::ValueCompleter`] behind the builder:
 //!   [`ImageBuilder::value_bytes`] and [`ImageBuilder::value_words`] allocate in the value
 //!   branch and complete at once, [`ImageBuilder::declare_value_class`] answers a descriptor.
-//!   Read-only identity objects (literal arrays, capture manifests) are tagged
+//!   Read-only identity objects (a pragma's arguments, capture manifests) are tagged
 //!   `Tag::VALUE` with [`ImageBuilder::freeze`] once their slots are filled.
 //! - **Image root**: the special-objects array (`mt_core::layout::special_objects`) installed
 //!   with [`ImageBuilder::set_image_root`]; [`ImageBuilder::write_image`] drops the root set
@@ -163,6 +163,8 @@ pub struct CoreClasses {
     /// `ScaledDecimal` (`#numeric`; the administrator's decision D175), named by the corpus; no
     /// well-known position.
     pub scaled_decimal: Option<ClassIndex>,
+    /// `LiteralArray` (`#literalArray`; ADR-042), the class of array literals.
+    pub literal_array: Option<ClassIndex>,
 }
 
 impl CoreClasses {
@@ -180,6 +182,10 @@ impl CoreClasses {
             fraction: self.fraction.ok_or("Fraction")?,
             character: self.character.ok_or("Character")?,
             scaled_decimal: self.scaled_decimal,
+            literal_array: self.literal_array.ok_or("LiteralArray")?,
+            undefined_object: self.undefined_object,
+            true_class: self.true_class,
+            false_class: self.false_class,
         })
     }
 }

@@ -16,8 +16,8 @@ identity and the identity hash. Such an = is activated only for two identity obj
 identity object and a value, on either side, is false.
 
 Reflective access (instVarAt:, instVarAt:put:, basicAt:, basicAt:put:) goes through the access
-barrier like every other access (ADR-002): a completed value and a read-only literal array
-reject writes with ImmutableError, a runtime-protected object rejects access with
+barrier like every other access (ADR-002): a completed value, an array literal
+among them, and a read-only Array reject writes with ImmutableError, a runtime-protected object rejects access with
 OwnershipError. basicResize: is the one structural mutation of an indexed object's own storage
 (§4.13.4) and passes the same barrier.
 
@@ -199,8 +199,8 @@ Object >> respondsTo: aSymbol [
 
 { #category : #testing }
 Object >> isReadOnly [
-	"Answer whether writes to the receiver are rejected: completed values, literal arrays and
-	other immutable-content identity objects (ADR-004)."
+	"Answer whether writes to the receiver are rejected: completed values, array literals
+	among them, and immutable-content identity objects (ADR-004, ADR-042)."
 	<primitive: #objectIsReadOnly>
 	self primitiveFailed
 ]
@@ -328,7 +328,7 @@ Object >> basicIsInRegion [
 	(§4.14.5), or a region a process or an actor owns, any of its subdivisions (§4.2, §4.3, §14.1)
 	—, whose slots an execution reads and writes under that region's rules: the objects deepCopy
 	copies when it reaches them (D180; slice WS-K75). False for an immediate, a value, a read-only
-	identity object (a literal Array, a descriptor) and runtime-protected storage (a class, a
+	identity object (an Array asReadOnlyCopy answers, a descriptor) and runtime-protected storage (a class, a
 	method, a context, a process, a future, a task scope, a SharedReference), which a deep copy
 	answers as themselves. Whether the caller may read the receiver is not asked: a deep copy's
 	read meets the barrier as any read does. Reads the header only, never the receiver's contents
@@ -385,7 +385,7 @@ Object >> basicResize: anInteger [
 	receiver's layout version advances, a registered range that the operation cannot preserve
 	(one reaching beyond the new size) is invalidated atomically, every other registration of
 	the receiver is preserved or invalidated atomically, and the operation is rejected while a
-	borrow covers the receiver. Read-only receivers (literal arrays, values) signal
+	borrow covers the receiver. Read-only receivers (values, read-only Arrays) signal
 	ImmutableError, protected receivers OwnershipError — among them an object of region 0, which
 	every process may write, a shared region's object and a block closure, whose slots only the
 	runtime writes —; forbidden inside a transaction. A growth back within the size the receiver

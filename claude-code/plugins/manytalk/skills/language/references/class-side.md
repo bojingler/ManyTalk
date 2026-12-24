@@ -61,11 +61,11 @@ PackageManager apply: (ClassSave
 ## What a constant may hold
 
 A class-side binding is reachable from every process, so it holds only data every process may
-share: numbers, Characters, Strings, Symbols, completed values, classes, literal Arrays, an Array
+share: numbers, Characters, Strings, Symbols, completed values, array literals among them, classes, an Array
 of such made read-only (`(… collect: […]) asReadOnlyCopy`), shared references, actor references.
 An application's `initialize` runs in an ordinary process, so a fresh identity object it makes
 (`OrderedCollection new`, `Dictionary new`, an instance of an identity class) is refused at the
-store with `BoundaryViolation`, and the build fails naming the method. A table is a literal Array
+store with `BoundaryViolation`, and the build fails naming the method. A table is an array literal
 or a read-only Array of values; a registry with writers is an actor (`manytalk:concurrency`).
 
 ```smalltalk refused

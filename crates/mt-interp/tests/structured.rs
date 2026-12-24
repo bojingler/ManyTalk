@@ -367,7 +367,7 @@ fn a_join_contains_the_cancellation_of_a_scope_its_owner_cancelled_and_no_other(
             "| log task | \
              log := SharedStorage size: 4 initial: nil. \
              task := Task execute: [ TaskScope run: [ :scope | | fork | \
-                 fork := scope fork: [ #() cancelThisForkAlone. [ true ] whileTrue: [ Processor yield ] ]. \
+                 fork := scope fork: [ (Array new: 0) cancelThisForkAlone. [ true ] whileTrue: [ Processor yield ] ]. \
                  log at: 1 put: fork outcome isCancelled & scope isCancelled. \
                  {cancel} \
                  [ scope join. log at: 2 put: #joined ] ensure: [ log at: 3 put: scope recordedOutcome ] ] ]. \
@@ -445,7 +445,7 @@ fn a_super_sends_class_survives_a_primitive_that_collects_and_parks() {
                 "| script t answer | script := ScheduleScript named: #superSend. \
                  script checkpoint: #collectionBeforeAdmission. script checkpoint: #collected. \
                  script order: #collected before: #collectionBeforeAdmission. script install. \
-                 t := Task execute: [ | r | r := #(1 2 3) superParallel. \
+                 t := Task execute: [ | r | r := #(1 2 3) asArray superParallel. \
                  (r at: 1) * 100 + ((r at: 2) * 10) + (r at: 3) ]. \
                  20 timesRepeat: [ Processor yield ]. RuntimeDiagnostics collectGarbage. \
                  Checkpoint reach: #collected. answer := t value. script uninstall. answer",

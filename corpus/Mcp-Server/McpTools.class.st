@@ -222,7 +222,7 @@ McpTools class >> schemaOfType: aType description: aString [
 	"The schema of one property."
 	| schema |
 	schema := Dictionary new.
-	(aType isKindOf: Array)
+	aType isArray
 		ifTrue: [ schema at: 'type' put: 'string'; at: 'enum' put: aType ]
 		ifFalse: [
 			aType == #string ifTrue: [ schema at: 'type' put: 'string' ].
@@ -289,15 +289,15 @@ McpTools class >> baseHintOf: aRow [
 { #category : #checking }
 McpTools class >> value: anObject fits: aType [
 	"Whether anObject, a parsed JSON value, has the property type aType."
-	(aType isKindOf: Array) ifTrue: [ ^ aType includes: anObject ].
+	aType isArray ifTrue: [ ^ aType includes: anObject ].
 	aType == #string ifTrue: [ ^ anObject isKindOf: String ].
 	aType == #integer ifTrue: [ ^ anObject isInteger ].
-	aType == #tasks ifTrue: [ ^ anObject isInteger or: [ (anObject isKindOf: Array) or: [ anObject isKindOf: String ] ] ].
+	aType == #tasks ifTrue: [ ^ anObject isInteger or: [ anObject isArray or: [ anObject isKindOf: String ] ] ].
 	aType == #boolean ifTrue: [ ^ anObject == true or: [ anObject == false ] ].
-	aType == #integers ifTrue: [ ^ (anObject isKindOf: Array) and: [ anObject allSatisfy: [ :each | each isInteger ] ] ].
-	aType == #strings ifTrue: [ ^ (anObject isKindOf: Array) and: [ anObject allSatisfy: [ :each | each isKindOf: String ] ] ].
-	aType == #methods ifTrue: [ ^ (anObject isKindOf: Array) and: [ anObject allSatisfy: [ :each | each isKindOf: Dictionary ] ] ].
-	aType == #items ifTrue: [ ^ (anObject isKindOf: Array) and: [ anObject allSatisfy: [ :each | each isKindOf: Dictionary ] ] ].
+	aType == #integers ifTrue: [ ^ anObject isArray and: [ anObject allSatisfy: [ :each | each isInteger ] ] ].
+	aType == #strings ifTrue: [ ^ anObject isArray and: [ anObject allSatisfy: [ :each | each isKindOf: String ] ] ].
+	aType == #methods ifTrue: [ ^ anObject isArray and: [ anObject allSatisfy: [ :each | each isKindOf: Dictionary ] ] ].
+	aType == #items ifTrue: [ ^ anObject isArray and: [ anObject allSatisfy: [ :each | each isKindOf: Dictionary ] ] ].
 	aType == #bases ifTrue: [ ^ (anObject isKindOf: Dictionary) and: [ anObject notEmpty and: [ anObject values allSatisfy: [ :each | each isKindOf: String ] ] ] ].
 	^ false
 ]
@@ -305,7 +305,7 @@ McpTools class >> value: anObject fits: aType [
 { #category : #checking }
 McpTools class >> wordOf: aType [
 	"The words a type's refusal uses."
-	(aType isKindOf: Array) ifTrue: [ ^ 'one of ', (aType inject: '' into: [ :text :each | text isEmpty ifTrue: [ each ] ifFalse: [ text, ', ', each ] ]) ].
+	aType isArray ifTrue: [ ^ 'one of ', (aType inject: '' into: [ :text :each | text isEmpty ifTrue: [ each ] ifFalse: [ text, ', ', each ] ]) ].
 	aType == #integers ifTrue: [ ^ 'an array of integers' ].
 	aType == #strings ifTrue: [ ^ 'an array of strings' ].
 	aType == #methods ifTrue: [ ^ 'an array of { side, source, category, base } objects' ].

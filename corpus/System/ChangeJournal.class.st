@@ -203,7 +203,7 @@ ChangeJournal class >> partsText: anObject [
 		quoted nextPut: $'.
 		^ quoted contents ].
 	anObject isInteger ifTrue: [ ^ anObject printString ].
-	(anObject isKindOf: Array) ifFalse: [ ^ anObject printString ].
+	anObject isArray ifFalse: [ ^ anObject printString ].
 	out := StringBuilder new.
 	out nextPutAll: '('.
 	anObject doWithIndex: [ :each :index |

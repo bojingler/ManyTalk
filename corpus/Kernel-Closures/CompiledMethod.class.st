@@ -10,7 +10,7 @@ finds its rows; the primitive: declaration is not among them and is answered by 
 The reflection of ADR-021 B.2 (slice WS-B6.2) reads my compiled form for the bootstrap
 fixpoint's comparison (Recompiler, B.4) and the compiler's tests: bytecodes (a ByteArray copy),
 literals (an Array copy of the literal frame — immediates, values, the image's binding objects,
-my CompiledBlocks, read-only literal Arrays), header ({ numArgs. numTemps. maxStack.
+my CompiledBlocks, LiteralArrays), header ({ numArgs. numTemps. maxStack.
 primitiveName. category }), temps (one { name. kind } per temporary slot, the kind #argument,
 #temporary or #binding) and disassembly (the Rust disassembler's text, with every block). Every
 one is a fresh copy; none exposes an address (§31)."
@@ -97,7 +97,7 @@ CompiledMethod >> bytecodes [
 { #category : #'accessing compiled form' }
 CompiledMethod >> literals [
 	"A fresh Array copy of my literal frame in literal order: immediates, values, the image's
-	binding objects (compare them by identity), my CompiledBlocks and read-only literal Arrays
+	binding objects (compare them by identity), my CompiledBlocks and LiteralArrays
 	(ADR-021 B.2)."
 	<primitive: #methodLiterals>
 	self primitiveFailed

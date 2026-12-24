@@ -847,3 +847,14 @@ selector a completed Symbol, found by the probe from its home slot at its own sl
 in one slot only. A class object's dictionary is checked wherever a lookup would read one, whatever
 the object's length. Anything else is `corrupt image`, with the defect's name. The bytecode version (2) is
 unchanged; the runtime layout version is 12 (ADR-039's notes of the slice).
+
+## Note (runtime layout version 14 and image format 3: array literals are values; slice literals, 2026-12-24)
+
+ADR-042 B. `mt_core::layout::RUNTIME_LAYOUT_VERSION` is 14 (13 is another branch's): one well-known
+class more, `LiteralArray`, after the last position. Header, formats and object sizes are unchanged.
+`mt_heap::FORMAT_VERSION` is 3: the file's structure is that of format 2, but a literal frame's
+array literals, a capture plan's names and an array literal among a pragma's arguments are completed
+`LiteralArray`s, where format 2 has read-only `Array`s. The loader refuses format 2 with the remedy,
+`manytalk build`, as every format before; a binary that reads format 2 refuses format 3 by the same
+field. The bytecode version stays 2: no instruction, operand or kind of literal is new.
+`manytalk version` prints `(image format 3, bytecode 2, runtime layout 14)`.

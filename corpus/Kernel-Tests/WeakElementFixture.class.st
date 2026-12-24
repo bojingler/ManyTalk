@@ -56,16 +56,17 @@ WeakElementFixture class >> number: anInteger [
 WeakElementFixture class >> valuesOfEveryKind [
 	"One value of each kind a weak position refuses (ADR-023 A.3, D47): immediates, true and false,
 	a String, a Symbol, completed values of the numeric domain (a Fraction, a Float, a large
-	Integer) and of a value class (an Association), and a value that embeds an identity object."
-	^ { 3. -7. $a. true. false. 'text'. #symbol. 3 / 4. 2.5. 100000000000000000000000000000. 1 -> 2. #key -> OrderedCollection new }
+	Integer), an array literal, one of a value class (an Association), and a value that embeds an
+	identity object."
+	^ { 3. -7. $a. true. false. 'text'. #symbol. 3 / 4. 2.5. 100000000000000000000000000000. #(1 2). 1 -> 2. #key -> OrderedCollection new }
 ]
 
 { #category : #fixtures }
 WeakElementFixture class >> identityObjectsOfEveryKind [
 	"Identity objects of several regions and kinds, which a weak position takes (ADR-023 A.3): a
 	fresh object of the calling process, a mutable collection, a class, a region-0 object (the
-	Transcript's façade), a SharedReference (a protocol object) and a read-only literal Array."
-	^ { self number: 1. OrderedCollection new. Object. Transcript. SharedStorage size: 1 initial: nil. #(1 2) }
+	Transcript's façade), a SharedReference (a protocol object) and a read-only Array."
+	^ { self number: 1. OrderedCollection new. Object. Transcript. SharedStorage size: 1 initial: nil. { 1. 2 } asReadOnlyCopy }
 ]
 
 { #category : #fixtures }

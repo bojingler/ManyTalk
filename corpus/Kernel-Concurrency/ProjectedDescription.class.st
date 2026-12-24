@@ -74,13 +74,13 @@ ProjectedDescription >> className [
 { #category : #accessing }
 ProjectedDescription >> fieldNames [
 	"The described fields in projection order (Symbols)."
-	^ fieldNames ifNil: [ #() ]
+	^ fieldNames ifNil: [ Array new: 0 ]
 ]
 
 { #category : #accessing }
 ProjectedDescription >> fieldValues [
 	"The encoded values, parallel to fieldNames."
-	^ fieldValues ifNil: [ #() ]
+	^ fieldValues ifNil: [ Array new: 0 ]
 ]
 
 { #category : #accessing }

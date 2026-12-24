@@ -47,8 +47,8 @@
 //! (C.3), whose plain load is what the attempt's mode itself does (C.1).
 
 use mt_bytecode::layout::block;
+use mt_core::layout::safe_callable_template;
 use mt_core::layout::{block_closure, capture_manifest_object as cm, context, manifest_entry};
-use mt_core::layout::{safe_callable_template, well_known_classes};
 use mt_core::{Oop, Tag};
 use mt_heap::Heap;
 use mt_process::Process;
@@ -327,9 +327,7 @@ fn manifest_entries(
 /// `nil` and an empty Array hold none (ADR-013 §2: every facet is an Array, empty when
 /// absent; `nil` is the M2 spelling); anything else is a request, which M2 rejects.
 fn requests(interp: &Interpreter, heap: &Heap, facet: Oop) -> bool {
-    !(is_nil(interp, facet)
-        || (interp.is_instance_of_well_known(heap, facet, well_known_classes::ARRAY)
-            && heap.len(facet) == 0))
+    !(is_nil(interp, facet) || (interp.is_array(heap, facet) && heap.len(facet) == 0))
 }
 
 /// The names of an Array of Symbols, or `None` when `plan` is not an Array.
@@ -337,7 +335,7 @@ fn names_of(interp: &Interpreter, heap: &Heap, plan: Oop) -> Result<Option<Vec<O
     if is_nil(interp, plan) {
         return Ok(Some(Vec::new()));
     }
-    if !interp.is_instance_of_well_known(heap, plan, well_known_classes::ARRAY) {
+    if !interp.is_array(heap, plan) {
         return Ok(None);
     }
     (0..heap.len(plan))

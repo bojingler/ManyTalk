@@ -2,7 +2,7 @@
 the Iterable contract of ADR-010 and the stream behaviour built on it. IterableContractTest holds
 the contract assertions, parameterised by fixture hooks (newIterable, elements, isOrdered,
 fixtureKind, absentElement, collectBlock, selectBlock). It is concrete, with the read-only
-literal Array as its own fixture, and one small subclass per other concrete iterable
+array literal as its own fixture, and one small subclass per other concrete iterable
 (OrderedCollection, Set, Dictionary, Interval, String, Symbol, ByteArray, ReadStream,
 ReadWriteStream, CollectStream, SelectStream, Generator) overrides the hooks; this keeps every
 TestCase subclass runnable, because manytalk test enumerates all of them whether or not

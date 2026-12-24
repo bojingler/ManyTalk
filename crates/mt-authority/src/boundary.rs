@@ -24,9 +24,9 @@
 //!    [`Violation::Context`]; a `TransferResult` fails with
 //!    [`Violation::TransferDescriptorOutsidePublication`] unless the mode is [`Mode::Transfer`]
 //!    (§7.5).
-//! 2. **`Tag::VALUE`** (completed values and read-only identity objects such as literal arrays):
-//!    the object passes and every pointer field is pushed — a value may embed restricted identity
-//!    references (§1.6, §6.8.4), which are judged by their own rules.
+//! 2. **`Tag::VALUE`** (completed values and read-only identity objects such as the Arrays of
+//!    `asReadOnlyCopy`): the object passes and every pointer field is pushed — a value may embed
+//!    restricted identity references (§1.6, §6.8.4), which are judged by their own rules.
 //! 3. **`Tag::RUNTIME`**: a class object (an instance of a metaclass) passes and stops the walk;
 //!    any other runtime-protected object of a class the table does not list fails with
 //!    [`Violation::Runtime`] — it is reached only through primitives and grants another process
@@ -1067,7 +1067,7 @@ mod tests {
         assert_eq!(w.shared(value), Ok(()));
         let shared = w.object(THING, Tag(IMAGE_SHARED_TAG), &[]);
         assert_eq!(w.shared(shared), Ok(()));
-        // A read-only literal array of literals and nested values.
+        // A read-only Array of literals and nested values.
         let inner = w.value(&[one]);
         let literal = w.object(ARRAY, Tag::VALUE, &[one, inner, shared]);
         assert_eq!(w.shared(literal), Ok(()));

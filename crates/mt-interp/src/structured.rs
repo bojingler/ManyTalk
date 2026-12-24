@@ -773,7 +773,7 @@ pub fn prim_scope_fork(
     // The blocks, rooted in the scratch holder: one, or the Array of forkAll: read through the
     // barrier with the owner's authority.
     let target = call.arg(process, 0);
-    let all = interp.is_instance_of_well_known(heap, target, w::ARRAY);
+    let all = interp.is_array(heap, target);
     let blocks = if all {
         let n = interp.logical_len(heap, target);
         match read_arguments(interp, heap, process, target, n) {
@@ -2539,9 +2539,7 @@ pub(crate) fn collection_run(
         return refusal;
     }
     let receiver = call.receiver(process);
-    if !interp.is_instance_of_well_known(heap, receiver, w::ARRAY)
-        && !is_interval(interp, heap, receiver)
-    {
+    if !interp.is_array(heap, receiver) && !is_interval(interp, heap, receiver) {
         return Ok(PrimResult::Fail);
     }
     admit_operation(interp, heap, process, call, kind, None, 2, transactional)
@@ -2619,9 +2617,7 @@ pub(crate) fn reduction_run(
     transactional: bool,
 ) -> Out {
     let receiver = call.receiver(process);
-    if !interp.is_instance_of_well_known(heap, receiver, w::ARRAY)
-        && !is_interval(interp, heap, receiver)
-    {
+    if !interp.is_array(heap, receiver) && !is_interval(interp, heap, receiver) {
         return Ok(PrimResult::Fail);
     }
     let structure = call.arg(process, 2);
@@ -2744,7 +2740,7 @@ fn admit_operation(
     // Array's, or an Interval's of small integers, which this snapshot enumerates as its do:
     // does (G.5) —; any other Interval fails into the method body, which converts it.
     let receiver = call.receiver(process);
-    let elements = if interp.is_instance_of_well_known(heap, receiver, w::ARRAY) {
+    let elements = if interp.is_array(heap, receiver) {
         let n = interp.logical_len(heap, receiver);
         read_arguments(interp, heap, process, receiver, n)
     } else {
@@ -4277,7 +4273,7 @@ pub fn prim_scoped_result_outcome(
 }
 
 /// `Array >> asReadOnlyCopy` (`arrayAsReadOnlyCopy`, ADR-018 F.7; WS-C5): a fresh read-only
-/// identity Array — tag 1, like a literal array — holding the receiver's elements, the kernel's
+/// identity Array (tag 1) holding the receiver's elements, the kernel's
 /// slices for `parallelSort:` and the read-only Arrays a composed `CapturePlan` or a value may
 /// hold (ADR-013 open question 4). The receiver is read through the barrier as a whole
 /// (`resolve_object`, range-aware: `OwnershipError` before any effect when the process may not

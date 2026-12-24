@@ -55,7 +55,7 @@ BorrowRequest class >> mode: aMode footprint: aFootprint delegation: aDelegation
 BorrowRequest class >> keyOf: aFootprint [
 	"The equality key of a footprint field: the descriptor itself, or the footprints of an
 	exclusiveEach: as a chain of Association values in order (descriptor -> rest, nil at the end)."
-	(aFootprint isKindOf: Array) ifFalse: [ ^ aFootprint ].
+	aFootprint isArray ifFalse: [ ^ aFootprint ].
 	^ aFootprint reversed inject: nil into: [ :rest :each | Association key: each value: rest ]
 ]
 

@@ -4606,7 +4606,7 @@ code:**
    every published class side is sealed) and a class already linked — checked again under the
    world stop, so of several concurrent binds of one class exactly one succeeds.
 9. *`ownerOf`'s vocabulary (D.3).* D.3 names five domains; the record also answers `#runtime`
-   (classes, methods), `#readOnly` (a literal Array, a descriptor), `#escrow`, `#discarded` and
+   (classes, methods), `#readOnly` (a read-only Array, a descriptor), `#escrow`, `#discarded` and
    `#retired`, each a domain of the object and still never a tag, an address or a worker.
 10. *D.7.* The lease record needed no new field (`destination` holds the region id); the
     diagnostics' record grew by two elements at its end so that every existing index keeps its

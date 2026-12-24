@@ -106,8 +106,8 @@ into an image and `manytalk verify` proves the image matches them.
   `Point >> + aPoint [ ... ]`, `Point class >> x: ax y: ay [ ... ]`.
 - Standard Smalltalk-80 syntax only (ADR-004): immutable locals are binding blocks
   `[:x | ...] value: expr` (the kernel uses the form in `Object>>printString`,
-  `HashedCollection>>growTo:` and `TestCase class>>run`); `#( )` literals are read-only identity
-  Arrays; string, symbol and byte-array literals are values; brace arrays are `Array with:...`
+  `HashedCollection>>growTo:` and `TestCase class>>run`); `#( )` literals are values of the class
+  `LiteralArray` (spec §1.11; ADR-042), as string, symbol and byte-array literals are values; brace arrays are `Array with:...`
   sugar.
 - Temporaries (ADR-012): a plain `| x |` is an assign-once binding (one assignment statement in
   its own scope, before any read or capture — the binding block above at that statement),

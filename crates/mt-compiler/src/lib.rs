@@ -106,7 +106,7 @@
 //!   that a captured immutable binding is never rebound (§6.8.4); so is any inline form whose
 //!   re-executed block declares a binding temporary that a closure captures (ADR-012).
 //! - `{ a. b }` compiles to `Array with: a with: b` (up to six elements) or `Array new: n`
-//!   plus `at:put:`; `#( )` is a read-only identity array literal (ADR-004).
+//!   plus `at:put:`; `#( )` is a value, never constructed at run time (§1.11, ADR-042).
 //! - Arithmetic and comparison selectors use `sendSpecial`; `super` sends use `superSend`.
 //! - Globals and class variables are binding literals read and written with the global
 //!   instructions; a class-side name declared `local`, `dynamic` or `once` is followed by a

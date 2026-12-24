@@ -444,7 +444,7 @@ SystemChange class >> classOf: anObject [
 
 { #category : #'plain data' }
 SystemChange class >> plain: anObject ifNot: aBlock [
-	"anObject as plain, immutable data, or aBlock's value: nil, true, false, an Integer, a Character, a Symbol, a String (a fresh copy, freshText:), a CompiledMethod whose source and category are plain, a read-only Array of plain data and a CodeAspect of plain fields, three levels deep at most — each told by its class, read by classOf:, never by a message to it (the second review of slice WS-MV3b)."
+	"anObject as plain, immutable data, or aBlock's value: nil, true, false, an Integer, a Character, a Symbol, a String (a fresh copy, freshText:), a CompiledMethod whose source and category are plain, an array literal or a read-only Array of plain data (answered as a read-only Array) and a CodeAspect of plain fields, three levels deep at most — each told by its class, read by classOf:, never by a message to it (the second review of slice WS-MV3b)."
 	^ self plain: anObject depth: 3 ifNot: aBlock
 ]
 
@@ -463,7 +463,7 @@ SystemChange class >> plain: anObject depth: anInteger ifNot: aBlock [
 	class == CodeAspect ifTrue: [
 		({ anObject kind. anObject className. anObject side. anObject selector. anObject package } allSatisfy: [ :each | self isPlainName: each ]) ifFalse: [ ^ aBlock value ].
 		^ anObject ].
-	(class == Array and: [ anObject isReadOnly ]) ifFalse: [ ^ aBlock value ].
+	((class == Array or: [ class == LiteralArray ]) and: [ anObject isReadOnly ]) ifFalse: [ ^ aBlock value ].
 	^ (anObject collect: [ :each | self plain: each depth: anInteger - 1 ifNot: [ ^ aBlock value ] ]) asReadOnlyCopy
 ]
 
@@ -479,7 +479,7 @@ SystemChange class >> plainText: anObject what: aDescription [
 
 { #category : #'plain data' }
 SystemChange class >> isPlainData: anObject [
-	"Whether anObject is plain data, each part told by its class without a message to it (classOf:; slice WS-MV6): nil, a Boolean, an Integer, a Character, a Symbol, a String, a ByteArray, or an Array of such — read-only or not: a request's argument crosses as a copy —, at most six levels deep. What the services take of a request's arguments, where a part of a program's own class would run its methods in their turns."
+	"Whether anObject is plain data, each part told by its class without a message to it (classOf:; slice WS-MV6): nil, a Boolean, an Integer, a Character, a Symbol, a String, a ByteArray, or an Array or LiteralArray of such — read-only or not: a request's argument crosses as a copy —, at most six levels deep. What the services take of a request's arguments, where a part of a program's own class would run its methods in their turns."
 	^ self isPlainData: anObject depth: 6
 ]
 
@@ -490,8 +490,16 @@ SystemChange class >> isPlainData: anObject depth: anInteger [
 	(anObject == nil or: [ anObject == true or: [ anObject == false ] ]) ifTrue: [ ^ true ].
 	class := self classOf: anObject.
 	(class == SmallInteger or: [ class == LargeInteger or: [ class == Character or: [ class == Symbol or: [ class == String or: [ class == ByteArray ] ] ] ] ]) ifTrue: [ ^ true ].
-	(class == Array and: [ anInteger > 0 ]) ifFalse: [ ^ false ].
+	((class == Array or: [ class == LiteralArray ]) and: [ anInteger > 0 ]) ifFalse: [ ^ false ].
 	^ anObject allSatisfy: [ :each | self isPlainData: each depth: anInteger - 1 ]
+]
+
+{ #category : #'plain data' }
+SystemChange class >> isArray: anObject [
+	"Whether anObject is an Array or an array literal (LiteralArray; ADR-042), told by its class without a message to it (classOf:)."
+	| class |
+	class := self classOf: anObject.
+	^ class == Array or: [ class == LiteralArray ]
 ]
 
 { #category : #'plain data' }
@@ -568,7 +576,7 @@ SystemChange >> withLists: someAspects [
 { #category : #accessing }
 SystemChange >> lists [
 	"The query lists (CodeAspects) of the methods a class's definition, declaration, new version or removal added, replaced or removed, a read-only Array (the class comment)."
-	^ lists ifNil: [ #() ]
+	^ lists ifNil: [ (Array new: 0) asReadOnlyCopy ]
 ]
 
 { #category : #accessing }

@@ -39,7 +39,7 @@ rewritten with `manytalk:concurrency`; tests are `manytalk:testing`.
 | lazy initialisation, mutable defaults, caches, registries in class variables | a constant, `once`, `local`, `dynamic`, or an actor | you |
 | a class-side `initialize` that stores a fresh collection | shareable data, or a form | you; the build refuses it |
 | an immutable class with `=` and `hash` | a value class | you (optional, see step 5) |
-| strings built in place, literal arrays mutated, in-place `sort:`, `Semaphore` | the kernel's forms | you |
+| strings built in place, array literals mutated or compared with an Array, in-place `sort:`, `Semaphore` | the kernel's forms | you |
 | `futureSnapshotting:` and other plan selectors, redundant snapshot names | one `under:` plan | `manytalk lint --fix` |
 
 Nothing re-creates classic behaviour for you: a compatibility parcel with classic protocols is
@@ -298,8 +298,8 @@ numbers at: 1 put: 9.
 ```
 
 Strings are values (build text with `StringBuilder`, which `WriteStream on: String new` and
-`String new writeStream` answer), literal arrays are read-only (and so are
-their copies: build a mutable Array with `Array withAll:` or a brace array), nothing sorts in place
+`String new writeStream` answer), array literals are values too (`#(1 2) = { 1. 2 }` is
+false, storing into one or its copy signals: build a mutable Array with `asArray` or a brace array), nothing sorts in place
 (`sorted`, `sorted:` answer a new Array), a Symbol never equals a String. The full list, with
 processes, time, streams and conveniences:
 [references/classic-differences.md](references/classic-differences.md). When a selector is

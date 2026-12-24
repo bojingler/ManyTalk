@@ -98,7 +98,7 @@ classes, or make them pass on the superclass as well; helpers alone are safe any
 |---|---|---|
 | `assert: aBoolean` | true | `Assertion failed` |
 | `assert: aBoolean description: aString` | true | `aString` |
-| `assert: expected equals: actual` | `expected = actual` | `Expected <expected> but was <actual>` |
+| `assert: expected equals: actual` | `expected = actual` | `Expected <expected> but was <actual>`, with the classes where the two print alike |
 | `deny: aBoolean`, `deny:description:` | false | `Denial failed`, or the description |
 | `should: aBlock`, `shouldnt: aBlock` | the block answers true, false | as `assert:`, `deny:` |
 | `should: aBlock raise: anException` | the block signals it (a class or a set, `ZeroDivide, MessageNotUnderstood`) | `Expected <it> to be signalled` |
@@ -110,6 +110,8 @@ classes, or make them pass on the superclass as well; helpers alone are safe any
   `self assert: 9 equals: square area`. (Pharo's `assert:equals:` takes the actual value first;
   here the parameters are named `expected` and `actual`.) It prints both operands only when it
   fails, so comparing large objects costs nothing while the test passes.
+- **An Array is compared with an Array**: `self assert: #(1 2) asArray equals: answer`, or `{ 1. 2 }`.
+  A bare `#(1 2)` is a value and equals no Array; the failure then names the two classes.
 - A failed assertion signals `TestFailure` and `skip:` signals `TestSkipped`: both are
   `Exception`s, not `Error`s, so a handler for `Error` inside the test never swallows them. Every
   other exception that leaves the test is an **error**.

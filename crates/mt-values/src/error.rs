@@ -228,6 +228,13 @@ pub enum CompletionError {
     /// A ScaledDecimal is not such a ratio followed by a scale from 0 to `Number::MAX_SCALE`
     /// (D175).
     InvalidScaledDecimal,
+    /// An element of a LiteralArray is none of what an array literal may hold (§1.11): a number, a
+    /// character, a symbol, a string, a byte sequence, `nil`, `true`, `false` or another array
+    /// literal, each of exactly the class of its domain.
+    NotALiteralElement {
+        /// The element's index, from 0.
+        field: usize,
+    },
 }
 
 impl From<mt_heap::CompletionError> for CompletionError {
@@ -278,6 +285,11 @@ impl fmt::Display for CompletionError {
             CompletionError::InvalidFloat => f.write_str("a Float is exactly one word"),
             CompletionError::InvalidFraction => f.write_str(
                 "not a Fraction of Integers in lowest terms with a positive denominator",
+            ),
+            CompletionError::NotALiteralElement { field } => write!(
+                f,
+                "element {} is nothing an array literal may hold: a number, a character, a symbol, a string, a byte array, nil, true, false or another array literal (§1.11)",
+                field + 1
             ),
             CompletionError::InvalidScaledDecimal => f.write_str(
                 "not a ScaledDecimal of Integers in lowest terms with a positive denominator \

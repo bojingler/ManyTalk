@@ -1005,16 +1005,14 @@ pub fn region_register_disjoint_ranges(
         return Ok(r);
     }
     let specs = call.arg(process, 0);
-    if !interp.is_instance_of_well_known(heap, specs, well_known_classes::ARRAY) {
+    if !interp.is_array(heap, specs) {
         return Ok(PrimResult::Fail);
     }
     let count = interp.logical_len(heap, specs);
     let mut parsed: Vec<(Oop, i64, i64)> = Vec::with_capacity(count);
     for i in 0..count {
         let spec = rt_slot(heap, specs, i)?;
-        if !interp.is_instance_of_well_known(heap, spec, well_known_classes::ARRAY)
-            || heap.len(spec) != 3
-        {
+        if !interp.is_array(heap, spec) || heap.len(spec) != 3 {
             return Ok(PrimResult::Fail);
         }
         let target = rt_slot(heap, spec, 0)?;
@@ -1106,7 +1104,7 @@ pub fn region_register_subregion(
         return Ok(r);
     }
     let members = call.arg(process, 0);
-    if !interp.is_instance_of_well_known(heap, members, well_known_classes::ARRAY) {
+    if !interp.is_array(heap, members) {
         return Ok(PrimResult::Fail);
     }
     let root = interp.authority.root_tag(region);
@@ -1387,9 +1385,7 @@ pub fn footprint_union(
     call: &PrimCall,
 ) -> Out {
     let footprints = call.arg(process, 0);
-    if !interp.is_instance_of_well_known(heap, footprints, well_known_classes::ARRAY)
-        || interp.logical_len(heap, footprints) == 0
-    {
+    if !interp.is_array(heap, footprints) || interp.logical_len(heap, footprints) == 0 {
         return Ok(PrimResult::Fail);
     }
     let mut ids = Vec::new();
@@ -2277,7 +2273,7 @@ impl Interpreter {
         if requests.is_null() || requests == self.nil {
             return Ok(plan);
         }
-        if !self.is_instance_of_well_known(heap, requests, well_known_classes::ARRAY) {
+        if !self.is_array(heap, requests) {
             return Err(BorrowRefusal::InvalidArgument(
                 "a plan's borrow requests are an Array of BorrowRequests",
             ));
@@ -2329,7 +2325,7 @@ impl Interpreter {
             let assigned = field(request, br::ASSIGNMENT);
             let footprint = field(request, br::FOOTPRINT);
             let names_binding = is_symbol(footprint)
-                || (self.is_instance_of_well_known(heap, footprint, well_known_classes::ARRAY)
+                || (self.is_array(heap, footprint)
                     && (0..heap.len(footprint))
                         .any(|i| is_symbol(rt_slot(heap, footprint, i).unwrap_or(Oop::NULL))));
             if names_binding {
@@ -2378,9 +2374,7 @@ impl Interpreter {
                         "exclusiveEach: lends one footprint per child: use forkAll:under: or a parallel collection",
                     ));
                 }
-                if !self.is_instance_of_well_known(heap, footprint, well_known_classes::ARRAY)
-                    || heap.len(footprint) != positions as usize
-                {
+                if !self.is_array(heap, footprint) || heap.len(footprint) != positions as usize {
                     return Err(BorrowRefusal::InvalidArgument(
                         "exclusiveEach: needs exactly one footprint per child or position",
                     ));

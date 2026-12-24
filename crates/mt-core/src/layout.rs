@@ -118,7 +118,15 @@ use crate::Format;
 /// another meaning; slice WS-M1). The loader compares the format, so that an image of format 1 —
 /// every image of a layout below 12 — is refused with the remedy and none is misread; it is
 /// rebuilt from its sources. The bytecode version stays 2.
-pub const RUNTIME_LAYOUT_VERSION: u16 = 12;
+///
+/// 14 since array literals are values (ADR-042; spec §1.11), with **image format 3**; 13 is not used
+/// on this line of versions. `LiteralArray` is appended to the well-known classes
+/// ([`well_known_classes::LITERAL_ARRAY`]), and the literal of an array in a literal frame is a
+/// completed value of that class where it was a read-only `Array`. The loader compares the format, so
+/// that an image of format 2, whose literals would keep their old meaning, is refused with the
+/// remedy. No slot index, object size, header bit or format kind changed; the bytecode version
+/// stays 2.
+pub const RUNTIME_LAYOUT_VERSION: u16 = 14;
 
 /// Ownership tags (H1 LEAF_SUBDIVISION, ADR-002) of the objects an image contains. `0` is
 /// runtime-protected and `1` a completed value (`crate::Tag`); this is the first ordinary
@@ -326,8 +334,11 @@ pub mod well_known_classes {
     /// `SharedRegion` (ADR-019 J.1; §4.14.5): the boundary-shareable capability to allocate into a
     /// shared region of ordinary objects ([`super::shared_region`]).
     pub const SHARED_REGION: usize = 75;
+    /// `LiteralArray` (ADR-042 B; §1.11): the value class of array literals, the privileged
+    /// `#literalArray` domain's one member; layout version 14. Named only through this constant.
+    pub const LITERAL_ARRAY: usize = 76;
     /// Number of well-known classes.
-    pub const COUNT: usize = 76;
+    pub const COUNT: usize = 77;
 
     /// Corpus class name at each position.
     pub const NAMES: [&str; COUNT] = [
@@ -407,6 +418,7 @@ pub mod well_known_classes {
         "TransactionFailure",
         "AccessSuspended",
         "SharedRegion",
+        "LiteralArray",
     ];
 }
 
@@ -1714,7 +1726,9 @@ mod tests {
         assert_eq!(NAMES[TRANSACTION_FAILURE], "TransactionFailure");
         assert_eq!(NAMES[ACCESS_SUSPENDED], "AccessSuspended");
         assert_eq!(NAMES[SHARED_REGION], "SharedRegion");
-        assert_eq!(COUNT, 76);
+        // Layout version 14 appended the class of array literals (ADR-042 B).
+        assert_eq!(NAMES[LITERAL_ARRAY], "LiteralArray");
+        assert_eq!(COUNT, LITERAL_ARRAY + 1);
         let mut sorted = NAMES.to_vec();
         sorted.sort_unstable();
         sorted.dedup();
@@ -2031,7 +2045,6 @@ mod tests {
         // prefix, then its five fields; a SharedRegion is four runtime-protected slots; the
         // well-known classes 73-75 follow ScopeStateError.
         const { assert!(RUNTIME_LAYOUT_VERSION >= 7) };
-        assert_eq!(well_known_classes::COUNT, 76);
         assert_eq!(
             well_known_classes::TRANSACTION_FAILURE,
             well_known_classes::SCOPE_STATE_ERROR + 1
@@ -2095,7 +2108,6 @@ mod tests {
             class_object::CLASS_VARIABLES
         );
         assert_eq!(class_object::SLOT_COUNT, 16);
-        assert_eq!(well_known_classes::COUNT, 76);
     }
 
     #[test]
@@ -2117,7 +2129,6 @@ mod tests {
             Some((Format::Ephemeron, 2))
         );
         assert_eq!(class_object::SLOT_COUNT, 16);
-        assert_eq!(well_known_classes::COUNT, 76);
     }
 
     #[test]
@@ -2128,7 +2139,22 @@ mod tests {
         assert_eq!(crate::Header0::RESIZED, 1 << 7);
         assert_eq!(crate::Header0::RESERVED_MASK, 1 << 6);
         assert_eq!(class_object::SLOT_COUNT, 16);
-        assert_eq!(well_known_classes::COUNT, 76);
+    }
+
+    #[test]
+    fn layout_version_14_appends_the_class_of_array_literals_and_moves_nothing() {
+        // ADR-042 B: one position after the others; no slot index, header bit or format kind.
+        assert_eq!(RUNTIME_LAYOUT_VERSION, 14);
+        assert_eq!(
+            well_known_classes::LITERAL_ARRAY,
+            well_known_classes::SHARED_REGION + 1
+        );
+        assert_eq!(
+            well_known_classes::COUNT,
+            well_known_classes::LITERAL_ARRAY + 1
+        );
+        assert_eq!(class_object::SLOT_COUNT, 16);
+        assert_eq!(crate::Header0::RESERVED_MASK, 1 << 6);
     }
 
     #[test]
@@ -2136,7 +2162,7 @@ mod tests {
         // ADR-038 B (slice WS-S1): special object 5 gains TOMBSTONES after its two slots, whose
         // places stay; its SYMBOLS array is hashed, a tombstone the SmallInteger 0. No header bit,
         // class object slot or well-known class moved.
-        assert_eq!(RUNTIME_LAYOUT_VERSION, 12);
+        const { assert!(RUNTIME_LAYOUT_VERSION >= 12) };
         assert_eq!(
             [
                 symbol_table::SYMBOLS,
@@ -2149,7 +2175,6 @@ mod tests {
         );
         assert_eq!(symbol_table::TOMBSTONE, 0);
         assert_eq!(class_object::SLOT_COUNT, 16);
-        assert_eq!(well_known_classes::COUNT, 76);
     }
 
     #[test]
@@ -2163,7 +2188,6 @@ mod tests {
             Some(Format::Bytes)
         );
         assert_eq!(class_object::SLOT_COUNT, 16);
-        assert_eq!(well_known_classes::COUNT, 76);
     }
 
     #[test]

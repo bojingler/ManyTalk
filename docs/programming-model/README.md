@@ -57,6 +57,9 @@ Beside the numbered examples, [Work over a receiver in another process](work-ove
 documents a corpus idiom (slice A13, `ExampleWorkOverAReceiver`): why `[ self compute ] future`
 is refused, what the compiler and the runtime say about it, and the three forms to write instead.
 
+[Array literals and Arrays](array-literals.md) says what `#(1 2)` is, what a comparison with an Array
+answers, and what to write (§1.11; ADR-042; `ArrayLiteralTest` in `corpus/Conformance-Values/`).
+
 | # | Example | Stage | Milestone | Status |
 |---|---|---|---|---|
 | 1 | [Why storing a child-private allocation into a borrowed parent structure may fail](01-private-node-in-borrowed-slot.md) | 4 | M4 | executable (`Example01PrivateNodeInBorrowedSlot`, under private allocation) |

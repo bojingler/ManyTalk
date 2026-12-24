@@ -215,7 +215,7 @@ that defines the selector and its package.
 | `~=` | present | the runtime; no class defines it (§1.7.4) | — |
 | `~~` | present | the runtime; no class defines it (§1.7.4) | — |
 | `class` | present | `Object` (Kernel-Objects) | — |
-| `copy` | different | `Object`, `ValueObject`, `IdentityObject` (Kernel-Objects); a value answers itself, as ANSI's identity objects do; a read-only literal array answers itself too, still read-only (row 2); a region-0 or shared region's object is copied inside `Transaction atomic:`, one consistent state (slice WS-K72, D178), and the `Kernel-Shared` facilities answer a snapshot (`SharedDictionary`, a `Dictionary`) or refuse (compatibility row 51) | — |
+| `copy` | different | `Object`, `ValueObject`, `IdentityObject` (Kernel-Objects); a value answers itself, as ANSI's identity objects do; an array literal, a value (ADR-042), and a read-only Array answer themselves too (row 2); a region-0 or shared region's object is copied inside `Transaction atomic:`, one consistent state (slice WS-K72, D178), and the `Kernel-Shared` facilities answer a snapshot (`SharedDictionary`, a `Dictionary`) or refuse (compatibility row 51) | — |
 | `doesNotUnderstand:` | present | `Object` (Kernel-Objects) | — |
 | `error:` | present | `Object` (Kernel-Objects) | — |
 | `hash` | present | `IdentityObject` (Kernel-Objects); `SequenceableCollection` (Kernel-Collections); a value compares by its fields, an identity object by identity (§1.7.4) | — |

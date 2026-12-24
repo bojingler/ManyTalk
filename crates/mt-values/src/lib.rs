@@ -6,7 +6,8 @@
 //! value), §1.4 (embedded identity references contribute identity, direct value graph acyclic),
 //! §1.5 (floating-point values and reflexive `=`), §1.7 (declarative values: validated
 //! descriptors, fresh nominal domains, runtime-derived keys, enforced equality, derived hashing),
-//! §1.8 (the privileged numeric, text, symbol, bytes and character domains), §1.9 (completion
+//! §1.8 (the privileged numeric, text, symbol, bytes and character domains), §1.11 (array
+//! literals, a domain of their own: elements compared in order; ADR-042), §1.9 (completion
 //! validation and the constraint vocabulary), §1.10 (descriptors are immutable; a changed
 //! declaration is a new class), §2.4 (identity contributions are the definitive identity
 //! hashes). ADR-001 fixes where the semantic hash lives (H1 `IDENT_HASH`, written once by
@@ -135,6 +136,14 @@ pub struct KnownClasses {
     pub scaled_decimal: Option<ClassIndex>,
     /// `Character` (`#character`, immediate).
     pub character: ClassIndex,
+    /// `LiteralArray` (`#literalArray`, pointer elements and no named field; §1.11).
+    pub literal_array: ClassIndex,
+    /// `UndefinedObject`, whose instance `nil` an array literal may hold (§1.11).
+    pub undefined_object: ClassIndex,
+    /// `True`, for the same reason.
+    pub true_class: ClassIndex,
+    /// `False`, for the same reason.
+    pub false_class: ClassIndex,
 }
 
 impl KnownClasses {
@@ -158,9 +167,19 @@ impl KnownClasses {
             Some(PrivilegedDomain::Bytes)
         } else if class == self.character {
             Some(PrivilegedDomain::Character)
+        } else if class == self.literal_array {
+            Some(PrivilegedDomain::LiteralArray)
         } else {
             None
         }
+    }
+
+    /// Whether an array literal may hold an instance of `class` (§1.11): a number, a character, a
+    /// symbol, a string, a byte sequence, `nil`, `true`, `false` or another array literal. By
+    /// exact class: a subclass of one of them is no member of its domain (§1.7.2).
+    pub fn is_literal_element(&self, class: ClassIndex) -> bool {
+        self.privileged_domain_of(class).is_some()
+            || [self.undefined_object, self.true_class, self.false_class].contains(&class)
     }
 
     /// These known classes with `scaled_decimal` found in `heap`'s class table: the one class,

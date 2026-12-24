@@ -430,7 +430,7 @@ fn a_scripted_client_in_both_eras_over_real_pipes_and_the_end_of_input_stop() {
         info.contains("\"transport\":\"stdio\"") && info.contains("\"era\":\"modern\""),
         "{info}"
     );
-    assert!(info.contains("\"imageFormat\":2"), "{info}");
+    assert!(info.contains("\"imageFormat\":3"), "{info}");
     let opened = mcp.ask(4, &modern_call(4, "open_workspace", r#"{"name":"pipes"}"#));
     let handle = handle_of(&opened);
     let evaluated = mcp.ask(

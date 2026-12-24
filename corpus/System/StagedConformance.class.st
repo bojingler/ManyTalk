@@ -59,7 +59,7 @@ the revision requires and the image does not meet yet is in deviations.
   11 on x86_64 (ADR-024; the owner's decision D52), each with its archive and one image format, the
   same bytes on both; ARM64 Windows builds from source and is not tested; mt-net refuses every
   address but loopback (M10: Linux; remote access when requested, ADR-008);
-- paths, leftOut, deviations: Arrays of Symbols (R-21.1-10; Conformance, §34.3) — the implementation
+- paths, leftOut, deviations: array literals of Symbols (R-21.1-10; Conformance, §34.3) — the implementation
   paths and variants of §34.3 that ManyTalk uses; the optional facilities it does not provide and
   the variants it does not use; the requirements it does not meet yet. The last two are the names
   that the matrix's rows of stages 9 and 10 wait for (tools/tests/test_spec_matrix.py compares

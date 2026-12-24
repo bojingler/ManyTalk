@@ -261,14 +261,14 @@ PackageManager class >> isPlainDefinition: anObject [
 
 { #category : #testing }
 PackageManager class >> isPlainDeep: anObject depth: anInteger [
-	"Whether anObject is plain data at most anInteger levels deep, each told by its class (slice WS-MV6): nil, a Boolean, a number, a Character, a Symbol, a String, a ByteArray; an Array, an Association, a ClassDefinition, a VariableDeclaration, an EscapeSchemaDefinition or an ExportProjectionDefinition — what a header's definition holds — of such."
+	"Whether anObject is plain data at most anInteger levels deep, each told by its class (slice WS-MV6): nil, a Boolean, a number, a Character, a Symbol, a String, a ByteArray; an Array, a LiteralArray, an Association, a ClassDefinition, a VariableDeclaration, an EscapeSchemaDefinition or an ExportProjectionDefinition — what a header's definition holds — of such."
 	| class |
 	(anObject == nil or: [ anObject == true or: [ anObject == false ] ]) ifTrue: [ ^ true ].
 	class := SystemChange classOf: anObject.
 	({ SmallInteger. LargeInteger. Character. Symbol. String. ByteArray } includes: class) ifTrue: [ ^ true ].
 	((Behavior nameOf: class) == #Float and: [ (Smalltalk at: #Float ifAbsent: [ nil ]) == class ]) ifTrue: [ ^ true ].
 	anInteger > 0 ifFalse: [ ^ false ].
-	class == Array ifTrue: [ ^ anObject allSatisfy: [ :each | self isPlainDeep: each depth: anInteger - 1 ] ].
+	(class == Array or: [ class == LiteralArray ]) ifTrue: [ ^ anObject allSatisfy: [ :each | self isPlainDeep: each depth: anInteger - 1 ] ].
 	class == Association ifTrue: [ ^ (self isPlainDeep: anObject key depth: anInteger - 1) and: [ self isPlainDeep: anObject value depth: anInteger - 1 ] ].
 	({ ClassDefinition. VariableDeclaration. EscapeSchemaDefinition. ExportProjectionDefinition } includes: class) ifFalse: [ ^ false ].
 	1 to: class instanceVariableNames size do: [ :index |
@@ -440,8 +440,8 @@ PackageManager class >> apply: aCodeChange origin: anOriginOrNil writer: aWriter
 { #category : #testing }
 PackageManager class >> isExpectationList: anObject [
 	"Whether anObject is a list of expectations by target — the one form PackageManager's turn compares for a write's base, the MCP endpoint's and the browser's class pane's alike (the review of slice WS-MV3, carried over from WS-MV2's review, m5; ADR-035 K.3, K.4 item 3): an Array of entries { target key. state's text } or, for a class, { target key. state's text. comment }, all Strings, the key as keyOfChange: writes it. A class pane's base { state. comment } of slice WS-MV2 is the entry { 'class <name>'. state. comment } (ToolSession >> classBaseOf:class:)."
-	^ (anObject isKindOf: Array) and: [ anObject allSatisfy: [ :each |
-		(each isKindOf: Array) and: [ (each size = 2 or: [ each size = 3 ]) and: [ each allSatisfy: [ :part | part isKindOf: String ] ] ] ] ]
+	^ anObject isArray and: [ anObject allSatisfy: [ :each |
+		each isArray and: [ (each size = 2 or: [ each size = 3 ]) and: [ each allSatisfy: [ :part | part isKindOf: String ] ] ] ] ]
 ]
 
 { #category : #'accessing classes' }
@@ -622,7 +622,7 @@ PackageManager class >> sendersOf: aSymbol [
 	Symbol they push, perform: #foo, which the frame does not tell apart —, as a read-only Array of
 	read-only { className. side. selector } triples sorted by name, side and selector (ADR-022 J row
 	7; slice WS-E9.1): a request, the index's methods walked in the turn that answers it
-	(CompiledMethod >> literals, ADR-021 B.2). A Symbol inside a literal Array (#(#a #b)) is data and
+	(CompiledMethod >> literals, ADR-021 B.2). A Symbol inside an array literal (#(#a #b)) is data and
 	not looked into; a send the compiler inlines (ifTrue: with a literal block) or makes with the
 	instruction sendSpecial (+, =, ==, ...) names no literal, so its senders are not found here —
 	ToolSession >> selectorKindOf: names those selectors. InvalidArgument for anything but a Symbol;
@@ -757,7 +757,7 @@ PackageManager class >> superclassNameOf: aClass [
 PackageManager class >> instanceVariablesOf: aClass [
 	"The instance variables a header declares for the class: an identity class's own, none for a
 	value class (a value declares its slots as #fields)."
-	(Behavior isValueClass: aClass) ifTrue: [ ^ #() ].
+	(Behavior isValueClass: aClass) ifTrue: [ ^ Array new: 0 ].
 	^ ((Behavior instanceVariableNamesOf: aClass) collect: [ :each | each asSymbol ]) asArray
 ]
 
@@ -766,7 +766,7 @@ PackageManager class >> fieldsOf: aClass [
 	"A value class's fields, as Symbols; none for an identity or abstract value class."
 	| descriptor |
 	descriptor := (Behavior isValueClass: aClass) ifTrue: [ Behavior valueDescriptorOf: aClass ] ifFalse: [ nil ].
-	descriptor isNil ifTrue: [ ^ #() ].
+	descriptor isNil ifTrue: [ ^ Array new: 0 ].
 	^ (descriptor fieldNames collect: [ :each | each asSymbol ]) asArray
 ]
 
@@ -774,7 +774,7 @@ PackageManager class >> fieldsOf: aClass [
 PackageManager class >> equalityKeyOf: aClass [
 	| descriptor |
 	descriptor := (Behavior isValueClass: aClass) ifTrue: [ Behavior valueDescriptorOf: aClass ] ifFalse: [ nil ].
-	descriptor isNil ifTrue: [ ^ #() ].
+	descriptor isNil ifTrue: [ ^ Array new: 0 ].
 	^ (descriptor equalityKeyNames collect: [ :each | each asSymbol ]) asArray
 ]
 
@@ -783,7 +783,7 @@ PackageManager class >> constraintsOf: aClass [
 	"The declared constraints of a value class as { field. constraint } pairs sorted by field."
 	| descriptor pairs |
 	descriptor := (Behavior isValueClass: aClass) ifTrue: [ Behavior valueDescriptorOf: aClass ] ifFalse: [ nil ].
-	descriptor isNil ifTrue: [ ^ #() ].
+	descriptor isNil ifTrue: [ ^ Array new: 0 ].
 	pairs := OrderedCollection new.
 	descriptor fieldNames with: descriptor constraints do: [ :field :constraint |
 		constraint isNil ifFalse: [ pairs add: (Array with: field asSymbol with: constraint asSymbol) ] ].
@@ -1897,7 +1897,7 @@ PackageManager >> versionOf: aClass [
 { #category : #'accessing packages' }
 PackageManager >> classNamesInPackage: aSymbol [
 	"A request: the sorted names of the classes bound to their names whose package is aSymbol; none for a name that is no text (slice WS-MV6)."
-	(self isPlainName: aSymbol) ifFalse: [ ^ #() ].
+	(self isPlainName: aSymbol) ifFalse: [ ^ (Array new: 0) asReadOnlyCopy ].
 	^ ((self classesInPackage: aSymbol) collect: [ :each | (Behavior nameOf: each) asSymbol ]) asArray sorted asReadOnlyCopy
 ]
 
@@ -2057,7 +2057,7 @@ PackageManager >> implementorsOf: aSymbol [
 	whose own method dictionary holds aSymbol, from the index made exact first (validIndex), sorted
 	by name, the instance side first, read-only."
 	| pairs |
-	(self isPlainName: aSymbol) ifFalse: [ ^ #() ].
+	(self isPlainName: aSymbol) ifFalse: [ ^ (Array new: 0) asReadOnlyCopy ].
 	self validIndex.
 	pairs := OrderedCollection new.
 	(instanceImplementors at: aSymbol ifAbsent: [ #() ]) do: [ :name | pairs add: (Array with: name with: #instance) asReadOnlyCopy ].
@@ -2072,8 +2072,8 @@ PackageManager >> sendersOf: aSymbol [
 	once (literalsOf:include:), the walk bracketed by the epoch and repeated when a modification
 	came between, at most walkAttempts times, so that the answer is one moment's."
 	| var answer |
-	(self isPlainName: aSymbol) ifFalse: [ ^ #() ].
-	answer := #().
+	(self isPlainName: aSymbol) ifFalse: [ ^ (Array new: 0) asReadOnlyCopy ].
+	answer := (Array new: 0) asReadOnlyCopy.
 	1 to: self class walkAttempts do: [ :attempt |
 		| epoch triples |
 		self validIndex.
@@ -2110,7 +2110,7 @@ PackageManager >> senders: aSymbol on: aSide in: anIndex into: triples [
 PackageManager >> literalsOf: aCompiledCode include: aSymbol [
 	"Whether the literal frame of aCompiledCode — a CompiledMethod or a CompiledBlock —, or of one
 	of its blocks, nested ones included, holds aSymbol (CompiledMethod >> literals, a fresh copy of
-	the frame, ADR-021 B.2: immediates, values, binding objects, the CompiledBlocks, literal Arrays,
+	the frame, ADR-021 B.2: immediates, values, binding objects, the CompiledBlocks, LiteralArrays,
 	which are data and not looked into)."
 	aCompiledCode literals do: [ :each |
 		each == aSymbol ifTrue: [ ^ true ].
@@ -2252,7 +2252,7 @@ PackageManager >> classesOfPackage: aSymbolOrNil [
 	however many retired versions the package has, no class but a live one is visited. Nothing for
 	a name that is no text."
 	| name live |
-	(aSymbolOrNil == nil or: [ self isPlainName: aSymbolOrNil ]) ifFalse: [ ^ #(false #() #()) ].
+	(aSymbolOrNil == nil or: [ self isPlainName: aSymbolOrNil ]) ifFalse: [ ^ { false. (Array new: 0) asReadOnlyCopy. (Array new: 0) asReadOnlyCopy } asReadOnlyCopy ].
 	name := aSymbolOrNil == nil ifTrue: [ nil ] ifFalse: [ aSymbolOrNil asSymbol ].
 	self validRetiredIndex.
 	live := (self classesInPackage: name) collect: [ :each | { each. self versionOf: each } asReadOnlyCopy ].
@@ -2361,7 +2361,7 @@ PackageManager >> rowsOfPackage: aSymbolOrNil [
 	after the walk, and kept so, so that a walk reads no more of a class than whether its name is
 	bound to it and its package, and a row is read once whichever way its class came in."
 	| rows |
-	rows := retired at: aSymbolOrNil ifAbsent: [ ^ #() ].
+	rows := retired at: aSymbolOrNil ifAbsent: [ ^ (Array new: 0) asReadOnlyCopy ].
 	1 to: rows size do: [ :index |
 		(Behavior isClass: (rows at: index)) ifTrue: [ rows at: index put: (self retiredRowOf: (rows at: index)) ] ].
 	^ rows asArray asReadOnlyCopy

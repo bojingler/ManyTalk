@@ -775,6 +775,7 @@ mod tests {
                 fraction: None,
                 character: None,
                 scaled_decimal: None,
+                literal_array: None,
             })
             .unwrap();
         let nil = b.oop(known.nil).unwrap();

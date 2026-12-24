@@ -207,6 +207,13 @@ Collection >> asArray [
 ]
 
 { #category : #converting }
+Collection >> asLiteralArray [
+	"The LiteralArray with my elements, == to the literal written with them; ValueConstructionError
+	when one of them is nothing a literal may hold (spec §1.11), such as an Array."
+	^ LiteralArray withAll: self
+]
+
+{ #category : #converting }
 Collection >> asOrderedCollection [
 	^ OrderedCollection withAll: self
 ]

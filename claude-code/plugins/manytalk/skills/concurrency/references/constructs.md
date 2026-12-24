@@ -149,7 +149,7 @@ What enters a child beyond its immutable bindings travels in the operation's one
 | `aBlock futureUnder: (CapturePlan snapshotting: #(total))` | `aBlock futureUnder: #(total)` |
 | `CapturePlan build: [ :plan \| plan snapshot: #total; readOnly: aFootprint ]` | `#(total) asCapturePlan , (BorrowRequest readOnly: aFootprint)` |
 
-A literal Array of Symbols in the `under:` position is compiled to the plan once. `,` composes
+An array literal of Symbols in the `under:` position is compiled to the plan once. `,` composes
 (start from a plan or a request, since an Array's own `,` concatenates Arrays). A snapshot reads
 the `var` cell once, when the operation is accepted; the child works on a private copy, and
 neither side sees the other's later assignments. Futures, tasks, generators and safe callables

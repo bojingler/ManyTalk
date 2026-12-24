@@ -338,7 +338,7 @@ IdentityEqualityTest >> testNotEqualNeedsABoolean [
 				done add: #failed.
 				self assert: (e isKindOf: Error).
 				e return: e messageText ].
-		self assert: #(#equal #failed) equals: done asArray.
+		self assert: #(#equal #failed) asArray equals: done asArray.
 		self assert: (text includesSubstring: '~= needs a Boolean') description: text printString.
 		self should: [ wrapper perform: #~= with: other ] raise: Error.
 		self should: [ [ wrapper ~= other ] on: Error do: [ :e | e resume: true ] ] raise: Error.
@@ -470,7 +470,7 @@ IdentityEqualityTest >> testAClassIsAnIdentityObject [
 	self assert: first = first.
 	self assert: 1 equals: (Set with: first with: first) size.
 	self assert: 2 equals: (Set with: first with: second) size.
-	{ 42. nil. 'text'. (first fromFields: #(1 2)) } do: [ :value |
+	{ 42. nil. 'text'. #(1 2). (first fromFields: #(1 2)) } do: [ :value |
 		self assert: value isValue.
 		self deny: value class isValue.
 		self deny: value class = value ].

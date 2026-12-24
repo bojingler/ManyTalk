@@ -10,7 +10,8 @@ and image save. They hold the object's branch (identity or value), its completio
 class and size, its identity hash and its ownership tag; immediates are tagged words instead.
 [ADR-001](../adr/ADR-001-object-header-ids-hashes.md) governs the layout, amended by ADR-016 §2
 (reference-free values), ADR-021 E.4 b (the ASCII kind), ADR-023 D.1–D.2 (ephemerons, the weak
-format) and the administrator's decision D205 (the resized mark; slice WS-PF6).
+format) and the administrator's decision D205 (the resized mark; slice WS-PF6);
+[ADR-042](../adr/ADR-042-array-literals-are-values.md) governs the array literals' domain.
 
 ## The two header words
 
@@ -154,3 +155,10 @@ shared and may nest as deep as memory allows, so the walk goes one of two ways, 
 Working storage that cannot be reserved is an error (`ComparisonExhausted`), which the interpreter
 makes the existing out-of-memory of (`VmError::Allocation`): it ends the process, not the program. A
 comparison is one step of its process, without a safepoint, as every primitive that only reads.
+
+**Array literals** (§1.11; ADR-042) are the sixth privileged domain, `#literalArray`, claimed by the
+known class `LiteralArray`: format `Pointers`, branch value, tag 1, one slot for each element. Two of
+one length are compared by their elements, in either relation; every other pair is different, a
+mutable `Array` with the same elements included. The hash mixes the elements' semantic hashes and
+their number. Completion checks each element's exact class and completion, so every member is
+reference-free (ADR-016 §2).

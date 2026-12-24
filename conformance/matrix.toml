@@ -2283,8 +2283,8 @@ text = "two array literals with the same elements being `=` and `==` with equal 
 source = "spec/foundation_specification.md:14707"
 class = "B"
 stage = 1
-tests = []
-status = "missing"
+tests = ["Conformance-Values.ArrayLiteralTest>>testLiteralsWithEqualElementsAreOneValue"]
+status = "planned"
 
 [[requirement]]
 id = "F-34.3-372"
@@ -2293,8 +2293,8 @@ text = "an array literal and a mutable array with the same elements being neithe
 source = "spec/foundation_specification.md:14708"
 class = "B"
 stage = 1
-tests = []
-status = "missing"
+tests = ["Conformance-Values.ArrayLiteralTest>>testAResultCollectionEqualsNoLiteral"]
+status = "planned"
 
 [[requirement]]
 id = "F-34.3-373"
@@ -2303,8 +2303,8 @@ text = "an array literal passing a process boundary and an actor boundary as dat
 source = "spec/foundation_specification.md:14709"
 class = "B"
 stage = 1
-tests = []
-status = "missing"
+tests = ["Conformance-Values.ArrayLiteralTest>>testALiteralCrossesEveryBoundaryAsItself"]
+status = "planned"
 notes = "The clause on instance enumeration has no subject: ManyTalk provides none (§28.4 requires it only where a corpus offers it)."
 
 [[requirement]]
@@ -2314,8 +2314,8 @@ text = "a brace expression answering a new mutable array at each evaluation, in 
 source = "spec/foundation_specification.md:14710"
 class = "B"
 stage = 1
-tests = []
-status = "missing"
+tests = ["Conformance-Values.ArrayLiteralTest>>testABraceExpressionMakesANewArrayEachTime"]
+status = "planned"
 
 [[requirement]]
 id = "F-34.3-375"
@@ -2324,8 +2324,8 @@ text = "the core equality domains remaining distinct: `#abc = 'abc'`, `$a = 'a'`
 source = "spec/foundation_specification.md:14711"
 class = "B"
 stage = 1
-tests = []
-status = "missing"
+tests = ["Conformance-Values.ArrayLiteralTest>>testTheCoreDomainsStayDistinct"]
+status = "planned"
 
 [[requirement]]
 id = "F-34.3-376"
@@ -2334,8 +2334,8 @@ text = "a mutable string builder as an identity object: two builders with the sa
 source = "spec/foundation_specification.md:14712"
 class = "B"
 stage = 1
-tests = []
-status = "missing"
+tests = ["Conformance-Values.ArrayLiteralTest>>testAStringBuilderIsAnIdentityObject"]
+status = "planned"
 
 [[requirement]]
 id = "F-34.3-377"

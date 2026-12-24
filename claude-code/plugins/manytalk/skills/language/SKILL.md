@@ -40,6 +40,7 @@ The detail, with more examples:
 | `\| x \|` is a mutable cell | `\| x \|` is bound exactly once | `\| var x \|` for a cell, `\| x := (expr) \|` to bind at the start |
 | a block shares its temporaries with any process | bindings cross by copy; a `var` cell only under a plan | bind the value first, or `futureUnder: #(x)` |
 | `=` and `hash` methods on an immutable class | a value class: the runtime compares the declared fields | `#kind : #value` with `#fields`; no `=`, `hash` or `new` |
+| `#(1 2) = { 1. 2 }`, `(x collect: […]) = #(1 2)` are true | false, without an error: `#( )` is a value, never equal to a mutable Array | `… = { 1. 2 }`, `… = #(1 2) asArray`, or `… asLiteralArray = #(1 2)` |
 | class variables assignable anywhere, lazy `ifNil:` | constants, sealed after the class-side `initialize` | compute in `initialize`, or declare `var`, `local`, `dynamic`, `once` |
 | `Smalltalk at: #Foo put: x`, assignable globals | every global is sealed | a constant, a `var` class variable, or a service (an actor) |
 | redefining a class changes it in place | a layout change is a new version; old instances keep the old class | `classify_class`, then `define_class` with `newVersion` |
@@ -72,6 +73,22 @@ actor that made it (`manytalk:concurrency`). `isValue` tells them apart.
 Object subclasses
 "=> #(IdentityObject ValueObject)"
 ```
+
+**`#( )` is a value, `{ }` makes an Array.** An array literal is a `LiteralArray`: any two with the same
+elements are `=` and `==`, nothing stores into one, and it crosses into every process. A brace
+expression, and what `collect:`, `select:`, `,` or `asArray` answers, is a new mutable `Array`. The two
+print alike and are **never equal**, and nothing signals when they are compared:
+
+```smalltalk run
+| doubled |
+doubled := #(1 2) collect: [ :each | each * 2 ].
+{ #(2 4) == #(2 4). doubled = #(2 4). doubled = { 2. 4 }. doubled asLiteralArray = #(2 4) }
+"=> #(true false true true)"
+```
+
+So a test compares an Array with an Array: `self assert: #(2 4) asArray equals: doubled`. For a literal
+of literals write `{ #(1 2) asArray. #(3 4) asArray }`. Ask `isArray` (true of both), not `isKindOf:
+Array`.
 
 A header naming `Object` as the superclass is refused everywhere: `manytalk build` reports
 "`Basket` is a direct subclass of `Object`; §1 allows only `ValueObject` and `IdentityObject`",
@@ -196,8 +213,8 @@ f := [ total := total + 1. total ] futureUnder: #(total).
 The snapshot is the child's own cell: its store never reaches the parent's `total`. Every
 operation that starts work elsewhere has a plain form and **one** form whose last keyword is
 `under:` (`futureUnder:`, `Task execute:under:`, `asSafeCallableUnder:`, `Generator on:under:`,
-`scope fork:under:`, `parallelCollect:under:`). Its argument is one plan: a `CapturePlan`, or a
-literal Array of Symbols as the snapshot shorthand; borrows and allocation requests compose with
+`scope fork:under:`, `parallelCollect:under:`). Its argument is one plan: a `CapturePlan`, or an
+array literal of Symbols as the snapshot shorthand; borrows and allocation requests compose with
 `,`. Never put a facet in the selector (`futureSnapshotting:` is the specification's illustration;
 `manytalk lint --fix` rewrites it) and never name a binding in a plan (redundant: the lint reports
 it). Which construct fits which job, borrows and leases: `manytalk:concurrency`.

@@ -1150,12 +1150,12 @@ McpEndpoint >> textOfError: anErrorDictionary [
 	| text |
 	text := StringBuilder new.
 	text nextPutAll: (anErrorDictionary at: 'tag' ifAbsent: [ 'error' ]) asString; nextPutAll: ': '; nextPutAll: (anErrorDictionary at: 'text' ifAbsent: [ '' ]) asString.
-	((anErrorDictionary at: 'stack' ifAbsent: [ nil ]) isKindOf: Array) ifTrue: [
+	(anErrorDictionary at: 'stack' ifAbsent: [ nil ]) isArray ifTrue: [
 		(anErrorDictionary at: 'stack') do: [ :frame |
 			text nextPutAll: '
   in '; nextPutAll: (frame at: 'className' ifAbsent: [ '?' ]) asString; nextPutAll: ' >> '; nextPutAll: (frame at: 'selector' ifAbsent: [ '?' ]) asString.
 			(frame at: 'isBlock' ifAbsent: [ false ]) == true ifTrue: [ text nextPutAll: ' [] in a block' ] ] ].
-	((anErrorDictionary at: 'warnings' ifAbsent: [ nil ]) isKindOf: Array) ifTrue: [
+	(anErrorDictionary at: 'warnings' ifAbsent: [ nil ]) isArray ifTrue: [
 		(anErrorDictionary at: 'warnings') do: [ :each | text nextPutAll: '
 warning: '; nextPutAll: each asString ] ].
 	^ text contents
@@ -1284,7 +1284,7 @@ McpEndpoint >> takeBrowserAnswer: anItem [
 	"The browser page's answer { number. #yes, #no or — since slice WS-MV7, D145 — #grant. session number } to one of my approvals (D142; slice WS-MV3b), or its revocation of a grant { number. #revoke. session number } (revokeGrant:by:), settled by the one path every answer takes: an approval task resumed (resumeTask:decision:answer:by:), a held call — the legacy era's, a 2026-07-28 retry held for the page — applied or declined at once (settle:decision:answer:for:), and an approval no call holds — Claude Code's dialog still open — decided for the retry that names it, or the model's call that matches it (answeredApprovalOf:). An approval already decided, gone or unknown is passed over: the first answer decides. Answers whether one was settled."
 	| approval decision who task call |
 	"Since slice WS-MV6 plain data alone, told by class (SystemChange class >> isPlainData:)."
-	((SystemChange classOf: anItem) == Array and: [ anItem size = 3 ]) ifFalse: [ ^ false ].
+	((SystemChange isArray: anItem) and: [ anItem size = 3 ]) ifFalse: [ ^ false ].
 	(SystemChange isPlainData: anItem) ifFalse: [ ^ false ].
 	((SystemChange classOf: (anItem at: 1)) == SmallInteger and: [ (SystemChange classOf: (anItem at: 3)) == SmallInteger ]) ifFalse: [ ^ false ].
 	(anItem at: 2) == #revoke ifTrue: [ ^ self revokeGrant: (anItem at: 1) by: (anItem at: 3) ].
@@ -1728,7 +1728,7 @@ McpEndpoint >> completeEvaluation: aCall [
 	text nextPutAll: '
 (a '; nextPutAll: (result at: 'className' ifAbsent: [ '?' ]) asString; nextPutAll: ')'.
 	(result at: 'object' ifAbsent: [ nil ]) ifNotNil: [ :handle | text nextPutAll: ', handle '; nextPutAll: handle printString ].
-	((result at: 'warnings' ifAbsent: [ nil ]) isKindOf: Array) ifTrue: [
+	(result at: 'warnings' ifAbsent: [ nil ]) isArray ifTrue: [
 		(result at: 'warnings') do: [ :each | text nextPutAll: '
 warning: '; nextPutAll: each asString ] ].
 	(written at: 'text') isEmpty ifFalse: [
@@ -2040,7 +2040,7 @@ McpEndpoint >> describeClass: aCall [
 	((structured at: 'comment' ifAbsent: [ nil ]) isKindOf: String) ifTrue: [ text nextPutAll: '
 "'; nextPutAll: (structured at: 'comment'); nextPutAll: '"' ].
 	#('instance side' 'class side') with: { structured at: 'protocols'. structured at: 'classProtocols' } do: [ :label :list |
-		(list isKindOf: Array) ifTrue: [
+		list isArray ifTrue: [
 			text nextPutAll: '
 '; nextPutAll: label; nextPutAll: ':'.
 			list do: [ :each | text nextPutAll: '
@@ -2598,7 +2598,7 @@ McpEndpoint >> closeUnitWith: someIntents label: aLabelOrNil accepted: somePaths
 	journal isNil ifTrue: [ ^ nil ].
 	answer := [ session askSourcesWriter: #snapshotUnit: with: { unit } ] on: Error do: [ :error | error return: { #failed. error messageText asString } ].
 	(answer isKindOf: String) ifFalse: [
-		journalNote := 'unit ', unit printString, ' could not be closed: ', ((answer isKindOf: Array) ifTrue: [ (answer at: 2) asString ] ifFalse: [ answer printString ]).
+		journalNote := 'unit ', unit printString, ' could not be closed: ', (answer isArray ifTrue: [ (answer at: 2) asString ] ifFalse: [ answer printString ]).
 		^ nil ].
 	snapshot := Json parse: answer.
 	note := Dictionary new
@@ -2915,12 +2915,12 @@ McpEndpoint >> checkFloor [
 	| var now var words before |
 	(sourcesWriter isNil or: [ floorWords isNil ]) ifTrue: [ ^ self ].
 	now := self askWriter: #hostFloor.
-	(now isKindOf: Array) ifFalse: [ ^ self ].
+	now isArray ifFalse: [ ^ self ].
 	(now at: 2) ifTrue: [
 		"The take-over's journal waits for me; the host names the writer before until I started it."
 		journal isNil ifTrue: [ self startJournal ].
 		now := self askWriter: #hostFloor.
-		((now isKindOf: Array) and: [ (now at: 2) not ]) ifFalse: [ ^ self ] ].
+		(now isArray and: [ (now at: 2) not ]) ifFalse: [ ^ self ] ].
 	words := now at: 1.
 	(words isNil or: [ words isKindOf: String ]) ifFalse: [ ^ self ].
 	words = floorWords ifTrue: [ ^ self ].
@@ -3165,11 +3165,11 @@ McpEndpoint >> backgroundTasksOf: anArgumentOrNil [
 	| parsed |
 	anArgumentOrNil isNil ifTrue: [ ^ nil ].
 	anArgumentOrNil isInteger ifTrue: [ ^ anArgumentOrNil ].
-	(anArgumentOrNil isKindOf: Array) ifTrue: [ ^ anArgumentOrNil size ].
+	anArgumentOrNil isArray ifTrue: [ ^ anArgumentOrNil size ].
 	(anArgumentOrNil isKindOf: String) ifFalse: [ ^ nil ].
 	parsed := [ Json parse: anArgumentOrNil ] on: Error do: [ :error | error return: nil ].
 	parsed isInteger ifTrue: [ ^ parsed ].
-	(parsed isKindOf: Array) ifTrue: [ ^ parsed size ].
+	parsed isArray ifTrue: [ ^ parsed size ].
 	^ nil
 ]
 
@@ -3490,7 +3490,7 @@ McpEndpoint >> noticeOf: anItem [
 	"One item of a workspace's notice queue as a notice (ADR-035 K.4 item 1): a triple { aspect kind. change. aspect } — the target, its change, who made it (by: a workspace by its number, a browser tab by its session, an evaluation, a file on disk) and when (the record's time, since WS-MV1's review; when I took it where the host serves no clock), its seq and epoch, its new base and, within noticeSourceLimit, its new source or definition —; an Integer gap mark; { #dropped. n. nil }. Anything else is dropped (nil)."
 	| change notice |
 	anItem isInteger ifTrue: [ ^ self gapNotice: anItem why: 'the registry could not tell them' ].
-	(anItem isKindOf: Array) ifFalse: [ ^ nil ].
+	anItem isArray ifFalse: [ ^ nil ].
 	anItem size >= 3 ifFalse: [ ^ nil ].
 	(anItem at: 1) = #dropped ifTrue: [
 		^ Dictionary new
@@ -5072,7 +5072,7 @@ McpEndpoint >> approvesAccept: aCall [
 { #category : #bases }
 McpEndpoint >> restoreWriters: someEntries [
 	"The record of latest writers as the change journal left it (the review of slice WS-MV3, m5): each entry the host read — { key, writer, client, seq, time, kind }, the latest change of each target the session's journal, or the session's before, names — kept unless I hold a newer one, said 'before the restart'. The epoch is 0, since a new image counts its own (the base's check then rests on the hash). Since slice WS-MV7 (the administrator's decision D144) an entry's client — the Claude Code session that opened the workspace, which the journal's line names — is noted for its old handle (noteClient:ofHandle:), so that the same session's code is its own after the restart, every new workspace of it the same writer; a workspace that named no client is a writer of its own still, whose code a new workspace is asked about. Since slice WS-MV8 (D146) the client may be the writer name the line was written under (writerClientOfLine:): every new workspace under that name is the same writer, whichever session opens it. The notifier's record for the install point is restored the same way (SystemChangeNotifier restoreWriters:), so that a workspace's evaluation is refused another writer's version after a restart as before it."
-	(someEntries isKindOf: Array) ifFalse: [ ^ self ].
+	someEntries isArray ifFalse: [ ^ self ].
 	someEntries do: [ :each | | writer session client |
 		writer := each at: 'writer' ifAbsent: [ nil ].
 		session := SystemChange sessionWordOf: writer.

@@ -296,7 +296,7 @@ fn script_elements(
     if oop == interp.nil || oop.is_null() {
         return Ok(Some(Vec::new()));
     }
-    if !interp.is_instance_of_well_known(heap, oop, well_known_classes::ARRAY) {
+    if !interp.is_array(heap, oop) {
         return Ok(None);
     }
     read_arguments(interp, heap, process, oop, interp.logical_len(heap, oop)).map(Some)

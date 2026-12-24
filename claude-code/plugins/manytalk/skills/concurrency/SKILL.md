@@ -28,7 +28,7 @@ checkpoints; `manytalk:workflow` for the tool loop.
 
 | Crosses | Never crosses |
 |---|---|
-| Values, by copy: numbers, Characters, Strings, Symbols, value objects, literal arrays, Intervals, Associations of values, a read-only copy of an Array of values (`asReadOnlyCopy`) | Identity objects a process or an actor owns: an `Array new:`, an `OrderedCollection`, a `Dictionary`, an instance of your own `IdentityObject` subclass — and `self` when it is one |
+| Values, by copy: numbers, Characters, Strings, Symbols, value objects, array literals, Intervals, Associations of values, a read-only copy of an Array of values (`asReadOnlyCopy`) | Identity objects a process or an actor owns: an `Array new:`, an `OrderedCollection`, a `Dictionary`, an instance of your own `IdentityObject` subclass — and `self` when it is one |
 | An assign-once temporary bound to such a value (imported by copy, no plan) | A `var` cell that the operation's `under:` plan does not snapshot |
 | Shared objects: a `SharedReference` (what `SharedStorage size:initial:` answers, or a queue's or dictionary's `reference`), the objects of a `SharedRegion`, classes | An ordinary block: convert it with `asSafeCallable` |
 | Protocol objects: `Future`, `SafeCallable`, `ActorReference`, `CancellationCapability`, `Outcome` | Owner-bound handles: `Task`, `ActorControl`, `TaskScope`, `ScopedResult`, `OwnedRegion`, `RegionControl`, leases |

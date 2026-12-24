@@ -197,6 +197,10 @@ impl Fx {
             fraction: define(Format::Pointers, Branch::Value, 2),
             character: define(Format::Pointers, Branch::Value, 0),
             scaled_decimal: Some(define(Format::Pointers, Branch::Value, 3)),
+            literal_array: define(Format::Pointers, Branch::Value, 0),
+            undefined_object: define(Format::Pointers, Branch::Value, 0),
+            true_class: define(Format::Pointers, Branch::Value, 0),
+            false_class: define(Format::Pointers, Branch::Value, 0),
         };
         let [pair, twin, keyed, empty, wide, undeclared] = [2, 2, 3, 0, WIDE as u32, 2]
             .map(|fields| define(Format::Pointers, Branch::Value, fields));

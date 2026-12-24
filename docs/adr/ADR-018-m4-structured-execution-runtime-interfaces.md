@@ -1004,8 +1004,8 @@ and passes `validate_result` as a collection's result does (F.4).
 
 - `SequenceableCollection >> parallelSort: aSortBlock` (corpus choice): the comparator converted
   with `asSafeCallable` (§6.9; ADR-011 H.6); the elements cut into slices, each a read-only copy
-  (`Array >> asReadOnlyCopy`, a new primitive that answers a fresh read-only identity Array, tag 1
-  like a literal array, which crosses boundaries with its elements validated one by one); the
+  (`Array >> asReadOnlyCopy`, a new primitive that answers a fresh read-only identity Array, tag 1,
+  which crosses boundaries with its elements validated one by one); the
   slices sorted by `parallelCollect:`, each callback answering its sorted slice as a read-only copy;
   the sorted slices merged in the invoking process into a new Array. No region is created, so an
   actor that sorts can still be saved (a region made by `OwnedRegion create` never travels, L).

@@ -227,8 +227,8 @@ adds the markers to classic code.
 
 A capture plan is one value passed with the operation's one `under:` keyword (ADR-013): every
 operation that crosses a process boundary has a plain form and an `under:` form, `CapturePlan
-snapshotting: #(total)` is the plan that snapshots `total`, and a literal Array of Symbols is the
-snapshot shorthand. Both compilers build the plan of a literal Array in the `under:` position
+snapshotting: #(total)` is the plan that snapshots `total`, and an array literal of Symbols is the
+snapshot shorthand. Both compilers build the plan of a literal in the `under:` position
 once, when the method is compiled (ADR-022 J row 3), so the shorthand builds no plan when it runs.
 
 ```smalltalk

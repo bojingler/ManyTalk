@@ -199,6 +199,11 @@ TransactionFailureTest >> testValuesOfTheAttemptAreCopiedOut [
 	caught := [ Transaction atomic: [ (TransactionValueFailureFixture new setPayload: before; yourself) signal ] ]
 		on: TransactionValueFailureFixture do: [ :e | e return: e payload ].
 	self assert: caught == before.
+	"An array literal the attempt converted: the copy is the value a literal written here is (§1.11)."
+	caught := [ Transaction atomic: [ (TransactionValueFailureFixture new setPayload: { 1. 'two'. { 3 raisedTo: 90 } asLiteralArray } asLiteralArray; yourself) signal ] ]
+		on: TransactionValueFailureFixture do: [ :e | e return: e payload ].
+	self assert: caught == { 1. 'two'. { 3 raisedTo: 90 } asLiteralArray } asLiteralArray.
+	self assert: (caught class == LiteralArray and: [ RuntimeDiagnostics isReferenceFree: caught ]).
 	failure := [ Transaction atomic: [
 			| var deep |
 			deep := 0.
@@ -226,7 +231,7 @@ TransactionFailureTest >> testAProjectionOfTheAttemptsGraphSurvivesACollection [
 	self assert: 'x := 1 +' equals: (report fieldAt: #source).
 	errors := report fieldAt: #errors.
 	self assert: 2 equals: (errors fieldAt: #size).
-	self assert: #('missing argument' #expectedExpression) equals: (errors fieldAt: #elements).
+	self assert: #('missing argument' #expectedExpression) asArray equals: (errors fieldAt: #elements).
 	tree := report fieldAt: #tree.
 	self assert: 'n1' equals: (tree fieldAt: #label).
 	self assert: 'n2' equals: (((tree fieldAt: #children) fieldAt: #elements) first fieldAt: #label)
