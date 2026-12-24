@@ -25,6 +25,12 @@ hood slice, and the decisions T1 onward. What comes next is [ROADMAP.md](ROADMAP
 - **Neither side of a channel reads on while its peer does not** (slice 7o; §6.5.4's unsent bound):
   the side that made the channel holds back too once 1 MiB waits there. A case across processes shows
   a caller that asks for more than it takes: the group commits on, and its channel alone ends.
+- **The two implementations agree in everything that edition 17 fixes** (slice 7o; §7.10). The second
+  peer follows the edition from its text alone, and the one field that the two had read differently is
+  settled: an initiator's proof names its own credential and nothing of the responder. The two-peer
+  run has 251 cases. New are an opening after the other side has renewed, a proof that names a
+  credential where it must not or names none where it must, and floors that a faulty issuer signs:
+  the epoch lowered, a revocation withdrawn, a retired suite accepted again.
 - **The model of machine trust follows the tenth draft** (slice 7o; §6.5.3, §6.5.4, §7.10). What it
   had left open is a rule now, with a variant that breaks it: eight of the nine variants of L3214 to
   L3222, the ninth being a test of the port's. New are the opening of a channel at a first contact

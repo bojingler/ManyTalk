@@ -16,12 +16,10 @@ directories made for the case. What each side says of it must be what is written
   honestly, after a lost answer, after the order was withdrawn, with two requests at once, and with
   the hostile variants of a rotation; the port's issuer commits one rotation, or none, and marks
   nobody but for a key or a secret that is not the machine's;
-- **open**: each opens a channel to the other and accepts one, both derive one binding, frames pass
-  both ways, and each refuses the other's hostile variants;
-- **carrier**: other certificates change nothing, and a machine in the middle is refused by both;
-- **reading**: the two read R9.4 differently in one point, what an initiator's proof names (the
-  second peer's README, "The opening"). The cases above run with the port's reading on both sides.
-  Here each side keeps its own, and each must refuse the other there and nowhere else.
+- **open**: each opens a channel to the other and accepts one, with nothing known of the other's
+  credential, and again after the other has renewed; both derive one binding, frames pass both ways,
+  and each refuses the other's hostile variants;
+- **carrier**: other certificates change nothing, and a machine in the middle is refused by both.
 
 A refusal counts only for the reason that is written beside the variant, and only if the second
 peer had an occasion to play it. After a refused enrollment the machine
@@ -68,6 +66,8 @@ OTHER_CONNECTION = "a proof bound to another connection"
 OTHER_CREDENTIAL = "a proof under another credential than the one presented"
 LATE = "an opening not done at the opening deadline"
 ENDED = "the connection ended during its opening"
+OTHER_PEER = "a proof to a side with another credential"
+FALSE_FLOOR = "a floor of a higher sequence that "
 HALVES = [f"{half}-{how}" for half in ("mldsa", "ed25519") for how in ("missing", "altered")]
 ANYONE = {
     **dict.fromkeys(("group-classical", "suite-other"), CARRIER),
@@ -81,7 +81,10 @@ WHO_PROVES = {  # a side with a credential: either of an opening, and the issuer
     "digest-sha512": OTHER_CREDENTIAL,
     "proof-own": OTHER_CREDENTIAL,
     "proof-side": "a proof of the other side",
-    "proof-peer": "a proof to a side with another credential",
+    "proof-peer": OTHER_PEER,
+    "floor-lowered": FALSE_FLOOR + "lowers the epoch",
+    "floor-revocations-dropped": FALSE_FLOOR + "withdraws a revocation",
+    "floor-suites-dropped": FALSE_FLOOR + "accepts a retired suite again",
     **dict.fromkeys(("proof-binding", "recorded"), OTHER_CONNECTION),
 }
 AN_INITIATOR = {
@@ -101,6 +104,7 @@ PORT_ANSWERS_OPENING = {
     "context-profile": "a context of another profile version",
     "context-initiator": "a credential of another machine than the context names",
     "context-responder": "a context that names another responder",
+    "proof-names-responder": OTHER_PEER,
     "role-not-held": "a role that the credential does not hold",
     "refused-credential": "a credential that the floor refuses",
 }  # fmt: skip
@@ -108,6 +112,7 @@ PORT_OPENS = {
     **WHO_PROVES, **A_RESPONDER, **BOUND,
     **{f"context-{name}": "another context than the one sent" for name in NAMES},
     "role-not-held-responder": "a role that the credential does not hold",
+    "proof-names-nobody": OTHER_PEER,
     "refused-credential": "a credential that the floor refuses",
     "early-message": "malformed: no opening message",
 }  # fmt: skip
@@ -313,7 +318,7 @@ class Gate:
         self.peer("root", "--out", root)
         self.peer(
             "found", "--dir", house, "--root", root, "--deployment", hexed(DEPLOYMENT),
-            "--lineage", 1, "--administrator", hexed("operator"),
+            "--lineage", 1, "--administrator", hexed("operator"), "--retired-suite", 2,
         )  # fmt: skip
         roles = {
             "issuer-2": ["authority"],
@@ -369,6 +374,14 @@ class Gate:
     def _kept(self, place: Path) -> list:
         return ["--transcript", place / "transcripts"]
 
+    def bring(self, place: Path, *names: str) -> None:
+        """Copy what was prepared under these names, unless the case has its own already."""
+        for name in names:
+            if (self.work / name).is_dir() and not (place / name).exists():
+                shutil.copytree(self.work / name, place / name)
+            elif not (place / name).exists():
+                shutil.copy2(self.work / name, place)
+
     def enroll_at_port(self, place: Path, issuer: Path, side: Path, *more):
         process, port = self.port_listens(issuer, "TesseraGatePeer serveDesk: 1")
         events = self.peer("enroll", "--side", side, "--port", port, *self._kept(place), *more)
@@ -376,9 +389,7 @@ class Gate:
 
     def ask_at_peer(self, place: Path, guest: Path, asking: str, *more, side="issuer-2.json"):
         house = place / "peers-issuer"
-        if not house.exists():
-            shutil.copytree(self.work / "peers-issuer", house)
-            shutil.copy2(self.work / side, place)
+        self.bring(place, "peers-issuer", side)
         process, port = self.peer_listens(
             "--side", place / side, "--issuer", house, *self._kept(place), *more
         )
@@ -406,8 +417,7 @@ class Gate:
         return [int(word) for word in said.split()[1:]]
 
     def open_at_port(self, place: Path, machine: str, side: str, *more, through=None):
-        shutil.copytree(self.work / machine, place / machine)
-        shutil.copy2(self.work / side, place)
+        self.bring(place, machine, side)
         process, port = self.port_listens(place / machine, "TesseraGatePeer serve: 1")
         events = self.peer(
             "connect", "--side", place / side, "--port", through(port) if through else port,
@@ -418,8 +428,7 @@ class Gate:
 
     def open_at_peer(self, place: Path, machine: str, side: str, *more, role="{ 1. 2 }",
                      through=None):  # fmt: skip
-        shutil.copytree(self.work / machine, place / machine)
-        shutil.copy2(self.work / side, place)
+        self.bring(place, machine, side)
         process, port = self.peer_listens("--side", place / side, *self._kept(place), *more)
         port = through(port) if through else port
         name = side.removesuffix(".json")
@@ -433,7 +442,7 @@ class Gate:
 
 ROLES_OF_PORT = "{ { 1. 1 }. { 6. nil }. { 7. 'alice' utf8Encoded } }"
 ROLES_OF_PEER = "{ { 1. 2 }. { 6. nil }. { 7. 'bob' utf8Encoded } }"
-AGREED = ("--initiator-names", "nobody")
+FLOORS = ("floor-lowered", "floor-revocations", "floor-suites")
 # A hostile side waits longer than an opening may take, so that it is the port that ends it.
 PATIENT = ("--deadline", 15)
 
@@ -620,7 +629,9 @@ def enrollments(gate: Gate, variants: list[dict]) -> list[Case]:
             if variant == "false-issuer":
                 side = "host-1.json"
             misled = side == "host-1.json"
-            shutil.copytree(gate.work / f"guest-1-{'misled' if misled else 'asking'}", guest)
+            # Only a machine that holds the issuer's true floor can tell a false one by it.
+            made = "guest-1" if variant.startswith(FLOORS) else "guest-1-asking"
+            shutil.copytree(gate.work / ("guest-1-misled" if misled else made), guest)
             more = ["--hostile", variant, *PATIENT]
             if variant == "recorded":
                 earlier = gate.work / "enrolled-once/transcripts"
@@ -871,28 +882,34 @@ def openings(gate: Gate, variants: list[dict]) -> list[Case]:
         return {event["binding"] for event in events if "binding" in event}
 
     def at_port(place: Path) -> str:
-        said, events = gate.open_at_port(place, "port-1", "peer-1.json", *AGREED)
+        said, events = gate.open_at_port(place, "port-1", "peer-1.json")
         expect(said == [f"opened {hexed('peer-1')} 1", "closed 2"], said, events)
         expect(events[-1].get("outcome") == "channel" and events[-1]["echoed"] == 2, events)
         expect(events[-1]["key_updates_sent"] == 1, events)
         return f"a channel, two frames, one key update, binding {bindings(events).pop()[:16]}"
 
     def at_peer(place: Path) -> str:
-        said, events = gate.open_at_peer(place, "port-1", "peer-1.json", *AGREED)
+        said, events = gate.open_at_peer(place, "port-1", "peer-1.json")
         expect(said == [f"opened {hexed('peer-1')} 1", "closed 2"], said, events)
         expect(events[-1].get("outcome") == "channel" and events[-1]["echoed"] == 2, events)
         return f"a channel, two frames, binding {bindings(events).pop()[:16]}"
 
     def variant_at_port(variant: str) -> Callable[[Path], str]:
         def play(place: Path) -> str:
-            more = [*AGREED, "--hostile", variant, *PATIENT]
+            more = ["--hostile", variant, *PATIENT]
             machine, side = "port-1", "peer-1.json"
             if variant == "refused-credential":
                 machine, side = "guest-1", "stray-1.json"
+            if variant.startswith(FLOORS):
+                machine, side = "guest-1", "host-1.json"
+                gate.bring(place, "peers-issuer")
+                more += ["--issuer", place / "peers-issuer"]
+            if variant == "proof-names-responder":
+                more += ["--peer-credential", (gate.work / "port-1.identity").read_text()]
             if variant == "recorded":
                 earlier = place / "earlier"
                 earlier.mkdir()
-                gate.open_at_port(earlier, machine, side, *AGREED)
+                gate.open_at_port(earlier, machine, side)
                 more += ["--recorded", *(earlier / "transcripts").glob("initiator-*.json")]
             said, events = gate.open_at_port(place, machine, side, *more)
             expect_played(variant, events)
@@ -907,15 +924,19 @@ def openings(gate: Gate, variants: list[dict]) -> list[Case]:
 
     def variant_at_peer(variant: str) -> Callable[[Path], str]:
         def play(place: Path) -> str:
-            more = [*AGREED, "--hostile", variant, *PATIENT]
+            more = ["--hostile", variant, *PATIENT]
             machine, side = "port-1", "peer-1.json"
             role = "{ 3. nil }" if variant == "role-not-held-responder" else "{ 1. 2 }"
             if variant == "refused-credential":
                 machine, side = "guest-1", "stray-1.json"
+            if variant.startswith(FLOORS):
+                machine, side = "guest-1", "host-1.json"
+                gate.bring(place, "peers-issuer")
+                more += ["--issuer", place / "peers-issuer"]
             if variant == "recorded":
                 earlier = place / "earlier"
                 earlier.mkdir()
-                gate.open_at_peer(earlier, machine, side, *AGREED)
+                gate.open_at_peer(earlier, machine, side)
                 more += ["--recorded", *(earlier / "transcripts").glob("responder-*.json")]
             said, events = gate.open_at_peer(place, machine, side, *more, role=role)
             expect_played(variant, events)
@@ -928,7 +949,40 @@ def openings(gate: Gate, variants: list[dict]) -> list[Case]:
 
         return play
 
+    def after_a_renewal(opens: str) -> Callable[[Path], str]:
+        """`guest-1`, the port's, and `host-1`, the second peer's, of one issuer: the one that is
+        opened to has a new credential since the first channel, and nobody told the other."""
+
+        def play(place: Path) -> str:
+            gate.bring(place, "peers-issuer", "issuer-2.json")
+            opening = gate.open_at_port if opens == "peer" else gate.open_at_peer
+            seen = []
+            for epoch in (1, 2):
+                if epoch == 2:
+                    gate.peer("advance", "--dir", place / "peers-issuer")
+                    if opens == "port":
+                        house = ("--dir", place / "peers-issuer")
+                        gate.peer("issue", *house, "--side", place / "host-1.json")
+                    else:
+                        said, events = gate.enroll_at_peer(place, place / "guest-1")
+                        expect(said.startswith("enrolled ") and said.endswith(" 2"), said, events)
+                said, events = opening(place, "guest-1", "host-1.json")
+                its = epoch if opens == "port" else 1
+                expect(said == [f"opened {hexed('host-1')} {its}", "closed 2"], said, events)
+                expect(events[-1].get("outcome") == "channel", events)
+                seen.append(next(event for event in events if event["event"] == "opened"))
+            renewed = [event["peer_epoch"] for event in seen] == [1, 2]
+            expect(renewed == (opens == "peer"), seen)
+            expect(seen[0]["binding"] != seen[1]["binding"], seen)
+            return "a channel to the credential of epoch 1, and one to that of epoch 2"
+
+        return play
+
     cases = [Case("open/peer opens", at_port), Case("open/port opens", at_peer)]
+    cases += [
+        Case("open/peer opens again after the port renewed", after_a_renewal("peer")),
+        Case("open/port opens again after the peer renewed", after_a_renewal("port")),
+    ]
     for variant in variants:
         name = variant["name"]
         if "initiator open" in variant["where"]:
@@ -941,7 +995,7 @@ def openings(gate: Gate, variants: list[dict]) -> list[Case]:
 def carriers(gate: Gate) -> list[Case]:
     def certificate(kind: str) -> Callable[[Path], str]:
         def play(place: Path) -> str:
-            more = [*AGREED, "--certificate", kind]
+            more = ["--certificate", kind]
             said, events = gate.open_at_peer(place, "port-1", "peer-1.json", *more)
             expect(said[-1] == "closed 2", said, events)
             return "a channel as ever"
@@ -961,7 +1015,7 @@ def carriers(gate: Gate) -> list[Case]:
                 return json.loads(process.stdout.readline())["port"]
 
             opening = gate.open_at_port if opens == "peer" else gate.open_at_peer
-            said, events = opening(place, "port-1", "peer-1.json", *AGREED, through=through)
+            said, events = opening(place, "port-1", "peer-1.json", through=through)
             passed = gate.peer_ended(between[0])[-1]
             expect(passed["event"] == "relayed" and passed["from_initiator"] == 1, passed)
             expect(events[-1]["event"] == "refused" and len(said) == 1, said, events)
@@ -977,26 +1031,6 @@ def carriers(gate: Gate) -> list[Case]:
     return cases + [
         Case(f"carrier/{opens} opens through a machine in the middle", relayed(opens))
         for opens in ("peer", "port")
-    ]
-
-
-def readings(gate: Gate) -> list[Case]:
-    def at_port(place: Path) -> str:
-        credential = json.loads((gate.work / "port-1.identity").read_text())
-        more = ["--peer-credential", credential]
-        said, events = gate.open_at_port(place, "port-1", "peer-1.json", *more)
-        expect(len(said) == 1, said, events)
-        return expect_reason("a proof to a side with another credential", said[0], events)
-
-    def at_peer(place: Path) -> str:
-        said, events = gate.open_at_peer(place, "port-1", "peer-1.json")
-        expect(said[-1].startswith("refused "), said, events)
-        expect(events[-1].get("check") == "proof-peer", events)
-        return events[-1]["check"]
-
-    return [
-        Case("reading/peer opens and names the responder's credential", at_port),
-        Case("reading/port opens and names none", at_peer),
     ]
 
 
@@ -1099,14 +1133,14 @@ def main(arguments: list[str] | None = None) -> int:
                 work / "port-1",
                 "TesseraGatePeer say: (TesseraTce hexOf: TesseraGatePeer store trust credential identity)",
             )
-            (work / "port-1.identity").write_text(json.dumps(identity))
+            (work / "port-1.identity").write_text(identity)
         except Failed as failure:
             print(f"two_peer_run: {failure}", file=sys.stderr)
             return 1
         variants = [event for event in gate.peer("variants") if event["event"] == "variant"]
         cases = [
             *statements(gate), *enrollments(gate, variants), *rotations(gate, variants),
-            *openings(gate, variants), *carriers(gate), *readings(gate),
+            *openings(gate, variants), *carriers(gate),
         ]  # fmt: skip
         cases = [case for case in cases if given.only in case.name]
         with concurrent.futures.ThreadPoolExecutor(given.jobs) as pool:

@@ -6646,6 +6646,21 @@ one message, since a node reads no further delivery on a channel before it answe
 messages between replicas out while a link is crowded; the 32 MiB at which a link ends remain as the last
 stop.
 
+## Implementation notes of slice 7o, the second peer and the two-peer run (TM7; 2026-12-24)
+
+§7.10, 'Two independent peers'; edition 17, R9.4 to R9.6. The second peer's author read the text, the
+edition and the second peer, and nothing of the port, as in slice 7d.
+
+- **The two cases of the open question are gone**, with `--initiator-names`: the tenth draft settled
+  what an initiator's proof names, as the port had it. In their place both open again after the other
+  has renewed, with nobody told. The responder's check that the field is `null` is not among the
+  edition's checks; both make it.
+- **False floors are signed by the second peer's issuer with its true key**, so that a refusal is one
+  of the content. A machine can tell such a floor only by the one that it holds. The cases therefore
+  play against a machine that has met a revocation and a retired suite, also where it asks to enroll.
+- **What the run cannot play** stays with other gates: a peer that does not read (`tessera_gate.rs`),
+  a renewal, whose bytes the edition does not fix, and a new secret from the port's issuer.
+
 ## Implementation notes of slice 7o, the model of machine trust (TM7; 2026-12-24)
 
 §6.5.3, §6.5.4, §7.10; edition 17, R9.4 to R9.6. The tenth draft decided what slice 7k's model had
