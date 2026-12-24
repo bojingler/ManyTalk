@@ -10,11 +10,13 @@ repository's history (`git show v0.4.0:docs/roadmap.md`).
 
 ## Where things stand
 
-**ManyTalk 0.9.0** (2026-12-23), the first release of the 0.9 series (D198, D204), is the current
-release: both release gates passed on its commit but for the full baseline D207 leaves to 0.10.0, and
-the administrator accepted it (D210). Its theme is size: the symbol table and the method
-dictionaries are hashed (image format 2, ADR-038, ADR-039), and a heap that runs low says so before
-it is full (D200). The 0.9 series is the one supported series (D45).
+**ManyTalk 0.9.1** (2026-12-23), the 0.9 series' patch release (D213), is the current release: both
+release gates passed but for the full baseline D207 leaves to 0.10.0 and one browser check that was
+itself at fault and is mended, and the administrator accepted it (D214). It fixes what 0.9.0 left: a
+cleanup runs whole and an accepted cancellation goes on, limits answer beside a cleanup that never
+ends, and six references that a collection could leave stale are held. 0.9.0 opened the series, whose theme is size: the symbol
+table and the method dictionaries are hashed (image format 2, ADR-038, ADR-039), and a heap that
+runs low says so before it is full (D200). The 0.9 series is the one supported series (D45).
 - **Platforms and formats:** macOS on Apple Silicon and Windows 11 on x86_64; image format 2,
   bytecode 2, runtime layout 12. An image of format 1 is refused (D201): rebuild it with
   `manytalk build`.
@@ -33,54 +35,8 @@ it is full (D200). The 0.9 series is the one supported series (D45).
 - **MCP:** `manytalk mcp`, `serve --mcp`, application projects and the Claude Code plugin
   `manytalk` with its guide ([ADR-035](adr/ADR-035-claude-code-mcp.md)).
 
-**Released in 0.9.0** (the CHANGELOG's `[0.9.0]` has each):
-- **Low space, the almost-out-of-memory signal** (WS-LS0 to WS-LS2 and WS-LS4, reviewed by RV-LS;
-  D200; [ADR-032 E.11](adr/ADR-032-parallel-copying.md)): low when a collection leaves three
-  quarters of the heap's bound live, critical when five allocation-driven ones in a row leave under
-  2 % free; a line on standard error, `RuntimeDiagnostics lowSpace`, a watcher's
-  `awaitLowSpaceAfter:`, a notice to every MCP client and browser tab; never an error. A tight heap
-  loses less of its room to chunk tails.
-- **Trusted slot reads in one locate** (WS-PF6, reviewed by RV-PF6; round PF's C1): the reference
-  suite in 0.89 of its time on the release machine, the interpreter's rows 0.90 to 1.01.
-- **Resized objects carry their logical size** (WS-PF6; round PF's C2; D205): the world's table, a
-  strong root behind a lock, is gone; the size survives an image save.
-- **The stopped workers sleep through a long stop** (WS-PF7, reviewed by RV-PF7; round PF's C3;
-  ADR-011 A.2, ADR-032 B.1 amended): the system time of the verifying form at 15 workers down to
-  0.13 of its amount on the release machine and 0.08 on the administrator's Windows machine, the
-  walls level; at 127 workers there 0.04, the wall 0.975.
-- **0.9.0's first batch, image format 2** (D201; WS-S1 and WS-M1, reviewed by RV-S1 and RV-M1):
-  the hashed symbol table ([ADR-038](adr/ADR-038-symbol-interning.md)) — a new Symbol moves no other
-  entry, where loading one class at application size moved 7 million, and a lookup by name reads
-  1.1 to 1.4 slots for 13 to 18 — and the hashed method dictionaries
-  ([ADR-039](adr/ADR-039-method-cache-and-hashed-method-dictionaries.md)) — a method cache's miss
-  reads 4.5 slots in the reference suite for 43, an installation costs the same in a class of any
-  size. The loader checks both and refuses what a lookup could not trust.
-- **0.9.0's second batch** (WS-S3, WS-S3b, WS-M2, WS-K100, reviewed by RV-S3, RV-M2 and RV-K100;
-  timed by WS-M3, below): a collection's threads share the symbol table's weak pass and no thread
-  copies its array any more (28 to 7 % of a global stop at 30 000 classes, 18 to 12 % in today's
-  image; ADR-038's notes); the method cache is sized from the image's methods, cleared by an
-  increment, or fixed by `--method-cache-sets` (at 30 000 classes 29 % fewer misses in the
-  reference suite; ADR-039's notes); a Set or Dictionary filled from another no longer clusters,
-  since a table of more than 64 slots is walked in seven lanes, which changes its enumeration order
-  ([size-sensitivity-audit.md](size-sensitivity-audit.md), F25).
-- **The holds and what they asked** (WS-M3, WS-S3c; `RESULTS.md`): at 30 000 classes a class loads
-  in 0.25 of the time, working sets take 0.73 to 0.86 and pauses are 8 to 10 % shorter; no second symbol
-  table (ADR-038 H). A collection's threads are counted without the table's array, which gave a small
-  heap the threads of before; its median pause stays 5 % longer (+0.018 ms). The three §34.4 checks
-  hold in the arm that ships, the JIT on (D206), on 15 workers of the release machine: G.5 9.4 to
-  10.5×, Q.2 8.9 to 9.1×, D38's row 3.7 to 3.9×.
-- **A wake that could be lost** (WS-MW; ADR-011's fix notes): a worker taken off its core between
-  parking a process and its last look could throw away the wake of that process's next wait, in every
-  release since M2, very rarely; no release was seen to hang.
-
-**Released in the 0.8 series:** the JIT, on by default under the parallel executor (0.8.0), round L's
-first library slices and the size audit's first fixes (0.8.1), the process-local young space behind
-`--low-latency`, the idle trigger and applications of tens of thousands of classes (0.8.2). The rows
-are under [Done](#done), the CHANGELOG has each release in short, and `git show
-v0.9.0:docs/roadmap.md` the slices one by one.
-
-**On main since 0.9.0**, what it left (D211), without a timed run or an optimization, each slice
-reviewed; 0.9.1 is cut from it (D213):
+**Released in 0.9.1** (the CHANGELOG's `[0.9.1]` has each), without a timed run or an optimization
+(D211), each slice reviewed:
 - **`ensure:` runs its cleanup whole** (D209; WS-EN), however its receiver ended; not timed: three
   more instructions a frame the interpreter pops, read with the next full baseline. About thirty
   tests that looked twice are mended with it (WS-MT).
@@ -92,19 +48,27 @@ reviewed; 0.9.1 is cut from it (D213):
   and the test runner's own flush turn stays out of a test's leftovers (WS-WK; ADR-011, ADR-020 and
   ADR-022).
 - **Six references that a collection could leave stale** are roots now, five of them in every
-  release since 0.1.0. Two reviews looked for them: one ran every image test in a process of its
-  own with a collection at every first allocation, one listed every reference the compiler keeps
-  over a call that may collect and read those places. The Rust tests under the same stress were not
-  run through: most pass their time limits there.
+  release since 0.1.0. Two reviews looked for them: one ran every image test in a process of its own
+  with a collection at every first allocation, one listed every reference the compiler keeps over a
+  call that may collect and read those places. The Rust tests under the same stress were not run
+  through: most pass their time limits there.
+
+**Released in 0.9.0:** the hashed symbol table and method dictionaries and a method cache of the
+image's size, low space, trusted slot reads in one locate, resized objects that carry their size,
+workers that sleep through a long stop, and a wake that could be lost. The CHANGELOG has it in
+short, and `git show v0.9.1:docs/roadmap.md` the slices one by one.
+
+**Released in the 0.8 series:** the JIT, on by default under the parallel executor (0.8.0), round L's
+first library slices and the size audit's first fixes (0.8.1), the process-local young space behind
+`--low-latency`, the idle trigger and applications of tens of thousands of classes (0.8.2). The rows
+are under [Done](#done), the CHANGELOG has each release in short, and `git show
+v0.9.0:docs/roadmap.md` the slices one by one.
 
 The [README](../README.md) gives the status in short, a line per release.
 
 ## What comes next
 
 Each round starts on the administrator's word. Since D167 the JIT's slices run in D164's order.
-
-**0.9.1**, the patch release of what is above (D213): both release gates on its commit, then the
-administrator's acceptance.
 
 **0.10.0**, the changes to the Foundation that the administrator announced, and with them the
 next full §34.4 baseline (D207), about 5½ hours of a quiet machine. F-34.3-194's reference and the
@@ -488,3 +452,4 @@ age, in full in the release's tag) and `git show v0.4.0:docs/roadmap.md`.
 | Low space | 0.9.0 | 2026-12-23 | ADR-032 E.11 (D200) | the almost-out-of-memory signal: standard error, `RuntimeDiagnostics lowSpace`, MCP clients and browser tabs |
 | Round PF's second round (C1 to C3) | 0.9.0 | 2026-12-23 | ADR-006, ADR-011 A.2 (D205) | trusted reads in one locate, resized objects with their logical size, stopped workers that sleep |
 | Hashed symbols and method dictionaries | 0.9.0 | 2026-12-23 | ADR-038, ADR-039 (D201) | image format 2: loading a class, making a Symbol and finding a method cost the same at every size; a method cache of the image's size |
+| What 0.9.0 left (WS-EN, WS-CX, WS-LIM, WS-WK, WS-MT) | 0.9.1 | 2026-12-23 | ADR-003, ADR-011, ADR-035 (D209, D211 to D213) | cleanups run whole and an accepted cancellation goes on; limits answer beside a cleanup that never ends; six stale references rooted, five of them in every release since 0.1.0 |
