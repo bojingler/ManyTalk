@@ -21,7 +21,7 @@
 //! others. It denotes the same activation, which is over after the transfer, so a `^` to it signals
 //! `CannotReturn` (§5.4). The receiver comes along where the block uses it.
 //!
-//! All operands of a transfer have one [`Plan`], in which each object occurs once: blocks that share a
+//! All operands of a transfer have one plan, in which each object occurs once: blocks that share a
 //! binding share the rebuilt one, and a block that refers to itself does so again.
 //!
 //! No limit of a failure description applies: an operand is carried whole or not at all, and a
@@ -46,10 +46,13 @@ enum Link {
     New(usize),
 }
 
+/// The slots of a value that hold another value of the plan: `(slot, that value's position)`.
+type Parts = Vec<(usize, usize)>;
+
 /// How the object at a position of the plan is made again.
 enum Node {
-    /// A completed value: its slots that hold another value of the plan, `(slot, position)`.
-    Value(Vec<(usize, usize)>),
+    /// A completed value.
+    Value(Parts),
     /// A closure.
     Block { outer: Link, receiver: Link },
     /// The context of an activation entered inside an abandoned scope, with its named slots.
@@ -148,7 +151,7 @@ impl Planner<'_> {
     /// one of the discarded ones is no completed value.
     fn value(&mut self, value: Oop) -> Result<usize, Stop> {
         // The values entered and not finished: the next slot to look at, the parts found.
-        let mut open: Vec<(Oop, usize, Vec<(usize, usize)>)> = Vec::new();
+        let mut open: Vec<(Oop, usize, Parts)> = Vec::new();
         let mut next = Some(value);
         loop {
             if let Some(oop) = next.take() {
