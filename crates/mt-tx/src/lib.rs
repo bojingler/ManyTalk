@@ -305,12 +305,13 @@ mod tests {
         // Slice WS-LS2 (E.11.4 part 2, E.11.10): `lowSpaceAwait` (a suspension), `lowSpaceWatch`
         // and `lowSpaceUnwatch` (process state), forbidden as the events' rows are, and
         // `lowSpaceChanges`, a diagnostic. Slice WS-M2 (ADR-039 I): `methodCacheStats`, the method
-        // cache's sets in force, a diagnostic.
+        // cache's sets in force, a diagnostic. Slice WS-RG: `allocationDomainAdmits`, whether the
+        // selected domain admits an allocation (transactional, as `allocationDomainCurrent`).
         let registry = registry();
         let entries: Vec<&PrimitiveEntry> = (0..registry.len())
             .map(|i| registry.entry(i as u16))
             .collect();
-        assert_eq!(entries.len(), 312);
+        assert_eq!(entries.len(), 313);
         let mut classes = BTreeMap::new();
         for entry in &entries {
             *classes.entry(entry.tx.symbol()).or_insert(0) += 1;
@@ -320,7 +321,7 @@ mod tests {
             BTreeMap::from([
                 ("diagnostic", 50),
                 ("forbidden", 97),
-                ("transactional", 165),
+                ("transactional", 166),
             ])
         );
         let mut exceptions: Vec<(&str, TxClass)> = entries

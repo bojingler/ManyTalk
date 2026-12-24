@@ -106,9 +106,10 @@ fn the_contract_states_every_rows_escape_class() {
     );
     // Slice WS-Y1's audit: 77 safe rows and 2 escapeArgs rows; slice WS-Y3's
     // `collectLocalGarbage`; slice WS-Y3b's 47 safe rows and 6 handover rows (`childCreate`,
-    // `actorSpawn`, `scopeFork`, `actorClose`, `sharedStorageCreate`, `regionCreate`). A change of
-    // the audit changes the counts here, in ADR-037 B.2 and in the table together.
-    assert_eq!((safe.len(), escape_args.len(), handover.len()), (125, 2, 6));
+    // `actorSpawn`, `scopeFork`, `actorClose`, `sharedStorageCreate`, `regionCreate`); slice
+    // WS-RG's safe `allocationDomainAdmits`. A change of the audit changes the counts here, in
+    // ADR-037 B.2 and in the table together.
+    assert_eq!((safe.len(), escape_args.len(), handover.len()), (126, 2, 6));
     let names: BTreeSet<&str> = rows().into_iter().map(|row| row.name).collect();
     for name in safe.iter().chain(&escape_args).chain(&handover) {
         assert!(names.contains(name.as_str()), "{name} is a row");
@@ -332,6 +333,10 @@ const SAFE_PROBES: &[(&str, &str)] = &[
     ),
     ("globalIncludesKey", "Smalltalk includesKey: #Array"),
     ("allocationDomainCurrent", "AllocationDomain current"),
+    (
+        "allocationDomainAdmits",
+        "AllocationDomain admitsAllocation",
+    ),
     ("clockWallMillis", "SystemClock wallMillis"),
     ("entropyBytes", "Random entropyBytes: 4"),
     ("transcriptFlush", "Transcript flush"),

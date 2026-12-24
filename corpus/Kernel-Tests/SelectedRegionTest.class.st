@@ -16,6 +16,9 @@ The tests make what they need in the region's block, their logs above all, befor
 A unit is out of its sender's hands when the send returns, in escrow or with the actor, so the
 tests of a hand-over wait for no turn unless they say so.
 
+The tests of reports hold that a handler's report runs under the program's selection while that
+admits allocations, and in the default domain only where it refuses them.
+
 The tests of nested selections leave an inner selection by every exit: its end, an exception and
 retry, ^, and a cancellation."
 Class {
@@ -362,6 +365,83 @@ SelectedRegionTest >> testAnExceptionIsAMemberOnlyOfARegionThatAcceptsIt [
 	self
 		assert: #(#made #BoundaryViolation #OwnershipError #OwnershipError 'after' 'before')
 		equals: outcomes
+]
+
+{ #category : #fixture }
+SelectedRegionTest >> outcomeOfSendingAfter: aBlock [
+	"Evaluate aBlock, with an object of a selected region that caches what it prints, under that
+	region's selection; then send the region with that object as the root of its unit. #made when the
+	unit is accepted, the name of the refusal otherwise; #notPrinted when aBlock printed nothing."
+	| region log receiver arguments root outcome |
+	log := SharedStorage size: 8 initial: 0.
+	receiver := self recorder: log.
+	arguments := Array new: 1.
+	region := OwnedRegion create.
+	root := region allocateDuring: [ | object | object := CachingPrintFixture new. aBlock value: object. object ].
+	((root instVarAt: 1) isNil) ifTrue: [ ^ #notPrinted ].
+	outcome := self class outcomeOf: [
+		arguments at: 1 put: (TransferResult root: root unit: (TransferUnit define: region)).
+		receiver send: #receive: withArguments: arguments ].
+	outcome = #made ifTrue: [ [ (log at: 1) = 2 ] whileFalse: [ Processor yield ] ].
+	^ outcome
+]
+
+{ #category : #'tests - reports' }
+SelectedRegionTest >> testAReportRunsUnderASelectionThatAdmitsAllocations [
+	"§4.12.2: a report on a failure prints the program's objects, whose methods allocate in the region
+	the program selected as they do elsewhere: the assertions' texts, and the text of a failing
+	test's error. The region goes to an actor afterwards, with what they keep in it."
+	#(#made #made #made #made)
+		with: {
+			[ :object | [ self assert: 3 equals: object ] on: TestFailure do: [ :e | e return: nil ] ].
+			[ :object | [ self should: [ 3 ] raise: object ] on: TestFailure do: [ :e | e return: nil ] ].
+			[ :object | [ self shouldnt: [ 1 / 0 ] raise: object ] on: TestFailure do: [ :e | e return: nil ] ].
+			[ :object |
+				TestResult new runCase: ((TestRunnerRegionFixture selector: #testSignalsTheErrorItWasGiven)
+					signalling: (CachingTextErrorFixture new printed: object; yourself);
+					yourself) ] }
+		do: [ :expected :block | self assert: expected equals: (self outcomeOfSendingAfter: block) ]
+]
+
+{ #category : #'tests - reports' }
+SelectedRegionTest >> testReportingLeavesTheSelectedDomainOnlyWhereItRefuses [
+	"AllocationDomain reporting: answers its block's value, evaluated once, under the selection while
+	that admits allocations (admitsAllocation), in the default domain while it refuses them, and the
+	selection is in force after it. A shared region and a lease admit them."
+	| region leased slots receiver arguments log shared var unit note |
+	log := Array new: 15.
+	slots := SharedStorage size: 8 initial: 0.
+	receiver := self recorder: slots.
+	arguments := Array new: 1.
+	note := [ :index :control |
+		log at: index put: AllocationDomain admitsAllocation.
+		log at: index + 1 put: (AllocationDomain reporting: [ AllocationDomain current == control ]).
+		log at: index + 2 put: (AllocationDomain reporting: [ AllocationDomain current isNil ]) ].
+	note value: 1 value: nil.
+	region := OwnedRegion create.
+	region allocateDuring: [ | root |
+		root := Array with: #payload.
+		note value: 4 value: region control.
+		unit := TransferUnit define: region.
+		note value: 7 value: region control.
+		self assert: AllocationDomain current == region control.
+		unit unseal.
+		note value: 10 value: region control.
+		arguments at: 1 put: (TransferResult root: root unit: (TransferUnit define: region)).
+		receiver send: #receive: withArguments: arguments.
+		note value: 13 value: region control ].
+	[ (slots at: 1) = 2 ] whileFalse: [ Processor yield ].
+	self
+		assert: #(true true true true true false false false true true true false false false true)
+		equals: log.
+	shared := SharedRegion create.
+	self assert: (shared allocateDuring: [ AllocationDomain admitsAllocation ]).
+	leased := OwnedRegion create.
+	self assert: (TaskScope run: [ :scope |
+		(scope
+			fork: [ :authority |
+				(authority allocationNamed: #lease) allocateDuring: [ AllocationDomain admitsAllocation ] ]
+			under: (AllocationRequest into: leased named: #lease)) value ])
 ]
 
 { #category : #'tests - nested selections' }

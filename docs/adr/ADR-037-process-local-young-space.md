@@ -227,7 +227,8 @@ published once by `compare_exchange_slot`, the exception reconstructed fresh; `e
 the dynamic bindings' bind and unbind, `objectIsReadOnly`, the behaviours' and code's reads, the
 diagnostics' snapshots, the host's `clockWallMillis`, `entropyBytes`, `transcriptFlush`,
 `stdioWriteLine`, `fileAppend` and the journal's and sources' comparisons, `processAwaitEvent` and
-others, each in `corpus/PRIMITIVES.md` with its reason): 125 safe, 2 escapeArgs, 6 handover; and
+others, each in `corpus/PRIMITIVES.md` with its reason): 125 safe, 2 escapeArgs, 6 handover (126
+safe since slice WS-RG's `allocationDomainAdmits`, which only reads); and
 **the native frames read per kind**: a handler's search and return, an unwind's continuation, a
 fault's completion, `allocateDuring:`'s return, a parked send reissued (whose primitive `send_at`
 routes by its own row), the fault scope's answer and a parked access re-executed move their own

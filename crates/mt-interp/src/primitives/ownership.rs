@@ -8,16 +8,16 @@
 //!
 //! **Transactions** (ADR-019 C.11). Inside an attempt only the readers run (H.2):
 //! `regionControlDescriptor`, `regionIsSealed`, `regionRegisteredFootprints`,
-//! `footprintIsValid`, `allocationDomainCurrent`, `allocationDomainSelect`,
-//! `allocationDomainDefaultLease`, `sharedRegionControl` and the diagnostic `leasesSnapshot` —
-//! trusted loads of runtime-protected controls, read-only descriptors and lease handles, and
-//! stores into the fresh Arrays, descriptors and handles they answer, which the attempt
-//! allocated. Region creation, the registrations, `footprintUnion`, `basicResize`, the leases'
-//! returns and observations, the whole-region and shared-storage footprints, `regionGrants` and
-//! `sharedRegionCreate` are refused by the gate before their functions run (`Forbidden` or
-//! `Staged`), and the acceptance and return of grants run only outside an attempt (structured
-//! admission, settlement, `leaseReturn`), so their stores keep `rt_set_slot`, which a debug
-//! build holds to that.
+//! `footprintIsValid`, `allocationDomainCurrent`, `allocationDomainAdmits`,
+//! `allocationDomainSelect`, `allocationDomainDefaultLease`, `sharedRegionControl` and the
+//! diagnostic `leasesSnapshot` — trusted loads of runtime-protected controls, read-only
+//! descriptors and lease handles, and stores into the fresh Arrays, descriptors and handles they
+//! answer, which the attempt allocated. Region creation, the registrations, `footprintUnion`,
+//! `basicResize`, the leases' returns and observations, the whole-region and shared-storage
+//! footprints, `regionGrants` and `sharedRegionCreate` are refused by the gate before their
+//! functions run (`Forbidden` or `Staged`), and the acceptance and return of grants run only
+//! outside an attempt (structured admission, settlement, `leaseReturn`), so their stores keep
+//! `rt_set_slot`, which a debug build holds to that.
 //!
 //! **Shared regions of ordinary objects** (ADR-019 J; §4.14.5; slice WS-A9.4). `sharedRegionCreate`
 //! creates an empty region of `Domain::Shared` whose record names the creating principal — the
@@ -335,6 +335,23 @@ pub fn allocation_domain_current(
             .copied()
             .unwrap_or(interp.nil),
     ))
+}
+
+/// `AllocationDomain class >> admitsAllocation` (`allocationDomainAdmits`; slice WS-RG): whether
+/// an allocation the program made now would be admitted (§4.12.2), by the decision each allocation
+/// takes ([`Interpreter::selected_target`]): `true` without a selection, `false` while the
+/// selected region is sealed or no longer the process's. A lease's quota is no part of it.
+/// Allocates and changes nothing. The answer holds until the process's own next step: nobody else
+/// seals its region or gives it away.
+pub fn allocation_domain_admits(
+    interp: &mut Interpreter,
+    _: &mut Heap,
+    process: &mut Process,
+    _: &PrimCall,
+) -> Out {
+    let selection = process.authority.alloc_stack.last().copied();
+    let admits = selection.is_none_or(|s| interp.selected_target(process, s).is_ok());
+    Ok(PrimResult::Return(interp.boolean(admits)))
 }
 
 /// `AllocationDomain class >> defaultLease` (`allocationDomainDefaultLease`; ADR-018 A9.4,
@@ -3425,7 +3442,7 @@ pub fn shared_region_create(
 /// Slice WS-K34 (M4): the capability the runtime made — `shared_region_create` allocates it
 /// runtime-protected —, never a `SharedRegion basicNew:` naming a region's id, which
 /// `allocationDomainSelect` would otherwise take for the region's capability (§4.14.5, J.1–J.2).
-fn shared_region_of(
+pub(crate) fn shared_region_of(
     interp: &Interpreter,
     heap: &Heap,
     shared: Oop,

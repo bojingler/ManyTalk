@@ -92,6 +92,20 @@ ToolSessionTest >> testReportsAFailureInsideARefusingRegion [
 ]
 
 { #category : #tests }
+ToolSessionTest >> testAFailuresTextIsMadeUnderASelectionThatAdmitsAllocations [
+	"Section 4.12.2: an evaluation fails inside allocateDuring: with a region that admits allocations, and its error's messageText prints an object of the region that keeps what it made (CachingPrintFixture, CachingTextErrorFixture): the text is made under the evaluation's selection, so a later evaluation can send the region with that object to an actor. The holder that carries the region between the evaluations prints neither."
+	| session holder error result |
+	session := ToolSession on: connection.
+	holder := ((self ask: session op: 'eval.evaluate' args: (self args: { 'source'. '| region | region := OwnedRegion create. ToolSessionInspectFixture holding: { region. region allocateDuring: [ CachingPrintFixture new ] }' })) at: 'result') at: 'object'.
+	error := (self ask: session op: 'eval.evaluate' args: (self args: { 'source'. '[ :holder | holder held first allocateDuring: [ (CachingTextErrorFixture new printed: holder held last; yourself) signal ] ]'. 'arguments'. { holder } })) at: 'error'.
+	self assert: 'evaluationFailed' equals: (error at: 'tag').
+	self assert: ((error at: 'text') includesSubstring: 'failed with a caching object').
+	result := self ask: session op: 'eval.evaluate' args: (self args: { 'source'. '[ :holder | | receiver | receiver := (Actor spawn: ActorTestRecorder with: (ActorSpec build: [ :spec | spec name: ''receiver''; arguments: (SharedStorage size: 8 initial: 0) ])) reference. receiver send: #receive: with: (TransferResult root: holder held last unit: (TransferUnit define: holder held first)). #sent ]'. 'arguments'. { holder } }).
+	self deny: (result includesKey: 'error').
+	self assert: '#sent' equals: ((result at: 'result') at: 'printString')
+]
+
+{ #category : #tests }
 ToolSessionTest >> testAPrintStringThatFailsInsideARefusingRegionNamesItsError [
 	"The inspector shows an object whose printOn: fails, with the error's text (printStringOf:), when printOn: fails under a selection that refuses the handler's allocations."
 	self

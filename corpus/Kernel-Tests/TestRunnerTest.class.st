@@ -207,6 +207,7 @@ TestRunnerTest >> regionFixtureOutcomes [
 		{ #testErrsInARegionHandedOverWhenArmed. #error. 'subscript out of bounds: 7' }.
 		{ #testErrsInASealedRegionWhenArmed. #error. 'subscript out of bounds: 7' }.
 		{ #testExpectsInASealedRegionWhenArmed. #failed. 'Expected ZeroDivide to be signalled' }.
+		{ #testSignalsTheErrorItWasGiven. #passed. nil }.
 		{ #testSkipsInASealedRegionWhenArmed. #skipped. 'the skip''s text' } }
 ]
 
@@ -224,7 +225,7 @@ TestRunnerTest >> testAnOutcomeInsideARefusingRegionIsRecorded [
 	result failures do: [ :each | recorded add: { each key selector. #failed. each value } ].
 	result errors do: [ :each | recorded add: { each key selector. #error. each value } ].
 	result skipped do: [ :each | recorded add: { each key selector. #skipped. each value } ].
-	self assert: 0 equals: result passedCount.
+	result passed do: [ :each | recorded add: { each selector. #passed. nil } ].
 	self assert: expected equals: (recorded sorted: [ :a :b | (a at: 1) <= (b at: 1) ]) asArray.
 	self assert: AllocationDomain current isNil
 ]
@@ -265,7 +266,7 @@ TestRunnerTest >> testTheHooksKeepAnOutcomeInsideARefusingRegion [
 		assert: expected
 		equals: (ended collect: [ :each | each copyFrom: 1 to: 3 ]) asArray.
 	ended do: [ :each |
-		(each at: 2) = #skipped ifFalse: [
+		(#(#skipped #passed) includes: (each at: 2)) ifFalse: [
 			self assert: ((each at: 4) anySatisfy: [ :line |
 				line includesSubstring: 'TestRunnerRegionFixture >> ' , (each at: 1) ]) ] ]
 ]

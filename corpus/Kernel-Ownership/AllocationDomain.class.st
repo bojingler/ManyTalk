@@ -23,7 +23,8 @@ to send:withArguments:. The set of on: RegionSealed, OwnershipError do: is alloc
 handler for it written inside the block is refused before the protected block starts, so make the
 set before (refusals := RegionSealed, OwnershipError) and write on: refusals do: inside. A handler
 runs before the selection is left, one outside the block too (Exception return: leaves it); one that
-reports a failure does so in the default domain, AllocationDomain select: nil during: [ ... ].
+reports a failure makes the report with AllocationDomain reporting: [ ... ], which goes to the
+default domain where the selected one refuses.
 
 I have no instances; OwnedRegion allocateDuring: is the usual entry point."
 Class {
@@ -44,6 +45,15 @@ AllocationDomain class >> current [
 	self primitiveFailed
 ]
 
+{ #category : #testing }
+AllocationDomain class >> admitsAllocation [
+	"Whether an allocation made now would be admitted (§4.12.2): false while a transfer unit seals
+	the selected region and once the region is no longer the process's; true without a selection.
+	The runtime's own decision, asked without allocating; a lease's quota plays no part."
+	<primitive: #allocationDomainAdmits>
+	self primitiveFailed
+]
+
 { #category : #accessing }
 AllocationDomain class >> defaultLease [
 	"A handle of the current process's default allocation lease (§4.21.4; ADR-018 A9.4) — through
@@ -51,6 +61,18 @@ AllocationDomain class >> defaultLease [
 	process without one. Each call answers a new holder-bound handle."
 	<primitive: #allocationDomainDefaultLease>
 	self primitiveFailed
+]
+
+{ #category : #selecting }
+AllocationDomain class >> reporting: aBlock [
+	"The value of aBlock, which reports on code that failed, from a handler or a cleanup. Those run on
+	the signaller's stack, under the domain that code selected: while it admits allocations aBlock
+	runs in it, like everything the program does there; while it refuses them (admitsAllocation),
+	aBlock runs in the process's default domain, since the report would end in the refusal and hide
+	the failure. Decided once, before aBlock begins."
+	^ self admitsAllocation
+		ifTrue: [ aBlock value ]
+		ifFalse: [ self select: nil during: aBlock ]
 ]
 
 { #category : #selecting }
