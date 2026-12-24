@@ -267,8 +267,12 @@ pub(crate) struct Requests {
     /// Whether the plan carries `AllocationRequest private` (§4.21.2; ADR-018 A9.2): the
     /// operation's children receive no default allocation lease.
     pub private: bool,
-    /// How many children or positions.
+    /// How many children or positions the requests are resolved for: the operation's, or one for
+    /// an operation over empty input.
     pub width: u32,
+    /// An operation over empty input whose plan lends one footprint to each position
+    /// (`exclusiveEach:`), hence none: which storage it would lend a position is not known.
+    pub lends_to_no_position: bool,
 }
 
 impl Requests {
@@ -405,9 +409,9 @@ fn collect_targets(coverage: &Coverage, out: &mut Vec<Oop>) {
 /// the borrows by WS-A6's resolver, a collection's read-only `#single` footprint kept as one grant
 /// of the operation, the allocation requests resolved per holder and validated against the
 /// borrows. No effect; a refusal leaves nothing behind. `BorrowAssignment::Collection(0)`, an
-/// operation over empty input, lends and issues nothing: its borrow requests are checked for
-/// their form and its allocation requests not resolved — a lease's quota and destination matter
-/// only to a holder (§11.2; WS-C5's question 1, round 3). `AllocationRequest private` requests no
+/// operation over empty input, lends and issues nothing: its requests are resolved and validated
+/// for one position it does not have, held by `pid_of(0)`, and the answer is never installed
+/// (§11.2 "Empty input"; `BorrowAssignment::judged`). `AllocationRequest private` requests no
 /// lease: it marks the plan [`Requests::private`] (A9.2), once at most (`InvalidArgument`).
 ///
 /// Inside a transaction — `issuer.family` set — every request is of class
@@ -479,10 +483,7 @@ fn resolve_requests_with(
     pid_of: impl Fn(u32) -> Pid,
     decided: &mut dyn FnMut(&[GrantRequest], PlanVerdict),
 ) -> Result<Requests, Refusal> {
-    let width = match assignment {
-        BorrowAssignment::Fork => 1,
-        BorrowAssignment::ForkAll(n) | BorrowAssignment::Collection(n) => n,
-    };
+    let width = assignment.judged();
     let mut requests = Requests {
         width,
         ..Requests::default()
@@ -507,6 +508,8 @@ fn resolve_requests_with(
             symbol_is(heap, assigned, b"each")
         })
     };
+    requests.lends_to_no_position =
+        assignment == BorrowAssignment::Collection(0) && (0..borrow_requests.len()).any(each);
     // The operation's own grants first: a collection's read-only `#single` footprint, one grant
     // for every position, held by the pid block from its first pid (B.7).
     let mut per_holder = Vec::new();

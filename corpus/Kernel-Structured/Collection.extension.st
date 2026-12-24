@@ -7,7 +7,9 @@ Collection >> parallelCollect: aBlock [
 	F.1). The positions follow do:, snapshot at admission (§11.2); the callbacks' captures are
 	validated once, each invocation gets private cells (§6.8.6); a callback's ^ is CannotReturn,
 	a child failure (§11.5). Any failure delivers a CollectionFailure, a cancellation delivers
-	cancellation without a partial result (§11.6). Inside a transaction each invocation is a
+	cancellation without a partial result (§11.6). An empty receiver runs no callback and answers
+	an empty Array, and is refused for whatever would refuse a receiver of one element: a capture,
+	the plan, the selected allocation domain (§11.2). Inside a transaction each invocation is a
 	closed child transaction, a member of a family whose outcomes the transaction establishes in
 	input order: its writes and allocations join the transaction when it is established and are
 	published by the outer commit, a failed or cancelled invocation's are discarded (§20.1–20.10;
@@ -51,7 +53,12 @@ Collection >> parallelCollectTransfer: aBlock [
 	the claimed roots in input order: after every callback succeeded, every unit leaves escrow
 	for the invoker's domain at once, all or none (§11.9; ADR-018 F.5). Refused inside a
 	transaction, its empty input included, with TransactionEffectError: region construction,
-	escrow publication and the handoff are no closed-child merge (§11.9.6; ADR-020 H.7)."
+	escrow publication and the handoff are no closed-child merge (§11.9.6; ADR-020 H.7).
+	The Array is allocated in the selected allocation domain, so I am refused before any callback,
+	for empty input too, where that domain cannot hold the roots (§11.9.9): in a selected shared
+	region or explicit allocation lease with BoundaryViolation, in a region that is sealed
+	(RegionSealed), was handed over (OwnershipError) or is lent as a whole (AccessSuspended).
+	Select a region of the invoker's own around me, or use parallelCollect:."
 	<boundaryBlock: 1 kind: #structured>
 	^ self privateParallel: aBlock kind: #collectTransfer plan: nil
 ]
@@ -67,7 +74,8 @@ Collection >> parallelCollectTransfer: aBlock under: aPlan [
 Collection >> parallelReduceFixed: aBlock initial: anObject [
 	"Reduce the leaves anObject, then the elements in order, pairwise left to right — an
 	unpaired last element promoted — over a tree independent of the worker count, and answer
-	its root (§12.3; ADR-018 F.6). Inside a transaction each combining invocation is a closed child
+	its root (§12.3; ADR-018 F.6). An empty receiver answers anObject itself, which must be
+	admissible to a combining invocation all the same (§11.2). Inside a transaction each combining invocation is a closed child
 	transaction, established in the tree's left-to-right postorder (§12.5, §20.1; ADR-020 H.1); a
 	node starts once its two operands are established results, ahead of unrelated earlier nodes
 	within the speculation window (ADR-020 K.4, J.2)."

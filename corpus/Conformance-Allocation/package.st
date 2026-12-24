@@ -21,7 +21,10 @@ allocation', 'Required illustrative outcome' and 'Recursive allocation delegatio
   ownerReadsInstalledDefaultNode), F-34.3-207 and half of F-34.3-550 (§4.3, §4.21.4, §4.21.5,
   §6.8.11; A9.1) — default allocations owned by the invoker's selected domain from allocation on,
   reached by the invoker only after the child's settlement, a child's blocks granting no authority
-  over its cells, no default lease to ask for under private allocation.
+  over its cells, no default lease to ask for under private allocation; and F-34.3-532 to
+  F-34.3-535 (interleaving invokerLooksAtStorageLentOn) and F-34.3-543 — what a child's surviving
+  allocations may hold and what of it the invoker reaches, and structured operations accepted
+  without a plan under a shared region.
 - ConformanceTemporaryFootprintTest: F-34.3-134, F-34.3-136 (interleaving
   builderAliasDuringRangeBorrow) and F-34.3-137 (§4.23; C.7) — batches established all or none,
   the builder's alias faulting on a lent range, a descendant's descriptors dying with its lease.

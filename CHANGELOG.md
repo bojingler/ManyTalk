@@ -104,6 +104,24 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
   `once Settings := [ self readSettings ]`. A rule reads and writes shared cells, runs
   `Transaction atomic:` and parallel collections as before, and what it shows in the `Transcript` is
   shown. `Transaction restrictsEffects` answers whether the running code is held to this.
+- **A parallel collection or reduction over an empty input is refused for what refuses it over any
+  other input** (§11.2, §12.3; ADR-018's amendment of 2026-12-24). An empty receiver still runs no
+  callback and answers `#()`, itself or the initial value. Until now it passed over a capture the
+  callback may not have, a plan's footprint that is unregistered or another process's, a sealed or
+  otherwise refused destination of a lease, and an initial value that may not cross to a callback;
+  the program failed at its first use with an element. Those now signal the same error as over one
+  element: `BoundaryViolation`, `InvalidFootprint`, `OwnershipError`, `RegionSealed`,
+  `BorrowConflict`. A program that relied on it lends the captured storage in its plan, registers
+  the footprint before the operation, or does not run the operation when there is nothing to do.
+  The recursive builder of §4.22.11 runs unchanged.
+- **`parallelCollectTransfer:` allocates its result collection in the selected allocation domain and
+  is refused where that cannot hold the units** (§11.9.9; ADR-018 F.5): under a selected shared
+  region or explicit allocation lease with `BoundaryViolation`, in a sealed region with
+  `RegionSealed`, in one that was handed over with `OwnershipError`, in one lent as a whole with
+  `AccessSuspended`; before any callback runs, and over an empty input too. Until now the collection
+  was made in the invoker's home region whatever was selected. Write
+  `workspace allocateDuring: [ items parallelCollectTransfer: … ]` with a region of your own, or
+  `parallelCollect:` where the results are meant for the shared region or the lease's owner.
 
 ### Fixed
 

@@ -4,6 +4,8 @@ fork admission failure leaves earlier children active and the scope open (C-6-01
 atomic plan accepts nothing of the plan (C-6-012), a materialisation failure after a
 collection's admission is an operation-level failure whose unstarted invocations settle
 cancelled without running (C-6-013) and whose transfer results are all disposed of (C-6-014),
+a reduction whose node cannot be given its operands fails at the operation's level and keeps what
+the operands' producers did (F-34.3-407, §12.6),
 a failure while a transfer collection assembles its result claims nothing and discards every
 escrowed unit (X-27.6.10-04), a nested lease return completes descendant-first under an injected
 probe (X-27.6.10-05), and a failure while the aggregate is built delivers the operation's
@@ -270,6 +272,46 @@ ConformanceStructuredExhaustionTest >> testPostAdmissionFailureDisposesOfEveryTr
 	self assert: (before at: 6) equals: (after at: 6).
 	self assert: (after at: 8) - (before at: 8) <= (((1 to: 4) collect: [ :i | published at: i ]) count: [ :each | each notNil ]).
 	self assert: (self operationRecordsOf: before) equals: (self operationRecordsOf: after)
+]
+
+{ #category : #tests }
+ConformanceStructuredExhaustionTest >> testAFailedOperandDeliveryIsAnOperationLevelFailure [
+	<conforms: 'F-34.3-407'>
+	| cells inside var failure var seen |
+	"§34.3 'resource failure at operand delivery reported as an operation-level failure, with the
+	producing invocations' outcomes and contributions retained and no combining failure reported'
+	(§12.6 'Operand delivery', §12.7; Companion §4.5, §4.6): over the leaves 0, 1, 2, 3 the nodes
+	(0 1) and (2 3) succeed, and the root node, the third to start, cannot be given its operands.
+	Outside a transaction the reduction fails with one operation-level failure and no combining
+	one, what the producers wrote remains, and the root node never ran. Inside a transaction the
+	parent's handler finds both producers' writes in its attempt, and its commit publishes them."
+	cells := SharedStorage size: 3 initial: #none.
+	self failAt: #afterChildAcceptance class: #application operation: #collectionInvoke nth: 3 during: [
+		failure := [ #(1 2 3)
+			parallelReduceFixed: [ :left :right |
+				cells at: (left = 0 ifTrue: [ 1 ] ifFalse: [ left = 2 ifTrue: [ 2 ] ifFalse: [ 3 ] ]) put: #written.
+				left + right ]
+			initial: 0 ]
+			on: ReductionFailure
+			do: [ :f | f return: f ] ].
+	self assert: failure failures isEmpty.
+	self assert: 1 equals: failure operationFailures size.
+	self assert: #applicationExhaustion equals: failure operationFailures first reason.
+	self assert: failure cancellation notNil.
+	self assert: #(#written #written #none) equals: ((1 to: 3) collect: [ :i | cells at: i ]) asArray.
+	inside := SharedStorage size: 3 initial: #none.
+	self failAt: #afterChildAcceptance class: #application operation: #collectionInvoke nth: 3 during: [
+		seen := Transaction atomic: [ | caught |
+			caught := [ #(1 2 3)
+				parallelReduceFixed: [ :left :right |
+					inside at: (left = 0 ifTrue: [ 1 ] ifFalse: [ left = 2 ifTrue: [ 2 ] ifFalse: [ 3 ] ]) put: #written.
+					left + right ]
+				initial: 0 ]
+				on: ReductionFailure
+				do: [ :f | f return: f ].
+			{ caught failures size. caught operationFailures size. inside at: 1. inside at: 2. inside at: 3 } ] ].
+	self assert: #(0 1 #written #written #none) equals: seen.
+	self assert: #(#written #written #none) equals: ((1 to: 3) collect: [ :i | inside at: i ]) asArray
 ]
 
 { #category : #tests }

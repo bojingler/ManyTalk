@@ -922,10 +922,10 @@ Then the operation's pid block is drawn (`base`, `count`: one `fetch_add`), and 
 logical process identity is `base + i` from acceptance on, stable and never reused (Companion
 §2.2, §11.7). Empty input invokes nothing and answers `#()`, the receiver or `initial` — after
 the operation's own cancellation point, so a deliverable pending request is delivered as accepted
-cancellation and a masked one is not (F-34.3-079). *Amended in round 3* ("Implementation notes
-(integrator, round 3)"): before that point an empty operation checks what its plan declares —
-the requests' form, `exclusiveEach:`'s one footprint per position, the capture plan — and nothing
-it would lend or issue, for it has no holder.
+cancellation and a masked one is not (F-34.3-079). Before that point an empty operation judges
+what every other operation judges: the plan's requests, the children's default allocation domain,
+the captures and a reduction's `initial` ("Amendment: empty input judged as any other, and the
+place of a transfer collection's result", which replaces round 3's narrower check).
 `parallelCollectTransfer:`, collections, reductions and task scopes signal
 `TransactionEffectError` inside a transaction (§10.6, §11.9.6; collections and reductions until
 M6's closed children).
@@ -964,9 +964,10 @@ outcome cancels the operation (§8.8, §8.10; F-34.3-067).
 admission; recipient the invoker's domain, the actor's for a turn) and its callback publishes its
 `TransferResult` into escrow at its settlement exactly as a transfer-mode child (ADR-011 C.3, the
 existing `Executor::assemble_transfer`). After every callback succeeded, the invoker allocates the
-result collection (row 4) — in its home region, whatever allocation domain is selected — and
-performs the handoff in one world stop: every unit leaves escrow for the receiving domain, every
-endpoint becomes `Claimed`, the ordered collection is installed — all or none (§11.9.3);
+result collection (row 4) — in its selected allocation domain, which the admission has examined
+(below) — and performs the handoff in one world stop: every unit leaves escrow for the receiving
+domain, every endpoint becomes `Claimed`, the ordered collection is installed — all or none
+(§11.9.3);
 `#collectionHandoffBeforeAcceptance` precedes the stop, `#collectionHandoffAccepted` follows it,
 and a cancellation delivered after acceptance leaves the handoff in place. Any failure,
 cancellation or operation-level failure before the handoff abandons every endpoint and sends every
@@ -974,14 +975,14 @@ escrowed unit to managed discard before the outcome is delivered (§11.9.4, X-27
 F-34.3-045, F-34.3-077). One endpoint record per position: the endpoint capacity bounds one
 transfer collection (16384 by default; open question).
 
-The handoff collection lives in the home region because the units are claimed into the invoking
-ownership domain (§11.9.1), so the collection that holds their roots belongs to that domain;
-allocated in a selected lease's fresh storage it would put references to invoker-owned units into
-the destination's graph, which B.4 step 5's premise forbids. §11.9.3 allocates it in "the invoking
-execution's authorized allocation domain", without §11.4's "selected". The alternative, refusing
-`parallelCollectTransfer:` while a lease is selected, was rejected: a routine that runs a transfer
-collection cannot see the selection its caller made with `allocateDuring:`, so it would fail
-only in some callers.
+The operation is admitted only where the invoker's selected allocation domain can hold the units
+(§11.9.9): a region of the receiving domain, or a structured child's default allocation lease,
+where the result collection is then allocated. Under a selected shared region or explicit lease it
+is `BoundaryViolation`, in a sealed region `RegionSealed`, in one that was handed over
+`OwnershipError`, in one lent as a whole `AccessSuspended`: before admission, for empty input too.
+Until 0.10.0 the collection was made in the invoker's home region whatever was selected, and the
+refusal under a lease was the rejected alternative; "Amendment: empty input judged as any other,
+and the place of a transfer collection's result" says why that was turned round.
 
 **F.6 Reductions** (§12): the same operation with readiness. A fold's invocation *i* + 1 is ready
 when *i* settled with an admissible accumulator (§12.6: intermediates pass `validate_structured`
@@ -1547,8 +1548,8 @@ store validation and the grant verdicts it extends):
 
 - **WS-F3.6** consumes A6 and A8: `fork:under:`, `forkAll:under:`, collection and reduction plans,
   `ChildAuthority` with its lease handles, sequential lending, structured work in turns (H), rows
-  1 and 2 of D.4 for plans (C-6-012), the fresh result check of F.4 and the home-region handoff
-  collection of F.5.
+  1 and 2 of D.4 for plans (C-6-012), the fresh result check of F.4 and the handoff collection of
+  F.5.
 - **WS-A7.3** the exit measurement and the profile-driven levers (G.4) once F3.6 is in.
 - **WS-D4** brings every row green under both executors, `MANYTALK_GC_STRESS` and 300 reference
   seeds; `docs/conformance.md` "Stage 4 plan".
@@ -1599,7 +1600,7 @@ CHANGELOG line and the roadmap progress, as every milestone's slices have.
   admission or at region creation, never a fatal end; reissuing retired tags waits for M7 (the
   administrator's question 6). Pids, at 48 bits, are not the limit.
 - A result collection in fresh storage holds only what the destination's graph may hold (F.4),
-  and a transfer collection's result lives in the invoker's home region (F.5).
+  and a transfer collection is refused where such a graph would have to hold its units (F.5).
 - No structured obligation ends abruptly. An owner that ends in `Step::Error` cancels and settles
   its structured children before it settles (D.6), so it settles later than before; exhaustion
   under a lease is a catchable `ResourceExhausted`, not a fatal error (C.6). C-6-001's alias claim
@@ -1970,7 +1971,8 @@ becomes 5.
   result Array that lies in fresh storage is also validated for the lease's destination
   (`Recipient::Owner`), failing that callback otherwise (F.4); a transfer collection's handoff
   collection is allocated in the invoker's home region, because its units are claimed into the
-  invoker's domain, rather than refusing the operation under a selected lease (F.5); reduction
+  invoker's domain, rather than refusing the operation under a selected lease (F.5; since 0.10.0
+  the operation is refused, §11.9.9); reduction
   intermediates stay runtime-protected (F.6). B.4 step 5's premise lists these writes.
 - **B. 48-bit pids and the packed failure record.** Pids stay 48-bit; the packed minimal record
   drops its origin, which moves to an `ORIGIN` slot beside each outcome slot that can hold one
@@ -3392,13 +3394,12 @@ constructors (WS-A8's and WS-A6's classes) and the operations' conversion of the
 argument (`TaskScope class >> plan:for:`) make them in the process's own region whatever is
 selected (`AllocationDomain select: nil during:`); a brace Array or a `CapturePlan` the program
 builds itself under a lease is still fresh storage and refuses them. The operation's result Array
-still takes the selected lease (F.4), its transfer collection's handoff the home region (F.5).
+still takes the selected lease (F.4); a transfer collection is refused there (F.5, §11.9.9).
 
 **F.4 and F.5.** A collection's invocation is judged for the invoker and, when the result Array is
 fresh storage of a live lease (`fresh_storage_of`), for its destination (`ResultRule::Collection`),
 so an invoker-owned object a callback hands back fails it with `BoundaryViolation`
-(`StructuredPlanTest`). The handoff collection was home-region since F3.5; a test now shows it is
-the invoker's under a selected lease.
+(`StructuredPlanTest`). The handoff collection was home-region from F3.5 until 0.10.0 (F.5).
 
 **H.** `StructuredTurnTest` runs scopes, collections and transfer collections in turns, lends an
 actor-owned range to a child (stores validated against `Domain::Actor`; a fork without a plan cannot
@@ -3886,7 +3887,9 @@ build, the seed-7 `--filter Scheduler` trace (unchanged), the new tests over 100
 executor, `stage_plan.py --stage 4 --check` and `conformance_sync.py --check` — and answered the
 questions those streams left to the integrator.
 
-**An empty operation checks what its plan declares** (WS-C5's question 1). §11.2 establishes "a
+**An empty operation checks what its plan declares** (WS-C5's question 1; *superseded in 0.10.0* by
+"Amendment: empty input judged as any other, and the place of a transfer collection's result"; the
+delegation depth its argument rests on went with A9.3). §11.2 establishes "a
 declared authority plan" and the "captured callback inputs" before callbacks begin, whatever the
 input's size; F.2 answered empty input after the cancellation point only, so `#()
 parallelCollect: b under: (BorrowRequest exclusiveEach: { f. g })` answered `#()` where `#(1)` is
@@ -3917,7 +3920,7 @@ rule built separates what a plan *declares* from what it would *lend or issue*:
 
 `forkAll: #()` is unchanged: it accepts no child and its plan's requests resolve for none (an
 exclusive `#single` footprint is refused there with B.7's message for several children, as
-before). `StructuredPlanTest >> testAnEmptyOperationChecksWhatItsPlanDeclares` covers both sides,
+before). `StructuredPlanTest >> testAnEmptyOperationChecksWhatItsPlanDeclares` covered both sides,
 the leaf of §4.22.11 included (a fork whose lease has no depth left: an empty collection under a
 descendant request answers, `#(1)` is `AllocationDelegationDepthExceeded`); it fails on main
 60a614e. The suite is 897 tests: 869 passing and 28 skipped under each executor, all 897 passing
@@ -4976,3 +4979,71 @@ Slot 0 is the number of binding pairs, then come the pairs, as before, then the 
 facilities whose rules were being evaluated, innermost first; the member adopts them as
 `Process.rules` when it is materialised (`Process::join_rule`). A scope with neither keeps `nil`.
 Independent children take E.9's bindings alone: a rule may not create one.
+
+## Amendment: empty input judged as any other, and the place of a transfer collection's result (2026-12-24)
+
+Amends F.2, F.5 and round 3's "An empty operation checks what its plan declares", for the
+Foundation text of 0.10.0: §11.2 "Empty input", §11.9.9, §12.3. No layout, image format or
+primitive row changes. Over a nonempty input nothing new is judged but a transfer collection's
+allocation domain.
+
+**Empty input.** The text decides round 3's question to the administrator the other way: an
+argument that every nonempty input rejects, an empty one rejects. What spoke against it, the
+recursive builder of §4.22.11 whose leaves held leases without depth, went with the delegation
+depth (A9.3): a leaf holds a delegable lease and its descendant request is valid. The judgement of
+the arguments — B.3's step 1: the plan's requests, the children's default allocation domain, the
+block's captures and the leaves — is one function, `judge_operation` in `mt-interp`'s
+`structured.rs`. The admission calls it for its positions, and an operation over empty input for
+one position the input does not have (`BorrowAssignment::judged`), held by pid 0, which no process
+has. So no pid is drawn, and nothing is reserved, installed or accepted; the captures' template is
+garbage. A reduction's `initial` is the leaf of that position. In a closed child's attempt the
+plan's verdict enters the witness, and a transaction-local grant in the way parks the operation, as
+for any input. Then the cancellation point, then the empty answer. Consequences:
+
+- `BorrowRequest exclusive:` is accepted over empty input as over one element; over two it is
+  `InvalidFootprint`, a mismatch with that input and not with every one.
+- `exclusiveEach:` must name exactly no footprint. Such a plan cannot say which storage it would
+  lend, so a capture or an `initial` of the issuer's own storage (`Violation::ProcessOwned`,
+  `ActorOwned`) is accepted under it (`Requests::lends_to_no_position`); any other violation is
+  not. Refused, `items parallelDo: [ :i | buffer at: i put: … ] under: (BorrowRequest
+  exclusiveEach: ranges)` would fail exactly when `items` and `ranges` are empty.
+- The children's default domain is looked at only where something is selected: the invoker's home
+  region and its own default lease refuse nobody, and the look would create them.
+
+**The place of a transfer collection's result.** F.5 made the collection in the home region and
+rejected the refusal under a lease, since a routine cannot see its caller's selection. The text
+decides for the refusal: the collection is allocated where every other result collection is, in the
+selected domain, so a domain that cannot hold the units decides the matter before the first
+callback, whatever the callbacks return and however many there are. The routine that wants units
+whatever its caller selected says so with a region of its own around the operation.
+`refuse_transfer_domain` examines the selection once, after the refusal inside a transaction
+(§11.9.6) and before the receiver is converted: an explicit lease and a shared region
+`BoundaryViolation`; `Interpreter::selected_target`'s answer for a region, `RegionSealed` or
+`OwnershipError`; a whole-region grant that excludes the invoker's allocation `AccessSuspended`
+(`AuthorityTables::growth_excluded`, which `validate_allocations` uses as well). The home region
+and a structured child's own default lease need no look: the first has no control to lend, seal or
+hand it over with, and the region of the second is neither sealed nor lent whole while the lease
+lives (A9.1, §4.21.6).
+
+A grant of the operation's own plan is not live at the examination. It must have returned when the
+collection is allocated, so `deliver_structured` ends the operation's plan before the handoff
+instead of after it; an operation-held read-only borrow of the whole selected region is the case. A
+domain that refuses the allocation at the handoff (`AllocFault`) is an operation-level failure like
+a heap that does, with every unit discarded.
+
+**Rejected:** examining the domain at the handoff alone, when every callback has run; and a check
+of the roots instead of the domain, which would let the callbacks' results decide.
+
+**Still open.** Children that allocate directly in a selected shared region (§4.21.2) are a change
+of their own; until then a child's default lease under such a selection stands where it did, and
+F-34.3-538, which names such a child, is a known deviation: its explicit lease and its default
+lease are tested. F-34.3-542 waits for the offer channels of transfer callbacks (§11.9.8), and
+F-34.3-409 for answer plans (§19.12.6): its authority plans are tested.
+
+**Tests.** `ConformanceCollectionTest` (F-34.3-405, -406, -408, -410),
+`ConformanceTransferCollectionTest` (F-34.3-536, -537, -539 to -541), `ConformanceDefaultAllocationTest`
+(F-34.3-532 to -535, -543), `ConformanceStructuredExhaustionTest` (F-34.3-407),
+`StructuredPlanTest` (`testAnEmptyOperationTakesWhatItsPlanWouldCover`,
+`testAnEmptyOperationIsRefusedWhereNoChildWouldBeAccepted`), `SelectedRegionTest`
+(`testChildrenAreNotAcceptedIntoARegionHandedOver`), and `growth_excluded`'s unit test in
+`mt-authority`'s `fresh.rs`.

@@ -2073,8 +2073,8 @@ pub enum BorrowAssignment {
     /// `forkAll:under:`: `n` children, block `i` at position `i`.
     ForkAll(u32),
     /// A parallel collection or reduction of `n` positions. `Collection(0)`, an operation over
-    /// empty input, lends nothing: its requests are checked for their form only (§11.2; WS-C5's
-    /// question 1, round 3), see [`Interpreter::resolve_borrows`].
+    /// empty input, lends nothing, and its requests are judged all the same, for the one holder
+    /// [`judged`](Self::judged) counts (§11.2 "Empty input").
     Collection(u32),
 }
 
@@ -2084,6 +2084,16 @@ impl BorrowAssignment {
         match self {
             BorrowAssignment::Fork => 1,
             BorrowAssignment::ForkAll(n) | BorrowAssignment::Collection(n) => n,
+        }
+    }
+
+    /// The children or invocations the plan's requests are judged for: the operation's, or one
+    /// that an operation over empty input does not have (§11.2: what every other input rejects,
+    /// an empty one rejects). Its grants are validated and never installed.
+    pub(crate) fn judged(self) -> u32 {
+        match self {
+            BorrowAssignment::Collection(0) => 1,
+            _ => self.positions(),
         }
     }
 }
@@ -2155,10 +2165,10 @@ impl Interpreter {
     /// (`InvalidArgument` otherwise, and for a single fork); `#sequential` for a collection only
     /// —, the holder of position `i` being `holder(i)`; an entry naming a lexical cell is
     /// `InvalidCapture` (B.9). An operation over empty input (`BorrowAssignment::Collection(0)`)
-    /// lends nothing, so its requests are checked for their form alone — `#each` with no
-    /// footprint, `#single` and `#sequential` lent to nobody — and no grant is validated: the
-    /// conditions of lending (the issuer's authority, a live footprint) arise only for a holder
-    /// (§11.2; WS-C5's question 1, round 3). Then the whole plan is validated against
+    /// lends nothing, and its plan is judged as for an input of one element (§11.2 "Empty
+    /// input"): `#single` and `#sequential` for that element's `holder(0)`, `#each` with exactly
+    /// no footprint, since the input has no position to give one to. The caller drops the
+    /// answer. Then the whole plan is validated against
     /// the tables (issuer authority, validity, the plan's overlaps — a disjoint plan's mutable
     /// footprints may not overlap, §4.16.3 —, the live grants), the sequential request with it.
     /// No effect; a refusal leaves nothing behind. The answer holds oops (see [`GrantRequest`]).
@@ -2208,6 +2218,7 @@ impl Interpreter {
         }
         let request_class = self.well_known_class(well_known_classes::BORROW_REQUEST);
         let positions = assignment.positions();
+        let judged = assignment.judged();
         let field = |request: Oop, i: usize| rt_slot(heap, request, i).unwrap_or(Oop::NULL);
         // B.9: a Symbol names a binding; a lexical cell is never borrowed (§6.8.5 permits it).
         let is_symbol =
@@ -2274,11 +2285,8 @@ impl Interpreter {
                     manager: resolved.manager == Some(issuer.pid),
                 })
             };
-            // An operation over empty input lends nothing: its requests are checked for their
-            // form only (§11.2; WS-C5's question 1, round 3).
-            let empty = assignment == BorrowAssignment::Collection(0);
             if symbol_named(self, heap, b"single", assigned) {
-                if kind == mt_ledger::LeaseKind::Exclusive && positions != 1 && !empty {
+                if kind == mt_ledger::LeaseKind::Exclusive && judged != 1 {
                     return Err(BorrowRefusal::InvalidFootprint(
                         "an exclusive footprint cannot be lent to every one of several children: lend one to each with exclusiveEach:",
                     ));
@@ -2290,9 +2298,9 @@ impl Interpreter {
                 let lent = if matches!(assignment, BorrowAssignment::Collection(_))
                     && kind == mt_ledger::LeaseKind::ReadOnly
                 {
-                    positions.min(1)
+                    judged.min(1)
                 } else {
-                    positions
+                    judged
                 };
                 for position in 0..lent {
                     plan.grants
@@ -2329,9 +2337,7 @@ impl Interpreter {
                     ));
                 }
                 sequential_named = true;
-                if !empty {
-                    plan.sequential = Some((grant(footprint, holder(0))?, index));
-                }
+                plan.sequential = Some((grant(footprint, holder(0))?, index));
             } else {
                 return Err(BorrowRefusal::InvalidArgument(
                     "a borrow's assignment is #single, #each or #sequential",

@@ -694,7 +694,15 @@ invocation takes (`mt_ledger::Topology`).
 - **Transfer collections** give each position a private endpoint received by the invoking domain.
   Its callbacks publish into escrow at their settlement, and the join hands every unit to the
   invoker in one world stop, all or none, or discards every escrowed unit before it delivers a
-  failure or a cancellation (§11.9).
+  failure or a cancellation (§11.9). The collection of the roots is allocated in the invoker's
+  selected domain at the handoff, once the operation's plan has ended. Whether that domain can hold
+  the units is examined before admission (`refuse_transfer_domain`, §11.9.9): a region of the
+  invoker's own or a child's default lease can, a shared region and an explicit lease cannot, and
+  a sealed, lent or lost region refuses as it refuses an allocation.
+- **Empty input** invokes nothing, and is judged all the same (§11.2). `judge_operation` is the one
+  judgement of an operation's arguments before its admission: the plan's requests, the children's
+  default allocation domain, the captures, the leaves. The admission takes it for its positions, an
+  empty operation for one position held by pid 0, whose requests are never installed.
 
 **No parallel sequential fold** (ADR-018 amendment; Foundation §12.2 as revised on 2026-10-19; A12).
 A fold whose every step depends on its predecessor's result has no parallelism. The baseline's

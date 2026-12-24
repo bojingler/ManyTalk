@@ -192,6 +192,10 @@ binding, not an authority that lasts: the block may seal the region and hand it 
   it refuses. The class is looked at on the refusing path alone.
 - **The refusal is signalled at the send** (`Interpreter::primitive_error`), not by the primitive's
   method body: a body that builds its message allocates under the same selection.
+- **A region lent as a whole** admits no growth but the exclusive borrower's (§4.21.6;
+  `AuthorityTables::growth_excluded`). A plan's allocation requests ask, and a transfer collection
+  before its admission, which it answers with `AccessSuspended`
+  ([part 4](processes-and-scheduler.md#parallel-collections-and-reductions)).
 - **The restore** (`privateRestore:`) takes a region back without asking for its state, since each
   allocation asks.
 - **Handlers run under the selection.** A handler runs on the signaller's stack before the selection

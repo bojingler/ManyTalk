@@ -7,11 +7,11 @@ capture template with a private cell per callback, inputs and results judged at 
 a callback failure delivered as a CollectionFailure by position, a callback's ^ as CannotReturn,
 distinct callback processes, the inherited bindings, a cancelled observation cancelling the
 operation and the owner's cancellation reaching the callbacks, the runtime-internal checkpoints,
-transfer collections — the all-or-none handoff into the invoker's domain, the discard of every
-escrowed unit after a failure or a cancellation (§11.9) —, and the injection rows 1, 2 and 4 of
-§27.6.10 (skipped without the cargo feature fault-injection).
+the TransferResult a transfer collection's callback must answer, and the injection rows 1, 2 and 4
+of §27.6.10 (skipped without the cargo feature fault-injection).
 The conformance rows these shapes serve live in Conformance-Structured and
-Conformance-Exhaustion."
+Conformance-Exhaustion; the handoff of a transfer collection and its discards after a failure or a
+cancellation (§11.9) are tested there alone, by ConformanceTransferCollectionTest."
 Class {
 	#name : #ParallelCollectionTest,
 	#superclass : #TestCase,
@@ -315,61 +315,6 @@ ParallelCollectionTest >> assertNoEndpointRecordIsLeft [
 		description: 'endpoint records live: ' , (counts at: 3) printString , ' (pending ',
 			(counts at: 5) printString , ', ready ' , (counts at: 6) printString , ', abandoned ',
 			(counts at: 7) printString , ')'
-]
-
-{ #category : #tests }
-ParallelCollectionTest >> testCollectTransferHandsEveryUnitToTheInvoker [
-	"F-34.3-044's shape (§11.9.1–11.9.3, F.5): the roots in input order, every unit the
-	invoker's and writable, the endpoints claimed and freed."
-	| roots |
-	roots := (1 to: 3) parallelCollectTransfer: [ :i | TransferResult build: [ Array with: i with: i * 10 ] ].
-	self assert: 3 equals: roots size.
-	self assert: #(1 2 3) equals: (roots collect: [ :root | root first ]).
-	(roots at: 2) at: 1 put: 99.
-	self assert: 99 equals: (roots at: 2) first.
-	self assertNoEndpointRecordIsLeft.
-	self assert: #() equals: (#() parallelCollectTransfer: [ :i | 1 / 0 ])
-]
-
-{ #category : #tests }
-ParallelCollectionTest >> testAFailedTransferCollectionDiscardsEverySuccessfulUnit [
-	"F-34.3-045's shape (§11.9.4): one callback fails; every unit already in escrow goes to
-	managed discard before the CollectionFailure naming its position is delivered."
-	| before failure |
-	before := self discardedUnits.
-	failure := [ (1 to: 4) parallelCollectTransfer: [ :i |
-			i = 3 ifTrue: [
-				"The failure waits until the three other units are in escrow (ready endpoints)."
-				[ (RuntimeDiagnostics ledgerCounts at: 6) < 3 ] whileTrue: [ Processor yield ].
-				1 / 0 ].
-			TransferResult build: [ Array with: i ] ] ]
-		on: CollectionFailure
-		do: [ :f | f return: f ].
-	self assert: #collectTransfer equals: failure kind.
-	self assert: #(3) equals: failure positions.
-	self assert: before + 3 equals: self discardedUnits.
-	self assertNoEndpointRecordIsLeft
-]
-
-{ #category : #tests }
-ParallelCollectionTest >> testACancelledTransferCallbackDiscardsEveryUnit [
-	"F-34.3-077's shape (§11.9.7): a callback cancelled with its invoker, the others successful:
-	cancellation is delivered and every escrowed unit discarded."
-	| holding before task outcome |
-	holding := SharedStorage size: 1 initial: 0.
-	before := self discardedUnits.
-	task := Task execute: [
-		(1 to: 3) parallelCollectTransfer: [ :i |
-			i = 2 ifTrue: [
-				[ (RuntimeDiagnostics ledgerCounts at: 6) < 2 ] whileTrue: [ Processor yield ].
-				holding at: 1 put: 1.
-				[ true ] whileTrue: [ Processor yield ] ].
-			TransferResult build: [ Array with: i ] ] ].
-	[ (holding at: 1) = 0 ] whileTrue: [ Processor yield ].
-	task cancel.
-	outcome := task observation awaitOutcome.
-	self assert: outcome isCancelled.
-	self assert: before + 2 equals: self discardedUnits
 ]
 
 { #category : #tests }

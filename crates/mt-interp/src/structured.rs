@@ -100,7 +100,7 @@
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use mt_authority::boundary::{validate_result, validate_structured};
+use mt_authority::boundary::{Violation, validate_result, validate_structured};
 use mt_authority::shared as cells;
 use mt_authority::{Coverage, Principal, RegionId, UnitId};
 use mt_core::layout::{
@@ -124,6 +124,7 @@ use mt_process::{
 use mt_sched::Reach;
 
 use crate::capture::{self, CaptureSite, TemplateError};
+use crate::defaults::ChildDefault;
 use crate::placeholders::global_names;
 use crate::plans;
 use crate::primitives::{
@@ -1805,6 +1806,12 @@ impl Interpreter {
             return Step::Error(VmError::Layout("a delivery without its scope"));
         };
         let mut recorded = recorded.unwrap_or(RecordedOutcome::Failed);
+        // Authority returns before the outcome becomes visible (D.3): the operation's own grants,
+        // a sequential lending's record, and the leases of positions that never started
+        // (§4.16.2) — for a transfer collection before its handoff, which allocates in the
+        // invoker's selected region: a grant of the operation's plan over it has returned by then
+        // (§11.9.9). Idempotent, for a handoff that re-steps.
+        self.end_operation_plan(scope);
         // A transfer collection (F.5, §11.9.3–11.9.4): after every callback succeeded, the
         // handoff; otherwise — or once it cannot be prepared — every endpoint is abandoned and
         // every escrowed unit discarded before the outcome is delivered.
@@ -1821,10 +1828,6 @@ impl Interpreter {
                 self.dispose_endpoints(heap, process, scope);
             }
         }
-        // Authority returns before the outcome becomes visible (D.3): the operation's own grants,
-        // a sequential lending's record, and the leases of positions that never started
-        // (§4.16.2).
-        self.end_operation_plan(scope);
         match (recorded, c_now) {
             (RecordedOutcome::Failed, _) => {
                 let failure = match self.structured_failure(
@@ -1869,8 +1872,9 @@ impl Interpreter {
 
     /// The handoff of a transfer collection whose callbacks all succeeded (F.5, §11.9.3): row 4
     /// of §27.6.10 (`DuringTransferCollectionAssembly`, `Application`, `CollectionHandoff`)
-    /// before the result collection is allocated — in the invoker's home region, whatever
-    /// allocation domain is selected, since the units are claimed into the invoking domain —,
+    /// before the result collection is allocated — in the invoker's selected allocation domain,
+    /// which the admission examined (§11.9.9: a region of its own, or its default) and which can
+    /// refuse now only if its state has changed since —,
     /// `#collectionHandoffBeforeAcceptance`, then in one world stop every unit leaves escrow for
     /// the invoking domain, every endpoint becomes `Claimed` and the roots are installed in input
     /// order, all or none; `#collectionHandoffAccepted` follows, and a hold there re-steps into
@@ -1894,16 +1898,10 @@ impl Interpreter {
                     FaultOperation::CollectionHandoff,
                 )
                 .is_ok()
-                && let Ok(tag) = self.home_tag(process)
             {
-                let array = self.require_class(w::ARRAY)?;
-                match self.alloc(
-                    heap,
-                    process,
-                    AllocRequest::pointers(array, count as usize).with_tag(tag),
-                ) {
+                match self.new_array(heap, process, count as usize) {
                     Ok(collection) => Some(collection),
-                    Err(VmError::Allocation(_)) => None,
+                    Err(VmError::Allocation(_) | VmError::AllocFault(_)) => None,
                     Err(e) => return Err(e),
                 }
             } else {
@@ -2431,12 +2429,6 @@ pub(crate) fn collection_run(
     call: &PrimCall,
     transactional: bool,
 ) -> Out {
-    let receiver = call.receiver(process);
-    if !interp.is_instance_of_well_known(heap, receiver, w::ARRAY)
-        && !is_interval(interp, heap, receiver)
-    {
-        return Ok(PrimResult::Fail);
-    }
     let selector = call.arg(process, 1);
     let kind = if symbol_is(heap, selector, b"collect") {
         ScopeKind::Collect
@@ -2453,9 +2445,12 @@ pub(crate) fn collection_run(
             "a parallel collection operation is #collect, #do or #collectTransfer",
         );
     };
-    if kind == ScopeKind::CollectTransfer && (transactional || process.rule_restricts()) {
+    if kind == ScopeKind::CollectTransfer
+        && (transactional || process.txn.is_some() || process.rule_restricts())
+    {
         // ADR-020 H.7 (§11.9.6): region construction, escrow publication and handoff are no
-        // closed-child merge — refused before effect, empty input included.
+        // closed-child merge — refused before effect, empty input included, and before the
+        // selected domain is examined (§11.9.9).
         return interp.signal_from_primitive(
             heap,
             process,
@@ -2464,7 +2459,71 @@ pub(crate) fn collection_run(
             "parallelCollectTransfer: inside a transaction or the initialization rule of a write-once binding (§4.9.5): region construction, escrow publication and the handoff of a transfer collection are no closed-child merge, so it is not transaction-compatible (§11.9.6; ADR-020 H.7)",
         );
     }
+    // Before the receiver is converted: a refused operation allocates nothing.
+    if kind == ScopeKind::CollectTransfer
+        && let Some(refusal) = refuse_transfer_domain(interp, heap, process, call)
+    {
+        return refusal;
+    }
+    let receiver = call.receiver(process);
+    if !interp.is_instance_of_well_known(heap, receiver, w::ARRAY)
+        && !is_interval(interp, heap, receiver)
+    {
+        return Ok(PrimResult::Fail);
+    }
     admit_operation(interp, heap, process, call, kind, None, 2, transactional)
+}
+
+/// The examination of the invoker's selected allocation domain by which a transfer collection is
+/// admitted (§11.9.9; ADR-018 F.5), once, before anything of the operation exists and for every
+/// input: the domain must be able to hold the claimed units and accept an allocation now.
+/// `Some` answers the refusal, signalled.
+///
+/// Admitted without a look are the domains nobody can refuse: the invoker's home region, which
+/// has no control to lend, seal or give it away with, and a structured child's default allocation
+/// lease (§4.21.5, §4.23.5), selected again or not. An explicit lease and a shared region hold no
+/// unit (`BoundaryViolation`); a region of the invoker's own must be held and unsealed
+/// (`Interpreter::selected_target`: `OwnershipError`, `RegionSealed`) and not lent whole
+/// (`AccessSuspended`). A grant of the operation's own plan is no part of it: it is not yet
+/// live, and has returned when the collection is allocated (`Interpreter::deliver_structured`).
+fn refuse_transfer_domain(
+    interp: &mut Interpreter,
+    heap: &mut Heap,
+    process: &mut Process,
+    call: &PrimCall,
+) -> Option<Out> {
+    let selection = process.authority.alloc_stack.last().copied()?;
+    if process.authority.is_own_default(selection) {
+        return None;
+    }
+    let (class, message) = if selection.lease.is_some() {
+        (
+            w::BOUNDARY_VIOLATION,
+            "parallelCollectTransfer: under a selected allocation lease, whose fresh storage cannot hold the claimed units: select a region of the invoking execution around the operation, or use parallelCollect: (§11.9.9)",
+        )
+    } else {
+        match interp.selected_target(process, selection) {
+            Err(fault) => return Some(Err(fault.into())),
+            Ok(target) if target.is_shared() => (
+                w::BOUNDARY_VIOLATION,
+                "parallelCollectTransfer: under a selected shared region, which cannot hold the claimed units: select a region of the invoking execution around the operation, or use parallelCollect: (§11.9.9)",
+            ),
+            Ok(_) => {
+                let lent = interp
+                    .authority
+                    .read()
+                    .growth_excluded(selection.region, Pid(process.pid));
+                if !lent {
+                    return None;
+                }
+                (
+                    w::ACCESS_SUSPENDED,
+                    "parallelCollectTransfer: while the selected region is lent as a whole: its result collection cannot be allocated there until the borrow returns (§11.9.9, §4.12.2)",
+                )
+            }
+        }
+    };
+    Some(interp.signal_well_known_from_primitive(heap, process, call, class, message))
 }
 
 /// `Collection >> privateReduce: aBlock initial: anObject structure: aSymbol plan: aPlanOrNil`
@@ -2631,10 +2690,11 @@ fn admit_operation(
     };
     let n = elements.len();
     if n == 0 {
-        // Empty input invokes nothing, once its plan and captures are validated as for input of
-        // any size (§11.2), and after the operation's own cancellation point (F.2, F-34.3-079):
-        // a deliverable request is delivered, a masked one stays pending.
-        if let Some(refusal) = refuse_plan_without_positions(interp, heap, process, call, plan_arg)
+        // Empty input invokes nothing, once everything it declares is validated as for any other
+        // input (§11.2 "Empty input"), and after the operation's own cancellation point (F.2,
+        // F-34.3-079): a deliverable request is delivered, a masked one stays pending.
+        if let Some(refusal) =
+            refuse_without_positions(interp, heap, process, call, initial_arg, plan_arg)
         {
             return refusal;
         }
@@ -2684,60 +2744,200 @@ fn admit_operation(
     out
 }
 
-/// The checks of an operation over empty input (§11.2: the declared authority plan and the
-/// captured callback inputs are established before callbacks begin, whatever the input's size;
-/// WS-C5's question 1, round 3): what the plan *declares* fails alike over empty and non-empty
-/// input — a malformed request, `exclusiveEach:` with a footprint more than there are positions
-/// (`BorrowAssignment::Collection(0)`), a mutable capture without a snapshot or a plan name that
-/// resolves to no binding, as [`admit_positions`] resolves them —, while what it would *lend or
-/// issue* is not judged: with no invocation the operation lends no footprint and issues no lease,
-/// so the issuer's authority, a footprint's validity, whether a lease is delegable, its quota and
-/// a sealed destination never arise (§4.15.3 step 1). Nothing crosses either, so the captures'
-/// admissibility is not judged. No effect:
-/// nothing is reserved, granted or accepted, and the resolution is dropped. `Some` answers the
-/// refusal, signalled as a non-empty operation signals it.
-fn refuse_plan_without_positions(
+/// The validation of an operation over empty input (§11.2 "Empty input"): what every other input
+/// rejects before admission this one rejects too, by the same judgement ([`judge_operation`]) for
+/// one position the input does not have. Its holder is pid 0, which no process has, so no pid is
+/// drawn; nothing is reserved, granted or accepted, and the judgement is dropped. A reduction's
+/// `initial` is the leaf operand of that position (§12.3). `Some` answers the refusal, signalled as
+/// a non-empty operation signals it.
+fn refuse_without_positions(
+    interp: &mut Interpreter,
+    heap: &mut Heap,
+    process: &mut Process,
+    call: &PrimCall,
+    initial_arg: Option<usize>,
+    plan_arg: usize,
+) -> Option<Out> {
+    let mark = interp.scratch.len();
+    if let Some(initial) = initial_arg {
+        interp.scratch.push(call.arg(process, initial));
+    }
+    let consumers = vec![0; interp.scratch.len() - mark];
+    let judged = judge_operation(
+        interp,
+        heap,
+        process,
+        call,
+        plan_arg,
+        BorrowAssignment::Collection(0),
+        Pid(0),
+        mark,
+        &consumers,
+    );
+    interp.scratch.truncate(mark);
+    judged.err()
+}
+
+/// What an operation's arguments were judged to be before its admission ([`judge_operation`]).
+struct Judged {
+    /// The plan's requests, resolved for the positions; their oops are rooted at `roots`
+    /// (`Requests::refresh`).
+    requests: plans::Requests,
+    /// Where the requests' oops start in the scratch holder.
+    roots: usize,
+    /// The positions' default allocation lease (ADR-018 A9.1).
+    child_default: ChildDefault,
+    /// The scratch slot of the block, for `Interpreter::structured_callable`.
+    closure_slot: usize,
+    /// The captures' plan and the template built from it.
+    captures: capture::ResolvedPlan,
+    built: capture::BuiltTemplate,
+}
+
+/// Step 1 of ADR-018 B.3 for a collection or reduction, the one judgement of its arguments, which
+/// an operation over empty input takes as well (§11.2): the plan's requests for `assignment`, the
+/// children's default allocation domain, the block's captures and the leaves rooted at
+/// `interp.scratch[mark..]`, leaf `i` crossing to position `consumers[i]`. Position `p` is held
+/// by the pid `base + p`. Establishes nothing. `Err` answers the refusal, signalled in the
+/// invoker, or the parking of an establishment that meets a transaction-local grant
+/// (`plans::signal_refusal`). What it pushes on the scratch holder is the caller's to truncate.
+#[allow(clippy::too_many_arguments)]
+fn judge_operation(
     interp: &mut Interpreter,
     heap: &mut Heap,
     process: &mut Process,
     call: &PrimCall,
     plan_arg: usize,
-) -> Option<Out> {
-    if plans::has_requests(interp, heap, call.arg(process, plan_arg))
-        && let Err(e) = interp.intern_handle_symbols(heap, process)
-    {
-        return Some(Err(e));
+    assignment: BorrowAssignment,
+    base: Pid,
+    mark: usize,
+    consumers: &[u32],
+) -> Result<Judged, Out> {
+    let count = assignment.judged();
+    let empty = assignment == BorrowAssignment::Collection(0);
+    // The plan's requests, resolved for the positions without effect (B.3 step 1, B.7, C.1): a
+    // read-only footprint lent to every invocation one grant the operation holds, a lease per
+    // invocation for an allocation request, a sequential lending validated whole.
+    if plans::has_requests(interp, heap, call.arg(process, plan_arg)) {
+        interp.intern_handle_symbols(heap, process).map_err(Err)?;
     }
-    // No position, so no holder: the resolution never asks for one.
-    if let Err(refusal) = plans::resolve_requests(
-        interp,
-        heap,
-        &process.authority,
-        call.arg(process, plan_arg),
-        BorrowAssignment::Collection(0),
-        |_| Pid(0),
-    ) {
-        return Some(plans::signal_refusal(interp, heap, process, call, refusal));
-    }
-    match capture::resolve_structured_plan(
+    // ADR-020 H.2, I, D.3 (slice WS-A10.2): inside an attempt the plan's requests become
+    // transaction-local grants of the transaction, held by the invocations, and a closed child's
+    // admission records the plan's verdict in its witness.
+    let plan = call.arg(process, plan_arg);
+    let mut requests = plans::resolve_requests_of(interp, heap, process, plan, assignment, |i| {
+        Pid(base.0 + u64::from(i))
+    })
+    .map_err(|refusal| plans::signal_refusal(interp, heap, process, call, refusal))?;
+    // The positions' default allocation lease (§4.3, §4.21.2; ADR-018 A9.1): the invoker's
+    // selected allocation domain, validated with the plan's requests before any effect; one
+    // group for the whole operation, ended with its plan. An empty operation with nothing
+    // selected needs no look, which would create the invoker's own storage: its home region and
+    // its default lease refuse nobody.
+    let private = requests.private || (empty && process.authority.alloc_stack.is_empty());
+    let child_default = interp
+        .children_default(process, private)
+        .map_err(|fault| Err(fault.into()))?;
+    let holders: Vec<Pid> = (0..count.min(2))
+        .map(|i| Pid(base.0 + u64::from(i)))
+        .collect();
+    interp
+        .validate_children_default(child_default, &holders, &requests.borrows)
+        .map_err(|refusal| plans::signal_refusal(interp, heap, process, call, refusal.into()))?;
+    let roots = requests.root(interp);
+    // The common template, built once for every invocation and judged for each (F.2, B.4).
+    let closure_slot = interp.scratch.len();
+    interp.scratch.push(call.arg(process, 0));
+    let captures = capture::resolve_structured_plan(
         interp,
         heap,
         call.arg(process, 0),
         call.arg(process, plan_arg),
-    ) {
-        Err(e) => Some(Err(e)),
-        Ok(Ok(_)) => None,
-        Ok(Err(error)) => {
-            let text = capture::plan_failure_text(heap, CaptureSite::Callback, error);
-            Some(interp.signal_well_known_from_primitive(
+    )
+    .map_err(Err)?
+    .map_err(|error| {
+        let text = capture::plan_failure_text(heap, CaptureSite::Callback, error);
+        interp.signal_well_known_from_primitive(heap, process, call, w::INVALID_CAPTURE, &text)
+    })?;
+    let closure = call.arg(process, 0);
+    requests.refresh(interp, roots);
+    // A capture covered by what every invocation is granted — the operation's footprints and a
+    // sequential lending's — passes for all of them; one that is not must lie in each
+    // invocation's own footprints (`exclusiveEach:` ranges of one Array, say), checked position
+    // by position.
+    let common = requests.coverage_of(None);
+    let per_position = !requests.borrow_holders.is_empty();
+    // `exclusiveEach:` with no footprint, as empty input asks for it, does not say which storage
+    // it would lend: a capture or a leaf of the issuer's own storage is what such a plan covers
+    // for every other input, so it is not refused here. Every other violation is.
+    let coverable = requests.lends_to_no_position;
+    let judge = |interp: &Interpreter, heap: &Heap, value: Oop, pid: Pid, coverage: &[_]| {
+        match validate_structured(heap, &interp.authority, value, pid, coverage).verdict {
+            Err(Violation::ProcessOwned { .. } | Violation::ActorOwned) if coverable => Ok(()),
+            verdict => verdict,
+        }
+    };
+    let verdict = |interp: &Interpreter, heap: &Heap, value: Oop| {
+        let shared = judge(interp, heap, value, base, &common);
+        if shared.is_ok() || !per_position {
+            return shared;
+        }
+        (0..count).try_for_each(|p| {
+            let pid = Pid(base.0 + u64::from(p));
+            judge(interp, heap, value, pid, &requests.coverage_of(Some(p)))
+        })
+    };
+    let built =
+        capture::build_template_structured(interp, heap, process, closure, &captures, &verdict)
+            .map_err(Err)?;
+    let built = match built {
+        Ok(built) => built,
+        Err(TemplateError::Boundary(violation, captured)) => {
+            let text = capture::boundary_failure_text(
+                interp,
+                heap,
+                CaptureSite::Callback,
+                violation,
+                captured,
+            );
+            return Err(interp.signal_well_known_from_primitive(
                 heap,
                 process,
                 call,
-                w::INVALID_CAPTURE,
+                w::BOUNDARY_VIOLATION,
                 &text,
-            ))
+            ));
+        }
+        Err(TemplateError::NonLocalReturn) => {
+            return Err(Err(VmError::Layout(
+                "a structured template rejected a return",
+            )));
+        }
+    };
+    // Each leaf is crossing data for the invocation that takes it (§7.1, F.2).
+    requests.refresh(interp, roots);
+    for (leaf, &consumer) in consumers.iter().enumerate() {
+        let value = interp.scratch[mark + leaf];
+        let coverage = requests.coverage_of(Some(consumer));
+        let pid = Pid(base.0 + u64::from(consumer));
+        if let Err(violation) = judge(interp, heap, value, pid, &coverage) {
+            return Err(interp.signal_well_known_from_primitive(
+                heap,
+                process,
+                call,
+                w::BOUNDARY_VIOLATION,
+                violation.describe(),
+            ));
         }
     }
+    Ok(Judged {
+        requests,
+        roots,
+        child_default,
+        closure_slot,
+        captures,
+        built,
+    })
 }
 
 /// The admission proper over the leaves rooted at `interp.scratch[mark..mark + leaves]`.
@@ -2780,119 +2980,6 @@ fn admit_positions(
             "the pid space is exhausted",
         );
     };
-    // The plan's requests, resolved for the positions without effect (B.3 step 1, B.7, C.1): a
-    // read-only footprint lent to every invocation one grant the operation holds, a lease per
-    // invocation for an allocation request, a sequential lending validated whole.
-    if plans::has_requests(interp, heap, call.arg(process, plan_arg)) {
-        interp.intern_handle_symbols(heap, process)?;
-    }
-    // ADR-020 H.2, I, D.3 (slice WS-A10.2): inside an attempt the plan's requests become
-    // transaction-local grants of the transaction, held by the invocations, and a closed child's
-    // admission records the plan's verdict in its witness.
-    let plan = call.arg(process, plan_arg);
-    let mut requests = match plans::resolve_requests_of(
-        interp,
-        heap,
-        process,
-        plan,
-        BorrowAssignment::Collection(count),
-        |i| Pid(base.0 + u64::from(i)),
-    ) {
-        Ok(requests) => requests,
-        Err(refusal) => return plans::signal_refusal(interp, heap, process, call, refusal),
-    };
-    // The positions' default allocation lease (§4.3, §4.21.2; ADR-018 A9.1): the invoker's
-    // selected allocation domain, validated with the plan's requests before any effect; one
-    // group for the whole operation, ended with its plan.
-    let child_default = interp.children_default(process, requests.private)?;
-    let holders: Vec<Pid> = (0..count.min(2))
-        .map(|i| Pid(base.0 + u64::from(i)))
-        .collect();
-    if let Err(refusal) =
-        interp.validate_children_default(child_default, &holders, &requests.borrows)
-    {
-        return plans::signal_refusal(interp, heap, process, call, refusal.into());
-    }
-    let roots = requests.root(interp);
-    // A sequential lending runs the invocations one at a time in position order (B.7).
-    let topology = if requests.sequential.is_some() {
-        topology.chained()
-    } else {
-        topology
-    };
-    // The common template, built once for every invocation and judged for each (F.2, B.4).
-    let closure_slot = interp.scratch.len();
-    interp.scratch.push(call.arg(process, 0));
-    let plan = match capture::resolve_structured_plan(
-        interp,
-        heap,
-        call.arg(process, 0),
-        call.arg(process, plan_arg),
-    )? {
-        Ok(plan) => plan,
-        Err(error) => {
-            let text = capture::plan_failure_text(heap, CaptureSite::Callback, error);
-            return interp.signal_well_known_from_primitive(
-                heap,
-                process,
-                call,
-                w::INVALID_CAPTURE,
-                &text,
-            );
-        }
-    };
-    let closure = call.arg(process, 0);
-    requests.refresh(interp, roots);
-    // A capture covered by what every invocation is granted — the operation's footprints and a
-    // sequential lending's — passes for all of them; one that is not must lie in each
-    // invocation's own footprints (`exclusiveEach:` ranges of one Array, say), checked position
-    // by position.
-    let common = requests.coverage_of(None);
-    let per_position = !requests.borrow_holders.is_empty();
-    let verdict = |interp: &Interpreter, heap: &Heap, value: Oop| {
-        let shared = validate_structured(heap, &interp.authority, value, base, &common).verdict;
-        if shared.is_ok() || !per_position {
-            return shared;
-        }
-        (0..count).try_for_each(|p| {
-            let coverage = requests.coverage_of(Some(p));
-            let pid = Pid(base.0 + u64::from(p));
-            validate_structured(heap, &interp.authority, value, pid, &coverage).verdict
-        })
-    };
-    let built = match capture::build_template_structured(
-        interp, heap, process, closure, &plan, &verdict,
-    )? {
-        Ok(built) => built,
-        Err(TemplateError::Boundary(violation, captured)) => {
-            let text = capture::boundary_failure_text(
-                interp,
-                heap,
-                CaptureSite::Callback,
-                violation,
-                captured,
-            );
-            return interp.signal_well_known_from_primitive(
-                heap,
-                process,
-                call,
-                w::BOUNDARY_VIOLATION,
-                &text,
-            );
-        }
-        Err(TemplateError::NonLocalReturn) => {
-            return Err(VmError::Layout("a structured template rejected a return"));
-        }
-    };
-    let callable = interp.structured_callable(
-        heap,
-        process,
-        closure_slot,
-        built,
-        plan.shares_environment(),
-    )?;
-    interp.scratch.push(callable);
-    let callable_slot = interp.scratch.len() - 1;
     // Each leaf is crossing data for the invocation that takes it (§7.1, F.2).
     let mut consumers = vec![0u32; leaves];
     for (position, operands) in topology.operands.iter().enumerate() {
@@ -2902,28 +2989,43 @@ fn admit_positions(
             }
         }
     }
-    requests.refresh(interp, roots);
-    for (leaf, &consumer) in consumers.iter().enumerate() {
-        let value = interp.scratch[mark + leaf];
-        let coverage = requests.coverage_of(Some(consumer));
-        if let Err(violation) = validate_structured(
-            heap,
-            &interp.authority,
-            value,
-            Pid(base.0 + u64::from(consumer)),
-            &coverage,
-        )
-        .verdict
-        {
-            return interp.signal_well_known_from_primitive(
-                heap,
-                process,
-                call,
-                w::BOUNDARY_VIOLATION,
-                violation.describe(),
-            );
-        }
-    }
+    let judged = judge_operation(
+        interp,
+        heap,
+        process,
+        call,
+        plan_arg,
+        BorrowAssignment::Collection(count),
+        base,
+        mark,
+        &consumers,
+    );
+    let Judged {
+        mut requests,
+        roots,
+        child_default,
+        closure_slot,
+        captures,
+        built,
+    } = match judged {
+        Ok(judged) => judged,
+        Err(refusal) => return refusal,
+    };
+    // A sequential lending runs the invocations one at a time in position order (B.7).
+    let topology = if requests.sequential.is_some() {
+        topology.chained()
+    } else {
+        topology
+    };
+    let callable = interp.structured_callable(
+        heap,
+        process,
+        closure_slot,
+        built,
+        captures.shares_environment(),
+    )?;
+    interp.scratch.push(callable);
+    let callable_slot = interp.scratch.len() - 1;
     let bindings = interp.binding_snapshot(heap, process)?;
     interp.scratch.push(bindings);
     let bindings_slot = interp.scratch.len() - 1;

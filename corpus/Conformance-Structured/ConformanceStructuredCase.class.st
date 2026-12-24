@@ -38,11 +38,13 @@ ConformanceStructuredCase class >> logEntry: anObject in: aLog [
 
 { #category : #logs }
 ConformanceStructuredCase class >> faultOf: aBlock [
-	"Evaluate aBlock and answer #ok, or the name of the class of the authority, boundary or
-	scope error it signalled as a Symbol (#OwnershipError, #BoundaryViolation, #InvalidCapture,
+	"Evaluate aBlock and answer #ok, or the name of the class of the authority, boundary, plan or
+	scope error it signalled as a Symbol (#OwnershipError, #AccessSuspended, #BoundaryViolation,
+	#InvalidCapture, #InvalidArgument, #InvalidFootprint, #BorrowConflict, #RegionSealed,
 	#ScopeStateError, #NoResult, #TransactionEffectError)."
 	^ [ aBlock value. #ok ]
-		on: OwnershipError, BoundaryViolation, InvalidCapture, ScopeStateError, NoResult, TransactionEffectError
+		on: OwnershipError, BoundaryViolation, InvalidCapture, InvalidArgument, InvalidFootprint,
+			BorrowConflict, RegionSealed, ScopeStateError, NoResult, TransactionEffectError
 		do: [ :e | e return: e class name asSymbol ]
 ]
 

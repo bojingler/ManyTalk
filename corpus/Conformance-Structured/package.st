@@ -11,11 +11,14 @@ closing an actor whose turn lends actor storage to a child while a transfer is p
 the fixture ConformanceStructuredActor (F-34.3-197). ConformanceCollectionTest covers the parallel collections and reductions — one
 distinct, stable logical process per callback (F-34.3-005), a callback observing a cancelled
 future failing its operation, not cancelling it (F-34.3-067, §9.3 as revised on 2026-10-19), cancellation-only parallelCollect: and parallelDo: (F-34.3-068,
-F-34.3-069), cancelled reduction nodes substituting nothing (F-34.3-070) and empty operations
-against masked and deliverable requests (F-34.3-079). ConformanceTransferCollectionTest covers
+F-34.3-069), cancelled reduction nodes substituting nothing (F-34.3-070), empty operations
+against masked and deliverable requests (F-34.3-079), a reduction's operand its consumer may not
+receive (F-34.3-405, F-34.3-406) and empty input judged as any other (F-34.3-408,
+F-34.3-410). ConformanceTransferCollectionTest covers
 parallelCollectTransfer: — the all-or-none handoff (F-34.3-044), failure and cancellation
-discarding every escrowed unit (F-34.3-045, F-34.3-077) and cancellation right before and right
-after the handoff (F-34.3-046).
+discarding every escrowed unit (F-34.3-045, F-34.3-077), cancellation right before and right
+after the handoff (F-34.3-046), the callbacks' default allocation (F-34.3-536) and the allocation
+domains the operation is admitted in (F-34.3-537, F-34.3-539 to F-34.3-541).
 
 ConformanceStructuredCase is the shared harness (no tests): SharedStorage logs appended through
 class-side helpers, so that a fork block or a callback never captures the test case, which is

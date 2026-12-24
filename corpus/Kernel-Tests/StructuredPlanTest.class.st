@@ -2,9 +2,9 @@
 §11.9; ADR-018 B.3, B.5, B.7, C.1, E.1, F.4, F.5, J; WS-F3.6): a fork's ChildAuthority with its
 lease handles by name, a read-only footprint lent to every invocation of a collection as one grant
 the operation holds, the fresh result check of a result Array allocated under a selected lease,
-the transfer collection's handoff made in the home region under one, a sealed destination refused
-at a collection's acceptance, an empty operation checking what its plan declares and nothing it
-would lend or issue (§11.2, round 3), a shared storage lent sequentially, reductions under their plans, and row 2 of §27.6.10 for a
+a sealed destination refused at a collection's acceptance, an operation over empty input judged as
+one over any other (§11.2) — what its plan would cover, where its children would allocate —, a
+shared storage lent sequentially, reductions under their plans, and row 2 of §27.6.10 for a
 plan (D.4: a fork or an invocation that cannot start, its plan's leases returned; skipped without
 the cargo feature fault-injection). The conformance rows these shapes serve live in
 Conformance-Borrowing, Conformance-Allocation and Conformance-Structured; the turn's side is
@@ -127,34 +127,6 @@ StructuredPlanTest >> testAResultCollectionInFreshStorageHoldsOnlyWhatTheDestina
 ]
 
 { #category : #tests }
-StructuredPlanTest >> testAHandoffUnderASelectedLeaseIsMadeInTheHomeRegion [
-	"ADR-018 F.5 (§11.9.1, §11.9.3): a transfer collection's result collection holds the roots of
-	units claimed into the invoking domain, so the invoker allocates it in its home region even
-	under a selected allocation lease — never in fresh storage of the lease's destination. A child
-	holding a lease runs one under the selection: the roots are its own to write, and the
-	collection is its own, which the destination's fresh storage refuses to hold (B.4 step 5)."
-	| destination log |
-	destination := OwnedRegion create.
-	log := SharedStorage size: 8 initial: 0.
-	TaskScope run: [ :scope |
-		scope
-			fork: [ :authority |
-				| growth roots fresh |
-				growth := authority allocationNamed: #growth.
-				roots := growth allocateDuring: [
-					(1 to: 2) parallelCollectTransfer: [ :i | TransferResult build: [ Array with: i ] ] ].
-				(roots at: 2) at: 1 put: 20.
-				log at: 1 put: (roots inject: 0 into: [ :sum :root | sum + root first ]).
-				fresh := growth allocateDuring: [ Array new: 1 ].
-				log at: 2 put: ([ fresh at: 1 put: roots. #stored ] on: BoundaryViolation do: [ :e | e return: #BoundaryViolation ]).
-				#done ]
-			under: (AllocationRequest into: destination named: #growth).
-		scope join ].
-	self assert: 21 equals: (log at: 1).
-	self assert: #BoundaryViolation equals: (log at: 2)
-]
-
-{ #category : #tests }
 StructuredPlanTest >> testASealedDestinationRefusesTheCollection [
 	"ADR-018 J (the integrator's decision 4 of F3.6; §4.21.2, §4.17.1): an allocation request into
 	a region that a transfer unit seals is refused at the collection's acceptance with
@@ -178,52 +150,54 @@ StructuredPlanTest >> testASealedDestinationRefusesTheCollection [
 ]
 
 { #category : #tests }
-StructuredPlanTest >> testAnEmptyOperationChecksWhatItsPlanDeclares [
-	"§11.2 (WS-C5's question 1, round 3): an operation over empty input establishes its plan and
-	its captures before it answers, so what they declare fails alike over #() and #(1) —
-	exclusiveEach: with more footprints than positions InvalidArgument, a mutable capture
-	without a snapshot InvalidCapture. What the plan would lend or issue is judged for a holder
-	only, and an empty operation has none (§4.15.3 step 1): over #() an unregistered footprint, a
-	sealed destination and a descendant request through a nondelegable lease (§4.22.2) answer the
-	empty result, the receiver or the initial value, over #(1) they are refused before any
-	callback runs."
+StructuredPlanTest >> testAnEmptyOperationTakesWhatItsPlanWouldCover [
+	"§11.2 'Empty input', §6.8.7: what a plan's footprint admits as a capture or an initial value it
+	admits over empty input too, though nothing is lent. A plan that lends one footprint to each
+	position names none over #(), so it cannot show that it covers a capture of the invoker's own
+	storage: that is accepted, and only that — a block fails under the same plan. Without a plan the
+	capture is refused. The initial value is answered itself, and the invoker still writes it."
 	<expectsBoundaryRejection>
-	| region data range gone sealed log before var counter |
+	| region data range block |
 	region := OwnedRegion create.
 	data := region allocateDuring: [ Array new: 2 ].
 	range := region registerRangeOf: data from: 1 length: 2.
-	gone := region registerRangeOf: (region allocateDuring: [ Array new: 1 ]) from: 1 length: 1.
-	region unregister: gone.
-	sealed := OwnedRegion create.
-	TransferUnit define: sealed.
-	counter := 0.
-	before := self liveLeases.
-	#(#() #(1)) do: [ :input |
-		self should: [ input parallelCollect: [ :i | i ] under: (BorrowRequest exclusiveEach: ((0 to: input size) collect: [ :k | range ]) asArray) ] raise: InvalidArgument.
-		self should: [ input parallelCollect: [ :i | counter ] ] raise: InvalidCapture ].
-	self assert: #() equals: (#() parallelCollect: [ :i | i ] under: (BorrowRequest exclusive: gone)).
-	self assert: #() equals: (#() parallelDo: [ :i | i ] under: (BorrowRequest readOnly: gone)).
-	self assert: 7 equals: (#() parallelReduceFixed: [ :a :b | a + b ] initial: 7 under: (BorrowRequest readOnly: gone)).
-	self assert: #() equals: (#() parallelDo: [ :i | i ] under: (AllocationRequest into: sealed named: #growth)).
-	self assert: #() equals: (#() parallelCollect: [ :i | i ] under: (BorrowRequest exclusiveEach: #())).
-	self assert: #() equals: (#() parallelCollect: [ :i | counter ] under: #(counter) asCapturePlan).
-	self should: [ #(1) parallelCollect: [ :i | i ] under: (BorrowRequest exclusive: gone) ] raise: InvalidFootprint.
-	self should: [ #(1) parallelDo: [ :i | i ] under: (BorrowRequest readOnly: gone) ] raise: InvalidFootprint.
-	self should: [ #(1) parallelDo: [ :i | i ] under: (AllocationRequest into: sealed named: #growth) ] raise: RegionSealed.
-	log := SharedStorage size: 3 initial: nil.
-	TaskScope run: [ :scope |
-		scope
-			fork: [ :authority | | growth |
-				growth := authority allocationNamed: #growth.
-				log at: 1 put: growth isDelegable.
-				log at: 2 put: (#() parallelCollect: [ :i :a | i ] under: (AllocationRequest fromLease: growth named: #growth)) size.
-				log at: 3 put: ([ #(1) parallelCollect: [ :i :a | i ] under: (AllocationRequest fromLease: growth named: #growth). #accepted ]
-					on: OwnershipError
-					do: [ :e | e return: #refused ]) ]
-			under: (AllocationRequest into: region named: #growth) nondelegable.
-		scope join ].
-	self assert: { false. 0. #refused } equals: { log at: 1. log at: 2. log at: 3 }.
-	self assert: before equals: self liveLeases
+	block := [ data ].
+	{ BorrowRequest exclusive: range. BorrowRequest readOnly: range. BorrowRequest sequential: range. BorrowRequest exclusiveEach: #() } do: [ :plan |
+		self assert: #() equals: (#() parallelDo: [ :i | data at: i put: i ] under: plan).
+		self assert: #() equals: (#() parallelCollect: [ :i | data at: i ] under: plan).
+		self assert: data == (#() parallelReduceFixed: [ :a :b | a ] initial: data under: plan).
+		self should: [ #() parallelDo: [ :i | block value ] under: plan ] raise: BoundaryViolation ].
+	self should: [ #() parallelDo: [ :i | data at: i put: i ] ] raise: BoundaryViolation.
+	self should: [ #() parallelReduceFixed: [ :a :b | a ] initial: data ] raise: BoundaryViolation.
+	data at: 1 put: #owner.
+	self assert: #owner equals: (data at: 1)
+]
+
+{ #category : #tests }
+StructuredPlanTest >> testAnEmptyOperationIsRefusedWhereNoChildWouldBeAccepted [
+	"§11.2 'Empty input' ('The place of the operation'), §4.21.2: children allocate by default in
+	the domain their invoker selected, so where that domain takes no lease every operation is
+	refused over #() as over #(1): in a sealed region, and in one the operation's own plan lends
+	read-only as a whole. With private allocation the operations that answer no new collection
+	succeed."
+	| region whole outcomes private inputs var unit |
+	region := OwnedRegion create.
+	whole := BorrowRequest readOnly: region control wholeRegionFootprint.
+	private := AllocationRequest private.
+	inputs := { #(). #(1) }.
+	outcomes := SharedStorage size: 8 initial: nil.
+	region allocateDuring: [
+		1 to: 2 do: [ :i |
+			outcomes at: i put: ([ (inputs at: i) parallelDo: [ :each | each ] under: whole. #ok ] on: InvalidFootprint do: [ :e | e return: #InvalidFootprint ]) ].
+		unit := TransferUnit define: region.
+		1 to: 2 do: [ :i |
+			outcomes at: i + 2 put: ([ (inputs at: i) parallelDo: [ :each | each ]. #ok ] on: RegionSealed do: [ :e | e return: #RegionSealed ]).
+			outcomes at: i + 4 put: ([ (inputs at: i) parallelReduceFixed: [ :a :b | a ] initial: 7. #ok ] on: RegionSealed do: [ :e | e return: #RegionSealed ]).
+			outcomes at: i + 6 put: ((inputs at: i) parallelReduceFixed: [ :a :b | a ] initial: 7 under: private) ].
+		unit unseal ].
+	self
+		assert: #(#InvalidFootprint #InvalidFootprint #RegionSealed #RegionSealed #RegionSealed #RegionSealed 7 7)
+		equals: ((1 to: 8) collect: [ :i | outcomes at: i ]) asArray
 ]
 
 { #category : #tests }

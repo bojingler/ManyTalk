@@ -2786,8 +2786,8 @@ text = "a combining invocation returning a result inadmissible for the invocatio
 source = "spec/foundation_specification.md:14760"
 class = "B"
 stage = 1
-tests = []
-status = "missing"
+tests = ["Conformance-Structured.ConformanceCollectionTest>>testAnInadmissibleOperandFailsItsProducer"]
+status = "planned"
 
 [[requirement]]
 id = "F-34.3-406"
@@ -2796,8 +2796,8 @@ text = "the same reduction inside a transaction with a recovering parent handler
 source = "spec/foundation_specification.md:14761"
 class = "B"
 stage = 1
-tests = []
-status = "missing"
+tests = ["Conformance-Structured.ConformanceCollectionTest>>testParentRecoveryFindsTheEstablishedSiblingOfAnInadmissibleOperand"]
+status = "planned"
 
 [[requirement]]
 id = "F-34.3-407"
@@ -2807,8 +2807,8 @@ source = "spec/foundation_specification.md:14762"
 class = "I"
 applies_to = "resource-failure injection"
 stage = 1
-tests = []
-status = "missing"
+tests = ["Conformance-Exhaustion.ConformanceStructuredExhaustionTest>>testAFailedOperandDeliveryIsAnOperationLevelFailure"]
+status = "planned"
 notes = "A fault-injection row: its test belongs in Conformance-Exhaustion, which the stage-6 gate runs in the fault-injection build in both modes and judges with stages 1 to 6."
 
 [[requirement]]
@@ -2909,8 +2909,8 @@ text = "`parallelCollect:`, `parallelDo:`, and `parallelReduceFixed:initial:` ov
 source = "spec/foundation_specification.md:14772"
 class = "B"
 stage = 1
-tests = []
-status = "missing"
+tests = ["Conformance-Structured.ConformanceCollectionTest>>testAnInadmissibleCaptureIsRejectedOverEmptyInput"]
+status = "planned"
 
 [[requirement]]
 id = "F-34.3-409"
@@ -2929,8 +2929,8 @@ text = "`parallelReduceFixed:initial:` over an empty collection: an `initial` th
 source = "spec/foundation_specification.md:14774"
 class = "B"
 stage = 1
-tests = []
-status = "missing"
+tests = ["Conformance-Structured.ConformanceCollectionTest>>testTheInitialValueIsValidatedOverEmptyInput"]
+status = "planned"
 
 [[requirement]]
 id = "F-34.3-210"
@@ -4627,8 +4627,8 @@ text = "a `parallelCollect:` callback returning an object of a region that it cr
 source = "spec/foundation_specification.md:14945"
 class = "B"
 stage = 1
-tests = []
-status = "missing"
+tests = ["Conformance-Allocation.ConformanceDefaultAllocationTest>>testAPrivateResultFailsButInsideAnArrayStaysOutOfReach"]
+status = "planned"
 
 [[requirement]]
 id = "F-34.3-533"
@@ -4637,8 +4637,8 @@ text = "a task scope in which one child returns a reference to storage of the ow
 source = "spec/foundation_specification.md:14946"
 class = "B"
 stage = 1
-tests = []
-status = "missing"
+tests = ["Conformance-Allocation.ConformanceDefaultAllocationTest>>testAResultAnotherChildStillBorrowsIsSuspended"]
+status = "planned"
 
 [[requirement]]
 id = "F-34.3-534"
@@ -4647,8 +4647,8 @@ text = "a lease or owner-bound capability of a settled child found in its surviv
 source = "spec/foundation_specification.md:14947"
 class = "B"
 stage = 1
-tests = []
-status = "missing"
+tests = ["Conformance-Allocation.ConformanceDefaultAllocationTest>>testACapabilityOfASettledChildGrantsItsInvokerNothing"]
+status = "planned"
 
 [[requirement]]
 id = "F-34.3-535"
@@ -4657,8 +4657,8 @@ text = "a child lending part of the fresh storage of its default allocation leas
 source = "spec/foundation_specification.md:14948"
 class = "B"
 stage = 1
-tests = []
-status = "missing"
+tests = ["Conformance-Allocation.ConformanceDefaultAllocationTest>>testStorageLentToADescendantStaysExcludedFromTheInvoker"]
+status = "planned"
 
 [[requirement]]
 id = "F-34.3-536"
@@ -4667,8 +4667,8 @@ text = "a `parallelCollectTransfer:` callback holding a default allocation lease
 source = "spec/foundation_specification.md:14949"
 class = "B"
 stage = 1
-tests = []
-status = "missing"
+tests = ["Conformance-Structured.ConformanceTransferCollectionTest>>testACallbackHoldsADefaultLeaseAndReachesNothingOfItsInvoker"]
+status = "planned"
 
 [[requirement]]
 id = "F-34.3-537"
@@ -4677,8 +4677,8 @@ text = "`parallelCollectTransfer:` invoked while a shared region is selected sig
 source = "spec/foundation_specification.md:14950"
 class = "B"
 stage = 1
-tests = []
-status = "missing"
+tests = ["Conformance-Structured.ConformanceTransferCollectionTest>>testASharedRegionHoldsNoUnits"]
+status = "planned"
 
 [[requirement]]
 id = "F-34.3-538"
@@ -4699,8 +4699,8 @@ text = "`parallelCollectTransfer:` with a region of the invoking execution selec
 source = "spec/foundation_specification.md:14952"
 class = "B"
 stage = 1
-tests = []
-status = "missing"
+tests = ["Conformance-Structured.ConformanceTransferCollectionTest>>testARegionOfTheInvokerHoldsTheUnits"]
+status = "planned"
 
 [[requirement]]
 id = "F-34.3-540"
@@ -4709,8 +4709,8 @@ text = "`parallelCollectTransfer:` invoked while a sealed region of the invoking
 source = "spec/foundation_specification.md:14953"
 class = "B"
 stage = 1
-tests = []
-status = "missing"
+tests = ["Conformance-Structured.ConformanceTransferCollectionTest>>testASealedRegionIsRefusedBeforeAnyCallback"]
+status = "planned"
 
 [[requirement]]
 id = "F-34.3-541"
@@ -4719,8 +4719,8 @@ text = "`parallelCollectTransfer:` invoked under `AllocationRequest private` whi
 source = "spec/foundation_specification.md:14954"
 class = "B"
 stage = 1
-tests = []
-status = "missing"
+tests = ["Conformance-Structured.ConformanceTransferCollectionTest>>testALentRegionIsRefusedUntilItsBorrowReturns"]
+status = "planned"
 
 [[requirement]]
 id = "F-34.3-542"
@@ -4739,8 +4739,8 @@ text = "a parallel collection and a task-scope fork invoked while a shared regio
 source = "spec/foundation_specification.md:14956"
 class = "B"
 stage = 1
-tests = []
-status = "missing"
+tests = ["Conformance-Allocation.ConformanceDefaultAllocationTest>>testStructuredOperationsNeedNoPlanUnderASharedRegion"]
+status = "planned"
 
 [[requirement]]
 id = "F-34.3-544"

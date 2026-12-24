@@ -16,6 +16,14 @@ had selected when the child was accepted, excluded from everyone else until the 
   activations stay its own (Context >> tempAt:).
 - A child with private allocation that asks for its default lease gets OwnershipError (§4.21.4; half
   of F-34.3-550).
+- F-34.3-532 to F-34.3-535 (§4.21.5, §11.4, §10.3, §4.23.5): what a child's surviving allocations
+  may hold and what the invoker can do with it: a reference to storage the child owned privately,
+  or a capability bound to the child, stays without authority for ever; storage another child still
+  borrows is suspended only until that child settles; storage a child lends to its own descendant
+  is no nearer to the invoker.
+- F-34.3-543 (§4.21.2): a collection and a fork are accepted without a plan while a shared region is
+  selected. That their children then allocate in the region itself comes with direct shared
+  allocation.
 
 The children run class-side methods, so a child captures only the logs and the storage its plan
 lends it. Written with slice A9 (ADR-018 amendment)."
@@ -181,4 +189,214 @@ ConformanceDefaultAllocationTest >> testAPrivateChildHasNoDefaultLease [
 		scope join.
 		{ private value. leased value } ].
 	self assert: #(#OwnershipError true) equals: answers
+]
+
+{ #category : #children }
+ConformanceDefaultAllocationTest class >> privateObject [
+	"An Array in a region the active process creates, which it owns privately (Companion §1.2)."
+	^ OwnedRegion create allocateDuring: [ Array with: #private ]
+]
+
+{ #category : #children }
+ConformanceDefaultAllocationTest class >> ownHandlesWith: anAuthority [
+	"F-34.3-534's child: its lease, its default lease and a region of its own, kept in an Array of
+	its default storage, which it answers."
+	^ Array
+		with: (anAuthority allocationNamed: #growth)
+		with: AllocationDomain defaultLease
+		with: OwnedRegion create
+]
+
+{ #category : #children }
+ConformanceDefaultAllocationTest class >> lendFreshStorageInto: slots under: anAuthority log: aLog [
+	"F-34.3-535's child: install an Array of its default storage into the borrowed slot 1 of slots,
+	return that borrow, and lend the Array's first two slots to a descendant."
+	| buffer range |
+	buffer := Array new: 3.
+	slots at: 1 put: buffer.
+	anAuthority leases first return.
+	range := (AllocationDomain defaultLease temporaryDisjointRangesOf: buffer specifications: #(#(1 2))) first.
+	TaskScope run: [ :scope |
+		scope
+			fork: [
+				Processor activeProcess name: 'descendant535'.
+				buffer at: 1 put: #descendant.
+				Checkpoint reach: #descendantHolds.
+				Checkpoint reach: #descendantEnds ]
+			under: (BorrowRequest exclusive: range).
+		scope join ].
+	ConformanceAllocationCase logEntry: (buffer at: 1) in: aLog.
+	Checkpoint reach: #descendantGone.
+	Checkpoint reach: #lenderEnds
+]
+
+{ #category : #tests }
+ConformanceDefaultAllocationTest >> testAPrivateResultFailsButInsideAnArrayStaysOutOfReach [
+	<conforms: 'F-34.3-532'>
+	| failure results inner |
+	"§34.3 'a parallelCollect: callback returning an object of a region that it created: the callback
+	failing with a boundary failure and the operation signaling collection failure; and the same
+	object returned inside an array of the callback's default allocation lease: the operation
+	completing, identity operations on the reference succeeding, and every protected access failing
+	with an OwnershipError that is not an AccessSuspended, also after a retry' (§11.4 'Result
+	validation examines the reference that a callback returns, not the graph behind it', §4.21.5;
+	Companion §1.2)."
+	failure := [ #(1) parallelCollect: [ :i | ConformanceDefaultAllocationTest privateObject ] ]
+		on: CollectionFailure
+		do: [ :f | f return: f ].
+	self assert: #(1) equals: failure positions.
+	self assert: #BoundaryViolation equals: failure failures first className.
+	results := #(1 2) parallelCollect: [ :i | Array with: ConformanceDefaultAllocationTest privateObject ].
+	inner := results first first.
+	self assert: inner == results first first.
+	self deny: inner == results last first.
+	self assert: inner class == Array.
+	self assert: inner identityHash equals: results first first identityHash.
+	{ [ inner at: 1 ]. [ inner at: 1 put: #invoker ]. [ inner first ] } do: [ :access | | attempts |
+		attempts := OrderedCollection new.
+		[ access value ] on: OwnershipError do: [ :e |
+			attempts add: e class name asSymbol.
+			attempts size < 3 ifTrue: [ e retry ] ifFalse: [ e return: nil ] ].
+		self assert: #(#OwnershipError #OwnershipError #OwnershipError) equals: attempts asArray ]
+]
+
+{ #category : #tests }
+ConformanceDefaultAllocationTest >> testAResultAnotherChildStillBorrowsIsSuspended [
+	<conforms: 'F-34.3-533'>
+	| region data holder dataRange holderRange holding flag |
+	"§34.3 'a task scope in which one child returns a reference to storage of the owner that another
+	child still holds under an exclusive borrow: the owner's access through the observed result
+	signaling AccessSuspended, a handler of OwnershipError receiving it, and the same access
+	succeeding once the borrowing child has settled' (§10.3, §4.15.6, §33.6). The first child reads
+	the reference in the slot it borrows; the second holds the Array it refers to."
+	region := OwnedRegion create.
+	data := region allocateDuring: [ Array with: #owner ].
+	holder := region allocateDuring: [ Array with: data ].
+	dataRange := region registerRangeOf: data from: 1 length: 1.
+	holderRange := region registerRangeOf: holder from: 1 length: 1.
+	holding := self newFlag.
+	flag := self newFlag.
+	TaskScope run: [ :scope |
+		| reader borrower seen received |
+		borrower := scope
+			fork: [
+				data at: 1 put: #borrower.
+				holding at: 1 put: 1.
+				[ (flag at: 1) = 0 ] whileTrue: [ Processor yield ] ]
+			under: (BorrowRequest exclusive: dataRange).
+		reader := scope fork: [ holder at: 1 ] under: (BorrowRequest readOnly: holderRange).
+		seen := reader value.
+		self waitUntil: [ (holding at: 1) = 1 ].
+		self assert: seen == data.
+		received := [ seen at: 1 ] on: OwnershipError do: [ :e | e return: e class name asSymbol ].
+		self assert: #AccessSuspended equals: received.
+		self assert: #AccessSuspended equals: (self class faultOf: [ seen at: 1 put: #owner ]).
+		flag at: 1 put: 1.
+		borrower outcome.
+		self assert: #borrower equals: (seen at: 1).
+		seen at: 1 put: #owner.
+		scope join ].
+	self assert: #owner equals: data first
+]
+
+{ #category : #tests }
+ConformanceDefaultAllocationTest >> testACapabilityOfASettledChildGrantsItsInvokerNothing [
+	<conforms: 'F-34.3-534'>
+	| region kept |
+	"§34.3 'a lease or owner-bound capability of a settled child found in its surviving allocations
+	being unusable by the invoking execution' (§4.21.5: 'capabilities bound to it are unusable,
+	through such references as through any other'; §7.5): the child answers an Array of its default
+	storage with its explicit lease, its default lease and a region it created. The invoker reads the
+	Array, and selecting any of the three is OwnershipError; the destination region is the invoker's
+	as before."
+	region := OwnedRegion create.
+	kept := TaskScope run: [ :scope |
+		| child |
+		child := scope
+			fork: [ :authority | ConformanceDefaultAllocationTest ownHandlesWith: authority ]
+			under: (AllocationRequest into: region named: #growth).
+		scope join.
+		child value ].
+	self assert: 3 equals: kept size.
+	kept do: [ :each |
+		self assert: #OwnershipError equals: (self class faultOf: [ each allocateDuring: [ Array new: 1 ] ]) ].
+	self assert: #ok equals: (self class faultOf: [ region allocateDuring: [ Array new: 1 ] ])
+]
+
+{ #category : #tests }
+ConformanceDefaultAllocationTest >> testStorageLentToADescendantStaysExcludedFromTheInvoker [
+	<conforms: 'F-34.3-535'>
+	| region slots footprint log script |
+	"§34.3 'a child lending part of the fresh storage of its default allocation lease to its own
+	structured descendant before it settles, with the invoking execution still excluded' (§4.23.2,
+	§4.23.5, §4.21.5), order invokerLooksAtStorageLentOn: the invoker reads the reference the child
+	installed in the slot whose borrow it has returned. While the descendant holds the first two
+	slots of the Array, the invoker is excluded from them and from the third, which the child kept;
+	it still is when the descendant has settled and the child reads what that wrote; it reads all
+	of it once the child has settled."
+	region := OwnedRegion create.
+	slots := region allocateDuring: [ Array new: 1 ].
+	footprint := region registerRangeOf: slots from: 1 length: 1.
+	log := self newLog.
+	script := ScheduleScript named: #invokerLooksAtStorageLentOn.
+	script checkpoint: #descendantHolds for: 'descendant535'.
+	script checkpoint: #invokerLooks.
+	script checkpoint: #invokerLooked.
+	script checkpoint: #descendantEnds for: 'descendant535'.
+	script checkpoint: #descendantGone for: 'lender535'.
+	script checkpoint: #invokerLooksAgain.
+	script checkpoint: #invokerLookedAgain.
+	script checkpoint: #lenderEnds for: 'lender535'.
+	script order: #descendantHolds before: #invokerLooks.
+	script order: #invokerLooks before: #invokerLooked.
+	script order: #invokerLooked before: #descendantEnds.
+	script order: #descendantGone before: #invokerLooksAgain.
+	script order: #invokerLooksAgain before: #invokerLookedAgain.
+	script order: #invokerLookedAgain before: #lenderEnds.
+	self runSchedule: script during: [
+		TaskScope run: [ :scope |
+			| seen |
+			scope
+				fork: [ :authority |
+					Processor activeProcess name: 'lender535'.
+					ConformanceDefaultAllocationTest lendFreshStorageInto: slots under: authority log: log ]
+				under: (BorrowRequest exclusive: footprint).
+			Checkpoint reach: #invokerLooks.
+			seen := slots at: 1.
+			self assert: #AccessSuspended equals: (self class faultOf: [ seen at: 1 ]).
+			self assert: #AccessSuspended equals: (self class faultOf: [ seen at: 3 put: #invoker ]).
+			Checkpoint reach: #invokerLooked.
+			Checkpoint reach: #invokerLooksAgain.
+			self assert: #AccessSuspended equals: (self class faultOf: [ seen at: 1 ]).
+			self assert: #AccessSuspended equals: (self class faultOf: [ seen at: 3 put: #invoker ]).
+			Checkpoint reach: #invokerLookedAgain.
+			scope join.
+			self assert: #descendant equals: (seen at: 1).
+			seen at: 3 put: #invoker.
+			self assert: #(#descendant nil #invoker) equals: seen asArray ] ].
+	self assert: #(#descendant) equals: (self entriesOf: log)
+]
+
+{ #category : #tests }
+ConformanceDefaultAllocationTest >> testStructuredOperationsNeedNoPlanUnderASharedRegion [
+	<conforms: 'F-34.3-543'>
+	| shared log doubled answered |
+	"§34.3 'a parallel collection and a task-scope fork invoked while a shared region is selected
+	being accepted without an allocation plan' (§4.21.2: 'a structured operation invoked under such a
+	selection does not fail for that reason'): both run their children and answer, a reduction and
+	an empty collection too, and the children allocate."
+	shared := SharedRegion create.
+	log := self newLog.
+	doubled := shared allocateDuring: [ #(1 2 3) parallelCollect: [ :i | (Array with: i * 2) first ] ].
+	self assert: #(2 4 6) equals: doubled asArray.
+	answered := shared allocateDuring: [
+		TaskScope run: [ :scope |
+			| child |
+			child := scope fork: [ ConformanceAllocationCase logEntry: #ran in: log. (Array with: #answer) first ].
+			scope join.
+			child value ] ].
+	self assert: #answer equals: answered.
+	self assert: #(#ran) equals: (self entriesOf: log).
+	self assert: 6 equals: (shared allocateDuring: [ #(1 2 3) parallelReduceFixed: [ :a :b | a + b ] initial: 0 ]).
+	self assert: (shared allocateDuring: [ #() parallelCollect: [ :i | i ] ]) isEmpty
 ]

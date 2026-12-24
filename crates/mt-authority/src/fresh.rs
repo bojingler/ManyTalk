@@ -953,6 +953,24 @@ impl AuthorityTables {
         }
     }
 
+    /// Whether a live grant excludes `by` from allocating into `region` (§4.12.2, §4.21.6): a
+    /// whole-region grant that is read-only, which forbids the region's growth to everyone, or
+    /// exclusive to another holder. A narrower grant excludes nobody: a new object lies outside
+    /// every registered subregion.
+    pub fn growth_excluded(&self, region: RegionId, by: Pid) -> bool {
+        // A whole-region grant is in the region's list (ADR-022 J row 4).
+        self.grants.subtrees_of(region).iter().any(|&lease| {
+            self.grants.get(lease).is_some_and(|g| {
+                let excludes = match g.kind {
+                    LeaseKind::ReadOnly => true,
+                    LeaseKind::Exclusive => g.holder != by,
+                    LeaseKind::Allocation => false,
+                };
+                excludes && self.covers_whole_region(&g.coverage, region)
+            })
+        })
+    }
+
     /// Step 1 of B.3 for a plan's allocation requests (ADR-018 C.1), without effect, in order:
     /// for an owner-issued request the destination's eligibility and the issuer's authority over
     /// it — an existing region of a process or actor domain whose principal is the issuer
@@ -1064,18 +1082,12 @@ impl AuthorityTables {
                 LeaseKind::Exclusive => holder != designated,
                 LeaseKind::Allocation => false,
             };
-            // A whole-region grant is in the region's list (ADR-022 J row 4).
-            for &lease in self.grants.subtrees_of(region) {
-                if let Some(g) = self.grants.get(lease)
-                    && blocks(g.kind, g.holder)
-                    && self.covers_whole_region(&g.coverage, region)
-                {
-                    return Err(AllocationRefusal::category(
-                        ErrorCategory::BorrowConflict,
-                        i,
-                        "a live whole-region grant over the destination forbids its growth (§4.21.6)",
-                    ));
-                }
+            if self.growth_excluded(region, designated) {
+                return Err(AllocationRefusal::category(
+                    ErrorCategory::BorrowConflict,
+                    i,
+                    "a live whole-region grant over the destination forbids its growth (§4.21.6)",
+                ));
             }
             if borrows.iter().any(|b| {
                 b.region == Some(region)
@@ -1829,6 +1841,56 @@ mod tests {
             ..borrow(LeaseKind::Exclusive, 9)
         }];
         assert_eq!(w.t.validate_grants(&owner, &mut narrow).verdict, Ok(()));
+    }
+
+    #[test]
+    fn whole_region_grants_alone_exclude_from_growth() {
+        // §4.12.2, §4.21.6 (F-34.3-541): a read-only whole-region grant excludes everyone from
+        // allocating into the region, its holder too, an exclusive one everyone but its holder, a
+        // narrower one and an allocation lease nobody. The owner allocates again once it returned.
+        let mut w = world();
+        let owner = w.owner.clone();
+        let (region, root) = (w.region, w.root);
+        let whole = w.t.whole_region_footprint(1, region).unwrap();
+        let (sub, narrow) = w.t.register_subregion(1, root).unwrap();
+        let grant = |kind, footprint, covered| GrantRequest {
+            kind,
+            class: GrantClass::Ordinary,
+            delegation: Delegation::None,
+            footprint,
+            region: Some(region),
+            coverage: Coverage::Subtree(covered),
+            holder: Pid(9),
+            parent: None,
+            manager: false,
+        };
+        for (kind, footprint, covered, owner_out, holder_out) in [
+            (LeaseKind::ReadOnly, whole, root, true, true),
+            (LeaseKind::Exclusive, whole, root, true, false),
+            (LeaseKind::ReadOnly, narrow, sub, false, false),
+            (LeaseKind::Exclusive, narrow, sub, false, false),
+        ] {
+            assert!(!w.t.growth_excluded(region, Pid(1)));
+            let mut live = vec![grant(kind, footprint, covered)];
+            w.t.reserve_grants(&live);
+            w.t.install_grants(&owner, &mut live, &[lease(40)]).unwrap();
+            assert_eq!(
+                (
+                    w.t.growth_excluded(region, Pid(1)),
+                    w.t.growth_excluded(region, Pid(9))
+                ),
+                (owner_out, holder_out),
+                "{kind:?} over {covered:?}"
+            );
+            w.t.remove_grant(lease(40)).unwrap();
+        }
+        w.accept(
+            &owner,
+            vec![AllocationGrantRequest::into(Pid(7), region)],
+            0,
+        )
+        .unwrap();
+        assert!(!w.t.growth_excluded(region, Pid(1)), "an allocation lease");
     }
 
     #[test]

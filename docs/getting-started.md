@@ -731,7 +731,9 @@ footprint := region control wholeRegionFootprint.
 
 Without the plan the same collection is refused before any callback runs, with `BoundaryViolation:
 the callback cannot be invoked: it captures rates (an Array): a process-owned object cannot cross
-the boundary …`, which names the capture and the fix. Values, read-only literals, safe callables and
+the boundary …`, which names the capture and the fix. An empty collection is refused alike, though
+it runs no callback: whether a program fails does not depend on its data happening to be empty
+(§11.2). Values, read-only literals, safe callables and
 shared storage cross without a plan: `#(3 1 2) parallelSort` sorts read-only slices in parallel
 callbacks under the sort block converted to a safe callable (ADR-018 F.7).
 
@@ -788,6 +790,24 @@ facets (`fork:snapshotting:borrowing:allocating:`, `parallelCollect:allocatingFr
 default and explicit leases, a recursive builder without an allocation plan and partitioned
 initialization with temporary footprints; `Kernel-Tests/TaskScopeTest` and
 `ParallelCollectionTest` cover the protocol.
+
+**Results that change hands.** `parallelCollectTransfer:` answers objects its callbacks built in
+regions of their own and handed over, each the invoker's alone from then on (§11.9). The Array that
+holds them is allocated in the selected allocation domain, which must be able to hold them. Under a
+selected shared region or an explicit allocation lease the operation is refused with
+`BoundaryViolation` before any callback runs (§11.9.9); select a region of your own around it:
+
+```smalltalk
+| shared workspace widgets |
+shared := SharedRegion create.
+workspace := OwnedRegion create.
+widgets := shared allocateDuring: [
+    workspace allocateDuring: [
+        #(1 2) parallelCollectTransfer: [ :i | TransferResult build: [ Array with: i ] ] ] ].
+(widgets at: 1) at: 1 put: #mine.
+widgets
+"#(#(#mine) #(2))"
+```
 
 ## 10. Transactions
 

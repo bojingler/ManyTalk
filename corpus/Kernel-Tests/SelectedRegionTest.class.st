@@ -309,28 +309,36 @@ SelectedRegionTest >> testEveryAllocationIntoARegionHandedOverIsRefused [
 { #category : #'tests - handed over' }
 SelectedRegionTest >> testChildrenAreNotAcceptedIntoARegionHandedOver [
 	"Children accepted under the sender's stale selection would allocate in the actor's region: none
-	is accepted and none has started, before the turn unsealed the unit and after it."
-	| region log started receiver arguments outcomes array block |
+	is accepted and none has started, before the turn unsealed the unit and after it. Nor has a
+	transfer collection a place for its result there, with private children too (§11.9.9), and an
+	empty input changes nothing (§11.2)."
+	| region log started receiver arguments outcomes array block private |
 	log := SharedStorage size: 8 initial: 0.
 	started := SharedStorage size: 3 initial: 0.
 	receiver := self recorder: log.
 	arguments := Array new: 1.
-	outcomes := Array new: 6.
+	outcomes := Array new: 12.
 	array := Array with: 1 with: 2.
+	private := AllocationRequest private.
 	block := [ SelectedRegionTest startChild: 3 in: started ].
 	region := OwnedRegion create.
 	region allocateDuring: [ | root |
 		root := Array with: #payload.
 		arguments at: 1 put: (TransferResult root: root unit: (TransferUnit define: region)).
 		receiver send: #receive: withArguments: arguments.
-		#(0 3) do: [ :base |
-			base = 3 ifTrue: [ [ (log at: 1) = 2 ] whileFalse: [ Processor yield ] ].
+		#(0 6) do: [ :base |
+			base = 6 ifTrue: [ [ (log at: 1) = 2 ] whileFalse: [ Processor yield ] ].
 			outcomes at: base + 1 put: (self class outcomeOf: [
 				array parallelDo: [ :each | SelectedRegionTest startChild: each in: started ] ]).
 			outcomes at: base + 2 put: (self class outcomeOf: [
 				array parallelCollect: [ :each | SelectedRegionTest startChild: each in: started ] ]).
 			TaskScope run: [ :scope |
-				outcomes at: base + 3 put: (self class outcomeOf: [ scope fork: block ]) ] ] ].
+				outcomes at: base + 3 put: (self class outcomeOf: [ scope fork: block ]) ].
+			outcomes at: base + 4 put: (self class outcomeOf: [
+				array parallelCollectTransfer: [ :each | SelectedRegionTest startChild: each in: started ] under: private ]).
+			outcomes at: base + 5 put: (self class outcomeOf: [
+				#() parallelCollectTransfer: [ :each | each ] under: private ]).
+			outcomes at: base + 6 put: (self class outcomeOf: [ #() parallelDo: [ :each | each ] ]) ] ].
 	outcomes do: [ :each | self assert: #OwnershipError equals: each ].
 	1 to: 3 do: [ :i | self assert: 0 equals: (started at: i) ]
 ]
