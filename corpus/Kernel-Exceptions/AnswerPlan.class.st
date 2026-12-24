@@ -93,7 +93,7 @@ AnswerPlan class >> checked: anObject [
 	"anObject, for an operation that is governed by it; InvalidArgument when it is no plan that the
 	runtime made. A program can make an object of my class, but no read-only one."
 	((anObject isMemberOf: AnswerPlan) and: [ anObject isReadOnly ]) ifTrue: [ ^ anObject ].
-	^ InvalidArgument signal: 'an AnswerPlan is expected, not ', anObject printString
+	^ InvalidArgument signal: 'a plan made by AnswerPlan on:choose:with: or a sibling of it is expected, not ', anObject printString
 ]
 
 { #category : #private }
@@ -141,6 +141,9 @@ AnswerPlan >> privateCounts [
 
 { #category : #printing }
 AnswerPlan >> printOn: aStream [
+	"An object of my class that a program made is no plan: it prints as any object, and nothing it holds
+	is looked at."
+	self isReadOnly ifFalse: [ ^ super printOn: aStream ].
 	aStream nextPutAll: 'an AnswerPlan('.
 	self entries do: [ :each | aStream print: each ] separatedBy: [ aStream nextPutAll: ', ' ].
 	aStream nextPut: $)
