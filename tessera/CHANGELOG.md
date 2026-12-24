@@ -23,7 +23,8 @@ hood slice, and the decisions T1 onward. What comes next is [ROADMAP.md](ROADMAP
   next batch of entries as soon as the last one is acknowledged. 240 entries took 5 seconds, in which
   the voter's vote did not count.
 - **Neither side of a channel reads on while its peer does not** (slice 7o; §6.5.4's unsent bound):
-  the side that made the channel holds back too once 1 MiB waits there.
+  the side that made the channel holds back too once 1 MiB waits there. A case across processes shows
+  a caller that asks for more than it takes: the group commits on, and its channel alone ends.
 - **TESSERA v1.6's tenth draft, with edition 17 of its reproducibility part and `P0-default-23`**
   (2026-12-24). The administrator agreed with TM7's nineteen findings; ADR-T01 lists what each became.
   The port sent edition 17's bytes already, so that its vectors changed in the tests alone. What the

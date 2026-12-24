@@ -349,8 +349,8 @@ a node is told stands before `; run`, the same for every node of the group.
   authority have places of their own (§6.5.4).
 - **What happens in a node**: `tellsEvents: true` writes a line for each event of its loop, `tessera
   node <n> at <milliseconds> ms: …`: a change of leader, a lease given or refused, a channel that
-  ended and why. It is for finding out what a run did; without it a node says only what an operator
-  has to know.
+  ended and why; and `tessera node <n>, callers: ended <machine> <why>` for a caller's channel. It is
+  for finding out what a run did; without it a node says only what an operator has to know.
 - **Stopping**: `SIGTERM` or `SIGINT` ends a node; so does `SIGKILL`, which is a crash.
 - **One process per data directory**, enforced: two nodes over one directory would corrupt each
   other's log and could vote twice in a term (§2.1), so `run` locks its directory, and a second

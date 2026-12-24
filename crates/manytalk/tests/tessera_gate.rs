@@ -10,6 +10,7 @@
 //! - [`silent_connections_at_both_doors_stop_nothing`]: pending connections beyond the bound at a
 //!   voter's two ports, and what they cost the group.
 //! - [`a_voter_returns_while_callers_fill_its_pool`]: the pools are separate.
+//! - [`a_caller_that_does_not_read_delays_nobody`]: it asks for more than it takes.
 //! - [`three_rotation_periods_without_an_operator`]: the issuer away for a part of each, one machine
 //!   out of its reach until the floor has passed it. `TESSERA_LONG=1` runs it at the period of a gate
 //!   run, 60 s (Appendix A); without, the period is a test's.
@@ -911,6 +912,71 @@ fn a_voter_returns_while_callers_fill_its_pool() {
         // The callers leave, and whoever reads the logs finds a place.
         group.kill(crowd);
         group.again(other);
+        group.finish();
+    });
+}
+
+/// §7.10, 'A peer that does not read' (§6.5.4): a caller asks the leader two thousand times for the
+/// group's whole log and takes no answer. The leader goes on serving its other channels and the group
+/// goes on committing, and once the caller has taken nothing for the stall time, 10 s, its channel
+/// ends, alone. How much the leader holds for it is `TesseraConnectionsTest`'s to show.
+#[test]
+fn a_caller_that_does_not_read_delays_nobody() {
+    with_group("deaf", How::default(), |group| {
+        let leader = group.call();
+        let quiet = Instant::now();
+        group.pass(Duration::from_secs(3));
+        let (without, commits) = group.pause(quiet);
+        println!("without it: {commits} commits, the longest time between two {without:?}");
+
+        let clients = group.ports[3..6].to_vec();
+        let authority = group.ports[6];
+        let eval = format!(
+            "TesseraNodeCaller deafAt: {} ports: {} authorityPort: {authority}",
+            leader + 1,
+            literal(&clients)
+        );
+        let child = start(
+            &group.deployed,
+            &group.dir,
+            ("crowd", CROWDED),
+            &[&clients[..], &[authority]].concat(),
+            &eval,
+            &group.lines,
+        );
+        group.processes.0.push(Some(child));
+        let deaf = group.processes.0.len() - 1;
+        let (asked, _) = group.wait(SOON, "the caller's questions", |tag, line| {
+            tag == CROWDED && line.starts_with("deaf ")
+        });
+        let end = format!("tessera node {}, callers: ended crowd ", leader + 1);
+        let (ended, line) = group.wait(SOON, "the end of its channel", |_, line| {
+            line.starts_with(&end)
+        });
+        assert!(
+            line.ends_with("the peer took nothing for 10000 ms"),
+            "{line}"
+        );
+        let (with, commits) = group.pause(asked);
+        println!(
+            "its channel ended {:?} after its questions; {commits} commits meanwhile, the longest \
+             time between two {with:?}",
+            ended - asked
+        );
+        assert!(ended - asked > OPENING * 9 / 10, "the stall time");
+        assert!(with < SOON / 20, "the group stood still: {with:?}");
+        let others: Vec<&String> = group
+            .run
+            .lines
+            .iter()
+            .filter(|(at, _, line)| {
+                *at >= asked && line.contains(": ended ") && !line.starts_with(&end)
+            })
+            .map(|(.., line)| line)
+            .collect();
+        assert!(others.is_empty(), "other channels ended: {others:?}");
+        group.kill(deaf);
+        group.commits(5);
         group.finish();
     });
 }

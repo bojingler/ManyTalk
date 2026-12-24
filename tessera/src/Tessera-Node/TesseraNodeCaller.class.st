@@ -866,6 +866,18 @@ TesseraNodeCaller class >> crowdAt: aNode ports: someClientPorts authorityPort: 
 		SystemClock sleepMillis: 20 ]
 ]
 
+{ #category : #'gate cases' }
+TesseraNodeCaller class >> deafAt: aNode ports: someClientPorts authorityPort: aPort [
+	"TM7's slice 7o, the caller of the case of a peer that does not read (§6.5.4, L1980; §7.10): it opens a channel to node aNode, asks two thousand times for the group's whole log, and takes no answer. The line 'deaf after 2000 questions' says so; until the process ends."
+	| caller client |
+	caller := self ports: someClientPorts authorityPort: aPort.
+	client := caller clientTo: aNode as: caller callers first.
+	client isNil ifTrue: [ ^ 'no channel to node ' , aNode printString ].
+	2000 timesRepeat: [ client send: (TesseraWire entriesFrom: 1) ].
+	Transcript show: 'deaf after 2000 questions'; cr.
+	[ true ] whileTrue: [ SystemClock sleepMillis: 1000 ]
+]
+
 { #category : #'the relay' }
 TesseraNodeCaller class >> relayCaseWithPorts: someClientPorts authorityPort: aPort signalPort: anotherPort root: aRootName classes: someNames [
 	"TM7's slice 7l, the caller's side of the cases with a relay in the path (TESSERA §6.5.1, whose adversary controls the network and holds no key): alice adds one to the stock at every step, each under a key of its own and tried again under it until it is answered (§1.4), each commit a line that names its node; every fifth is followed by a strict read, which must know them all (§2.3). It goes on until the harness listens on anotherPort. Then every node gives its log, which must be the others' (differencesIn:), and the history is written. Answers how many commits were made, the count read, and how far the logs agree."

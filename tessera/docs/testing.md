@@ -580,13 +580,14 @@ relay.
 | A machine from a backup | a copy of a voter's data without its keys and secrets starts beside the voter, then in its place | the process ends and says why; it opens no channel and enrolls nowhere |
 | Pending connections | 160 connections that say nothing, half at a voter's port for its peers and half at that for callers | commits go on, open channels stay, each connection ends at the opening deadline, and an opening tried again succeeds |
 | The pools are separate | callers fill a voter's pool, scaled to four channels, and the voter starts again | it opens its channels to the other voters and the authority, and its vote counts |
+| A peer that does not read | a caller asks the leader two thousand times for the group's whole log and takes no answer | commits go on without a pause, no other channel ends, and its own ends once it has taken nothing for ten seconds |
 | Rotation without an operator | three rotation periods, the authority away for a part of each, one voter out of its reach until the floor has passed its credential | commits go on, the epochs advance, the voter is refused and then enrolls by itself |
 
 Run them with `cargo test -p manytalk --test tessera_gate`. The last case takes periods of 12 seconds,
 which show the mechanism and are no gate run, since Appendix A lets one scale the period to no less
 than 60 seconds; `TESSERA_LONG=1` runs it with those, in about five minutes.
 
-**Keys are not state.** Every case here and in `tessera_nodes.rs` ends with a search (`case_ends`,
+**Keys are not state.** Every case here, in `tessera_nodes.rs` and in `tessera_relay.rs` ends with a search (`case_ends`,
 `tessera_harness/keys.rs`): no private key and no secret of any machine, those destroyed in the
 meantime included, stands in a data directory, the image, a line or an error file. It knows each key
 from its file, at which it looks every 50 ms while the case runs, so that one which lived for less

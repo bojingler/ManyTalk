@@ -174,16 +174,17 @@ TesseraNodeMain class >> replicaRoleOf: aTrust [
 ]
 
 { #category : #running }
-TesseraNodeMain class >> serve: someServed group: aGroupNumber trust: someEnds suite: aSuite port: aPort evidence: aBoolean callers: aCount listening: aStorage [
-	"A node's callers, in the Task that evaluates me, until the process ends (TesseraNodeServer): someServed holds { replica. facts } for each home, someEnds what the machine trusts and shows, now and later (TesseraSharedTrust ends); aCount channels with callers are open at a time at most. aStorage's cell says 1 once I listen."
-	| server shared |
+TesseraNodeMain class >> serve: someServed group: aGroupNumber trust: someEnds suite: aSuite port: aPort evidence: aBoolean callers: aCount telling: aNameOrNil listening: aStorage [
+	"A node's callers, in the Task that evaluates me, until the process ends (TesseraNodeServer): someServed holds { replica. facts } for each home, someEnds what the machine trusts and shows, now and later (TesseraSharedTrust ends); aCount channels with callers are open at a time at most. Under the name aNameOrNil, where it is not nil, each end of a caller's channel is a line, '<name>, callers: ended <machine> <why>' (tellsEvents:). aStorage's cell says 1 once I listen."
+	| server shared connections |
 	shared := TesseraSharedTrust task: someEnds suite: aSuite.
-	server := TesseraNodeServer
-		homes: someServed
-		group: aGroupNumber
-		connections: (TesseraConnections
-			trust: shared first
-			pools: (TesseraChannelPools callers: aCount others: TesseraProfile otherChannelsBound)).
+	connections := TesseraConnections
+		trust: shared first
+		pools: (TesseraChannelPools callers: aCount others: TesseraProfile otherChannelsBound).
+	aNameOrNil isNil ifFalse: [
+		connections reporter: [ :link :why |
+			Transcript show: aNameOrNil , ', callers: ended ' , (link peerMachine ifNil: [ 'nobody' ] ifNotNil: [ :it | it utf8Decoded ]) , ' ' , why; cr ] ].
+	server := TesseraNodeServer homes: someServed group: aGroupNumber connections: connections.
 	server eachPass: (shared at: 2).
 	server givesEvidence: aBoolean.
 	server listenOn: aPort.
@@ -206,7 +207,7 @@ TesseraNodeMain >> callerChannels: aCountOrNil [
 
 { #category : #'what the node is told' }
 TesseraNodeMain >> tellsEvents: aBoolean [
-	"Whether each event of the node's loop goes on the Transcript as it happens (TesseraNodeLoop telling:), 'tessera node <n> at <milliseconds> ms: <event>': a leader or a follower, a lease, an end of a channel and why, another floor. For a harness's run; false unless told."
+	"Whether each event of the node's loop goes on the Transcript as it happens (TesseraNodeLoop telling:), 'tessera node <n> at <milliseconds> ms: <event>': a leader or a follower, a lease, an end of a channel and why, another floor; and the end of a caller's channel, 'tessera node <n>, callers: ended <machine> <why>'. For a harness's run; false unless told."
 	tells := aBoolean
 ]
 
@@ -337,15 +338,16 @@ TesseraNodeMain >> setNode: anId peerPorts: somePorts clientPorts: someClientPor
 { #category : #running }
 TesseraNodeMain >> startServing: someServed group: aGroupNumber trust: aSharedTrust suite: aSuite [
 	"Start the Task that serves the callers and the one that has the homes opened, and wait until the first listens; where it fails instead, so do I, and where one fails later, so does the loop's pass (TesseraSharedTrust watch:). The Tasks capture values alone."
-	| main port gives bound listening task someEnds |
+	| main port gives bound listening task someEnds name |
 	someEnds := aSharedTrust ends.
 	main := self class.
 	port := clientPorts at: id.
 	gives := evidence.
+	name := tells ifTrue: [ 'tessera node ' , id printString ] ifFalse: [ nil ].
 	bound := callersBound ifNil: [ TesseraProfile callerChannelsBound ].
 	callersBound isNil ifFalse: [ Transcript show: 'tessera node ' , id printString , ' channels with callers ' , bound printString; cr ].
 	listening := SharedStorage size: 1 initial: 0.
-	task := Task execute: [ main serve: someServed group: aGroupNumber trust: someEnds suite: aSuite port: port evidence: gives callers: bound listening: listening ].
+	task := Task execute: [ main serve: someServed group: aGroupNumber trust: someEnds suite: aSuite port: port evidence: gives callers: bound telling: name listening: listening ].
 	[ (listening at: 1) = 0 ] whileTrue: [
 		task observation isPending ifFalse: [ ^ task value ].
 		SystemClock sleepMillis: 5 ].
