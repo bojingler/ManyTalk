@@ -165,6 +165,8 @@ impl Session {
             true,
         )
         .unwrap_or_else(|e| panic!("{source}: {e}"));
+        // Read again: the compiler allocates in the heap, and a collection there moves `nil`.
+        let nil = self.interp.nil();
         let process = self
             .interp
             .spawn(&mut self.heap, nil, method, &[])
@@ -650,6 +652,8 @@ impl ExecSession {
             true,
         )
         .unwrap_or_else(|e| panic!("{source}: {e}"));
+        // Read again: the compiler allocates in the heap, and a collection there moves `nil`.
+        let nil = self.interp.nil();
         self.interp
             .spawn(&mut self.heap, nil, method, &[])
             .expect("spawn")
