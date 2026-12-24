@@ -44,11 +44,11 @@
 //!   representation at once (§1.8.2); a ScaledDecimal's scale is not part of the key (§1.8.4 as
 //!   the administrator's decision D175 revised it, a compatible revision under §1.8.3).
 //!
-//! - **Comparisons are bounded** (`compare`, the module): `=` and `==` look at a part that many
-//!   paths reach once, not once for each path, in working storage linear in the operands' stored
-//!   size, and their native stack does not grow with the nesting. Flat and small values need no
-//!   working storage; where a large comparison's cannot be reserved, the answer is
-//!   [`ComparisonExhausted`], not an abort.
+//! - **Comparisons are bounded** (`compare`, the module): after some 1024 pairs of parts `=` and
+//!   `==` look at no more pairs than the operands have parts, however many paths reach them, in
+//!   working storage linear in the operands' stored size, and their native stack does not grow with
+//!   the nesting. Flat and small values need no working storage; where a large comparison's cannot
+//!   be reserved, the answer is [`ComparisonExhausted`], not an abort.
 //!
 //! The equality and hashing paths never allocate in the heap, and the crate performs no `unsafe`
 //! operation. Allocation (descriptors, large integers, floats, fractions, scaled decimals,
