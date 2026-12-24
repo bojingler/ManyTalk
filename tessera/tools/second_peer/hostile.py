@@ -94,7 +94,7 @@ def _replaced(**changes):
 
 
 def _flipped(data: bytes) -> bytes:
-    return data[:-1] + bytes([data[-1] ^ 1])
+    return bytes([data[0] ^ 1]) + data[1:]
 
 
 # The carrier.

@@ -186,6 +186,8 @@ def run(arguments, number: int, sock, responder: bool, play: Play, start: float,
         end = {"event": "refused", "check": refusal.check, "why": refusal.why}
         if echoed := getattr(refusal, "echoed", 0):
             end["echoed"] = echoed
+    except (primitives.CryptoError, Unusable) as failure:
+        end = {"event": "failed", "why": str(failure)}
     finally:
         if connection:
             connection.carrier.close()

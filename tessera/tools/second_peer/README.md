@@ -43,6 +43,11 @@ After an opening the initiator sends frames, and the responder sends each back a
 a length of four bytes, big-endian, and that many bytes, at most 1 MiB. The specification fixes no
 message inside a channel, so this is the gate's own convention.
 
+Its tests are `tessera/tools/tests/test_second_peer.py`, which `python3 -B -m unittest discover -s
+tessera/tools/tests` runs. With `TESSERA_OFFICIAL_VECTORS` naming a directory that has the whole
+files of the primitives' standards (`acvp/` and `composite/`, as the sources in
+`tests/data/second_peer_primitives.json` name them), they run all of their cases for the suite.
+
 `--transcript DIR` writes one file for each connection: every byte string that passed above TLS in
 either direction, the signed objects in it with their signature values, and the exporter's label,
 context and value. It holds no private key and no secret.

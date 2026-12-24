@@ -237,7 +237,8 @@ class Book:
         found = [issued for _, issued in self._issued() if issued.identity == identity]
         if not found:
             raise Refused("credential", "no credential of this identity was issued")
-        if identity in self.floor.revoked:
+        done = [act["credential"] for act in self.state["revocations"]]
+        if identity in self.floor.revoked or identity.hex() in done:
             return
         self.record(found[0].machine)["enabled"] = False
         act = {"credential": identity.hex(), "caller": caller.hex(), "key": key.hex()}
