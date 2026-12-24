@@ -901,13 +901,17 @@ impl<'vm> Executor<'vm> {
     /// running anything either, the transaction that has the token waits for somebody, or the
     /// processes that are owed steps cannot run; whether that changed anything. Before a deadlock is
     /// suspected and before the virtual clock jumps: whom it wakes can run.
+    ///
+    /// The look finds a moment in which nothing could run (`Scheduler::nothing_can_run`), and the
+    /// pause or the debt that ends is the one that stood before the look.
     #[cold]
     #[inline(never)]
     fn nothing_runs(&mut self) -> bool {
-        if self.sched.runnable_count() > 0 || !self.sched.others_rest(self.worker) {
+        let stands = self.interp.authority.precedence().turn();
+        if !self.sched.nothing_can_run(self.worker) {
             return false;
         }
-        let Some(ended) = self.interp.authority.precedence().nothing_runs() else {
+        let Some(ended) = self.interp.authority.precedence().nothing_runs(stands) else {
             return false;
         };
         self.interp.pause_ended(ended);
@@ -933,16 +937,22 @@ impl<'vm> Executor<'vm> {
         precedence.pauses().alone()
     }
 
-    /// Parks `process` on `reason` (`Scheduler::park`). A process of the transaction that has the
-    /// token gives it back first, unless it waits for its own family: whom it waits for may be held
-    /// back (§16.8.2).
+    /// Parks `process` on `reason` (`Scheduler::park`), the one way to every wait. A process of the
+    /// transaction that has the token gives it back first, unless it waits for its own family: whom
+    /// it waits for may be held back (§16.8.2). A transaction that asked for the token and now
+    /// waits for anything else, a borrow say that was lent once more, gives its place up, so that
+    /// nobody waits behind it for as long as that lasts; it asks again when it comes that far.
     fn park(&self, pid: Pid, process: Box<Process>, reason: WaitReason) {
         let precedence = self.interp.authority.precedence();
-        if !precedence.pauses().none()
-            && !reason.is_for_own_family()
-            && let Some(ended) = precedence.end_of(pid, self.family_of(&process))
-        {
-            self.interp.pause_ended(ended);
+        if !precedence.pauses().none() && !reason.is_for_own_family() {
+            if reason != WaitReason::Precedence
+                && let Some(next) = precedence.forget(pid)
+            {
+                self.sched.wake(next);
+            }
+            if let Some(ended) = precedence.end_of(pid, self.family_of(&process)) {
+                self.interp.pause_ended(ended);
+            }
         }
         let _ = self.sched.park(pid, process, reason);
     }

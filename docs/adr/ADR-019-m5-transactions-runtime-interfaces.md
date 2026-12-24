@@ -5490,6 +5490,16 @@ point: rolled back, in no attempt, with no orec and no grant of its own. Whoever
 taken waits there and can be cancelled; the oldest that asked has it next. So this wait adds no
 discard, and two transactions never hold each other back.
 
+*Nobody waits behind one that waits for something else.* A transaction woken at its retry point
+first looks again at what its attempt waited for. That may have been lent once more, and then it
+waits for the borrow, while a younger transaction may run under that very borrow. So whoever parks
+for anything but the token gives up its place among those that asked, and the next one is woken
+(`Executor::park`, the one way to every wait); it asks again when it comes that far. The other ways
+out of the retry point are the token, a cancellation and a fatal end, and the last two give the
+place up as well. A hold at `#atomicRetrying` cannot come with a place: the arrival there is before
+the transaction asks. A cancelled wait leaves nothing in the process either: `last_wait` is cleared,
+so no commit of a cleanup passes as one that was held back.
+
 **A mark** is a stripe, a cell or a binding by its place, or the code epoch. The failing validation
 finds the entry again in the logs, on its failure path, and only for the token's holder; nothing is
 recorded in an access. A mark is advice, not a lock. Who passed the test before the mark stood makes
@@ -5519,15 +5529,23 @@ and the transaction may be waiting for them. Each happens once for a grant, and 
 transaction's family, and a foreign run ends with its quantum. The attempt begins only when no
 foreign run is left, so nobody disturbs it from its start on.
 
+*The wait for that* is part of the pause for the others and not for the family. One instruction of
+another worker bounds it from below, a primitive over a large object say, and nothing bounds that.
+So the attempt has all the steps of its pause, however long the wait was, and the others are owed
+both. The wait has a limit of its own, as many steps as the pause. If it ends there, the others go
+on, and the next pause, wait and attempt, is twice as long, as after a discard; but no attempt was
+made, so the bound above does not count it. An instruction that ends is outlasted in the end.
+
 A worker in a call of the host may wait for as long as the operating system likes: for the reader of
 the command's output, or for a free thread of the service pool. Such a run counts as none
 (`Scheduler::go_away`, `progress::Away`). At the call's return the worker sets its word and then
 reads the state; the token's holder changes the state and then reads the words, all in one order, so
 one of the two sees the other. If a pause stands, the worker counts as away on and the process is set
-aside before its next instruction. It does not wait inside the call: a member of the transaction may
-report the error it ends with, and it would wait for its own pause. The guard lets go when the call
-panics. A stop of the world does not wait for output (`Interpreter::in_host`). *Not cured:* it still
-waits for a worker in one of the host's synchronous services, transaction or not.
+aside before its next instruction. It does not wait inside the call: a process of the transaction
+that ends fatally reports that before its attempt is undone, and would wait for its own pause. The
+guard lets go when the call panics. A stop of the world does not wait for output
+(`Interpreter::in_host`). *Not cured:* it still waits for a worker in one of the host's synchronous
+services, transaction or not.
 
 **When a pause ends:**
 
@@ -5546,6 +5564,17 @@ waits for a worker in one of the host's synchronous services, transaction or not
 The token and the marks go back with every end. Then the others are owed as many steps as the pause
 took, one quantum at least, before the next pause begins, whoever asks for it. Nothing is owed any
 more when none of them can run.
+
+*Whether anything can run* an idle worker asks before it ends a pause or cancels a debt
+(`Scheduler::nothing_can_run`). The queues and what the workers publish are not one observation: a
+worker takes a process out of a queue before it publishes the run, and queues it again before it
+publishes the end. The suspicion of a deadlock asks the same and looks a second time in a stopped
+world. That does not fit here, since the stop would wait for a worker in a call of the host, which
+counts as at rest. So each worker's word also counts its runs, and the look reads the words twice,
+the queues and the slots in between: when no word says that its worker runs and none has changed,
+nothing that could run at the first reading has parked since, and what is on its way out of a queue
+shows in its slot. The pause or the debt that ends is the one that stood before the look; a second
+idle worker, late with its answer, ends nothing.
 
 **The family is never held back.** Members write into redo buffers and establish only
 transaction-local grants, so they reach none of the points above, and the commit of the token's holder
@@ -5575,11 +5604,13 @@ transaction did before it does not count. That happens once to each: n members t
 
 A transaction that uses up the session's attempt identifiers ends with `ResourceExhausted`, as before.
 
-**Cost.** One word holds the state. While no pause stands, one relaxed load of it and a branch at each
-ordinary write to shared storage, each commit that writes, each quantum's end, each park and each pick
-of an idle worker. Each pick publishes its run with a sequentially consistent store in place of none,
-loads the state in that order and stores once more at its end. Each call of the host adds two such
-stores and a load. Nothing for unshared storage, reads, sends or allocation.
+**Cost.** One word holds the state. While no pause stands, one relaxed load of it and a branch at
+each ordinary write to shared storage, each commit that writes, each quantum's end, each park and
+each pick of an idle worker. Each pick publishes its run with a sequentially consistent store in
+place of none, loads the state in that order and stores once more at its end; what it stores counts
+on from its own word. Each call of the host adds two such stores and a load. Nothing for unshared
+storage, reads, sends or allocation. The look above costs a pass over the slots, by a worker with
+nothing to do while a pause or a debt stands.
 
 *Layouts.* `AtomicPhase::Retry` and `Attempt` carry the count, `TxRoot` its family's; the phase keeps
 it in one byte, 255 for more, so `NativeKind` stays at 48 bytes. Neither the image nor the bytecode
@@ -5594,8 +5625,11 @@ transaction. `RuntimeDiagnostics processes` shows such a process waiting on `#pr
 Finer versions, one for each byte, cure one cause of five. A lock on what the transaction read would
 need the locations before the attempt, and a lock order across user code.
 
-*Tests.* `ConformanceProgressTest` (F-34.3-429, F-34.3-431): each stage seen, an endless body in each,
-a borrow held by a process that is held back, closed children in each, a body longer than the first
-pause, a cancellation of the one held back, two transactions that both ask. `Level0ProgressTest` for
-speculative accesses (F-34.3-432). In `mt-authority` `precedence::tests`, in `mt-process` the
+*Tests.* `ConformanceProgressTest` (F-34.3-429, F-34.3-431): each stage seen, an endless body in
+each, a borrow held by a process that is held back, closed children in each, a body longer than the
+first pause, a cancellation of the one held back, two transactions that both ask.
+`Level0ProgressTest` for speculative accesses (F-34.3-432). `TransactionPrecedenceWaitTest`: a
+storage lent once more while its transaction waits for the token, and a cancellation of that wait.
+In `mt-interp` `tests/transactions.rs` the wait for another worker's long step, in `mt-sched` the
+look at whether anything can run, in `mt-authority` `precedence::tests`, in `mt-process` the
 classification of the waits.

@@ -17,7 +17,12 @@
 //! own family, and after a number of steps of the family that doubles with each further discard. The
 //! token goes back then, and the marks with it. The oldest transaction that asked has it next, once
 //! the others have run as many steps as the pause took, one quantum at least (the *debt*), or when
-//! none of them can run.
+//! none of them can run. Whoever waits for anything but the token has asked for nothing.
+//!
+//! **The wait to run alone.** A step of another worker that began before the pause goes on in it,
+//! so the transaction waits until none is left. The others are paused meanwhile, so the wait counts
+//! for the debt and has a limit; but the attempt that follows it has all the steps of the pause. A
+//! pause that ends in the wait doubles the next one, as a discard does, though it was no attempt.
 //!
 //! **A mark is advice, not a lock.** Who passed the test before the mark stood makes its one change,
 //! which costs one discard more. The versioned protocol alone decides what a transaction saw.
@@ -196,12 +201,28 @@ struct Holder {
     age: AttemptId,
     /// The process that runs `atomic:`.
     pid: Pid,
-    /// The steps the family has run in this pause, and those it may.
+    /// The steps the family has run since `limit` was set, and those it may.
     spent: u64,
     limit: u64,
+    /// Those it ran in this pause before that: in stage 1, or while it waited to run alone.
+    before: u64,
     alone: bool,
+    /// Stage 2 stands and the attempt has not begun: another worker is still inside a step.
+    waits: bool,
+    /// How many pauses ended while it waited so ([`Asker::missed`]).
+    missed: u32,
     /// A cause had no mark, or no place was left: stage 2 comes with the next attempt.
     escalates: bool,
+}
+
+/// A transaction that waits for the token.
+#[derive(Debug)]
+struct Asker {
+    age: AttemptId,
+    pid: Pid,
+    /// How many of its pauses ended before it could begin to run alone: the next one is as much
+    /// longer as if so many attempts more had been discarded.
+    missed: u32,
 }
 
 #[derive(Debug, Default)]
@@ -209,8 +230,7 @@ struct Inner {
     holder: Option<Holder>,
     /// The steps the others are owed.
     debt: u64,
-    /// The transactions that wait for the token, by their ages.
-    askers: Vec<(AttemptId, Pid)>,
+    askers: Vec<Asker>,
     /// The processes that marks hold back.
     held: WaitList,
 }
@@ -221,7 +241,8 @@ impl Inner {
         if self.holder.is_some() || self.debt > 0 {
             return None;
         }
-        self.askers.iter().min().map(|&(_, pid)| pid)
+        let oldest = self.askers.iter().min_by_key(|asker| asker.age)?;
+        Some(oldest.pid)
     }
 }
 
@@ -235,11 +256,14 @@ pub struct Precedence {
     pid: AtomicU64,
     marks: [AtomicU32; MARKS],
     inner: Mutex<Inner>,
+    /// Counts the pauses that began and ended and the debts that were paid ([`Self::turn`]).
+    turn: AtomicU64,
     /// How many processes marks have held back in this session (for tests and diagnostics).
     held_back: AtomicU64,
 }
 
-/// How long a pause may last after `discards`, in steps of the family.
+/// How long a pause may last after `discards`, in steps of the family, those among them that were
+/// none but pauses which ended before the transaction ran alone.
 fn limit(discards: u32, alone: bool) -> u64 {
     let since = discards.saturating_sub(if alone { ALONE_AFTER } else { HOLD_AFTER });
     FIRST_PAUSE << since.min(40)
@@ -283,6 +307,17 @@ impl Precedence {
     pub fn holder(&self) -> Option<Pid> {
         let pid = self.pid.load(Ordering::Acquire);
         (pid != 0).then_some(Pid(pid))
+    }
+
+    /// Counts the pauses that began and ended and the debts that were paid: who finds the same
+    /// number again finds the same pause or debt ([`nothing_runs`](Self::nothing_runs)).
+    pub fn turn(&self) -> u64 {
+        self.turn.load(Ordering::SeqCst)
+    }
+
+    /// A pause begins or ends, or a debt is paid.
+    fn turns(&self) {
+        self.turn.fetch_add(1, Ordering::SeqCst);
     }
 
     /// Whether the transaction `age` has the token.
@@ -369,71 +404,83 @@ impl Precedence {
 
     /// The transaction `age`, whose process `pid` stands at its retry point after `discards`, asks
     /// for the token. It has it, or gets it when it is free, nothing is owed and no older one waits;
-    /// else it is registered. `none_can_run` says whether no process outside can run: then nothing
-    /// is owed any more.
-    pub fn ask(
-        &self,
-        age: AttemptId,
-        pid: Pid,
-        discards: u32,
-        none_can_run: impl FnOnce() -> bool,
-    ) -> Answer {
+    /// else it is registered, and stays so until it has the token or its process waits for anything
+    /// else ([`forget`](Self::forget)).
+    pub fn ask(&self, age: AttemptId, pid: Pid, discards: u32) -> Answer {
         let mut inner = self.lock();
         let alone = discards >= ALONE_AFTER;
         if let Some(holder) = inner.holder.as_mut().filter(|holder| holder.age == age) {
             if (alone || holder.escalates) && !holder.alone {
                 holder.alone = true;
-                holder.spent = 0;
+                holder.waits = true;
                 holder.limit = limit(discards, true);
+                holder.before += std::mem::take(&mut holder.spent);
             }
             let alone = holder.alone;
             self.publish(&inner);
             return if alone { Answer::Alone } else { Answer::Holds };
         }
         let free = inner.holder.is_none()
-            && inner.askers.iter().all(|&(other, _)| other >= age)
-            && (inner.debt == 0 || none_can_run());
+            && inner.debt == 0
+            && inner.askers.iter().all(|other| other.age >= age);
+        let asked = inner.askers.iter().position(|other| other.age == age);
         if !free {
-            if !inner.askers.iter().any(|&(other, _)| other == age) {
-                inner.askers.push((age, pid));
+            if asked.is_none() {
+                inner.askers.push(Asker {
+                    age,
+                    pid,
+                    missed: 0,
+                });
             }
             self.publish(&inner);
             return Answer::Waits;
         }
-        inner.askers.retain(|&(other, _)| other != age);
-        inner.debt = 0;
+        let missed = asked.map_or(0, |at| inner.askers.swap_remove(at).missed);
         inner.holder = Some(Holder {
             age,
             pid,
             spent: 0,
-            limit: limit(discards, alone),
+            limit: limit(discards.saturating_add(missed), alone),
+            before: 0,
             alone,
+            waits: alone,
+            missed,
             escalates: false,
         });
+        self.turns();
         self.pid.store(pid.0, Ordering::Release);
         self.age.store(age.0, Ordering::Release);
         self.publish(&inner);
         if alone { Answer::Alone } else { Answer::Holds }
     }
 
-    /// The wait of the transaction `age` for the token has ended without it, cancelled or fatally.
-    /// Answers whom to wake: the next one, when it could have the token. Allocates nothing.
-    pub fn leave(&self, age: AttemptId) -> Option<Pid> {
+    /// The transaction `age`, which has the token in stage 2, begins its attempt: no other worker
+    /// is inside a step any more. Its steps count from here on.
+    pub fn begins(&self, age: AttemptId) {
         let mut inner = self.lock();
-        let waiting = inner.askers.len();
-        inner.askers.retain(|&(other, _)| other != age);
-        if inner.askers.len() == waiting {
-            return None;
+        if let Some(holder) = inner.holder.as_mut().filter(|h| h.age == age && h.waits) {
+            holder.waits = false;
+            holder.before += std::mem::take(&mut holder.spent);
         }
-        self.publish(&inner);
-        inner.next()
     }
 
-    /// The process `pid` ends and waits for no token any more: [`leave`](Self::leave) by its pid.
+    /// The wait of the transaction `age` for the token has ended without it, by a cancellation.
+    /// Answers whom to wake: the next one, when it could have the token. Allocates nothing.
+    pub fn leave(&self, age: AttemptId) -> Option<Pid> {
+        self.leave_if(|asker| asker.age == age)
+    }
+
+    /// The process `pid` waits for no token any more, since it ends or parks for anything else:
+    /// [`leave`](Self::leave) by its pid. An older transaction that is not there to take the token
+    /// would keep every younger one from it.
     pub fn forget(&self, pid: Pid) -> Option<Pid> {
+        self.leave_if(|asker| asker.pid == pid)
+    }
+
+    fn leave_if(&self, which: impl Fn(&Asker) -> bool) -> Option<Pid> {
         let mut inner = self.lock();
         let waiting = inner.askers.len();
-        inner.askers.retain(|&(_, other)| other != pid);
+        inner.askers.retain(|asker| !which(asker));
         if inner.askers.len() == waiting {
             return None;
         }
@@ -480,7 +527,8 @@ impl Precedence {
         self.end_if(|holder| holder.pid == pid || family == Some(holder.age))
     }
 
-    /// The family has run `steps`: the pause ends when they pass its limit.
+    /// The family has run `steps`: the pause ends when they pass its limit. If the transaction was
+    /// still waiting to run alone, it has asked for the next pause, which lasts twice as long.
     pub fn spend(&self, steps: u64) -> Option<Ended> {
         let mut inner = self.lock();
         let holder = inner.holder.as_mut()?;
@@ -488,6 +536,12 @@ impl Precedence {
         if holder.spent < holder.limit {
             return None;
         }
+        let asker = holder.waits.then(|| Asker {
+            age: holder.age,
+            pid: holder.pid,
+            missed: holder.missed.saturating_add(1),
+        });
+        inner.askers.extend(asker);
         Some(self.end_locked(&mut inner))
     }
 
@@ -502,14 +556,19 @@ impl Precedence {
         if inner.debt > 0 {
             return None;
         }
+        self.turns();
         self.publish(&inner);
         inner.next()
     }
 
-    /// Nothing runs and nothing can run. A pause that stands ends, since its family waits for
-    /// somebody, whatever its processes parked for; nothing is owed to processes that cannot run.
-    pub fn nothing_runs(&self) -> Option<Ended> {
+    /// Nothing could run at some moment since [`turn`](Self::turn) answered `turn`. A pause that
+    /// stands since then ends, since its family waited for somebody, whatever its processes parked
+    /// for; nothing is owed since then to processes that could not run.
+    pub fn nothing_runs(&self, turn: u64) -> Option<Ended> {
         let mut inner = self.lock();
+        if self.turn() != turn {
+            return None;
+        }
         if inner.holder.is_some() {
             return Some(self.end_locked(&mut inner));
         }
@@ -517,6 +576,7 @@ impl Precedence {
             return None;
         }
         inner.debt = 0;
+        self.turns();
         self.publish(&inner);
         Some(Ended {
             held: WaitList::new(),
@@ -534,7 +594,9 @@ impl Precedence {
 
     /// The pause that stands ends: the marks go, the others are owed its steps.
     fn end_locked(&self, inner: &mut Inner) -> Ended {
-        let spent = inner.holder.take().map_or(0, |holder| holder.spent);
+        let taken = |holder: Holder| holder.before.saturating_add(holder.spent);
+        let spent = inner.holder.take().map_or(0, taken);
+        self.turns();
         self.pid.store(0, Ordering::Release);
         self.age.store(0, Ordering::Release);
         for place in &self.marks {
@@ -575,21 +637,17 @@ mod tests {
     const B: AttemptId = AttemptId(20);
     const C: AttemptId = AttemptId(30);
 
-    fn busy() -> bool {
-        false
-    }
-
     #[test]
     fn one_transaction_at_a_time_has_the_token_and_the_oldest_is_next() {
         // ADR-019's amendment "A bound on the discards of a transaction", the token.
         let p = Precedence::default();
         assert!(p.pauses().none());
-        assert_eq!(p.ask(B, Pid(2), HOLD_AFTER, busy), Answer::Holds);
+        assert_eq!(p.ask(B, Pid(2), HOLD_AFTER), Answer::Holds);
         assert!(p.pauses().holds() && !p.pauses().alone());
-        assert_eq!(p.ask(C, Pid(3), HOLD_AFTER, busy), Answer::Waits);
-        assert_eq!(p.ask(A, Pid(1), ALONE_AFTER, busy), Answer::Waits);
+        assert_eq!(p.ask(C, Pid(3), HOLD_AFTER), Answer::Waits);
+        assert_eq!(p.ask(A, Pid(1), ALONE_AFTER), Answer::Waits);
         assert_eq!(
-            p.ask(B, Pid(2), HOLD_AFTER + 1, busy),
+            p.ask(B, Pid(2), HOLD_AFTER + 1),
             Answer::Holds,
             "it keeps it"
         );
@@ -601,27 +659,27 @@ mod tests {
         assert_eq!(p.pay(0), None);
         assert_eq!(p.pay(1), Some(Pid(1)));
         assert!(!p.pauses().none(), "two wait for it");
-        assert_eq!(p.ask(C, Pid(3), HOLD_AFTER, busy), Answer::Waits);
-        assert_eq!(p.ask(A, Pid(1), ALONE_AFTER, busy), Answer::Alone);
+        assert_eq!(p.ask(C, Pid(3), HOLD_AFTER), Answer::Waits);
+        assert_eq!(p.ask(A, Pid(1), ALONE_AFTER), Answer::Alone);
         assert!(p.pauses().alone() && !p.pauses().holds());
         assert!(p.end(B).is_none(), "once");
         assert_eq!(p.holder(), Some(Pid(1)));
         let _ = p.end(A);
         assert_eq!((p.holder(), p.pay(1)), (None, Some(Pid(3))));
         // One that waited and is cancelled leaves its place to the next.
-        assert_eq!(p.ask(C, Pid(3), HOLD_AFTER, busy), Answer::Holds);
-        assert_eq!(p.ask(A, Pid(1), HOLD_AFTER, busy), Answer::Waits);
-        assert_eq!(p.ask(B, Pid(2), HOLD_AFTER, busy), Answer::Waits);
+        assert_eq!(p.ask(C, Pid(3), HOLD_AFTER), Answer::Holds);
+        assert_eq!(p.ask(A, Pid(1), HOLD_AFTER), Answer::Waits);
+        assert_eq!(p.ask(B, Pid(2), HOLD_AFTER), Answer::Waits);
         assert_eq!(p.leave(A), None, "the token is not free");
         let _ = p.end(C);
         assert_eq!(p.pay(1), Some(Pid(2)));
         assert_eq!(
-            p.ask(A, Pid(1), HOLD_AFTER, busy),
+            p.ask(C, Pid(3), HOLD_AFTER),
             Answer::Waits,
             "the older one goes first"
         );
-        assert_eq!(p.leave(A), Some(Pid(2)));
-        assert_eq!(p.leave(A), None, "once");
+        assert_eq!(p.leave(C), Some(Pid(2)));
+        assert_eq!(p.leave(C), None, "once");
         assert_eq!(p.forget(Pid(2)), None);
         assert!(p.pauses().none());
     }
@@ -635,7 +693,7 @@ mod tests {
             !p.is_marked(Mark::stripe(1)),
             "only the holder's causes are kept"
         );
-        assert_eq!(p.ask(A, Pid(1), HOLD_AFTER, busy), Answer::Holds);
+        assert_eq!(p.ask(A, Pid(1), HOLD_AFTER), Answer::Holds);
         for k in 0..MARKS as u32 {
             p.blame(A, Some(Mark::stripe(k)));
             p.blame(A, Some(Mark::stripe(k)));
@@ -643,19 +701,19 @@ mod tests {
         }
         assert!(p.is_marked(Mark::stripe(0)) && p.is_marked(Mark::stripe(7)));
         assert!(!p.is_marked(Mark::stripe(99)) && !p.is_marked(Mark::CODE));
-        assert_eq!(p.ask(A, Pid(1), 20, busy), Answer::Holds, "eight are kept");
+        assert_eq!(p.ask(A, Pid(1), 20), Answer::Holds, "eight are kept");
         p.blame(A, Some(Mark::CODE));
-        assert_eq!(p.ask(A, Pid(1), 21, busy), Answer::Alone);
+        assert_eq!(p.ask(A, Pid(1), 21), Answer::Alone);
         let _ = p.end(A);
         let _ = p.pay(1);
         assert!(!p.is_marked(Mark::stripe(0)), "the marks go with the token");
-        assert_eq!(p.ask(A, Pid(1), 22, busy), Answer::Holds);
+        assert_eq!(p.ask(A, Pid(1), 22), Answer::Holds);
         p.blame(A, None);
-        assert_eq!(p.ask(A, Pid(1), 23, busy), Answer::Alone);
+        assert_eq!(p.ask(A, Pid(1), 23), Answer::Alone);
         let _ = p.end(A);
         let _ = p.pay(1);
-        assert_eq!(p.ask(A, Pid(1), 24, busy), Answer::Holds);
-        assert_eq!(p.ask(A, Pid(1), ALONE_AFTER, busy), Answer::Alone);
+        assert_eq!(p.ask(A, Pid(1), 24), Answer::Holds);
+        assert_eq!(p.ask(A, Pid(1), ALONE_AFTER), Answer::Alone);
     }
 
     #[test]
@@ -663,7 +721,7 @@ mod tests {
         let p = Precedence::default();
         let mark = Mark::stripe(5);
         assert!(!p.hold(Pid(7), [mark]), "no pause stands");
-        assert_eq!(p.ask(A, Pid(1), HOLD_AFTER, busy), Answer::Holds);
+        assert_eq!(p.ask(A, Pid(1), HOLD_AFTER), Answer::Holds);
         p.blame(A, Some(mark));
         assert!(!p.hold(Pid(7), [Mark::stripe(6)]), "an unrelated location");
         assert!(p.hold(Pid(7), [Mark::stripe(6), mark]));
@@ -687,13 +745,14 @@ mod tests {
     fn a_pause_ends_after_its_steps_and_the_others_are_owed_as_many() {
         // The first two rules: the pause ends, and the next one waits for the debt.
         let p = Precedence::default();
-        assert_eq!(p.ask(A, Pid(1), ALONE_AFTER, busy), Answer::Alone);
+        assert_eq!(p.ask(A, Pid(1), ALONE_AFTER), Answer::Alone);
+        p.begins(A);
         assert!(p.spend(FIRST_PAUSE - 1).is_none());
-        assert_eq!(p.ask(B, Pid(2), HOLD_AFTER, busy), Answer::Waits);
+        assert_eq!(p.ask(B, Pid(2), HOLD_AFTER), Answer::Waits);
         let ended = p.spend(1).expect("the limit");
         assert_eq!(ended.next, None, "the others are owed steps first");
         assert!(p.pauses().owes() && !p.pauses().alone());
-        assert_eq!(p.ask(B, Pid(2), HOLD_AFTER, busy), Answer::Waits);
+        assert_eq!(p.ask(B, Pid(2), HOLD_AFTER), Answer::Waits);
         assert_eq!(p.pay(FIRST_PAUSE - 1), None);
         assert_eq!(p.pay(5), Some(Pid(2)));
         assert!(
@@ -701,31 +760,106 @@ mod tests {
             "one waits for the token"
         );
         assert_eq!(p.pay(5), None);
-        assert_eq!(p.ask(B, Pid(2), HOLD_AFTER, busy), Answer::Holds);
+        assert_eq!(p.ask(B, Pid(2), HOLD_AFTER), Answer::Holds);
         // The limit doubles with each discard after the stage's first.
         let _ = p.end(B);
         assert_eq!(p.pay(1), None);
         assert!(p.pauses().none());
-        assert_eq!(p.ask(A, Pid(1), ALONE_AFTER + 2, busy), Answer::Alone);
+        assert_eq!(p.ask(A, Pid(1), ALONE_AFTER + 2), Answer::Alone);
+        p.begins(A);
         assert!(p.spend(4 * FIRST_PAUSE - 1).is_none());
         assert!(p.spend(1).is_some());
         // Nothing is owed to processes that cannot run.
-        assert_eq!(p.ask(A, Pid(1), ALONE_AFTER, || true), Answer::Alone);
-        assert!(p.spend(FIRST_PAUSE).is_some());
-        assert_eq!(p.ask(B, Pid(2), HOLD_AFTER, busy), Answer::Waits);
-        assert_eq!(p.nothing_runs().expect("a debt stood").next, Some(Pid(2)));
-        assert!(p.nothing_runs().is_none());
-        assert_eq!(p.ask(B, Pid(2), HOLD_AFTER, busy), Answer::Holds);
-        assert!(p.nothing_runs().is_some(), "its family waits for somebody");
-        assert!(p.nothing_runs().is_some(), "nobody can run to pay");
-        assert!(p.nothing_runs().is_none() && p.pauses().none());
+        assert_eq!(p.ask(B, Pid(2), HOLD_AFTER), Answer::Waits);
+        let ended = p.nothing_runs(p.turn()).expect("a debt stood");
+        assert_eq!(ended.next, Some(Pid(2)));
+        assert!(p.nothing_runs(p.turn()).is_none());
+        assert_eq!(p.ask(B, Pid(2), HOLD_AFTER), Answer::Holds);
+        assert!(p.nothing_runs(p.turn()).is_some(), "its family waits");
+        assert!(p.nothing_runs(p.turn()).is_some(), "nobody can run to pay");
+        assert!(p.nothing_runs(p.turn()).is_none() && p.pauses().none());
+    }
+
+    #[test]
+    fn a_look_ends_only_the_pause_or_the_debt_it_was_made_for() {
+        // Two workers look at once. The first one's answer has ended the pause, and whom that woke
+        // can run: the second one's answer is about the pause, not about the debt that followed.
+        let p = Precedence::default();
+        assert_eq!(p.ask(A, Pid(1), ALONE_AFTER), Answer::Alone);
+        let (first, second) = (p.turn(), p.turn());
+        assert!(p.nothing_runs(first).is_some());
+        assert!(p.nothing_runs(second).is_none() && p.pauses().owes());
+        let look = p.turn();
+        assert_eq!(p.pay(1), None);
+        assert_eq!(p.ask(A, Pid(1), ALONE_AFTER), Answer::Alone);
+        assert!(p.nothing_runs(look).is_none() && p.pauses().alone());
+    }
+
+    #[test]
+    fn the_wait_to_run_alone_takes_nothing_from_the_attempt() {
+        // The attempt has its whole pause, however long the wait was; the others are owed both.
+        let p = Precedence::default();
+        assert_eq!(p.ask(A, Pid(1), HOLD_AFTER), Answer::Holds);
+        assert!(p.spend(10).is_none());
+        assert_eq!(p.ask(A, Pid(1), ALONE_AFTER), Answer::Alone);
+        assert!(p.spend(FIRST_PAUSE - 1).is_none(), "it waits");
+        assert_eq!(p.ask(A, Pid(1), ALONE_AFTER), Answer::Alone);
+        p.begins(A);
+        assert!(p.spend(FIRST_PAUSE - 1).is_none(), "it runs");
+        p.begins(A);
+        assert!(p.spend(1).is_some(), "it began once");
+        assert_eq!(p.ask(B, Pid(2), HOLD_AFTER), Answer::Waits);
+        assert_eq!(p.pay(2 * FIRST_PAUSE + 8), None);
+        assert_eq!(p.pay(1), Some(Pid(2)));
+    }
+
+    #[test]
+    fn a_pause_that_ends_in_the_wait_doubles_the_next_one() {
+        // A step of another worker that outlasts the wait is outlasted in the end, whatever its
+        // length, though no attempt is discarded meanwhile.
+        let p = Precedence::default();
+        for waited in 0..5 {
+            assert_eq!(p.ask(A, Pid(1), ALONE_AFTER), Answer::Alone);
+            assert!(p.spend((FIRST_PAUSE << waited) - 1).is_none());
+            assert_eq!(p.spend(1).expect("the limit").next, None);
+            // It has asked again, before every younger one.
+            assert_eq!(p.ask(B, Pid(2), HOLD_AFTER), Answer::Waits);
+            assert_eq!(p.pay(FIRST_PAUSE << waited), Some(Pid(1)));
+        }
+        assert_eq!(p.ask(A, Pid(1), ALONE_AFTER), Answer::Alone);
+        p.begins(A);
+        assert!(p.spend((FIRST_PAUSE << 5) - 1).is_none());
+        // The attempt was discarded: the count of discards goes on, that of the waits begins again.
+        let _ = p.spend(1);
+        assert_eq!(p.pay(FIRST_PAUSE << 5), Some(Pid(2)));
+        assert_eq!(p.ask(A, Pid(1), ALONE_AFTER + 1), Answer::Alone);
+        assert!(p.spend((FIRST_PAUSE << 1) - 1).is_none());
+        // Cancelled in the wait it asks for nothing more.
+        assert!(p.spend(1).is_some());
+        let _ = p.pay(FIRST_PAUSE << 1);
+        assert_eq!(p.leave(A), Some(Pid(2)));
+        assert_eq!(p.ask(B, Pid(2), HOLD_AFTER), Answer::Holds);
+    }
+
+    #[test]
+    fn whoever_waits_for_something_else_keeps_nobody_from_the_token() {
+        let p = Precedence::default();
+        assert_eq!(p.ask(B, Pid(2), HOLD_AFTER), Answer::Holds);
+        assert_eq!(p.ask(A, Pid(1), HOLD_AFTER), Answer::Waits);
+        let _ = p.end(B);
+        assert_eq!(p.pay(1), Some(Pid(1)));
+        assert_eq!(p.ask(C, Pid(3), HOLD_AFTER), Answer::Waits, "A is next");
+        // A, woken, finds the storage it waits for lent once more.
+        assert_eq!(p.forget(Pid(1)), Some(Pid(3)));
+        assert_eq!(p.ask(C, Pid(3), HOLD_AFTER), Answer::Holds);
+        assert_eq!(p.ask(A, Pid(1), HOLD_AFTER), Answer::Waits, "it asks again");
     }
 
     #[test]
     fn a_family_is_known_by_its_age_and_at_its_retry_point_by_its_process() {
         let p = Precedence::default();
         assert!(!p.is_family(Pid(1), None) && !p.is_family(Pid(1), Some(A)));
-        assert_eq!(p.ask(A, Pid(1), HOLD_AFTER, busy), Answer::Holds);
+        assert_eq!(p.ask(A, Pid(1), HOLD_AFTER), Answer::Holds);
         assert!(p.is_family(Pid(1), None) && p.is_family(Pid(4), Some(A)));
         assert!(!p.is_family(Pid(4), None) && !p.is_family(Pid(4), Some(B)));
         assert!(p.end_of(Pid(4), Some(B)).is_none());

@@ -218,6 +218,10 @@ A transaction that conflicts keep discarding first holds back those who cause it
 - **The end.** After each quantum the family's steps are counted. A park of the family for anything
   but the family ends the pause, before the process is published as waiting. What was set aside is
   queued again, who was held back is woken, and the others' steps pay the debt before the next pause.
+- **Nobody left to run.** An idle worker ends a pause whose family waits, and cancels a debt that
+  nobody can pay, when nothing can run (`Scheduler::nothing_can_run`). It reads the workers' words
+  twice and the queues and the slots in between, so that a process on its way into a run or out of
+  it is not missed.
 
 ### Hand-overs, shared state and code modification
 

@@ -29,6 +29,7 @@ waits for somebody, and after a number of steps that doubles.
 Class {
 	#name : #ConformanceProgressTest,
 	#superclass : #ConformanceTransactionCase,
+	#instVars : [ 'tasks' ],
 	#category : 'Conformance-Transactions'
 }
 
@@ -184,6 +185,22 @@ ConformanceProgressTest class >> work: aNumber [
 	^ total
 ]
 
+{ #category : #running }
+ConformanceProgressTest >> start: aBlock [
+	"A task that evaluates aBlock, cancelled at the end of the test. A cancellation of the test waits
+	while the task is started and noted (§8.4), so that it leaves none behind."
+	| var task |
+	[ ] ensure: [
+		task := Task execute: aBlock.
+		tasks := (tasks ifNil: [ #() ]) copyWith: task ].
+	^ task
+]
+
+{ #category : #running }
+ConformanceProgressTest >> tearDown [
+	(tasks ifNil: [ #() ]) do: [ :each | each cancel ]
+]
+
 { #category : #fixtures }
 ConformanceProgressTest >> sharedBytes: aNumber [
 	^ SharedRegion create allocateDuring: [ ByteBuffer new: aNumber ]
@@ -196,7 +213,7 @@ ConformanceProgressTest >> publishesBeside: anObject [
 	before the writer gave up."
 	| published writer |
 	published := self newFlag.
-	writer := Task execute: [
+	writer := self start: [
 		ConformanceProgressTest writeNeighbour: anObject from: 2 until: published atMost: 200000 ].
 	Transaction atomic: [ | old |
 		old := anObject at: 1.
@@ -236,7 +253,7 @@ ConformanceProgressTest >> testStatedDiscardsOfAQuiescentTransactionShowNowhere 
 	bytes := self sharedBytes: 8.
 	handled := self newFlag.
 	cleanups := self newFlag.
-	writer := Task execute: [ ConformanceProgressTest write: bytes inEachOf: 5 ].
+	writer := self start: [ ConformanceProgressTest write: bytes inEachOf: 5 ].
 	answer := [ [ Transaction atomic: [ | k old |
 			self class note: #attempted431.
 			k := self arrivalsAt: #attempted431.
@@ -267,9 +284,9 @@ ConformanceProgressTest >> testAWriterOfANeighbourIsHeldBackWhileOthersGoOn [
 	bytes := self sharedBytes: 8.
 	own := self newFlag.
 	done := self newFlag.
-	disturber := Task execute: [
+	disturber := self start: [
 		ConformanceProgressTest disturb: done with: [ :k | bytes at: 2 put: k ] ].
-	other := Task execute: [
+	other := self start: [
 		ConformanceProgressTest after: #heldBack write: own note: #otherWrote ].
 	published := ConformanceProgressTest increment: bytes whenHeldBack: [ :k |
 		ConformanceProgressTest note: #heldBack.
@@ -289,7 +306,7 @@ ConformanceProgressTest >> testAChangeOfCodeIsHeldBack [
 	| cell done disturber published |
 	cell := self newFlag.
 	done := self newFlag.
-	disturber := Task execute: [
+	disturber := self start: [
 		ConformanceProgressTest disturb: done with: [ :k |
 			Smalltalk at: #ConformanceProgressProbe put: k ] ].
 	published := [ ConformanceProgressTest increment: cell whenHeldBack: [ :k | ] ]
@@ -308,7 +325,7 @@ ConformanceProgressTest >> testABorrowIsHeldBack [
 	control := SharedStorage managedSize: 1 initial: 0.
 	storage := control readWrite.
 	done := self newFlag.
-	transaction := Task execute: [ | published |
+	transaction := self start: [ | published |
 		published := Transaction atomic: [ | k |
 			storage awaitAt: 1 put: 1.
 			ConformanceProgressTest note: #attempt.
@@ -324,6 +341,70 @@ ConformanceProgressTest >> testABorrowIsHeldBack [
 	self assert: 1 equals: (storage at: 1)
 ]
 
+{ #category : #tasks }
+ConformanceProgressTest class >> lendOnTwice: aFootprint beside: anotherFootprint inOrder: isInOrder [
+	"Inside a transaction: lend both footprints to one member, which lends aFootprint on two times, to
+	two members one after the other, or to the first of two that anotherFootprint is lent to the
+	second of. Every member yields three times."
+	#(1)
+		parallelDo: [ :each |
+			2 timesRepeat: [
+				#(1 2)
+					parallelDo: [ :i | 3 timesRepeat: [ Processor yield ] ]
+					under: (isInOrder
+						ifTrue: [ BorrowRequest sequential: aFootprint ]
+						ifFalse: [ BorrowRequest exclusiveEach: { aFootprint. anotherFootprint } ]) ] ]
+		under: (self lendingOn: aFootprint) , (self lendingOn: anotherFootprint)
+]
+
+{ #category : #tasks }
+ConformanceProgressTest class >> lendingOn: aFootprint [
+	"The plan that lends aFootprint to one member, which may lend it on."
+	^ BorrowRequest mode: #exclusive footprint: { aFootprint } delegation: #partition assignment: #each
+]
+
+{ #category : #rounds }
+ConformanceProgressTest >> publishesLendingOnTwiceInOrder: isInOrder [
+	"Three processes write the three cells of a storage without a pause, while a transaction lends it
+	to a member that lends it on two times. A write that waits when the first of these lendings ends
+	holds the second one back, which discards the transaction (ADR-020 I.5), and that again and again."
+	| control storage whole other done writers |
+	control := SharedStorage managedSize: 3 initial: 0.
+	storage := control readWrite.
+	whole := control footprint.
+	other := (SharedStorage managedSize: 1 initial: 0) footprint.
+	done := self newFlag.
+	writers := (1 to: 3) collect: [ :cell |
+		self start: [
+			ConformanceProgressTest writeNeighbour: storage from: cell until: done atMost: SmallInteger maxVal ] ].
+	ConformanceProgressTest waitForWritesTo: storage.
+	Transaction atomic: [
+		ConformanceProgressTest note: #attempt.
+		ConformanceProgressTest lendOnTwice: whole beside: other inOrder: isInOrder ].
+	done at: 1 put: 1.
+	writers do: [ :each | self assert: each observation value ].
+	self assert: (self arrivalsAt: #familyDoomed) > 0.
+	self assert: (self arrivalsAt: #attempt) > 1
+]
+
+{ #category : #waiting }
+ConformanceProgressTest class >> waitForWritesTo: aStorage [
+	"Yield until each cell of aStorage has been written."
+	[ (1 to: 3) allSatisfy: [ :cell | (aStorage at: cell) ~= 0 ] ] whileFalse: [ Processor yield ]
+]
+
+{ #category : #tests }
+ConformanceProgressTest >> testATransactionThatLendsOnTwiceInOrderPublishesBesideWriters [
+	"§16.8.2, §4.16.6: the writers are held back in the end, and the transaction publishes."
+	self publishesLendingOnTwiceInOrder: true
+]
+
+{ #category : #tests }
+ConformanceProgressTest >> testATransactionThatLendsOnTwicePublishesBesideWriters [
+	"As above, without a lending in input order."
+	self publishesLendingOnTwiceInOrder: false
+]
+
 { #category : #tests }
 ConformanceProgressTest >> testATransactionWithManyCausesRunsAlone [
 	"§16.8.2. Holding back what has discarded the transaction does not help it here, so it runs alone
@@ -333,8 +414,8 @@ ConformanceProgressTest >> testATransactionWithManyCausesRunsAlone [
 	own := self newFlag.
 	done := self newFlag.
 	seen := self newFlag.
-	disturber := Task execute: [ ConformanceProgressTest scatterOver: bytes until: done ].
-	other := Task execute: [
+	disturber := self start: [ ConformanceProgressTest scatterOver: bytes until: done ].
+	other := self start: [
 		ConformanceProgressTest after: #alone write: own note: #otherRan ].
 	published := ConformanceProgressTest increment: bytes whenAlone: [
 		ConformanceProgressTest note: #alone.
@@ -356,7 +437,7 @@ ConformanceProgressTest >> testAnEndlessBodyThatHoldsOthersBackDoesNotStopThem [
 	| bytes done disturber published |
 	bytes := self sharedBytes: 8.
 	done := self newFlag.
-	disturber := Task execute: [
+	disturber := self start: [
 		ConformanceProgressTest disturb: done with: [ :k | bytes at: 2 put: k ] ].
 	published := ConformanceProgressTest increment: bytes whenHeldBack: [ :k |
 		(ConformanceProgressTest passesOf: #endless) = 0 ifTrue: [
@@ -378,13 +459,17 @@ ConformanceProgressTest >> testAnEndlessBodyThatRunsAloneDoesNotStopTheOthers [
 	bytes := self sharedBytes: 8 * 48.
 	own := self newFlag.
 	done := self newFlag.
-	disturber := Task execute: [ ConformanceProgressTest scatterOver: bytes until: done ].
-	other := Task execute: [
+	disturber := self start: [ ConformanceProgressTest scatterOver: bytes until: done ].
+	other := self start: [
 		ConformanceProgressTest after: #alone write: own note: #otherRan ].
 	published := ConformanceProgressTest increment: bytes whenAlone: [
 		ConformanceProgressTest note: #alone.
+		20 timesRepeat: [ Processor yield ].
+		(ConformanceProgressTest passesOf: #otherRan) = 0
+			ifTrue: [ ConformanceProgressTest note: #undisturbed ].
 		ConformanceProgressTest waitForPass: #otherRan ].
 	done at: 1 put: 1.
+	self assert: (self arrivalsAt: #undisturbed) > 0.
 	self assert: published >= 33.
 	self assert: 1 equals: (bytes at: 1).
 	self assert: #otherRan equals: other observation value.
@@ -400,7 +485,7 @@ ConformanceProgressTest >> testATransactionWaitsForABorrowOfAProcessItHoldsBack 
 	control := SharedStorage managedSize: 1 initial: #new.
 	lent := control readWrite.
 	bytes := self sharedBytes: 8.
-	transaction := Task execute: [
+	transaction := self start: [
 		Transaction atomic: [ | old k |
 			old := bytes at: 1.
 			ConformanceProgressTest note: #attempt.
@@ -439,7 +524,7 @@ ConformanceProgressTest >> testClosedChildrenCompleteWhileOthersAreHeldBack [
 	bytes := self sharedBytes: 8.
 	counts := SharedStorage size: 40 initial: 0.
 	done := self newFlag.
-	disturber := Task execute: [
+	disturber := self start: [
 		ConformanceProgressTest disturb: done with: [ :k | bytes at: 2 put: k ] ].
 	published := ConformanceProgressTest increment: bytes whenHeldBack: [ :k |
 		(1 to: 40) asArray parallelDo: [ :i | counts at: i put: (counts at: i) + i ] ].
@@ -452,16 +537,20 @@ ConformanceProgressTest >> testClosedChildrenCompleteWhileOthersAreHeldBack [
 
 { #category : #tests }
 ConformanceProgressTest >> testClosedChildrenCompleteWhileTheTransactionRunsAlone [
-	"§16.8.2, §20.1: the children of a transaction that runs alone run, and nobody else does."
-	| bytes counts done disturber published |
+	"§16.8.2, §20.1: the children of a transaction that runs alone run, and nobody else does: the
+	disturber, which is ready all the time, makes no change after its 32nd."
+	| bytes counts done seen disturber published |
 	bytes := self sharedBytes: 8 * 48.
 	counts := SharedStorage size: 40 initial: 0.
 	done := self newFlag.
-	disturber := Task execute: [ ConformanceProgressTest scatterOver: bytes until: done ].
+	seen := self newFlag.
+	disturber := self start: [ ConformanceProgressTest scatterOver: bytes until: done ].
 	published := ConformanceProgressTest increment: bytes whenAlone: [
-		(1 to: 40) asArray parallelDo: [ :i | counts at: i put: (counts at: i) + i ] ].
+		(1 to: 40) asArray parallelDo: [ :i | counts at: i put: (counts at: i) + i ].
+		seen at: 1 put: (ConformanceProgressTest passesOf: #disturbed) ].
 	done at: 1 put: 1.
 	self assert: 33 equals: published.
+	self assert: 32 equals: (seen at: 1).
 	self assert: 1 equals: (bytes at: 1).
 	self assert: (1 to: 40) asArray equals: ((1 to: 40) collect: [ :i | counts at: i ]) asArray.
 	self assert: disturber observation value >= 32
@@ -475,7 +564,7 @@ ConformanceProgressTest >> testABodyLongerThanTheFirstPauseCompletes [
 	| bytes done disturber published |
 	bytes := self sharedBytes: 8.
 	done := self newFlag.
-	disturber := Task execute: [
+	disturber := self start: [
 		ConformanceProgressTest writeNeighbour: bytes from: 2 until: done atMost: SmallInteger maxVal ].
 	published := Transaction atomic: [ | old |
 		ConformanceProgressTest note: #attempt.
@@ -497,10 +586,10 @@ ConformanceProgressTest >> testAProcessThatIsHeldBackCanBeCancelled [
 	| bytes done disturber transaction |
 	bytes := self sharedBytes: 8.
 	done := self newFlag.
-	disturber := Task execute: [
+	disturber := self start: [
 		[ ConformanceProgressTest disturb: done with: [ :k | bytes at: 2 put: k ] ]
 			ifCurtailed: [ ConformanceProgressTest note: #curtailed ] ].
-	transaction := Task execute: [
+	transaction := self start: [
 		Transaction atomic: [ | old k |
 			old := bytes at: 1.
 			ConformanceProgressTest note: #attempt.
@@ -515,7 +604,7 @@ ConformanceProgressTest >> testAProcessThatIsHeldBackCanBeCancelled [
 	disturber cancel.
 	self assert: transaction observation value >= 18.
 	self assert: 1 equals: (bytes at: 1).
-	self assert: disturber observation isCancelled
+	self assert: disturber awaitOutcome isCancelled
 ]
 
 { #category : #tests }
@@ -526,10 +615,10 @@ ConformanceProgressTest >> testTwoTransactionsHaveThePauseOneAfterTheOther [
 	| bytes done first second disturber |
 	bytes := self sharedBytes: 8.
 	done := self newFlag.
-	disturber := Task execute: [
+	disturber := self start: [
 		ConformanceProgressTest writeNeighbour: bytes from: 2 until: done atMost: SmallInteger maxVal ].
-	first := Task execute: [ ConformanceProgressTest addTen: bytes at: 1 ].
-	second := Task execute: [ ConformanceProgressTest addTen: bytes at: 3 ].
+	first := self start: [ ConformanceProgressTest addTen: bytes at: 1 ].
+	second := self start: [ ConformanceProgressTest addTen: bytes at: 3 ].
 	self assert: #added equals: first observation value.
 	self assert: #added equals: second observation value.
 	done at: 1 put: 1.

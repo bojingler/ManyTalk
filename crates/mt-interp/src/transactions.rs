@@ -3899,6 +3899,9 @@ impl Interpreter {
                     .aborts_by_cancellation,
             );
             self.end_precedence(age);
+            // A wait for the token ends here without an attempt: nothing of what the cleanups do
+            // was held back before.
+            process.last_wait = None;
             pop_frame(process);
             return self.unwind(heap, process, Pending::Terminate(Termination::Cancelled));
         }

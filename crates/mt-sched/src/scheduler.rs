@@ -432,9 +432,9 @@ enum WokenBy {
     Signal,
 }
 
-/// A point inside [`Scheduler::park`] or a wake where a test holds its thread ([`pause`]), so that
-/// another thread's step falls into a window a few instructions wide (WS-K5). It exists only in
-/// this crate's test build: no other build has the points, the hook or its look-up.
+/// A point inside [`Scheduler::park`], a wake or a look where a test holds its thread ([`pause`]),
+/// so that another thread's step falls into a window a few instructions wide (WS-K5). It exists
+/// only in this crate's test build: no other build has the points, the hook or its look-up.
 #[cfg(test)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Pause {
@@ -443,6 +443,10 @@ enum Pause {
     ParkPublished,
     /// In a wake, after its transition from `Waiting` failed and before a moot wake's clear.
     WakeMissed,
+    /// In `nothing_can_run`, before its first reading of the workers' words.
+    QueuesRead,
+    /// In `nothing_can_run`, after it.
+    TurnsRead,
 }
 
 /// What a thread does at a [`Pause`].
@@ -545,11 +549,20 @@ pub struct ProcessInfo {
 const RUN_SHELL: u64 = 1 << 63;
 
 /// The word `turn` of a worker that runs a process, a driver or an attempt ([`WorkerRun`]).
-const RUNS: u32 = 1;
+const RUNS: u64 = 1;
 
 /// The word `turn` of a worker whose process is in a call that may wait in the operating system: it
 /// counts as at rest ([`Scheduler::go_away`]).
-const AWAY: u32 = 2;
+const AWAY: u64 = 2;
+
+/// What of the word `turn` says what the worker does; the rest counts how often it began to run or
+/// came back.
+const TURN: u64 = 3;
+
+/// The word `turn` of a worker that begins to run after `word`, in a new run or back from a call.
+const fn runs_after(word: u64) -> u64 {
+    (word & !TURN).wrapping_add(TURN + 1) | RUNS
+}
 
 /// What one worker publishes about the process it runs (ADR-022 L.5 as amended by D43; slice
 /// WS-E9.2), alone on its cache line and written by its worker only: read by the diagnostics only
@@ -564,10 +577,11 @@ const AWAY: u32 = 2;
 #[derive(Debug, Default)]
 #[repr(align(128))]
 struct WorkerRun {
-    /// Whether the worker runs anything ([`RUNS`], [`AWAY`], 0): for a transaction that is to run
-    /// alone (§16.8.2; [`Scheduler::others_rest`]). No diagnostic: written and read in the one
-    /// order with the token's state.
-    turn: AtomicU32,
+    /// Whether the worker runs anything ([`RUNS`], [`AWAY`], 0), and in the bits above [`TURN`] how
+    /// often it began to: for a transaction that is to run alone (§16.8.2;
+    /// [`Scheduler::others_rest`], [`Scheduler::nothing_can_run`]). No diagnostic: written and read
+    /// in the one order with the token's state.
+    turn: AtomicU64,
     word: AtomicU64,
     object: AtomicU64,
     steps: AtomicU64,
@@ -4241,7 +4255,8 @@ impl Scheduler {
     #[inline]
     pub fn begin_run(&self, worker: WorkerId) {
         if let Some(run) = self.runs.get(worker.0 as usize) {
-            run.turn.store(RUNS, Ordering::SeqCst);
+            let word = run.turn.load(Ordering::Relaxed);
+            run.turn.store(runs_after(word), Ordering::SeqCst);
         }
     }
 
@@ -4249,32 +4264,106 @@ impl Scheduler {
     #[inline]
     pub fn rest(&self, worker: WorkerId) {
         if let Some(run) = self.runs.get(worker.0 as usize) {
-            run.turn.store(0, Ordering::Release);
+            let word = run.turn.load(Ordering::Relaxed);
+            run.turn.store(word & !TURN, Ordering::Release);
         }
     }
 
     /// `worker` enters a call that may wait in the operating system: it counts as at rest until
-    /// [`come_back`](Self::come_back), which takes the word this answers.
-    pub fn go_away(&self, worker: WorkerId) -> u32 {
-        self.runs
-            .get(worker.0 as usize)
-            .map_or(0, |run| run.turn.swap(AWAY, Ordering::SeqCst))
+    /// [`come_back`](Self::come_back), which takes what this answers: whether it was in a run.
+    pub fn go_away(&self, worker: WorkerId) -> bool {
+        self.runs.get(worker.0 as usize).is_some_and(|run| {
+            let word = run.turn.load(Ordering::Relaxed);
+            run.turn.store((word & !TURN) | AWAY, Ordering::SeqCst);
+            word & TURN != 0
+        })
     }
 
     /// `worker` is back from such a call.
-    pub fn come_back(&self, worker: WorkerId, before: u32) {
+    pub fn come_back(&self, worker: WorkerId, ran: bool) {
         if let Some(run) = self.runs.get(worker.0 as usize) {
-            run.turn.store(before, Ordering::SeqCst);
+            let word = run.turn.load(Ordering::Relaxed);
+            let word = if ran { runs_after(word) } else { word & !TURN };
+            run.turn.store(word, Ordering::SeqCst);
         }
+    }
+
+    /// The words `turn` of every worker but `worker`.
+    fn other_turns(&self, worker: WorkerId) -> impl Iterator<Item = u64> + '_ {
+        self.runs
+            .iter()
+            .enumerate()
+            .filter(move |&(w, _)| w != worker.0 as usize)
+            .map(|(_, run)| run.turn.load(Ordering::SeqCst))
     }
 
     /// Whether every worker but `worker` runs nothing or is in a call that may wait in the
     /// operating system.
     pub fn others_rest(&self, worker: WorkerId) -> bool {
-        self.runs
+        self.other_turns(worker).all(|word| word & TURN != RUNS)
+    }
+
+    /// Whether there was a moment during this call in which no other worker ran anything and
+    /// nothing could run, asked by `worker`, which runs nothing itself (§16.8.2). A process in a
+    /// call that may wait in the operating system counts as one that cannot run, and so does what
+    /// is set aside ([`put_aside`](Self::put_aside)).
+    ///
+    /// The queues and the workers' words are not one observation: a worker takes a process out of a
+    /// queue before it publishes the run, and queues one again before it publishes the end. So the
+    /// words are read twice. If none says that its worker runs and none has changed, no run began
+    /// or ended in between, and nothing that could run at the first reading has parked since. What
+    /// was on its way out of a queue all that time shows in its slot, `Runnable` or `Running`, as
+    /// it does for [`deadlock_report`](Self::deadlock_report). That one looks again in a stopped
+    /// world; a stop would wait here for a worker in a call of the host.
+    pub fn nothing_can_run(&self, worker: WorkerId) -> bool {
+        if self.runnable_count() > 0 {
+            return false;
+        }
+        if self.is_reference() {
+            return true;
+        }
+        #[cfg(test)]
+        pause(Pause::QueuesRead);
+        let turns: Vec<u64> = self.other_turns(worker).collect();
+        if turns.iter().any(|word| word & TURN == RUNS) {
+            return false;
+        }
+        #[cfg(test)]
+        pause(Pause::TurnsRead);
+        !self.any_can_run() && self.other_turns(worker).eq(turns)
+    }
+
+    /// Whether a queue holds anything, or a slot or a count shows something on its way into or out
+    /// of one: [`nothing_can_run`](Self::nothing_can_run) between its two readings.
+    fn any_can_run(&self) -> bool {
+        if self.runnable_count() > 0 {
+            return true;
+        }
+        let aside = lock(&self.aside).clone();
+        // A live driver is queued, stepped or set aside; so is a live helper entry, or it is held.
+        let drivers = lock(&self.drivers)
+            .values()
+            .flatten()
+            .any(|driver| !aside.contains(driver));
+        let helpers = self.helpers.load(Ordering::Acquire);
+        let still = self.held_helpers.load(Ordering::Acquire)
+            + aside.iter().filter(|&&id| Self::is_helper(id)).count();
+        if drivers || helpers > still {
+            return true;
+        }
+        let away: Vec<u64> = self
+            .runs
             .iter()
-            .enumerate()
-            .all(|(w, run)| w == worker.0 as usize || run.turn.load(Ordering::SeqCst) != RUNS)
+            .filter(|run| run.turn.load(Ordering::SeqCst) & TURN == AWAY)
+            .map(|run| run.word.load(Ordering::Relaxed))
+            .collect();
+        self.pids().into_iter().any(|pid| {
+            self.slot(pid).is_some_and(|slot| match slot.state() {
+                SlotState::Runnable => !aside.contains(&pid),
+                SlotState::Running => !away.contains(&pid.0),
+                SlotState::Waiting | SlotState::Terminal => false,
+            })
+        })
     }
 
     /// Sets aside the entry `id` that a worker has just picked, a process, a driver or a helper
@@ -6023,6 +6112,90 @@ mod tests {
 
     fn parallel(workers: u32) -> Scheduler {
         Scheduler::new(Mode::Parallel { workers })
+    }
+
+    /// What worker 1, idle, answers when worker 0 does `step` at the point `at` of its look.
+    fn looks_while(sched: &Scheduler, at: Pause, step: impl FnOnce() + 'static) -> bool {
+        let step = std::cell::Cell::new(Some(step));
+        let _held = Paused::at(move |point| {
+            if point == at
+                && let Some(step) = step.take()
+            {
+                step();
+            }
+        });
+        sched.nothing_can_run(WorkerId(1))
+    }
+
+    #[test]
+    fn a_look_finds_what_is_on_its_way_into_a_run_or_out_of_it() {
+        // §16.8.2: an idle worker ends a pause only when nothing could run. Neither the queues nor
+        // the workers' words show a process whose run has not been published yet, and one that
+        // yields between the two is in neither of them at its reading.
+        let sched = Arc::new(parallel(2));
+        let pid = spawn_n(&sched, 1, 1)[0];
+        assert!(!sched.nothing_can_run(WorkerId(1)), "it is queued");
+        assert_eq!(sched.pick(WorkerId(0)), Some(pid));
+        assert_eq!(sched.runnable_count(), 0);
+        assert!(sched.others_rest(WorkerId(1)));
+        assert!(!sched.nothing_can_run(WorkerId(1)), "it is picked");
+        sched.begin_run(WorkerId(0));
+        assert!(!sched.nothing_can_run(WorkerId(1)), "it runs");
+        let process = sched.take(pid).unwrap();
+        let yields = {
+            let sched = Arc::clone(&sched);
+            move || {
+                sched.requeue(pid, process);
+                sched.rest(WorkerId(0));
+            }
+        };
+        assert!(!looks_while(&sched, Pause::QueuesRead, yields));
+        // In a call that may wait in the operating system it cannot run, whatever the call takes.
+        assert_eq!(sched.pick(WorkerId(0)), Some(pid));
+        sched.begin_run(WorkerId(0));
+        sched.publish_run(WorkerId(0), pid.0, false);
+        let ran = sched.go_away(WorkerId(0));
+        assert!(sched.nothing_can_run(WorkerId(1)));
+        sched.come_back(WorkerId(0), ran);
+        assert!(!sched.nothing_can_run(WorkerId(1)));
+        let process = sched.take(pid).unwrap();
+        sched.park(pid, process, WaitReason::Precedence);
+        sched.rest(WorkerId(0));
+        assert!(sched.nothing_can_run(WorkerId(1)));
+    }
+
+    #[test]
+    fn a_look_during_which_a_run_ended_finds_nothing_out() {
+        // The run may have woken a process whose slot had been read before, and parked before its
+        // own slot was read.
+        let sched = Arc::new(parallel(2));
+        let pid = spawn_n(&sched, 1, 1)[0];
+        assert_eq!(sched.pick(WorkerId(0)), Some(pid));
+        let process = sched.take(pid).unwrap();
+        let runs = {
+            let sched = Arc::clone(&sched);
+            move || {
+                sched.begin_run(WorkerId(0));
+                sched.park(pid, process, WaitReason::Precedence);
+                sched.rest(WorkerId(0));
+            }
+        };
+        assert!(!looks_while(&sched, Pause::TurnsRead, runs));
+        assert!(sched.nothing_can_run(WorkerId(1)));
+    }
+
+    #[test]
+    fn what_is_set_aside_cannot_run() {
+        // A transaction runs alone and its family waits for somebody: the look finds nothing.
+        let sched = parallel(2);
+        let pid = spawn_n(&sched, 1, 1)[0];
+        assert_eq!(sched.pick(WorkerId(0)), Some(pid));
+        sched.begin_run(WorkerId(0));
+        assert!(sched.put_aside(pid, || true));
+        sched.rest(WorkerId(0));
+        assert!(sched.nothing_can_run(WorkerId(1)));
+        sched.take_back();
+        assert!(!sched.nothing_can_run(WorkerId(1)));
     }
 
     #[test]

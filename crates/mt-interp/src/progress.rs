@@ -42,7 +42,8 @@ pub(crate) struct Away {
     sched: Arc<Scheduler>,
     precedence: Arc<Precedence>,
     worker: WorkerId,
-    before: u32,
+    /// Whether it was in a run.
+    ran: bool,
     /// The worker's word is set already.
     settled: bool,
 }
@@ -51,7 +52,7 @@ impl Away {
     /// From here on until [`back`](Self::back).
     pub(crate) fn new(interp: &Interpreter) -> Away {
         Away {
-            before: interp.sched.go_away(interp.worker),
+            ran: interp.sched.go_away(interp.worker),
             sched: Arc::clone(&interp.sched),
             precedence: Arc::clone(interp.authority.precedence()),
             worker: interp.worker,
@@ -64,7 +65,7 @@ impl Away {
     /// the process's next instruction.
     pub(crate) fn back(mut self) -> bool {
         self.settled = true;
-        self.sched.come_back(self.worker, self.before);
+        self.sched.come_back(self.worker, self.ran);
         // The worker's word first and the state then, each in the one order: the transaction, which
         // writes the state and reads the word, sees this worker or is seen by it.
         if !self.precedence.pauses_ordered().alone() {
@@ -78,7 +79,7 @@ impl Away {
 impl Drop for Away {
     fn drop(&mut self) {
         if !self.settled {
-            self.sched.come_back(self.worker, self.before);
+            self.sched.come_back(self.worker, self.ran);
         }
     }
 }
@@ -89,8 +90,8 @@ impl Interpreter {
     /// the current instruction, and the executor sets it aside until the pause is over.
     ///
     /// It does not wait for the end of the pause here: the caller may be of that transaction's
-    /// family, such as a member that reports the error it ends with, and only the executor
-    /// can tell.
+    /// family, and only the executor can tell. No code of an attempt calls the host, but a process
+    /// that ends fatally reports that before its attempt is undone (`Executor::settle`).
     pub(crate) fn in_operating_system<T>(&mut self, call: impl FnOnce(&mut Interpreter) -> T) -> T {
         let away = Away::new(self);
         let answer = call(self);
@@ -249,16 +250,13 @@ impl Interpreter {
         discards: u32,
     ) -> Option<Step> {
         process.last_wait = None;
-        let sched = &self.sched;
-        let none_can_run = || sched.runnable_count() == 0 && sched.running_count() <= 1;
-        let pid = Pid(process.pid);
-        match self
-            .authority
-            .precedence()
-            .ask(age, pid, discards, none_can_run)
-        {
+        let precedence = self.authority.precedence();
+        match precedence.ask(age, Pid(process.pid), discards) {
             Answer::Holds => None,
-            Answer::Alone if sched.others_rest(self.worker) => None,
+            Answer::Alone if self.sched.others_rest(self.worker) => {
+                precedence.begins(age);
+                None
+            }
             Answer::Alone => {
                 std::thread::yield_now();
                 Some(Step::Yield)

@@ -318,25 +318,25 @@ Level0ProgressTest >> testSpeculativeAccessesDoNotDiscardATransactionForever [
 	attempt waits, between its read and its write, until two more segments have been dropped. The
 	transaction publishes within the bound that the runtime states, 33 attempts, and no speculative
 	value is ever seen."
-	| cell stop dropped strays before published after |
+	| cell stop dropped before var strays var published var after |
 	self requireBroadLevelZero.
 	self forgetPredictions.
 	dropped := self class fields indexOf: #recoveredByDrop.
 	cell := SharedStorage size: 2 initial: 0.
 	stop := SharedStorage size: 1 initial: 0.
 	before := RuntimeDiagnostics levelZero.
-	strays := (1 to: 2) collect: [ :i |
-		Task execute: [ Level0ProgressTest strayInto: cell until: stop ] ].
-	published := Transaction atomic: [ | old seen |
-		Level0ProgressTest note: #quiescent432.
-		old := cell at: 1.
-		seen := RuntimeDiagnostics levelZero at: dropped.
-		[ (RuntimeDiagnostics levelZero at: dropped) >= (seen + 2) ]
-			whileFalse: [ Processor yield ].
-		cell at: 1 put: old + 1.
-		self arrivalsAt: #quiescent432 ].
-	after := RuntimeDiagnostics levelZero.
-	stop at: 1 put: 1.
+	[
+		strays := (1 to: 2) collect: [ :i |
+			Task execute: [ Level0ProgressTest strayInto: cell until: stop ] ].
+		published := Transaction atomic: [ | old seen |
+			Level0ProgressTest note: #quiescent432.
+			old := cell at: 1.
+			seen := RuntimeDiagnostics levelZero at: dropped.
+			[ (RuntimeDiagnostics levelZero at: dropped) >= (seen + 2) ]
+				whileFalse: [ Processor yield ].
+			cell at: 1 put: old + 1.
+			self arrivalsAt: #quiescent432 ].
+		after := RuntimeDiagnostics levelZero ] ensure: [ stop at: 1 put: 1 ].
 	strays do: [ :each | self assert: each observation value > 0 ].
 	self assert: published <= 33.
 	self assert: 1 equals: (cell at: 1).
