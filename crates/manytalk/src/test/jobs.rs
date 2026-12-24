@@ -690,7 +690,7 @@ pub(super) fn child(args: &TestArgs, shard: u32) -> ExitCode {
             return ExitCode::from(1);
         }
     };
-    let scratch_path = scratch.path().to_path_buf();
+    let scratch_paths = scratch.paths();
     // Its parent's end — standard input's end — ends it: no session outlives its run.
     let _ = std::thread::Builder::new()
         .name("test-share-parent".to_string())
@@ -706,7 +706,9 @@ pub(super) fn child(args: &TestArgs, shard: u32) -> ExitCode {
                     Err(_) => break,
                 }
             }
-            let _ = std::fs::remove_dir_all(&scratch_path);
+            for path in &scratch_paths {
+                let _ = std::fs::remove_dir_all(path);
+            }
             std::process::exit(1);
         });
     let session = match Session::open_with(&image, false, &args.runtime) {
@@ -716,7 +718,7 @@ pub(super) fn child(args: &TestArgs, shard: u32) -> ExitCode {
             return error.exit_code();
         }
     };
-    *session.settings.data_root.borrow_mut() = Some(scratch.root());
+    scratch.grant(&session.settings);
     // The image is opened by its path: one replaced since the parent selected the tests could
     // hold other classes at the start line's indices, whose methods would run under the parent's
     // names. Every class must be the one the parent named (the review of 70773fe4).

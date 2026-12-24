@@ -39,9 +39,9 @@ is an actor, and every connection is a task of its own
 - **No privilege.** Editing adds none: whoever holds the session token can evaluate code, which
   already grants everything (ADR-021 D.8; `SECURITY.md`).
 
-**Host services beside the server** (branch TESSERA; ADR-T01 F rows H4, H5 and H13; ADR-008's
-amendment). `corpus/Web-Server` also wraps three services for TESSERA's nodes, each an external
-effect refused inside a transaction:
+**Host services beside the server** (branch TESSERA; ADR-T01 F rows H4, H5, H8 and H13;
+ADR-008's amendment). `corpus/Web-Server` also wraps four services for TESSERA's nodes, each an
+external effect refused inside a transaction, but for the check of a signature:
 
 - `NetSocket class >> connectToPort:timeoutMillis:` connects to a port of `127.0.0.1`, the one
   address it can name, and serves the connection as an accepted one; it answers `nil` when the
@@ -51,6 +51,11 @@ effect refused inside a transaction:
   a ranged read, a size, a listing, a delete, an atomic replace and a truncate. A path of one to
   four plain names, and every number and byte argument, is checked before the host is asked, and a
   refused or failed operation signals `SystemDataError`.
+- `SystemTrust`'s class side makes, uses, lists and destroys key pairs and enrollment secrets by
+  name, and answers no private key and no secret: signatures of the two schemes `#composite` and
+  `#root` with a context, and codes of 48 bytes by a secret or by one derived from a master.
+  `verify:of:context:key:scheme:` is pure, needs no grant and runs inside a transaction. A refused
+  or failed operation signals `SystemTrustError`.
 - `SystemClock class >> continuousMicros` answers microseconds since the machine's boot on a clock
   that keeps counting while it sleeps.
 

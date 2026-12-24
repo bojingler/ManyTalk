@@ -336,6 +336,7 @@ Usage: manytalk run --eval <expression> [--image <image>] [runtime options]
        manytalk run [--image <image>] [<image>]
        manytalk run --project <dir> [--kernel <dir>] [--build-dir <dir>] [--eval <expression>]
        manytalk run ... --no-step-limit [--connect <port>]... [--data-dir <dir>]
+                    [--keys-dir <dir>] [--secrets-dir <dir>]
 
 Loads the image: --image, else $MANYTALK_IMAGE, else build/kernel.mtimage in the working
 directory, else kernel.mtimage next to the executable (the release archive's layout; built
@@ -369,6 +370,12 @@ Options:
                              it, at most four plain names, no symbolic link followed (ADR-T01 H5).
                              One process per directory: run locks it, and a second run over it
                              is refused (T48)
+  --keys-dir <dir>           grant the image the directory <dir> of private keys, which it uses by
+                             name and never reads (SystemTrust; at most once): made when missing,
+                             for its user alone; refused when others may enter it, when another
+                             process holds it, and in or around the data directory (ADR-T01 H8)
+  --secrets-dir <dir>        grant the directory <dir> of enrollment secrets, likewise; another
+                             one than --keys-dir's. ManyTalk encrypts neither: encrypt the disk
   --seed <n>                 the seed of every scheduling decision (default 1)
   --level0                   run restricted Level 0 (ADR-022 A.1; also --level0=restricted), off
                              by default; --level0=broad runs broader Level 0 (ADR-028 A.2)
@@ -414,7 +421,8 @@ message`; in a soak it ends with the seeds run and the test's wall time, `[1000 
 A deadlock is an error with the `deadlock: parked at #x waiting for #y` report; every failure
 message names its seed. Every run grants the image a scratch data directory of its own
 (SystemData; ADR-T01 H5), made in the system's temporary directory when the run starts and
-removed with its files when it ends, shared by the run's tests and seeds.
+removed with its files when it ends, shared by the run's tests and seeds; and beside it scratch
+directories of private keys and of secrets (SystemTrust; ADR-T01 H8).
 
 Options:
   --image <image>            the image to load
@@ -1467,6 +1475,23 @@ fn parse_run(args: &[&String], runtime: RuntimeOptions) -> Result<Command, Strin
                 }
                 run.data_dir = Some(PathBuf::from(dir));
             }
+            // ADR-T01 F row H8: the directories of keys and of secrets, each at most once.
+            flag @ ("--keys-dir" | "--secrets-dir") => {
+                let flag = flag.to_string();
+                let dir = value(args, &mut i, &flag)?;
+                let slot = if flag == "--keys-dir" {
+                    &mut run.keys_dir
+                } else {
+                    &mut run.secrets_dir
+                };
+                if slot.is_some() {
+                    return Err(format!("{flag} is given twice"));
+                }
+                if dir.is_empty() {
+                    return Err(format!("{flag} needs a directory"));
+                }
+                *slot = Some(PathBuf::from(dir));
+            }
             flag if is_help(flag) => return Ok(Command::Help(Some("run".into()))),
             flag if flag.starts_with('-') => {
                 if !parse_runtime_flag(args, &mut i, &mut run.runtime)? {
@@ -2347,6 +2372,8 @@ mod tests {
                 build_dir: None,
                 connect: Vec::new(),
                 data_dir: None,
+                keys_dir: None,
+                secrets_dir: None,
             })
         );
         assert_eq!(
@@ -2360,6 +2387,8 @@ mod tests {
                 build_dir: None,
                 connect: Vec::new(),
                 data_dir: None,
+                keys_dir: None,
+                secrets_dir: None,
             })
         );
         assert_eq!(
@@ -2373,6 +2402,8 @@ mod tests {
                 build_dir: None,
                 connect: Vec::new(),
                 data_dir: None,
+                keys_dir: None,
+                secrets_dir: None,
             })
         );
         assert_eq!(
@@ -2694,6 +2725,47 @@ mod tests {
         }
         assert!(RUN_USAGE.contains("--data-dir <dir>"));
         assert!(TEST_USAGE.contains("scratch data directory"));
+    }
+
+    /// ADR-T01 F row H8: `run --keys-dir <dir>` and `--secrets-dir <dir>`, each at most once and
+    /// each without the other, carried as given; on another command — `test` grants scratch ones —
+    /// a usage error.
+    #[test]
+    fn parses_runs_key_directories() {
+        let run = |options: &[&str]| {
+            let command = [&["run", "--eval", "3"], options].concat();
+            parse(&args(&command)).map(|command| match command {
+                Command::Run(run) => (run.keys_dir, run.secrets_dir),
+                _ => panic!("run parses as run"),
+            })
+        };
+        let path = |text: &str| Some(PathBuf::from(text));
+        assert_eq!(run(&[]), Ok((None, None)));
+        assert_eq!(run(&["--keys-dir", "k"]), Ok((path("k"), None)));
+        assert_eq!(run(&["--secrets-dir", "s"]), Ok((None, path("s"))));
+        assert_eq!(
+            run(&["--secrets-dir", "s", "--data-dir", "d", "--keys-dir", "k"]),
+            Ok((path("k"), path("s")))
+        );
+        for flag in ["--keys-dir", "--secrets-dir"] {
+            assert_eq!(
+                run(&[flag, "a", flag, "b"]),
+                Err(format!("{flag} is given twice"))
+            );
+            assert_eq!(run(&[flag]), Err(format!("{flag} needs a value")));
+            assert_eq!(run(&[flag, ""]), Err(format!("{flag} needs a directory")));
+            for command in [
+                &["test", flag, "d"][..],
+                &["serve", flag, "d"][..],
+                &["mcp", flag, "d"][..],
+                &["build", "corpus", "-o", "k.mtimage", flag, "d"][..],
+            ] {
+                let refused = parse(&args(command)).unwrap_err();
+                assert!(refused.contains(flag), "{command:?}: {refused}");
+            }
+            assert!(RUN_USAGE.contains(&format!("{flag} <dir>")));
+        }
+        assert!(TEST_USAGE.contains("directories of private keys and of secrets"));
     }
 
     #[test]

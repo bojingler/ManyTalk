@@ -633,6 +633,28 @@ fn sha384_digests_a_byte_array_through_the_kernel_image() {
     }
 }
 
+#[test]
+fn a_host_without_the_trust_suite_checks_no_signature() {
+    // ADR-T01 F row H8 (slice tessera-hood-trust): the algorithms are the host's
+    // (`Host::trust_verify`), and this one has none, so `trustVerify` fails into its body, which
+    // signals: a check nobody can make is not a signature found wrong. `manytalk`'s host has them;
+    // `SystemTrustTest` runs there.
+    let mut s = Session::open();
+    let trust = s.global("SystemTrust");
+    let bytes = s.byte_array(b"abc");
+    let scheme = s.symbol("composite");
+    match s.send(
+        trust,
+        "verify:of:context:key:scheme:",
+        &[bytes, bytes, bytes, bytes, scheme],
+    ) {
+        Step::Terminated(mt_process::Termination::Unhandled(e)) => {
+            assert_eq!(s.interp.class_name_of(&s.heap, e), "SystemTrustError");
+        }
+        other => panic!("no answer without the suite: {other:?}"),
+    }
+}
+
 /// A fresh ByteBuffer of the session's process holding `bytes` (`ByteBuffer new:`, then filled
 /// by the test's own heap store, not by the primitive under test), pinned: answers its index
 /// among the pinned oops, which every collection updates in place.

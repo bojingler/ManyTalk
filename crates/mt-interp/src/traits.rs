@@ -618,8 +618,27 @@ pub trait Host {
         op: &str,
         args: &[Oop],
     ) -> Result<Oop, HostError>;
+    /// `trustVerify` (ADR-T01 F row H8, slice tessera-hood-trust, on the branch TESSERA): whether
+    /// `signature` is one of `message` with `context` under `public_key`, by the scheme `kind`
+    /// names (1 the suite's composite, 2 its root scheme); anything malformed is no signature. A
+    /// pure function of its arguments, the one of the host's an attempt may call: it reads and
+    /// keeps nothing else, and two hosts that have it answer alike. The algorithms are third-party
+    /// code, which the runtime's crates do not link (ADR-007), so a host lends them; `None`, the
+    /// default, for one that has none and for a kind it does not know, and the primitive fails.
+    fn trust_verify(
+        &self,
+        kind: u8,
+        public_key: &[u8],
+        context: &[u8],
+        message: &[u8],
+        signature: &[u8],
+    ) -> Option<bool> {
+        let _ = (kind, public_key, context, message, signature);
+        None
+    }
     /// Submits a blocking-service operation (`netAccept`, `netConnect`, `netRead`, `netWrite`,
-    /// `fileRead`, `fileWrite`, the data directory's `dataAppend` to `dataTruncate`; ADR-011 B.3)
+    /// `fileRead`, `fileWrite`, the data directory's `dataAppend` to `dataTruncate`, the trust
+    /// suite's `trustKeyGenerate` to `trustSecretDerive`; ADR-011 B.3)
     /// and answers its id at once; the primitive parks on `WaitReason::Service(id)` and the host's
     /// completion waker wakes it. The default declines, which makes the primitive fall back to
     /// [`net_operation`](Self::net_operation).

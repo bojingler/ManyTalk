@@ -140,6 +140,9 @@ mt-syntax = { path = "../mt-syntax" }
 mt-compiler = { path = "../mt-compiler" }
 mt-net = { path = "../mt-net" }
 mt-boot = { path = "../mt-boot" }
+# ADR-T01 F row H8 (the branch TESSERA; its decisions T67 to T70): the trust suite's algorithms, keys
+# and carrier, the one crate that links third-party ones (ADR-007's amendment of 2026-12-24).
+mt-trust = { path = "../mt-trust" }
 # ADR-024 B.2 (the owner's decision D52): standard input's file type on Windows; ADR-032 D.8, E.8
 # (D94): the machine's memory and processors on every platform, through the platform crate's
 # safe wrappers.

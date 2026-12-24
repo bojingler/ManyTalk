@@ -408,6 +408,8 @@ fn a_runs_scratch_data_directory_is_granted_and_removed_at_its_end() {
                         image.to_str().unwrap(),
                         "--filter",
                         "SystemDataTest",
+                        "--filter",
+                        "SystemTrustTest",
                     ][..],
                     executor,
                 ]
@@ -426,6 +428,11 @@ fn a_runs_scratch_data_directory_is_granted_and_removed_at_its_end() {
         );
         assert!(
             out.contains("SystemDataTest>>testAnAppendIsReadBack ... ok"),
+            "{out}"
+        );
+        // ADR-T01 F row H8: and beside it scratch directories of keys and of secrets.
+        assert!(
+            out.contains("SystemTrustTest>>testAMachinesCodeIsItsIssuersToCheck ... ok"),
             "{out}"
         );
         assert!(out.contains(" 0 failed, 0 errors, 0 skipped"), "{out}");

@@ -76,7 +76,9 @@
 //! session and the image's other state: a test names its own files and removes them. A session
 //! the runner opens afresh (`Runner::renew`, slice WS-K77) is granted the same directory; under
 //! `--jobs` each child has one of its own ([`jobs`]), so that sessions side by side never meet in a
-//! test's files.
+//! test's files. Beside it the run has a scratch directory of key pairs and one of secrets, as
+//! `run --keys-dir` and `--secrets-dir` grant them (F row H8; slice tessera-hood-trust), made,
+//! shared and removed as it is.
 //!
 //! Under either form of the Level 0 flag the runner starts the predictor afresh before each
 //! test's seed (ADR-028 J.4 item 3, R.1; slice WS-L2.3): its lessons last until their method
@@ -2209,6 +2211,9 @@ impl Runner<'_> {
         // data directory, as the one it replaces was; the files the run's tests left stay there.
         let data_root = self.session.settings.data_root.borrow().clone();
         *fresh.settings.data_root.borrow_mut() = data_root;
+        // And its scratch key directories (F row H8).
+        let trust = self.session.settings.trust.borrow().clone();
+        *fresh.settings.trust.borrow_mut() = trust;
         drop(std::mem::replace(&mut self.session, fresh));
         self.idle_since = self.session.interp.ledger.next_actor_serial();
         self.outliving.clear();
@@ -2417,7 +2422,7 @@ pub fn run(args: &TestArgs) -> ExitCode {
             return error.exit_code();
         }
     };
-    *session.settings.data_root.borrow_mut() = Some(scratch.root());
+    scratch.grant(&session.settings);
     session.warn_if_pre_boot("test");
     // Slice WS-K77 (the size audit's F10): the per-test limits, in proportion to the image.
     let limits = Limits::of(&session, &args.runtime, true);

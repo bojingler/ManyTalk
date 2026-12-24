@@ -14,7 +14,7 @@ use std::time::Duration;
 use crate::data::DataOperation;
 use crate::entropy;
 use crate::error::{NetError, NetErrorKind};
-use crate::pool::{Handle, Operation, Outcome, ServicePool};
+use crate::pool::{Handle, HostedOperation, Operation, Outcome, ServicePool};
 
 /// Blocking façade over a [`ServicePool`].
 pub struct SyncNet {
@@ -266,6 +266,12 @@ impl SyncNet {
     /// outcome: a host's synchronous path for a process outside the scheduler.
     pub fn data(&self, operation: DataOperation) -> Result<Outcome, NetError> {
         self.run(Operation::Data(operation))
+    }
+
+    /// Executes an operation of a crate above this one ([`Operation::Hosted`]; ADR-T01 F row H8)
+    /// and answers its outcome: a host's synchronous path for a process outside the scheduler.
+    pub fn hosted(&self, operation: HostedOperation) -> Result<Outcome, NetError> {
+        self.run(Operation::Hosted(operation))
     }
 
     /// Replaces the file at `path` with `bytes` (at most [`MAX_FILE_BYTES`](crate::MAX_FILE_BYTES);

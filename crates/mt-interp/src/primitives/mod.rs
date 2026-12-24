@@ -43,6 +43,7 @@ mod sha384;
 mod speculative;
 mod system;
 mod text;
+mod trust;
 
 #[cfg(debug_assertions)]
 #[doc(hidden)]
@@ -368,8 +369,9 @@ impl L0Class {
     /// (`corpus/PRIMITIVES.md` lists them; the module `speculative` says which function each
     /// runs), and to no row of the facilities' or the transactions' tables; TESSERA's slice
     /// tessera-hood-tx-float gave it to two more, `floatIeeeBytes` and `floatFromIeeeBytes`,
-    /// slice tessera-hood-sha384 to `sha384Digest` and slice tessera-hood-bytes to
-    /// `byteBufferReplaceFrom` and `byteArrayCopyFrom` (78 on the branch).
+    /// slice tessera-hood-sha384 to `sha384Digest`, slice tessera-hood-bytes to
+    /// `byteBufferReplaceFrom` and `byteArrayCopyFrom` and slice tessera-hood-trust to
+    /// `trustVerify` (79 on the branch).
     pub fn of_entry(entry: &PrimitiveEntry) -> L0Class {
         if entry.name == "objectId" || entry.fun_speculative.is_none() {
             L0Class::Guard
@@ -1459,6 +1461,20 @@ pub static PRIMITIVES: &[PrimitiveEntry] = &[
     entry("dataReplace", E::External, system::host_service),
     entry("dataSize", E::External, system::host_service),
     entry("dataTruncate", E::External, system::host_service),
+    // ADR-T01 F row H8 (slice tessera-hood-trust, branch TESSERA): TESSERA's trust suite. The nine
+    // on a key or a secret by name, each submitted to the blocking pool as `fileRead` is: external
+    // effects, forbidden in a transaction; and the check of a signature, pure over completed
+    // ByteArrays, admitted in a speculative attempt as it is, as `sha384Digest` is.
+    entry("trustKeyDestroy", E::External, system::host_service),
+    entry("trustKeyGenerate", E::External, system::host_service),
+    entry("trustKeyNames", E::External, system::host_service),
+    entry("trustKeyPublic", E::External, system::host_service),
+    entry("trustMac", E::External, system::host_service),
+    entry("trustMacMatches", E::External, system::host_service),
+    entry("trustSecretDerive", E::External, system::host_service),
+    entry("trustSecretGenerate", E::External, system::host_service),
+    entry("trustSign", E::External, system::host_service),
+    entry("trustVerify", E::Pure, trust::trust_verify).speculative(trust::trust_verify),
     entry("entropyBytes", E::External, system::host_operation).safe(),
     entry("fileRead", E::External, system::host_service),
     // ADR-021 D.6 (slice WS-E8.4): the whole-file write of `manytalk serve --sources-dir`; an
@@ -2315,10 +2331,11 @@ mod tests {
         // ADR-022 C.4, N.1 (slices M8.0, WS-L1.1): `L0Class::of_entry` admits a row with a
         // `fun_speculative` and makes every other row a guard; only rows of the three categories
         // of §30.1 and the block rows of `Unclassified` (blocks run in the attempt's own mode,
-        // B.2) have the column — 75 of the kernel table, as `corpus/PRIMITIVES.md` lists them,
+        // B.2) have the column — 79 of the table, as `corpus/PRIMITIVES.md` lists them,
         // TESSERA's `floatIeeeBytes` and `floatFromIeeeBytes` (slice tessera-hood-tx-float),
         // `sha384Digest` (slice tessera-hood-sha384), `byteBufferReplaceFrom` and
-        // `byteArrayCopyFrom` (slice tessera-hood-bytes) among them —; by category the three are
+        // `byteArrayCopyFrom` (slice tessera-hood-bytes) and `trustVerify` (slice
+        // tessera-hood-trust) among them —; by category the three are
         // admitted and the eight others are guards, and `objectId` is denied whatever its column
         // (§2.5).
         let blocks = [
@@ -2347,7 +2364,7 @@ mod tests {
         }
         // 70 since WS-L1.1; slice WS-K76's three reads of the globals and the class list; on the
         // branch TESSERA, H9's two, H6's one and H11's two.
-        assert_eq!(with_column, 78, "the third column of the kernel table");
+        assert_eq!(with_column, 79, "the third column of the kernel table");
         let object_id = PRIMITIVES
             .iter()
             .find(|e| e.name == "objectId")
@@ -2600,7 +2617,10 @@ mod tests {
         // primitives; slice tessera-hood-data's seven of the data directory (ADR-T01 F row H5),
         // `dataAppend`, `dataRead`, `dataSize`, `dataList`, `dataDelete`, `dataReplace` and
         // `dataTruncate`, among them too; slice tessera-hood-clock's one of the clock that counts
-        // through sleep (ADR-T01 F row H13), `clockContinuousMicros`, among them too.
+        // through sleep (ADR-T01 F row H13), `clockContinuousMicros`, among them too; slice
+        // tessera-hood-trust's ten of the trust suite (ADR-T01 F row H8), `trustKeyGenerate`,
+        // `trustKeyPublic`, `trustKeyDestroy`, `trustKeyNames`, `trustSign`, `trustMac`,
+        // `trustMacMatches`, `trustSecretGenerate`, `trustSecretDerive` and `trustVerify`.
         const MAIN_ROWS: usize = 137
             + 20
             + 13
@@ -2636,6 +2656,7 @@ mod tests {
         const CONNECT_ROWS: usize = 1;
         const DATA_ROWS: usize = 7;
         const CLOCK_ROWS: usize = 1;
+        const TRUST_ROWS: usize = 10;
         assert_eq!(
             PRIMITIVES.len(),
             MAIN_ROWS
@@ -2647,6 +2668,7 @@ mod tests {
                 + CONNECT_ROWS
                 + DATA_ROWS
                 + CLOCK_ROWS
+                + TRUST_ROWS
         );
         assert_eq!(primitive_table().len(), PRIMITIVES.len());
         let registry = PrimitiveRegistry::default();

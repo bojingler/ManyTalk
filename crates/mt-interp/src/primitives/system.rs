@@ -983,8 +983,8 @@ pub fn compiler_warnings(
 
 /// Authorizes a Read of every byte-object argument of a host operation under the process's
 /// authority, before the host runs. The bytes of `netWrite`, the path of `fileRead`, the path
-/// and contents of `fileWrite` and the paths and bytes of the data directory's primitives (ADR-T01
-/// F row H5) are among the argument contents a host operation reads
+/// and contents of `fileWrite`, the paths and bytes of the data directory's primitives (ADR-T01
+/// F row H5) and the names and bytes of the trust suite's (row H8) are among the argument contents a host operation reads
 /// ([`crate::traits::Host::net_operation`]), and the host has no authority context, so the
 /// primitive is their barrier (§4.1, ADR-002): an argument another principal owns fails with
 /// `OwnershipError` before anything is read or submitted.
@@ -1108,9 +1108,9 @@ fn host_caller(interp: &Interpreter, process: &Process) -> crate::traits::HostCa
 }
 
 /// The blocking-service primitives (`netAccept`, `netConnect`, `netRead`, `netWrite`, `fileRead`,
-/// `fileWrite`, and the data directory's seven of ADR-T01 F row H5, `dataAppend` to
-/// `dataTruncate`; ADR-011 B.3): submitted, not performed. The first execution submits through
-/// `Host::submit`, records the service against the process and parks on `WaitReason::Service`; the
+/// `fileWrite`, the data directory's seven of ADR-T01 F row H5, `dataAppend` to `dataTruncate`, and
+/// the trust suite's nine of row H8, `trustKeyGenerate` to `trustSecretDerive`; ADR-011 B.3):
+/// submitted, not performed. The first execution submits through `Host::submit`, records the service against the process and parks on `WaitReason::Service`; the
 /// re-executed send finds `last_wait == Service(id)`, takes the completion and answers. A host
 /// without a pool (`submit` unsupported) and a process outside the scheduler fall back to the
 /// synchronous `net_operation`. The arguments are authorized before the first submission

@@ -13,7 +13,12 @@ keeps of every granted sources root (`crates/manytalk/src/sources.rs`; ADR-035 K
 WS-MV5), all listed in the interpreter's primitive table. On the branch TESSERA the data
 directory's seven — `dataAppend`, `dataRead`, `dataSize`, `dataList`, `dataDelete`, `dataReplace`,
 `dataTruncate` (ADR-T01 F row H5; slice tessera-hood-data) — are `mt-net`'s too
-(`mt_net::data`), under the grant the CLI's host keeps. Columns as in the kernel's primitive
+(`mt_net::data`), under the grant the CLI's host keeps. There too the trust suite's ten (ADR-T01
+F row H8; slice tessera-hood-trust): the nine on a key or a secret by name — `trustKeyGenerate`,
+`trustKeyPublic`, `trustKeyDestroy`, `trustKeyNames`, `trustSign`, `trustMac`, `trustMacMatches`,
+`trustSecretGenerate`, `trustSecretDerive` —, which the CLI's host performs on `mt-net`'s pool
+(`crates/manytalk/src/trust.rs` over `crates/mt-trust`), and `trustVerify`, a pure row of the
+interpreter whose algorithms the host lends (`mt_interp::Host::trust_verify`). Columns as in the kernel's primitive
 documentation: name, arguments, semantics, failure, effect category (§30.1).
 
 ## Conventions
@@ -32,13 +37,14 @@ documentation: name, arguments, semantics, failure, effect category (§30.1).
   operating system's own limit. A timeout that passes is a normal outcome where the table says so
   (a `nil` answer, or a short count), never a failure.
 - **Failure**: a primitive that fails falls through to its Smalltalk method body, which signals
-  `NetError` (socket primitives), `SystemDataError` (the data directory's, on the branch TESSERA)
-  or a plain `Error` (clock and entropy). The Rust side
+  `NetError` (socket primitives), `SystemDataError` (the data directory's, on the branch TESSERA),
+  `SystemTrustError` (the trust suite's, there too) or a plain `Error` (clock and entropy). The Rust side
   classifies every failure (`mt_net::NetErrorKind`: invalid handle, connection closed, refused
   remote binding, …); in M1 the kind is not passed to the image, so the Smalltalk message text
   describes the operation, not the operating-system reason.
 - **Authority**: the host reads the bytes of `netWrite`, the path of `fileRead`, the path and
-  contents of `fileWrite` and the paths and bytes of the `data*` primitives without an authority
+  contents of `fileWrite`, the paths and bytes of the `data*` primitives and the names and bytes of
+  the `trust*` ones without an authority
   context of its own, so the primitive authorizes
   the read first, under the calling process's authority (ADR-002, the note on primitives; §4.1).
   A byte object the process may not read (another principal's, through a retained alias)
@@ -53,8 +59,9 @@ documentation: name, arguments, semantics, failure, effect category (§30.1).
   run and no service operation is pending. A submitted operation holds one pool thread for its wait,
   which is why the server waits in short slices (`HttpServer pollTimeoutMillis`) rather than without
   a timeout. Every other primitive completes in bounded time and may run inline (`fileRead`,
-  `fileWrite` and the `data*` primitives run on the pool too, but a local file read or write is
-  bounded).
+  `fileWrite`, the `data*` primitives and the nine `trust*` ones on a key or a secret run on the
+  pool too, but a local file read or write is bounded, and so is a signature: a root one takes about
+  a quarter of a second).
 - **The change journal's six** (`fileAppend`, `sourcesSnapshot`, `sourcesCompare`,
   `sourcesWritten`, `journalRecovery`, `journalEntry`; ADR-035 J; slice WS-RJ1) are granted by
   `manytalk mcp --project` and `manytalk serve --project --mcp` alone, and then to every process of
@@ -88,6 +95,17 @@ documentation: name, arguments, semantics, failure, effect category (§30.1).
   it leads out of the directory or not, as does a file where a directory belongs or a directory
   where the file does. The grant is the process's, to every process of the image, as `fileWrite`'s
   is.
+- **The key directories** (on the branch TESSERA; ADR-T01 F row H8, slice tessera-hood-trust;
+  TESSERA §6.5.3): two directories, one of key pairs and one of enrollment secrets, each a grant of
+  its own — `manytalk run --keys-dir <dir>` and `--secrets-dir <dir>`, or, under `manytalk test`,
+  scratch ones beside the run's data directory. Every other command grants neither, and the nine
+  primitives on a key or a secret then fail. A **key's name** follows the rule of a data path's one
+  name. No primitive answers a private key or a secret, none overwrites one, and neither directory
+  may lie in the data directory or hold it. A **kind** is 1, the composite of ML-DSA-65 and Ed25519
+  (RFC 10073's `id-MLDSA65-Ed25519-SHA512`: public key 1984 bytes, signature 3373), or 2, the
+  root's SLH-DSA-SHA2-192s (FIPS 205: 48 and 16 224); a **directory** is 1, the key pairs, or 2, the
+  secrets. A context is at most 255 bytes, a message 1 MiB, an info 4096, each looked at before a
+  byte is copied.
 - **Logging**: no primitive prints or logs; error messages carry no addresses, tokens or data.
 
 ## Table
@@ -118,6 +136,16 @@ documentation: name, arguments, semantics, failure, effect category (§30.1).
 | `dataDelete` | `path` | Removes the file and answers `1`; answers `0` when no file was there, which is no error. Directories are not removed. | No grant, a refused path, a link or a directory at the path → `SystemDataError`. | external effect |
 | `dataReplace` | `path`, `bytes` (a `ByteArray` or `String`) | Replaces the whole file atomically, making its directories when missing: the bytes go to a temporary file beside it, `.<name>.replacing-<pid>-<n>`, created exclusively and synced (`sync_all`), which is renamed over the file, and the directory is synced (on Unix), so that after a crash the file is the old one or the new one, whole; answers the bytes written. A temporary file a crash left is listed under its name, which the rules admit, so that the image can delete it. | No grant, a refused path, a link or a directory at the path, an I/O failure (the temporary removed) → `SystemDataError`. | external effect |
 | `dataTruncate` | `path`, `size` (a `SmallInteger` ≥ 0) | Shortens the file to `size` bytes and syncs it (`sync_data`) — a torn tail found on open (TESSERA §7.3) — and answers `size`; the file's own size changes nothing. | No grant, a refused path, a missing file, a size beyond its end, a link or a directory at the path → `SystemDataError`. | external effect |
+| `trustKeyGenerate` | `name` (a `String`), `kind` (1 or 2) | On the branch TESSERA (ADR-T01 F row H8; slice tessera-hood-trust), as every `trust*` row: makes a key pair of the kind from operating-system entropy, writes it under the name, synced, for the process's user alone, and answers the public key, a `ByteArray`. | No directory of key pairs granted, a refused name or kind, a name that is taken, an I/O failure → `SystemTrustError`. | external effect |
+| `trustKeyPublic` | `name` | Answers the public key of the pair, or `nil` when there is none. | No grant, a refused name, a file that is damaged or holds no key pair → `SystemTrustError`. | external effect |
+| `trustKeyDestroy` | `directory` (1 or 2), `name` | Removes the name's file from the directory and answers `nil`, also when none was there. What the device keeps of a removed file is not overwritten. | That directory not granted, a refused name, an I/O failure → `SystemTrustError`. | external effect |
+| `trustKeyNames` | `directory` (1 or 2) | Answers a `ByteArray`, one line per name, each ending in a line feed, sorted bytewise. | That directory not granted → `SystemTrustError`. | external effect |
+| `trustSign` | `name`, `context` (a `ByteArray`), `message` (a `ByteArray`) | Answers the signature of the message with the context by the pair's own kind, a `ByteArray`; signing is hedged with fresh entropy, so two of one message differ. | No directory of key pairs granted, no such pair, a damaged file, a context or message over its bound → `SystemTrustError`. | external effect |
+| `trustVerify` | `kind`, `public key`, `context`, `message`, `signature` (four `ByteArray`s) | Answers `true` when the signature is one of the message with the context under the public key — of a composite, when both halves are —, else `false`; a key or a signature of another length, or malformed, is `false`. Needs no grant, and every command has it. Unpolled: about 0.13 ms for a composite over 1 KiB in a release build, 1 ms over 1 MiB. | Anything but completed `ByteArray`s, an unknown kind, a context or message over its bound, a host without the suite → `SystemTrustError`, before any work. | pure |
+| `trustMac` | `name` (of a secret), `info` (a `ByteArray` or `nil`), `message` | Answers HMAC-SHA-384 of the message, a `ByteArray` of 48 bytes, by the secret, or with an info by the secret HKDF-SHA-384 derives from it for that info (TESSERA's R9.5), which is kept nowhere. | No directory of secrets granted, no such secret, a damaged file, an info or message over its bound → `SystemTrustError`. | external effect |
+| `trustMacMatches` | `name`, `info` or `nil`, `message`, `code` (a `ByteArray`) | Answers `1` when the code is what `trustMac` answers for the rest, compared in constant time, else `0`; one of another length is not. | As `trustMac`. | external effect |
+| `trustSecretGenerate` | `name` | Writes 48 bytes of operating-system entropy under the new name and answers `nil`. | No directory of secrets granted, a refused name, a name that is taken → `SystemTrustError`. | external effect |
+| `trustSecretDerive` | `master` (a name), `info`, `name` (the new one) | Writes the secret HKDF-SHA-384 derives from the master for the info under the new name and answers `nil`. | As `trustSecretGenerate`; no such master, an info over its bound → `SystemTrustError`. | external effect |
 | `stdioReadLine` | — | Answers the next line the host read from `manytalk mcp`'s input as a `ByteArray` — its UTF-8, without its line end —, `nil` when no line waits, a `SmallInteger`, the line's length, for a line longer than 1 MiB, which the host dropped — the input goes on, and the endpoint answers it as a parse error (`-32700`) —, or an empty `ByteArray` once the input has ended: the client closed standard input, `SIGINT` or `SIGTERM` arrived, or the output's reader went away (ADR-035 C.3; slice WS-MC1b). The host's watcher thread reads the lines; blank lines are skipped. Only `manytalk mcp` grants the channel, and to the process that serves its endpoint alone: every other command, and every other process of the image — an evaluation, a browser tab's session, a test —, is refused before anything is read (`Host::admits`, the slice review's m1). | No channel granted, or not to this process → `Error` (`SystemStdio class >> readLine`). | external effect |
 | `stdioWriteLine` | `message` (a `String` or `ByteArray`) | Hands the message — a String as its UTF-8 bytes — to `manytalk mcp`'s output, which writes it with a line feed and flushes, on a writer thread of its own, so that a slow reader never holds up the interpreter; answers `nil`. Standard output carries nothing else (MCP's stdio binding). A message the output's reader can no longer take is dropped, and the input ends. Only `manytalk mcp` grants the channel, to its serving process alone: another process is refused before anything is written, so that none forges a response or a request to the client. Arguments the process may not read signal `OwnershipError` first; inside a transaction the effect gate signals `TransactionEffectError` before any effect (§30.1). | No channel granted, or not to this process, a message holding a line feed or a carriage return, the output closed → `Error` (`SystemStdio class >> writeLine:`). | external effect |
 | `fileAppend` | `path` (a `String`, the journal's), `line` (a `String` or `ByteArray`), `sync` (0 or 1) | Appends `line` — one line of JSON, ending in a line feed and holding no other — to the project's change journal and answers the journal's size after it; with `sync` 1 the file is synced to its device (a unit's close, the stop). Only `manytalk mcp --project` and `manytalk serve --project --mcp` grant it, and then exactly one file, `<project>/build/journal/journal.jsonl`, opened once at the start (a link put on its path later reaches nothing), owner-only, capped at 256 MiB (ADR-035 J.3, J.8; slice WS-RJ1). Arguments the process may not read signal `OwnershipError` first; inside a transaction the effect gate signals `TransactionEffectError` before any effect. | No journal granted, another path, more than one line, the cap passed → `Error` (`SystemJournal class >> append:line:sync:`). | external effect |

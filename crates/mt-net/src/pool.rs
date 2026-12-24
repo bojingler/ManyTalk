@@ -66,6 +66,11 @@
 //! truncates a file or a directory inside the one directory the host granted, under the rules of
 //! [`crate::data`] — the path checked before submission, each component looked at without
 //! following it during the operation. TESSERA's file store keeps its log and checkpoints there.
+//!
+//! Operations of a crate above this one ([`Operation::Hosted`]; ADR-T01 F row H8, slice
+//! tessera-hood-trust, on the branch TESSERA): the trust suite's signing and its keys by name need
+//! a pool thread — a root signature takes a quarter of a second — and third-party code, which this
+//! crate has none of (ADR-007). The host hands them in as a function to run.
 
 use std::collections::{HashMap, VecDeque};
 use std::fmt;
@@ -229,7 +234,50 @@ pub enum Operation {
     /// rules of [`crate::data`]: a path relative to the granted directory, no symbolic link
     /// followed.
     Data(DataOperation),
+    /// An operation of a crate above this one, which the pool runs and does not know:
+    /// `trustKeyGenerate` to `trustSecretDerive`, `mt-trust`'s (ADR-T01 F row H8, slice
+    /// tessera-hood-trust, on the branch TESSERA).
+    Hosted(HostedOperation),
 }
+
+/// What an [`Operation::Hosted`] runs, under the name of its primitive. Two are equal when they are
+/// the same one.
+#[derive(Clone)]
+pub struct HostedOperation {
+    name: &'static str,
+    run: Arc<HostedFunction>,
+}
+
+type HostedFunction = dyn Fn() -> Result<Outcome, NetError> + Send + Sync;
+
+impl HostedOperation {
+    /// `run` as the primitive `name`, one of [`PRIMITIVES`](crate::PRIMITIVES). It blocks a pool
+    /// thread for as long as it runs, so it must end by itself.
+    pub fn new(
+        name: &'static str,
+        run: impl Fn() -> Result<Outcome, NetError> + Send + Sync + 'static,
+    ) -> Self {
+        Self {
+            name,
+            run: Arc::new(run),
+        }
+    }
+}
+
+impl fmt::Debug for HostedOperation {
+    /// The name alone: what the function holds is its crate's to show or not.
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_tuple("HostedOperation").field(&self.name).finish()
+    }
+}
+
+impl PartialEq for HostedOperation {
+    fn eq(&self, other: &Self) -> bool {
+        self.name == other.name && Arc::ptr_eq(&self.run, &other.run)
+    }
+}
+
+impl Eq for HostedOperation {}
 
 impl Operation {
     /// The selector of the primitive this operation implements.
@@ -251,6 +299,7 @@ impl Operation {
             Self::ReadFile { .. } => "fileRead",
             Self::WriteFile { .. } => "fileWrite",
             Self::Data(operation) => operation.primitive_name(),
+            Self::Hosted(operation) => operation.name,
         }
     }
 
@@ -331,6 +380,12 @@ pub enum Outcome {
     DataEntries(Vec<(String, bool)>),
     /// Whether a data file was there to delete (`dataDelete`).
     DataDeleted(bool),
+    /// A hosted operation's bytes, or that it found none ([`Operation::Hosted`]; ADR-T01 F row H8).
+    HostedBytes(Option<Vec<u8>>),
+    /// A hosted operation's yes or no.
+    HostedTruth(bool),
+    /// A hosted operation is done and has nothing to answer.
+    HostedDone,
 }
 
 /// A finished operation.
@@ -1107,6 +1162,7 @@ impl Shared {
             Operation::ReadFile { path } => read_file(&path),
             Operation::WriteFile { path, bytes } => write_file(&path, &bytes),
             Operation::Data(operation) => crate::data::execute(&operation),
+            Operation::Hosted(operation) => (operation.run)(),
         }
     }
 
@@ -1525,6 +1581,23 @@ mod tests {
                 data(crate::data::DataKind::Replace { bytes: vec![2] }),
                 data(crate::data::DataKind::Truncate { size: 0 }),
             ])
+            // ADR-T01 F row H8: the trust suite's nine, each the host's own function.
+            .chain(
+                [
+                    "trustKeyGenerate",
+                    "trustKeyPublic",
+                    "trustKeyDestroy",
+                    "trustKeyNames",
+                    "trustSign",
+                    "trustMac",
+                    "trustMacMatches",
+                    "trustSecretGenerate",
+                    "trustSecretDerive",
+                ]
+                .map(|name| {
+                    Operation::Hosted(HostedOperation::new(name, || Ok(Outcome::HostedDone)))
+                }),
+            )
             .collect();
         assert_eq!(operations.len(), crate::PRIMITIVES.len());
         for operation in &operations {

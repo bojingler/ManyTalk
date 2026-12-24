@@ -237,7 +237,8 @@ The digest and the copies run whole in the one step of their send, unpolled: an 
 the largest a turn hands them, takes milliseconds. The four pure rows and `byteBufferReplaceFrom`
 join the kernel table's third column, so Level 0's speculative attempts run them; the
 stand-in's and the clean blocks' rows are guards there. The host rows `netConnect`,
-`clockContinuousMicros` and the data directory's seven join `Web-Server`'s
+`clockContinuousMicros`, the data directory's seven and the trust suite's ten (H8) join
+`Web-Server`'s, whose `trustVerify` alone is pure and in the third column
 ([part 4](processes-and-scheduler.md#system-services-and-the-web-listener-as-actors)).
 `CleanBlockError`, `DeepCopyRefused` and `RemoteRouteMissing` have typed escape schemas, so each
 crosses a transaction's boundary as itself. Runtime layout version 13 is the stand-in's; the image

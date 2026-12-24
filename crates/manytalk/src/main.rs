@@ -70,6 +70,7 @@ mod supervisor;
 mod takeover;
 mod test;
 mod token_holders;
+mod trust;
 
 use std::process::ExitCode;
 

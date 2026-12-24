@@ -80,8 +80,9 @@ pub use effect::{
 pub use error::{NetError, NetErrorKind};
 pub use handshake::{HANDSHAKE_READ, Handshake, PENDING_HANDSHAKES};
 pub use pool::{
-    ACCEPT_POLL, Completion, CompletionQueue, EXHAUSTED_BACKOFF, Handle, MAX_FILE_BYTES,
-    MAX_READ_BYTES, Operation, OperationId, Outcome, ServicePool, WAIT_SLICE, Waker,
+    ACCEPT_POLL, Completion, CompletionQueue, EXHAUSTED_BACKOFF, Handle, HostedOperation,
+    MAX_FILE_BYTES, MAX_READ_BYTES, Operation, OperationId, Outcome, ServicePool, WAIT_SLICE,
+    Waker,
 };
 pub use sources::{SourceFile, SourceFileKind, source_file};
 pub use sync::SyncNet;

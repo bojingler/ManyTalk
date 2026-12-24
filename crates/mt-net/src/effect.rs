@@ -101,6 +101,19 @@ pub static PRIMITIVES: &[(&str, PrimitiveEffect)] = &[
     ("dataDelete", PrimitiveEffect::ExternalEffect),
     ("dataReplace", PrimitiveEffect::ExternalEffect),
     ("dataTruncate", PrimitiveEffect::ExternalEffect),
+    // ADR-T01 F row H8 (slice tessera-hood-trust, branch TESSERA): the key and secret directories
+    // `manytalk run --keys-dir` and `--secrets-dir` grant, and `manytalk test` with scratch ones —
+    // external effects, run on the pool by `mt-trust` (`Operation::Hosted`). The suite's tenth,
+    // `trustVerify`, is a pure row of the interpreter's own table, as `sha384Digest` is.
+    ("trustKeyGenerate", PrimitiveEffect::ExternalEffect),
+    ("trustKeyPublic", PrimitiveEffect::ExternalEffect),
+    ("trustKeyDestroy", PrimitiveEffect::ExternalEffect),
+    ("trustKeyNames", PrimitiveEffect::ExternalEffect),
+    ("trustSign", PrimitiveEffect::ExternalEffect),
+    ("trustMac", PrimitiveEffect::ExternalEffect),
+    ("trustMacMatches", PrimitiveEffect::ExternalEffect),
+    ("trustSecretGenerate", PrimitiveEffect::ExternalEffect),
+    ("trustSecretDerive", PrimitiveEffect::ExternalEffect),
 ];
 
 /// The primitives whose completion is asynchronous: the logical process that invoked them is
@@ -187,6 +200,16 @@ mod tests {
             "dataDelete",
             "dataReplace",
             "dataTruncate",
+            // ADR-T01 F row H8: the trust suite's nine, as the data directory's.
+            "trustKeyGenerate",
+            "trustKeyPublic",
+            "trustKeyDestroy",
+            "trustKeyNames",
+            "trustSign",
+            "trustMac",
+            "trustMacMatches",
+            "trustSecretGenerate",
+            "trustSecretDerive",
         ] {
             assert_eq!(
                 primitive_effect(name),
@@ -195,6 +218,7 @@ mod tests {
             );
             assert!(!primitive_may_suspend(name), "{name}");
         }
+        assert_eq!(primitive_effect("trustVerify"), None);
         assert!(!primitive_may_suspend("netListen"));
         assert!(PrimitiveEffect::ExternalEffect.is_irrevocable());
         assert!(!PrimitiveEffect::Suspension.is_irrevocable());

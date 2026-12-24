@@ -6,7 +6,9 @@ use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use mt_net::{Handle, NetErrorKind, Operation, OperationId, Outcome, ServicePool};
+use mt_net::{
+    Handle, HostedOperation, NetError, NetErrorKind, Operation, OperationId, Outcome, ServicePool,
+};
 
 const PATIENT: Option<Duration> = Some(Duration::from_secs(5));
 
@@ -729,4 +731,43 @@ fn the_pool_knows_the_addresses_its_open_listeners_are_bound_to() {
     }
     assert!(!pool.listens_on(own), "closed since");
     assert!(!pool.listens_on(outside_addr), "closed since");
+}
+
+/// ADR-T01 F row H8 (slice tessera-hood-trust, on the branch TESSERA): an operation of the host's
+/// own runs on a service thread and completes with its outcome or its error; it holds no handle,
+/// and its text shows its primitive's name and nothing it was given.
+#[test]
+fn an_operation_of_the_hosts_runs_on_a_service_thread() {
+    let pool = ServicePool::new(1);
+    let caller = thread::current().id();
+    let secret = b"captured".to_vec();
+    let signs = HostedOperation::new("trustSign", move || {
+        assert_ne!(
+            thread::current().id(),
+            caller,
+            "not on the submitter's thread"
+        );
+        Ok(Outcome::HostedBytes(Some(secret.clone())))
+    });
+    assert_eq!(signs, signs.clone());
+    let operation = Operation::Hosted(signs);
+    assert_eq!(operation.primitive_name(), "trustSign");
+    assert!(!operation.may_suspend());
+    let shown = format!("{operation:?}");
+    assert!(
+        shown.contains("trustSign") && !shown.contains("captured") && !shown.contains("99"),
+        "{shown}"
+    );
+    let id = pool.submit(operation).unwrap();
+    assert_eq!(
+        wait(&pool, id),
+        Ok(Outcome::HostedBytes(Some(b"captured".to_vec())))
+    );
+    let fails = HostedOperation::new("trustMac", || {
+        Err(NetError::new(NetErrorKind::InvalidArgument, "refused"))
+    });
+    let id = pool.submit(Operation::Hosted(fails)).unwrap();
+    let error = wait(&pool, id).unwrap_err();
+    assert_eq!(error.kind, NetErrorKind::InvalidArgument);
+    assert_eq!(error.message, "refused");
 }

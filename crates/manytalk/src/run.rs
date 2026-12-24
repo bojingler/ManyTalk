@@ -59,6 +59,15 @@
 //! the process ends ([`crate::host::lock_data_directory`]; its lock file `.manytalk+lock`, a name
 //! the image cannot hold), and a second `run` over it, by whatever path, is refused (exit 1).
 //!
+//! **Keys** (ADR-T01 F row H8; slice tessera-hood-trust; the branch's decision T69). **`--keys-dir
+//! <dir>`** and **`--secrets-dir <dir>`**, each at most once, grant the image a directory of key
+//! pairs and one of enrollment secrets, which it uses by name through `SystemTrust` and never reads
+//! ([`crate::trust`]). Each is made when it is missing, for its user alone; an existing one that
+//! others may enter, or another user's, is refused (on Unix; Windows' rights are not looked at),
+//! and so is one that is the other, lies in the data directory or holds it. Each is locked for the
+//! process, as the data directory is. Without an option its primitives fail; checking a signature
+//! needs neither. The keys are not encrypted by ManyTalk (SECURITY.md).
+//!
 //! **Stopping.** `run` installs no signal handler and reads no standard input: `SIGINT` and
 //! `SIGTERM` (and `SIGKILL`) end the process with the signal's default action, which is its
 //! stop — a shell reports 130 and 143 —, and the end of standard input changes nothing. Nothing
@@ -103,6 +112,11 @@ pub struct RunArgs {
     /// `--data-dir <dir>`, at most once (ADR-T01 F row H5): the directory the image may read and
     /// write files in ([`crate::host::HostSettings::data_root`]), made when it is missing.
     pub data_dir: Option<PathBuf>,
+    /// `--keys-dir <dir>`, at most once (ADR-T01 F row H8): the directory of the key pairs the
+    /// image may have made, used and destroyed by name ([`crate::trust`]), made when it is missing.
+    pub keys_dir: Option<PathBuf>,
+    /// `--secrets-dir <dir>`, at most once (H8): the directory of the enrollment secrets, likewise.
+    pub secrets_dir: Option<PathBuf>,
 }
 
 /// Runs the command.
@@ -129,6 +143,19 @@ pub fn run(args: &RunArgs) -> ExitCode {
             }
         },
         _ => None,
+    };
+    // ADR-T01 F row H8: the directories of keys and of secrets, opened and locked before the image
+    // is built or loaded, too; the session's settings hold them until the process ends.
+    let trust = match crate::trust::Grant::open(
+        args.keys_dir.as_deref(),
+        args.secrets_dir.as_deref(),
+        args.data_dir.as_deref(),
+    ) {
+        Ok(trust) => trust,
+        Err(message) => {
+            errln!("manytalk run: {message}");
+            return ExitCode::from(1);
+        }
     };
     let image = match crate::project::resolve(&args.project).and_then(|project| match project {
         Some(project) => match &args.build_dir {
@@ -169,6 +196,7 @@ pub fn run(args: &RunArgs) -> ExitCode {
         .extend(args.connect.iter().copied());
     // H5: the data directory, open, before anything runs.
     *session.settings.data_root.borrow_mut() = data_root;
+    *session.settings.trust.borrow_mut() = trust;
     let nil = session.interp.nil();
     if let Some(source) = &args.eval {
         for warning in session.doit_warnings(source) {

@@ -413,7 +413,10 @@ mod tests {
         // `clockMonotonicMillis` is; slice tessera-hood-stepcharge (H3's second part, T47):
         // `transactionStepPause`, `transactionStepResume` and `transactionStepCharge`, process
         // state (transactional); slice tessera-hood-readset (ADR-T01 F row H14):
-        // `transactionRecordReads` and `transactionReadObjects`, process state (transactional).
+        // `transactionRecordReads` and `transactionReadObjects`, process state (transactional);
+        // slice tessera-hood-trust (ADR-T01 F row H8): the trust suite's nine on a key or a secret
+        // by name, `trustKeyGenerate` to `trustSecretDerive`, external effects (forbidden), and
+        // `trustVerify`, the check of a signature, pure (transactional), in the third column.
         // Slice WS-Y3 (ADR-037 D, E.3): `collectLocalGarbage` and `localSpaceStats`, the
         // process-local young space's collection on request and its counters, diagnostics.
         // Slice WS-E11 (ADR-019 N, ADR-036 as amended): `transactionStats` and `jitStats`, the
@@ -429,7 +432,7 @@ mod tests {
         let entries: Vec<&PrimitiveEntry> = (0..registry.len())
             .map(|i| registry.entry(i as u16))
             .collect();
-        assert_eq!(entries.len(), 340);
+        assert_eq!(entries.len(), 350);
         let mut classes = BTreeMap::new();
         for entry in &entries {
             *classes.entry(entry.tx.symbol()).or_insert(0) += 1;
@@ -438,8 +441,8 @@ mod tests {
             classes,
             BTreeMap::from([
                 ("diagnostic", 50),
-                ("forbidden", 106),
-                ("transactional", 184),
+                ("forbidden", 115),
+                ("transactional", 185),
             ])
         );
         let mut exceptions: Vec<(&str, TxClass)> = entries
@@ -533,8 +536,8 @@ mod tests {
             .collect();
         assert_eq!(
             admitted.len(),
-            78,
-            "the kernel table's third column (WS-L1.1; WS-K76 three; TESSERA's H9 two, H6 one, H11 two)"
+            79,
+            "the kernel table's third column (WS-L1.1; WS-K76 three; TESSERA's H9 two, H6 one, H11 two, H8 one)"
         );
         assert!(
             PRIMITIVES.iter().all(|e| e.fun_speculative.is_none()),

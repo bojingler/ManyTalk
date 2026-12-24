@@ -438,6 +438,7 @@ dependencies = [
  "mt-process",
  "mt-sched",
  "mt-syntax",
+ "mt-trust",
  "mt-tx",
  "mt-values",
 ]

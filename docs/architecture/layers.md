@@ -88,18 +88,23 @@ the one writer of code modification (parts [7](syntax-sources-image.md) and
 [10](web-tools-and-mcp.md)), and the web tools with their server
 ([part 10](web-tools-and-mcp.md)).
 
-**The command's grants on the branch TESSERA** (ADR-T01 F rows H5 and H12; the branch's decisions
-T28, T32 and T48). `manytalk run` takes four options for a node that serves until it is stopped.
-`--no-step-limit` runs the evaluation without the step budget (`Session::run_own_unbounded`) until
-it answers, fails, deadlocks or a signal's default action stops the process, and keeps no copy of
-its Transcript. `--project … --build-dir <dir>` builds the project's image into `<dir>`
-([part 7](syntax-sources-image.md#packages-declarations-and-the-image-format)).
-`--connect <port>`, repeatable, grants `netConnect` a loopback port besides those of the image's
-own open listeners (`HostSettings::connect_ports`). `--data-dir <dir>` grants one data directory,
-made when it is missing, opened before anything runs and held open (`HostSettings::data_root`,
-`mt_net::DataRoot`) and locked for the process, so that a second process over it is refused. `manytalk test` grants
-each run, and each child under `--jobs`, a scratch data directory of its own, removed at its end.
-No other command grants a port beyond its listeners' or a data directory; the services behind the
+**The command's grants on the branch TESSERA** (ADR-T01 F rows H5, H8 and H12; the branch's
+decisions T28, T32, T48 and T69). `manytalk run` takes six options for a node that serves until it
+is stopped. `--no-step-limit` runs the evaluation without the step budget
+(`Session::run_own_unbounded`) until it answers, fails, deadlocks or a signal's default action stops
+the process, and keeps no copy of its Transcript. `--project … --build-dir <dir>` builds the
+project's image into `<dir>` ([part
+7](syntax-sources-image.md#packages-declarations-and-the-image-format)). `--connect <port>`,
+repeatable, grants `netConnect` a loopback port besides those of the image's own open listeners
+(`HostSettings::connect_ports`). `--data-dir <dir>` grants one data directory, made when it is
+missing, opened before anything runs and held open (`HostSettings::data_root`, `mt_net::DataRoot`)
+and locked for the process, so that a second process over it is refused. `--keys-dir <dir>` and
+`--secrets-dir <dir>` grant a directory of key pairs and one of enrollment secrets, which the image
+uses by name and never reads (`HostSettings::trust`, `manytalk`'s module `trust` over
+`mt_trust::keys`): made when missing, closed to every other user, locked, and apart from each other
+and from the data directory. `manytalk test` grants each run, and each child under `--jobs`, a
+scratch data directory and scratch key directories of its own, removed at its end. No other command
+grants a port beyond its listeners', a data directory or a key directory; the services behind the
 grants are [part 4](processes-and-scheduler.md#system-services-and-the-web-listener-as-actors)'s.
 
 ## The JIT

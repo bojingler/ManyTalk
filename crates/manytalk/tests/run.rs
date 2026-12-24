@@ -1086,6 +1086,152 @@ fn a_data_directory_is_granted_by_data_dir_and_outlives_the_process() {
     let _ = std::fs::remove_dir_all(image.parent().unwrap());
 }
 
+/// ADR-T01 F row H8 (TESSERA §6.5.3 "Keys are not home state"): `run --keys-dir <dir>` and
+/// `--secrets-dir <dir>` each grant the image a directory of what it names and never reads. A key
+/// and a secret outlive the process, under both executors; without an option its operations signal
+/// `SystemTrustError` naming the grant, and a signature is checked without either. The directories
+/// are apart from the data directory and from each other, and their user's alone; anything else is
+/// the command's error (exit 1) before the image loads, given twice a usage error (exit 2).
+#[test]
+fn key_directories_are_granted_by_name_and_outlive_the_process() {
+    let Some(image) = kernel("keys-dir") else {
+        return;
+    };
+    let image_arg = image.to_str().unwrap();
+    let base = image.parent().unwrap().join("nodes");
+    std::fs::create_dir_all(&base).unwrap();
+    let run = |options: &[&str], expression: &str| {
+        manytalk(
+            &[
+                &["run", "--image", image_arg][..],
+                options,
+                &["--eval", expression][..],
+            ]
+            .concat(),
+        )
+    };
+    let answer = |options: &[&str], expression: &str| {
+        let output = run(options, expression);
+        assert!(
+            output.status.success(),
+            "{options:?} {expression}: {}",
+            stderr(&output)
+        );
+        stdout(&output)
+    };
+    let refused = answer(
+        &["--data-dir", base.join("data").to_str().unwrap()],
+        "SystemTrust hasKeys printString, ' ', SystemTrust hasSecrets printString, ' ', \
+         ([ SystemTrust publicKeyOf: 'node' ] \
+         on: SystemTrustError do: [ :e | e return: e messageText ]), ' ', \
+         ([ SystemTrust generateSecret: 'master' ] \
+         on: SystemTrustError do: [ :e | e return: e messageText ]), ' ', \
+         (SystemTrust verify: #[] of: #[] context: #[] key: #[] scheme: #root) printString",
+    );
+    assert!(
+        refused.starts_with("'false false cannot read the public key of")
+            && refused.contains("manytalk run --keys-dir")
+            && refused.contains("manytalk run --secrets-dir")
+            && refused.ends_with(" false'\n"),
+        "{refused}"
+    );
+    for (index, executor) in [&[][..], &["--parallel"][..]].into_iter().enumerate() {
+        let (keys, secrets) = (
+            base.join(format!("keys-{index}")),
+            base.join(format!("secrets-{index}")),
+        );
+        let options = [
+            &[
+                "--keys-dir",
+                keys.to_str().unwrap(),
+                "--secrets-dir",
+                secrets.to_str().unwrap(),
+            ][..],
+            executor,
+        ]
+        .concat();
+        let made = answer(
+            &options,
+            "SystemTrust generateSecret: 'master'. \
+             (Sha384 hexDigest: (SystemTrust generateKey: 'node' scheme: #composite)), ' ', \
+             (Sha384 hexDigest: (SystemTrust macOf: #[1 2 3] with: 'master'))",
+        );
+        let found = answer(
+            &options,
+            "(Sha384 hexDigest: (SystemTrust publicKeyOf: 'node')), ' ', \
+             (Sha384 hexDigest: (SystemTrust macOf: #[1 2 3] with: 'master'))",
+        );
+        assert_eq!(made, found, "{executor:?}: what the next process finds");
+        let used = answer(
+            &options,
+            "| s | s := SystemTrust sign: #[1 2 3] context: #[4] with: 'node'. \
+             (SystemTrust verify: s of: #[1 2 3] context: #[4] \
+             key: (SystemTrust publicKeyOf: 'node') scheme: #composite) printString, ' ', \
+             SystemTrust keyNames printString, ' ', SystemTrust secretNames printString",
+        );
+        assert_eq!(used, "'true #(''node'') #(''master'')'\n", "{executor:?}");
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mode = |path: &std::path::Path| {
+                std::fs::metadata(path).unwrap().permissions().mode() & 0o777
+            };
+            assert_eq!((mode(&keys), mode(&secrets)), (0o700, 0o700));
+            assert_eq!(mode(&keys.join("node")), 0o600);
+            assert_eq!(mode(&secrets.join("master")), 0o600);
+        }
+    }
+    // Refused before the image loads: one directory for both, one in the data directory, and on
+    // Unix one that others may enter.
+    let (keys, data) = (base.join("keys-0"), base.join("data"));
+    let (keys, inside) = (keys.to_str().unwrap(), data.join("keys"));
+    let mut cases = vec![
+        (
+            vec!["--keys-dir", keys, "--secrets-dir", keys],
+            "given twice",
+        ),
+        (
+            vec![
+                "--data-dir",
+                data.to_str().unwrap(),
+                "--keys-dir",
+                inside.to_str().unwrap(),
+            ],
+            "must not hold the data directory or lie in it",
+        ),
+    ];
+    let open = base.join("open");
+    if cfg!(unix) {
+        std::fs::create_dir(&open).unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&open, std::fs::Permissions::from_mode(0o755)).unwrap();
+        }
+        cases.push((
+            vec!["--secrets-dir", open.to_str().unwrap()],
+            "others than its user",
+        ));
+    }
+    for (options, why) in cases {
+        let output = run(&options, "3");
+        assert_eq!(output.status.code(), Some(1), "{options:?}");
+        let text = stderr(&output);
+        assert!(
+            text.starts_with("manytalk run: --")
+                && text.contains(why)
+                && stdout(&output).is_empty(),
+            "{options:?}: {text}"
+        );
+    }
+    for option in ["--keys-dir", "--secrets-dir"] {
+        let twice = run(&[option, "a", option, "b"], "3");
+        assert_eq!(twice.status.code(), Some(2), "{}", stderr(&twice));
+        assert!(stderr(&twice).contains(&format!("{option} is given twice")));
+    }
+    let _ = std::fs::remove_dir_all(image.parent().unwrap());
+}
+
 /// The branch TESSERA's decision T48 (ADR-T01 F row H5): a data directory is one process's. While
 /// a `run` holds it, a second `run --data-dir` over it is refused before the image loads (exit 1,
 /// "in use by another process"), by whatever path it is named; once the holder is killed — no

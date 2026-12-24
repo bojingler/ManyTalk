@@ -34,6 +34,7 @@
 //! | `dataDelete` (submitted) | path | `DataKind::Delete` | SmallInteger 1 when a file was removed, 0 when none was there |
 //! | `dataReplace` (submitted) | path, bytes | `DataKind::Replace` | SmallInteger, the bytes written |
 //! | `dataTruncate` (submitted) | path, size (SmallInteger ≥ 0) | `DataKind::Truncate` | SmallInteger, the new size |
+//! | `trustKeyGenerate` to `trustSecretDerive` (submitted, nine) | [`crate::trust`]'s table | `Operation::Hosted` over `mt-trust`, under the directories granted ([`HostSettings::trust`], ADR-T01 F row H8) | [`crate::trust`]'s table |
 //! | `fileAppend` | the journal's path (String), one line (String or ByteArray), sync (0 or 1) | [`crate::journal::Journal::append`] (`manytalk mcp --project`, `serve --project --mcp`) | SmallInteger, the journal's size |
 //! | `sourcesSnapshot` | unit (SmallInteger) | [`crate::journal::Journal::snapshot`] | `ByteArray` of JSON |
 //! | `sourcesCompare` | — | [`crate::journal::Journal::compare`] | `ByteArray` of JSON |
@@ -83,6 +84,10 @@
 //! and no symbolic link followed. Every other command grants none, and every `data*` primitive then fails with
 //! [`DATA_NOT_GRANTED`]. `run` also locks its directory for the process
 //! ([`lock_data_directory`], the branch TESSERA's decision T48): one process per data directory.
+//!
+//! The key directories (ADR-T01 F row H8; slice tessera-hood-trust, on the branch TESSERA) are a
+//! fourth, `manytalk run`'s and `manytalk test`'s alone too: [`crate::trust`]. `trust_verify`, the
+//! check of a signature by a public key, needs no grant and is every command's.
 //!
 //! `define_class` (`classDefine`, ADR-021 C.3; slice A11.1) creates a class of any kind through
 //! `mt_boot::define_class` from the `ClassDefinitionSpec` the primitive validated: the host
@@ -329,6 +334,11 @@ pub struct HostSettings {
     /// scratch directory of the run's own ([`ScratchData`]); `None` (the default) under every
     /// other command, which refuses them all with [`DATA_NOT_GRANTED`].
     pub data_root: Shared<Option<DataRoot>>,
+    /// The directories of private keys and of secrets the `trust*` primitives use (ADR-T01 F row
+    /// H8; slice tessera-hood-trust, on the branch TESSERA; [`crate::trust`]): granted by `manytalk
+    /// run --keys-dir <dir>` and `--secrets-dir <dir>` and by `manytalk test`, scratch ones of the
+    /// run's own ([`ScratchData`]); `None` (the default) under every other command.
+    pub trust: Shared<Option<Arc<crate::trust::Grant>>>,
 }
 
 /// The holders of the image's socket handles (slice WS-MV3b, its review's M1). `mt-net` numbers
@@ -542,10 +552,16 @@ pub fn lock_data_directory(root: &DataRoot, given: &Path) -> Result<std::fs::Fil
 /// whole run: the run's tests and seeds share one session, and so the directory, as they share the
 /// image's other state; a test that uses it names its own files and removes them. A process has
 /// one such guard at a time: the hook is one.
+///
+/// Beside it stand the run's scratch key directories (ADR-T01 F row H8; slice tessera-hood-trust),
+/// `manytalk-data-<pid>-<n>-keys` and `-secrets`, made and removed with it and granted as
+/// `run --keys-dir` and `--secrets-dir` grant theirs.
 #[derive(Debug)]
 pub struct ScratchData {
     path: PathBuf,
     root: DataRoot,
+    /// Dropped before the directories are removed: it holds their lock files open.
+    trust: Option<Arc<crate::trust::Grant>>,
 }
 
 impl ScratchData {
@@ -565,11 +581,19 @@ impl ScratchData {
                     let canonical = path.canonicalize().map_err(|e| unusable(e.to_string()))?;
                     let root = DataRoot::open(&canonical).map_err(|e| unusable(e.message))?;
                     let path = canonical;
-                    let removed = path.clone();
+                    let removed = Self::directories(&path);
+                    let trust = Self::trust_directories(&removed).map_err(|error| {
+                        for directory in &removed {
+                            let _ = std::fs::remove_dir_all(directory);
+                        }
+                        format!("cannot make the scratch key directories: {error}")
+                    })?;
                     crate::output::before_broken_pipe_exit(Some(Box::new(move || {
-                        let _ = std::fs::remove_dir_all(&removed);
+                        for directory in &removed {
+                            let _ = std::fs::remove_dir_all(directory);
+                        }
                     })));
-                    return Ok(Self { path, root });
+                    return Ok(Self { path, root, trust });
                 }
                 // A directory a run of an earlier process of this pid left (it was stopped):
                 // another name.
@@ -583,9 +607,44 @@ impl ScratchData {
         }
     }
 
-    /// The directory's canonical path.
+    /// The data directory's path and the key directories' beside it, all of the guard's.
+    fn directories(path: &Path) -> [PathBuf; 3] {
+        let beside = |what: &str| {
+            let mut name = path.file_name().unwrap_or_default().to_os_string();
+            name.push(what);
+            path.with_file_name(name)
+        };
+        [path.to_path_buf(), beside("-keys"), beside("-secrets")]
+    }
+
+    /// Makes and opens the key directories among `directories`, each fresh: what an earlier
+    /// process of this pid left there is removed, since its data directory is gone.
+    fn trust_directories(
+        directories: &[PathBuf; 3],
+    ) -> Result<Option<Arc<crate::trust::Grant>>, String> {
+        let [data, keys, secrets] = directories;
+        for directory in [keys, secrets] {
+            let _ = std::fs::remove_dir_all(directory);
+            owner_only_directory(directory).map_err(|error| error.to_string())?;
+        }
+        crate::trust::Grant::open(Some(keys), Some(secrets), Some(data))
+    }
+
+    /// The canonical path of the data directory.
+    #[cfg(test)]
     pub fn path(&self) -> &Path {
         &self.path
+    }
+
+    /// Every directory the guard removes.
+    pub fn paths(&self) -> [PathBuf; 3] {
+        Self::directories(&self.path)
+    }
+
+    /// Grants the session of `settings` the data directory and the key directories.
+    pub fn grant(&self, settings: &HostSettings) {
+        *settings.data_root.borrow_mut() = Some(self.root());
+        *settings.trust.borrow_mut() = self.trust.clone();
     }
 
     /// The open directory, as a session is granted it.
@@ -611,13 +670,16 @@ fn owner_only_directory(path: &Path) -> std::io::Result<()> {
 impl Drop for ScratchData {
     fn drop(&mut self) {
         crate::output::before_broken_pipe_exit(None);
-        if let Err(error) = std::fs::remove_dir_all(&self.path)
-            && error.kind() != std::io::ErrorKind::NotFound
-        {
-            errln!(
-                "manytalk test: cannot remove the scratch data directory {}: {error}",
-                self.path.display()
-            );
+        self.trust = None;
+        for directory in self.paths() {
+            if let Err(error) = std::fs::remove_dir_all(&directory)
+                && error.kind() != std::io::ErrorKind::NotFound
+            {
+                errln!(
+                    "manytalk test: cannot remove the scratch directory {}: {error}",
+                    directory.display()
+                );
+            }
         }
     }
 }
@@ -800,6 +862,10 @@ impl CliHost {
             // ADR-T01 F row H5: the data directory's seven, under its grant.
             "dataAppend" | "dataRead" | "dataSize" | "dataList" | "dataDelete" | "dataReplace"
             | "dataTruncate" => self.data_operation(heap, op, args)?,
+            // ADR-T01 F row H8: the trust suite's nine, under their grants.
+            op if crate::trust::is_operation(op) => {
+                Operation::Hosted(self.trust_operation(heap, op, args)?)
+            }
             _ => return Err(HostError::Unsupported),
         })
     }
@@ -841,6 +907,18 @@ impl CliHost {
         Ok(Operation::Data(
             DataOperation::new(root, path, kind).map_err(io)?,
         ))
+    }
+
+    /// The operation on a key or a secret `op` names for `args` (ADR-T01 F row H8;
+    /// [`crate::trust`]), under the directories granted.
+    fn trust_operation(
+        &self,
+        heap: &Heap,
+        op: &str,
+        args: &[Oop],
+    ) -> Result<mt_net::HostedOperation, HostError> {
+        let grant = self.settings.trust.borrow().clone();
+        crate::trust::operation(grant, heap, op, args)
     }
 
     /// The address of the port `oop` names, 1 to 65535, when `netConnect` may connect to it
@@ -917,6 +995,10 @@ impl CliHost {
             Outcome::DataEntries(entries) => {
                 self.byte_array(heap, roots, data_listing(&entries).as_bytes())
             }
+            // ADR-T01 F row H8: the trust suite's answers.
+            Outcome::HostedBytes(Some(bytes)) => self.byte_array(heap, roots, &bytes),
+            Outcome::HostedBytes(None) | Outcome::HostedDone => Ok(nil),
+            Outcome::HostedTruth(truth) => small(u64::from(truth)),
         }
     }
 
@@ -999,7 +1081,7 @@ fn hashed_collection_array(heap: &Heap, oop: Oop) -> Option<Oop> {
     view.slot(oop, position)
 }
 
-fn integer(oop: Oop) -> Result<i64, HostError> {
+pub(crate) fn integer(oop: Oop) -> Result<i64, HostError> {
     oop.small_integer_value().ok_or(HostError::Unsupported)
 }
 
@@ -1628,6 +1710,12 @@ impl Host for CliHost {
                 let outcome = self.net().data(operation).map_err(io)?;
                 self.answer(heap, roots, outcome)
             }
+            // ADR-T01 F row H8: the trust suite's nine, likewise.
+            op if crate::trust::is_operation(op) => {
+                let operation = self.trust_operation(heap, op, args)?;
+                let outcome = self.net().hosted(operation).map_err(io)?;
+                self.answer(heap, roots, outcome)
+            }
             // ADR-035 J.3, J.4, J.7 (slice WS-RJ1): the change journal's primitives, served by
             // `crate::journal` under `manytalk mcp --project` and `serve --project --mcp`.
             "fileAppend" => {
@@ -1732,6 +1820,18 @@ impl Host for CliHost {
             }
             _ => Err(HostError::Unsupported),
         }
+    }
+
+    fn trust_verify(
+        &self,
+        kind: u8,
+        public_key: &[u8],
+        context: &[u8],
+        message: &[u8],
+        signature: &[u8],
+    ) -> Option<bool> {
+        let scheme = crate::trust::scheme(kind)?;
+        mt_trust::verify(scheme, public_key, context, message, signature).ok()
     }
 
     fn submit(
@@ -2129,8 +2229,17 @@ mod tests {
         }
         std::fs::create_dir(path.join("log")).unwrap();
         std::fs::write(path.join("log/1"), b"record").unwrap();
+        // ADR-T01 F row H8: its key directories beside it, granted with it and removed with it.
+        let settings = HostSettings::default();
+        assert!(settings.trust.borrow().is_none(), "no command's by default");
+        first.grant(&settings);
+        assert!(settings.data_root.borrow().is_some() && settings.trust.borrow().is_some());
+        drop(settings);
+        let made = first.paths();
+        assert!(made.iter().all(|path| path.is_dir()), "{made:?}");
         drop(first);
         assert!(!path.exists(), "removed with its files");
+        assert!(made.iter().all(|path| !path.exists()), "{made:?}");
         let kept = second.path().to_path_buf();
         drop(second);
         assert!(!kept.exists());

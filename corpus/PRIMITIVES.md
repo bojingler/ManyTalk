@@ -138,9 +138,10 @@ Conventions:
   *guard*, which drops the attempt before the primitive runs: every other category, `objectId`
   (§2.5: an attempt reserves no ID), and a row of the three categories without the third
   function. Slice WS-L1.1 classified those rows one by one: 70 rows of the kernel table had the
-  third function (73 since slice WS-K76; 78 on the branch TESSERA, whose slices
+  third function (73 since slice WS-K76; 79 on the branch TESSERA, whose slices
   tessera-hood-tx-float (`floatIeeeBytes`, `floatFromIeeeBytes`), tessera-hood-sha384
-  (`sha384Digest`) and tessera-hood-bytes (`byteBufferReplaceFrom`, `byteArrayCopyFrom`) add five),
+  (`sha384Digest`), tessera-hood-bytes (`byteBufferReplaceFrom`, `byteArrayCopyFrom`) and
+  tessera-hood-trust (`trustVerify`, `Web-Server/PRIMITIVES.md`) add six),
   listed with its form under "Restricted Level 0" below; every other row of every table is a guard.
   Ordinary execution and a transaction's attempt read no such class.
 - Every row also has a class for the process-local young space (slice WS-Y1; ADR-037 B.2, ADR-030
@@ -824,10 +825,11 @@ other), and the send re-executes inline. Every row's third column is one of thre
 - **shared** — the row's own function serves: storage-free, or reading only immediates, completed
   values, headers and runtime metadata that only code modification changes (a moved epoch drops
   the attempt at its next safepoint), allocating fresh storage into the attempt's chunks; the
-  string rows read their bytes through the guarded barrier. The 35 rows (39 on the branch TESSERA,
-  whose slices tessera-hood-tx-float, tessera-hood-sha384 and tessera-hood-bytes add
-  `floatFromIeeeBytes` and `floatIeeeBytes`, reading a completed ByteArray's bytes and a Float's
-  word, `sha384Digest` and `byteArrayCopyFrom`, reading a completed ByteArray's bytes):
+  string rows read their bytes through the guarded barrier. The 35 rows (40 on the branch TESSERA,
+  whose slices tessera-hood-tx-float, tessera-hood-sha384, tessera-hood-bytes and
+  tessera-hood-trust add `floatFromIeeeBytes` and `floatIeeeBytes`, reading a completed
+  ByteArray's bytes and a Float's word, `sha384Digest`, `byteArrayCopyFrom` and `trustVerify`,
+  reading completed ByteArrays' bytes):
   `basicSize`, `blockValue`, `blockValueWithArguments`, `byteArrayCopyFrom`,
   `byteBufferAsByteArray`, `bytesDecodeUtf8`,
   `characterCodePoint`, `characterFromCodePoint`, `classSideDeclarations`, `floatArithmetic`,
@@ -838,7 +840,8 @@ other), and the send re-executes inline. Every row's third column is one of thre
   is runtime metadata only code modification changes, its cache a fill no answer can tell),
   `numberCompare`, `objectClass`, `objectIsReadOnly`, `performWithArguments`, `semanticEqual`,
   `semanticHash`, `sha384Digest`, `smallIntegerMaxVal`, `stringAsSymbol`, `stringAt`,
-  `stringEncodeUtf8`, `stringSize`, `symbolAsString`, `valueIsCompleted`. The three block rows,
+  `stringEncodeUtf8`, `stringSize`, `symbolAsString`, `trustVerify`, `valueIsCompleted`. The three
+  block rows,
   of category *(that of the block)*, run the block or the send in the attempt's own mode, under
   its guards (B.2: blocks whose home is an attempt frame are evaluated there).
 - **built** — a function of its own: the `Speculative` instantiation of a row generic over the

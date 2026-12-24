@@ -409,10 +409,10 @@ definition (WS-E8.2). It writes through `mt-net`'s `fileWrite`, which the host c
 package directories' Tonel files (`mt_net::sources`; ADR-021 D.6). A removal is a warning naming
 what to delete by hand.
 
-**Outgoing connections and the data directory** (branch TESSERA; ADR-T01 F rows H4 and H5;
-ADR-008's and ADR-021's amendments; the branch's decisions T32 and T48). Two more of the host's
-grants ([part 1](layers.md#the-crates)) reach `mt-net`'s blocking-service pool beside `fileRead`
-and `fileWrite`, both external effects refused inside a transaction:
+**Outgoing connections, the data directory and the keys** (branch TESSERA; ADR-T01 F rows H4, H5
+and H8; ADR-008's and ADR-021's amendments; the branch's decisions T32, T48 and T69). More of the
+host's grants ([part 1](layers.md#the-crates)) reach `mt-net`'s blocking-service pool beside `fileRead`
+and `fileWrite`, all external effects refused inside a transaction:
 
 - **`netConnect`** (`Operation::Connect`) connects to `127.0.0.1` alone, at a port the host admits
   before any attempt — one an open listener of the pool is bound to (`ServicePool::listens_on`),
@@ -422,8 +422,15 @@ and `fileWrite`, both external effects refused inside a transaction:
   without a sync, read a range of at most 16 MiB, size, list, delete, replace atomically — a
   temporary file beside the target, synced, renamed over it, the directory synced — and truncate.
   Each starts from the directory the host opened and holds; a path is relative, at most four plain
-  names checked before any I/O, each opened in the one before it, and no symbolic link is followed. The data primitives reach
-  nothing else, and `fileRead` and `fileWrite` do not reach the directory.
+  names checked before any I/O, each opened in the one before it, and no symbolic link is followed.
+  The data primitives reach nothing else, and `fileRead` and `fileWrite` do not reach the directory.
+- **The host's own operations** (`Operation::Hosted`; F row H8, slice tessera-hood-trust) carry a
+  primitive's name and a function the host made from its checked arguments, which a service thread
+  runs: `mt-net` knows nothing of what it does. The trust suite's nine primitives on a key or a
+  secret by name are of this kind (`manytalk`'s module `trust` over `mt-trust`), so a root signature
+  of a quarter of a second holds up no interpreter worker. `trustVerify`, which uses no key of the
+  process, is no operation of the pool: it is a pure row of the interpreter, whose algorithms the
+  host lends through `Host::trust_verify`, and runs where it is sent, in a transaction too.
 
 ## Structured execution
 
