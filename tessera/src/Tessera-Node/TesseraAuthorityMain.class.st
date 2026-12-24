@@ -1,6 +1,8 @@
 "I start TESSERA's identity authority in a process of its own (TM4's slice 4f4; Phase 0's single authority, §6.4.1; with keys and over channels since TM7's slices 7d and 7e), class side only: manytalk run --project tessera --kernel corpus --build-dir <authority>/build --data-dir <authority>/data --keys-dir <authority>/keys --no-step-limit --eval 'TesseraAuthorityMain runAuthority: 7400'. The operator's steps come first (TesseraTrustSetup): makeIssuerFor:machine:root: provisions the machine, and beginIssuer:voters:leaseMillis:homes: records the genesis of the deployment — the machines of its one group's voters, node-1 to node-<voters>, how long their leases last, its homes and their first reservations, the issuer that the trust root certified and the first floor — through issuingAuthorityOn:suite:voters:leaseMillis:, each part made only while missing, so that a step killed in the middle is completed by running it again.
 
-issuingAuthorityOn:suite: opens what they left: the machine's trust store and the authority's journal in the disk's directory authority (TesseraAuthorityJournal over a TesseraFileStore), whose values are the genesis's. runAuthority: does this over the process's data directory (SystemData, hood item H5) under TS-1, does not start where no authority was begun, where the machine's credential does not stand, or where the continuous clock fails (hood item H13: the authority's clock goes on by it), listens on its port, writes 'tessera authority lease <L> ms, margin <M> ms, guard <G> ms' and then 'tessera authority ready' on the Transcript, and runs its loop (TesseraAuthorityLoop) until the process ends. Machines enroll at its port where the process holds the enrollment master secret (--secrets-dir <authority>/secrets; TesseraTrustSetup makeEnrollmentSecret; slice 7f); that one is contested goes on the Transcript, once."
+issuingAuthorityOn:suite: opens what they left: the machine's trust store and the authority's journal in the disk's directory authority (TesseraAuthorityJournal over a TesseraFileStore), whose values are the genesis's. runAuthority: does this over the process's data directory (SystemData, hood item H5) under TS-1, does not start where no authority was begun, where the machine's credential does not stand, or where the continuous clock fails (hood item H13: the authority's clock goes on by it), listens on its port, writes 'tessera authority lease <L> ms, margin <M> ms, guard <G> ms' and then 'tessera authority ready' on the Transcript, and runs its loop (TesseraAuthorityLoop) until the process ends. Machines enroll at its port where the process holds the enrollment master secret (--secrets-dir <authority>/secrets; TesseraTrustSetup makeEnrollmentSecret; slice 7f); that one is contested goes on the Transcript, once.
+
+runAuthority:obeying: names the callers whose acts as an operator the authority carries out (TesseraAdministrator; §6.3; slice 7g); runAuthority: obeys nobody. The credential epoch moves on by the profile's rotation period, 30 days, and a floor lists 1,024 revocations at most (Appendix A); a gate run scales both with runAuthority:obeying:period:bound:, the period in seconds and never under 60, which writes the two on the Transcript, so that its report can say them."
 Class {
 	#name : #TesseraAuthorityMain,
 	#superclass : #IdentityObject,
@@ -35,17 +37,33 @@ TesseraAuthorityMain class >> issuingAuthorityOn: aDisk suite: aSuite [
 
 { #category : #running }
 TesseraAuthorityMain class >> runAuthority: aPort [
-	"Run the authority that the process's data directory holds on the loopback port aPort until the process ends; answer how many passes its loop ran."
+	"runAuthority:obeying: for a deployment whose process takes no act of an operator."
+	^ self runAuthority: aPort obeying: #()
+]
+
+{ #category : #running }
+TesseraAuthorityMain class >> runAuthority: aPort obeying: someCallerNames [
+	"runAuthority:obeying:period:bound: with the profile's rotation period and bound."
+	^ self runAuthority: aPort obeying: someCallerNames period: TesseraProfile credentialRotationMicros // 1000000 bound: TesseraProfile revocationsBound
+]
+
+{ #category : #running }
+TesseraAuthorityMain class >> runAuthority: aPort obeying: someCallerNames period: someSeconds bound: aCount [
+	"Run the authority that the process's data directory holds on the loopback port aPort until the process ends, the callers someCallerNames alone authorized for the acts of an operator (§6.3); a gate run scales the credentials' rotation period, to 60 seconds at least, and the revocations that a floor lists, and reports both (Appendix A, Credentials). Answers how many passes its loop ran."
 	| authority loop lease |
 	SystemClock continuousMicros.
 	authority := self issuingAuthorityOn: SystemData suite: TesseraSignedSuite new.
 	authority checkStanding.
+	authority obeying: someCallerNames.
+	authority period: someSeconds * 1000000 bound: aCount.
 	loop := TesseraAuthorityLoop authority: authority home: 1 inbox: nil connections: (TesseraConnections trust: authority trust).
+	loop provisioningBy: TesseraTrustSetup here.
 	(authority trust suite holdsSecret: TesseraTrustSuite masterSecretName) ifTrue: [
 		loop enrollingWith: TesseraTrustSuite masterSecretName announcing: [ :line | Transcript show: 'tessera authority: ' , line; cr ] ].
 	loop listenOn: aPort.
 	lease := authority leaseFacts.
 	Transcript show: 'tessera authority lease ' , ((lease at: 4) // 1000) printString , ' ms, margin ' , ((TesseraProfile leaseMarginMicrosFor: (lease at: 4)) // 1000) printString , ' ms, guard ' , ((lease at: 5) // 1000) printString , ' ms'; cr.
+	Transcript show: 'tessera authority rotation period ' , someSeconds printString , ' s, revocations ' , aCount printString; cr.
 	Transcript show: 'tessera authority ready'; cr.
 	^ TesseraNodeLoop run: { loop }
 ]

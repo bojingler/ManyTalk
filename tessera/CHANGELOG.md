@@ -13,6 +13,23 @@ hood slice, and the decisions T1 onward. What comes next is [ROADMAP.md](ROADMAP
 
 ### The security layer (TM7, in progress)
 
+- **Credentials change, and a machine can be excluded, while the deployment runs** (slice 7g;
+  §6.5.3, §6.5.4, §6.5.5, §6.4.3). The identity authority begins a credential epoch every 30 days,
+  and the floor under which nothing is accepted follows one period behind. Every process that has a
+  loop stays on a channel to the authority and hears of a change at once; it opens its other channels
+  again before the old credentials fall, so that a rise of the floor closes nothing in use. A voter
+  whose lease was signed under a credential that fell stops and asks for another in the same pass; a
+  caller whose session was, has it stated anew and goes on under the same key.
+  - *An operator acts over a channel*: `TesseraAuthorityMain runAuthority:obeying:` names the callers
+    whom the authority obeys, and `TesseraAdministrator` asks for `revoke:`, `exclude:`,
+    `expect:roles:`, `clearMark:` and `stateOf:` ([deploying.md](docs/deploying.md), "Excluding a
+    machine"). `runAuthority:` obeys nobody.
+  - *A gate run scales* the rotation period, to 60 seconds at least, and the number of revocations a
+    floor lists: `runAuthority:obeying:period:bound:`. The authority writes both when it starts.
+  - *A machine that stops reading holds nobody up*: what its connection does not take waits on that
+    channel alone, 32 MiB at most, and the channel ends after ten seconds without progress. Before,
+    a write waited up to 30 seconds for the peer. A large frame is also put together faster: 1 MiB
+    took 0.4 seconds.
 - **Machines enroll and renew by themselves** (slice 7f; §6.5.3). The operator carries a machine's
   enrollment secret to it once, with a public file; when its process starts, the machine asks the
   identity authority for its credential on a connection of its own, and renews it at every start and

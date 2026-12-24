@@ -54,6 +54,12 @@
 //! while a mutation without effects, a retry and a read go on, and the harness starts the journal
 //! again over its records: the items drain and the refused key commits.
 //!
+//! The floor's case is TM7's slice 7g, a credential floor that rises while the group works (§6.5.3,
+//! 'The size of a floor statement', 'Exclusion'; §6.4.3; §6.5.4, 'Ending'; §6.5.5,
+//! 'Re-attestation'): an operator, in processes of its own, revokes three machines, of which the
+//! third forces the floor up, then a voter, and provisions that voter again, while a caller
+//! commits without a pause. A floor lists two revocations there, for 1,024 in the profile.
+//!
 //! The caller writes the run as a history in the format of `tessera/docs/history-format.md`: its
 //! invocations, replies and lost replies in the order it saw them, then the group's committed
 //! log as a node gives it. The checker written apart from the implementation
@@ -813,6 +819,23 @@ fn start_authority(
     lines: &Sender<(usize, String)>,
 ) -> Child {
     let eval = format!("TesseraAuthorityMain runAuthority: {port}");
+    start(deployed, dir, ("authority", AUTHORITY), &[], &eval, lines)
+}
+
+/// Starts the identity authority's process obeying the caller `operator` for the acts of an
+/// operator (§6.3), a floor listing `bound` revocations at most: a run's scaled value, which it
+/// reports.
+fn start_obeying_authority(
+    deployed: &Deployed,
+    dir: &Path,
+    port: u16,
+    bound: u32,
+    lines: &Sender<(usize, String)>,
+) -> Child {
+    let eval = format!(
+        "TesseraAuthorityMain runAuthority: {port} obeying: #('operator') period: 2592000 \
+         bound: {bound}"
+    );
     start(deployed, dir, ("authority", AUTHORITY), &[], &eval, lines)
 }
 
@@ -2067,6 +2090,265 @@ fn the_outbox_drains_across_the_journals_restart() {
             Err(error) => panic!("the run's history does not read: {error}"),
         }
         println!("the history: {} lines", history.len());
+        drop(processes);
+        let _ = std::fs::remove_dir_all(&dir);
+    });
+}
+
+/// The machines of the floor's case, which all enroll in band: the group's, the caller's, the
+/// operator's, and three that are certified as replicas and never run a node.
+const FLOOR_MACHINES: [(&str, &str); 8] = [
+    ("node-1", REPLICA),
+    ("node-2", REPLICA),
+    ("node-3", REPLICA),
+    ("caller", CALLERS),
+    (
+        "operator",
+        "{ TesseraTrustRecords caller: 'operator' utf8Encoded }",
+    ),
+    ("spare-1", REPLICA),
+    ("spare-2", REPLICA),
+    ("spare-3", REPLICA),
+];
+
+/// One process of `machine` under `dir`, granted the authority's port, that evaluates `eval`: what
+/// it answered.
+fn ask_authority(
+    deployed: &Deployed,
+    dir: &Path,
+    machine: &str,
+    authority: u16,
+    eval: &str,
+) -> String {
+    let output = deployed
+        .launch(
+            dir,
+            machine,
+            &["--connect", &authority.to_string(), "--eval", eval],
+        )
+        .output()
+        .expect("the manytalk binary runs");
+    answer_of(machine, &output)
+}
+
+/// Waits until the caller has said `count` times more how many commits it made, as it does at every
+/// twentieth, and prints the last such line under `what`, for the run's report.
+fn wait_for_commits(
+    received: &Receiver<(usize, String)>,
+    seen: &mut Vec<String>,
+    count: usize,
+    (what, dir): (&str, &Path),
+) {
+    for _ in 0..count {
+        let said = wait_for_line(received, Duration::from_secs(90), seen, |tag, line| {
+            tag == 0 && (line.contains(" commits, the longest") || line.starts_with('\''))
+        });
+        assert!(
+            said.is_some_and(|(_, line)| line.contains(" commits, the longest")),
+            "the caller's commits stopped: {seen:#?}\n{}",
+            errors(dir)
+        );
+    }
+    if let Some(line) = seen.last() {
+        println!("{what}: {line}");
+    }
+}
+
+/// TM7's slice 7g: the credential floor rises under load, and nobody in reach enrolls again.
+///
+/// The operator revokes three machines, one after the other, while a caller commits. A floor lists
+/// two revocations in this run, so the issuer begins its next epoch early, tells every machine that
+/// stays on its channel, and lets the floor drop the first epoch at the third revocation (§6.5.3,
+/// 'The size of a floor statement'): the credentials that signed every lease and opened every
+/// channel at the start are refused from then on, the authority's too. Then the operator revokes a
+/// voter, whose peers go on without it; provisions it again, under a higher number; and once it is
+/// back, another node is killed, so that every further commit needs the vote of the one that was
+/// revoked. The caller's own machine keeps no channel to the issuer's and is passed by the floor: it
+/// enrolls by itself. The checker accepts the run's history.
+#[test]
+fn the_floor_rises_under_load() {
+    let Some((corpus, tessera)) = roots() else {
+        return;
+    };
+    let deployed = Deployed::enrolling(&tessera, &corpus, "floor-deployment", 3, &FLOOR_MACHINES);
+    with_fresh_ports_on_a_taken_port("floor", |dir| {
+        let dir = dir.to_path_buf();
+        deployed.equip(&dir);
+        let ports = free_ports(8);
+        let (peers, rest) = ports.split_at(3);
+        let (clients, rest) = rest.split_at(3);
+        let (authority, signal) = (rest[0], rest[1]);
+        let group: Ports = (peers, clients, authority);
+        let (lines, received) = std::sync::mpsc::channel();
+        let mut seen = Vec::new();
+        let mut processes = Processes(Vec::new());
+        for id in 1..=3 {
+            let child = start_node(&deployed, &dir, id, group, Start::default(), &lines);
+            processes.0.push(Some(child));
+        }
+        let child = start_obeying_authority(&deployed, &dir, authority, 2, &lines);
+        processes.0.push(Some(child));
+        let mut ready = BTreeSet::new();
+        while ready.len() < 4 {
+            let said = wait_for_line(
+                &received,
+                Duration::from_secs(300),
+                &mut seen,
+                |tag, line| {
+                    let line = line.trim();
+                    (tag == AUTHORITY && line == "tessera authority ready")
+                        || line == format!("tessera node {tag} ready")
+                },
+            );
+            let Some((id, _)) = said else {
+                panic!("not every process is ready: {seen:#?}\n{}", errors(&dir));
+            };
+            ready.insert(id);
+        }
+        let spares = ["spare-1", "spare-2", "spare-3"];
+        std::thread::scope(|scope| {
+            for spare in spares {
+                let (deployed, dir) = (&deployed, &dir);
+                scope.spawn(move || {
+                    let eval = format!(
+                        "(TesseraCredentialKeeper startOn: SystemData suite: TesseraSignedSuite new \
+                         at: {authority} telling: [ :why | why ]) trust machineId utf8Decoded"
+                    );
+                    assert_eq!(ask_authority(deployed, dir, spare, authority, &eval), spare);
+                });
+            }
+        });
+        let eval = format!(
+            "TesseraNodeCaller floorCaseWithPorts: {} authorityPort: {authority} \
+             signalPort: {signal} root: #TesseraStock classes: #(#TesseraStock)",
+            literal(clients)
+        );
+        let caller = start_caller(
+            &deployed,
+            &dir,
+            &[clients, &[authority, signal]].concat(),
+            &eval,
+            &lines,
+        );
+        processes.0.push(Some(caller));
+        wait_for_commits(&received, &mut seen, 1, ("at the start", &dir));
+        let operate = |act: &str| {
+            let eval = format!("(TesseraAdministrator at: {authority}) {act}");
+            let told = ask_authority(&deployed, &dir, "operator", authority, &eval);
+            println!("the operator, {act}: {told}");
+            told
+        };
+        for spare in spares {
+            let told = operate(&format!("revoke: '{spare}'"));
+            assert!(
+                told.starts_with(&format!(
+                    "revoked: machine {spare}, number 1, disabled, credentials 0"
+                )),
+                "{told}"
+            );
+        }
+        let told = operate("stateOf: 'node-1'");
+        assert!(
+            told.contains(", enabled, credentials 1;") && told.contains(" at epoch 2, issuing at"),
+            "the floor dropped the first epoch, and node 1 is at the next: {told}"
+        );
+        wait_for_commits(&received, &mut seen, 2, ("after the floor's rise", &dir));
+
+        // §6.5.3, 'Exclusion': a voter's credentials revoked; the others commit without it.
+        let told = operate("revoke: 'node-3'");
+        assert!(
+            told.contains("machine node-3, number 1, disabled, credentials 0"),
+            "{told}"
+        );
+        wait_for_commits(&received, &mut seen, 2, ("without the voter revoked", &dir));
+        for id in 1..=3 {
+            assert!(
+                id == 3
+                    || !seen
+                        .iter()
+                        .any(|line| line.contains(&format!("node {id}: this machine"))),
+                "node {id} was in reach, and enrolled again or was refused: {seen:#?}"
+            );
+        }
+
+        // Provisioned again, under the next number: the operator carries its two files.
+        let told = operate("expect: 'node-3' roles: { TesseraTrustRecords replicaOfGroup: 1 }");
+        assert!(told.contains("its secret node-3.p2"), "{told}");
+        kill_slot(&mut processes, 2);
+        carry(&dir, "node-3.prov", "authority", "node-3");
+        carry_secret(&dir, "node-3.p2", "node-3");
+        let taken = deployed.step(
+            &dir,
+            "node-3",
+            "TesseraTrustSetup here takeIn: 'node-3.prov'",
+        );
+        assert!(taken.ends_with("the secret node-3.p2 is here"), "{taken}");
+        seen.push("--- node 3 starts again".to_string());
+        processes.0[2] = Some(start_node(
+            &deployed,
+            &dir,
+            3,
+            group,
+            Start::default(),
+            &lines,
+        ));
+        assert!(
+            wait_until_ready(&received, &mut seen, 3),
+            "node 3 did not come back: {seen:#?}\n{}",
+            errors(&dir)
+        );
+        kill_slot(&mut processes, 1);
+        wait_for_commits(
+            &received,
+            &mut seen,
+            2,
+            ("with it back and another killed", &dir),
+        );
+        assert!(
+            !seen.iter().any(|line| line.contains("contested")),
+            "nobody asked with a secret that was not its own: {seen:#?}"
+        );
+
+        let done = std::net::TcpListener::bind(("127.0.0.1", signal)).expect("the signal's port");
+        let Some((_, answer)) = wait_for_line(
+            &received,
+            Duration::from_secs(180),
+            &mut seen,
+            |tag, line| tag == 0 && line.starts_with('\''),
+        ) else {
+            panic!("the caller did not finish: {seen:#?}\n{}", errors(&dir));
+        };
+        drop(done);
+        let line = answer.trim().trim_matches('\'').to_string();
+        println!("the caller, {line}");
+        let number = |after: &str| -> u64 {
+            line.split(after)
+                .nth(1)
+                .and_then(|rest| rest.split([' ', ',']).next())
+                .and_then(|count| count.parse().ok())
+                .unwrap_or_else(|| panic!("no number after {after:?}: {line}\n{}", errors(&dir)))
+        };
+        assert_eq!(
+            number("the floor rose: "),
+            number("read "),
+            "every commit once: {line}"
+        );
+        assert!(
+            number("stated anew ") >= 1,
+            "the late session was stated anew: {line}"
+        );
+        let Some((name, history)) = caller_history(&seen) else {
+            panic!("the caller wrote no history: {seen:#?}\n{}", errors(&dir));
+        };
+        let file = dir.join(format!("{name}.jsonl"));
+        std::fs::write(&file, history.join("\n") + "\n").expect("the history is written");
+        match tessera_support::check_file(&file) {
+            Ok(verdict) if verdict.accepted() => {
+                println!("the checker: {}", verdict.to_string().trim_end())
+            }
+            Ok(verdict) => panic!("the checker rejects the run's history: {verdict}"),
+            Err(error) => panic!("the run's history does not read: {error}"),
+        }
         drop(processes);
         let _ = std::fs::remove_dir_all(&dir);
     });

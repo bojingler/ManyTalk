@@ -2,13 +2,15 @@
 
 Whoever speaks to me does so over a channel on which it proved its machine and its role (TM7's slice 7d; §6.5.4): a replica of the lineage's one group, or a caller (TesseraWireRoles admitsAtAuthority:group:). A machine that asks for a key to be certified opens no channel (§6.5.3, 'Enrollment'): I am the desk of my port, and answer its one request where my owner gave me the enrollment master secret's name (enrollingWith:announcing:; slice 7f). A request that the peer's role or machine may not make is answered with a refusal (refusalOfAuthorityRequest:over:group:): a session is issued to the caller that asks for it, a lease to the voter that asks for it, and what a home needs goes to a replica.
 
-Each pass answers the questions on my inbox, steps the connections, and answers every whole request that an open channel holds, at most sixteen of each, on the same channel (TesseraAuthorityWire): the deployment's facts (TesseraAuthority factsOfHome:), a session (issueSessionTo:), a close of a caller's session at the authority (closeSession:requestedBy:) and the runs closed there at or above an ID, at most TesseraProfile certifiedRunsPerAnswer of them (closedRunsFrom:limit:; TM6's slice 6b), each of these three at my clock's reading, to which the authority's clock is moved first so that the sessions whose lifetime has ended are closed before it answers (closeExpiredAt:; §1.5 L812), a further range of a home's reservations by its number (range:of:for:incarnation:; TM4's slice 4f5), a staging leader's lookup (rangeOfOid:; TM5's slice 5i2), or a voter's lease request (requestLease:at:), which is answered at once when the authority refuses it or answers a recorded grant again (L1706), and otherwise waits for a transition, its channel noted. Then, in the same pass, the authority proposes a transition of the waiting requests and commits it (proposeGrantsAt:, commitGrants:at:: recorded before anything is given out, L1705), and each grant goes on the channel its request came on, if that is still open; a grant whose channel is gone is its voter's to ask again, under the same request ID. Once a second the authority closes the sessions whose lifetime ended (closeExpiredAt:), which also records its clock past a minute (ACLK); their certifications are not sent anywhere: a home asks for the closed runs (TM6's slice 6c). A request the wire does not read, or a damaged frame (§7.3), ends its channel alone.
+Each pass answers the questions on my inbox, steps the connections, and answers every whole request that an open channel holds, at most sixteen of each, on the same channel (TesseraAuthorityWire): the deployment's facts (TesseraAuthority factsOfHome:), a session (issueSessionTo:), a close of a caller's session at the authority (closeSession:requestedBy:) and the runs closed there at or above an ID, at most TesseraProfile certifiedRunsPerAnswer of them (closedRunsFrom:limit:; TM6's slice 6b), each of these three at my clock's reading, to which the authority's clock is moved first so that the sessions whose lifetime has ended are closed before it answers (closeExpiredAt:; §1.5 L812), a further range of a home's reservations by its number (range:of:for:incarnation:; TM4's slice 4f5), a staging leader's lookup (rangeOfOid:; TM5's slice 5i2), or a voter's lease request (requestLease:at:), which is answered at once when the authority refuses it or answers a recorded grant again (L1706), and otherwise waits for a transition, its channel noted; a session's statement anew where a floor refuses the credential that signed the one its caller holds (attestSession:for:; §6.5.5, 'Re-attestation'; TM7's slice 7g). Then, in the same pass, the authority proposes a transition of the waiting requests and commits it (proposeGrantsAt:, commitGrants:at:: recorded before anything is given out, L1705), and each grant goes on the channel its request came on, if that is still open; a grant whose channel is gone is its voter's to ask again, under the same request ID. Once a second the issuer has its turn (TesseraIssuingAuthority turn; slice 7g): the epoch and the floor move on by the rotation period, and this machine's own credential with them. A machine that asked for its renewal and stays on that channel (§6.5.3, 'Renewal') hears of whatever changed, unasked: the floor, its credential at the new epoch, the authority's (tellStaying). An operator's act (act:from:) comes in the role of a caller that the authority obeys, and is answered with what stands of the machine then. One act may wait: a revocation that finds the floor's list full raises the floor, and first every machine in reach opens its channel again under the newest epoch, for the opening deadline at most (waitForMachines:), so that none of them has to enroll. New secrets for a machine that is expected again go into the directory that my owner names (provisioningBy:), never on a channel.
+
+Once a second, too, the authority closes the sessions whose lifetime ended (closeExpiredAt:), which also records its clock past a minute (ACLK); their certifications are not sent anywhere: a home asks for the closed runs (TM6's slice 6c). A request the wire does not read, or a damaged frame (§7.3), ends its channel alone.
 
 My clock (reading) is the authority's clock as its journal's replay left it plus the microseconds the continuous clock (hood item H13) has counted since, read afresh for every act (L2708), so that time stands still on the authority's clock while its process is down (L3335). The questions on my inbox are { selector. arguments. reply cell }: #stop, #status, and for the tests #crash (the authority's process ends: its connections closed, the authority crashed, what waits forgotten) and #restart (it starts again over the same journal and listens on the same port)."
 Class {
 	#name : #TesseraAuthorityLoop,
 	#superclass : #IdentityObject,
-	#instVars : [ 'authority', 'home', 'inbox', 'connections', 'port', 'asked', 'origin', 'base', 'stopped', 'events', 'sweptAt', 'desk', 'told', 'announcer' ],
+	#instVars : [ 'authority', 'home', 'inbox', 'connections', 'port', 'asked', 'origin', 'base', 'stopped', 'events', 'sweptAt', 'desk', 'told', 'announcer', 'staying', 'toldNow', 'heldActs', 'setup', 'reachMicros' ],
 	#category : 'Tessera-Node'
 }
 
@@ -36,11 +38,10 @@ TesseraAuthorityLoop >> answerTo: aPayload from: aLink [
 		self note: { #refused. aLink peerMachine. selector }.
 		^ TesseraAuthorityWire refusedBytes: (selector = #lease: ifTrue: [ (request at: 2) first at: 3 ] ifFalse: [ nil ]) text: refusal ].
 	selector = #deployment ifTrue: [ ^ self refusing: nil during: [ TesseraAuthorityWire factsBytes: (authority deploymentFactsOf: home) ] ].
-	selector = #renew ifTrue: [
-		^ self refusing: nil during: [
-			authority closeExpiredAt: self reading.
-			TesseraAuthorityWire renewalBytes: (authority renewUnder: aLink channel peer) ] ].
+	selector = #renew ifTrue: [ ^ self renew: aLink staying: (request at: 2) notEmpty ].
 	argument := (request at: 2) first.
+	selector = #act: ifTrue: [ ^ self act: argument from: aLink ].
+	selector = #attest: ifTrue: [ ^ self refusing: nil during: [ TesseraAuthorityWire sessionBytes: (authority attestSession: (argument at: 2) for: argument first) ] ].
 	(#(#session: #close: #runs:) includes: selector) ifTrue: [ self refusing: nil during: [ authority closeExpiredAt: self reading ] ].
 	selector = #session: ifTrue: [ ^ self refusing: nil during: [ TesseraAuthorityWire sessionBytes: (authority issueSessionTo: argument) ] ].
 	selector = #close: ifTrue: [ ^ self refusing: nil during: [ TesseraAuthorityWire closedBytes: (authority closeSession: (argument at: 2) requestedBy: argument first) ] ].
@@ -77,6 +78,8 @@ TesseraAuthorityLoop >> crash [
 	connections close.
 	authority crash.
 	asked := Dictionary new.
+	staying := OrderedCollection new.
+	heldActs := OrderedCollection new.
 	self note: #(#crashed)
 ]
 
@@ -131,7 +134,7 @@ TesseraAuthorityLoop >> note: anEvent [
 
 { #category : #running }
 TesseraAuthorityLoop >> pass [
-	"One round: the inbox, the connections stepped, every open channel's whole requests answered, a transition of the waiting lease requests proposed and committed, expired sessions closed once a second. Nothing but the inbox while the authority is down."
+	"One round: the inbox, the connections stepped, every open channel's whole requests answered, a transition of the waiting lease requests proposed and committed, expired sessions closed and the epoch moved on once a second, the revocations that waited carried out, and every machine that stays told what changed. Nothing but the inbox while the authority is down."
 	self serveInbox.
 	(stopped or: [ authority isStopped ]) ifTrue: [ ^ self ].
 	connections step.
@@ -139,7 +142,9 @@ TesseraAuthorityLoop >> pass [
 		answer := self answerTo: payload from: link.
 		answer isNil ifFalse: [ connections write: answer to: link ] ].
 	self grant.
-	self sweep
+	self sweep.
+	self serveHeldActs.
+	self tellStaying
 ]
 
 { #category : #accessing }
@@ -215,12 +220,13 @@ TesseraAuthorityLoop >> stop [
 
 { #category : #sessions }
 TesseraAuthorityLoop >> sweep [
-	"Once a second on my clock: the authority closes the sessions whose lifetime ended, each recorded (closeExpiredAt:), and records its clock once it has gone a minute past its last record (ACLK)."
+	"Once a second on my clock: the authority closes the sessions whose lifetime ended, each recorded (closeExpiredAt:), and records its clock once it has gone a minute past its last record (ACLK); and it moves the epoch and the floor on where the rotation period asks for it (TesseraIssuingAuthority turn; TM7's slice 7g)."
 	| now |
 	now := self reading.
 	now - sweptAt < 1000000 ifTrue: [ ^ self ].
 	sweptAt := now.
-	authority closeExpiredAt: now
+	authority closeExpiredAt: now.
+	authority turn
 ]
 
 { #category : #'instance creation' }
@@ -251,6 +257,10 @@ TesseraAuthorityLoop >> setAuthority: anAuthority home: aHome inbox: anInboxRefe
 	port := 0.
 	asked := Dictionary new.
 	told := #().
+	staying := OrderedCollection new.
+	toldNow := nil.
+	heldActs := OrderedCollection new.
+	reachMicros := TesseraProfile openingDeadlineMicros.
 	stopped := false.
 	events := OrderedCollection new.
 	self startClock
@@ -293,4 +303,112 @@ TesseraAuthorityLoop >> tellContested [
 			announcer isNil ifFalse: [
 				announcer value: 'the machine ' , each utf8Decoded , ' is contested: a holder of its enrollment secret asked for a key that its record refuses' ] ] ].
 	told := now
+]
+
+{ #category : #machines }
+TesseraAuthorityLoop >> renew: aLink staying: aBoolean [
+	"The answer to a renewal on aLink (TesseraIssuingAuthority renewUnder:). A machine that stays is told on the same channel, as long as it is open, whenever there is another answer (tellStaying)."
+	aBoolean ifTrue: [ (staying anySatisfy: [ :each | each == aLink ]) ifFalse: [ staying addLast: aLink ] ].
+	^ self refusing: nil during: [
+		authority closeExpiredAt: self reading.
+		TesseraAuthorityWire renewalBytes: (authority renewUnder: aLink channel peer) ]
+]
+
+{ #category : #machines }
+TesseraAuthorityLoop >> tellStaying [
+	"Where the floor, the epoch or this machine's own credential is another than I last told: send every machine that stays its renewal under them (§6.5.3, 'The size of a floor statement': a credential at the newest epoch 'to every machine that it can reach'). A machine to which the issuer issues nothing any more is told nothing. Where the floor refuses the credential of its channel, the channel has ended by now."
+	| now |
+	staying := staying reject: [ :each | each isClosed ].
+	now := authority standingNow.
+	(toldNow notNil and: [ (1 to: now size) allSatisfy: [ :i | (toldNow at: i) = (now at: i) ] ]) ifTrue: [ ^ self ].
+	toldNow := now.
+	staying do: [ :each | | renewal |
+		renewal := [ authority renewUnder: each channel peer ] on: TesseraAuthorityRefused do: [ :e | e return: nil ].
+		renewal isNil ifFalse: [ connections write: (TesseraAuthorityWire renewalBytes: renewal) to: each ] ].
+	self note: { #told. staying size. now at: 2 }
+]
+
+{ #category : #machines }
+TesseraAuthorityLoop >> behind [
+	"The channels of machines that stay and have not opened again under the present epoch: such a machine may not hold its new credential yet. One to which the issuer issues nothing is not waited for."
+	^ staying select: [ :each |
+		each isOpen and: [ each channel peer epoch < authority epoch and: [ authority issuesTo: each channel peer machineId ] ] ]
+]
+
+{ #category : #administration }
+TesseraAuthorityLoop >> act: anAct from: aLink [
+	"The answer to an operator's act { name. argument. key }, asked on aLink by the caller of its channel; nil for a revocation that raises the floor while a machine in reach has not taken its credential at the present epoch: that one waits until each has, or for an opening deadline at most (serveHeldActs)."
+	| caller |
+	caller := aLink channel peerRole at: 2.
+	self note: { #act. caller. anAct first }.
+	^ self refusing: nil during: [
+		authority closeExpiredAt: self reading.
+		authority checkAdministrator: caller.
+		(authority raisesFloorBy: anAct caller: caller)
+			ifTrue: [
+				heldActs addLast: { aLink. anAct. caller. self reading + reachMicros. authority epoch. authority issuer floor sequence. aLink channel peer }.
+				nil ]
+			ifFalse: [ self carryOut: anAct by: caller ] ]
+]
+
+{ #category : #administration }
+TesseraAuthorityLoop >> carryOut: anAct by: aCaller [
+	| name argument var account |
+	name := anAct first.
+	argument := anAct at: 2.
+	name == #revoke ifTrue: [ account := authority revoke: argument caller: aCaller key: (anAct at: 3) ].
+	name == #exclude ifTrue: [ account := authority exclude: argument caller: aCaller ].
+	name == #clearMark ifTrue: [ account := authority clearMarkOf: argument caller: aCaller ].
+	name == #account ifTrue: [ account := authority accountOf: argument words: 'stands' ].
+	name == #expect ifTrue: [ account := authority accountOf: argument first words: (self expect: argument first roles: (argument at: 2)) ].
+	^ TesseraAuthorityWire accountBytes: account
+]
+
+{ #category : #administration }
+TesseraAuthorityLoop >> serveHeldActs [
+	"Carry out the revocations that waited, in their order, once no machine that stays is behind, or when their time is up: the machines that were not reached are refused then, and enroll again (§6.5.3, 'The size of a floor statement'). One whose operator the floor refuses by now is not carried out, though it had arrived before (§6.5.4, 'Ending'): its channel has ended."
+	heldActs asArray do: [ :each |
+		(self isDue: each) ifTrue: [ | var answer |
+			heldActs remove: each.
+			(authority issuer floor refusesCredentialRecord: (each at: 7)) ifFalse: [
+				answer := self refusing: nil during: [ self carryOut: (each at: 2) by: (each at: 3) ].
+				connections write: answer to: each first ] ] ]
+]
+
+{ #category : #administration }
+TesseraAuthorityLoop >> provisioningBy: aSetup [
+	"Machines are provisioned while I run by aSetup, a TesseraTrustSetup over my process's directories (its expect:roles:by:)."
+	setup := aSetup
+]
+
+{ #category : #administration }
+TesseraAuthorityLoop >> waitForMachines: someMicros [
+	"How long a revocation that raises the floor waits for the machines in reach (serveHeldActs): an opening deadline, unless told."
+	reachMicros := someMicros
+]
+
+{ #category : #administration }
+TesseraAuthorityLoop >> isDue: aHeldAct [
+	"Whether the revocation { its link. the act. the caller. until when it waits. the epoch and the floor's sequence it waits under. the credential of its channel } is to be carried out now. Where another act raised the floor since, the next rise is to a later epoch: it is prepared again, and the machines in reach get their time again."
+	| sequence |
+	sequence := authority issuer floor sequence.
+	(aHeldAct at: 6) = sequence ifFalse: [
+		aHeldAct at: 6 put: sequence.
+		([ authority raisesFloorBy: (aHeldAct at: 2) caller: (aHeldAct at: 3) ] on: TesseraAuthorityRefused do: [ :e | e return: false ]) ifFalse: [ ^ true ].
+		(aHeldAct at: 5) = authority epoch ifFalse: [
+			aHeldAct at: 5 put: authority epoch; at: 4 put: self reading + reachMicros ] ].
+	^ self reading >= (aHeldAct at: 4) or: [ self behind isEmpty ]
+]
+
+{ #category : #administration }
+TesseraAuthorityLoop >> expect: someBytes roles: someRoles [
+	"Provision the machine of that name for an operator, and write what is carried to it; what was done, in words. Files that cannot be written are refused with the reason, and do not end this process: the machine is provisioned, and the same act asked again writes them."
+	| name number var failure words |
+	setup isNil ifTrue: [ ^ TesseraAuthorityRefused new signal: 'no machine is provisioned over this process' ].
+	name := setup class nameFrom: someBytes.
+	setup checkMasterSecret.
+	number := authority expect: someBytes roles: someRoles.
+	words := [ setup handOver: name number: number by: authority ] on: Error do: [ :e | failure := e messageText. e return: nil ].
+	words isNil ifTrue: [ ^ TesseraAuthorityRefused new signal: 'provisioned ' , name , ' under number ' , number printString , ', but its files could not be written: ' , failure printString ].
+	^ words
 ]

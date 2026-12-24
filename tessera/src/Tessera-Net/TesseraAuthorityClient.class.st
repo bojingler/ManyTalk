@@ -1,4 +1,4 @@
-"I am a channel to the identity authority's process (TesseraAuthorityLoop; TM4's slice 4f4), blocking, as a caller's TesseraNodeClient is: each request is a frame out and its answer a frame back (TesseraFrames, TesseraAuthorityWire). to:port:role:over: opens it in one role of this machine (§6.5.4; TM7's slice 7d), and the authority answers what that role may ask for (TesseraWireRoles): facts the deployment's eleven facts, from which a node builds its home's configuration and its lease holder; sessionFor: a session's statement issued to a caller, asked for in that caller's own role; lease:within: a voter's lease request sent and its grant's statement awaited, for the tests (a node's loop sends its requests and reads their grants without waiting, TesseraNodeLoop).
+"I am a channel to the identity authority's process (TesseraAuthorityLoop; TM4's slice 4f4), blocking, as a caller's TesseraNodeClient is: each request is a frame out and its answer a frame back (TesseraFrames, TesseraAuthorityWire). to:port:role:over: opens it in one role of this machine (§6.5.4; TM7's slice 7d), and the authority answers what that role may ask for (TesseraWireRoles): facts the deployment's eleven facts, from which a node builds its home's configuration and its lease holder; sessionFor: a session's statement issued to a caller, asked for in that caller's own role; lease:within: a voter's lease request sent and its grant's statement awaited, for the tests (a node's loop sends its requests and reads their grants without waiting, TesseraNodeLoop); attest:as: a session's statement anew (§6.5.5, 'Re-attestation'); act:argument:key:within: an operator's act, for a caller the authority obeys (TesseraAdministrator).
 
 A refusal signals TesseraAuthorityRefused with the authority's reason."
 Class {
@@ -89,6 +89,19 @@ TesseraAuthorityClient class >> to: aMachineId port: aPort role: aRole over: som
 
 { #category : #requests }
 TesseraAuthorityClient >> renewal [
-	"The issuer's answer to a renewal of the credential I opened my channel under: { the signed issuer. the newest signed floor. the signed credential. the identifiers of the rotation orders that name this machine } (TesseraMachineTrust takeRenewal:). Asked for again at the same epoch it is the same."
+	"The issuer's answer to a renewal of the credential I opened my channel under: { the signed issuer. the newest signed floor. the signed credential. the identifiers of the rotation orders that name this machine. the signed credential of the identity authority } (TesseraMachineTrust takeRenewal:). Asked for again at the same epoch it is the same."
 	^ (self expect: #renewed from: (self ask: TesseraAuthorityWire renewalRequest)) at: 2
+]
+
+{ #category : #requests }
+TesseraAuthorityClient >> attest: aSession as: aCallerName [
+	"The statement, signed anew, that the authority issued aSession to aCallerName (type 1; §6.5.5, 'Re-attestation')."
+	^ (self expect: #session from: (self ask: (TesseraAuthorityWire attestRequest: aCallerName session: aSession))) at: 2
+]
+
+{ #category : #requests }
+TesseraAuthorityClient >> act: aName argument: anArgument key: aKey within: someMillis [
+	"An operator's act (TesseraAuthorityWire acts): the authority's account of the machine it concerned (TesseraIssuingAuthority accountOf:words:). A revocation may wait at the authority for the machines in reach, for an opening deadline at most, before it is answered."
+	self send: (TesseraAuthorityWire actRequest: aName argument: anArgument key: aKey).
+	^ (self expect: #account from: (self nextWithin: someMillis)) at: 2
 ]

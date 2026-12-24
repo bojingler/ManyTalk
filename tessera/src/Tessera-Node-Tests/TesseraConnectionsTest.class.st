@@ -1,4 +1,4 @@
-"The connections of a process (TesseraConnections; TESSERA §6.5.4) over true loopback connections and their carrier, several machines in one process, each stepped in turn, under the suite of the trust tests (TesseraDigestSuite). The cases: a link opens and carries frames both ways; more frames than one look takes keep their order; a stranger who sends rubbish, one who sends nothing and one whose role the path does not admit end alone; a floor ends a channel at both ends; at most four openings end in a step; a machine whose credential does not stand connects to nobody and accepts nobody; a link that ended is forgotten and its place given back.
+"The connections of a process (TesseraConnections; TESSERA §6.5.4) over true loopback connections and their carrier, several machines in one process, each stepped in turn, under the suite of the trust tests (TesseraDigestSuite). The cases: a link opens and carries frames both ways; more frames than one look takes keep their order; a stranger who sends rubbish, one who sends nothing and one whose role the path does not admit end alone; a floor ends a channel at both ends; at most four openings end in a step; a machine whose credential does not stand connects to nobody and accepts nobody; a link that ended is forgotten and its place given back; a kept link (TesseraKeptLink) is replaced before the floor ends it, and comes back after an end.
 
 The image that runs these needs the kernel's carrier (NetSocket secureAs:); they run under manytalk test on every executor."
 Class {
@@ -235,4 +235,164 @@ TesseraConnectionsTest >> testAFurtherProcessOfAMachineTrustsTheSame [
 	self should: [ further meetFloor: signed issuer: further issuer ] raise: TesseraTrustRefused.
 	self assert: further floor sequence equals: 7.
 	self assert: (first meetFloor: signed issuer: first issuer) sequence equals: 8
+]
+
+{ #category : #helpers }
+TesseraConnectionsTest >> renew: someConnections epoch: anEpoch [
+	"The machine of someConnections, a voter, gets its credential at anEpoch, over its key."
+	| trust |
+	trust := someConnections trust.
+	trust
+		installIssuer: trust issuer signed
+		credential: (self credentialOf: trust machineId utf8Decoded roles: { self voter } epoch: anEpoch by: 'issuer')
+		key: trust keyName
+]
+
+{ #category : #tests }
+TesseraConnectionsTest >> testAChannelIsReplacedBeforeTheFloorEndsIt [
+	"§6.5.4, 'Ending': 'opens its channels again under its new credential'. A kept link (TesseraKeptLink) whose machine renews opens a second channel and closes the first once that one is open, so that it never has none; so it does where the other machine shows a later credential. The floor that passes the old ones closes nothing then."
+	| one two port kept greeted step first back |
+	one := self voters: 'node-1'.
+	two := self voters: 'node-2'.
+	port := self listen: two.
+	greeted := OrderedCollection new.
+	back := OrderedCollection new.
+	kept := TesseraKeptLink to: 'node-2' utf8Encoded port: port role: self voter peerRole: self voter over: one.
+	kept whenOpen: [ :link | greeted addLast: { link channel own epoch. link channel peer epoch } ].
+	step := [ :done | self stepUntil: [ | was |
+		was := kept isOpen.
+		kept stepAt: SystemClock monotonicMillis.
+		(was and: [ kept isOpen not ]) ifTrue: [ self fail: 'the kept link had no open channel' ].
+		self readAll: { kept links. one accepted. back asArray } of: { one. one. two }.
+		self framesOf: two.
+		done value ] ].
+	step value: [ kept isOpen ].
+	first := kept link.
+	self renew: one epoch: 5.
+	self assert: (one isBehind: first).
+	step value: [ kept link ~~ first ].
+	self assert: first isClosed.
+	self assert: greeted asArray equals: { { 4. 4 }. { 5. 4 } }.
+	self renew: two epoch: 5.
+	self deny: (one isBehind: kept link) description: 'node-1 has not heard of it'.
+	back add: (self link: two to: 'node-1' port: (self listen: one)).
+	step value: [ greeted size = 3 ].
+	self assert: greeted last equals: { 5. 5 }.
+	step value: [ two accepted size = 1 ].
+	{ one. two } do: [ :each | each trust meetFloor: (self floor: 9 epoch: 5 revoked: #()) issuer: each trust issuer ].
+	self assert: kept isOpen.
+	self deny: (one isBehind: kept link).
+	self assert: (one openCount = 2 and: [ two openCount = 2 ])
+]
+
+{ #category : #tests }
+TesseraConnectionsTest >> testAKeptLinkComesBack [
+	"The other machine ends the channel, and later nobody listens: a further attempt waits backoffMillis each time, and whoever holds the link is told of the next channel."
+	| one two port kept opened attempts |
+	one := self voters: 'node-1'.
+	two := self voters: 'node-2'.
+	port := self listen: two.
+	opened := OrderedCollection new.
+	attempts := OrderedCollection new.
+	kept := TesseraKeptLink to: 'node-2' utf8Encoded port: port role: self voter peerRole: self voter over: one.
+	kept whenOpen: [ :link | opened addLast: link ].
+	kept reporter: [ :why | attempts addLast: why ].
+	self stepUntil: [ kept stepAt: SystemClock monotonicMillis. opened size = 1 and: [ two accepted size = 1 ] ].
+	two accepted first close.
+	self stepUntil: [ self framesOf: one. one read: kept links do: [ :link :payload | self fail: 'nothing was sent' ]. kept stepAt: SystemClock monotonicMillis. opened size = 2 ].
+	self assert: opened first isClosed.
+	self assert: kept links equals: { opened last }.
+	kept close.
+	self assert: kept links isEmpty.
+	two close.
+	all remove: two.
+	kept stepAt: 1000000000.
+	self deny: kept isOpen.
+	kept stepAt: 1000000000 + TesseraKeptLink backoffMillis - 1.
+	self assert: attempts size equals: 1.
+	kept stepAt: 1000000000 + TesseraKeptLink backoffMillis.
+	self assert: attempts size equals: 2
+]
+
+{ #category : #helpers }
+TesseraConnectionsTest >> readAll: someLinks of: someConnections [
+	"Read the links of each of someConnections as a loop does in each pass, nothing being sent on them: one that has something and is not read keeps every wait from resting."
+	someConnections with: someLinks do: [ :its :links | its read: links do: [ :link :payload | self fail: 'nothing was sent' ] ]
+]
+
+{ #category : #tests }
+TesseraConnectionsTest >> testAPeerThatDoesNotReadHoldsNobodyUp [
+	"node-2 opens its channel and then reads nothing. Eight frames of 1 MiB are taken from node-1 at once, a frame to node-3 passes beside them, a kept link would leave further messages out; once node-2 reads again all eight arrive in order. Stopped anew, it ends alone after stallMicros."
+	| one two three slow quick began var got |
+	one := self voters: 'node-1'.
+	two := self voters: 'node-2'.
+	three := self voters: 'node-3'.
+	slow := self link: one to: 'node-2' port: (self listen: two).
+	quick := self link: one to: 'node-3' port: (self listen: three).
+	self stepUntil: [ slow isOpen and: [ quick isOpen and: [ two accepted size = 1 and: [ three accepted size = 1 ] ] ] ].
+	all remove: two.
+	began := SystemClock monotonicMillis.
+	1 to: 8 do: [ :i | self assert: (one write: (self bytes: 1048577 ending: i) to: slow) ].
+	self assert: slow isCrowded.
+	self assert: (one write: #[7] to: quick).
+	got := OrderedCollection new.
+	self stepUntil: [ got addAll: (self framesOf: three). got notEmpty ].
+	self assert: SystemClock monotonicMillis - began < 5000.
+	self assert: got asArray equals: { #[7] }.
+	all addLast: two.
+	got := OrderedCollection new.
+	self stepUntil: [ got addAll: (self framesOf: two). got size = 8 ].
+	1 to: 8 do: [ :i |
+		self assert: (got at: i) size equals: 1048577.
+		self assert: (got at: i) last equals: i ].
+	self deny: slow hasWaiting.
+	all remove: two.
+	1 to: 8 do: [ :i | one write: (self bytes: 1048577 ending: i) to: slow ].
+	one stepAt: one reading.
+	self assert: slow isOpen.
+	one stepAt: one reading + TesseraChannelLink stallMicros.
+	self assert: slow isClosed.
+	self assert: reports asArray equals: #('NetError: the peer took nothing for 10000 ms').
+	self assert: quick isOpen.
+	all addLast: two
+]
+
+{ #category : #tests }
+TesseraConnectionsTest >> testAPeerThatAsksAndDoesNotReadIsNotHeard [
+	"What waits for a peer that made its link holds its next requests back until it reads, and the requests that stand unread do not keep the loop from resting."
+	| one two link answers asked large began |
+	one := self voters: 'node-1'.
+	two := self voters: 'node-2'.
+	link := self link: one to: 'node-2' port: (self listen: two).
+	self stepUntil: [ link isOpen and: [ two accepted size = 1 ] ].
+	large := ByteArray new: 4194304.
+	asked := OrderedCollection new.
+	answers := OrderedCollection new.
+	1 to: 12 do: [ :i | one write: (ByteArray with: i) to: link ].
+	200 timesRepeat: [
+		all do: [ :each | each step ].
+		two read: two accepted do: [ :from :payload |
+			asked addLast: payload.
+			two write: large to: from ] ].
+	self assert: asked size < 12.
+	self assert: two accepted first isCrowded.
+	began := SystemClock monotonicMillis.
+	TesseraConnections wait: { two } millis: 100.
+	self assert: SystemClock monotonicMillis - began >= 90.
+	self stepUntil: [
+		two read: two accepted do: [ :from :payload |
+			asked addLast: payload.
+			two write: large to: from ].
+		one read: { link } do: [ :from :payload | answers addLast: payload size ].
+		answers size = 12 ].
+	self assert: asked size equals: 12.
+	self assert: reports isEmpty
+]
+
+{ #category : #helpers }
+TesseraConnectionsTest >> bytes: aSize ending: aByte [
+	| made |
+	made := ByteBuffer new: aSize.
+	made at: aSize put: aByte.
+	^ made asByteArray
 ]

@@ -1,10 +1,10 @@
 "I start one TESSERA node in a process of its own (the TESSERA session's TM3 design, slice 3c; under the identity authority's process since TM4's slice 4f4; over channels since TM7's slice 7d): manytalk run --project tessera --kernel corpus --build-dir <node>/build --data-dir <node>/data --keys-dir <node>/keys --no-step-limit --connect <the other nodes' peer ports>… --connect <the authority's port> --eval '(TesseraNodeMain node: 1 peerPorts: #(7401 7402 7403) clientPorts: #(7411 7412 7413) authorityPort: 7400) root: #TesseraStock classes: #(#TesseraStock); run', the operator's steps done first (TesseraTrustSetup). I am made with the node's id and the group's ports by node id, then told what else holds: the deployment's one home (root:classes:) or its homes (homes:), a gate run's scaled intervals (scaled:), the test journal's process that the homes dispatch to (journal:port:outboxQuota:), and whether a harness may read the group's log (givesEvidence:). Every node of a group is told the same.
 
-run opens the machine's trust store in the process's data directory and has the machine renew its credential, or enroll where it holds none that stands (TesseraCredentialKeeper startOn:suite:at:telling:; slice 7f, --secrets-dir <node>/secrets with the machine's enrollment secret); it does not start without one. It asks the identity authority, on the machine that the provisioning names, for the deployment's facts until it answers, or reads them from the copy it cached, so that a node starts again while the authority is down (deploymentFactsAt:machine:role:over:disk:; §7.2 L2386), and judges them; it does not start on facts of another deployment, where its machine is not voter <n> of the group, on a damaged cache, or where the continuous clock fails (hood item H13).
+run opens the machine's trust store in the process's data directory and has the machine renew its credential, or enroll where it holds none that stands (TesseraCredentialKeeper startOn:suite:at:telling:; slice 7f, --secrets-dir <node>/secrets with the machine's enrollment secret); it does not start without one. It asks the identity authority, on the machine that the provisioning names, for the deployment's facts, and with them for the credential that signs its statements, until it answers, or reads them from the copy it cached, so that a node starts again while the authority is down (deploymentFactsAt:machine:role:over:disk:; §7.2 L2386), and judges them; it does not start on facts of another deployment, where its machine is not voter <n> of the group, on a damaged cache, or where the continuous clock fails (hood item H13).
 
 From the facts it builds each home's configuration (configurationFromFacts:index:root:classes:trust:), which a caller's history header builds too (TesseraNodeCaller), and its voter's lease holder (holderFor:facts:suite:); it spawns the homes' replicas and starts its loop (TesseraNodeLoop) over a file store in the data directory (SystemData, hood item H5), listening on its peer port and holding its voter's lease from the authority.
 
-Two Tasks run beside the loop. One serves the callers on the client port (serve:group:trust:suite:port:evidence:, TesseraNodeServer) over connections and a trust of its own, built from what the store holds at the start: whatever a caller does to its channel, the voter's loop goes on. The other opens the homes: each is opened by whichever node leads first (TesseraHome openIfLeading), asked every 200 ms until this node's replica holds the root. 'tessera node <n> ready' goes on the Transcript once both listen; a node that cannot listen for its callers does not start. It runs until the process ends."
+Two Tasks run beside the loop. One serves the callers on the client port (serve:group:trust:suite:port:evidence:, TesseraNodeServer) over connections and a trust of its own, which the loop keeps equal to the machine's (TesseraSharedTrust; slice 7g): whatever a caller does to its channel, the voter's loop goes on. The other opens the homes: each is opened by whichever node leads first (TesseraHome openIfLeading), asked every 200 ms until this node's replica holds the root. 'tessera node <n> ready' goes on the Transcript once both listen; a node that cannot listen for its callers does not start. It runs until the process ends."
 Class {
 	#name : #TesseraNodeMain,
 	#superclass : #IdentityObject,
@@ -130,13 +130,14 @@ TesseraNodeMain class >> deploymentFactsAt: aPort machine: aMachineId role: aRol
 
 { #category : #'deployment facts' }
 TesseraNodeMain class >> facts: someFacts judgedBy: aTrust [
-	"someFacts, once they are of aTrust's deployment (TesseraAuthorityRefused otherwise) and the floor and the credential in them verify as the issuer's, the credential the identity authority's and standing (§6.5.5; TesseraTrustRefused otherwise). Their floor is met, and the one this machine then holds takes its place."
+	"someFacts, once they are of aTrust's deployment (TesseraAuthorityRefused otherwise) and the floor and the credential in them verify as the issuer's, the credential the identity authority's and standing (§6.5.5; TesseraTrustRefused otherwise). Their floor is met and the authority's credential held (takeAuthority:issuer:), and the floor and the newest credential of the authority that this machine then holds take their places: facts kept from before a rise go on naming the deployment."
 	someFacts first = aTrust deployment ifFalse: [
 		^ TesseraAuthorityRefused new signal: 'the facts are of deployment ' , someFacts first utf8Decoded printString , ', not of ' , aTrust deployment utf8Decoded printString ].
 	aTrust meetFloor: (someFacts at: 7) issuer: aTrust issuer.
-	((aTrust judge: (someFacts at: 6) issuer: aTrust issuer) hasRoleKind: 2 scope: nil)
-		ifFalse: [ ^ TesseraTrustRefused new signal: 'facts under a credential that is not the identity authority''s' ].
-	^ ((someFacts copyFrom: 1 to: 6) , { aTrust floor signed } , (someFacts copyFrom: 8 to: someFacts size)) asReadOnlyCopy
+	[ aTrust takeAuthority: (someFacts at: 6) issuer: aTrust issuer ]
+		on: TesseraTrustRefused
+		do: [ :e | aTrust authorities isEmpty ifTrue: [ e pass ] ifFalse: [ e return: false ] ].
+	^ ((someFacts copyFrom: 1 to: 5) , { aTrust authorities first signed. aTrust floor signed } , (someFacts copyFrom: 8 to: someFacts size)) asReadOnlyCopy
 ]
 
 { #category : #'deployment facts' }
@@ -173,13 +174,15 @@ TesseraNodeMain class >> replicaRoleOf: aTrust [
 ]
 
 { #category : #running }
-TesseraNodeMain class >> serve: someServed group: aGroupNumber trust: someTrustFacts suite: aSuite port: aPort evidence: aBoolean listening: aStorage [
-	"A node's callers, in the Task that evaluates me, until the process ends (TesseraNodeServer): someServed holds { replica. facts } for each home, someTrustFacts what the machine trusts and shows (TesseraMachineTrust facts). aStorage's cell says 1 once I listen."
-	| server |
+TesseraNodeMain class >> serve: someServed group: aGroupNumber trust: someEnds suite: aSuite port: aPort evidence: aBoolean listening: aStorage [
+	"A node's callers, in the Task that evaluates me, until the process ends (TesseraNodeServer): someServed holds { replica. facts } for each home, someEnds what the machine trusts and shows, now and later (TesseraSharedTrust ends). aStorage's cell says 1 once I listen."
+	| server shared |
+	shared := TesseraSharedTrust task: someEnds suite: aSuite.
 	server := TesseraNodeServer
 		homes: someServed
 		group: aGroupNumber
-		connections: (TesseraConnections trust: (TesseraMachineTrust suite: aSuite facts: someTrustFacts)).
+		connections: (TesseraConnections trust: shared first).
+	server eachPass: (shared at: 2).
 	server givesEvidence: aBoolean.
 	server listenOn: aPort.
 	aStorage at: 1 put: 1.
@@ -254,9 +257,9 @@ TesseraNodeMain >> run [
 { #category : #running }
 TesseraNodeMain >> runOn: aDisk suite: aSuite [
 	"Run the node over aDisk under aSuite (my class comment)."
-	| keeper trust connections facts configurations named base replicas served loop |
+	| keeper trust connections facts configurations named base replicas served loop shared |
 	SystemClock continuousMicros.
-	keeper := TesseraCredentialKeeper startOn: aDisk suite: aSuite at: authorityPort telling: [ :why | Transcript show: 'tessera node ' , id printString , ': ' , why; cr ].
+	keeper := TesseraCredentialKeeper startOn: aDisk suite: aSuite at: authorityPort staying: true telling: [ :why | Transcript show: 'tessera node ' , id printString , ': ' , why; cr ].
 	trust := keeper trust.
 	connections := keeper connections.
 	facts := self class deploymentFactsAt: authorityPort machine: keeper store issuerMachine role: (self class replicaRoleOf: trust) over: connections disk: aDisk.
@@ -283,7 +286,9 @@ TesseraNodeMain >> runOn: aDisk suite: aSuite [
 	journalPort isNil ifFalse: [ loop journal: journalMachine port: journalPort ].
 	loop listenOn: (peerPorts at: id).
 	loop peerPorts: peerPorts.
-	self startServing: served group: (facts at: 8) trust: trust facts suite: aSuite.
+	shared := TesseraSharedTrust of: trust.
+	loop sharing: shared.
+	self startServing: served group: (facts at: 8) trust: shared suite: aSuite.
 	Transcript show: 'tessera node ' , id printString , ' ready'; cr.
 	^ TesseraNodeLoop run: { loop }
 ]
@@ -299,16 +304,17 @@ TesseraNodeMain >> setNode: anId peerPorts: somePorts clientPorts: someClientPor
 ]
 
 { #category : #running }
-TesseraNodeMain >> startServing: someServed group: aGroupNumber trust: someTrustFacts suite: aSuite [
-	"Start the Task that serves the callers and the one that has the homes opened, and wait until the first listens; where it fails instead, so do I. The Tasks capture values alone."
-	| main port gives listening task |
+TesseraNodeMain >> startServing: someServed group: aGroupNumber trust: aSharedTrust suite: aSuite [
+	"Start the Task that serves the callers and the one that has the homes opened, and wait until the first listens; where it fails instead, so do I, and where one fails later, so does the loop's pass (TesseraSharedTrust watch:). The Tasks capture values alone."
+	| main port gives listening task someEnds |
+	someEnds := aSharedTrust ends.
 	main := self class.
 	port := clientPorts at: id.
 	gives := evidence.
 	listening := SharedStorage size: 1 initial: 0.
-	task := Task execute: [ main serve: someServed group: aGroupNumber trust: someTrustFacts suite: aSuite port: port evidence: gives listening: listening ].
+	task := Task execute: [ main serve: someServed group: aGroupNumber trust: someEnds suite: aSuite port: port evidence: gives listening: listening ].
 	[ (listening at: 1) = 0 ] whileTrue: [
 		task observation isPending ifFalse: [ ^ task value ].
 		SystemClock sleepMillis: 5 ].
-	Task execute: [ main open: someServed ]
+	aSharedTrust watch: task; watch: (Task execute: [ main open: someServed ])
 ]

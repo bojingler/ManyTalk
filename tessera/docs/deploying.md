@@ -39,8 +39,10 @@ manytalk run --project tessera --kernel corpus \
     --no-step-limit --eval "TesseraAuthorityMain runAuthority: 7400"
 ```
 
-It writes `tessera authority lease <L> ms, margin <M> ms, guard <G> ms` and then
-`tessera authority ready`. The deployment's genesis is in its journal already, from the operator's
+It writes `tessera authority lease <L> ms, margin <M> ms, guard <G> ms`, then
+`tessera authority rotation period <P> s, revocations <N>` and `tessera authority ready`. Started
+with `runAuthority: 7400 obeying: #('operator')`, it also carries out the acts of the operator whom
+that caller stands for ([below](#excluding-a-machine)). The deployment's genesis is in its journal already, from the operator's
 step `beginIssuer:…`: the group's voters `node-1` to `node-<voters>`, the lease's duration, the
 deployment's homes with their first reservations; every later act is recorded in its journal in its
 data directory before it is answered, and a restart replays the journal. It does not start where no
@@ -146,6 +148,9 @@ A machine that holds an **enrollment secret** asks the identity authority for it
 | the node | `takeIn: 'node-1.prov'` | |
 | authority | `forget: 'node-1.p1'` | |
 
+A machine's name is 1 to 100 letters, digits, dots, hyphens and underscores, and does not begin with
+a dot: files are named after it. The step refuses any other name and records nothing.
+
 Every process then gets its directory of secrets as well, the authority's process too:
 `--secrets-dir <secrets>`, beside `--keys-dir`. The authority derives each machine's secret from one
 **enrollment master secret** of its own, so it keeps none of them.
@@ -158,7 +163,7 @@ Every process then gets its directory of secrets as well, the authority's proces
 - **Watch the authority's lines.** `tessera authority: the machine node-1 is contested: …` says that
   somebody asked for that machine's credential with its secret and another key. If the machine
   itself runs well, its secret was seen by others; if it cannot start, somebody was faster. In both
-  cases the machine is to be excluded and provisioned again.
+  cases revoke the machine and provision it again ([below](#excluding-a-machine)).
 - **Keep the secret of an enrolled machine** where it is: the machine enrolls again on it, over the
   key it has.
 - **A lost master secret** stops nothing that runs. No machine can enroll until you make another
@@ -166,13 +171,62 @@ Every process then gets its directory of secrets as well, the authority's proces
 
 ### How a credential stays current
 
+A credential belongs to an **epoch**. The authority begins an epoch every 30 days (Appendix A), and
+the **floor**, the lowest epoch that anybody still accepts, follows one period behind: a credential
+is good for 30 to 60 days after a machine got it. Nobody has to do anything for it.
+
 Each process asks the authority for its machine's credential when it starts, and once every ten
 minutes after that (Appendix A, "Order check interval"; `TesseraCredentialKeeper`), on a channel
-that it opens for the purpose. While the authority is down it goes on with the credential it has,
-and asks again. If the authority refuses the credential, because the machine was away for longer
+that it opens for the purpose. A node, and the journal's process, stay on that channel, and the
+authority tells them of a new epoch or floor at once (TM7's slice 7g). They open their other
+channels again under the new credential, each beside the old one, which closes once the new one is
+open, so that a floor that rises interrupts nothing that is in reach. A caller's process asks again
+when it finds its credential refused. While the authority is down a process goes on with the
+credential it has, and asks again. If the authority refuses the credential, because the machine was away for longer
 than two periods of the deployment's keys, the machine enrolls again; for that it needs its secret.
 What stands in the way is on the process's standard output, once for each reason: `tessera node 1:
 the identity authority is not reached`.
+
+### Excluding a machine
+
+Whoever has a machine's key speaks as that machine. If a key may be in other hands, **revoke** the
+machine (§6.5.3, "Exclusion"; TM7's slice 7g): the authority signs a floor that names its
+credentials, every machine that hears of it closes its channels to it, and nothing more is issued to
+it. This takes a machine of the operator's own, admitted as a caller, `{ TesseraTrustRecords caller:
+'operator' utf8Encoded }`, and an authority started with `obeying: #('operator')`. Each act is a
+process on that machine, which prints what stands of the machine afterwards:
+
+```sh
+manytalk run --project tessera --kernel corpus \
+    --build-dir operator/build --data-dir operator/data \
+    --keys-dir operator/keys --secrets-dir operator/secrets --connect 7400 \
+    --eval "(TesseraAdministrator at: 7400) revoke: 'node-3'"
+```
+
+`revoked: machine node-3, number 1, disabled, credentials 0; floor 5 at epoch 2, issuing at epoch 3`
+
+| Act | When |
+|---|---|
+| `revoke: 'node-3'` | its key may be in other hands: it is out at once, wherever the new floor arrives |
+| `exclude: 'node-3'` | it leaves in good order: nothing more is issued, and its credentials fall with the epochs |
+| `expect: 'node-3' roles: { … }` | it is to come back, or its secret was seen: provisioned again under the next number |
+| `clearMark: 'node-3'` | it was contested, and you know why |
+| `stateOf: 'node-3'` | you want to see its number, its credentials and the floor |
+
+- **To bring a revoked node back**, ask for `expect:roles:`, which writes `node-3.prov` and the new
+  secret, `node-3.p2`, into the directories of the authority's machine; stop the node, carry the two
+  to it, run `takeIn: 'node-3.prov'` there, and start it. It makes a new key and keeps its log: it is
+  the same voter. The authority's process needs its `--secrets-dir` for this.
+- **A revoked voter counts as one that is down**: a group of three goes on with two, and stops if
+  another one ends. Bring it back soon.
+- **A restored backup or a copied disk** may hold a key that was used elsewhere: revoke the machine.
+- **At most 1,024 revocations** stand at a time (Appendix A). The authority begins an epoch early
+  when half of them are used, and a revocation that finds the list full raises the floor, which
+  empties it. The machines in reach have the next credential by then; the act waits for them, for ten
+  seconds at most. A machine that was away enrolls again when it returns.
+- **An act may be asked again**: `TesseraAdministrator` does so for a minute if the authority does
+  not answer, and it takes effect once. If `expect:roles:` is refused because its files could not be
+  written, make room for them and ask again: the machine keeps its number.
 
 ## Starting a group of three
 
@@ -192,8 +246,9 @@ manytalk run --project tessera --kernel corpus \
 ```
 
 and the same for nodes 2 and 3, with their own id, directories and grants. A node writes
-`tessera node <n> ready` once it listens on both ports, and runs until its process is stopped. What
-else a node is told stands before `; run`, the same for every node of the group.
+`tessera node <n> ready` once it listens on both ports, and runs until its process is stopped. If the
+part of it that serves the callers fails, the process ends with that error: start it again. What else
+a node is told stands before `; run`, the same for every node of the group.
 
 - **The machine** says which deployment a node belongs to. A node does not start on a machine that
   holds no credential which stands and cannot enroll, or whose name is not the one of voter `<n>`:
@@ -285,7 +340,11 @@ is such a caller, and it keeps what it sends and receives as the checker's histo
 - **A retry** goes under the same key wherever it is sent (§1.4): the new leader answers it from
   the record, never by running it again.
 - **A caller that runs for days** calls the keeper's `step` from time to time, after its
-  connections' `step`: that is what renews its machine's credential.
+  connections' `step`: that is what renews its machine's credential. One whose channels are refused
+  calls `refreshWithin:`, which asks at once.
+- **`SessionUnverified`** says that the home cannot verify the caller's session: the credential that
+  signed it fell under the floor. Ask the authority to state the session anew
+  (`TesseraAuthorityClient attest:as:`; §6.5.5) and send the request again under the same key.
 
 ## What survives a node's end
 
@@ -309,10 +368,15 @@ is such a caller, and it keeps what it sends and receives as the checker's histo
 
 - Loopback only: a deployment's processes run on one machine until TM7's connections between
   machines.
-- The deployment's keys do not change while it runs: the monthly change of credentials, the change
-  of a machine's key and a floor that excludes a machine come with TM7's next slices. Until then
-  every credential stands, a renewal answers the one the machine has, and a machine is excluded by
-  stopping everything.
+- A machine keeps its key pair as long as it is not provisioned again: changing it while the machine
+  runs (§6.5.3, "Rotation") comes with TM7's next slice.
+- An operator cannot change the roles of a machine that stands: revoke it, and expect it with the
+  other roles.
+- A node, the authority and the journal keep every floor they met in their trust journal, up to 54 KB
+  for each, which counts towards the data directory's quota.
+- A channel ends when the other machine takes nothing of what is sent to it for ten seconds, or when
+  more than 32 MiB wait for it; the machine that made it opens another. A caller whose answers wait
+  (1 MiB) is not heard until it reads them.
 - A caller closes its session at the authority's process (its wire's record 3; §1.5 L823); the
   homes learn of it by their own requests for certification over the same wire (record 4), at the
   interval a run's fourth scaled interval gives (TM6's slice 6k).

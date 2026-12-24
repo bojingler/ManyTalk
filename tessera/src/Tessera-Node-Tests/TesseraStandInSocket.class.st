@@ -1,8 +1,8 @@
-"I stand in for one end of a secured connection in tests of what is built above one (TesseraChannelLink): I answer the messages of NetSocket that its users send. pairNamed:chunk:handshake: makes the two ends, joined in memory: what one writes the other reads in pieces of at most chunk bytes, the carrier's handshake is done at an end once it was asked for it handshake times and both ends asked to be secured, and both answer the same exporter, a digest over the pair's name and the context. Nothing here waits, and nothing is secret."
+"I stand in for one end of a secured connection in tests of what is built above one (TesseraChannelLink): I answer the messages of NetSocket that its users send. pairNamed:chunk:handshake: makes the two ends, joined in memory: what one writes the other reads in pieces of at most chunk bytes, the carrier's handshake is done at an end once it was asked for it handshake times and both ends asked to be secured, and both answer the same exporter, a digest over the pair's name and the context. room: bounds what an end may send ahead of the other's reading. Nothing here waits, and nothing is secret."
 Class {
 	#name : #TesseraStandInSocket,
 	#superclass : #IdentityObject,
-	#instVars : [ 'peer', 'arrived', 'buffer', 'chunk', 'handshake', 'name', 'open', 'openedCount' ],
+	#instVars : [ 'peer', 'arrived', 'buffer', 'chunk', 'handshake', 'name', 'open', 'openedCount', 'room' ],
 	#category : 'Tessera-Node-Tests'
 }
 
@@ -110,4 +110,26 @@ TesseraStandInSocket >> tesseraPull: milliseconds [
 TesseraStandInSocket >> write: someBytes [
 	(open == true and: [ peer isOpen ]) ifFalse: [ ^ NetError signal: 'the connection is closed' ].
 	peer arrive: someBytes
+]
+
+{ #category : #writing }
+TesseraStandInSocket >> tesseraWrite: someBytes within: milliseconds [
+	"As NetSocket tesseraWrite:within:, with the room that room: gives."
+	| count |
+	(open == true and: [ peer isOpen ]) ifFalse: [ ^ NetError signal: 'the connection is closed' ].
+	count := room isNil ifTrue: [ someBytes size ] ifFalse: [ someBytes size min: ((room - peer arrivedSize) max: 0) ].
+	peer arrive: (someBytes copyFrom: 1 to: count).
+	^ count
+]
+
+{ #category : #writing }
+TesseraStandInSocket >> room: aCountOrNil [
+	"From now on my peer's connection holds at most aCountOrNil bytes that it has not read; nil for any number."
+	room := aCountOrNil
+]
+
+{ #category : #accessing }
+TesseraStandInSocket >> arrivedSize [
+	"How many bytes came that were not read."
+	^ arrived size
 ]

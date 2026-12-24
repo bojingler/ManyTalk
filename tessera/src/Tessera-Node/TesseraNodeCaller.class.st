@@ -1,16 +1,18 @@
 "I am a caller of a group of TESSERA nodes, in a process of its own granted their client ports (ports, by node id) and the identity authority's, and I keep what I send and receive as the checker's history (the branch's decision T27; tessera/docs/history-format.md).
 
-I speak as the machine whose trust store and keys this process's directories hold (ports:authorityPort:), over channels (§6.5.4; TM7's slice 7d). The machine is certified for several callers, each a role of its own: what one caller asks goes over a channel in that caller's role, to the authority (sessionFor:, closeAtAuthority:, a channel each time) and to the nodes (clientTo:as:, a channel for each caller and node, kept until it breaks); what concerns no caller, in the role of the first (callers). The deployment's facts, asked of the authority once (deployment), name the nodes' machines and give the configuration that the nodes built (configurationOf:root:classes:).
+I speak as the machine whose trust store and keys this process's directories hold (ports:authorityPort:), over channels (§6.5.4; TM7's slice 7d). The machine is certified for several callers, each a role of its own: what one caller asks goes over a channel in that caller's role, to the authority (sessionFor:, closeAtAuthority:, a channel each time) and to the nodes (clientTo:as:, a channel for each caller and node, kept until it breaks or its credentials are behind); what concerns no caller, in the role of the first (callers). The deployment's facts, asked of the authority once (deployment), name the nodes' machines and give the configuration that the nodes built (configurationOf:root:classes:).
 
 Every delivery (deliver:operation:request:to:as:) is recorded as an invocation at its node once there is a channel to it, and the answer, when one comes, as its reply; a delivery that finds no node is not recorded, since nothing reached the group. One sent on a channel whose other end had just gone stays an invocation without a reply, which the checker reads as it is: nobody knows what became of it. factsWithin: and sessionFor: ask for the home's facts and a caller's session (not recorded; sessions holds one statement per caller's name). submit:with:token:as:within: delivers a keyed request to the nodes in turn, following redirects, each delivery a fresh attempt under the same key (§1.4), until one answers with a recorded outcome; query:within: a strict query of the root until a node reads it; leader is the node that answered last with authority. submitWithoutReply:with:token:as: sends a request there and closes its channel without reading the answer: §8's lost reply, recorded as an invocation and a dropped reply. waitUntilGone:within: and waitUntilBack:within: note, for the reader, the end and the return of a node they see. writeHistory:configuration:entries: writes the history on the Transcript between a line '>>> tessera-history <name>' and a line '<<< tessera-history': the header from the deployment's configuration, my events in the order I saw them, then the committed entries a node gave (entriesFrom:), which it gives where it was told to (TesseraNodeMain givesEvidence:). A run whose nodes compact their logs collects the committed entries while it runs (collectEntriesFrom:, collected, merged by index), so that the history holds the whole log although a node's log begins after its base (TM4's slice 4g).
 
-The gate cases are class-side, each one's harness in crates/manytalk/tests/tessera_nodes.rs: decisiveCaseWithPorts:… TM3's gate, commitsWithPorts:authorityPort: the authority's outages, retirementCaseWithPorts:… a key that completes, retires and is answered retiredRequest and a session closed at the authority, stagingCaseWithPorts:… TM5's staging, drainCaseWithPorts:… §7.3's drain test.
+My machine's credential is refreshed when I find the channels refused (refresh, keeper:; slice 7g): I run no loop that would hear of it. Where a home cannot verify my session (SessionUnverified), because the floor refuses the credential that signed its statement, the authority states it anew (attestSessionOf:; §6.5.5, 'Re-attestation'), and the request goes out again under its key; attestations counts these.
+
+The gate cases are class-side, each one's harness in crates/manytalk/tests/tessera_nodes.rs: decisiveCaseWithPorts:… TM3's gate, commitsWithPorts:authorityPort: the authority's outages, retirementCaseWithPorts:… a key that completes, retires and is answered retiredRequest and a session closed at the authority, stagingCaseWithPorts:… TM5's staging, drainCaseWithPorts:… §7.3's drain test, floorCaseWithPorts:… a credential floor that rises under load.
 
 Several homes (TM5's slice 5i3, T52): atHome: names the home my deliveries go to from then on (TesseraNodeClient home:; home, nil for a node's first home), and my facts are then that home's, kept by home once factsWithin: has told them (homeFacts). Every invocation I record names its home, so that the run's history can be written in the format's version 3 (writeHistory:configurations:entries:). A request may declare objects of other homes for reading (submit:with:reading:token:as:within:, submitWithoutReply:with:reading:token:as:), its binding then carrying them (§1.2 rule 2); query:with:within: reads with arguments."
 Class {
 	#name : #TesseraNodeCaller,
 	#superclass : #IdentityObject,
-	#instVars : [ 'ports', 'connections', 'authorityMachine', 'authorityPort', 'deployment', 'clients', 'facts', 'sessions', 'leader', 'history', 'faults', 'deliveries', 'attempts', 'origin', 'collected', 'home', 'homeFacts' ],
+	#instVars : [ 'ports', 'connections', 'authorityMachine', 'authorityPort', 'deployment', 'clients', 'facts', 'sessions', 'leader', 'history', 'faults', 'deliveries', 'attempts', 'attestations', 'origin', 'collected', 'home', 'homeFacts', 'keeper', 'refreshedAt' ],
 	#category : 'Tessera-Node'
 }
 
@@ -345,6 +347,7 @@ TesseraNodeCaller >> submit: aSelector with: someArguments reading: someReferenc
 		(response notNil and: [ #(#committed #rejected #requestIdConflict #retiredRequest) includes: response kind ]) ifTrue: [
 			leader := node.
 			^ { node. response } ].
+		(self isUnattested: response) ifTrue: [ self attestSessionOf: aCallerName ].
 		node := self nodeAfter: node response: response.
 		SystemClock sleepMillis: 100 ].
 	^ nil
@@ -574,7 +577,9 @@ TesseraNodeCaller class >> ports: someClientPorts authorityPort: aPort [
 	"A caller of the nodes whose client ports someClientPorts lists by node id, under the identity authority on aPort, as the machine that this process's directories hold (TesseraCredentialKeeper startOn:suite:at:telling:), under TS-1."
 	| keeper |
 	keeper := TesseraCredentialKeeper startOn: SystemData suite: TesseraSignedSuite new at: aPort telling: [ :why | Transcript show: 'the caller: ' , why; cr ].
-	^ self new setPorts: someClientPorts connections: keeper connections authority: keeper store issuerMachine port: aPort
+	^ (self new setPorts: someClientPorts connections: keeper connections authority: keeper store issuerMachine port: aPort)
+		keeper: keeper;
+		yourself
 ]
 
 { #category : #'the gate' }
@@ -597,6 +602,9 @@ TesseraNodeCaller >> setPorts: someClientPorts connections: someConnections auth
 	faults := OrderedCollection new.
 	deliveries := 0.
 	attempts := 0.
+	attestations := 0.
+	keeper := nil.
+	refreshedAt := 0.
 	origin := SystemClock continuousMicros.
 	collected := Dictionary new.
 	homeFacts := Dictionary new
@@ -613,12 +621,16 @@ TesseraNodeCaller >> asking: aClient do: aBlock [
 			e return: nil ]
 ]
 
-{ #category : #channels }
+{ #category : #sessions }
 TesseraNodeCaller >> askAuthority: aBlock as: aCallerName [
 	"aBlock's answer over a channel of its own to the identity authority in the role of aCallerName; nil when no channel opens, it breaks, or the authority refuses."
 	| client |
-	client := TesseraAuthorityClient to: authorityMachine port: authorityPort role: (self roleOf: aCallerName) over: connections.
-	client isNil ifTrue: [ ^ nil ].
+	client := [ TesseraAuthorityClient to: authorityMachine port: authorityPort role: (self roleOf: aCallerName) over: connections ]
+		on: TesseraTrustRefused
+		do: [ :e | e return: nil ].
+	client isNil ifTrue: [
+		self refresh.
+		^ nil ].
 	^ [ [ aBlock value: client ] on: NetError, TesseraFrameError, TesseraAuthorityRefused do: [ :e | e return: nil ] ] ensure: [ client close ]
 ]
 
@@ -630,18 +642,23 @@ TesseraNodeCaller >> callers [
 
 { #category : #channels }
 TesseraNodeCaller >> clientTo: aNode as: aCallerName [
-	"My channel to node aNode in the role of aCallerName, opened now where I hold none that is open; nil when none opens."
+	"My channel to node aNode in the role of aCallerName, opened now where I hold none that is open, or where mine is behind (TesseraConnections isBehind:); nil when none opens, as where a floor passed my machine's credential, which is asked for anew then (refresh). My machine's credential is renewed on the way where that is due."
 	| key held client |
+	(keeper notNil and: [ keeper isDue ]) ifTrue: [ keeper refreshWithin: 5000 ].
 	key := aNode printString , ' ' , aCallerName.
 	held := clients at: key ifAbsent: [ nil ].
-	(held notNil and: [ held isClosed not ]) ifTrue: [ ^ held ].
-	client := TesseraNodeClient
-		to: ((self deployment at: 10) at: aNode)
-		port: (ports at: aNode)
-		role: (self roleOf: aCallerName)
-		peerRole: (TesseraTrustRecords replicaOfGroup: (self deployment at: 8))
-		over: connections.
-	client isNil ifFalse: [ clients at: key put: client ].
+	(held notNil and: [ held isClosed not ]) ifTrue: [
+		held isBehind ifFalse: [ ^ held ].
+		held close ].
+	client := [ TesseraNodeClient
+			to: ((self deployment at: 10) at: aNode)
+			port: (ports at: aNode)
+			role: (self roleOf: aCallerName)
+			peerRole: (TesseraTrustRecords replicaOfGroup: (self deployment at: 8))
+			over: connections ]
+		on: TesseraTrustRefused
+		do: [ :e | e return: nil ].
+	client isNil ifTrue: [ self refresh ] ifFalse: [ clients at: key put: client ].
 	^ client
 ]
 
@@ -726,4 +743,72 @@ TesseraNodeCaller >> closeChannelsTo: aNode [
 	self callers do: [ :each | | held |
 		held := clients removeKey: aNode printString , ' ' , each ifAbsent: [ nil ].
 		held isNil ifFalse: [ held close ] ]
+]
+
+{ #category : #sessions }
+TesseraNodeCaller >> attestSessionOf: aCallerName [
+	"A home did not accept the evidence of aCallerName's session, whose signer its machine does not know or its floor refuses by now: have the authority state it anew (§6.5.5, 'Re-attestation'), so that the next attempt under the same key carries that; whether it did."
+	| stated |
+	stated := self askAuthority: [ :client | client attest: (self sessionNumberOf: aCallerName) as: aCallerName ] as: aCallerName.
+	stated isNil ifTrue: [ ^ false ].
+	sessions at: aCallerName put: stated.
+	attestations := attestations + 1.
+	^ true
+]
+
+{ #category : #sessions }
+TesseraNodeCaller >> attestations [
+	"How many times a session of mine was stated anew (attestSessionOf:)."
+	^ attestations
+]
+
+{ #category : #sessions }
+TesseraNodeCaller >> isUnattested: aResponseOrNil [
+	"Whether the response says that the home did not accept the evidence of the session (§6.5.5; NotAdmitted(SessionUnverified))."
+	^ aResponseOrNil notNil and: [ aResponseOrNil kind = #notAdmitted and: [ aResponseOrNil text = #SessionUnverified ] ]
+]
+
+{ #category : #sessions }
+TesseraNodeCaller >> keeper: aKeeper [
+	"What keeps my machine's credential, over my connections; without one it lapses."
+	keeper := aKeeper
+]
+
+{ #category : #sessions }
+TesseraNodeCaller >> refresh [
+	"No channel of mine opened: a floor may have passed my machine's credential. Ask for one, at most once a second (TesseraCredentialKeeper refreshWithin:)."
+	| now |
+	keeper isNil ifTrue: [ ^ self ].
+	now := SystemClock monotonicMillis.
+	now - refreshedAt < 1000 ifTrue: [ ^ self ].
+	keeper refreshWithin: 5000.
+	refreshedAt := SystemClock monotonicMillis
+]
+
+{ #category : #'gate cases' }
+TesseraNodeCaller class >> floorCaseWithPorts: someClientPorts authorityPort: aPort signalPort: anotherPort root: aRootName classes: someNames [
+	"TM7's slice 7g, the caller's side of a floor that rises under load (TESSERA §6.5.3, 'The size of a floor statement' and 'Exclusion'; §6.4.3, 'A lease whose signer is refused'): alice adds one to the stock at every step, each under a key of its own, until the harness listens on anotherPort, which it does once its operator is through; every twentieth commit is a line. bob's session is issued at the beginning and used for the first time at the end, when the floor refuses what signed it: the authority states it anew. Then the count is read, and the history written. Answers how many commits were made, the count, how often a session was stated anew, and the longest time that one commit took."
+	| caller var made var longest late read entries |
+	caller := self ports: someClientPorts authorityPort: aPort.
+	(caller factsWithin: 120000) ifFalse: [ ^ 'no node told the root' ].
+	(#('alice' 'bob') allSatisfy: [ :each | caller sessionFor: each ]) ifFalse: [ ^ 'the authority issued no sessions' ].
+	made := 0.
+	longest := 0.
+	[ made > 0 and: [ made \\ 10 = 0 and: [ caller waitUntilJournal: anotherPort is: true within: 0 ] ] ] whileFalse: [ | began answer |
+		began := SystemClock monotonicMillis.
+		answer := caller submit: #replenish: with: #(1) token: 'tm7-floor-' , made printString as: 'alice' within: 60000.
+		(answer notNil and: [ answer last isCommitted ]) ifFalse: [ ^ 'the ' , (made + 1) printString , 'th commit was not made: ' , (self outcomeOfPair: answer) ].
+		longest := longest max: SystemClock monotonicMillis - began.
+		made := made + 1.
+		made \\ 20 = 0 ifTrue: [ Transcript show: 'floor: ' , made printString , ' commits, the longest ' , longest printString , ' ms'; cr ].
+		SystemClock sleepMillis: 40 ].
+	late := caller submit: #replenish: with: #(1) token: 'tm7-floor-late' as: 'bob' within: 60000.
+	(late notNil and: [ late last isCommitted ]) ifFalse: [ ^ 'the late session''s commit was not made: ' , (self outcomeOfPair: late) ].
+	read := caller query: #count within: 30000.
+	read isNil ifTrue: [ ^ 'no node answered the read' ].
+	caller collectEntriesFrom: read first.
+	entries := caller collectedEntries.
+	entries isNil ifTrue: [ ^ 'the log kept has a gap: ' , caller collectedSummary ].
+	caller writeHistory: 'tm7-floor' configuration: (caller configurationOf: 1 root: aRootName classes: someNames) entries: entries.
+	^ 'the floor rose: ' , (made + 1) printString , ' commits, read ' , (read at: 2) result printString , ', sessions stated anew ' , caller attestations printString , ', the longest commit ' , longest printString , ' ms'
 ]

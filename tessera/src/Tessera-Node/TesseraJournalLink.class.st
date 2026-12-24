@@ -1,6 +1,6 @@
 "I carry the calls of a node's homes to one role of the non-production journal's process, the test journal or the test recipient (TesseraJournalLoop; TM6's slice 6k2), over a channel to that role (§6.5.4; TM7's slice 7d); a node's loop holds one of me for each (TesseraNodeLoop journal:port:) and runs me in its passes, never waiting.
 
-A home's call { home. target. operation. arguments. token. attempt } (TesseraHome ask:of:with:ids:attempt:, through its port's wantDispatch:) goes as a frame on my channel (TesseraJournalWire). Where I hold none I make one, once the backoff since the last attempt has passed; a call made while it opens waits for it, and is answered #(#unavailable) where it never opens or nobody took the connection: the call never left, and no journal saw it. Each pass I read the answers that came, at most sixteen, and give each to the home it names ({ token. answer }, as TesseraHome worldDispatched: takes it); an answer to no call of mine ends the channel. When my channel ends, every call outstanding on it is answered #(#lost): it may have taken effect at the journal, whose note says what it answered, and the leader backs off or reports the outcome unknown as it does for a lost answer (§6.4.5). So every call is answered once, and no effect stays busy at its leader. An answer a home's full mailbox refuses is kept and given again in the next pass."
+A home's call { home. target. operation. arguments. token. attempt } (TesseraHome ask:of:with:ids:attempt:, through its port's wantDispatch:) goes as a frame on my channel (TesseraJournalWire). Where I hold none I make one, once the backoff since the last attempt has passed; a call made while it opens waits for it, and is answered #(#unavailable) where it never opens or nobody took the connection: the call never left, and no journal saw it. Each pass I read the answers that came, at most sixteen, and give each to the home it names ({ token. answer }, as TesseraHome worldDispatched: takes it); an answer to no call of mine ends the channel. When my channel ends, every call outstanding on it is answered #(#lost): it may have taken effect at the journal, whose note says what it answered, and the leader backs off or reports the outcome unknown as it does for a lost answer (§6.4.5). So every call is answered once, and no effect stays busy at its leader. A channel that is behind the credentials of the two machines (TesseraConnections isBehind:; slice 7g) takes no further call and is replaced once the last call on it is answered (isDraining), before the floor ends it. An answer a home's full mailbox refuses is kept and given again in the next pass."
 Class {
 	#name : #TesseraJournalLink,
 	#superclass : #IdentityObject,
@@ -67,14 +67,20 @@ TesseraJournalLink >> dropFor: aLoop [
 
 { #category : #calls }
 TesseraJournalLink >> readFor: aLoop [
-	"The answers a full mailbox refused before, then those that came, each to the home it names; then the end of my channel, if it ended."
+	"The answers a full mailbox refused before, then those that came, each to the home it names; then the end of my channel, if it ended, or its replacement, once it is drained (isDraining)."
 	| kept |
 	kept := undelivered.
 	undelivered := OrderedCollection new.
 	kept do: [ :each | self answer: each for: aLoop ].
 	link isNil ifTrue: [ ^ self ].
 	connections read: { link } do: [ :its :payload | self answered: payload for: aLoop ].
-	link isClosed ifTrue: [ self dropFor: aLoop ]
+	link isClosed ifTrue: [ ^ self dropFor: aLoop ].
+	(outstanding isEmpty and: [ self isDraining ]) ifTrue: [
+		self close.
+		retryAt := 0.
+		waiting isEmpty ifFalse: [
+			self connectFor: aLoop.
+			link isNil ifTrue: [ self dropFor: aLoop ] ] ]
 ]
 
 { #category : #calls }
@@ -117,10 +123,16 @@ TesseraJournalLink >> status [
 
 { #category : #calls }
 TesseraJournalLink >> want: aRequest for: aLoop [
-	"Take a home's call { home. target. operation. arguments. token. attempt }: sent now where my channel is open, kept while it opens, and answered #(#unavailable) at once where I have none and make none."
+	"Take a home's call { home. target. operation. arguments. token. attempt }: sent now where my channel is open, kept while it opens or drains, and answered #(#unavailable) at once where I have none and make none."
 	(link notNil and: [ link isClosed ]) ifTrue: [ self dropFor: aLoop ].
 	link isNil ifTrue: [ self connectFor: aLoop ].
 	link isNil ifTrue: [ ^ self answer: { aRequest first. aRequest at: 5. #(#unavailable) } for: aLoop ].
-	link isOpen ifTrue: [ ^ self send: aRequest ].
+	(link isOpen and: [ self isDraining not ]) ifTrue: [ ^ self send: aRequest ].
 	waiting add: aRequest
+]
+
+{ #category : #channel }
+TesseraJournalLink >> isDraining [
+	"Whether my channel is behind (TesseraConnections isBehind:) and will be opened again as soon as every call outstanding on it is answered: no call is lost for it, and none goes out on it any more."
+	^ link notNil and: [ link isOpen and: [ connections isBehind: link ] ]
 ]

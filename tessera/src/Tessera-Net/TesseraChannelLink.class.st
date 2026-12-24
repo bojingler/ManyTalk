@@ -4,15 +4,17 @@ stepAt: moves the opening on as far as the bytes that arrived allow, and answers
 
 Once I am open, nextPayload and write: carry the frames of the wire (TesseraFrames), and channel says who the peer is and in which role it speaks. Before that both refuse. meetFloor: closes me where a floor just installed refuses the peer's credential or the one this machine opened me with; what had arrived and was not read is gone with me. close gives my place back.
 
-Reading waits for nothing where somebody watches my connection with others (watched, then arrived whenever it has something): I then ask the connection for bytes only after arrived, once, and again only behind a large piece, which is seldom the last. Nobody watching, I ask each time, for a millisecond at most. openWithin: and nextPayloadWithin: wait, for a client that has nothing else to do.
+Writing waits for nobody either. What my connection does not take at once stays with me in order (send:), and my owner's passes send it on (flushAt:); a peer that takes nothing of it for stallMicros, and a frame beyond waitingMaximum, end me. isCrowded says that enough waits for a sender with a choice to leave a message out, and for my owner not to hear a peer's next request. A byte counts as taken once the connection has sealed it.
 
-A machine asks the issuer to certify its key on a connection of the same kind, which never opens (§6.5.3, 'Enrollment'): with a TesseraKeyAsking in the place of the opening I send its request, give it the answer and close (isDone), and at the identity authority's door a desk answers such a request in place of an opening message. Such a connection is pending for as long as it lasts, takes no place in the pools and carries nothing else.
+Reading waits for nothing where somebody watches my connection with others (watched, then arrived whenever it has something): I then ask the connection for bytes only after arrived, once, and again only behind a large piece, which is seldom the last. Nobody watching, I ask each time, for a millisecond at most. openWaiting, answerWaiting and nextPayloadWithin: wait, for a client that has nothing else to do.
+
+A machine asks the issuer to certify its key on a connection of the same kind, which never opens (§6.5.3, 'Enrollment'): with a TesseraKeyAsking in the place of the opening I send its request, give it the answer and close (isDone), and at the identity authority's door a desk answers such a request in place of an opening message; there I close after the asker, or at the opening deadline, so that the answer leaves whole. Such a connection is pending for as long as it lasts, takes no place in the pools and carries nothing else.
 
 Every failure is a TesseraTrustRefused, a TesseraFrameError or a NetError, on which my owner closes me and sends nothing. My socket is a NetSocket, or whatever answers its messages."
 Class {
 	#name : #TesseraChannelLink,
 	#superclass : #IdentityObject,
-	#instVars : [ 'socket', 'opening', 'pools', 'deadline', 'secured', 'length', 'channel', 'reader', 'closed', 'ready', 'whenOpen', 'rekeyedAt', 'failure', 'paused', 'desk', 'done' ],
+	#instVars : [ 'socket', 'opening', 'pools', 'deadline', 'secured', 'length', 'channel', 'reader', 'closed', 'ready', 'whenOpen', 'rekeyedAt', 'failure', 'paused', 'desk', 'done', 'waiting', 'waitingSize', 'movedAt' ],
 	#category : 'Tessera-Net'
 }
 
@@ -124,6 +126,9 @@ TesseraChannelLink >> setSocket: aSocket opening: anOpening pools: somePools at:
 	paused := false.
 	desk := nil.
 	done := false.
+	waiting := OrderedCollection new.
+	waitingSize := 0.
+	movedAt := nil.
 	socket secureAs: (opening side = 0 ifTrue: [ #initiator ] ifFalse: [ #responder ])
 ]
 
@@ -134,36 +139,41 @@ TesseraChannelLink >> socket [
 
 { #category : #opening }
 TesseraChannelLink >> stepAt: aReading [
-	"Move the opening on, the monotonic timer reading aReading; the open channel, or nil while the opening is under way, and after a connection on which a key was asked for has ended (isDone). My class comment names the failures."
+	"Move the opening on, the monotonic timer reading aReading; the open channel, or nil while the opening is under way, and on a connection on which a key was asked for (isDone). My class comment names the failures."
 	| body |
 	closed ifTrue: [ ^ NetError signal: 'the link is closed' ].
 	channel isNil ifFalse: [ ^ channel ].
+	done ifTrue: [ ^ self leaveAt: aReading ].
 	(self isLateAt: aReading) ifTrue: [ ^ TesseraTrustRefused new signal: 'an opening not done at the opening deadline' ].
 	secured ifFalse: [
 		socket isSecured ifFalse: [
 			ready isNil ifFalse: [ ready := false ].
 			^ nil ].
 		secured := true.
-		opening side = 0 ifTrue: [ socket write: opening message ] ].
+		opening side = 0 ifTrue: [ self send: opening message ] ].
 	body := self nextOpeningMessage.
 	body isNil ifTrue: [ ^ nil ].
 	(opening side = 1 and: [ socket available > 0 ]) ifTrue: [ ^ TesseraTrustRefused new signal: 'bytes behind an opening message that is not answered yet' ].
 	(desk notNil and: [ desk isRequest: body ]) ifTrue: [
-		socket write: (desk answer: body exporter: [ :context | socket exporterFor: context ]).
-		^ self finish ].
+		self send: (desk answer: body exporter: [ :context | socket exporterFor: context ]).
+		done := true.
+		^ nil ].
 	opening receive: body.
-	opening channel isNil ifTrue: [ ^ self finish ].
+	opening channel isNil ifTrue: [
+		done := true.
+		self close.
+		^ nil ].
 	self openWith: opening channel.
-	opening side = 1 ifTrue: [ socket write: opening message ].
+	opening side = 1 ifTrue: [ self send: opening message ].
 	whenOpen isNil ifFalse: [ whenOpen value: self ].
 	^ channel
 ]
 
 { #category : #messages }
 TesseraChannelLink >> write: aPayload [
-	"Send aPayload as one frame. TesseraTrustRefused while I am not open."
+	"Send aPayload as one frame, waiting for the peer hardly at all (send:). TesseraTrustRefused while I am not open; TesseraFrameError for a payload beyond the frame bound."
 	self isOpen ifFalse: [ ^ TesseraTrustRefused new signal: 'a protocol message on a link that is not open' ].
-	TesseraFrames write: aPayload on: socket
+	self send: (TesseraFrames frameOf: aPayload)
 ]
 
 { #category : #watching }
@@ -234,8 +244,7 @@ TesseraChannelLink >> whenOpen: aBlock [
 TesseraChannelLink >> openWaiting [
 	"Step until my channel is open, waiting for the peer, and answer it; a failure, the opening deadline among them, closes me and is signalled. For a client with nothing else to do."
 	^ [ | var opened |
-		[ (opened := self stepAt: SystemClock monotonicMillis * 1000) isNil ] whileTrue: [
-			NetSocket readyAmong: { socket } timeoutMillis: 100 ].
+		[ (opened := self stepAt: SystemClock monotonicMillis * 1000) isNil ] whileTrue: [ self restAtMost: 100 ].
 		opened ] ifCurtailed: [ self close ]
 ]
 
@@ -247,7 +256,7 @@ TesseraChannelLink >> nextPayloadWithin: milliseconds [
 	[ (payload := self nextPayload) isNil ] whileTrue: [ | left |
 		left := limit - SystemClock monotonicMillis.
 		left > 0 ifFalse: [ ^ NetError signal: 'no frame within ' , milliseconds printString , ' ms' ].
-		NetSocket readyAmong: { socket } timeoutMillis: left ].
+		self restAtMost: left ].
 	^ payload
 ]
 
@@ -301,17 +310,9 @@ TesseraChannelLink >> resume [
 	self lookAgain
 ]
 
-{ #category : #opening }
-TesseraChannelLink >> finish [
-	"One request to certify a key and its answer have passed: that is all that such a connection carries (§6.5.3, 'What enrollment does not open')."
-	done := true.
-	self close.
-	^ nil
-]
-
 { #category : #testing }
 TesseraChannelLink >> isDone [
-	"Whether I carried a request to certify a key and its answer, and closed for that reason and no other."
+	"Whether a request to certify a key and its answer passed on me, which opens no channel: the asker has closed then, the answering side closes after it (leaveAt:)."
 	^ done
 ]
 
@@ -326,11 +327,92 @@ TesseraChannelLink >> answerWaiting [
 	"Step until the key I ask for was answered and I closed, waiting for the peer; a failure, the opening deadline among them, closes me and is signalled. For a machine with nothing else to do."
 	[
 		[ self stepAt: SystemClock monotonicMillis * 1000.
-		closed ] whileFalse: [ NetSocket readyAmong: { socket } timeoutMillis: 100 ] ] ifCurtailed: [ self close ]
+		closed ] whileFalse: [ self restAtMost: 100 ] ] ifCurtailed: [ self close ]
 ]
 
 { #category : #'instance creation' }
 TesseraChannelLink class >> ask: aSocket with: anAsking at: aReading [
 	"The link over aSocket, which this machine just connected, on which anAsking (TesseraKeyAsking), told what to ask, asks the issuer to certify a key. It opens no channel and takes no place in the pools."
 	^ self new setSocket: aSocket opening: anAsking pools: nil at: aReading
+]
+
+{ #category : #bounds }
+TesseraChannelLink class >> patienceMillis [
+	"How long a frame may be waited for where nothing waits before it: a large one leaves in one go when the peer reads, and a peer that does not read costs this once."
+	^ 10
+]
+
+{ #category : #bounds }
+TesseraChannelLink class >> stallMicros [
+	"How long a peer may take nothing of what waits for it before the link ends: 10 s, as long as an opening may last."
+	^ 10000000
+]
+
+{ #category : #bounds }
+TesseraChannelLink class >> crowdedBytes [
+	"From how many waiting bytes on a link is crowded (isCrowded): 1 MiB."
+	^ 1048576
+]
+
+{ #category : #bounds }
+TesseraChannelLink class >> waitingMaximum [
+	"The most bytes that wait on a link: 32 MiB, two of the largest frames. One more frame ends it."
+	^ 33554432
+]
+
+{ #category : #sending }
+TesseraChannelLink >> send: someBytes [
+	"Send someBytes behind whatever waits: what the connection does not take now goes out in my owner's next passes (flushAt:). NetError where the connection ended, or where more would wait than waitingMaximum."
+	| sent |
+	waitingSize + someBytes size > self class waitingMaximum ifTrue: [ ^ NetError signal: 'the peer leaves more waiting than a link holds' ].
+	sent := waitingSize = 0
+		ifTrue: [ socket tesseraWrite: someBytes within: self class patienceMillis ]
+		ifFalse: [ 0 ].
+	sent + 1 to: someBytes size by: 262144 do: [ :start |
+		waiting addLast: (someBytes copyFrom: start to: (start + 262143 min: someBytes size)) ].
+	waitingSize := waitingSize + someBytes size - sent
+]
+
+{ #category : #sending }
+TesseraChannelLink >> flushAt: aReading [
+	"Send what waits as far as the connection takes it now, the monotonic timer reading aReading. NetError where the connection ended, or where it has taken nothing for stallMicros."
+	waitingSize = 0 ifTrue: [ ^ self ].
+	movedAt isNil ifTrue: [ movedAt := aReading ].
+	[ waiting isEmpty ] whileFalse: [ | piece sent |
+		piece := waiting removeFirst.
+		sent := socket tesseraWrite: piece within: 0.
+		sent > 0 ifTrue: [
+			movedAt := aReading.
+			waitingSize := waitingSize - sent ].
+		sent = piece size ifFalse: [
+			waiting addFirst: (piece copyFrom: sent + 1 to: piece size).
+			aReading - movedAt >= self class stallMicros ifTrue: [ ^ NetError signal: 'the peer took nothing for ' , (self class stallMicros // 1000) printString , ' ms' ].
+			^ self ] ].
+	movedAt := nil
+]
+
+{ #category : #sending }
+TesseraChannelLink >> hasWaiting [
+	"Whether something of mine waits for the peer to take it."
+	^ waitingSize > 0
+]
+
+{ #category : #sending }
+TesseraChannelLink >> isCrowded [
+	"Whether so much waits that nothing should be added that can be left out (crowdedBytes)."
+	^ waitingSize >= self class crowdedBytes
+]
+
+{ #category : #sending }
+TesseraChannelLink >> restAtMost: milliseconds [
+	"Send what waits, then rest until my connection has something, at most milliseconds, and only a moment while something waits still. For a client with nothing else to do."
+	self flushAt: SystemClock monotonicMillis * 1000.
+	NetSocket readyAmong: { socket } timeoutMillis: (self hasWaiting ifTrue: [ milliseconds min: 5 ] ifFalse: [ milliseconds ])
+]
+
+{ #category : #opening }
+TesseraChannelLink >> leaveAt: aReading [
+	"I answered a request to certify a key, which is all that such a connection carries (§6.5.3, 'What enrollment does not open'). The asker ends it once it has the answer: close at its end, at anything more it sends, and at the opening deadline. Closed at once, I could cut the answer short where the connection has not taken all of it."
+	((self isLateAt: aReading) or: [ (self tesseraPull: 1) ~= #none ]) ifTrue: [ self close ].
+	^ nil
 ]

@@ -6,7 +6,9 @@ provisionRootKey:deployment:lineage:machine:issuerMachine:number: is what an ope
 
 enrollmentOver: is the request for this machine's credential in band (§6.5.3, 'Enrollment'; slice 7f), under the enrollment secret that the operator carried here, whose name is secretName, and over keyToEnroll: the pair of the last credential held under this provisioning number, or before the first enrollment one made for it. TesseraCredentialKeeper asks, when a process starts and as long as it runs.
 
-My records: TPRV [110, suite, rootKey, deployment, lineage, machine, issuerMachine, provisioning]; TKEY [111, keyName, publicKey]; TISS [112, signedIssuer], before the first floor or credential under another issuer than the last; TFLR [113, signedFloor]; TCRE [114, signedCredential, keyName]."
+My records: TPRV [110, suite, rootKey, deployment, lineage, machine, issuerMachine, provisioning]; TKEY [111, keyName, publicKey]; TISS [112, signedIssuer], before the first floor or credential under another issuer than the last; TFLR [113, signedFloor]; TCRE [114, signedCredential, keyName]; TAUT [115, signedCredential], a credential of the identity authority's machine, by which the authority's statements are verified (§6.5.5), whichever of its credentials signed them while the floor accepts it.
+
+A floor is recorded whole, 54 KB at the bound of 1,024 revocations, so the journal grows with every statement that the issuer signs."
 Class {
 	#name : #TesseraTrustStore,
 	#superclass : #IdentityObject,
@@ -32,6 +34,7 @@ TesseraTrustStore >> apply: aRecord [
 	number = 114 ifTrue: [
 		enrolledKey := (aRecord at: 3) utf8Decoded.
 		^ trust installIssuer: signedIssuer credential: (aRecord at: 2) key: (aRecord at: 3) utf8Decoded ].
+	number = 115 ifTrue: [ ^ trust takeAuthority: (aRecord at: 2) issuer: (trust issuerFrom: signedIssuer) ].
 	^ TesseraLogFault new signal: 'no record of a trust store ' , number printString
 ]
 
@@ -144,6 +147,7 @@ TesseraTrustStore >> record: installed [
 		journal append: { 112. its }.
 		signedIssuer := its ].
 	installed first == #floor ifTrue: [ ^ journal append: { 113. installed at: 3 } ].
+	installed first == #authority ifTrue: [ ^ journal append: { 115. installed at: 3 } ].
 	journal append: { 114. installed at: 3. (installed at: 4) utf8Encoded }.
 	enrolledKey := installed at: 4
 ]

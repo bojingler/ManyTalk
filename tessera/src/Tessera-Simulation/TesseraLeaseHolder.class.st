@@ -1,12 +1,12 @@
-"I hold a voter's lease of fencing mechanism 3 (§6.4.3; Appendix A, Leases; TM4's slice 4f2): a plain object, one per voter incarnation, which a simulated world or a node's loop owns and hands to the voter as its fence (TesseraRaftNode). I know my machine ID (TS-STMT-04's form, node-<n>), my group's number (1), my lineage's serving epoch, the trust suite and the authority's credential and floor, by which I verify a grant; and my timer's reading in microseconds: the world's per-node timer, which my owner gives me (now:), or in a node's process a timer I read afresh whenever I am asked about my lease or told of a validation (timer:, a block answering the clock that counts through sleep, hood item H13, T43; TM4's slice 4f4), so that a validation is measured when it happens (L2708) and a suspension counts as elapsed time (L1695, L3333). A restart of my process keeps no lease (L1696's 'need not'): my owner makes a new holder.
+"I hold a voter's lease of fencing mechanism 3 (§6.4.3; Appendix A, Leases; TM4's slice 4f2): a plain object, one per voter incarnation, which a simulated world or a node's loop owns and hands to the voter as its fence (TesseraRaftNode). I know my machine ID (TS-STMT-04's form, node-<n>), my group's number (1), my lineage's serving epoch, the trust suite, the floor and the authority's credentials that stand, by which I verify a grant, whichever of them signed it (floor:credentials:; TM7's slice 7g); and my timer's reading in microseconds: the world's per-node timer, which my owner gives me (now:), or in a node's process a timer I read afresh whenever I am asked about my lease or told of a validation (timer:, a block answering the clock that counts through sleep, hood item H13, T43; TM4's slice 4f4), so that a validation is measured when it happens (L2708) and a suspension counts as elapsed time (L1695, L3333). A restart of my process keeps no lease (L1696's 'need not'): my owner makes a new holder.
 
-requestDue answers the request to send now, { machine. group. request }, or nil: a new one when I hold no live lease or when no more than the margin M remains of it (L3333), and the same request again, its ID unchanged, on Appendix A's client backoff (50 ms doubling to 5 s, L3310) while it is unanswered — until it has been outstanding for a whole lease since its first sending, when a grant of it could never be live and a new request takes its place (TM4's slice 4f3). nextDueReading answers the reading at which requestDue will next answer one, so that my owner can wake me then. A request's ID is the first 16 bytes of C over [machine, group, bootNonce, counter], unique for my life (the TESSERA session's decision on 4f's Q1: the boot nonce is the world's incarnation number, or a process's wall clock at its start); its first sending's reading is taken once, and a repeat never moves it (L1693, L1706). take: verifies a statement the authority answered (type 13, signed by its credential as role 2 and not refused by its floor, subject group mine, body holder mine, its request one I sent, fence [7, servingEpoch]), and keeps the grant whose end — the first sending plus its duration — is the latest; an answer to a request I do not know, or one that fails verification, is ignored. isLive is true while I hold a lease and my timer shows less than its duration since the request's first sending (L1709: on a timer that has counted without a break since then); remaining answers how much is left. A suite or a floor I am given anew re-verifies the lease I hold and drops it when refused (L2395's rule, through TS-0's refusal; T38). measureFromLastSending: is a broken variant for the tests (§7.6 L2715): it measures from the last sending instead, which the run's oracle must catch.
+requestDue answers the request to send now, { machine. group. request }, or nil: a new one when I hold no live lease or when no more than the margin M remains of it (L3333), and the same request again, its ID unchanged, on Appendix A's client backoff (50 ms doubling to 5 s, L3310) while it is unanswered — until it has been outstanding for a whole lease since its first sending, when a grant of it could never be live and a new request takes its place (TM4's slice 4f3). nextDueReading answers the reading at which requestDue will next answer one, so that my owner can wake me then. A request's ID is the first 16 bytes of C over [machine, group, bootNonce, counter], unique for my life (the TESSERA session's decision on 4f's Q1: the boot nonce is the world's incarnation number, or a process's wall clock at its start); its first sending's reading is taken once, and a repeat never moves it (L1693, L1706). take: verifies a statement the authority answered (type 13, signed under a credential I know as role 2 and not refused by the floor, subject group mine, body holder mine, its request one I sent, fence [7, servingEpoch]), and keeps the grant whose end — the first sending plus its duration — is the latest; an answer to a request I do not know, or one that fails verification, is ignored. isLive is true while I hold a lease and my timer shows less than its duration since the request's first sending (L1709: on a timer that has counted without a break since then); remaining answers how much is left. A suite or a floor I am given anew re-verifies the lease I hold and drops it when refused (L2395's rule, through TS-0's refusal; T38); requestDue then answers a new request at once (§6.4.3 L1711). measureFromLastSending: is a broken variant for the tests (§7.6 L2715): it measures from the last sending instead, which the run's oracle must catch.
 
 My voter tells me of every validation (validated:, with what it made eligible), which I keep with my timer's reading and my lease's request until my owner takes them (takeValidations), for a world's oracle (TM4's slice 4f3): every validation must fall before its grant's guard ends on the authority's clock (L2708, L2715)."
 Class {
 	#name : #TesseraLeaseHolder,
 	#superclass : #IdentityObject,
-	#instVars : [ 'machine', 'group', 'servingEpoch', 'suite', 'credential', 'floor', 'bootNonce', 'counter', 'reading', 'requests', 'lease', 'fromLastSending', 'validations', 'timer' ],
+	#instVars : [ 'machine', 'group', 'servingEpoch', 'suite', 'credentials', 'floor', 'bootNonce', 'counter', 'reading', 'requests', 'lease', 'fromLastSending', 'validations', 'timer' ],
 	#category : 'Tessera-Simulation'
 }
 
@@ -115,7 +115,7 @@ TesseraLeaseHolder >> setMachine: aMachineId group: aGroupNumber servingEpoch: a
 	group := aGroupNumber.
 	servingEpoch := anEpoch.
 	suite := aSuite.
-	credential := TesseraCredential fromSigned: someCredentialBytes.
+	credentials := { TesseraCredential fromSigned: someCredentialBytes }.
 	floor := TesseraFloor fromSigned: someFloorBytes.
 	bootNonce := aNonce.
 	counter := 0.
@@ -153,11 +153,11 @@ TesseraLeaseHolder >> take: someStatementBytes [
 
 { #category : #grants }
 TesseraLeaseHolder >> verifies: aStatement [
-	"Whether aStatement is a lease of mine: type 13, signed by the authority's credential as role 2 and not refused by its floor under my suite (R9.3; TesseraStatement verifiedWith:signer:floor:roleKind:), subject group mine, body holder mine, fence [7, servingEpoch]."
-	| record |
-	record := aStatement record.
-	(record at: 5) = 13 ifFalse: [ ^ false ].
-	[ aStatement verifiedWith: suite signer: credential floor: floor roleKind: 2 ] on: TesseraTrustRefused do: [ :e | ^ false ].
+	"Whether aStatement is a lease of mine: type 13, signed as role 2 under the credential it names, one of the authority's that I know, and not refused by my floor under my suite (R9.3; TesseraStatement verifiedWith:signer:floor:roleKind:), subject group mine, body holder mine, fence [7, servingEpoch]."
+	| signer |
+	aStatement statementType = 13 ifFalse: [ ^ false ].
+	signer := credentials detect: [ :each | each identity = aStatement signerIdentity ] ifNone: [ ^ false ].
+	[ aStatement verifiedWith: suite signer: signer floor: floor roleKind: 2 ] on: TesseraTrustRefused do: [ :e | ^ false ].
 	((aStatement subject at: 3) = group and: [ (aStatement body at: 1) = machine ]) ifFalse: [ ^ false ].
 	^ aStatement fence = { 7. servingEpoch }
 ]
@@ -218,4 +218,14 @@ TesseraLeaseHolder >> readTimer [
 	"My timer's reading now: my timer: block's when I have one, else what my owner last gave me (now:)."
 	timer isNil ifFalse: [ self now: timer value ].
 	^ reading
+]
+
+{ #category : #trust }
+TesseraLeaseHolder >> floor: someFloorBytes credentials: someCredentials [
+	"What the machine trusts now (TM7's slice 7g): the signed floor and the signed credentials of the identity authority that stand. A lease that one of them signed goes on; one whose signer the floor refuses has run out, and requestDue asks for another at once (§6.4.3, 'A lease whose signer is refused'). Where the machine knows no such credential, since a floor reached it before the authority's next one, those that I have are judged under that floor. Whether I still hold the lease I held."
+	| had |
+	had := lease notNil.
+	someCredentials isEmpty ifFalse: [ credentials := (someCredentials collect: [ :each | TesseraCredential fromSigned: each ]) asArray ].
+	self floor: someFloorBytes.
+	^ had = lease notNil
 ]

@@ -1,4 +1,4 @@
-"A node's links to the non-production journal's process (TesseraJournalLink; TM6's slice 6k2), driven by a probe in place of the node's loop (TesseraJournalLinkProbe), over channels between machines of a deployment (TesseraTestDeployment; TM7's slice 7d): without a journal listening a call is answered #(#unavailable) at once and nothing is outstanding; a call made while the channel opens waits for it, and is #(#unavailable) where it never opens; over an open channel to a journal's loop in the same image a call is answered with what the journal answered, an answer a full mailbox refuses is given again in the next pass, and a call outstanding when the journal's process ends is answered #(#lost); the journal and the recipient are called apart. Every pass is the test's own."
+"A node's links to the non-production journal's process (TesseraJournalLink; TM6's slice 6k2), driven by a probe in place of the node's loop (TesseraJournalLinkProbe), over channels between machines of a deployment (TesseraTestDeployment; TM7's slice 7d): without a journal listening a call is answered #(#unavailable) at once and nothing is outstanding; a call made while the channel opens waits for it, and is #(#unavailable) where it never opens; over an open channel to a journal's loop in the same image a call is answered with what the journal answered, an answer a full mailbox refuses is given again in the next pass, and a call outstanding when the journal's process ends is answered #(#lost); the journal and the recipient are called apart; a channel behind its credentials is drained and replaced. Every pass is the test's own."
 Class {
 	#name : #TesseraJournalLinkTest,
 	#superclass : #TestCase,
@@ -139,4 +139,32 @@ TesseraJournalLinkTest >> testTheJournalAndTheRecipientHaveChannelsOfTheirOwn [
 			loop stop.
 			connections close.
 			harness close ]
+]
+
+{ #category : #tests }
+TesseraJournalLinkTest >> testAChannelBehindItsCredentialsIsDrainedFirst [
+	"§6.5.4, 'Ending', where a lost answer costs something (§6.4.5): node-1 renews while a call is outstanding. No further call goes on that channel, the outstanding one is answered on it, and then its successor takes the call that waited; none is lost."
+	| connections loop probe link var trust var given |
+	connections := TesseraTestDeployment connectionsOf: 'node-1' deployment: 'tessera-journal'.
+	loop := self loopOver: TesseraJournalRecords inMemory port: 0.
+	probe := TesseraJournalLinkProbe new.
+	link := self linkTo: TesseraTrustRecords journal port: loop port over: connections.
+	[ link want: { 7. #journal. #lookup:. #(7). 3 } for: probe.
+	  self assert: (self passes: loop links: { link } over: connections probe: probe until: [ probe answers size = 1 ]).
+	  link want: { 7. #journal. #lookup:. #(8). 4 } for: probe.
+	  self assert: link status equals: #(true 0 1 2).
+	  trust := connections trust.
+	  given := TesseraTestDeployment renewalOf: 'node-1' deployment: 'tessera-journal'.
+	  trust installIssuer: given first credential: (given at: 3) key: trust keyName.
+	  self assert: link isDraining.
+	  link want: { 7. #journal. #lookup:. #(9). 5 } for: probe.
+	  self assert: link status equals: #(true 1 1 2).
+	  self assert: (self passes: loop links: { link } over: connections probe: probe until: [ probe answers size = 3 ]).
+	  self assert: probe answers asArray last equals: { 7. 5. #(#unknown) }.
+	  self assert: (probe answers at: 2) equals: { 7. 4. #(#unknown) }.
+	  self assert: link status equals: #(true 0 0 3).
+	  self deny: link isDraining ]
+		ensure: [
+			loop isStopped ifFalse: [ loop stop ].
+			connections close ]
 ]

@@ -2,11 +2,13 @@
 
 What the issuer signed and decided is kept by TesseraIssuerRecords, whose records 91 to 102 stand in my journal among my own and are replayed with them; its readings are my clock's.
 
-beginWith: takes the issuer's certificate, which the trust root signed over the key that this machine holds, and certifies this machine first. admit:over:roles: certifies another machine out of band, at initialization: the machine's record and its credential are in my journal before I answer them. Each act takes up where a stopped one left off, and a start brings this machine's trust up to what my journal holds."
+beginWith: takes the issuer's certificate, which the trust root signed over the key that this machine holds, and certifies this machine first. admit:over:roles: certifies another machine out of band, at initialization: the machine's record and its credential are in my journal before I answer them. Each act takes up where a stopped one left off, and a start brings this machine's trust up to what my journal holds.
+
+While I serve (slice 7g), turn moves the epoch and the floor on by the rotation period and renews this machine's own credential, and standingNow says what every machine is to hear of when it changes. An operator's acts (administration) are obeyed for the callers named by obeying: alone, none unless told: a credential revoked, a machine excluded, a mark cleared; each answers what stands of the machine then."
 Class {
 	#name : #TesseraIssuingAuthority,
 	#superclass : #TesseraAuthority,
-	#instVars : [ 'store', 'issuer' ],
+	#instVars : [ 'store', 'issuer', 'administrators' ],
 	#category : 'Tessera-Node'
 }
 
@@ -191,12 +193,12 @@ TesseraIssuingAuthority >> contestedMachines [
 
 { #category : #issuing }
 TesseraIssuingAuthority >> renewUnder: aCredentialRecord [
-	"The answer to a machine that renews on a channel it opened under the credential of aCredentialRecord (§6.5.3, 'Renewal'): { the signed issuer. the newest signed floor. its signed credential at the present epoch. the identifiers of the unused rotation orders that name it }. TesseraAuthorityRefused where that credential stands no more at the issuer's floor or is not over the record's certified key."
+	"The answer to a machine that renews on a channel it opened under the credential of aCredentialRecord (§6.5.3, 'Renewal'): { the signed issuer. the newest signed floor. its signed credential at the present epoch. the identifiers of the unused rotation orders that name it. this machine's own signed credential, under which the authority's statements are signed }. TesseraAuthorityRefused where that credential stands no more at the issuer's floor or is not over the record's certified key."
 	| answer |
 	self checkAvailable; checkBegun.
 	answer := issuer renew: aCredentialRecord machineId over: aCredentialRecord publicKey.
 	answer isNil ifTrue: [ ^ TesseraAuthorityRefused new signal: 'the issuer renews no such credential' ].
-	^ { issuer signedIssuer. issuer floor signed. answer first. (answer at: 2) asArray } asReadOnlyCopy
+	^ { issuer signedIssuer. issuer floor signed. answer first. (answer at: 2) asArray. self credential signed } asReadOnlyCopy
 ]
 
 { #category : #issuing }
@@ -209,4 +211,113 @@ TesseraIssuingAuthority >> expect: aMachineId roles: someRoles [
 		and: [ (TesseraTce encode: machine roles) = (TesseraTce encode: (TesseraTrustRecords sortedByEncoding: someRoles)) ] ] ])
 		ifTrue: [ ^ machine provisioning ].
 	^ issuer provision: aMachineId roles: someRoles
+]
+
+{ #category : #'epoch and floor' }
+TesseraIssuingAuthority >> turn [
+	"What the rotation period asks for by now (TesseraIssuerRecords turnEpochs), and this machine's own credential after it, for the authority's loop to call, its clock moved on first."
+	self checkAvailable.
+	self isBegun ifFalse: [ ^ self ].
+	issuer turnEpochs.
+	self certifyMyself
+]
+
+{ #category : #'epoch and floor' }
+TesseraIssuingAuthority >> standingNow [
+	"What every machine is to hear of when it changes: { the newest signed floor. the epoch the issuer issues at. this machine's signed credential }."
+	^ { issuer floor signed. issuer epoch. self credential signed }
+]
+
+{ #category : #'epoch and floor' }
+TesseraIssuingAuthority >> epoch [
+	"The epoch at which credentials are issued now."
+	^ issuer epoch
+]
+
+{ #category : #'epoch and floor' }
+TesseraIssuingAuthority >> period: aDurationMicros bound: aCount [
+	"A run's rotation period, no less than the 60 seconds to which Appendix A lets a gate run scale it, and the revocations that a floor lists; reported by the run."
+	aDurationMicros >= 60000000 ifFalse: [ ^ TesseraAuthorityRefused new signal: 'a rotation period is scaled to no less than 60 seconds' ].
+	issuer period: aDurationMicros bound: aCount
+]
+
+{ #category : #administration }
+TesseraIssuingAuthority >> obeying: someCallerNames [
+	"The callers whom the deployment authorizes to revoke, exclude and provision (§6.3; §7.10, 'Revocation is an act of §6.3'): none unless told."
+	administrators := (someCallerNames collect: [ :each | each utf8Encoded ]) asArray
+]
+
+{ #category : #administration }
+TesseraIssuingAuthority >> checkAdministrator: aCallerIdentity [
+	((administrators ifNil: [ #() ]) includes: aCallerIdentity)
+		ifFalse: [ ^ TesseraAuthorityRefused new signal: 'this caller is not authorized for the acts of an operator' ]
+]
+
+{ #category : #administration }
+TesseraIssuingAuthority >> raisesFloorBy: anAct caller: aCallerIdentity [
+	"Whether the revocation anAct, { name. argument. key }, asked by that caller, will force the floor up, so that every machine in reach gets its credential at the present epoch first (§6.5.3, 'The size of a floor statement'); the epoch is moved on where the rise needs it, and the machine excluded at once, so that it gets none. false for one that was carried out before; TesseraAuthorityRefused, and nothing done, where the key names another act (§6.3)."
+	| machine |
+	anAct first == #revoke ifFalse: [ ^ false ].
+	self checkAvailable; checkBegun.
+	(issuer isDone: { #revoke. anAct at: 2 } caller: aCallerIdentity key: (anAct at: 3)) ifTrue: [ ^ false ].
+	machine := issuer machineOfCredential: (anAct at: 2).
+	(machine isNil or: [ machine = store trust machineId ]) ifTrue: [ ^ false ].
+	issuer prepareRise ifFalse: [ ^ false ].
+	issuer exclude: machine.
+	self certifyMyself.
+	^ true
+]
+
+{ #category : #administration }
+TesseraIssuingAuthority >> revoke: aCredentialIdentity caller: aCallerIdentity key: aKey [
+	"Revoke that credential by the caller's keyed request (TesseraIssuerRecords revoke:caller:key:), and hold the floor that says so; the account of its machine, which was excluded with it. This machine's own credential is not revoked so: without one it opens no channel and signs nothing that anybody accepts. A key rotation replaces it (slice 7h)."
+	| machine |
+	self checkAdministrator: aCallerIdentity.
+	machine := issuer machineOfCredential: aCredentialIdentity.
+	machine = store trust machineId ifTrue: [ ^ TesseraAuthorityRefused new signal: 'the authority''s own credential is replaced by a key rotation, not revoked' ].
+	issuer revoke: aCredentialIdentity caller: aCallerIdentity key: aKey.
+	self certifyMyself.
+	^ self accountOf: machine words: 'revoked'
+]
+
+{ #category : #administration }
+TesseraIssuingAuthority >> exclude: aMachineId caller: aCallerIdentity [
+	"Disable the machine's enrollment (TesseraIssuerRecords exclude:): a departure in good order, or the first step before it is provisioned again."
+	self checkAdministrator: aCallerIdentity.
+	aMachineId = store trust machineId ifTrue: [ ^ TesseraAuthorityRefused new signal: 'the authority''s own machine is not excluded' ].
+	issuer exclude: aMachineId.
+	^ self accountOf: aMachineId words: 'excluded'
+]
+
+{ #category : #administration }
+TesseraIssuingAuthority >> clearMarkOf: aMachineId caller: aCallerIdentity [
+	self checkAdministrator: aCallerIdentity.
+	issuer clearMarkOf: aMachineId.
+	^ self accountOf: aMachineId words: 'cleared'
+]
+
+{ #category : #administration }
+TesseraIssuingAuthority >> accountOf: aMachineIdOrNil words: aString [
+	"What an operator is told of a machine, after an act of which aString says what was done: { machine. provisioning number. whether its enrollment is enabled. whether it is contested. { identity. epoch. how } of each credential that stands. the floor's sequence. its epoch. the epoch issued at. the words }, the machine nil where there is none to speak of."
+	| machine |
+	machine := aMachineIdOrNil isNil ifTrue: [ nil ] ifFalse: [ issuer enrollmentOf: aMachineIdOrNil ].
+	(aMachineIdOrNil notNil and: [ machine isNil ]) ifTrue: [ ^ TesseraAuthorityRefused new signal: 'no machine of that identity' ].
+	^ {
+		aMachineIdOrNil.
+		machine isNil ifTrue: [ nil ] ifFalse: [ machine provisioning ].
+		machine notNil and: [ machine isEnabled ].
+		machine notNil and: [ machine isContested ].
+		(machine isNil ifTrue: [ #() ] ifFalse: [ issuer standingOf: aMachineIdOrNil ]) asArray collect: [ :each | { each first. each at: 2. each at: 5 } ].
+		issuer floor sequence.
+		issuer floor epoch.
+		issuer epoch.
+		aString utf8Encoded } asReadOnlyCopy
+]
+
+{ #category : #administration }
+TesseraIssuingAuthority >> issuesTo: aMachineId [
+	"Whether the issuer would issue anything to the machine: its record is enabled."
+	| machine |
+	machine := issuer enrollmentOf: aMachineId.
+	^ machine notNil and: [ machine isEnabled ]
 ]

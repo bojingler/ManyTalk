@@ -119,3 +119,52 @@ TesseraTestDeployment class >> voters [
 	"The machines of group 1's three voters, by node id."
 	^ TesseraAuthority machinesOf: 3
 ]
+
+{ #category : #loops }
+TesseraTestDeployment class >> runAuthorityOf: aDeploymentName leaseMillis: aMillis homes: aHomeCount inbox: anInbox port: aCell periodMillis: aPeriod admitting: someMachines [
+	"runAuthorityOf:leaseMillis:homes:inbox:port: with an issuer whose rotation period is aPeriod, and which certifies the machines named, once each asks over a connection (storeOf:deployment:)."
+	| authority loop |
+	authority := self authorityOf: aDeploymentName leaseMillis: aMillis homes: aHomeCount.
+	someMachines do: [ :each | authority issuer provision: each utf8Encoded roles: (self rolesOf: each) ].
+	authority issuer period: aPeriod * 1000 bound: TesseraProfile revocationsBound.
+	loop := TesseraAuthorityLoop authority: authority home: 1 inbox: anInbox connections: (TesseraConnections trust: authority trust).
+	loop enrollingWith: TesseraTrustSuite masterSecretName announcing: [ :line | Transcript show: line; cr ].
+	aCell at: 1 put: (loop listenOn: 0).
+	^ TesseraNodeLoop run: { loop }
+]
+
+{ #category : #machines }
+TesseraTestDeployment class >> storeOf: aMachine deployment: aDeploymentName [
+	"The trust store of aMachine as an operator's provisioning leaves it: it enrolls by itself (TesseraCredentialKeeper)."
+	| store |
+	store := TesseraTrustStore on: TesseraTrustJournal inMemory suite: self suite.
+	store
+		provisionRootKey: (self suite publicKeyOf: 'root')
+		deployment: aDeploymentName utf8Encoded
+		lineage: 1
+		machine: aMachine utf8Encoded
+		issuerMachine: self authorityMachine
+		number: 1.
+	^ store
+]
+
+{ #category : #machines }
+TesseraTestDeployment class >> renewalOf: aMachine deployment: aDeploymentName [
+	"What the machine of trustOf:deployment: installs once the next epoch began, over the same key: { the signed issuer. the floor it holds. its signed credential }."
+	| trust its |
+	trust := self trustOf: aMachine deployment: aDeploymentName.
+	its := trust credential.
+	^ {
+		trust issuer signed.
+		trust floor signed.
+		self suite
+			signRecord: (TesseraTrustRecords
+				machineCredentialSuite: self suite suiteNumber
+				deployment: aDeploymentName utf8Encoded
+				lineage: 1
+				epoch: its epoch + 1
+				machine: aMachine utf8Encoded
+				roles: its roles
+				publicKey: its publicKey)
+			key: TesseraTrustSuite issuerKeyName } asReadOnlyCopy
+]

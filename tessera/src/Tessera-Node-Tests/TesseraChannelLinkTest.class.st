@@ -164,3 +164,67 @@ TesseraChannelLinkTest >> testNothingPassesBeforeBothProofs [
 	links first stepAt: 1.
 	self should: [ links first write: #[1] ] raise: TesseraTrustRefused
 ]
+
+{ #category : #tests }
+TesseraChannelLinkTest >> testWhatThePeerDoesNotTakeWaitsInOrder [
+	"The connection holds 100 bytes that the peer has not read: a longer frame and those behind it wait, and arrive whole and in order as the peer reads. Writing waits for nobody."
+	| pair links one two got large |
+	pair := self pair.
+	links := self linksOver: pair from: (self voterNamed: 'node-1') to: (self voterNamed: 'node-2').
+	self open: links.
+	one := links first.
+	two := links last.
+	pair first room: 100.
+	large := ByteArray new: 300.
+	one write: large.
+	self assert: one hasWaiting.
+	one write: #[1 2 3].
+	one write: #[].
+	got := OrderedCollection new.
+	1 to: 20 do: [ :round |
+		two nextPayload ifNotNil: [ :each | got addLast: each ].
+		one flushAt: round ].
+	self assert: got size equals: 3.
+	self assert: got first equals: large.
+	self assert: (got at: 2) equals: #[1 2 3].
+	self assert: got last equals: #[].
+	self deny: one hasWaiting
+]
+
+{ #category : #tests }
+TesseraChannelLinkTest >> testAPeerThatTakesNothingEndsTheLink [
+	"What waits is waited with for stallMicros after the connection last took something."
+	| pair links one stall |
+	pair := self pair.
+	links := self linksOver: pair from: (self voterNamed: 'node-1') to: (self voterNamed: 'node-2').
+	self open: links.
+	one := links first.
+	stall := TesseraChannelLink stallMicros.
+	pair first room: 0.
+	one write: #[1 2 3].
+	one flushAt: 100.
+	one flushAt: 99 + stall.
+	pair first room: 5.
+	one flushAt: 99 + stall.
+	one flushAt: 98 + stall + stall.
+	self assert: one hasWaiting.
+	self assert: ([ one flushAt: 99 + stall + stall. 'went on' ] on: NetError do: [ :e | e return: e messageText ]) equals: 'the peer took nothing for 10000 ms'
+]
+
+{ #category : #tests }
+TesseraChannelLinkTest >> testALinkHoldsSoMuchAndNoMore [
+	"Two of nearly the largest frames may wait beside a small one, and nothing more."
+	| pair links one large |
+	pair := self pair.
+	links := self linksOver: pair from: (self voterNamed: 'node-1') to: (self voterNamed: 'node-2').
+	self open: links.
+	one := links first.
+	pair first room: 0.
+	one write: #[1].
+	self deny: one isCrowded.
+	large := ByteArray new: 16777216 - 40.
+	one write: large.
+	self assert: one isCrowded.
+	one write: large.
+	self should: [ one write: #[2] ] raise: NetError
+]

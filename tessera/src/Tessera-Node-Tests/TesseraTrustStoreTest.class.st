@@ -1,4 +1,4 @@
-"What a machine keeps of its trust (TesseraTrustStore; TESSERA §6.5.3, §7.1; TM7's slice 7e), over a disk in memory: a machine that starts again holds the credential, the key's name and the floor it held; a stop before any record leaves what stood before it, and no floor that anyone was told of is forgotten; a damaged store and one of another root stop the start; provisioning is given once; a key pair's name is used once; a credential is taken for this machine and a key of its own alone. One case runs with TS-1's true keys, in the scratch directory manytalk test grants."
+"What a machine keeps of its trust (TesseraTrustStore; TESSERA §6.5.3, §7.1; TM7's slice 7e), over a disk in memory: a machine that starts again holds the credential, the key's name and the floor it held; a stop before any record leaves what stood before it, and no floor that anyone was told of is forgotten; a damaged store and one of another root stop the start; provisioning is given once; a key pair's name is used once; a credential is taken for this machine and a key of its own alone; the authority's credentials stand until the floor passes them; two floors of one epoch end in the later one, whichever came first. One case runs with TS-1's true keys, in the scratch directory manytalk test grants."
 Class {
 	#name : #TesseraTrustStoreTest,
 	#superclass : #TesseraTrustTestCase,
@@ -24,15 +24,17 @@ TesseraTrustStoreTest >> factsOf: aStore [
 			(aStore keyNames collect: [ :each | each utf8Encoded ]) asArray.
 			trust floor isNil ifTrue: [ nil ] ifFalse: [ trust floor signed ].
 			trust credential isNil ifTrue: [ nil ] ifFalse: [ trust credential signed ].
-			trust keyName isNil ifTrue: [ nil ] ifFalse: [ trust keyName utf8Encoded ] } ])
+			trust keyName isNil ifTrue: [ nil ] ifFalse: [ trust keyName utf8Encoded ].
+			(trust authorities collect: [ :each | each signed ]) asArray } ])
 ]
 
 { #category : #helpers }
 TesseraTrustStoreTest >> live: aStore [
-	"A machine's first life: provisioned, a key pair, its credential under a first floor, a higher floor, a renewal, a second key pair."
+	"A machine's first life: provisioned, a key pair, its credential under a first floor, the authority's, a higher floor, a renewal, a second key pair."
 	self provision: aStore number: 1.
 	aStore makeKey.
 	aStore installIssuer: (self issuerSignedBy: 'root') floor: (self floor: 7 epoch: 3 revoked: #()) credential: (self credentialOfEpoch: 4).
+	aStore trust takeAuthority: (self authorityOfEpoch: 4) issuer: aStore trust issuer.
 	aStore trust meetFloor: (self floor: 8 epoch: 4 revoked: #()) issuer: aStore trust issuer.
 	aStore installIssuer: (self issuerSignedBy: 'root') floor: (self floor: 8 epoch: 4 revoked: #()) credential: (self credentialOfEpoch: 5).
 	aStore makeKey
@@ -135,8 +137,8 @@ TesseraTrustStoreTest >> testAStopBeforeAnyRecordLosesNothingThatWasActedOn [
 		self assert: (self factsOf: again) equals: (self factsOf: store).
 		told isEmpty ifFalse: [ self assert: again trust floor sequence equals: told last ].
 		limit := limit + 1 ].
-	"Eight records: provisioning, a key pair, the issuer, two floors, two credentials, a key pair."
-	self assert: limit equals: 9
+	"Nine records: provisioning, a key pair, the issuer, two floors, two credentials, the authority's, a key pair."
+	self assert: limit equals: 10
 ]
 
 { #category : #tests }
@@ -214,4 +216,59 @@ TesseraTrustStoreTest >> testAMachineWithoutACredentialStartsNoProcess [
 	self provision: store number: 1.
 	store makeKey.
 	self should: [ TesseraTrustStore standingOn: disk suite: self suite ] raise: TesseraTrustRefused
+]
+
+{ #category : #helpers }
+TesseraTrustStoreTest >> authorityOfEpoch: anEpoch [
+	"The credential of the identity authority's machine at anEpoch."
+	^ self credentialOf: 'authority' roles: { TesseraTrustRecords identityAuthority } epoch: anEpoch by: 'issuer'
+]
+
+{ #category : #tests }
+TesseraTrustStoreTest >> testTheAuthoritysCredentialsStandUntilTheFloorPassesThem [
+	"§6.5.5: a statement is verified by the credential that it names, so the authority's earlier one stays beside its next until the floor refuses it, across a start of the machine too; one of another machine, of another role or below the floor is no authority's."
+	| disk store issuer epochs |
+	disk := TesseraMemoryDisk empty.
+	store := self storeOn: disk.
+	self live: store.
+	issuer := store trust issuer.
+	epochs := [ :its | (its trust authorities collect: [ :each | each epoch ]) asArray ].
+	self assert: (epochs value: store) equals: #(4).
+	self assert: (store trust takeAuthority: (self authorityOfEpoch: 5) issuer: issuer).
+	self deny: (store trust takeAuthority: (self authorityOfEpoch: 5) issuer: issuer).
+	self assert: (epochs value: store) equals: #(5 4).
+	disk powerLoss.
+	self assert: (epochs value: (self storeOn: disk)) equals: #(5 4).
+	self should: [ store trust takeAuthority: (self credentialOfEpoch: 5) issuer: issuer ] raise: TesseraTrustRefused.
+	self should: [ store trust takeAuthority: (self authorityOfEpoch: 3) issuer: issuer ] raise: TesseraTrustRefused.
+	store trust meetFloor: (self floor: 9 epoch: 5 revoked: #()) issuer: issuer.
+	self assert: (epochs value: store) equals: #(5).
+	disk powerLoss.
+	self assert: (epochs value: (self storeOn: disk)) equals: #(5).
+	store trust meetFloor: (self floor: 10 epoch: 5 revoked: { store trust authorities first identity }) issuer: issuer.
+	self assert: (epochs value: store) isEmpty.
+	self assert: (epochs value: (self storeOn: disk)) isEmpty
+]
+
+{ #category : #tests }
+TesseraTrustStoreTest >> testTwoFloorsOfOneEpochInEitherOrder [
+	"§6.5.3, 'Epoch and floor': two statements at one epoch, the later with one revocation more, reach a machine in either order, and it stops after each: it holds the later one, and never accepts again what that one revokes. The second is as large as a floor may be (1,024 revocations)."
+	| many earlier later |
+	many := (1 to: TesseraProfile revocationsBound) collect: [ :i | | buffer |
+		buffer := ByteBuffer new: 48.
+		buffer at: 47 put: i // 256.
+		buffer at: 48 put: i \\ 256.
+		buffer asByteArray ].
+	earlier := self floor: 9 epoch: 4 revoked: (many copyFrom: 1 to: TesseraProfile revocationsBound - 1).
+	later := self floor: 10 epoch: 4 revoked: many.
+	{ { earlier. later }. { later. earlier } } do: [ :order | | disk |
+		disk := TesseraMemoryDisk empty.
+		self live: (self storeOn: disk).
+		order do: [ :signed | | store before |
+			store := self storeOn: disk.
+			before := store trust floor sequence.
+			store trust meetFloor: signed issuer: store trust issuer.
+			disk powerLoss.
+			self assert: (self storeOn: disk) trust floor sequence equals: (before max: (TesseraFloor fromSigned: signed) sequence) ].
+		self assert: (self storeOn: disk) trust floor signed equals: later ]
 ]

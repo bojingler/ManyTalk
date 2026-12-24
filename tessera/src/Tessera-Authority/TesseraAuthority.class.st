@@ -94,7 +94,7 @@ TesseraAuthority >> issueSessionTo: aCallerIdentity [
 		^ TesseraOpenSessionsExceeded new signal: 'LimitExceeded(openSessions): ' , openSessionsBound printString , ' sessions are open at the authority' ].
 	session := nextSession.
 	self record: { 84. session. aCallerIdentity. clock }.
-	^ self statementOfType: 1 fence: { 2. session } body: { session. aCallerIdentity }
+	^ self issuanceOf: session to: aCallerIdentity
 ]
 
 { #category : #trust }
@@ -699,4 +699,20 @@ TesseraAuthority >> deployment [
 TesseraAuthority >> lineage [
 	"The recovery lineage I serve."
 	^ lineage
+]
+
+{ #category : #sessions }
+TesseraAuthority >> attestSession: aSession for: aCallerIdentity [
+	"My statement of issuance of aSession once more, signed under the credential I hold now: for its caller, whose earlier one a home refuses since the floor passed the credential that signed it, or since the home never met it (§6.5.5, 'Re-attestation'). It states what issueSessionTo: stated, and changes nothing. Refused for a session that is not open here, and for another caller's."
+	| held |
+	self checkAvailable.
+	held := openSessions at: aSession ifAbsent: [ ^ TesseraAuthorityRefused new signal: 'no session ' , aSession printString , ' is open at the authority' ].
+	held first = aCallerIdentity ifFalse: [ ^ TesseraAuthorityRefused new signal: 'session ' , aSession printString , ' is another caller''s' ].
+	^ self issuanceOf: aSession to: aCallerIdentity
+]
+
+{ #category : #sessions }
+TesseraAuthority >> issuanceOf: aSession to: aCallerIdentity [
+	"The statement of a session's issuance (type 1): body [sessionId, callerIdentity], fence [2, sessionId]."
+	^ self statementOfType: 1 fence: { 2. aSession } body: { aSession. aCallerIdentity }
 ]

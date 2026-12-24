@@ -11,3 +11,11 @@ NetSocket >> tesseraPull: milliseconds [
 	self append: chunk.
 	^ #data
 ]
+
+{ #category : #'*Tessera-Net' }
+NetSocket >> tesseraWrite: aByteArray within: milliseconds [
+	"Send what the connection takes of aByteArray within milliseconds, 0 for what it takes at once, and answer how many bytes it took: the others are the sender's to send again (TesseraChannelLink flushAt:). For a secured connection, on which a byte counts once it is sealed (netWrite); write: waits for all of them, 30 s if need be. NetError where the connection ended."
+	open ifFalse: [ ^ NetError signal: 'the connection is closed' ].
+	aByteArray size = 0 ifTrue: [ ^ 0 ].
+	^ self class primWrite: handle bytes: aByteArray timeout: milliseconds
+]

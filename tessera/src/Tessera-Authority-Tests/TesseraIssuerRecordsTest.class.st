@@ -403,3 +403,27 @@ TesseraIssuerRecordsTest >> testAMachineIsProvisionedAgainAtOnceWhenAllIsRevoked
 	self assert: (self keyOf: (issuer enroll: node over: (self key: 'node-1b'))) equals: (self key: 'node-1b').
 	self assert: issuer contestedMachines isEmpty
 ]
+
+{ #category : #tests }
+TesseraIssuerRecordsTest >> testAtMostThreeEpochsStand [
+	"§6.5.3, 'Epoch and floor' and 'Advancing early'; Appendix A, 'Credentials' (a credential serves two periods at most): time, revocations and turns in any order, a revocation also where a turn is overdue. The epoch issued at is never more than two above the floor's, and once a turn was taken no credential stands that was issued two periods ago."
+	1 to: 40 do: [ :seed | | random issuer last |
+		journal := OrderedCollection new.
+		reading := 0.
+		random := Random seed: seed.
+		issuer := self begun.
+		1 to: 24 do: [ :step | | act |
+			act := random nextInt: 4.
+			act = 1 ifTrue: [ reading := reading + 45 ].
+			act = 2 ifTrue: [ issuer turnEpochs ].
+			act > 2 ifTrue: [
+				issuer revoke: (self on: issuer enrolled: 'node-' , seed printString , '-' , step printString) caller: 'ops' utf8Encoded key: { step } asByteArray ].
+			self assert: issuer epoch - issuer floor epoch <= 2 description: 'seed ' , seed printString , ', step ' , step printString , ': more than three epochs stand' ].
+		issuer turnEpochs.
+		reading := reading + 100.
+		issuer turnEpochs.
+		reading := reading + 100.
+		last := issuer epoch.
+		issuer turnEpochs.
+		self assert: issuer floor epoch equals: last ]
+]

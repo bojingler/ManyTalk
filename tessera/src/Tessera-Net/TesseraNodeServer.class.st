@@ -1,4 +1,4 @@
-"I serve the homes of one node to their callers (milestone TM3's first slice; one server for several homes since TM5's slice 5i1; over channels since TM7's slice 7d). I run in the process that serves, in a Task of my own beside the node's loop, with the connections of the node's machine (TesseraConnections), and I am a loop as the node's is: whoever runs me calls pass after pass (TesseraNodeLoop run:).
+"I serve the homes of one node to their callers (milestone TM3's first slice; one server for several homes since TM5's slice 5i1; over channels since TM7's slice 7d). I run in the process that serves, in a Task of my own beside the node's loop, with the connections of the node's machine (TesseraConnections), and I am a loop as the node's is: whoever runs me calls pass after pass (TesseraNodeLoop run:). Each pass begins with the block that my owner gave me (eachPass:; TM7's slice 7g), which takes over what the machine trusts by now.
 
 Who connects proves that it is a caller (TesseraWireRoles admitsAtNode:group:), and a delivery carries a key of that caller or is refused (refusalOfDelivery:over:; §1.4, 'The session's caller, and no other'). Each delivery is one frame in and its answer one frame out (TesseraWire). hello answers the facts from which a caller builds its keys and bindings, { timeline. homeId. rootOid }; submit:, lookUp: and query:references: go to the home's replica, and its response goes back. entriesFrom:, the group's committed log, is the evidence of a harness's checker (decision T27) and shows every caller's requests: I refuse it unless I was told to give it (givesEvidence:). A session is asked of the identity authority, never of me. A frame that cannot be read ends its channel; a delivery the wire does not know, one the peer may not make, and one the home fails on are answered with a refusal, and serving goes on.
 
@@ -8,7 +8,7 @@ A channel on which nothing was asked for idleMillis is closed."
 Class {
 	#name : #TesseraNodeServer,
 	#superclass : #IdentityObject,
-	#instVars : [ 'homes', 'group', 'connections', 'port', 'waiting', 'heard', 'sweptAt', 'answerMillis', 'idleMillis', 'givesEvidence', 'stopWhen', 'stopped' ],
+	#instVars : [ 'homes', 'group', 'connections', 'port', 'waiting', 'heard', 'sweptAt', 'answerMillis', 'idleMillis', 'givesEvidence', 'stopWhen', 'stopped', 'eachPass' ],
 	#category : 'Tessera-Net'
 }
 
@@ -134,9 +134,10 @@ TesseraNodeServer >> now [
 
 { #category : #running }
 TesseraNodeServer >> pass [
-	"One round: the connections stepped, the homes' answers sent, every open channel's deliveries taken, idle channels closed."
+	"One round: what the machine's trust learned, the connections stepped, the homes' answers sent, every open channel's deliveries taken, idle channels closed."
 	stopped ifTrue: [ ^ self ].
 	stopWhen value ifTrue: [ ^ self stop ].
+	eachPass isNil ifFalse: [ eachPass value ].
 	connections step.
 	self giveAnswers.
 	connections read: connections accepted do: [ :link :payload | self deliver: payload from: link ].
@@ -247,4 +248,10 @@ TesseraNodeServer >> answering: aBlock [
 	^ aBlock
 		on: Error
 		do: [ :e | e return: (TesseraWire errorBytes: 'the node failed on the delivery: ' , e class name , ': ' , (e messageText ifNil: [ '' ])) ]
+]
+
+{ #category : #initialization }
+TesseraNodeServer >> eachPass: aBlock [
+	"Value aBlock at the beginning of each pass, before anything that came is judged: what the machine's trust learned elsewhere (TesseraSharedTrust)."
+	eachPass := aBlock
 ]

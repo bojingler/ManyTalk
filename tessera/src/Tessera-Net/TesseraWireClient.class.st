@@ -1,10 +1,10 @@
 "I am what the clients of TESSERA's processes have in common (TM7's slice 7d; §6.5.4): one open channel (TesseraChannelLink), on which one request goes out and its answer comes back before the next, for a process or a test with nothing else to do. to:port:role:peerRole:over: opens it in one role of this machine to one machine in one role, over the machine's connections (TesseraConnections); my subclasses name the peer's role and speak its wire.
 
-nil answers for a client where no channel opens: nobody listens, the port is not granted (decision T32), or the peer ended the connection, which says no more. TesseraTrustRefused says that this machine refused the peer, or itself. A channel that breaks, or an answer that cannot be read, signals NetError or TesseraFrameError."
+nil answers for a client where no channel opens: nobody listens, the port is not granted (decision T32), or the peer ended the connection, which says no more. TesseraTrustRefused says that this machine refused the peer, or itself. isBehind says that the channel's credentials are no longer the newest of the two machines (TesseraConnections isBehind:). A channel that breaks, or an answer that cannot be read, signals NetError or TesseraFrameError."
 Class {
 	#name : #TesseraWireClient,
 	#superclass : #IdentityObject,
-	#instVars : [ 'link' ],
+	#instVars : [ 'link', 'connections' ],
 	#category : 'Tessera-Net'
 }
 
@@ -22,7 +22,7 @@ TesseraWireClient class >> to: aMachineId port: aPort role: aRole peerRole: anot
 		on: NetError
 		do: [ :e | e return: nil ].
 	link isNil ifTrue: [ ^ nil ].
-	^ self new setLink: link
+	^ self new setLink: link over: someConnections
 ]
 
 { #category : #'instance creation' }
@@ -42,13 +42,20 @@ TesseraWireClient >> close [
 	link close
 ]
 
-{ #category : #initialization }
-TesseraWireClient >> setLink: aLink [
-	link := aLink
-]
-
 { #category : #connections }
 TesseraWireClient >> isClosed [
 	"Whether my channel is known to have ended: by me, or found at a use of it."
 	^ link isClosed
+]
+
+{ #category : #initialization }
+TesseraWireClient >> setLink: aLink over: someConnections [
+	link := aLink.
+	connections := someConnections
+]
+
+{ #category : #connections }
+TesseraWireClient >> isBehind [
+	"Whether my channel is open and another in its place would be bound to a later credential (TesseraConnections isBehind:)."
+	^ link isOpen and: [ connections isBehind: link ]
 ]

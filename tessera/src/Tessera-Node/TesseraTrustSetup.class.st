@@ -197,27 +197,9 @@ TesseraTrustSetup >> makeEnrollmentSecret [
 
 { #category : #authority }
 TesseraTrustSetup >> expect: aMachineName roles: someRoles [
-	"On the authority's machine: provision the machine for someRoles, and write what the operator carries to it: <machine>.prov, which is public, and in the directory of secrets its enrollment secret (§6.5.3, 'Provisioning'). The secret's file is the one thing in all the steps that nobody else may see; forget: removes it here once it was carried. Run again before the machine enrolled it answers the same."
-	| authority number name |
+	"On the authority's machine, whose process does not run: provision the machine for someRoles (expect:roles:by:)."
 	(suite holdsSecret: TesseraTrustSuite masterSecretName) ifFalse: [ ^ TesseraTrustRefused new signal: 'no enrollment master secret (makeEnrollmentSecret)' ].
-	authority := TesseraAuthorityMain issuingAuthorityOn: disk suite: suite.
-	number := authority expect: aMachineName utf8Encoded roles: someRoles.
-	name := TesseraTrustSuite secretNameOfMachine: aMachineName utf8Encoded provisioning: number.
-	(suite holdsSecret: name) ifFalse: [
-		suite
-			deriveSecret: name
-			from: TesseraTrustSuite masterSecretName
-			info: (TesseraTce encode: (TesseraTrustRecords
-				enrollmentSecretSuite: suite suiteNumber
-				deployment: authority deployment
-				lineage: authority lineage
-				machine: aMachineName utf8Encoded
-				provisioning: number)) ].
-	self
-		write: aMachineName , '.prov'
-		kind: 'provisioning'
-		fields: { authority trust rootKey. authority deployment. authority lineage. aMachineName utf8Encoded. authority trust machineId. number }.
-	^ 'provisioned ' , aMachineName , ' under number ' , number printString , ', its secret ' , name
+	^ self expect: aMachineName roles: someRoles by: (TesseraAuthorityMain issuingAuthorityOn: disk suite: suite)
 ]
 
 { #category : #authority }
@@ -237,4 +219,50 @@ TesseraTrustSetup >> takeIn: aFileName [
 	store provisionRootKey: given first deployment: (given at: 2) lineage: (given at: 3) machine: (given at: 4) issuerMachine: (given at: 5) number: (given at: 6).
 	store keyToEnroll.
 	^ (self rootLine: given first) , '; the secret ' , store secretName , ((suite holdsSecret: store secretName) ifTrue: [ ' is here' ] ifFalse: [ ' is still to be carried here' ])
+]
+
+{ #category : #authority }
+TesseraTrustSetup >> expect: aMachineName roles: someRoles by: anAuthority [
+	"Provision the machine for someRoles at anAuthority, over the authority's directories, and write what the operator carries to it (handOver:number:by:). Run again before the machine enrolled it answers the same. The authority's process does this while it runs, for an operator that asks over a channel (TesseraAdministrator): the secret stays on this machine even so."
+	self class nameFrom: aMachineName utf8Encoded.
+	self checkMasterSecret.
+	^ self handOver: aMachineName number: (anAuthority expect: aMachineName utf8Encoded roles: someRoles) by: anAuthority
+]
+
+{ #category : #authority }
+TesseraTrustSetup >> handOver: aMachineName number: number by: anAuthority [
+	"Write what the operator carries to the machine that anAuthority provisioned under number: <machine>.prov, which is public, and in the directory of secrets its enrollment secret (§6.5.3, 'Provisioning'). The secret's file is the one thing in all the steps that nobody else may see; forget: removes it here once it was carried."
+	| name |
+	name := TesseraTrustSuite secretNameOfMachine: aMachineName utf8Encoded provisioning: number.
+	(suite holdsSecret: name) ifFalse: [
+		suite
+			deriveSecret: name
+			from: TesseraTrustSuite masterSecretName
+			info: (TesseraTce encode: (TesseraTrustRecords
+				enrollmentSecretSuite: suite suiteNumber
+				deployment: anAuthority deployment
+				lineage: anAuthority lineage
+				machine: aMachineName utf8Encoded
+				provisioning: number)) ].
+	self
+		write: aMachineName , '.prov'
+		kind: 'provisioning'
+		fields: { anAuthority trust rootKey. anAuthority deployment. anAuthority lineage. aMachineName utf8Encoded. anAuthority trust machineId. number }.
+	^ 'provisioned ' , aMachineName , ' under number ' , number printString , ', its secret ' , name
+]
+
+{ #category : #authority }
+TesseraTrustSetup >> checkMasterSecret [
+	(suite holdsSecret: TesseraTrustSuite masterSecretName) ifFalse: [ ^ TesseraAuthorityRefused new signal: 'no enrollment master secret (makeEnrollmentSecret)' ]
+]
+
+{ #category : #authority }
+TesseraTrustSetup class >> nameFrom: someBytes [
+	"The name of a machine that these steps provision, from its UTF-8 bytes: files are named after it, here and on the machine, so it is 1 to 100 letters, digits, dots, hyphens and underscores of ASCII, the first of them no dot. TesseraAuthorityRefused for any other, before anything is recorded."
+	((someBytes size between: 1 and: 100) and: [
+		someBytes first ~= 46 and: [
+			someBytes allSatisfy: [ :each |
+				(each between: 48 and: 57) or: [ (each between: 65 and: 90) or: [ (each between: 97 and: 122) or: [ each = 45 or: [ each = 46 or: [ each = 95 ] ] ] ] ] ] ] ])
+		ifFalse: [ ^ TesseraAuthorityRefused new signal: 'a machine''s name is 1 to 100 letters, digits, dots, hyphens and underscores' ].
+	^ someBytes utf8Decoded
 ]

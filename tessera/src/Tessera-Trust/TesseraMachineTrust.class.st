@@ -1,16 +1,16 @@
-"I am what one machine trusts and what it shows for itself (TESSERA §6.5.3, §6.5.4). Provisioning gives me the trust root's public key, the deployment, the lineage and the machine's own identity (suite:rootKey:deployment:lineage:machine:); from then on I hold the floor of highest sequence that I have met and verified, and the machine's own credential, with its issuer's and the name of its private key, once one is installed (installIssuer:credential:key:).
+"I am what one machine trusts and what it shows for itself (TESSERA §6.5.3, §6.5.4). Provisioning gives me the trust root's public key, the deployment, the lineage and the machine's own identity (suite:rootKey:deployment:lineage:machine:); from then on I hold the floor of highest sequence that I have met and verified, and the machine's own credential, with its issuer's and the name of its private key, once one is installed (installIssuer:credential:key:). authorities are the credentials of the identity authority's machine that I have met and that stand (takeAuthority:issuer:; TM7's slice 7g): a statement names the one that signed it (authorityNamed:), and one that the floor refuses leaves with it.
 
 Whatever a peer or a store presents is judged here and nowhere else. issuerFrom: verifies an issuer under the trust root, for my deployment and lineage; meetFloor:issuer: installs a floor of higher sequence whole, or refuses it, and ignores any other; judge:issuer: verifies a machine credential under the issuer's key and the floor I then hold. Each signals TesseraTrustRefused, and I keep what I held.
 
 A floor changes what stands, so whoever keeps channels, staged evidence or leases asks to be told of every one I install (whenFloorRises:), before anything more is judged.
 
-What I install is durable before it is used, where I have a recorder (recorder:; TesseraTrustStore gives it): the block is given { #floor. signedIssuer. signedFloor } or { #credential. signedIssuer. signedCredential. keyName } once it is judged, before I hold it and before those who watch are told, so that a machine that starts again never holds less than it acted on. A recorder that fails leaves me as I was.
+What I install is durable before it is used, where I have a recorder (recorder:; TesseraTrustStore gives it): the block is given { #floor. signedIssuer. signedFloor }, { #credential. signedIssuer. signedCredential. keyName } or { #authority. signedIssuer. signedCredential } once it is judged, before I hold it and before those who watch are told, so that a machine that starts again never holds less than it acted on. A recorder that fails leaves me as I was.
 
 I am one process's, never shared, and hold no private key: a key has a name (TesseraTrustSuite)."
 Class {
 	#name : #TesseraMachineTrust,
 	#superclass : #IdentityObject,
-	#instVars : [ 'suite', 'rootKey', 'deployment', 'lineage', 'machineId', 'issuer', 'credential', 'keyName', 'floor', 'watchers', 'recorder' ],
+	#instVars : [ 'suite', 'rootKey', 'deployment', 'lineage', 'machineId', 'issuer', 'credential', 'keyName', 'floor', 'watchers', 'recorder', 'authorities' ],
 	#category : 'Tessera-Trust'
 }
 
@@ -94,7 +94,7 @@ TesseraMachineTrust >> machineId [
 
 { #category : #floor }
 TesseraMachineTrust >> meetFloor: someBytes issuer: anIssuer [
-	"A floor statement reached this machine, from whatever source (§6.5.3, 'Epoch and floor'): the very bytes I hold say nothing new; any other is verified under anIssuer's key, whatever its sequence, since an opening is accepted only once all of it has verified (R9.4, 'Order of checks'); one whose sequence is not higher is then ignored, and one of a higher sequence recorded and installed whole, those who watch told before I answer; TesseraTrustRefused, and I keep what I hold, where it is malformed, not mine, does not verify, or withdraws what the held one refuses (TesseraFloor replacing:). Answer the floor I then hold."
+	"A floor statement reached this machine, from whatever source (§6.5.3, 'Epoch and floor'): the very bytes I hold say nothing new; any other is verified under anIssuer's key, whatever its sequence, since an opening is accepted only once all of it has verified (R9.4, 'Order of checks'); one whose sequence is not higher is then ignored, and one of a higher sequence recorded and installed whole, the authority's credentials that it refuses dropped, and those who watch told before I answer; TesseraTrustRefused, and I keep what I hold, where it is malformed, not mine, does not verify, or withdraws what the held one refuses (TesseraFloor replacing:). Answer the floor I then hold."
 	| met next |
 	(floor notNil and: [ floor signed = someBytes ]) ifTrue: [ ^ floor ].
 	met := TesseraFloor fromSigned: someBytes.
@@ -104,6 +104,8 @@ TesseraMachineTrust >> meetFloor: someBytes issuer: anIssuer [
 	next := met replacing: floor.
 	self record: { #floor. anIssuer signed. next signed }.
 	floor := next.
+	(authorities anySatisfy: [ :each | floor refuses: each ]) ifTrue: [
+		authorities := (authorities reject: [ :each | floor refuses: each ]) asArray asReadOnlyCopy ].
 	watchers do: [ :each | each value: floor ].
 	^ floor
 ]
@@ -122,7 +124,8 @@ TesseraMachineTrust >> setSuite: aSuite rootKey: aPublicKey deployment: aDeploym
 	deployment := aDeployment.
 	lineage := aLineage.
 	machineId := aMachineId.
-	watchers := OrderedCollection new
+	watchers := OrderedCollection new.
+	authorities := #()
 ]
 
 { #category : #judging }
@@ -155,37 +158,74 @@ TesseraMachineTrust >> record: anArray [
 
 { #category : #'instance creation' }
 TesseraMachineTrust class >> suite: aSuite facts: someFacts [
-	"The trust of a further process, or Task, of the machine whose trust answered someFacts (facts), its key pair in the same directory. No trust object is shared between processes, and one alone keeps the machine's record: here a floor or a credential that is not held already is refused, since nothing may be acted on that the machine would not hold after a stop."
+	"The trust of a further Task of the machine whose trust answered someFacts (facts), its key pairs in the same directory. No trust object is shared between Tasks, and one alone keeps the machine's record: here a floor that is not held already is refused, since nothing may be acted on that the machine would not hold after a stop, until its owner gives it a recorder that sees to that (TesseraSharedTrust)."
 	| trust |
 	trust := self suite: aSuite rootKey: someFacts first deployment: (someFacts at: 2) lineage: (someFacts at: 3) machine: (someFacts at: 4).
-	trust meetFloor: (someFacts at: 6) issuer: (trust issuerFrom: (someFacts at: 5)).
-	trust installIssuer: (someFacts at: 5) credential: (someFacts at: 7) key: (someFacts at: 8).
+	trust takeFacts: someFacts.
 	trust recorder: [ :installed | TesseraTrustRefused new signal: 'a ' , installed first , ' that this process of the machine cannot record' ].
 	^ trust
 ]
 
 { #category : #accessing }
 TesseraMachineTrust >> facts [
-	"What a further process of this machine needs to trust and show the same (suite:facts:): { rootKey. deployment. lineage. machineId. the signed issuer. the signed floor. the signed credential. the key's name }, read-only and all public; nil before the machine holds a credential."
+	"What a further process of this machine needs to trust and show the same (suite:facts:): { rootKey. deployment. lineage. machineId. the signed issuer. the signed floor. the signed credential. the key's name. the authority's signed credentials that stand }, read-only and all public; nil before the machine holds a credential."
 	credential isNil ifTrue: [ ^ nil ].
-	^ { rootKey. deployment. lineage. machineId. issuer signed. floor signed. credential signed. keyName } asReadOnlyCopy
+	^ { rootKey. deployment. lineage. machineId. issuer signed. floor signed. credential signed. keyName. (authorities collect: [ :each | each signed ]) asReadOnlyCopy } asReadOnlyCopy
 ]
 
 { #category : #installing }
 TesseraMachineTrust >> takeRenewal: aRenewal [
-	"Install what the issuer answered to a renewal, { the signed issuer. the newest signed floor. the signed credential }, each judged as in an opening; whether a new credential came. TesseraTrustRefused for a credential over another key: a renewal keeps the key (§6.5.3, 'Renewal')."
-	| its |
+	"Install what the issuer answered to a renewal, or told a machine that stays, { the signed issuer. the newest signed floor. the signed credential. the rotation orders. the authority's own signed credential }, each judged as in an opening; whether a new credential came. The credential before the floor where the held floor accepts it, so that a floor which refuses the present one finds its successor in place. TesseraTrustRefused for a credential over another key: a renewal keeps the key (§6.5.3, 'Renewal')."
+	| its new |
 	its := self issuerFrom: aRenewal first.
+	new := (credential notNil and: [ credential signed = (aRenewal at: 3) ]) not.
+	(new and: [ (credential notNil and: [ (TesseraCredential fromSigned: (aRenewal at: 3)) publicKey = credential publicKey ]) not ])
+		ifTrue: [ ^ TesseraTrustRefused new signal: 'a renewal over another key' ].
+	new ifTrue: [ self installIssuer: aRenewal first credential: (aRenewal at: 3) key: keyName ].
 	self meetFloor: (aRenewal at: 2) issuer: its.
-	(credential notNil and: [ credential signed = (aRenewal at: 3) ]) ifTrue: [ ^ false ].
-	(credential notNil and: [ (TesseraCredential fromSigned: (aRenewal at: 3)) publicKey = credential publicKey ])
-		ifFalse: [ ^ TesseraTrustRefused new signal: 'a renewal over another key' ].
-	self installIssuer: aRenewal first credential: (aRenewal at: 3) key: keyName.
-	^ true
+	(self stands: credential) ifFalse: [ ^ TesseraTrustRefused new signal: 'a renewal that the floor beside it refuses' ].
+	self takeAuthority: (aRenewal at: 5) issuer: its.
+	^ new
 ]
 
 { #category : #accessing }
 TesseraMachineTrust >> rootKey [
 	"The public key of the trust root (§6.5.3)."
 	^ rootKey
+]
+
+{ #category : #'identity authority' }
+TesseraMachineTrust >> authorities [
+	"The credentials of the identity authority's machine that this machine has met and that stand, the newest first, read-only: whoever holds a statement of the authority verifies it under the one that the statement names (§6.5.5, 'Verification'). Another Array each time that they change."
+	^ authorities
+]
+
+{ #category : #'identity authority' }
+TesseraMachineTrust >> authorityNamed: anIdentity [
+	"The standing credential of the identity authority's machine that has that identity, or nil."
+	^ authorities detect: [ :each | each identity = anIdentity ] ifNone: [ nil ]
+]
+
+{ #category : #'identity authority' }
+TesseraMachineTrust >> takeAuthority: signedCredential issuer: anIssuer [
+	"The identity authority's machine shows signedCredential as its own: hold it beside its others that stand, once it verifies as a peer's would, holds the role and is recorded; whether it is new. Its earlier ones go on standing until the floor refuses them, and so do the statements signed under them. TesseraTrustRefused for any other, and I keep those I hold."
+	| its |
+	(authorities anySatisfy: [ :each | each signed = signedCredential ]) ifTrue: [ ^ false ].
+	its := self judge: signedCredential issuer: anIssuer.
+	(its hasRoleKind: 2 scope: nil) ifFalse: [ ^ TesseraTrustRefused new signal: 'a credential that is not the identity authority''s' ].
+	self record: { #authority. anIssuer signed. its signed }.
+	authorities := ((authorities , { its }) sorted: [ :a :b | a epoch > b epoch or: [ a epoch = b epoch and: [ a == its ] ] ]) asArray asReadOnlyCopy.
+	^ true
+]
+
+{ #category : #installing }
+TesseraMachineTrust >> takeFacts: someFacts [
+	"Hold what the machine's own trust answered (facts), each part judged here too: the credential before the floor where I hold a floor already, as at a renewal (takeRenewal:)."
+	| its |
+	its := self issuerFrom: (someFacts at: 5).
+	floor isNil ifTrue: [ self meetFloor: (someFacts at: 6) issuer: its ].
+	(credential notNil and: [ credential signed = (someFacts at: 7) ])
+		ifFalse: [ self installIssuer: (someFacts at: 5) credential: (someFacts at: 7) key: (someFacts at: 8) ].
+	self meetFloor: (someFacts at: 6) issuer: its.
+	(someFacts at: 9) do: [ :each | self takeAuthority: each issuer: its ]
 ]

@@ -1,16 +1,16 @@
 "I hold the connections of one process of a machine (TESSERA §6.5.4; the TESSERA session's TM7 design, slice 7d): what the machine trusts and shows for itself (TesseraMachineTrust), its pools of places (TesseraChannelPools), the ports it listens on, and every link it accepted or made (TesseraChannelLink). There is no other way to a socket: whatever TESSERA's processes say to each other passes over a channel on which both sides proved who they are. The one exception opens no channel: a machine asks the issuer to certify its key (askAt:millis:with:; §6.5.3, 'Enrollment'), and the identity authority's desk answers at its port (listenOn:admitting:whenOpen:desk:).
 
-A loop calls step once in each of its passes. In one look at all my connections (NetSocket class readyAmong:timeoutMillis:) I find those that have something; then I accept, at most four at a door, move on the openings that something came for or whose deadline passed, and once a second look for a channel whose keys are an hour old. Judging a peer costs signatures, so at most four openings end in one step, well or badly, and the others keep their turn. read:do: gives the loop the frames of the links it names, at most sixteen of each, and write:to: sends one. wait:millis:, on my class, lets a loop, or several of one process, rest until one of its connections has something.
+A loop calls step once in each of its passes. In one look at all my connections (NetSocket class readyAmong:timeoutMillis:) I find those that have something; then I accept, at most four at a door, move on the openings that something came for or whose deadline passed, and once a second look for a channel whose keys are an hour old. Judging a peer costs signatures, so at most four openings end in one step, well or badly, and the others keep their turn. read:do: gives the loop the frames of the links it names, at most sixteen of each, and write:to: sends one, waiting for no peer: what a connection does not take goes out in my next passes, a peer that takes nothing for ten seconds loses its link alone, and one that asks and does not read its answers is not heard until it does (holdsBack:). wait:millis:, on my class, lets a loop, or several of one process, rest until one of its connections has something.
 
 A link that fails is closed alone, and nothing is sent on it: my reporter hears why, the peer sees only the end. Whoever holds a link finds it closed at its next look.
 
 A client with nothing else to do takes openTo:port:role:peerRole:millis:, which waits for the open channel.
 
-I ask my trust to be told of every floor it installs, and close there, before anything more is judged or read, each channel of which the floor refuses either credential."
+I ask my trust to be told of every floor it installs, and close there, before anything more is judged or read, each channel of which the floor refuses either credential. A channel is behind once this machine holds a later credential than the one that opened it, or the other machine has shown a later one on any channel of mine (isBehind:; TM7's slice 7g): whoever keeps it opens its successor before the floor passes it."
 Class {
 	#name : #TesseraConnections,
 	#superclass : #IdentityObject,
-	#instVars : [ 'trust', 'pools', 'doors', 'links', 'rekeyDueAt', 'reporter' ],
+	#instVars : [ 'trust', 'pools', 'doors', 'links', 'rekeyDueAt', 'reporter', 'shown' ],
 	#category : 'Tessera-Net'
 }
 
@@ -66,15 +66,17 @@ TesseraConnections >> accepted [
 
 { #category : #private }
 TesseraConnections >> advanceAt: aReading [
-	"Move on the openings that something came for, and end those whose deadline passed; those that ended, well or badly, are counted (openingsPerStep), so that a peer who sends its message byte by byte takes nobody's turn."
+	"Move on the openings that something came for, and end those whose deadline passed; those that ended, well or badly, or whose request for a key was answered, are counted (openingsPerStep), so that a peer who sends its message byte by byte takes nobody's turn."
 	| var ended |
 	ended := 0.
 	links asArray do: [ :each |
-		(each isOpen not and: [ each isClosed not and: [ each hasArrived or: [ each isLateAt: aReading ] ] ]) ifTrue: [
+		(each isOpen not and: [ each isClosed not and: [ each hasArrived or: [ each isLateAt: aReading ] ] ]) ifTrue: [ | answered |
+			answered := each isDone.
 			[ each stepAt: aReading ]
 				on: NetError, TesseraFrameError, TesseraTrustRefused
 				do: [ :e | e return: (self end: each because: e) ].
-			(each isOpen or: [ each isClosed ]) ifTrue: [
+			each isOpen ifTrue: [ self noteOpened: each ].
+			(answered not and: [ each isOpen or: [ each isClosed or: [ each isDone ] ] ]) ifTrue: [
 				ended := ended + 1.
 				ended >= self class openingsPerStep ifTrue: [ ^ self ] ] ] ]
 ]
@@ -112,8 +114,8 @@ TesseraConnections >> end: aLink with: aString [
 
 { #category : #private }
 TesseraConnections >> hasArrivals [
-	"Whether a link holds more than was taken from it."
-	^ links anySatisfy: [ :each | each isClosed not and: [ each hasArrived ] ]
+	"Whether a link that may be read holds more than was taken from it."
+	^ links anySatisfy: [ :each | each isClosed not and: [ each hasArrived and: [ (self holdsBack: each) not ] ] ]
 ]
 
 { #category : #'making and accepting' }
@@ -192,9 +194,9 @@ TesseraConnections >> pools [
 
 { #category : #messages }
 TesseraConnections >> read: someLinks do: aBlock [
-	"Value aBlock with a link and a payload for each whole frame that the open links of someLinks hold, at most sixteen of each link. A link that ended, carries a damaged frame (§7.3), or whose message aBlock refuses with a TesseraFrameError or TesseraTrustRefused, is closed alone."
+	"Value aBlock with a link and a payload for each whole frame that the open links of someLinks hold, at most sixteen of each link. An accepted link on which much waits for its peer is not read before the peer took some of it (holdsBack:). A link that ended, carries a damaged frame (§7.3), or whose message aBlock refuses with a TesseraFrameError or TesseraTrustRefused, is closed alone."
 	someLinks asArray do: [ :each |
-		(each isOpen and: [ each hasArrived ]) ifTrue: [
+		(each isOpen and: [ each hasArrived and: [ (self holdsBack: each) not ] ]) ifTrue: [
 			[ self readFrom: each do: aBlock ]
 				on: NetError, TesseraFrameError, TesseraTrustRefused
 				do: [ :e | e return: (self end: each because: e) ] ] ]
@@ -206,7 +208,8 @@ TesseraConnections >> readFrom: aLink do: aBlock [
 		payload := aLink nextPayload.
 		payload isNil ifTrue: [ ^ self ].
 		aBlock value: aLink value: payload.
-		(aLink isClosed or: [ aLink isPaused ]) ifTrue: [ ^ self ] ].
+		(aLink isClosed or: [ aLink isPaused ]) ifTrue: [ ^ self ].
+		(self holdsBack: aLink) ifTrue: [ ^ aLink lookAgain ] ].
 	aLink lookAgain
 ]
 
@@ -239,6 +242,7 @@ TesseraConnections >> setTrust: aTrust pools: somePools [
 	links := OrderedCollection new.
 	rekeyDueAt := 0.
 	reporter := nil.
+	shown := Dictionary new.
 	trust whenFloorRises: [ :floor | self meetFloor: floor ]
 ]
 
@@ -252,6 +256,7 @@ TesseraConnections >> step [
 TesseraConnections >> stepAt: aReading [
 	| waiting |
 	self sweep.
+	self flushAt: aReading.
 	waiting := self markArrived.
 	waiting do: [ :door | self acceptAt: door reading: aReading ].
 	self advanceAt: aReading.
@@ -271,13 +276,13 @@ TesseraConnections >> trust [
 
 { #category : #private }
 TesseraConnections >> watchedPlaces [
-	"My listeners, then the sockets of my links that are neither closed nor paused."
-	^ (doors collect: [ :door | door first ]) asArray , ((links reject: [ :each | each isClosed or: [ each isPaused ] ]) collect: [ :each | each socket ]) asArray
+	"My listeners, then the sockets of my links that may be read: neither closed nor paused nor held back (holdsBack:), whose peers' bytes would keep me from resting."
+	^ (doors collect: [ :door | door first ]) asArray , ((links reject: [ :each | each isClosed or: [ each isPaused or: [ self holdsBack: each ] ] ]) collect: [ :each | each socket ]) asArray
 ]
 
 { #category : #messages }
 TesseraConnections >> write: aPayload to: aLinkOrNil [
-	"Send aPayload as one frame; whether it went. It does not without an open link, and a link that fails is closed. TesseraFrameError for a payload beyond the frame bound, the link as it was."
+	"Send aPayload as one frame, behind what waits on the link already; whether it went or waits. It does not without an open link, and a link that fails, or on which too much waits (TesseraChannelLink waitingMaximum), is closed. TesseraFrameError for a payload beyond the frame bound, the link as it was."
 	(aLinkOrNil isNil or: [ aLinkOrNil isOpen not ]) ifTrue: [ ^ false ].
 	^ [ aLinkOrNil write: aPayload.
 		true ]
@@ -309,4 +314,38 @@ TesseraConnections >> askAt: aPort millis: milliseconds with: aBlock [
 	link watched.
 	links addLast: link.
 	^ link
+]
+
+{ #category : #credentials }
+TesseraConnections >> isBehind: aLink [
+	"Whether a channel that opened now in place of aLink's would be bound to a later credential: this machine shows another one than when it opened, or its peer has shown one of a later epoch, on another channel or by the authority's word (TesseraMachineTrust authorities). A floor that passes the earlier one will end it (§6.5.4, 'Ending')."
+	| channel its |
+	channel := aLink channel.
+	channel isNil ifTrue: [ ^ false ].
+	(trust credential notNil and: [ trust credential identity ~= channel own identity ]) ifTrue: [ ^ true ].
+	its := channel peer.
+	(shown at: its machineId ifAbsent: [ 0 ]) > its epoch ifTrue: [ ^ true ].
+	^ trust authorities notEmpty and: [ trust authorities first machineId = its machineId and: [ trust authorities first epoch > its epoch ] ]
+]
+
+{ #category : #credentials }
+TesseraConnections >> noteOpened: aLink [
+	"The epoch under which the peer of aLink, just opened, speaks now."
+	| its |
+	its := aLink channel peer.
+	shown at: its machineId put: its epoch
+]
+
+{ #category : #private }
+TesseraConnections >> flushAt: aReading [
+	"Send on each link what waits there, as far as its peer takes it now; one whose peer takes nothing any more ends alone (TesseraChannelLink flushAt:)."
+	links do: [ :each |
+		(each hasWaiting and: [ each isClosed not ]) ifTrue: [
+			[ each flushAt: aReading ] on: NetError do: [ :e | e return: (self end: each because: e) ] ] ]
+]
+
+{ #category : #private }
+TesseraConnections >> holdsBack: aLink [
+	"Whether the peer of aLink, which it made, is to take the answers that wait for it before it is heard again: whoever asks and does not read takes this machine's memory no further."
+	^ aLink isInitiator not and: [ aLink isCrowded ]
 ]

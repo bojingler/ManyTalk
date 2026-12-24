@@ -58,7 +58,7 @@ TesseraWireRoles class >> isReplica: aRole [
 
 { #category : #requests }
 TesseraWireRoles class >> refusalOfAuthorityRequest: aRequest over: aChannel group: aGroupNumber [
-	"nil where the peer of aChannel may make aRequest, { selector. arguments } as TesseraAuthorityWire requestFrom: reads it, or why not: a session is asked for by the caller it is for and closed by the caller it belongs to; a lease by the voter that will hold it, for the group of its role; everything a home needs, by a replica of the group. Every peer may ask for the deployment's facts, and renew the credential it opened the channel under."
+	"nil where the peer of aChannel may make aRequest, { selector. arguments } as TesseraAuthorityWire requestFrom: reads it, or why not: a session is asked for by the caller it is for, and closed and attested again for the caller it belongs to; an operator's act is asked by a caller, and whether by one that the deployment authorized is the authority's to say; a lease by the voter that will hold it, for the group of its role; everything a home needs, by a replica of the group. Every peer may ask for the deployment's facts, and renew the credential it opened the channel under."
 	| selector argument role |
 	selector := aRequest first.
 	(selector = #deployment or: [ selector = #renew ]) ifTrue: [ ^ nil ].
@@ -66,6 +66,8 @@ TesseraWireRoles class >> refusalOfAuthorityRequest: aRequest over: aChannel gro
 	role := aChannel peerRole.
 	selector = #session: ifTrue: [ ^ (self role: role isCaller: argument) ifTrue: [ nil ] ifFalse: [ 'a session is issued to the caller that asks for it' ] ].
 	selector = #close: ifTrue: [ ^ (self role: role isCaller: argument first) ifTrue: [ nil ] ifFalse: [ 'a session is closed by its own caller' ] ].
+	selector = #attest: ifTrue: [ ^ (self role: role isCaller: argument first) ifTrue: [ nil ] ifFalse: [ 'a session is attested for its own caller' ] ].
+	selector = #act: ifTrue: [ ^ (self isCaller: role) ifTrue: [ nil ] ifFalse: [ 'an act that only a caller asks for' ] ].
 	role = (TesseraTrustRecords replicaOfGroup: aGroupNumber) ifFalse: [ ^ 'a request that only a replica of the group makes' ].
 	(selector = #lease: and: [ argument first ~= aChannel peer machineId or: [ (argument at: 2) ~= aGroupNumber ] ]) ifTrue: [ ^ 'a lease is granted to the voter that asks for it' ].
 	^ nil

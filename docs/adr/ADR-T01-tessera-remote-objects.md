@@ -6073,4 +6073,67 @@ brings them to the connections, the operator's steps and the processes (§6.5.3,
 - **The operator hears of a contested machine once** for each time that the mark is set: the loop
   looks before and after it answers a request.
 - **Not here:** new epochs and floors while a deployment runs, and with them a floor's way to the
-  Task that serves a node's callers (7g). That Task keeps the credential its process started with.
+  Task that serves a node's callers (7g, below).
+
+## Implementation notes of slice 7g, second part (a floor that rises while the deployment runs; TM7; 2026-12-24)
+
+§6.5.3's epoch, floor, "The size of a floor statement" and "Exclusion"; §6.5.4's "Ending"; §6.5.5's
+"What is held" and "Re-attestation"; §6.4.3 L1709 to L1713. The issuer's records are of slices 7f
+to 7h's first part.
+
+- **The authority tells, nobody polls.** A process that has a loop asks for its renewal with
+  `[10, true]` and stays on that channel; the authority's loop answers again, unasked, whenever the
+  epoch, the floor or its own credential changed. The order check of ten minutes stays as §6.5.3 has
+  it, and is what helps when a channel died unseen. A process without a loop, a caller's or an
+  operator's, asks once and refreshes when it is refused.
+- **A renewal's answer carries the authority's own credential.** A statement names the credential that
+  signed it, and a machine verifies it by that one (`TesseraMachineTrust authorityNamed:`), so it
+  has to know it before the statement comes. The trust store keeps the authority's credentials that
+  stand as record 115 (`TAUT`): a lease or a session signed under the last epoch is good until the
+  floor passes it. A home and a lease holder therefore hold several signers, not one.
+- **One order inside a node.** `TesseraNodeLoop tellTrust` runs wherever a step of the loop may have
+  changed the trust, before anything goes on to a home or to the lease holder. So no home evaluates
+  under a floor older than one its node has acted on, and a home whose mailbox is full gets nothing
+  else until it was told. What crosses is `{ signed floor. signed credentials }`, bytes in read-only
+  arrays: a home judges them itself. A floor may reach a machine before the authority's next
+  credential does. Then none is told, and a home and a lease holder judge those they have under that
+  floor, so that a lease ends with its signer whether or not a successor is known. What a replica
+  trusts is not applied state: one that starts again from a copy of its home keeps its floor.
+- **The callers' Task has a trust of its own, kept equal to the loop's** (`TesseraSharedTrust`). A
+  trust object belongs to one Task, and one alone may write the machine's record. The loop hands
+  over what changed; a newer floor that a caller brings goes the other way, and the Task waits until
+  the loop has recorded it, two seconds at most, before it acts on it. Otherwise a node could refuse
+  a peer, stop, and accept it again after its start. A hand-over that was under way when the Task met
+  a newer floor may be refused under that floor; the Task passes it over, and the loop's next one
+  follows. The loop watches the Task: if it fails, the process ends, since a node that serves no
+  caller would look well to its group.
+- **A channel is replaced before the floor ends it** (`TesseraKeptLink`, `TesseraConnections
+  isBehind:`): §6.5.4's SHOULD. The successor opens beside the channel, which closes once the other
+  is open. The link to the journal's process waits until no call is outstanding on it, since an
+  effect whose answer is lost is unknown to its leader.
+- **A revocation that finds the list full waits.** It raises the floor, and a machine that has not
+  yet opened a channel under the newest epoch would have to enroll. The authority excludes the
+  machine at once, begins an epoch where the rise needs one, tells everybody who stays, and signs
+  the floor as soon as each of them has come again, or after the opening deadline of ten seconds.
+  Everything else is served meanwhile. A run across processes found nobody in reach enrolling.
+  Several that wait together are carried out in their order. After one has raised the floor, the
+  next prepares its own rise, with the same time for the machines in reach; and one whose operator
+  an earlier act revoked is dropped, though it had arrived before (§6.5.4, "Ending").
+- **An operator is a caller whom the authority was told to obey** (§6.3): no role of edition 16 stands
+  for one, and a caller's credential already says who speaks. None is obeyed unless the process is
+  started so. A revocation's key is the identity it names. The secret of a machine that is expected
+  again is written on the authority's machine and never crosses the wire.
+- **The decoded floor is kept** in `TesseraFloor` beside its bytes: at 1,024 revocations a decoding
+  took 8 ms, and every credential met and every record staged asks.
+- **A link waits for no peer when it writes.** `NetSocket write:` waits up to 30 s until the peer has
+  taken every byte, so one machine that stopped reading could hold a leader or the authority that
+  long. `TesseraChannelLink` keeps in order what the connection does not take at once, and the
+  loop's next passes send it on. A peer that takes nothing for ten seconds, and a frame that would
+  make more than 32 MiB wait, end that link alone. Two rules keep the queue short. A message between
+  replicas is left out while 1 MiB waits, since its sender repeats it. A peer that made the
+  connection is not heard while 1 MiB of answers waits for it. The bounds are the port's own; the
+  profile names none. The text sets no bound for a peer that stops reading an open channel.
+- **What is scaled in a run** (Appendix A): the rotation period, 60 s at least, and the bound of 1,024
+  revocations. The authority writes both; the case across processes runs with a bound of 2.
+- **Not here:** a machine's change of its key pair (7h); an act that changes the roles of a machine
+  that stands; a trust journal that drops the floors it no longer needs.

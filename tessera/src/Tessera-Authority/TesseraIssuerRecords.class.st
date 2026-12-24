@@ -470,3 +470,12 @@ TesseraIssuerRecords >> withdraw: anOrder caller: aCallerIdentity key: aKey [
 	(order notNil and: [ (order at: 2) == #unused ]) ifFalse: [ ^ TesseraAuthorityRefused new signal: 'no unused order of that identifier' ].
 	self record: { 98. anOrder. aCallerIdentity. aKey }
 ]
+
+{ #category : #epochs }
+TesseraIssuerRecords >> prepareRise [
+	"A further revocation may be about to pass the bound. Where what is revoked at the present epoch alone fills the list, a rise to that epoch would drop too little, and I must sign no longer list (§6.5.3, 'The size of a floor statement'): begin the next epoch first. Answers whether the next revocation raises the floor, before which I issue at the present epoch to every machine that is reached."
+	(self forcesRise: 1) ifFalse: [ ^ false ].
+	(revocations inject: 0 into: [ :sum :each | each >= epoch ifTrue: [ sum + 1 ] ifFalse: [ sum ] ]) >= bound
+		ifTrue: [ self record: { 99. epoch + 1. clock value. true } ].
+	^ true
+]

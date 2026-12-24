@@ -1,9 +1,9 @@
-"I am TESSERA's floor (§6.5.3; edition 16 R9.3, FLOOR): the issuer's signed statement of the lowest credential epoch still accepted in one lineage of a deployment, the credentials revoked and the suites retired, with a sequence that the issuer raises with every statement it signs. I keep the signed object's bytes; fromSigned: refuses what is not well formed, a list over the profile's bound among it. refuses: answers whether a credential does not stand at me — another deployment's or lineage's, an epoch under mine, an identity I revoke, a suite I retire —, which closes a secure channel; refusesRecord: the same of the credential a verification record names, which drops what staging verified under it (§1.2, rule 5). Floors are ordered by their sequence alone (supersedes:). replacing: is the rule of a machine that holds a floor and meets me: it ignores me where my sequence is not higher, refuses me where I lower the epoch, withdraw a revocation at the same epoch or accept a retired suite again, and otherwise installs me whole."
+"I am TESSERA's floor (§6.5.3; edition 16 R9.3, FLOOR): the issuer's signed statement of the lowest credential epoch still accepted in one lineage of a deployment, the credentials revoked and the suites retired, with a sequence that the issuer raises with every statement it signs. I keep the signed object's bytes and, decoded once, the record they hold; fromSigned: refuses what is not well formed, a list over the profile's bound among it. refuses: answers whether a credential does not stand at me — another deployment's or lineage's, an epoch under mine, an identity I revoke, a suite I retire —, which closes a secure channel; refusesRecord: the same of the credential a verification record names, which drops what staging verified under it (§1.2, rule 5). Floors are ordered by their sequence alone (supersedes:). replacing: is the rule of a machine that holds a floor and meets me: it ignores me where my sequence is not higher, refuses me where I lower the epoch, withdraw a revocation at the same epoch or accept a retired suite again, and otherwise installs me whole."
 Class {
 	#name : #TesseraFloor,
 	#superclass : #ValueObject,
 	#kind : #value,
-	#fields : [ #signed ],
+	#fields : [ #signed, #record ],
 	#equalityKey : [ #signed ],
 	#category : 'Tessera-Trust'
 }
@@ -21,7 +21,9 @@ TesseraFloor class >> fromSigned: someBytes [
 		ifFalse: [ ^ TesseraTrustRefused new signal: 'malformed: revocations that are not credential identities in their order' ].
 	((record at: 8) isArray and: [ ((record at: 8) allSatisfy: [ :each | TesseraTrustRecords isUnsigned: each ]) and: [ TesseraTrustRecords isAscending: (record at: 8) ] ])
 		ifFalse: [ ^ TesseraTrustRefused new signal: 'malformed: retired suites that are not suite numbers in their order' ].
-	^ self basicNew setSigned: someBytes; complete
+	^ self basicNew
+		setSigned: someBytes record: (record collect: [ :each | each isArray ifTrue: [ each asReadOnlyCopy ] ifFalse: [ each ] ]) asReadOnlyCopy;
+		complete
 ]
 
 { #category : #accessing }
@@ -31,7 +33,8 @@ TesseraFloor >> epoch [
 
 { #category : #accessing }
 TesseraFloor >> record [
-	^ TesseraTce decode: (TesseraTrustRecords partsOfSigned: signed) first
+	"The FLOOR that signed holds, decoded once: every credential met and every record staged is asked of it, and a statement at the profile's bound of 1,024 revocations takes 54 KB."
+	^ record
 ]
 
 { #category : #testing }
@@ -57,11 +60,6 @@ TesseraFloor >> revoked [
 { #category : #accessing }
 TesseraFloor >> sequence [
 	^ self record at: 5
-]
-
-{ #category : #initialization }
-TesseraFloor >> setSigned: someBytes [
-	signed := someBytes
 ]
 
 { #category : #accessing }
@@ -145,4 +143,10 @@ TesseraFloor >> refusesCredentialRecord: aCredentialRecord [
 { #category : #accessing }
 TesseraFloor >> suiteNumber [
 	^ self record at: 2
+]
+
+{ #category : #initialization }
+TesseraFloor >> setSigned: someBytes record: anArray [
+	signed := someBytes.
+	record := anArray
 ]

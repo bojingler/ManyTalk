@@ -1,125 +1,11 @@
 "Machines that ask the identity authority for their credential over loopback connections (TESSERA §6.5.3, 'Enrollment' and 'Renewal'; edition 16 R9.5; TM7's slice 7f): the authority's loop (TesseraAuthorityLoop, its desk TesseraIssuerDesk) and the machines' connections stepped in turn in one process, under TesseraDigestSuite, whose names are keys and secrets.
 
-The cases: a machine enrolls and opens a channel at once; an answer that was lost is given again; a request for an unknown machine, under a wrong number or over a wrong secret gets nothing back and marks nothing; a second holder of a secret is refused, and the operator told once; a port other than the authority's, and an authority without the enrollment master secret, certify nobody; a renewal at the same epoch is the same credential, and at a new one another over the same key; which key pair a machine asks for; and what a process does without its operator (TesseraCredentialKeeper): it enrolls, renews, enrolls again where the issuer or a floor refuses it, and starts while the authority is down."
+The cases: a machine enrolls and opens a channel at once; an answer that was lost is given again; a request for an unknown machine, under a wrong number or over a wrong secret gets nothing back and marks nothing; a second holder of a secret is refused, and the operator told once; a port other than the authority's, and an authority without the enrollment master secret, certify nobody; a renewal at the same epoch is the same credential, and at a new one another over the same key; which key pair a machine asks for; and what a process does without its operator (TesseraCredentialKeeper): it enrolls, renews, enrolls again where the issuer or a floor refuses it, and starts while the authority is down. What they share with the cases of a rising floor is in my superclass."
 Class {
 	#name : #TesseraEnrollmentTest,
-	#superclass : #TesseraTrustTestCase,
-	#instVars : [ 'authority', 'loop', 'port', 'lines', 'all' ],
+	#superclass : #TesseraIssuerTestCase,
 	#category : 'Tessera-Node-Tests'
 }
-
-{ #category : #running }
-TesseraEnrollmentTest >> setUp [
-	super setUp.
-	lines := OrderedCollection new.
-	all := OrderedCollection new.
-	authority := TesseraTestDeployment authorityOf: 'shop' leaseMillis: 4000 homes: 1.
-	self serve: [ :each | each enrollingWith: TesseraTrustSuite masterSecretName announcing: [ :line | lines add: line ] ]
-]
-
-{ #category : #running }
-TesseraEnrollmentTest >> tearDown [
-	all do: [ :each | each close ].
-	loop isNil ifFalse: [ loop stop ].
-	super tearDown
-]
-
-{ #category : #helpers }
-TesseraEnrollmentTest >> serve: aBlock [
-	"The authority's loop, told what aBlock tells it, listening on a new port."
-	loop := TesseraAuthorityLoop authority: authority home: 1 inbox: nil connections: (TesseraConnections trust: authority trust).
-	aBlock value: loop.
-	port := loop listenOn: 0
-]
-
-{ #category : #helpers }
-TesseraEnrollmentTest >> expect: aName [
-	"The operator admits a voter of group 1 of that name, to enroll in band; its provisioning number."
-	^ authority issuer provision: aName utf8Encoded roles: { TesseraTrustRecords replicaOfGroup: 1 }
-]
-
-{ #category : #helpers }
-TesseraEnrollmentTest >> storeOf: aName number: aNumber [
-	"The trust store of a machine that the operator provisioned under aNumber."
-	| store |
-	store := TesseraTrustStore on: TesseraTrustJournal inMemory suite: self suite.
-	self provision: store as: aName number: aNumber.
-	^ store
-]
-
-{ #category : #helpers }
-TesseraEnrollmentTest >> provision: aStore as: aName number: aNumber [
-	aStore
-		provisionRootKey: (self suite publicKeyOf: 'root')
-		deployment: 'shop' utf8Encoded
-		lineage: 1
-		machine: aName utf8Encoded
-		issuerMachine: TesseraTestDeployment authorityMachine
-		number: aNumber
-]
-
-{ #category : #helpers }
-TesseraEnrollmentTest >> connectionsOf: aStore [
-	| made |
-	made := TesseraConnections trust: aStore trust.
-	all add: made.
-	^ made
-]
-
-{ #category : #helpers }
-TesseraEnrollmentTest >> stepUntil: aBlock [
-	"The authority's loop and every machine's connections in turn until aBlock holds; fails after 2,000 rounds."
-	2000 timesRepeat: [
-		aBlock value ifTrue: [ ^ self ].
-		TesseraConnections wait: { loop connections } , all asArray millis: 5.
-		loop pass.
-		all do: [ :each | each step ] ].
-	self fail: 'not reached; the loop: ' , loop status printString
-]
-
-{ #category : #helpers }
-TesseraEnrollmentTest >> ask: aStore [
-	"aStore's machine asks once; the link, closed."
-	^ self ask: aStore at: port
-]
-
-{ #category : #helpers }
-TesseraEnrollmentTest >> ask: aStore at: aPort [
-	| link |
-	link := (self connectionsOf: aStore) askAt: aPort millis: 2000 with: [ :exporter | aStore enrollmentOver: exporter ].
-	self stepUntil: [ link isClosed ].
-	^ link
-]
-
-{ #category : #helpers }
-TesseraEnrollmentTest >> channelOf: aStore [
-	"An open channel of aStore's machine, a voter, to the authority."
-	| link |
-	link := (self connectionsOf: aStore)
-		connectTo: TesseraTestDeployment authorityMachine
-		port: port
-		role: (TesseraTrustRecords replicaOfGroup: 1)
-		peerRole: TesseraTrustRecords identityAuthority
-		millis: 2000.
-	self stepUntil: [ link isOpen or: [ link isClosed ] ].
-	self assert: link isOpen description: link failure printString.
-	^ link
-]
-
-{ #category : #helpers }
-TesseraEnrollmentTest >> renewOn: aLink [
-	"The answer to a renewal asked on aLink, as the wire reads it."
-	| var payload |
-	payload := nil.
-	aLink write: TesseraAuthorityWire renewalRequest.
-	self stepUntil: [ (payload := aLink nextPayload) notNil ].
-	^ TesseraAuthorityWire answerFrom: payload
-]
-
-{ #category : #helpers }
-TesseraEnrollmentTest >> standingOf: aName [
-	^ (authority issuer standingOf: aName utf8Encoded) size
-]
 
 { #category : #tests }
 TesseraEnrollmentTest >> testAMachineEnrollsAndOpensAChannel [
@@ -243,10 +129,7 @@ TesseraEnrollmentTest >> testARenewalKeepsTheKey [
 	self assert: ((answer at: 2) at: 4) isEmpty.
 	self deny: (store trust takeRenewal: (answer at: 2)).
 	self assert: store trust credential signed equals: before signed.
-	authority issuer period: 1 bound: 4.
-	authority closeExpiredAt: loop reading.
-	authority issuer turnEpochs.
-	authority certifyMyself.
+	self turnEpoch.
 	next := self renewOn: link.
 	self assert: (store trust takeRenewal: (next at: 2)).
 	self assert: store trust credential epoch > before epoch.
@@ -270,23 +153,6 @@ TesseraEnrollmentTest >> testWhichKeyIsAskedFor [
 	self assert: store secretName equals: 'node-4.p2'
 ]
 
-{ #category : #helpers }
-TesseraEnrollmentTest >> turnEpoch [
-	"The issuer's next key epoch, its own machine certified at it; the floor stays one epoch behind."
-	authority closeExpiredAt: loop reading.
-	authority issuer turnEpochs.
-	authority certifyMyself
-]
-
-{ #category : #helpers }
-TesseraEnrollmentTest >> keeperOf: aStore [
-	"What keeps the credential of aStore's machine; what it tells its operator comes to lines."
-	| keeper |
-	keeper := TesseraCredentialKeeper store: aStore at: port telling: [ :why | lines add: why ].
-	all add: keeper connections.
-	^ keeper
-]
-
 { #category : #tests }
 TesseraEnrollmentTest >> testAKeeperEnrollsThenRenews [
 	"A machine without a credential enrolls; asked again it renews, and holds the credential of the next epoch, over the key it had; each on a connection that is closed after its answer."
@@ -294,7 +160,6 @@ TesseraEnrollmentTest >> testAKeeperEnrollsThenRenews [
 	self expect: 'node-4'.
 	store := self storeOf: 'node-4' number: 1.
 	keeper := self keeperOf: store.
-	authority issuer period: 1 bound: 4.
 	self stepUntil: [ keeper step. keeper isSettled ].
 	self assert: store trust credential epoch equals: 1.
 	key := store trust credential publicKey.
@@ -315,7 +180,6 @@ TesseraEnrollmentTest >> testAKeeperEnrollsAgainWhereTheIssuerRefusesIt [
 	self expect: 'node-4'.
 	store := self storeOf: 'node-4' number: 1.
 	keeper := self keeperOf: store.
-	authority issuer period: 1 bound: 4.
 	self stepUntil: [ keeper step. keeper isSettled ].
 	key := store trust credential publicKey.
 	self turnEpoch; turnEpoch.

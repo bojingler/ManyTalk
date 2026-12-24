@@ -55,23 +55,22 @@ TesseraLeasedNodeLoopTest >> openOnLeader [
 TesseraLeasedNodeLoopTest >> sessionFor: aCallerName [
 	"A new session of aCallerName, issued to it by the authority's process over the wire."
 	| client |
-	client := TesseraTestDeployment clientAs: aCallerName deployment: 'tessera-node' port: (portCell at: 1).
+	client := self clientAs: aCallerName.
 	^ [ TesseraSession caller: aCallerName utf8Encoded statement: (client sessionFor: aCallerName) ] ensure: [ client close ]
 ]
 
 { #category : #running }
 TesseraLeasedNodeLoopTest >> setUp [
-	| theInbox theCell theLease thePort runner client facts trust theAddresses theHomes theGroup |
+	| theInbox theCell thePort runner client facts trust theAddresses theHomes theGroup |
 	self sleepsInRealTime ifFalse: [ ^ self skip: 'a virtual clock (manytalk test''s reference executor): the authority''s and the nodes'' loops run in real time in the image and under --parallel' ].
 	theInbox := TesseraNodeAddress newInbox.
 	theCell := SharedStorage size: 1 initial: 0.
-	theLease := self leaseMillis.
 	authorityInbox := theInbox.
 	portCell := theCell.
-	authorityTask := Task execute: [ TesseraTestDeployment runAuthorityOf: 'tessera-node' leaseMillis: theLease homes: 1 inbox: theInbox port: theCell ].
+	authorityTask := self startAuthority: theInbox cell: theCell.
 	self assert: (self waitUntil: [ (theCell at: 1) > 0 ] millis: 5000) description: 'the authority listens'.
 	thePort := theCell at: 1.
-	client := TesseraTestDeployment clientAs: 'alice' deployment: 'tessera-node' port: thePort.
+	client := self clientAs: 'alice'.
 	facts := client facts.
 	client close.
 	trust := TesseraTestDeployment trustOf: 'node-1' deployment: 'tessera-node'.
@@ -222,4 +221,18 @@ TesseraLeasedNodeLoopTest >> testALeaderAsksTheAuthoritysProcessForCertification
 			report := ((homes at: leader) request: #certificationReport) observation value.
 			report first >= 1 and: [ (report at: 4) isNil ] ]
 		millis: self patience) description: 'the request at readiness is asked and answered'
+]
+
+{ #category : #helpers }
+TesseraLeasedNodeLoopTest >> clientAs: aMachine [
+	"A client of the authority's loop, aMachine speaking in its role."
+	^ TesseraTestDeployment clientAs: aMachine deployment: 'tessera-node' port: (portCell at: 1)
+]
+
+{ #category : #running }
+TesseraLeasedNodeLoopTest >> startAuthority: anInbox cell: aCell [
+	"The authority's loop in a Task of its own, its port on aCell once it listens."
+	| lease |
+	lease := self leaseMillis.
+	^ Task execute: [ TesseraTestDeployment runAuthorityOf: 'tessera-node' leaseMillis: lease homes: 1 inbox: anInbox port: aCell ]
 ]
