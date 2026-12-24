@@ -282,7 +282,12 @@ impl Interpreter {
             return false;
         }
         let own = match process.authority.default {
-            Some(mt_authority::DefaultLease { sub: Some(sub), .. }) => request.tag == sub.tag(),
+            // Beneath a lease with a quota the global path charges the words (ADR-018 A9.3, C.6).
+            Some(mt_authority::DefaultLease {
+                sub: Some(sub),
+                quota: None,
+                ..
+            }) => request.tag == sub.tag(),
             Some(_) => false,
             None => process.authority.has_home() && process.authority.home_tag() == request.tag,
         };
@@ -337,7 +342,8 @@ impl Interpreter {
     /// process's attempt, never the frame: C.6's `outside_attempt` allocations go global while one
     /// runs, the review RV-Y2's condition (b)), no Level 0 shell or chain, no structured
     /// invocation's process (G) —, under its own tag (its home region's, or its default lease's
-    /// fresh subdivision; a frame's `Context` under the runtime tag), no lease or region selected,
+    /// fresh subdivision, unless that lease descends from one with a quota, which only the global
+    /// path charges; a frame's `Context` under the runtime tag), no lease or region selected,
     /// outside a `Freeze` row or a native step, not a weak format, an `Ephemeron`, a Symbol, code
     /// or a safe callable (B.3). The size cut (8 KiB) is the heap's.
     /// A refusal names its reason, an index into `mt_heap::GLOBAL_REASONS` (the words each rule
@@ -379,7 +385,12 @@ impl Interpreter {
             return Err(6);
         }
         let own = match process.authority.default {
-            Some(mt_authority::DefaultLease { sub: Some(sub), .. }) => request.tag == sub.tag(),
+            // Beneath a lease with a quota the global path charges the words (ADR-018 A9.3, C.6).
+            Some(mt_authority::DefaultLease {
+                sub: Some(sub),
+                quota: None,
+                ..
+            }) => request.tag == sub.tag(),
             Some(_) => false,
             None => process.authority.has_home() && process.authority.home_tag() == request.tag,
         };

@@ -591,6 +591,12 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
   (§27.6.8; ADR-018 B.7). Granting the lease to the next member could enlarge a table of the runtime.
   A debug build stops there with a panic, seen with five transactions of 40 members each; a release
   build enlarges the table and goes on, so that a program sees nothing of it. In 0.9.2 and before.
+- **With `--low-latency` a child's allocations charge the quota above it** (§27.6.3, §4.22.2;
+  ADR-037 B.1, ADR-018 A9.3). A child of a lease's holder allocates in a default lease beneath that
+  lease and charges its quota. With `--low-latency` its objects up to 8 KiB were placed in the
+  process-local young space and charged nothing: a child under a quota of 100 words allocated 1000
+  without `ResourceExhausted`. Now the objects of a process beneath a quota go where they are
+  charged, which takes longer; every other process allocates as before. In 0.9.2 and before.
 
 ## [0.9.2] - 2026-12-24
 

@@ -196,9 +196,10 @@ semispace's carved words without space 3's tail, as a copy hands its from-space'
 **The interpreter's side** (`mt_interp::local_route`). `Interpreter::alloc` routes under the switch
 (one test of it; the mode's paths allocate through `alloc_as::<Mode::Store>`, the off twins' and the
 attempts' form global with no test, the on twin's local with none) by ADR-037 B.1 — outside an
-attempt (the process's open attempt read, not the frame's mode, C.6), no lease, region or chain, not
-a weak format, `Ephemeron`, a Symbol or code, the process's own tag or a frame's `Context` under the
-runtime tag (WS-Y3b: the suite's 67 M words the tag rule kept global were these) — and runs a local
+attempt (the process's open attempt read, not the frame's mode, C.6), no lease, region or chain, no
+default lease beneath a quota (the global path alone charges one), not a weak format, `Ephemeron`, a
+Symbol or code, the process's own tag or a frame's `Context` under the runtime tag (WS-Y3b: the
+suite's 67 M words the tag rule kept global were these) — and runs a local
 collection when the domain's words since the last pass the budget (or the stress count,
 `MANYTALK_LOCAL_STRESS`), its roots D.2's: the process, the interpreter's scratch, pinned, exported
 and parked. A row's `EscapeClass` decides around its call (B.2): `EscapeArgs` escapes the receiver's and

@@ -134,7 +134,11 @@ by slice WS-Y3b*: a frame's `Context` under the runtime tag goes local whatever 
 runtime flag (`materialise` asks without it, and WS-Y3's route kept the suite's 67 M words of
 materialised Contexts global, so each store of a local object into a captured temporary escaped
 it); the route's other conditions stay — a materialisation for a process other than the one
-attached on the worker, inside an attempt or as an `outside_attempt` request goes global.
+attached on the worker, inside an attempt or as an `outside_attempt` request goes global. *Amended
+in 0.10.0*: a default lease that descends from a lease with a quota (`DefaultLease.quota`) goes
+global too. The global path charges the quota (ADR-018 A9.3, C.6) and the local one never did, so
+that a child allocated past its ancestor's quota (§27.6.3). A local object needs no charge later: an
+escape marks it in place and a collection moves it, neither allocates it again.
 
 **B.2 The sites.** ADR-030 D.1's list — `basicNew`, `basicNew:`, a `BlockClosure`, the `Context`
 of a frame, the number boxes, `PushConsArray` and the value constructors — and the primitives the

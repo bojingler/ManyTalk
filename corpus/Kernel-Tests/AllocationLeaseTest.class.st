@@ -8,8 +8,8 @@ store validation and the primitive fills, runtime objects in the home region, co
 quotas and exhaustion, temporary footprints — runs over the kernel image in mt-interp's
 tests/allocation_leases.rs (WS-A8), which grants leases through the interpreter's acceptance API;
 the corpus scenarios of the Conformance-Allocation rows arrive with fork:under: (WS-F3.6, WS-D4).
-One test here runs such a scenario: specifications of temporary footprints that their owner has
-lent."
+Two tests here run such scenarios: specifications of temporary footprints that their owner has
+lent, and the default leases of a lease's children, which charge its quota."
 Class {
 	#name : #AllocationLeaseTest,
 	#superclass : #TestCase,
@@ -202,4 +202,56 @@ AllocationLeaseTest >> testARegistrationIsNoTemporaryFootprint [
 	self deny: registration isSlot.
 	self should: [ registration release ] raise: InvalidFootprint.
 	self assert: registration isValid
+]
+
+{ #category : #fixture }
+AllocationLeaseTest class >> allocationsOf: aKind [
+	"How many objects of aKind the running process allocates before its quota refuses one, at most
+	200: Arrays of 10 words, Associations of 4, copies of an Array of 5, which it allocates before
+	them; two header words are counted with each."
+	| original |
+	original := aKind = #copy ifTrue: [ Array new: 3 ] ifFalse: [ nil ].
+	1 to: 200 do: [ :i |
+		[ aKind = #array ifTrue: [ Array new: 8 ].
+		aKind = #association ifTrue: [ 1 -> 2 ].
+		aKind = #copy ifTrue: [ original shallowCopy ] ]
+			on: ResourceExhausted
+			do: [ :e | ^ i - 1 ] ].
+	^ 200
+]
+
+{ #category : #fixture }
+AllocationLeaseTest class >> allocationsOf: aKind depth: anInteger [
+	"allocationsOf: aKind in a child anInteger generations below the running process."
+	anInteger = 0 ifTrue: [ ^ self allocationsOf: aKind ].
+	^ TaskScope run: [ :scope |
+		(scope fork: [ AllocationLeaseTest allocationsOf: aKind depth: anInteger - 1 ]) value ]
+]
+
+{ #category : #tests }
+AllocationLeaseTest >> testAQuotaCoversTheDefaultLeasesBeneathIt [
+	"§27.6.3, §4.22.2 (ADR-018 A9.3, C.6): under a lease with a quota of 100 words a child allocates
+	in a default lease beneath it, and the child's child beneath that one. Both charge the one quota,
+	refused where the holder itself would be, and leave the holder nothing. The suite's runs with
+	--low-latency ask this of small objects that would otherwise be local (ADR-037 B.1)."
+	| region |
+	region := OwnedRegion create.
+	#(#(#array 10) #(#association 25) #(#copy 19)) do: [ :each |
+		0 to: 2 do: [ :depth |
+			| seen |
+			seen := TaskScope run: [ :scope |
+				(scope
+					fork: [ :authority | | lease made |
+						lease := authority allocationNamed: #growth.
+						made := lease allocateDuring: [
+							AllocationLeaseTest allocationsOf: (each at: 1) depth: depth ].
+						(Array
+							with: made
+							with: ([ lease allocateDuring: [ Array new: 0 ]. #made ]
+								on: ResourceExhausted
+								do: [ :e | e return: #exhausted ])) asLiteralArray ]
+					under: ((AllocationRequest into: region named: #growth) withQuota: 100)) value ].
+			self
+				assert: (Array with: (each at: 1) with: depth with: (each at: 2) with: #exhausted)
+				equals: (Array with: (each at: 1) with: depth with: (seen at: 1) with: (seen at: 2)) ] ]
 ]
