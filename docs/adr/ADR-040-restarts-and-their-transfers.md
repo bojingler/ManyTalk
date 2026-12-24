@@ -319,8 +319,7 @@ image format and the runtime layout do not change through this decision.
 | R3a | F.1 without blocks, F.4, F.5, F.6, F.7 | `mt-interp` `transactions.rs`, `unwind.rs`, `primitives/exceptions.rs`; `mt-tx` | the walk of C |
 | R3b | F.2 | `mt-tx/src/transfer.rs`, `mt-interp/src/unwind.rs` | R2, R3a |
 
-F.2 is built. Until F.4 is built for restarts, a restart beyond an abort boundary is refused with
-`TransactionBoundaryError` at the point of call.
+R2, R3a and R3b are built.
 
 **Required tests.** Each new one is run under both executors, with the JIT on and off.
 
@@ -328,8 +327,8 @@ F.2 is built. Until F.4 is built for restarts, a restart beyond an abort boundar
 |---|---|---|
 | R2 | 628 to 640, 642 to 647 | 633, 634 and 647 are shown in part today; of 646 the half on offers is ADR-041's; 644 with no worker free and with helping |
 | R2, with the floor | 667, 674, 677 | |
-| R3a | 668 to 671 | 669's pending restart transfer with R3b |
-| R3b | 648, 649, 651 to 661, 683 | 655 to 657 order the invalidation with checkpoints |
+| R3a | 668 to 671 | |
+| R3a | 648, 649, 651 to 661, 683 | with F.4 for restarts; 655 to 657 order the invalidation with checkpoints |
 | R3b | 393, 394 | rebuilt blocks; 396 and 397 need a restart too |
 | R3b | 689 | a path this implementation does not have; `ConformanceTransferExhaustionTest` shows question 4's two things by fault injection |
 | ADR-041 | 641, 650 | need an offer |
@@ -359,10 +358,6 @@ Built: A to E, without step 3 of E. What the sections above leave open:
 - **The arguments are read at the point of call**, into an Array of the runtime in the process's home
   region. A cleanup on the way that changes the Array a program gave changes nothing, and a selected
   allocation lease does not receive it.
-- **A transfer that would leave a transaction or a layer** signals `TransactionBoundaryError` where it
-  is sent, before anything unwinds: a restart outside, and `invokeRestart: #resume` of a signal
-  outside. F.4 for restarts replaces the refusal, on the mechanism that completions use already. A
-  discarded block among the arguments stays refused until R3b (F.2).
 - **What a default action's value means after a crossing** (F.6, with question 1). The reconstruction
   is signalled anew, at the entry of the transaction, and it is not resumable. When no handler takes
   it, its default action runs there. Whose value the action's answer is depends on which signal has
@@ -385,6 +380,24 @@ Built: A to E, without step 3 of E. What the sections above leave open:
   method.
 - **Question 7's test** is `ConformanceRestartTest >>
   testWhichHandlersASignalOfAHandlerBlockReaches`.
+
+## Implementation notes (stage R3a, for restarts)
+
+Built: F.1, F.4 and F.5 for `Pending::Restart`; ADR-019's amendment of slice NF1 has the
+same for completions, whose machinery this is.
+
+- **`Pending::Restart` abandons what it leaves** (`Pending::abandons`, `Pending::target`). At a boundary
+  it is any other transfer of a choice: a layer is discarded, and an attempt is validated before it is
+  rolled back (`Interpreter::abort_transfer`), so an invalid one retries and the choice goes with it.
+- **The arguments are extracted in one call of the hook** (`Interpreter::extract_arguments`), so that
+  what two of them hold arrives as one object. The Array that carries them to the restart's block is
+  made after that, in the domain that receives the copies: outside the attempt, or in the chunks of
+  the scope that goes on. Sent inside an attempt it would otherwise be the attempt's, and discarded
+  with it. Its stores are bookkeeping (ADR-019 C.11), since nothing but the transfer names it.
+- **`invokeRestart: #resume`** of a signal outside is the completion that `resume:` is, with its
+  extraction.
+- **Nothing is allocated for the transfer after the send** (F.3), so the Array and the copies are the
+  capacity that §18.5 speaks of.
 
 ## Consequences
 

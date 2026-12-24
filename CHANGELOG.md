@@ -43,8 +43,17 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
   a restart of its own, `#resume`, which does what `resume:` does. A name that is not there, or a
   wrong number of arguments, signals `RestartSelectionError` with nothing unwound. Restarts belong to
   the process that established them: a future, a task, a callback of a parallel collection and an actor
-  start without any. **Not built yet**: choosing a restart outside a transaction that the handler is
-  in (§18.5). It signals `TransactionBoundaryError` where it is sent, and the transaction goes on.
+  start without any.
+- **A restart outside a transaction, chosen inside it, abandons the transaction** (§18.5; ADR-040 F;
+  `docs/programming-model/36-restart-out-of-a-transaction.md`). `[ Transaction atomic: [ … ] ]
+  withRestart: #refuse do: [ :reason | reason ]`: when a handler in the transaction sends
+  `invokeRestart: #refuse with: 'ink is out'`, everything the transaction wrote is discarded before
+  the restart's block runs. `abandonsTransaction` of the description says so beforehand. A restart
+  established in the transaction is ordinary control flow, and one between `Transaction atomic:` and
+  `atomicNested:` abandons the closed child alone. The arguments follow the rules for what a handler
+  completion carries, below: a value goes as a copy, an older object as itself, a block made inside as
+  a new block, and for any other object that the transaction made the send signals
+  `TransactionBoundaryError` with nothing unwound.
 
 ### Changed
 

@@ -1,14 +1,14 @@
 "The rows of §34.3 on a handler that has entered a transaction or a closed child (spec §18.5, 'Handler
 completion from inside a transaction'; §18.4; ADR-040 F): return:, retry, retryUsing: and resume: of the
-exception it handles abandon every scope they leave (F-34.3-390, F-34.3-404), what they carry is
+exception it handles abandon every scope they leave (F-34.3-390, F-34.3-391, F-34.3-404), what they carry is
 extracted at the send or refused there (F-34.3-392, F-34.3-395), and pass and outer cross the boundary
 to the handlers that enclose the forwarding one (F-34.3-398, F-34.3-399). In a cleanup block of a scope whose exit
-has begun each of them takes the exit's place (F-34.3-668, F-34.3-670).
+has begun each of them takes the exit's place (F-34.3-668 to F-34.3-670).
 
-The tests without an ID show parts of rows that also need a restart out of a transaction (F-34.3-391,
-F-34.3-396, F-34.3-669), and what the text says beyond the rows. The blocks that such an operation
-carries out are ConformanceTransferredBlockTest's. What an abandoned transaction did is discarded, so a
-cleanup block reports through a note:, which no rollback takes back."
+The tests without an ID show what the text says beyond the rows. Restarts beyond the boundary are
+ConformanceRestartTransferTest's, and the blocks that such an operation carries out
+ConformanceTransferredBlockTest's. What an abandoned transaction did is discarded, so a cleanup block
+reports through a note:, which no rollback takes back."
 Class {
 	#name : #ConformanceHandlerTransferTest,
 	#superclass : #ConformanceTransactionCase,
@@ -30,34 +30,10 @@ ConformanceHandlerTransferTest class >> handled [
 ]
 
 { #category : #fixtures }
-ConformanceHandlerTransferTest >> pair [
-	^ ConformanceTransactionalPair left: #entry right: #entry
-]
-
-{ #category : #fixtures }
-ConformanceHandlerTransferTest >> run: aBlock in: aSymbol [
-	"Evaluate aBlock in a transaction, or in a closed child of one, which the transfer leaves too."
-	^ aSymbol == #child
-		ifTrue: [ Transaction atomic: [ Transaction atomicNested: aBlock ] ]
-		ifFalse: [ Transaction atomic: aBlock ]
-]
-
-{ #category : #fixtures }
 ConformanceHandlerTransferTest >> forward: anException with: aSymbol [
 	aSymbol == #pass ifTrue: [ ^ anException pass ].
 	aSymbol == #outer ifTrue: [ ^ anException outer ].
 	^ anException signal
-]
-
-{ #category : #fixtures }
-ConformanceHandlerTransferTest >> refusalOf: aBlock [
-	"The class name of the error aBlock signals, and whether anything had unwound when it did: the
-	ensure: block below the send would have run."
-	| var unwound |
-	unwound := false.
-	^ [ [ aBlock value. #performed ] ensure: [ unwound := true ] ]
-		on: Error
-		do: [ :e | e return: { e class name asSymbol. unwound } ]
 ]
 
 { #category : #tests }
@@ -106,11 +82,12 @@ ConformanceHandlerTransferTest >> testReturnInsideATransactionAbandonsIt [
 
 { #category : #tests }
 ConformanceHandlerTransferTest >> testRetryAndResumeInsideATransactionAbandonIt [
-	"F-34.3-391 but for the invocation of #resume (§18.5): the protected block runs again, the
-	replacement block runs in its place, the signal point has the value; nothing of the transaction
+	<conforms: 'F-34.3-391'>
+	"§18.5: the protected block runs again, the replacement block runs in its place, the signal point
+	has the value, which invokeRestart: #resume gives it as resume: does; nothing of the transaction
 	is kept. The replacement block was made before the transaction (F-34.3-396)."
 	#(#transaction #child) do: [ :way |
-		#(#(#retry #second) #(#retryUsing #replaced) #(#resume #(#resumed 5))) do: [ :row |
+		#(#(#retry #second) #(#retryUsing #replaced) #(#resume #(#resumed 5)) #(#invokeRestart #(#resumed 5))) do: [ :row |
 			| pair var runs var answer replacement |
 			pair := self pair.
 			runs := 0.
@@ -125,7 +102,8 @@ ConformanceHandlerTransferTest >> testRetryAndResumeInsideATransactionAbandonIt 
 							[ pair left: #tentative.
 								row first == #retry ifTrue: [ w retry ].
 								row first == #retryUsing ifTrue: [ w retryUsing: replacement ].
-								w resume: 5 ]
+								row first == #resume ifTrue: [ w resume: 5 ].
+								w invokeRestart: #resume with: 5 ]
 									ensure: [ self class note: #cleanup ].
 							self class note: #wentOn ]
 						in: way.
@@ -134,7 +112,7 @@ ConformanceHandlerTransferTest >> testRetryAndResumeInsideATransactionAbandonIt 
 			self assert: row last equals: answer.
 			self assert: (row first == #retry ifTrue: [ 2 ] ifFalse: [ 1 ]) equals: runs.
 			self assert: #entry equals: pair left ] ].
-	self assert: 6 equals: (self arrivalsAt: #cleanup).
+	self assert: 8 equals: (self arrivalsAt: #cleanup).
 	self assert: 0 equals: (self arrivalsAt: #wentOn)
 ]
 
@@ -478,18 +456,26 @@ ConformanceHandlerTransferTest >> testAReturnInACleanupReplacesTheCrossingFailur
 
 { #category : #tests }
 ConformanceHandlerTransferTest >> testEveryCompletionInACleanupReplacesTheExit [
-	"F-34.3-669 but for the restart (§18.4, second row of 'Handler completion in a cleanup block'):
-	retry, retryUsing: and resume: as return:, and a completion that is itself pending is replaced as
-	the failure is. Each arrives where it leads outside a transaction; the cleanup block's end would
-	let the pending exit go on instead."
-	#(#failure #completion) do: [ :pending |
+	<conforms: 'F-34.3-669'>
+	"§18.4, second row of 'Handler completion in a cleanup block': retry, retryUsing: and resume: as
+	return:, while a failure is pending, a completion, or the transfer to a restart outside, whose
+	block does not run. Each arrives where it leads outside a transaction; the cleanup block's end
+	would let the pending exit go on instead."
+	#(#failure #completion #restart) do: [ :pending |
 		#(#transaction #child) do: [ :way |
-			#(#(#return #given 1) #(#retry #again 2) #(#retryUsing #replaced 1) #(#resume #(#given) 1)) do: [ :row |
-				| pair var runs replacement answer |
+			#(#(#return #given 1) #(#retry #again 2) #(#retryUsing #replaced 1) #(#resume #(#given) 1)
+				#(#invokeRestart #(#given) 1)) do: [ :row |
+				| pair var runs replacement complete answer |
 				pair := self pair.
 				runs := 0.
 				replacement := [ #replaced ].
-				answer := [ [
+				complete := [ :w |
+					row first == #return ifTrue: [ w return: #given ].
+					row first == #retry ifTrue: [ w retry ].
+					row first == #retryUsing ifTrue: [ w retryUsing: replacement ].
+					row first == #resume ifTrue: [ w resume: #given ].
+					row first == #invokeRestart ifTrue: [ w invokeRestart: #resume with: #given ] ].
+				answer := [ [ [
 						runs := runs + 1.
 						runs = 1 ifTrue: [ { Warning signal: 'outside' } asLiteralArray ] ifFalse: [ #again ] ]
 					on: Warning
@@ -497,24 +483,22 @@ ConformanceHandlerTransferTest >> testEveryCompletionInACleanupReplacesTheExit [
 						self
 							run: [
 								pair left: #tentative.
-								[ [ pending == #failure
-										ifTrue: [ Error signal: 'crossing' ]
-										ifFalse: [ w return: #first ] ]
-									ensure: [
-										row first == #return ifTrue: [ w return: #given ].
-										row first == #retry ifTrue: [ w retry ].
-										row first == #retryUsing ifTrue: [ w retryUsing: replacement ].
-										row first == #resume ifTrue: [ w resume: #given ].
-										self class note: #wentOn ] ]
-										ensure: [ self class note: #second ] ]
+								[ [ pending == #failure ifTrue: [ Error signal: 'crossing' ].
+									pending == #completion ifTrue: [ w return: #first ].
+									w invokeRestart: #outside with: #first ]
+										ensure: [ complete value: w. self class note: #wentOn ] ]
+											ensure: [ self class note: #second ] ]
 							in: way.
 						self class note: #wentOn ] ]
+					withRestart: #outside
+					do: [ :given | self class note: #blockRan. given ] ]
 					on: Error
 					do: [ :e | e return: #theFailure ].
 				self assert: (row at: 2) equals: answer.
 				self assert: (row at: 3) equals: runs.
 				self assert: #entry equals: pair left ] ] ].
-	self assert: 16 equals: (self arrivalsAt: #second).
+	self assert: 30 equals: (self arrivalsAt: #second).
+	self assert: 0 equals: (self arrivalsAt: #blockRan).
 	self assert: 0 equals: (self arrivalsAt: #wentOn)
 ]
 

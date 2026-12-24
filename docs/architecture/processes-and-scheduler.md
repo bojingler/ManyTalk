@@ -73,8 +73,8 @@ flag. From it follow the restarts an exception sees (`Process::restarts_below`),
 returns to, and whether it is signalled in this process at all. Nothing is kept beside the stack, so a
 rollback, a retry and a new process need no rule for restarts. Choosing one is an unwind like a
 handler's `return:` (`Pending::Restart`): down to the establishing activation, whose marker goes, and the
-restart's block runs above it. A transfer that would leave a transaction is refused at the send
-(`TransactionBoundaryError`) until §18.5 is built.
+restart's block runs above it. On its way it abandons the transactions it leaves
+([transactions](transactions.md)).
 
 ## The scheduler
 

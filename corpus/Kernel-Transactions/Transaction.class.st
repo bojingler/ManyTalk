@@ -44,6 +44,10 @@ before any other handler is asked; the handlers that enclose the forwarding one 
 reconstruction, and neither operation returns. Inside atomicNested: all this holds for the block,
 and the enclosing transaction goes on.
 
+A handler inside the transaction that chooses a restart established outside it (invokeRestart:with:)
+abandons the transaction in the same way, with the same rule for the arguments. The restart's
+description says so before the choice (abandonsTransaction).
+
 A cancellation delivered inside rolls the transaction back and goes on outward; a code change by
 another process dooms it, so it never runs old code and new together (ADR-019 B.10).
 

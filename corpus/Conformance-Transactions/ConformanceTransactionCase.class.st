@@ -148,6 +148,31 @@ ConformanceTransactionCase >> notesBeginningWith: aString since: aMarker [
 	^ ((self traceSince: aMarker) select: [ :each | each beginsWith: aString ]) asArray
 ]
 
+{ #category : #fixtures }
+ConformanceTransactionCase >> pair [
+	^ ConformanceTransactionalPair left: #entry right: #entry
+]
+
+{ #category : #fixtures }
+ConformanceTransactionCase >> run: aBlock in: aSymbol [
+	"Evaluate aBlock in a transaction, or in a closed child of one, which a transfer out of aBlock leaves
+	too."
+	^ aSymbol == #child
+		ifTrue: [ Transaction atomic: [ Transaction atomicNested: aBlock ] ]
+		ifFalse: [ Transaction atomic: aBlock ]
+]
+
+{ #category : #faults }
+ConformanceTransactionCase >> refusalOf: aBlock [
+	"The class name of the error aBlock signals, and whether anything had unwound when it did: the
+	ensure: block below the send would have run."
+	| var unwound |
+	unwound := false.
+	^ [ [ aBlock value. #performed ] ensure: [ unwound := true ] ]
+		on: Error
+		do: [ :e | e return: { e class name asSymbol. unwound } ]
+]
+
 { #category : #waiting }
 ConformanceTransactionCase >> waitForArrivals: anInteger at: aSymbol [
 	"Yield until aSymbol has been passed anInteger times."

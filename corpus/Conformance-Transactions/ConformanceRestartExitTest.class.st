@@ -1,11 +1,9 @@
 "The rows of §34.3 on restarts where control meets another process, a cancellation or a transaction
 (spec §5.5.3, §5.5.6 to §5.5.8, §8.3, §18.4; ADR-040 C to E): a restart belongs to the process that
 established it (F-34.3-643 to F-34.3-645), one that an exit has ended is not there any more
-(F-34.3-667, F-34.3-674, F-34.3-677), and a retry discards what the attempt established and chose
-(F-34.3-647). Restarts in one process are ConformanceRestartTest's.
-
-A transfer out of a transaction (§18.5) is refused for now;
-testAChoiceOutOfATransactionIsRefused is to be turned round with the slice that builds it."
+(F-34.3-667, F-34.3-674, F-34.3-677), a cancellation waits for the cleanup blocks of a choice
+(F-34.3-683), and a retry discards what the attempt established and chose (F-34.3-647). Restarts in one
+process are ConformanceRestartTest's, choices that leave a transaction ConformanceRestartTransferTest's."
 Class {
 	#name : #ConformanceRestartExitTest,
 	#superclass : #ConformanceBindingCase,
@@ -185,6 +183,50 @@ ConformanceRestartExitTest >> testACancellationsCleanupSeesNoRestartFromBefore [
 	self assertACleanupSawNoOuterRestart
 ]
 
+{ #category : #fixtures }
+ConformanceRestartExitTest class >> chooseWithCleanup: aPlace [
+	"The task of F-34.3-683: a choice with two cleanup blocks on its way, out of a transaction or not. The
+	first is held at #inCleanup683, and both yield, which is a cancellation point outside cleanup."
+	| choose |
+	Processor activeProcess name: 'choosing683'.
+	choose := [
+		[ [ [ Error signal ] ensure: [
+			Checkpoint reach: #inCleanup683.
+			1 to: 5 do: [ :i | Processor yield ].
+			self note: #firstEnded683 ] ]
+				ensure: [
+					1 to: 5 do: [ :i | Processor yield ].
+					self note: #secondEnded683 ] ]
+					on: Error
+					do: [ :e | e invokeRestart: #use with: 1 ] ].
+	^ [ aPlace == #transaction ifTrue: [ Transaction atomic: choose ] ifFalse: [ choose value ] ]
+		withRestart: #use
+		do: [ :given | self note: #blockBegan683. self spinUntilCancelled ]
+]
+
+{ #category : #'tests - cancellation' }
+ConformanceRestartExitTest >> testACancellationDuringAChoiceWaitsForItsCleanup [
+	<conforms: 'F-34.3-683'>
+	"§5.5.7, §8.4, order requestInCleanup: the request comes while the first cleanup block of the
+	transfer runs. That block completes, and so does the second one, whichever of the two transfers
+	runs it: the cancellation takes the choice's place between the blocks, or is accepted in the
+	restart's block. The task ends cancelled."
+	#(#outside #transaction) do: [ :place | | script var task |
+		script := ScheduleScript named: (#requestInCleanup , place) asSymbol.
+		script checkpoint: #inCleanup683 for: 'choosing683' occurrence: 1.
+		script checkpoint: #requested683.
+		script order: #requested683 before: #inCleanup683.
+		self runSchedule: script during: [
+			task := Task execute: [ ConformanceRestartExitTest chooseWithCleanup: place ].
+			self waitUntil: [ self isProcessNamed: 'choosing683' waitingOn: #checkpoint ].
+			task cancel.
+			Checkpoint reach: #requested683.
+			self assert: task observation awaitOutcome isCancelled ].
+		self assert: 1 equals: (self arrivalsAt: #firstEnded683).
+		self assert: 1 equals: (self arrivalsAt: #secondEnded683).
+		self assert: (self arrivalsAt: #blockBegan683) <= 1 ]
+]
+
 { #category : #'tests - cancellation' }
 ConformanceRestartExitTest >> testACancelledTransactionsCleanupSeesNoRestartBeyondIt [
 	<conforms: 'F-34.3-677'>
@@ -243,45 +285,6 @@ ConformanceRestartExitTest >> testARestartOfTheTransactionIsOrdinaryControlFlow 
 				e invokeRestart: #use with: 5 ] ]).
 	self assert: #before equals: pair left.
 	self assert: #after equals: pair right
-]
-
-{ #category : #'tests - transactions' }
-ConformanceRestartExitTest >> testAChoiceOutOfATransactionIsRefused [
-	"§18.5 abandons the transaction and carries the arguments out, which is not built yet. Until then
-	the choice signals TransactionBoundaryError at the point of call, with nothing unwound, and
-	never commits: from a handler of the scope whose restart lies outside, from a transaction that
-	the handler entered, whose own signal lies outside too, and from a closed child."
-	| pair refused var result |
-	pair := ConformanceTransactionalPair left: #entry right: #entry.
-	refused := [ :e :name | self assert: #TransactionBoundaryError
-		equals: (ConformanceTransactionCase faultOf: [ e invokeRestart: name with: 1 ]) ].
-	result := [ Transaction atomic: [
-			[ pair left: #written. Error signal ] on: Error do: [ :e |
-				self assert: (e restarts at: 1) abandonsTransaction.
-				refused value: e value: #outside.
-				e return: #wentOn ] ] ]
-		withRestart: #outside
-		do: [ :given | #outsideRan ].
-	self assert: #wentOn equals: result.
-	self assert: #written equals: pair left.
-	result := Transaction atomic: [
-		[ [ Warning signal ] on: Warning do: [ :w |
-			w return: (Transaction atomicNested: [
-				refused value: w value: #resume.
-				refused value: w value: #outside.
-				#inside ]) ] ]
-			withRestart: #outside
-			do: [ :given | #outsideRan ] ].
-	self assert: #inside equals: result.
-	result := [ [ Warning signal ] on: Warning do: [ :w |
-			self deny: (w restarts at: 2) abandonsTransaction.
-			w return: (Transaction atomic: [
-				refused value: w value: #resume.
-				refused value: w value: #outside.
-				#inside ]) ] ]
-		withRestart: #outside
-		do: [ :given | #outsideRan ].
-	self assert: #inside equals: result
 ]
 
 { #category : #'tests - transactions' }

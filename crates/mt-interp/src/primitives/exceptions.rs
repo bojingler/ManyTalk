@@ -8,7 +8,7 @@ use mt_process::{FaultCompletion, Marker, Pending, Process};
 
 use super::{PrimCall, PrimResult};
 use crate::placeholders::global_names;
-use crate::runtime::{rt_set_slot, small};
+use crate::runtime::small;
 use crate::transactions::Mode;
 use crate::unwind::{RESTART_BLOCK, RESTART_DECLARATION, RESTART_NAME, RESTART_REPORT};
 use crate::{Interpreter, NonResumable, VmError};
@@ -85,10 +85,11 @@ pub fn exception_retry_using(
     )
 }
 
-/// Begins `pending`, the completion of a handler (§5.5.5). Where it leaves a transaction or a layer
-/// that the handler has entered, what it carries is extracted first, for all of them at once, and
-/// the scopes are abandoned on the way (§18.5; `Interpreter::extract_operand`). What cannot leave
-/// them is refused here, before anything has unwound: `TransactionBoundaryError`.
+/// Begins `pending`, the completion of a handler (§5.5.5) or the choice of the standard restart.
+/// Where it leaves a transaction or a layer that the handler has entered, what it carries is
+/// extracted first, for all of them at once, and the scopes are abandoned on the way (§18.5;
+/// `Interpreter::extract_operand`). What cannot leave them is refused here, before anything has
+/// unwound: `TransactionBoundaryError`.
 fn complete(
     interp: &mut Interpreter,
     heap: &mut Heap,
@@ -98,15 +99,20 @@ fn complete(
 ) -> Out {
     match interp.extract_operand(heap, process, pending)? {
         Some(pending) => Ok(PrimResult::Control(interp.unwind(heap, process, pending))),
-        None => Ok(refuse(
-            interp,
-            heap,
-            process,
-            call,
-            global_names::TRANSACTION_BOUNDARY_ERROR,
-            "an object that the abandoned transaction allocated cannot leave it with a handler completion: it is discarded with the transaction (§18.5, §19.5); complete the transaction first, or pass a value",
-        )),
+        None => Ok(refuse_discarded(interp, heap, process, call)),
     }
+}
+
+/// Refuses a transfer that carries what the transactions it leaves discard.
+fn refuse_discarded(
+    interp: &mut Interpreter,
+    heap: &mut Heap,
+    process: &mut Process,
+    call: &PrimCall,
+) -> PrimResult {
+    let class = global_names::TRANSACTION_BOUNDARY_ERROR;
+    let message = "an object that the abandoned transaction allocated cannot leave it with a handler completion or a restart's arguments: it is discarded with the transaction (§18.5, §19.5); complete the transaction first, or pass a value";
+    refuse(interp, heap, process, call, class, message)
 }
 
 /// `Exception >> primResume:` and, by arity, `Exception >> primRefuseIfReconstructed` (ADR-019
@@ -270,8 +276,8 @@ pub fn exception_restarts(
 /// runtime, so that no cleanup on the way changes them. Fails while the receiver is not signalled in
 /// this process.
 ///
-/// A transfer out of a transaction or a layer is refused with `TransactionBoundaryError`: it would
-/// abandon the scope and carry its arguments out (§18.5), which slice R3 builds.
+/// A transfer out of transactions or layers abandons them on the way and carries its arguments out
+/// as a completion carries its value ([`complete`]; `Interpreter::extract_arguments`).
 pub fn restart_invoke(
     interp: &mut Interpreter,
     heap: &mut Heap,
@@ -307,41 +313,23 @@ pub fn restart_invoke(
     if interp.logical_len(heap, array) != parameters {
         return Ok(PrimResult::Return(small(parameters as i64)));
     }
-    let leaves = |frame: &mt_process::Frame| frame.marker == Marker::AbortBoundary;
-    if process.frames[target..].iter().any(leaves) {
-        return Ok(refuse(
-            interp,
-            heap,
-            process,
-            call,
-            global_names::TRANSACTION_BOUNDARY_ERROR,
-            "the restart lies outside the transaction: choosing it from inside is not supported yet (§18.5); return from atomic: first",
-        ));
-    }
     let arguments = match super::read_arguments(interp, heap, process, array, parameters) {
         Ok(arguments) => arguments,
         Err(f) => return Ok(super::fault(interp, heap, process, call, f)),
     };
-    let target = process.frame_ref(target);
-    let pending = if standard {
-        Pending::Resume {
-            signal: target,
+    let frame = process.frame_ref(target);
+    if standard {
+        let pending = Pending::Resume {
+            signal: frame,
             value: arguments[0],
             evaluate: false,
-        }
-    } else {
-        let mark = interp.scratch.len();
-        interp.scratch.extend_from_slice(&arguments);
-        let held = interp.new_runtime_array(heap, process, parameters)?;
-        for i in 0..parameters {
-            rt_set_slot(heap, held, i, interp.scratch[mark + i])?;
-        }
-        interp.scratch.truncate(mark);
-        Pending::Restart {
-            frame: target,
-            arguments: held,
-        }
+        };
+        return complete(interp, heap, process, call, pending);
+    }
+    let Some(arguments) = interp.extract_arguments(heap, process, target, arguments)? else {
+        return Ok(refuse_discarded(interp, heap, process, call));
     };
+    let pending = Pending::Restart { frame, arguments };
     Ok(PrimResult::Control(interp.unwind(heap, process, pending)))
 }
 

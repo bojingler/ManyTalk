@@ -10,10 +10,11 @@ silent conflict recovery (F-34.3-090) and another writer's value standing after 
 (F-34.3-196) and the Warning and Notification rule of §18.1 as revised on 2026-10-20 (F-34.3-229,
 F-34.3-230); ConformanceAbortiveExitTest the cleanup blocks of a transaction's and a closed child's
 abortive exit, §18.4 as revised on 2026-12-24 (F-34.3-662 to F-34.3-666, F-34.3-671, F-34.3-672);
-ConformanceHandlerTransferTest a handler that has entered a transaction or a closed child, §18.5 (F-34.3-390,
-F-34.3-392, F-34.3-395, F-34.3-398, F-34.3-404, F-34.3-668, F-34.3-670); ConformanceTransferredBlockTest
-the blocks that such a handler's operation carries out (F-34.3-393, F-34.3-394), with one method of
-BlockClosure as its fixture; ConformanceTransactionEffectTest the rejection of observations of terminal
+ConformanceHandlerTransferTest a handler that has entered a transaction or a closed child, §18.5 (F-34.3-390
+to F-34.3-392, F-34.3-395, F-34.3-398, F-34.3-399, F-34.3-404, F-34.3-668 to F-34.3-670);
+ConformanceTransferredBlockTest the blocks that such a handler's operation carries out (F-34.3-393,
+F-34.3-394), with one method of BlockClosure as its fixture; ConformanceTransactionEffectTest the
+rejection of observations of terminal
 producers (F-34.3-111). ConformanceTransactionCase is the shared harness, ConformanceTransactionalPair
 and ConformanceCleanupFailure its fixtures.
 
@@ -47,5 +48,6 @@ harness ConformanceBindingCase and the actor ConformanceRuleActor. ConformanceCo
 contexts (§28.1): the sender chain of a process and of its children (F-34.3-598), and reads through
 a live context, outside a transaction and inside an attempt (F-34.3-599). ConformanceRestartExitTest
 covers restarts where control leaves the code that established them (§5.5, §8.3, §18.4, ADR-040;
-F-34.3-643 to -645, -647, -667, -674, -677)."
+F-34.3-643 to -645, -647, -667, -674, -677, -683), and ConformanceRestartTransferTest where the
+restart lies beyond an abort boundary (§18.5; F-34.3-648, -649, -651 to -661)."
 Package { #name : #'Conformance-Transactions', #requires : [ #SUnit, #'Kernel-Transactions', #'Kernel-Shared', #'Kernel-Concurrency', #'Kernel-Ownership', #'Kernel-Transfer', #'Kernel-Structured', #'Kernel-Actors' ] }

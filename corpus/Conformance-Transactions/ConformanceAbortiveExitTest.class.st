@@ -16,11 +16,6 @@ Class {
 }
 
 { #category : #fixtures }
-ConformanceAbortiveExitTest >> pair [
-	^ ConformanceTransactionalPair left: #entry right: #entry
-]
-
-{ #category : #fixtures }
 ConformanceAbortiveExitTest >> deadReturn [
 	"A block whose non-local return has no home any more: evaluated in the ordinary way it signals
 	CannotReturn."
@@ -32,14 +27,6 @@ ConformanceAbortiveExitTest >> firstOf: aCollection above: aNumber [
 	"A method that ends through a non-local return."
 	aCollection do: [ :each | each > aNumber ifTrue: [ ^ each ] ].
 	^ nil
-]
-
-{ #category : #fixtures }
-ConformanceAbortiveExitTest >> run: aBlock in: aSymbol [
-	"Evaluate aBlock in a transaction, or in a closed child of one."
-	^ aSymbol == #child
-		ifTrue: [ Transaction atomic: [ Transaction atomicNested: aBlock ] ]
-		ifFalse: [ Transaction atomic: aBlock ]
 ]
 
 { #category : #fixtures }
@@ -209,40 +196,43 @@ ConformanceAbortiveExitTest >> testAHandlerWithinTheCleanupHandlesItsSignal [
 { #category : #tests }
 ConformanceAbortiveExitTest >> testACompletionOfAnEndedHandlerTransfersNoControl [
 	<conforms: 'F-34.3-671'>
-	"§18.4, first row: a handler of the scope is running when the exit begins, with a failure or with the
-	completion of a handler beyond the boundary, and a cleanup block of the handler completes the
-	handler's exception. The handler has ended, so every completion signals CannotReturn at the send
-	and moves nothing. The failure crosses, or the pending completion arrives."
-	#(#failure #completion) do: [ :pending |
-		#(#return #retry #retryUsing #resume) do: [ :way | | pair answer |
+	"§18.4, first row: a handler of the scope is running when the exit begins, with a failure, with the
+	completion of a handler beyond the boundary or with the choice of a restart there, and a cleanup
+	block of the handler completes the handler's exception. The handler has ended, so every
+	completion signals CannotReturn at the send and moves nothing. The failure crosses, or the pending
+	transfer arrives."
+	#(#(#failure 'crossing') #(#completion 'the completion') #(#restart 'the restart')) do: [ :row |
+		#(#return #retry #retryUsing #resume #invokeRestart) do: [ :way | | pending pair answer |
+			pending := row first.
 			pair := self pair.
-			answer := [ Error signal: 'outside' ] on: Error do: [ :outside |
+			answer := [ [ Error signal: 'outside' ] on: Error do: [ :outside |
 				[ Transaction atomic: [
 					pair left: #tentative.
 					[ Warning signal: 'handled in the scope'. self class note: #wentOn ]
 						on: Warning
 						do: [ :w |
-							[ pending == #failure
-								ifTrue: [ Error signal: 'crossing' ]
-								ifFalse: [ outside return: 'the completion' ] ]
+							[ pending == #failure ifTrue: [ Error signal: 'crossing' ].
+								pending == #completion ifTrue: [ outside return: 'the completion' ].
+								outside invokeRestart: #use with: 'the restart' ]
 								ensure: [
 									[ way == #return ifTrue: [ w return: 1 ].
 									  way == #retry ifTrue: [ w retry ].
 									  way == #retryUsing ifTrue: [ w retryUsing: [ 1 ] ].
 									  way == #resume ifTrue: [ w resume: 1 ].
+									  way == #invokeRestart ifTrue: [ w invokeRestart: #resume with: 1 ].
 									  self class note: #wentOn ]
 										on: CannotReturn
 										do: [ :e | self class note: #cannotReturn. e return: nil ].
 									self class note: #cleanupEnded ] ].
 					self class note: #wentOn ] ]
 					on: Error
-					do: [ :e | e return: e messageText ] ].
-			self
-				assert: (pending == #failure ifTrue: [ 'crossing' ] ifFalse: [ 'the completion' ])
-				equals: answer.
+					do: [ :e | e return: e messageText ] ] ]
+				withRestart: #use
+				do: [ :given | given ].
+			self assert: row last equals: answer.
 			self assert: #entry equals: pair left ] ].
-	self assert: 8 equals: (self arrivalsAt: #cannotReturn).
-	self assert: 8 equals: (self arrivalsAt: #cleanupEnded).
+	self assert: 15 equals: (self arrivalsAt: #cannotReturn).
+	self assert: 15 equals: (self arrivalsAt: #cleanupEnded).
 	self assert: 0 equals: (self arrivalsAt: #wentOn)
 ]
 

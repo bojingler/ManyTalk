@@ -23,7 +23,8 @@ process that signals the exception, while the signal lasts; elsewhere they signa
 (§5.5.6).
 
 A handler that has entered a transaction and sends one of these to its exception inside the block
-leaves the transaction, and what the block did is discarded (§18.5; the class comment of Transaction).
+leaves the transaction, and what the block did is discarded; so does a handler in a transaction that
+chooses a restart outside it (§18.5; the class comment of Transaction).
 
 When no handler accepts the exception, defaultAction runs in the signalling context and its
 result is the value of signal. The control transfers are primitives of the interpreter; the
@@ -234,7 +235,9 @@ Exception >> invokeRestart: aName withArguments: anArray [
 	that block's value the value of the expression. I do not return. #resume of a resumable
 	exception is resume:. When there is no such restart, or it takes another number of arguments,
 	nothing is unwound and RestartSelectionError is signalled here, so that a handler may choose
-	otherwise."
+	otherwise. A restart outside a transaction that this point is in abandons that transaction
+	(§18.5; RestartDescription >> abandonsTransaction). The arguments must be able to leave it, as
+	the class comment of Transaction says, or TransactionBoundaryError is signalled here."
 	^ self transferToRestart: aName arguments: anArray asArray
 ]
 

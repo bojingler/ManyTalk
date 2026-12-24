@@ -497,11 +497,12 @@ under exhaustion allocates nothing. `exceptionResume` dispatches on the kind
 (`TransactionBoundaryError` or `ProtectedSemanticsError`) and, by arity, serves
 `Exception >> resume:`'s check before `isResumable`.
 
-### A handler that has entered a transaction
+### A handler that leaves a transaction
 
-A handler may enter a transaction, and code inside it may complete or forward the exception the
-handler handles. Such an operation abandons every attempt and layer it leaves (§18.5; ADR-019's
-amendment of slice NF1, ADR-040 F); only the block's value and a non-local return commit.
+A handler inside a transaction may choose a restart that was established outside it. A handler may
+also enter a transaction, and code inside it may complete or forward the exception the handler
+handles. Such an operation abandons every attempt and layer it leaves (§18.5; ADR-019's amendment of
+slice NF1, ADR-040 F); only the block's value and a non-local return commit.
 
 - **At the send.** `Interpreter::extract_operand` makes the value or the replacement block fit to
   leave, for all the scopes at once: the hook `TxHooks::extract` (`mt_tx::transfer`) copies a completed
@@ -509,6 +510,8 @@ amendment of slice NF1, ADR-040 F); only the block's value and a non-local retur
   rebuilds a block that one of them made, and refuses any other object of theirs with
   `TransactionBoundaryError`. Nothing has unwound then. It makes the final objects, so nothing is
   allocated after the rollback, where a shortage could no longer be reported at the send.
+  `Interpreter::extract_arguments` does so for the arguments of a restart, all in one call, so that
+  what they share arrives once, and makes the Array that carries them in the same place.
 - **A rebuilt block** (ADR-040 F.2) has its old code. A `Context` it closes over that lies outside the
   scopes stays, and with it the bindings, as the rollback leaves them, and the home of a `^`. One that
   lies inside is replaced by a context with the slots that the capture manifests name, carried as an
@@ -524,8 +527,8 @@ amendment of slice NF1, ADR-040 F); only the block's value and a non-local retur
   nobody takes the reconstruction, the value of its default action comes back to this frame: it is the
   value of the transaction's expression, or after `pass` of the signal that was passed (§5.5.5).
 - **During an exit.** A cleanup that such an unwind runs is one of the scope's abortive exit
-  (`Marker::AbortCleanup`), and a completion or a forwarding inside such a cleanup takes the pending
-  exit's place (§18.4).
+  (`Marker::AbortCleanup`), and a completion, a forwarding or the choice of a restart outside takes
+  the pending exit's place inside such a cleanup (§18.4).
 
 ### Reading what the failing execution sees
 

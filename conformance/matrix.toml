@@ -2570,8 +2570,8 @@ text = "`retry` performed inside such a transaction: the transaction abandoned a
 source = "spec/foundation_specification.md:14735"
 class = "B"
 stage = 1
-tests = []
-status = "missing"
+tests = ["Conformance-Transactions.ConformanceHandlerTransferTest>>testRetryAndResumeInsideATransactionAbandonIt"]
+status = "planned"
 
 [[requirement]]
 id = "F-34.3-392"
@@ -6698,8 +6698,8 @@ text = "a restart beyond an abort boundary invoked from inside the transaction d
 source = "spec/foundation_specification.md:15201"
 class = "B"
 stage = 1
-tests = []
-status = "missing"
+tests = ["Conformance-Transactions.ConformanceRestartTransferTest>>testAChoiceBeyondTheBoundaryAbandonsTheScope"]
+status = "planned"
 
 [[requirement]]
 id = "F-34.3-649"
@@ -6708,8 +6708,8 @@ text = "the same invocation with an inexportable argument signaling `Transaction
 source = "spec/foundation_specification.md:15202"
 class = "B"
 stage = 1
-tests = []
-status = "missing"
+tests = ["Conformance-Transactions.ConformanceRestartTransferTest>>testAnArgumentThatCannotLeaveIsRefused"]
+status = "planned"
 
 [[requirement]]
 id = "F-34.3-650"
@@ -6728,8 +6728,8 @@ text = "a restart transfer crossing a closed child boundary and an outer abort b
 source = "spec/foundation_specification.md:15204"
 class = "B"
 stage = 1
-tests = []
-status = "missing"
+tests = ["Conformance-Transactions.ConformanceRestartTransferTest>>testATransferThroughAChildAndItsTransaction"]
+status = "planned"
 
 [[requirement]]
 id = "F-34.3-652"
@@ -6738,8 +6738,8 @@ text = "the arguments of such a transfer being extracted before any unwinding, u
 source = "spec/foundation_specification.md:15205"
 class = "B"
 stage = 1
-tests = []
-status = "missing"
+tests = ["Conformance-Transactions.ConformanceRestartTransferTest>>testTheArgumentsAreFixedAtTheChoice"]
+status = "planned"
 
 [[requirement]]
 id = "F-34.3-653"
@@ -6748,8 +6748,8 @@ text = "a signal in a cleanup block that is handled inside that block leaving th
 source = "spec/foundation_specification.md:15206"
 class = "B"
 stage = 1
-tests = []
-status = "missing"
+tests = ["Conformance-Transactions.ConformanceRestartTransferTest>>testACleanupThatHandlesItsSignalLeavesTheTransfer"]
+status = "planned"
 
 [[requirement]]
 id = "F-34.3-654"
@@ -6758,8 +6758,8 @@ text = "a handler inside `atomicNested:` invoking a restart that the enclosing t
 source = "spec/foundation_specification.md:15207"
 class = "B"
 stage = 1
-tests = []
-status = "missing"
+tests = ["Conformance-Transactions.ConformanceRestartTransferTest>>testARestartOfTheTransactionChosenInAChild"]
+status = "planned"
 
 [[requirement]]
 id = "F-34.3-655"
@@ -6768,8 +6768,8 @@ text = "an outer transaction that continues after such a transfer never publishi
 source = "spec/foundation_specification.md:15208"
 class = "B"
 stage = 1
-tests = []
-status = "missing"
+tests = ["Conformance-Transactions.ConformanceRestartTransferTest>>testWhatTheChildReadIsEvidenceForTheRestartsBlock"]
+status = "planned"
 
 [[requirement]]
 id = "F-34.3-656"
@@ -6779,8 +6779,8 @@ source = "spec/foundation_specification.md:15209"
 class = "I"
 applies_to = "internal retry"
 stage = 1
-tests = []
-status = "missing"
+tests = ["Conformance-Transactions.ConformanceRestartTransferTest>>testWhatTheChildReadIsEvidenceForTheRestartsBlock"]
+status = "planned"
 
 [[requirement]]
 id = "F-34.3-657"
@@ -6790,8 +6790,8 @@ source = "spec/foundation_specification.md:15210"
 class = "I"
 applies_to = "internal retry"
 stage = 1
-tests = []
-status = "missing"
+tests = ["Conformance-Transactions.ConformanceRestartTransferTest>>testWhatTheInnerChildReadIsEvidenceForAReplacedTransfer"]
+status = "planned"
 
 [[requirement]]
 id = "F-34.3-658"
@@ -6800,8 +6800,8 @@ text = "an `ensure:` block of the inner scope signaling an unhandled exception d
 source = "spec/foundation_specification.md:15211"
 class = "B"
 stage = 1
-tests = []
-status = "missing"
+tests = ["Conformance-Transactions.ConformanceRestartTransferTest>>testAFailingCleanupOfTheChildIsTheTransactions"]
+status = "planned"
 
 [[requirement]]
 id = "F-34.3-659"
@@ -6810,8 +6810,8 @@ text = "an `ensure:` block of the outer scope signaling an unhandled exception d
 source = "spec/foundation_specification.md:15212"
 class = "B"
 stage = 1
-tests = []
-status = "missing"
+tests = ["Conformance-Transactions.ConformanceRestartTransferTest>>testAFailingCleanupOfTheTransactionLeavesTheRestart"]
+status = "planned"
 
 [[requirement]]
 id = "F-34.3-660"
@@ -6820,8 +6820,8 @@ text = "an `ensure:` block of the outer scope executing a non-local return durin
 source = "spec/foundation_specification.md:15213"
 class = "B"
 stage = 1
-tests = []
-status = "missing"
+tests = ["Conformance-Transactions.ConformanceRestartTransferTest>>testAReturnOutOfTheTransactionsCleanupIsNotPerformed"]
+status = "planned"
 
 [[requirement]]
 id = "F-34.3-661"
@@ -6830,8 +6830,8 @@ text = "an `ensure:` block of the inner scope executing such a return: the same 
 source = "spec/foundation_specification.md:15214"
 class = "B"
 stage = 1
-tests = []
-status = "missing"
+tests = ["Conformance-Transactions.ConformanceRestartTransferTest>>testAReturnOutOfTheChildsCleanupIsNotPerformed"]
+status = "planned"
 
 [[requirement]]
 id = "F-34.3-662"
@@ -6910,8 +6910,8 @@ text = "the same with `retry` and with `resume:`, and while a restart transfer b
 source = "spec/foundation_specification.md:15222"
 class = "B"
 stage = 1
-tests = []
-status = "missing"
+tests = ["Conformance-Transactions.ConformanceHandlerTransferTest>>testEveryCompletionInACleanupReplacesTheExit"]
+status = "planned"
 
 [[requirement]]
 id = "F-34.3-670"
@@ -7062,8 +7062,8 @@ text = "a cancellation request recorded while a cleanup block of a restart trans
 source = "spec/foundation_specification.md:15237"
 class = "B"
 stage = 1
-tests = []
-status = "missing"
+tests = ["Conformance-Transactions.ConformanceRestartExitTest>>testACancellationDuringAChoiceWaitsForItsCleanup"]
+status = "planned"
 
 [[requirement]]
 id = "F-34.3-684"
@@ -9248,8 +9248,8 @@ group = "programming-model"
 text = "A restart beyond an abort boundary chosen from inside the transaction, abandoning its tentative work"
 source = "spec/foundation_specification.md:14208"
 stage = 1
-tests = []
-status = "missing"
+tests = ["Examples-ProgrammingModel.Example36RestartOutOfATransaction>>testAnOrderIsPostedOrRefusedAsAWhole"]
+status = "planned"
 
 [[requirement]]
 id = "E-33.6-37"

@@ -320,7 +320,8 @@ pub enum NativeKind {
     /// pushes it over its receiver and argument and activates the block above it, marked
     /// [`Marker::AbortBoundary`] while the body runs. It commits when the block returns to it or
     /// the unwinder hands it a non-local return (B.5), retries internally (B.6) and aborts for
-    /// the completion of a handler below (§18.5) and for an exception's crossing (L.1–L.4); its
+    /// the completion of a handler or the choice of a restart below (§18.5) and for an exception's
+    /// crossing (L.1–L.4); its
     /// phase records what is done, so a hold at
     /// a post-effect checkpoint resumes the frame instead of re-sending (ADR-019 P). Pushed by
     /// `atomicRun` and stepped by `mt_interp::transactions` (WS-T1.1; the `Retry` phase,
@@ -371,7 +372,8 @@ pub enum NativeKind {
     /// [`Marker::AbortBoundary`] while the layer's block runs above it: it merges the layer when
     /// the block returns or a non-local return reaches it, and discards it — the failure exported
     /// in the layer's view and reconstructed in the enclosing attempt — when an exception crosses,
-    /// and for the completion of a handler below (§18.5) or a cancellation, which go on outward.
+    /// and for the completion of a handler or the choice of a restart below (§18.5) or a
+    /// cancellation, which go on outward.
     /// Declared by slice M6.0;
     /// `atomicNestedRun` pushes it and `mt_interp::transactions` steps it since WS-T3.1. Its
     /// phase records what reached it, and the layer's presence on the attempt record whether the
@@ -954,7 +956,8 @@ impl Pending {
         !matches!(self, Pending::Return { .. })
     }
 
-    /// The value or the block that the completion of a handler carries to its target.
+    /// The value or the block that the completion of a handler carries to its target. The
+    /// arguments of a restart are extracted together (`Interpreter::extract_arguments`).
     pub fn operand(&mut self) -> Option<&mut Oop> {
         match self {
             Pending::HandlerReturn { value, .. } | Pending::Resume { value, .. } => Some(value),

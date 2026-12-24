@@ -56,7 +56,8 @@
 //! # Slice NF1 (§18.5; ADR-040 F.1, F.7)
 //!
 //! [`transfer::extract`]: what a handler completion carries out of a transaction that the handler
-//! has entered, made fit to leave it before anything unwinds.
+//! has entered, or the choice of a restart out of one that it lies outside of, made fit to leave it
+//! before anything unwinds.
 //!
 //! The acceptor loop, witnesses and closed children are built by M6's round-1 streams (§20,
 //! ADR-006 "Closed children", ADR-020): the families in `mt_interp::families`, the layers in

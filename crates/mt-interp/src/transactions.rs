@@ -31,7 +31,8 @@
 //!   a scope's exit its own. A normal return and a non-local return out of the attempt commit:
 //!   `#atomicBeforeCommit`, the commit (D.5; without a shared write no lock and no tick, and since
 //!   WS-T1.2 through TL2), the chunks relabelled committed, `#atomicCommitted`, then the transfer
-//!   completes. The completion of a handler that entered the transaction abandons it (§18.5, below).
+//!   completes. The completion of a handler that entered the transaction, and the choice of a
+//!   restart outside it, abandon it (§18.5, below).
 //!   An `Error`
 //!   that no handler inside accepts crosses (the handler search ends at the boundary; in WS-T1.1
 //!   no other exception crossed, and WS-T1.3 brings L.1's rule, below):
@@ -220,15 +221,16 @@
 //! - **The witness exhaustion of an export** (F.6): a read of the export past the read set's bound
 //!   answers [`Export::Exhausted`], which takes F.6's path at every boundary.
 //!
-//! # What slice NF1 builds: a handler that has entered a transaction (§18.5; ADR-040 F)
+//! # What slice NF1 builds: a handler that leaves a transaction (§18.5; ADR-040 F)
 //!
 //! `return:`, `retry`, `retryUsing:`, `resume:` and `resignalAs:` of an exception whose handler lies
-//! below a transaction's or a layer's boundary abandon every scope they leave, innermost first;
-//! none commits.
+//! below a transaction's or a layer's boundary, and the choice of a restart established there,
+//! abandon every scope they leave, innermost first; none commits.
 //!
-//! - **Extraction** (`Interpreter::extract_operand`, [`TxHooks::extract`]): before anything
-//!   unwinds, what the completion carries is made fit for the scope that goes on, once for all the
-//!   scopes it leaves; what cannot leave them is refused at the send.
+//! - **Extraction** (`Interpreter::extract_operand`, `Interpreter::extract_arguments`,
+//!   [`TxHooks::extract`]): before anything unwinds, what the transfer carries is made fit for the
+//!   scope that goes on, once for all the scopes it leaves; what cannot leave them is refused at the
+//!   send.
 //! - **At each boundary**, once the scope's cleanups have run: a layer is discarded
 //!   (`#nestedRolledBack`), its reads kept as the enclosing attempt's evidence; an attempt whose
 //!   reads or code no longer hold is retried, the transfer going with it, and a valid one is rolled
@@ -282,7 +284,7 @@ use mt_process::{
 };
 
 use crate::primitives::{PrimCall, PrimResult};
-use crate::runtime::{rt_slot, small};
+use crate::runtime::{rt_set_bookkeeping_slot, rt_slot, small};
 use crate::unwind::Forwarder;
 use crate::{Interpreter, Step, VmError};
 
@@ -534,8 +536,8 @@ pub type ExportFailure =
 pub type Reconstruct =
     fn(&mut Interpreter, &mut Heap, &mut Process, Export, Oop) -> Result<Oop, VmError>;
 
-/// The scopes that the completion of a handler leaves, one or more, as its operands' extraction
-/// needs them (§18.5; ADR-040 F.1). Attempts and layers draw their labels from one counter, so in
+/// The scopes that the completion of a handler or the choice of a restart leaves, one or more, as
+/// its operands' extraction needs them (§18.5; ADR-040 F.1). Attempts and layers draw their labels from one counter, so in
 /// one process an inner scope's is larger than that of every scope around it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Abandoned {
@@ -2872,7 +2874,8 @@ impl Interpreter {
     }
 
     /// The exit of the attempt (B.5, B.7; §18.4, §18.5): the block's value and a non-local return
-    /// commit; an exception's crossing, a cancellation and the completion of a handler below abort.
+    /// commit; an exception's crossing, a cancellation, the completion of a handler below and the
+    /// choice of a restart below abort.
     fn step_atomic_exit(
         &mut self,
         heap: &mut Heap,
@@ -3020,9 +3023,9 @@ impl Interpreter {
         switched(self.unwind(heap, process, Pending::Terminate(Termination::Cancelled)))
     }
 
-    /// §18.5 (ADR-040 F.4; slice NF1): the completion of a handler below the boundary reached it
-    /// after the in-scope cleanups ran. The attempt it abandons must have been valid, or the
-    /// completion had no justification (§16.7.13): its reads and its code are compared as a commit
+    /// §18.5 (ADR-040 F.4; slice NF1): the completion of a handler below the boundary, or the choice
+    /// of a restart below it, reached it after the in-scope cleanups ran. The attempt it abandons
+    /// must have been valid, or the transfer had no justification (§16.7.13): its reads and its code are compared as a commit
     /// compares them, and one that does not hold is retried, the transfer going with it (§16.5). A
     /// valid one rolls back and the transfer goes on below; what it carries was extracted at the
     /// send.
@@ -3953,9 +3956,8 @@ fn keep_arming(process: &mut Process, index: usize, arming: Arming) {
 
 impl Interpreter {
     /// `pending`, the completion of a handler, as it may leave the transactions and layers that the
-    /// handler has entered (§18.5; ADR-040 F.1): with what it carries extracted, relative to all of
-    /// them at once, before anything unwinds, so that no cleanup on the way changes it. `None` when
-    /// that cannot leave them. As it is when it leaves none, or carries nothing.
+    /// handler has entered (§18.5; ADR-040 F.1): with what it carries extracted. `None` when that
+    /// cannot leave them. As it is when it leaves none, or carries nothing.
     pub(crate) fn extract_operand(
         &mut self,
         heap: &mut Heap,
@@ -3968,18 +3970,67 @@ impl Interpreter {
             .and_then(|target| abandoned_beyond(process, target));
         if let Some(abandoned) = abandoned
             && let Some(operand) = pending.operand()
+            && !self.extract(heap, process, std::slice::from_mut(operand), abandoned)?
         {
-            let Some(hooks) = self.tx_hooks else {
-                return Err(VmError::Layout(
-                    "a transaction without its hooks (ADR-019 A.6: mt_tx::install)",
-                ));
-            };
-            let operands = std::slice::from_mut(operand);
-            if !(hooks.extract)(self, heap, process, operands, abandoned)? {
-                return Ok(None);
-            }
+            return Ok(None);
         }
         Ok(Some(pending))
+    }
+
+    /// The runtime's Array of `arguments`, which the transfer to the restart that the frame `target`
+    /// establishes carries there (§18.5; ADR-040 E, F.1). Where it leaves transactions or layers the
+    /// arguments are extracted together, so that what two of them hold is copied once, and the
+    /// Array too is made for the scope that goes on: an attempt that the transfer abandons would
+    /// take it along. `None` when one of them cannot leave.
+    pub(crate) fn extract_arguments(
+        &mut self,
+        heap: &mut Heap,
+        process: &mut Process,
+        target: usize,
+        mut arguments: Vec<Oop>,
+    ) -> Result<Option<Oop>, VmError> {
+        let abandoned = abandoned_beyond(process, target);
+        if let Some(abandoned) = abandoned
+            && !self.extract(heap, process, &mut arguments, abandoned)?
+        {
+            return Ok(None);
+        }
+        let class = self.require_class(well_known_classes::ARRAY)?;
+        let request = mt_heap::AllocRequest::pointers(class, arguments.len())
+            .with_tag(self.runtime_tag(process)?)
+            .for_runtime();
+        let mark = self.scratch.len();
+        self.scratch.extend_from_slice(&arguments);
+        let held = match abandoned.map(|scopes| scopes.receiving) {
+            None => self.alloc(heap, process, request),
+            Some(None) => self.alloc(heap, process, request.outside_attempt()),
+            Some(Some(label)) => self.alloc_in_enclosing_label(heap, process, request, label),
+        };
+        let arguments = self.scratch.split_off(mark);
+        let held = held?;
+        for (i, argument) in arguments.into_iter().enumerate() {
+            // C.11 bookkeeping: the Array may outlive the attempt, and only the transfer names it.
+            rt_set_bookkeeping_slot(heap, held, i, argument)?;
+        }
+        Ok(Some(held))
+    }
+
+    /// `TxHooks::extract` for `operands`, which a transfer carries out of the scopes `abandoned`:
+    /// relative to all of them at once and before anything unwinds, so that no cleanup on the way
+    /// changes them.
+    fn extract(
+        &mut self,
+        heap: &mut Heap,
+        process: &mut Process,
+        operands: &mut [Oop],
+        abandoned: Abandoned,
+    ) -> Result<bool, VmError> {
+        let Some(hooks) = self.tx_hooks else {
+            return Err(VmError::Layout(
+                "a transaction without its hooks (ADR-019 A.6: mt_tx::install)",
+            ));
+        };
+        (hooks.extract)(self, heap, process, operands, abandoned)
     }
 
     /// The export the aborting boundary frame at `index` keeps for its reconstruction (ADR-019
@@ -4109,8 +4160,8 @@ impl Interpreter {
     }
 
     /// The layer's exit (ADR-020 G.3–G.5; §18.4, §18.5): the block's value and a non-local return
-    /// merge it; a cancellation, an exception's crossing and the completion of a handler below
-    /// discard it.
+    /// merge it; a cancellation, an exception's crossing, the completion of a handler below and the
+    /// choice of a restart below discard it.
     fn step_nested_exit(
         &mut self,
         heap: &mut Heap,
@@ -4167,8 +4218,8 @@ impl Interpreter {
         }
     }
 
-    /// G.5: a cancellation delivered within the block, or the completion of a handler that has
-    /// entered the layer (§18.5; ADR-040 F.4), reached the frame after the layer's in-scope
+    /// G.5: a cancellation delivered within the block, the completion of a handler that has entered
+    /// the layer or the choice of a restart outside it (§18.5; ADR-040 F.4) reached the frame after the layer's in-scope
     /// cleanups ran inside it: the layer is discarded — the cleanups' changes included (§20.7), its
     /// reads kept as the enclosing attempt's evidence (§16.7.15) —, the frame arrives at
     /// `#nestedRolledBack`, pops, and the transfer goes on outward through the enclosing attempt

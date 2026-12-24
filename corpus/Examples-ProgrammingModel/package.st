@@ -65,5 +65,5 @@ ExampleForgettingRegistry (slice WS-W2.1, ADR-023 E.1, with the fixtures Example
 ExampleDocument) documents another: a registry of identity objects that forgets them, a
 WeakIdentitySet of the documents a process has open, which a collection clears of the ones nothing
 else holds, its test forcing the collection. Example31NamedRestart (0.10.0, ADR-040) shows a handler
-that chooses a restart."
+that chooses a restart, Example36RestartOutOfATransaction one that abandons its transaction so."
 Package { #name : #'Examples-ProgrammingModel', #requires : [ #SUnit, #'Kernel-Structured', #'Kernel-Ownership', #'Kernel-Shared', #'Kernel-Concurrency', #'Kernel-Transactions', #'Kernel-Transfer' ] }
