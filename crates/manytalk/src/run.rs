@@ -49,8 +49,8 @@
 //!
 //! **A data directory** (ADR-T01 F row H5; slice tessera-hood-data). **`--data-dir <dir>`**, at
 //! most once, grants the image one directory to read and write files in through `SystemData`
-//! (the `data*` primitives): the directory is made when it is missing, its canonical path fixed
-//! before anything runs ([`crate::host::data_directory`],
+//! (the `data*` primitives): the directory is made when it is missing and opened before anything
+//! runs ([`crate::host::data_directory`],
 //! [`crate::host::HostSettings::data_root`]), and every path the image names stays inside it —
 //! relative, at most four plain names, no symbolic link followed. Without the option the image has
 //! no data directory, and every `data*` primitive fails. A node keeps its log, its term-and-vote
@@ -120,7 +120,7 @@ pub fn run(args: &RunArgs) -> ExitCode {
     // The branch TESSERA's decision T48: the data directory locked for this process, held until
     // `run` returns or the process ends, and refused before the image is built or loaded when
     // another process holds it.
-    let _data_lock = match (data_root.as_deref(), args.data_dir.as_deref()) {
+    let _data_lock = match (data_root.as_ref(), args.data_dir.as_deref()) {
         (Some(root), Some(given)) => match crate::host::lock_data_directory(root, given) {
             Ok(lock) => Some(lock),
             Err(message) => {
@@ -167,7 +167,7 @@ pub fn run(args: &RunArgs) -> ExitCode {
         .connect_ports
         .borrow_mut()
         .extend(args.connect.iter().copied());
-    // H5: the data directory, canonical, before anything runs.
+    // H5: the data directory, open, before anything runs.
     *session.settings.data_root.borrow_mut() = data_root;
     let nil = session.interp.nil();
     if let Some(source) = &args.eval {

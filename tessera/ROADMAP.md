@@ -227,20 +227,16 @@ without a scaling clause scaled in the suites with one run at the profile's coun
 
 ## TM7: the security layer
 
-The trust suite `TS-1` (H8) replaces the open stub suite behind the seam that exists since TM1.
-It brings:
-- the data directory's files opened without following a symbolic link, closing the gap between
-  H5's look and its open: `openat` with `O_NOFOLLOW` from component to component, through
-  `mt-platform`'s safe wrappers (D52), which `mt-net` depends on everywhere since H13 — an
-  amendment, no exception to ADR-007's rules (moved from TM3's proposals by T48);
+In progress since 2026-12-24. The trust suite `TS-1` (H8) replaces the open stub suite behind the
+seam that exists since TM1: TLS from `rustls` over pure-Rust primitives, linked in every `manytalk`
+(T67, T68), with private keys in files of a directory only their owner reads (T69). It brings:
 - secure channels, credentials and the floor;
 - enrollment, renewal and key rotation;
 - signed statements, the identity authority's signed once for each maximal run of closed sessions
   and reused until the run grows, so that a close of a session already closed and a request for
   runs cost no signature of their own (T65);
-- the `TS` vectors and §7.10's two-peer run.
-
-Then machines beyond one, with addresses beyond loopback.
+- the `TS` vectors and §7.10's two-peer run;
+- machines beyond one, with addresses beyond loopback, and test cases of their own (T70).
 
 ## TM8: the merge with `main`
 

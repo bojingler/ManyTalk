@@ -716,7 +716,7 @@ pub(super) fn child(args: &TestArgs, shard: u32) -> ExitCode {
             return error.exit_code();
         }
     };
-    *session.settings.data_root.borrow_mut() = Some(scratch.path().to_path_buf());
+    *session.settings.data_root.borrow_mut() = Some(scratch.root());
     // The image is opened by its path: one replaced since the parent selected the tests could
     // hold other classes at the start line's indices, whose methods would run under the parent's
     // names. Every class must be the one the parent named (the review of 70773fe4).

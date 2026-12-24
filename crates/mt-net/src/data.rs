@@ -17,15 +17,15 @@
 //!
 //! # Confinement
 //!
-//! The host canonicalises the directory once, when it grants it, and every operation starts from
-//! that path ([`DataOperation::root`]). A component is a plain name, so a path could leave the
-//! directory only through a link: every component that exists is looked at without following it
-//! (`symlink_metadata`), and a symbolic link — on Windows a junction too, which the standard
-//! library reports as one — is refused wherever it stands on the path, whether it leads out or
-//! not, as is a file where a directory belongs or a directory where the file belongs. A program
-//! that swaps a directory of the path for a link between that look and the operation is outside
-//! the model: the image cannot make a link, and a local program that may write into the directory
-//! may write its files anyway.
+//! The host opens the directory once, when it grants it ([`DataRoot`]), and holds it open for the
+//! process's life; every operation starts from that handle, not from a path. A component is a plain
+//! name, so a path could leave the directory only through a link, and none is followed
+//! ([`mt_platform::Dir`]; slice tessera-hood-nofollow, the branch's decision T48): each directory
+//! of the path is opened in the one before it, and the file in the last, so that what a look found
+//! is what the operation uses, however the names change meanwhile. A symbolic link — on Windows a
+//! junction too — is refused wherever it stands on the path, whether it leads out or not, as is a
+//! file where a directory belongs or a directory, a pipe or another kind of entry where the file
+//! belongs. A hard link is a file like any other: nothing here tells it.
 //!
 //! # The operations
 //!
@@ -39,18 +39,20 @@
 //! | [`DataKind::Replace`] | `dataReplace` | [`Outcome::DataWritten`], the bytes written: a temporary file beside the target (`.<name>.replacing-<pid>-<n>`, created exclusively), `sync_all`, a rename over the target, then the directory synced, so that after a crash the file is the old one or the new one, whole |
 //! | [`DataKind::Truncate`] | `dataTruncate` | [`Outcome::DataWritten`], the new size: the file shortened and synced (`sync_data`); a size beyond its end fails, a missing file too |
 //!
-//! A directory is synced by opening it and syncing that handle, on Unix. On Windows `File::open`
-//! opens no directory (it would need the backup-semantics flag), and NTFS journals its metadata, so
-//! there the step is left out. A temporary file a crash left behind is listed under its name, which
+//! A directory is synced through its own handle, on Unix; NTFS journals its metadata, so on Windows
+//! the step is left out. A temporary file a crash left behind is listed under its name, which
 //! the rules admit, so that the store can delete it. Error messages name no path (SECURITY.md).
 
-use std::fs::{self, File, OpenOptions};
+use std::fs::File;
 use std::io::{self, Read, Seek, SeekFrom, Write};
-use std::path::{Path, PathBuf};
+use std::path::Path;
+use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
+use mt_platform::{Dir, DirError, EntryKind, FileAccess};
+
 use crate::error::{NetError, NetErrorKind};
-use crate::pool::{MAX_FILE_BYTES, Outcome, rename_over};
+use crate::pool::{MAX_FILE_BYTES, Outcome, retry_held};
 use crate::sources::is_windows_device_name;
 
 /// The most components a data path has.
@@ -134,16 +136,36 @@ impl DataPath {
     pub fn names(&self) -> &[String] {
         &self.names
     }
+}
 
-    /// The path under `root`.
-    pub fn under(&self, root: &Path) -> PathBuf {
-        let mut path = root.to_path_buf();
-        for name in &self.names {
-            path.push(name);
-        }
-        path
+/// The data directory a host grants, open: every operation on it starts from this handle, so that
+/// no change of the directory's own path, or of the way to it, leads an operation elsewhere. Clones
+/// share the handle; two are equal when they do.
+#[derive(Clone, Debug)]
+pub struct DataRoot(Arc<Dir>);
+
+impl DataRoot {
+    /// Opens the directory at `path`, which the host has made canonical; a link at its last
+    /// component is refused.
+    pub fn open(path: &Path) -> Result<Self, NetError> {
+        Dir::open(path)
+            .map(|dir| Self(Arc::new(dir)))
+            .map_err(on_the_path)
+    }
+
+    /// The open directory.
+    pub fn dir(&self) -> &Dir {
+        &self.0
     }
 }
+
+impl PartialEq for DataRoot {
+    fn eq(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.0, &other.0)
+    }
+}
+
+impl Eq for DataRoot {}
 
 /// What a data operation does; each kind is one primitive (`mt_net::PRIMITIVES`).
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -199,8 +221,8 @@ impl DataKind {
 /// path inside it and what to do; [`DataOperation::new`] checks the arguments before any I/O.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct DataOperation {
-    /// The data directory, canonical, as the host granted it.
-    pub root: PathBuf,
+    /// The data directory, as the host granted it.
+    pub root: DataRoot,
     /// The file or directory inside it.
     pub path: DataPath,
     /// What to do.
@@ -210,7 +232,7 @@ pub struct DataOperation {
 impl DataOperation {
     /// The operation, its arguments checked: only a listing names the data directory itself, and
     /// a read answers at most [`MAX_READ_BYTES`].
-    pub fn new(root: PathBuf, path: DataPath, kind: DataKind) -> Result<Self, NetError> {
+    pub fn new(root: DataRoot, path: DataPath, kind: DataKind) -> Result<Self, NetError> {
         if path.is_root() && kind != DataKind::List {
             return Err(refused("it names the data directory, not a file"));
         }
@@ -233,7 +255,7 @@ impl DataOperation {
 
 /// Executes `operation` (a pool thread's work, [`crate::ServicePool`]).
 pub fn execute(operation: &DataOperation) -> Result<Outcome, NetError> {
-    let root = operation.root.as_path();
+    let root = operation.root.dir();
     let names = operation.path.names();
     if let DataKind::List = operation.kind {
         return list(root, names);
@@ -252,131 +274,139 @@ pub fn execute(operation: &DataOperation) -> Result<Outcome, NetError> {
     }
 }
 
-/// Refuses an entry on the way to a file that is no directory: a symbolic link (followed by
-/// nothing here) or a file.
-fn check_directory(meta: &fs::Metadata) -> Result<(), NetError> {
-    if meta.file_type().is_symlink() {
-        Err(refused("a symbolic link stands on it"))
-    } else if meta.is_dir() {
-        Ok(())
-    } else {
-        Err(refused("a file stands where a directory of it belongs"))
+/// The error of a directory of a path that was not opened.
+fn on_the_path(error: DirError) -> NetError {
+    match error {
+        DirError::Link => refused("a symbolic link stands on it"),
+        DirError::NotDirectory | DirError::NotFile => {
+            refused("a file stands where a directory of it belongs")
+        }
+        DirError::Io(error) => error.into(),
     }
 }
 
-/// The directory `names` names under `root`, every component looked at without following it;
-/// `None` when one is missing.
-fn find_directory(root: &Path, names: &[String]) -> Result<Option<PathBuf>, NetError> {
-    let mut path = root.to_path_buf();
-    for name in names {
-        path.push(name);
-        match fs::symlink_metadata(&path) {
-            Ok(meta) => check_directory(&meta)?,
-            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
-            Err(error) => return Err(error.into()),
+/// The error of a file that was not opened.
+fn at_the_file(error: DirError) -> NetError {
+    match error {
+        DirError::Link => refused("a symbolic link stands at it"),
+        DirError::NotFile | DirError::NotDirectory => {
+            refused("a directory, or another entry that is no regular file, stands at it")
+        }
+        DirError::Io(error) => error.into(),
+    }
+}
+
+/// `None` where nothing stands.
+fn unless_missing<T>(opened: Result<T, DirError>) -> Result<Option<T>, DirError> {
+    match opened {
+        Ok(opened) => Ok(Some(opened)),
+        Err(error) if error.is_missing() => Ok(None),
+        Err(error) => Err(error),
+    }
+}
+
+/// An open directory of a path: the data directory itself, or one below it.
+enum At<'r> {
+    Root(&'r Dir),
+    Below(Dir),
+}
+
+impl At<'_> {
+    fn dir(&self) -> &Dir {
+        match self {
+            At::Root(dir) => dir,
+            At::Below(dir) => dir,
         }
     }
-    Ok(Some(path))
 }
 
-/// The directory `names` names under `root`, as [`find_directory`] looks at it, the missing
-/// components made, one at a time; with the directories it made, outermost first.
-fn make_directory(root: &Path, names: &[String]) -> Result<(PathBuf, Vec<PathBuf>), NetError> {
-    let mut path = root.to_path_buf();
-    let mut made = Vec::new();
+/// The directory `names` names under `root`, each opened in the one before it; `None` when one is
+/// missing.
+fn find_directory<'r>(root: &'r Dir, names: &[String]) -> Result<Option<At<'r>>, NetError> {
+    let mut at = At::Root(root);
     for name in names {
-        path.push(name);
-        match fs::symlink_metadata(&path) {
-            Ok(meta) => check_directory(&meta)?,
-            Err(error) if error.kind() == io::ErrorKind::NotFound => match fs::create_dir(&path) {
-                Ok(()) => made.push(path.clone()),
-                // Made by another operation in the meantime: looked at as any other.
-                Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {
-                    check_directory(&fs::symlink_metadata(&path)?)?;
+        match unless_missing(at.dir().dir(name)).map_err(on_the_path)? {
+            Some(dir) => at = At::Below(dir),
+            None => return Ok(None),
+        }
+    }
+    Ok(Some(at))
+}
+
+/// The directory `names` names under `root`, as [`find_directory`] opens it, the missing components
+/// made, one at a time; when `sync` asks, the directory each made one stands in is synced.
+fn make_directory<'r>(root: &'r Dir, names: &[String], sync: bool) -> Result<At<'r>, NetError> {
+    let mut at = At::Root(root);
+    for name in names {
+        let found = unless_missing(at.dir().dir(name)).map_err(on_the_path)?;
+        let dir = match found {
+            Some(dir) => dir,
+            None => {
+                match at.dir().make_dir(name) {
+                    Ok(()) if sync => at.dir().sync()?,
+                    Ok(()) => {}
+                    // Made by another operation in the meantime: opened as any other.
+                    Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {}
+                    Err(error) => return Err(error.into()),
                 }
-                Err(error) => return Err(error.into()),
-            },
-            Err(error) => return Err(error.into()),
-        }
+                at.dir().dir(name).map_err(on_the_path)?
+            }
+        };
+        at = At::Below(dir);
     }
-    Ok((path, made))
+    Ok(at)
 }
 
-/// What stands at a file's place: `None` when nothing does; a symbolic link, a directory or
-/// another kind of entry is refused.
-fn file_at(path: &Path) -> Result<Option<fs::Metadata>, NetError> {
-    match fs::symlink_metadata(path) {
-        Ok(meta) if meta.file_type().is_symlink() => Err(refused("a symbolic link stands at it")),
-        Ok(meta) if meta.is_file() => Ok(Some(meta)),
-        Ok(_) => Err(refused(
-            "a directory, or another entry that is no regular file, stands at it",
-        )),
-        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
-        Err(error) => Err(error.into()),
+/// The file `name` under the directories, open for `access`; `None` when it, or a directory on the
+/// way, is missing.
+fn existing(
+    root: &Dir,
+    directories: &[String],
+    name: &str,
+    access: FileAccess,
+) -> Result<Option<File>, NetError> {
+    match find_directory(root, directories)? {
+        Some(at) => unless_missing(at.dir().file(name, access)).map_err(at_the_file),
+        None => Ok(None),
     }
-}
-
-/// Syncs a directory's entries to its device: on Unix through a handle of the directory; on
-/// Windows, where `File::open` opens no directory and NTFS journals its metadata, not at all.
-#[cfg(unix)]
-fn sync_directory(directory: &Path) -> io::Result<()> {
-    File::open(directory)?.sync_all()
-}
-
-/// Syncs a directory's entries to its device: on Windows not at all (see the Unix twin).
-#[cfg(not(unix))]
-fn sync_directory(_directory: &Path) -> io::Result<()> {
-    Ok(())
-}
-
-/// Syncs the entries a new file in `directory` and the directories `made` for it added: the file's
-/// directory, and the directory each made one stands in.
-fn sync_entries(directory: &Path, made: &[PathBuf]) -> io::Result<()> {
-    sync_directory(directory)?;
-    for parent in made.iter().filter_map(|made| made.parent()) {
-        if parent != directory {
-            sync_directory(parent)?;
-        }
-    }
-    Ok(())
 }
 
 fn append(
-    root: &Path,
+    root: &Dir,
     directories: &[String],
     name: &str,
     bytes: &[u8],
     sync: bool,
 ) -> Result<Outcome, NetError> {
-    let (directory, made) = make_directory(root, directories)?;
-    let path = directory.join(name);
-    let existed = file_at(&path)?.is_some();
-    let mut file = OpenOptions::new().append(true).create(true).open(&path)?;
+    let at = make_directory(root, directories, sync)?;
+    // Whether the file is new decides only whether its entry is synced; one that another operation
+    // makes in between is that operation's to sync.
+    let is_new = sync
+        && unless_missing(at.dir().file(name, FileAccess::Read))
+            .map_err(at_the_file)?
+            .is_none();
+    let mut file = at
+        .dir()
+        .file(name, FileAccess::Append)
+        .map_err(at_the_file)?;
     file.write_all(bytes)?;
     if sync {
         file.sync_data()?;
-        if !existed {
-            sync_entries(&directory, &made)?;
+        if is_new {
+            at.dir().sync()?;
         }
     }
     Ok(Outcome::DataWritten(file.metadata()?.len()))
 }
 
 fn read(
-    root: &Path,
+    root: &Dir,
     directories: &[String],
     name: &str,
     offset: u64,
     count: usize,
 ) -> Result<Outcome, NetError> {
-    let Some(directory) = find_directory(root, directories)? else {
-        return Err(missing());
-    };
-    let path = directory.join(name);
-    if file_at(&path)?.is_none() {
-        return Err(missing());
-    }
-    let mut file = File::open(&path)?;
+    let mut file = existing(root, directories, name, FileAccess::Read)?.ok_or_else(missing)?;
     let length = file.metadata()?.len();
     if offset >= length || count == 0 {
         return Ok(Outcome::FileContents(Vec::new()));
@@ -388,53 +418,50 @@ fn read(
     Ok(Outcome::FileContents(bytes))
 }
 
-fn size(root: &Path, directories: &[String], name: &str) -> Result<Outcome, NetError> {
-    let Some(directory) = find_directory(root, directories)? else {
-        return Ok(Outcome::DataSize(None));
-    };
+fn size(root: &Dir, directories: &[String], name: &str) -> Result<Outcome, NetError> {
     Ok(Outcome::DataSize(
-        file_at(&directory.join(name))?.map(|meta| meta.len()),
+        match existing(root, directories, name, FileAccess::Read)? {
+            Some(file) => Some(file.metadata()?.len()),
+            None => None,
+        },
     ))
 }
 
-fn list(root: &Path, names: &[String]) -> Result<Outcome, NetError> {
-    let Some(directory) = find_directory(root, names)? else {
+fn list(root: &Dir, names: &[String]) -> Result<Outcome, NetError> {
+    let Some(at) = find_directory(root, names)? else {
         return Ok(Outcome::DataEntries(Vec::new()));
     };
-    let mut entries = Vec::new();
-    for entry in fs::read_dir(&directory)? {
-        let entry = entry?;
-        let Ok(name) = entry.file_name().into_string() else {
-            continue;
-        };
-        if !is_data_name(&name) {
-            continue;
-        }
-        // Not followed: a link is neither a file nor a directory here.
-        let kind = entry.file_type()?;
-        if kind.is_symlink() {
-            continue;
-        }
-        if kind.is_dir() {
-            entries.push((name, true));
-        } else if kind.is_file() {
-            entries.push((name, false));
-        }
-    }
+    let mut entries: Vec<(String, bool)> = at
+        .dir()
+        .entries()?
+        .into_iter()
+        .filter_map(|(name, kind)| {
+            let name = name.into_string().ok().filter(|name| is_data_name(name))?;
+            match kind {
+                EntryKind::Directory => Some((name, true)),
+                EntryKind::File => Some((name, false)),
+                // A link among them: neither a file nor a directory here.
+                EntryKind::Other => None,
+            }
+        })
+        .collect();
     // `String`'s order is its bytes' order.
     entries.sort();
     Ok(Outcome::DataEntries(entries))
 }
 
-fn delete(root: &Path, directories: &[String], name: &str) -> Result<Outcome, NetError> {
-    let Some(directory) = find_directory(root, directories)? else {
+fn delete(root: &Dir, directories: &[String], name: &str) -> Result<Outcome, NetError> {
+    let Some(at) = find_directory(root, directories)? else {
         return Ok(Outcome::DataDeleted(false));
     };
-    let path = directory.join(name);
-    if file_at(&path)?.is_none() {
+    // Looked at first, so that a link or a directory is refused; what is removed is the entry, never
+    // what a link leads to.
+    let file = unless_missing(at.dir().file(name, FileAccess::Read)).map_err(at_the_file)?;
+    if file.is_none() {
         return Ok(Outcome::DataDeleted(false));
     }
-    match fs::remove_file(&path) {
+    drop(file);
+    match at.dir().remove_file(name) {
         Ok(()) => Ok(Outcome::DataDeleted(true)),
         // Removed by another operation in the meantime.
         Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(Outcome::DataDeleted(false)),
@@ -453,46 +480,38 @@ fn temporary_name(name: &str) -> String {
 }
 
 fn replace(
-    root: &Path,
+    root: &Dir,
     directories: &[String],
     name: &str,
     bytes: &[u8],
 ) -> Result<Outcome, NetError> {
-    let (directory, made) = make_directory(root, directories)?;
-    let path = directory.join(name);
-    file_at(&path)?;
-    let temporary = directory.join(temporary_name(name));
-    let written = OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .open(&temporary)
-        .and_then(|mut file| {
-            file.write_all(bytes)?;
-            file.sync_all()
-        })
-        .and_then(|()| rename_over(&temporary, &path));
+    let at = make_directory(root, directories, true)?;
+    let dir = at.dir();
+    // Looked at first, so that a link or a directory is refused; what a rename replaces is the
+    // entry, never what a link leads to.
+    drop(unless_missing(dir.file(name, FileAccess::Read)).map_err(at_the_file)?);
+    let temporary = temporary_name(name);
+    let mut file = dir
+        .file(&temporary, FileAccess::CreateNew)
+        .map_err(at_the_file)?;
+    let written = file.write_all(bytes).and_then(|()| file.sync_all());
+    drop(file);
+    let written = written.and_then(|()| retry_held(|| dir.rename(&temporary, name)));
     if let Err(error) = written {
-        let _ = fs::remove_file(&temporary);
+        let _ = dir.remove_file(&temporary);
         return Err(error.into());
     }
-    sync_entries(&directory, &made)?;
+    dir.sync()?;
     Ok(Outcome::DataWritten(bytes.len() as u64))
 }
 
 fn truncate(
-    root: &Path,
+    root: &Dir,
     directories: &[String],
     name: &str,
     size: u64,
 ) -> Result<Outcome, NetError> {
-    let Some(directory) = find_directory(root, directories)? else {
-        return Err(missing());
-    };
-    let path = directory.join(name);
-    if file_at(&path)?.is_none() {
-        return Err(missing());
-    }
-    let file = OpenOptions::new().write(true).open(&path)?;
+    let file = existing(root, directories, name, FileAccess::Write)?.ok_or_else(missing)?;
     if size > file.metadata()?.len() {
         return Err(NetError::new(
             NetErrorKind::InvalidArgument,
@@ -558,16 +577,11 @@ mod tests {
             cfg!(windows),
             "a device name on Windows alone"
         );
-        let root = Path::new("data");
-        assert_eq!(
-            DataPath::parse("a/b").unwrap().under(root),
-            root.join("a").join("b")
-        );
     }
 
     #[test]
     fn only_a_listing_names_the_directory_itself_and_a_read_is_bounded() {
-        let root = PathBuf::from("data");
+        let root = DataRoot::open(&std::env::temp_dir().canonicalize().unwrap()).unwrap();
         let directory = DataPath::default();
         assert!(DataOperation::new(root.clone(), directory.clone(), DataKind::List).is_ok());
         for kind in [

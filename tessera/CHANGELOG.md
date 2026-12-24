@@ -13,6 +13,10 @@ hood slice, and the decisions T1 onward. What comes next is [ROADMAP.md](ROADMAP
 
 ### Under the hood
 
+- **The data directory's files are opened without following a link at any moment** (TM7's slice 7.0;
+  T48; hood row H5): the granted directory is held open, and each name is opened in the directory
+  before it, through `mt_platform::Dir`. A directory swapped for a link while an operation runs
+  leads it nowhere else.
 - **Main's 0.9.2 merged** (D215): formats as before, so an image of the branch runs as it is, and
   the kernel's fixes come with a rebuilt one. Main's comparison of two values no longer recurses
   over their nesting; the rule for stand-ins — two of one remote object are identical (ADR-T01

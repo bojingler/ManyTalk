@@ -77,10 +77,10 @@
 //! The data directory (ADR-T01 F row H5; slice tessera-hood-data, on the branch TESSERA) is a third
 //! grant, apart from both: `manytalk run --data-dir <dir>` — the directory made when it is
 //! missing — and `manytalk test`, with a scratch directory of the run's own ([`ScratchData`]), set
-//! [`HostSettings::data_root`] to its canonical path, fixed at the start, and the host then
+//! [`HostSettings::data_root`] to the directory, opened at the start and held, and the host then
 //! submits the seven `data*` primitives under `mt_net::data`'s rules: a path relative to that
-//! directory of at most four plain names, checked before any I/O, no symbolic link followed during
-//! the operation. Every other command grants none, and every `data*` primitive then fails with
+//! directory of at most four plain names, checked before any I/O, each opened in the one before it
+//! and no symbolic link followed. Every other command grants none, and every `data*` primitive then fails with
 //! [`DATA_NOT_GRANTED`]. `run` also locks its directory for the process
 //! ([`lock_data_directory`], the branch TESSERA's decision T48): one process per data directory.
 //!
@@ -143,7 +143,10 @@ use mt_interp::{
     ClassDefinitionSpec, ClassSideBinding, CompileRequest, DeclaredBindingsUpdate, DefinedKind,
     DefinedShape, Host, HostCaller, HostError, SchemaDefault,
 };
-use mt_net::{DataKind, DataOperation, DataPath, Handle, Operation, OperationId, Outcome, SyncNet};
+use mt_net::{
+    DataKind, DataOperation, DataPath, DataRoot, Handle, Operation, OperationId, Outcome, SyncNet,
+};
+use mt_platform::{DirError, FileAccess};
 use mt_sched::Scheduler;
 use mt_syntax::tonel::{ClassKind, EscapeSchema, ExportProjectionDecl, InstanceShape, StonValue};
 use mt_values::Values;
@@ -321,11 +324,11 @@ pub struct HostSettings {
     /// only: a grant never names an address, and the connect reaches `127.0.0.1` alone.
     pub connect_ports: Shared<BTreeSet<u16>>,
     /// The data directory the `data*` primitives reach (ADR-T01 F row H5; slice
-    /// tessera-hood-data, on the branch TESSERA), canonical, fixed when the process starts:
+    /// tessera-hood-data, on the branch TESSERA), opened when the process starts and held:
     /// granted by `manytalk run --data-dir <dir>` ([`data_directory`]) and by `manytalk test`, a
     /// scratch directory of the run's own ([`ScratchData`]); `None` (the default) under every
     /// other command, which refuses them all with [`DATA_NOT_GRANTED`].
-    pub data_root: Shared<Option<PathBuf>>,
+    pub data_root: Shared<Option<DataRoot>>,
 }
 
 /// The holders of the image's socket handles (slice WS-MV3b, its review's M1). `mt-net` numbers
@@ -479,20 +482,18 @@ pub const CONNECT_NOT_GRANTED: &str = "connecting to this port is not granted to
 pub const DATA_NOT_GRANTED: &str = "no data directory is granted to this image: manytalk run --data-dir <dir> grants one, and manytalk test a scratch directory of its run";
 
 /// The data directory `manytalk run --data-dir <dir>` grants (ADR-T01 F row H5): `dir` made when
-/// it is missing, its parents too, and answered canonical — the path every operation starts from,
-/// fixed for the process's life, so that a link put on the way later changes nothing. A path that
-/// cannot be made, or is no directory, is the command's error.
-pub fn data_directory(dir: &Path) -> Result<PathBuf, String> {
-    std::fs::create_dir_all(dir)
+/// it is missing, its parents too, made canonical and opened. Every operation starts from the
+/// open directory, held for the process's life, so that a link put on the way later changes
+/// nothing. A path that cannot be made or opened, or is no directory, is the command's error.
+pub fn data_directory(dir: &Path) -> Result<DataRoot, String> {
+    let refuse = |why: String| format!("--data-dir {}: {why}", dir.display());
+    let canonical = std::fs::create_dir_all(dir)
         .and_then(|()| dir.canonicalize())
-        .map_err(|error| format!("--data-dir {}: {error}", dir.display()))
-        .and_then(|root| {
-            if root.is_dir() {
-                Ok(root)
-            } else {
-                Err(format!("--data-dir {}: not a directory", dir.display()))
-            }
-        })
+        .map_err(|error| refuse(error.to_string()))?;
+    if !canonical.is_dir() {
+        return Err(refuse("not a directory".to_string()));
+    }
+    DataRoot::open(&canonical).map_err(|error| refuse(error.message))
 }
 
 /// The name of a data directory's lock file (the branch TESSERA's decision T48; ADR-T01 F row
@@ -500,39 +501,30 @@ pub fn data_directory(dir: &Path) -> Result<PathBuf, String> {
 /// name the file — read, replace or delete it — and `dataList` leaves it out.
 pub const DATA_LOCK_NAME: &str = ".manytalk+lock";
 
-/// Takes the exclusive lock of the data directory `root`, canonical as [`data_directory`] answers
-/// it, for this process (the branch TESSERA's decision T48): two processes over one voter's state
-/// could vote twice in one term (TESSERA §2.1). The lock file ([`DATA_LOCK_NAME`]) is made when it
-/// is missing and opened for reading and writing, since Windows locks no file opened for append
-/// alone. It is locked without waiting, by `File::try_lock`: `flock` with `LOCK_EX | LOCK_NB` on
-/// Unix (Linux and macOS), `LockFileEx` with `LOCKFILE_EXCLUSIVE_LOCK | LOCKFILE_FAIL_IMMEDIATELY`
-/// on Windows. The lock is held while the answered file is open — the process's life, when the
-/// caller keeps it —, and the operating system releases it when the process ends, however it
-/// ends: a node killed and restarted over its directory takes it again, with nothing to clean up.
-/// A directory another process holds, by whatever path, is the command's error; so is a lock file
-/// that is a link or no file, and a file system that cannot lock. Errors name the directory as
-/// it was given, `given`, as [`data_directory`]'s do (a canonical path reads `\\?\C:\…` on
-/// Windows).
-pub fn lock_data_directory(root: &Path, given: &Path) -> Result<std::fs::File, String> {
-    let path = root.join(DATA_LOCK_NAME);
+/// Takes the exclusive lock of the data directory `root`, as [`data_directory`] opened it, for
+/// this process (the branch TESSERA's decision T48): two processes over one voter's state could
+/// vote twice in one term (TESSERA §2.1). The lock file ([`DATA_LOCK_NAME`]) is an entry of the
+/// open directory, made when it is missing and opened for reading and writing, since Windows locks
+/// no file opened for append alone. It is locked without waiting, by `File::try_lock`: `flock` with
+/// `LOCK_EX | LOCK_NB` on Unix (Linux and macOS), `LockFileEx` with
+/// `LOCKFILE_EXCLUSIVE_LOCK | LOCKFILE_FAIL_IMMEDIATELY` on Windows. The lock is held while the
+/// answered file is open — the process's life, when the caller keeps it —, and the operating system
+/// releases it when the process ends, however it ends: a node killed and restarted over its
+/// directory takes it again, with nothing to clean up. A directory another process holds, by
+/// whatever path, is the command's error; so is a lock file that is a link or no file, and a file
+/// system that cannot lock. Errors name the directory as it was given, `given`, as
+/// [`data_directory`]'s do (a canonical path reads `\\?\C:\…` on Windows).
+pub fn lock_data_directory(root: &DataRoot, given: &Path) -> Result<std::fs::File, String> {
     let refuse = |why: String| format!("--data-dir {}: {why}", given.display());
-    match std::fs::symlink_metadata(&path) {
-        Ok(meta) if !meta.file_type().is_file() => {
-            return Err(refuse(format!(
-                "its lock file {DATA_LOCK_NAME} is not a file"
-            )));
-        }
-        Ok(_) => {}
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
-        Err(error) => return Err(refuse(format!("its lock file {DATA_LOCK_NAME}: {error}"))),
-    }
-    let file = std::fs::OpenOptions::new()
-        .read(true)
-        .write(true)
-        .create(true)
-        .truncate(false)
-        .open(&path)
-        .map_err(|error| refuse(format!("its lock file {DATA_LOCK_NAME}: {error}")))?;
+    let file = root
+        .dir()
+        .file(DATA_LOCK_NAME, FileAccess::ReadWrite)
+        .map_err(|error| {
+            refuse(match error {
+                DirError::Io(error) => format!("its lock file {DATA_LOCK_NAME}: {error}"),
+                _ => format!("its lock file {DATA_LOCK_NAME} is not a file"),
+            })
+        })?;
     match file.try_lock() {
         Ok(()) => Ok(file),
         Err(std::fs::TryLockError::WouldBlock) => Err(refuse(
@@ -553,6 +545,7 @@ pub fn lock_data_directory(root: &Path, given: &Path) -> Result<std::fs::File, S
 #[derive(Debug)]
 pub struct ScratchData {
     path: PathBuf,
+    root: DataRoot,
 }
 
 impl ScratchData {
@@ -565,15 +558,18 @@ impl ScratchData {
             let path = base.join(format!("manytalk-data-{pid}-{attempt}"));
             match owner_only_directory(&path) {
                 Ok(()) => {
-                    let path = path.canonicalize().map_err(|error| {
+                    let unusable = |error: String| {
                         let _ = std::fs::remove_dir(&path);
                         format!("cannot make the scratch data directory: {error}")
-                    })?;
+                    };
+                    let canonical = path.canonicalize().map_err(|e| unusable(e.to_string()))?;
+                    let root = DataRoot::open(&canonical).map_err(|e| unusable(e.message))?;
+                    let path = canonical;
                     let removed = path.clone();
                     crate::output::before_broken_pipe_exit(Some(Box::new(move || {
                         let _ = std::fs::remove_dir_all(&removed);
                     })));
-                    return Ok(Self { path });
+                    return Ok(Self { path, root });
                 }
                 // A directory a run of an earlier process of this pid left (it was stopped):
                 // another name.
@@ -590,6 +586,11 @@ impl ScratchData {
     /// The directory's canonical path.
     pub fn path(&self) -> &Path {
         &self.path
+    }
+
+    /// The open directory, as a session is granted it.
+    pub fn root(&self) -> DataRoot {
+        self.root.clone()
     }
 }
 
@@ -805,8 +806,8 @@ impl CliHost {
 
     /// The data-directory operation `op` names for `args` (ADR-T01 F row H5; `args[0]` is the
     /// receiver): refused without a grant ([`DATA_NOT_GRANTED`]); the path checked under
-    /// `mt_net::data`'s rules and the numbers in range, before any I/O; against the canonical
-    /// directory granted ([`HostSettings::data_root`]).
+    /// `mt_net::data`'s rules and the numbers in range, before any I/O; against the open directory
+    /// granted ([`HostSettings::data_root`]).
     fn data_operation(&self, heap: &Heap, op: &str, args: &[Oop]) -> Result<Operation, HostError> {
         let arg = |i: usize| args.get(i).copied().ok_or(HostError::Unsupported);
         let size = |i: usize| -> Result<u64, HostError> {
@@ -2072,17 +2073,19 @@ mod tests {
     #[test]
     fn a_data_directory_is_granted_by_run_and_by_test_alone() {
         // ADR-T01 F row H5: no command grants one by default; `run --data-dir` makes the directory
-        // when it is missing and fixes its canonical path; a file at the path is refused.
+        // when it is missing and opens it; a file at the path is refused.
         assert!(HostSettings::default().data_root.borrow().is_none());
         let dir = std::env::temp_dir().join(format!("manytalk-host-data-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
-        let root = data_directory(&dir.join("node-1").join("data")).unwrap();
-        assert!(root.is_dir() && root.is_absolute());
-        assert_eq!(root, dir.join("node-1/data").canonicalize().unwrap());
+        let path = dir.join("node-1").join("data");
+        let root = data_directory(&path).unwrap();
+        std::fs::write(path.join("kept"), b"").unwrap();
+        let again = data_directory(&path).unwrap();
+        assert_ne!(root, again, "a grant is a handle of its own");
         assert_eq!(
-            data_directory(&root).unwrap(),
-            root,
-            "an existing one is kept"
+            again.dir().entries().unwrap().len(),
+            1,
+            "an existing directory is kept"
         );
         std::fs::write(dir.join("file"), b"").unwrap();
         assert!(data_directory(&dir.join("file")).is_err());
@@ -2098,14 +2101,14 @@ mod tests {
             refused.starts_with(&format!("--data-dir {}: ", given.display())),
             "named as given: {refused}"
         );
-        assert!(root.join(DATA_LOCK_NAME).is_file());
+        assert!(path.join(DATA_LOCK_NAME).is_file());
         assert!(!mt_net::data::is_data_name(DATA_LOCK_NAME));
         drop(held);
         drop(lock_data_directory(&root, &given).expect("given back when closed"));
         #[cfg(unix)]
         {
-            std::fs::remove_file(root.join(DATA_LOCK_NAME)).unwrap();
-            std::os::unix::fs::symlink(dir.join("file"), root.join(DATA_LOCK_NAME)).unwrap();
+            std::fs::remove_file(path.join(DATA_LOCK_NAME)).unwrap();
+            std::os::unix::fs::symlink(dir.join("file"), path.join(DATA_LOCK_NAME)).unwrap();
             let linked = lock_data_directory(&root, &given).unwrap_err();
             assert!(linked.contains("is not a file"), "{linked}");
         }

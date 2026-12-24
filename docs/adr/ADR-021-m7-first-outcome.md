@@ -936,7 +936,9 @@ through seven primitives of their own (`dataAppend`, `dataRead`, `dataSize`, `da
 relative to the directory, of at most four plain names checked before any I/O, no symbolic link
 followed, external effects refused inside a transaction. D.6's grant is unchanged: `fileWrite`
 still writes the Tonel files of the sources root alone, and `fileRead` reads where it did; neither
-reaches the data directory, and the data primitives reach nothing else. Like this branch's other
+reaches the data directory, and the data primitives reach nothing else. Since 2026-12-24 (slice
+tessera-hood-nofollow) the directory is held open and every name is opened in the directory before
+it, so that no link is followed whenever it is put there. Like this branch's other
 changes in main's areas, it reaches `main` with the branch's merge (ADR-T01, T4, T29).
 
 **D.7 Completeness of the process, actor and region inspectors**, against their documents

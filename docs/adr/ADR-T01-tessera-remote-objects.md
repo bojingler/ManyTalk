@@ -562,7 +562,7 @@ its own with its ADR amendment, kept as a separate commit on `TESSERA` until the
 | H2 | `Transaction class >> writtenObjects`: the distinct objects of the current attempt's undo log and redo targets, kept already for rollback (ADR-006) | TM1 | S |
 | H3 | A work budget on an attempt that ends it at the boundary with a typed failure: `Transaction class >> stepLimit: aCount during: aBlock` in Kernel-Transactions over the row `transactionStepLimit` (process state, transactional), `aBlock` run with at most `aCount` further interpreter steps of the attempt's process; at the limit the whole attempt ends on ADR-020 F.6's path — its frames dropped without their cleanups, rolled back, no retry — and the reserved `TransactionFailure` is delivered at the `atomic:` send with the reason `#stepLimit` (`mt_ledger::Reason::StepLimit`, code 7), the tag `#StepLimitExceeded`; an inner limit only lowers an outer one; a cancellation already unwinding wins; inside the limit `parallelCollect:` and its kin are refused (`TransactionEffectError`), and so is the message outside a transaction and inside a member (ADR-019 B.12 as amended); built by slice tessera-hood-steplimit. Its second part (T47; ADR-019 B.12 as amended again; slice tessera-hood-stepcharge): `stepLimit: aCount key: aKey during: aBlock` opens a limit only the holder of `aKey` can pause, `uncounted: aBlock key: aKey` running `aBlock` without the limits of the key counting its steps (rows `transactionStepPause`, `transactionStepResume`), or charge, `chargeSteps: aCount key: aKey` counting further steps against them (row `transactionStepCharge`), which ends the attempt at the charge when it reaches a limit | TM4 | S–M |
 | H4 | `netConnect`, an outgoing connection, loopback only: `NetSocket class >> connectToPort:timeoutMillis:` in Web-Server over the row `netConnect` (external effect, submitted to the blocking pool as `netAccept` is), to `127.0.0.1` at a port of 1 to 65535 and nowhere else (ADR-008 amended), the connection held and served as an accepted one, `nil` when refused or not made in time; built by slice tessera-hood-connect. Since the branch's decision T32 only to a granted port — one the process's own open listeners are bound to, or one `manytalk run --connect <port>` names —, every other refused with `NetError` before any attempt; built by slice tessera-hood-grant | TM3 | S |
-| H5 | A data directory for a process: `manytalk run --data-dir <dir>` — at most once, made when it is missing, its canonical path fixed at the start, locked for the process so that one process holds it (T48, slice tessera-hood-datalock) — and under `manytalk test` a scratch directory of each run's own, removed at its end; every other command grants none. `SystemData`'s class side in Web-Server over seven rows, external effects submitted to the blocking pool as `fileRead` is: `append:bytes:sync:` (`dataAppend`, `sync_data` when asked), `read:from:count:` (`dataRead`, at most 16 MiB a call), `sizeOf:`, `list:`, `delete:`, `replace:bytes:` (`dataReplace`: a temporary file beside it, `sync_all`, a rename, the directory synced) and `truncate:to:` (`dataTruncate`, synced; never lengthens). Paths relative, at most four names of `[A-Za-z0-9._-]`, never `.` or `..`, refused with `SystemDataError` before any I/O; no symbolic link followed. Beside main's journal primitives, which it does not touch; built by slice tessera-hood-data | TM3 | M |
+| H5 | A data directory for a process: `manytalk run --data-dir <dir>` — at most once, made when it is missing, opened at the start and held (slice tessera-hood-nofollow), locked for the process so that one process holds it (T48, slice tessera-hood-datalock) — and under `manytalk test` a scratch directory of each run's own, removed at its end; every other command grants none. `SystemData`'s class side in Web-Server over seven rows, external effects submitted to the blocking pool as `fileRead` is: `append:bytes:sync:` (`dataAppend`, `sync_data` when asked), `read:from:count:` (`dataRead`, at most 16 MiB a call), `sizeOf:`, `list:`, `delete:`, `replace:bytes:` (`dataReplace`: a temporary file beside it, `sync_all`, a rename, the directory synced) and `truncate:to:` (`dataTruncate`, synced; never lengthens). Paths relative, at most four names of `[A-Za-z0-9._-]`, never `.` or `..`, refused with `SystemDataError` before any I/O; no symbolic link followed. Beside main's journal primitives, which it does not touch; built by slice tessera-hood-data | TM3 | M |
 | H6 | SHA-384 as a primitive (std only): `Sha384 class >> digest:` and `hexDigest:` in Kernel-Text over the pure kernel row `sha384Digest`, transactional, admitted in Level 0's speculative attempts; built by slice tessera-hood-sha384 | TM2–TM3; built in TM1 at the administrator's go-ahead (2026-11-26), since the block form hashes code twice a request | S |
 | H7 | Waiting on many long-lived links without one pool thread each | TM3 or later | M |
 | H8 | The trust suite `TS-1`, TLS 1.3 and addresses beyond loopback: crates under ADR-007, ADR-008 and SECURITY.md | TM7 | L |
@@ -1969,7 +1969,8 @@ and stays on the branch until the merge (T29).
   directory or a link where the file does, is refused as well. A program that swaps a directory for
   a link between the look and the open is outside the model (it may write the files itself);
   closing that gap would take `openat` and `O_NOFOLLOW`, which std does not offer and ADR-007's
-  rules (no `unsafe` here, no dependency) leave out.
+  rules (no `unsafe` here, no dependency) leave out. *Closed 2026-12-24 by slice
+  tessera-hood-nofollow, below.*
 - **The operations**, one `mt_net::Operation::Data(DataOperation)` each, executed on a pool
   thread; the host submits them as `fileRead` (`host_service`), and serves a process outside the
   scheduler synchronously (`SyncNet::data`).
@@ -5620,3 +5621,28 @@ does not yet model a journal that loses a whole registration (L1620), which the 
     taken a further attempt allowed at an idempotent recipient as answering the earlier one, and
     rejected that one's late packet, which it now accepts. What it cannot see, L2864 and L2865 after
     a second loss, `checker.md` names. No finding is open.
+
+## Implementation notes of slice tessera-hood-nofollow (H5, no link followed; T48; 2026-12-24)
+
+TM7's first slice, 7.0, the second half of T48: the data directory's files, and from slice 7a on the
+private keys beside them, are reached without following a link at any moment. Until now each
+component was looked at and the file then opened by its whole path; a program that swapped a
+directory for a link in between led the operation elsewhere.
+
+- **`mt_platform::Dir`** is an open directory. `openat` with `O_NOFOLLOW` opens one name in it, a
+  directory or a regular file, and `mkdirat`, `renameat`, `unlinkat` and a listing concern its very
+  entries (ADR-007's amendment of this date). A link, a directory where a file belongs and a pipe in
+  a file's place are told apart in the refusal, which never decides by a second look. On Windows the
+  directories of the path are opened as themselves and held without sharing their removal, so that
+  their names stay theirs; `std` does it all.
+- **`mt_net::DataRoot`**, the grant, is the open directory itself rather than its canonical path:
+  `run` and `test` open it once, and the process keeps to it wherever its path leads later. The lock
+  file of T48 is opened through it too. The seven operations keep their answers and their refusals.
+- **What stays outside.** A hard link is a file of its own right, and none is refused: who may
+  write into the directory can put a file there. Nor does the way *to* the directory concern the
+  process: whoever grants it vouches for that. The sources root, the assets and the journal are
+  main's and unchanged.
+- **Tests.** `mt-platform`'s `tests/dir.rs`: every operation, the refusals, a directory swapped for
+  a link after it was opened, a swap in a loop beside the opens, a pipe, and on Windows a junction
+  and the held names. `mt-net`'s `tests/data.rs`: an operation stays in the directory that was
+  granted when its path, or a directory of a file's path, becomes a link.

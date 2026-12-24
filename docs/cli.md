@@ -937,7 +937,7 @@ fresh process and prints the result's `printString` from inside that process. `m
 | `--build-dir <dir>` | With `--project`: builds the project's image into `<dir>/<name>.mtimage`, the directory made when it is missing, instead of `<project>/build/<name>.mtimage`; with `--image` or without `--project` a usage error ([ADR-T01 F row H12](adr/ADR-T01-tessera-remote-objects.md)) |
 | `--no-step-limit` | Runs the evaluation without the step budget: it ends when it answers, fails or deadlocks, or when the process is stopped ([below](#a-long-running-process)) |
 | `--connect <port>` | Grants `netConnect` the loopback port `<port>`, 1 to 65535; repeatable. Without a grant the image connects only to the ports its own open listeners are bound to, and every other port signals `NetError` before any attempt; any other value is a usage error, and no other command takes the option ([below](#connecting-out)) |
-| `--data-dir <dir>` | Grants the image the directory `<dir>` to read and write files in, through `SystemData`, on the branch TESSERA: made when it is missing, its canonical path fixed when the process starts, and locked for the process: one process per directory (T48); at most once, and given twice or empty a usage error; a path that cannot be a directory, or one another process holds, exits 1 before the image loads ([below](#a-data-directory)) |
+| `--data-dir <dir>` | Grants the image the directory `<dir>` to read and write files in, through `SystemData`, on the branch TESSERA: made when it is missing, opened when the process starts and held open, and locked for the process: one process per directory (T48); at most once, and given twice or empty a usage error; a path that cannot be a directory, or one another process holds, exits 1 before the image loads ([below](#a-data-directory)) |
 | runtime options | The session's ([section 2](#2-the-runtime-options)), but `--seeds` and `--timeout`, `test`'s alone: usage errors here |
 
 `Transcript` output is drained before the result is printed, so it comes first, complete and
@@ -1002,10 +1002,12 @@ manytalk run --project <dir> --kernel <corpus> --build-dir <caller-dir> --connec
 [ADR-T01 F row H5](adr/ADR-T01-tessera-remote-objects.md)) grants the image one directory to keep
 files in, through `SystemData`'s class side: a node keeps its log, its term-and-vote record and its
 checkpoints there. The directory is made, with its
-parents, when it is missing, and its canonical path is fixed when the process starts. Every path
+parents, when it is missing, opened when the process starts and held open: the process keeps to
+that directory, wherever its path leads later. Every path
 the image names is relative to it: one to four names joined by `/`, each of 1 to 128 ASCII
 letters, digits, `.`, `_` and `-`, neither `.` nor `..`; anything else signals `SystemDataError`
-before anything is touched. A symbolic link anywhere on a path is refused, never followed. The
+before anything is touched. A symbolic link anywhere on a path is refused, never followed,
+also one put there while the operation runs. The
 operations are `append:bytes:sync:` (with `sync_data` when asked), `read:from:count:` (at most
 16 MiB a call), `sizeOf:`, `list:`, `delete:`, `replace:bytes:` (atomic: a temporary file beside
 it, synced, renamed over it, the directory synced) and `truncate:to:`

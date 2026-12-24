@@ -8,8 +8,8 @@ use std::time::Duration;
 
 use mt_net::data::{MAX_READ_BYTES, execute};
 use mt_net::{
-    DataKind, DataOperation, DataPath, NetError, NetErrorKind, Operation, Outcome, ServicePool,
-    SyncNet,
+    DataKind, DataOperation, DataPath, DataRoot, NetError, NetErrorKind, Operation, Outcome,
+    ServicePool, SyncNet,
 };
 
 /// A fresh, canonical directory of the test's own, removed first if a run before left it.
@@ -23,7 +23,7 @@ fn scratch(name: &str) -> PathBuf {
 /// `kind` on `path` under `root`, executed as a pool thread executes it.
 fn run(root: &Path, path: &str, kind: DataKind) -> Result<Outcome, NetError> {
     execute(&DataOperation::new(
-        root.to_path_buf(),
+        DataRoot::open(root)?,
         DataPath::parse(path)?,
         kind,
     )?)
@@ -301,8 +301,9 @@ fn the_operations_run_on_the_pool_as_a_host_submits_them() {
     // process outside the scheduler does.
     let root = scratch("pool");
     let pool = ServicePool::new(2);
+    let granted = DataRoot::open(&root).unwrap();
     let operation = DataOperation::new(
-        root.clone(),
+        granted.clone(),
         DataPath::parse("log/1").unwrap(),
         DataKind::Append {
             bytes: b"abc".to_vec(),
@@ -319,7 +320,7 @@ fn the_operations_run_on_the_pool_as_a_host_submits_them() {
     pool.shutdown();
     let net = SyncNet::new(1);
     let listed = net
-        .data(DataOperation::new(root.clone(), DataPath::default(), DataKind::List).unwrap())
+        .data(DataOperation::new(granted, DataPath::default(), DataKind::List).unwrap())
         .unwrap();
     assert_eq!(listed, Outcome::DataEntries(vec![entry("log", true)]));
     let _ = fs::remove_dir_all(&root);
@@ -407,5 +408,53 @@ fn a_symbolic_link_is_never_followed() {
     assert!(root.join("file-link").is_symlink());
     assert_eq!(list(&root, ""), [entry("inside", true)]);
     let _ = fs::remove_dir_all(&root);
+    let _ = fs::remove_dir_all(&outside);
+}
+
+/// ADR-T01 F row H5, the branch's decision T48: the granted directory is the one that was opened.
+/// Its path given to a link afterwards, or a directory of a file's path swapped for one, leads no
+/// operation elsewhere.
+#[cfg(unix)]
+#[test]
+fn an_operation_stays_in_the_directory_that_was_granted() {
+    use std::os::unix::fs::symlink;
+    let root = scratch("granted");
+    let outside = scratch("granted-outside");
+    fs::create_dir(outside.join("log")).unwrap();
+    fs::write(outside.join("log/1"), b"outside").unwrap();
+    append(&root, "log/1", b"inside", true).unwrap();
+    let granted = DataRoot::open(&root).unwrap();
+    let on = |path: &str, kind| {
+        execute(&DataOperation::new(granted.clone(), DataPath::parse(path).unwrap(), kind).unwrap())
+    };
+    let moved = root.with_extension("moved");
+    let _ = fs::remove_dir_all(&moved);
+    fs::rename(&root, &moved).unwrap();
+    symlink(&outside, &root).unwrap();
+    let whole = DataKind::Read {
+        offset: 0,
+        count: 100,
+    };
+    assert_eq!(
+        on("log/1", whole.clone()).unwrap(),
+        Outcome::FileContents(b"inside".to_vec())
+    );
+    on("log/2", DataKind::Replace { bytes: vec![1] }).unwrap();
+    assert!(moved.join("log/2").is_file());
+    // A new grant of the path that is a link now.
+    assert_eq!(
+        DataRoot::open(&root).unwrap_err().kind,
+        NetErrorKind::InvalidArgument
+    );
+    // A directory of the path swapped.
+    fs::rename(moved.join("log"), moved.join("old")).unwrap();
+    symlink(outside.join("log"), moved.join("log")).unwrap();
+    for kind in [whole, DataKind::Delete, DataKind::Size] {
+        assert_eq!(refused(on("log/1", kind)), NetErrorKind::InvalidArgument);
+    }
+    assert_eq!(fs::read(outside.join("log/1")).unwrap(), b"outside");
+    assert_eq!(fs::read_dir(outside.join("log")).unwrap().count(), 1);
+    fs::remove_file(&root).unwrap();
+    let _ = fs::remove_dir_all(&moved);
     let _ = fs::remove_dir_all(&outside);
 }

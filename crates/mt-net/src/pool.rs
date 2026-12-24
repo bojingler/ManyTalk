@@ -226,7 +226,7 @@ pub enum Operation {
     /// `dataAppend`, `dataRead`, `dataSize`, `dataList`, `dataDelete`, `dataReplace` and
     /// `dataTruncate` — a file or a directory of the data directory the host granted (an external
     /// effect, §30.1; ADR-T01 F row H5, slice tessera-hood-data, on the branch TESSERA), under the
-    /// rules of [`crate::data`]: a path relative to the canonical directory, no symbolic link
+    /// rules of [`crate::data`]: a path relative to the granted directory, no symbolic link
     /// followed.
     Data(DataOperation),
 }
@@ -983,23 +983,28 @@ fn write_file(path: &Path, bytes: &[u8]) -> Result<Outcome, NetError> {
     }
 }
 
-/// Renames the written temporary file over the target.
-#[cfg(not(windows))]
+/// Renames the written temporary file over the target ([`retry_held`]).
 pub(crate) fn rename_over(from: &Path, to: &Path) -> io::Result<()> {
-    fs::rename(from, to)
+    retry_held(|| fs::rename(from, to))
 }
 
-/// Renames the written temporary file over the target, retrying for up to a second while Windows
-/// refuses because another process holds the target or the fresh file open — the operating
+/// The answer of `rename`, a rename of a freshly written file over its target.
+#[cfg(not(windows))]
+pub(crate) fn retry_held(rename: impl Fn() -> io::Result<()>) -> io::Result<()> {
+    rename()
+}
+
+/// The answer of `rename`, a rename of a freshly written file over its target, retried for up to a
+/// second while Windows refuses because another process holds either file open — the operating
 /// system's code 5 (`ERROR_ACCESS_DENIED`, the standard library's `PermissionDenied`) or 32
 /// (`ERROR_SHARING_VIOLATION`, which it leaves unmapped): a scanner or a sync client holds a
 /// freshly written file for a moment (ADR-024 B.5).
 #[cfg(windows)]
-pub(crate) fn rename_over(from: &Path, to: &Path) -> io::Result<()> {
+pub(crate) fn retry_held(rename: impl Fn() -> io::Result<()>) -> io::Result<()> {
     const TRIES: u32 = 10;
     let mut tries = 1;
     loop {
-        match fs::rename(from, to) {
+        match rename() {
             Err(error) if tries < TRIES && matches!(error.raw_os_error(), Some(5 | 32)) => {
                 tries += 1;
                 thread::sleep(Duration::from_millis(100));
@@ -1492,6 +1497,8 @@ mod tests {
             },
         ];
         // ADR-T01 F row H5: the data directory's seven, one operation each.
+        let data_root =
+            crate::data::DataRoot::open(&std::env::temp_dir().canonicalize().unwrap()).unwrap();
         let data = |kind| {
             let path = crate::data::DataPath::parse(if kind == crate::data::DataKind::List {
                 ""
@@ -1499,7 +1506,7 @@ mod tests {
                 "log/1"
             })
             .unwrap();
-            Operation::Data(DataOperation::new(PathBuf::from("data"), path, kind).unwrap())
+            Operation::Data(DataOperation::new(data_root.clone(), path, kind).unwrap())
         };
         let operations: Vec<Operation> = operations
             .into_iter()

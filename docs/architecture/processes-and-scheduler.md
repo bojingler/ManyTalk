@@ -421,8 +421,8 @@ and `fileWrite`, both external effects refused inside a transaction:
 - **The data directory's seven operations** (`Operation::Data`, `mt_net::data`) append with or
   without a sync, read a range of at most 16 MiB, size, list, delete, replace atomically — a
   temporary file beside the target, synced, renamed over it, the directory synced — and truncate.
-  Each starts from the canonical directory the host fixed; a path is relative, at most four plain
-  names checked before any I/O, and no symbolic link on it is followed. The data primitives reach
+  Each starts from the directory the host opened and holds; a path is relative, at most four plain
+  names checked before any I/O, each opened in the one before it, and no symbolic link is followed. The data primitives reach
   nothing else, and `fileRead` and `fileWrite` do not reach the directory.
 
 ## Structured execution

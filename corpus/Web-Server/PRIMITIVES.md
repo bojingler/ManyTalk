@@ -75,7 +75,7 @@ documentation: name, arguments, semantics, failure, effect category (§30.1).
   `manytalk run --connect <port>` named it; every other command grants no port.
 - **The data directory** (on the branch TESSERA; ADR-T01 F row H5, slice tessera-hood-data): the
   seven `data*` primitives reach one directory, the one `manytalk run --data-dir <dir>` grants —
-  made when it is missing, its canonical path fixed when the process starts — or, under `manytalk
+  made when it is missing, opened when the process starts and held open — or, under `manytalk
   test`, a scratch directory of the run's own, made in the system's temporary directory (owner-only
   on Unix) when the run starts and removed with its files when it ends, which the run's tests and
   seeds share; every other command grants none, and every `data*` primitive then fails. A **data
@@ -83,8 +83,8 @@ documentation: name, arguments, semantics, failure, effect category (§30.1).
   letters, digits, `.`, `_` and `-`, and neither `.` nor `..` — no absolute path, no way up, no
   empty name; `''` names the directory itself, which `dataList` alone takes. Anything else fails
   before any I/O (on Windows also a name whose part before its first `.` is a device name, `CON`,
-  `NUL`, …). During the operation every component that exists is looked at without following it:
-  a symbolic link anywhere on the path — on Windows a junction too — fails the primitive, whether
+  `NUL`, …). Each component is opened in the open directory before it, without following it: a
+  symbolic link anywhere on the path — on Windows a junction too — fails the primitive, whether
   it leads out of the directory or not, as does a file where a directory belongs or a directory
   where the file does. The grant is the process's, to every process of the image, as `fileWrite`'s
   is.

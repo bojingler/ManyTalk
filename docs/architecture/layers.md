@@ -92,8 +92,8 @@ its Transcript. `--project … --build-dir <dir>` builds the project's image int
 ([part 7](syntax-sources-image.md#packages-declarations-and-the-image-format)).
 `--connect <port>`, repeatable, grants `netConnect` a loopback port besides those of the image's
 own open listeners (`HostSettings::connect_ports`). `--data-dir <dir>` grants one data directory,
-made when it is missing, its canonical path fixed before anything runs (`HostSettings::data_root`)
-and locked for the process, so that a second process over it is refused. `manytalk test` grants
+made when it is missing, opened before anything runs and held open (`HostSettings::data_root`,
+`mt_net::DataRoot`) and locked for the process, so that a second process over it is refused. `manytalk test` grants
 each run, and each child under `--jobs`, a scratch data directory of its own, removed at its end.
 No other command grants a port beyond its listeners' or a data directory; the services behind the
 grants are [part 4](processes-and-scheduler.md#system-services-and-the-web-listener-as-actors)'s.
@@ -389,6 +389,14 @@ and where the call fails, it answers `None`, and the primitive fails, so no leas
 that is not there. `mt-net` reads it for `clockContinuousMicros`, never answering below a reading
 the process answered before, and so depends on `mt-platform` on every platform.
 
+**Files from an open directory** (branch TESSERA; ADR-T01 F row H5, the branch's decision T48;
+ADR-007's amendment of 2026-12-24). `mt_platform::Dir` is an open directory whose entries are
+opened, made, renamed, removed and listed one name at a time and never through a link, which `std`
+offers by whole paths alone: `openat` with `O_NOFOLLOW`, `mkdirat`, `renameat`, `unlinkat` and
+`fdopendir`, `readdir`, `closedir` on macOS and 64-bit Linux; on Windows no foreign function, each
+directory being opened as itself and held so that no one renames it. `mt-net`'s data directory is
+its one user.
+
 ### The Windows arms
 
 - **Serving.** `serve` watches standard input when it is a console, a pipe or a socket, and
@@ -433,5 +441,6 @@ atomics the macOS suites run (ADR-024 A.4, D.4).
 `mt-platform` serves macOS and Linux too (D94; ADR-032 D.8; WS-R1P.4): the
 machine's memory for the heap's ceiling, its cores by L3 slice for the copy threads' count-up,
 the copy threads' placement and the pages a heap gives back, and on the branch TESSERA the
-continuous clock ([above](#foreign-calls)). Each foreign function sits behind a safe wrapper with
-its `std`-only fallback (ADR-007's note of 2026-11-12).
+continuous clock and the files of an open directory ([above](#foreign-calls)). Each foreign function
+sits behind a safe wrapper with its `std`-only fallback (ADR-007's note of 2026-11-12), but for the
+open directory's, whose failure is the operation's.

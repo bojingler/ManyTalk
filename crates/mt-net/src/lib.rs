@@ -73,7 +73,7 @@ pub use admission::{
     Admission, AdmissionRule, Admitted, FIRST_REQUEST, MAX_HEAD, PENDING_MAX, PENDING_MIN,
     RESERVED_DESCRIPTORS, descriptor_free, descriptors_exhausted, pending_for,
 };
-pub use data::{DataKind, DataOperation, DataPath};
+pub use data::{DataKind, DataOperation, DataPath, DataRoot};
 pub use effect::{
     PRIMITIVES, PrimitiveEffect, SUSPENDING, primitive_effect, primitive_may_suspend,
 };

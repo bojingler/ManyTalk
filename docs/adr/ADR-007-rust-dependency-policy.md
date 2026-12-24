@@ -354,6 +354,21 @@ would write ourselves.
   `SystemClockTest` under both executors passed (ADR-T01's notes of slice tessera-hood-clock). No
   slice is lent; no `Send` or `Sync` and no dependency is added.*
 
+  *Amended 2026-12-24 (TESSERA, slice tessera-hood-nofollow; T48):* the data directory's files are
+  opened without following a link at any moment, which `std` cannot do: it opens by whole paths, and
+  its `fs::Dir` is unstable (issue 120426) and lists nothing. Eight foreign functions join
+  `mt-platform`'s shipped ones on macOS and 64-bit Linux, from the C library, in a module of their
+  own, `dir.rs`, behind the safe type `Dir`: `openat`, `mkdirat`, `renameat`, `unlinkat`,
+  `fdopendir`, `readdir`, `closedir` and the address of `errno` (`__error`, `__errno_location`),
+  which alone tells the end of a listing from its failure. The module holds eleven `unsafe` blocks,
+  each with its `// SAFETY:` comment; descriptors are owned by `std`'s `OwnedFd`, and no pointer
+  leaves the module. Unlike the wrappers before it, `Dir` has no `std`-only fallback: a call that
+  fails is the operation's failure, since the fallback would be the gap it closes. On Windows no
+  function is added: `std` opens a directory as itself (`FILE_FLAG_OPEN_REPARSE_POINT`) and refuses
+  others its removal while it is open. On other systems nothing opens. The alternative, `rustix`,
+  has the Unix half in safe Rust; it would be a dependency of a crate that has none, for eight
+  declarations.*
+
   *Note 2026-12-02 (ADR-036 B.10, C.4; the administrator's decision D164, questions 1 and 5; slice
   WS-J1a):* the JIT adds `unsafe` in three places, and no dependency:
   - **`mt-jit`**, a fourth crate that opts in at crate level (a runtime crate, std only, over

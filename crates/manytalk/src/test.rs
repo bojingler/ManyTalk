@@ -2417,7 +2417,7 @@ pub fn run(args: &TestArgs) -> ExitCode {
             return error.exit_code();
         }
     };
-    *session.settings.data_root.borrow_mut() = Some(scratch.path().to_path_buf());
+    *session.settings.data_root.borrow_mut() = Some(scratch.root());
     session.warn_if_pre_boot("test");
     // Slice WS-K77 (the size audit's F10): the per-test limits, in proportion to the image.
     let limits = Limits::of(&session, &args.runtime, true);

@@ -75,6 +75,11 @@
 //!   ADR-T01 F row H13, its decisions T43 and T46) — `clock_gettime` with `CLOCK_MONOTONIC` on
 //!   macOS, with `CLOCK_BOOTTIME` on 64-bit Linux, `QueryInterruptTime` on Windows; `None`
 //!   elsewhere and where the call fails, the primitive then failing.
+//! - [`Dir`]: an open directory, whose entries are opened, made, renamed, removed and listed one
+//!   name at a time and never through a link — the data directory's files (on the branch TESSERA:
+//!   ADR-T01 F row H5, its decision T48) — `openat`, `mkdirat`, `renameat`, `unlinkat`,
+//!   `fdopendir`, `readdir` and `closedir` on macOS and 64-bit Linux; on Windows no foreign
+//!   function: directories held open so that none is renamed.
 //!
 //! On Windows (ADR-024 B; D52):
 //!
@@ -176,6 +181,11 @@ pub use topology::{Core, Placement, Processor, Slice, Topology, current_processo
 // module of its own.
 mod clock;
 pub use clock::continuous_micros;
+
+// On the branch TESSERA (ADR-T01 F row H5; T48): files reached from an open directory, never
+// through a link, in a module of its own.
+mod dir;
+pub use dir::{Dir, DirError, EntryKind, FileAccess};
 
 #[cfg(windows)]
 mod windows;
