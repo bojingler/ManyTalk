@@ -146,6 +146,11 @@ Found after the release, in 0.9.2 and 0.9.1:
   cleanup leaves unhandled runs the inner `ensure:` blocks on its way out; where one of them signals
   an exception that a handler still inside the cleanup ends with `return:`, the outcome is cancelled
   instead of failed. The error is reported all the same. Handle the error itself in the cleanup.
+- **With `--level0`, an allocation that cannot succeed ends the process although a message before it
+  has signalled** (§2.6): `'abc' copyFrom: 5 to: 9. Array new: SmallInteger maxVal`, under a handler
+  for `SubscriptOutOfBounds`, reaches the handler without the option, and ends with "allocation
+  failed" with either form of it, since the allocation runs while the copy is still pending. The
+  option is off by default.
 
 ## [0.9.2] - 2026-12-24
 
