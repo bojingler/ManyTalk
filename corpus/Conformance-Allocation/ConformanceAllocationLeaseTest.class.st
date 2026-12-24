@@ -46,8 +46,9 @@ AllocationRequest private where the child must allocate privately (privateSlotPl
 - F-34.3-516, F-34.3-517: a reference to a default allocation is stored under an explicit lease of
   the same ownership domain, whatever it holds, and refused under one that leads into another
   domain.
+- F-34.3-609: a copy made under a lease is accepted with all its fields or not at all (§28.2).
 
-Written by WS-D4 (round 1) as skeletons, which run since WS-F3.6 (ADR-018 N); the last two items
+Written by WS-D4 (round 1) as skeletons, which run since WS-F3.6 (ADR-018 N); the last three items
 with 0.10.0's specification. The explicit return is ConformanceAllocationLeaseReturnTest's."
 Class {
 	#name : #ConformanceAllocationLeaseTest,
@@ -383,6 +384,46 @@ ConformanceAllocationLeaseTest >> testPrimitiveFillsUnderALeaseValidateWhatTheyS
 	self assert: #(#BoundaryViolation) asArray equals: (self entriesOf: log).
 	self assert: 1 equals: ((slots at: 1) at: 1).
 	self assert: #two equals: ((slots at: 1) at: 2)
+]
+
+{ #category : #tests }
+ConformanceAllocationLeaseTest >> testACopyUnderALeaseIsAcceptedWholeOrNotAtAll [
+	<conforms: 'F-34.3-609'>
+	| region parent slots footprint log |
+	"§28.2, step 3; §4.21.7: the first field of the receiver would be admitted, the last refers to storage
+	that the child owns privately. The copy fails as the store of that field would and answers no
+	object; the lease admits the copies made before and after it. ManyTalk has no enumeration (§28.4)
+	that could yield the storage of the one that failed."
+	region := OwnedRegion create.
+	parent := self ownerGraphIn: region slots: 2.
+	slots := parent children.
+	footprint := region registerRangeOf: slots from: 1 length: 2.
+	log := self newLog.
+	TaskScope run: [ :scope |
+		| copier |
+		copier := scope
+			fork: [ :authority |
+				| lease receiver var answered |
+				lease := authority allocationNamed: #growth.
+				receiver := ConformanceGraphNode payload: #first.
+				slots at: 1 put: (lease allocateDuring: [ receiver shallowCopy ]).
+				receiver link: (Array with: #childPrivate).
+				answered := #nothing.
+				ConformanceAllocationCase
+					logEntry: (ConformanceAllocationCase faultOf: [ answered := lease allocateDuring: [ receiver shallowCopy ] ])
+					in: log.
+				ConformanceAllocationCase logEntry: answered in: log.
+				receiver link: nil.
+				slots at: 2 put: (lease allocateDuring: [ receiver shallowCopy ]).
+				#copied ]
+			under: (self privateSlotPlanFor: footprint into: region).
+		scope join.
+		self assert: #copied equals: copier value ].
+	self assert: #(#BoundaryViolation #nothing) asArray equals: (self entriesOf: log).
+	slots do: [ :each |
+		self assert: each class == ConformanceGraphNode.
+		self assert: #first equals: each payload.
+		self assert: each link isNil ]
 ]
 
 { #category : #tests }

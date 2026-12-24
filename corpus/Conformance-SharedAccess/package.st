@@ -22,5 +22,9 @@ checkpoints #awaitParked and #awaitBeforeAccess of a waiting access (ADR-019 P) 
 WS-D5 wrote them in its round 1 (ADR-019 R) as the specification demands; each skipped until the
 slices it names merged: WS-A9.1 (AccessSuspended), WS-A9.2 (the waiting forms) and WS-A9.4
 (shared regions, over WS-T2.2's striped orecs); the compound update needed WS-T1.2 and WS-T2.2
-too. Since WS-A9.4 every row runs."
-Package { #name : #'Conformance-SharedAccess', #requires : [ #SUnit, #'Kernel-Shared', #'Kernel-Structured', #'Kernel-Ownership', #'Kernel-Concurrency', #'Kernel-Transactions' ] }
+too. Since WS-A9.4 every row runs.
+
+ConformanceCopyTest covers copies and raw instances of ordinary identity objects (§28.2;
+F-34.3-606 to F-34.3-608, F-34.3-616, F-34.3-617, F-34.3-622, F-34.3-624, F-34.3-625), whose
+destination is often a shared region, with the fixture ConformanceCopyHook."
+Package { #name : #'Conformance-SharedAccess', #requires : [ #SUnit, #'Kernel-Shared', #'Kernel-Structured', #'Kernel-Ownership', #'Kernel-Concurrency', #'Kernel-Transactions', #'Kernel-Actors' ] }

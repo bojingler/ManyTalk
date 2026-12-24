@@ -2221,8 +2221,8 @@ text = "`max:` and `min:` of equal numbers answering the argument, and of unequa
 source = "spec/foundation_specification.md:14702"
 class = "B"
 stage = 1
-tests = []
-status = "missing"
+tests = ["Conformance-Values.ConformanceCoreValuesTest>>testMaxAndMinAnswerAnOperand"]
+status = "planned"
 
 [[requirement]]
 id = "F-34.3-231"
@@ -2264,8 +2264,8 @@ text = "`nil`, `true`, `false`, a character, a symbol, an immutable string, and 
 source = "spec/foundation_specification.md:14706"
 class = "B"
 stage = 1
-tests = []
-status = "missing"
+tests = ["Conformance-Values.ConformanceCoreValuesTest>>testCoreValuesBehaveAsValues"]
+status = "planned"
 
 [[requirement]]
 id = "F-34.3-370"
@@ -2274,8 +2274,8 @@ text = "a string assembled at run time being `=` and `==` to a literal with the 
 source = "spec/foundation_specification.md:14707"
 class = "B"
 stage = 1
-tests = []
-status = "missing"
+tests = ["Conformance-Values.ConformanceCoreValuesTest>>testValuesMadeAtRunTimeAreTheLiterals"]
+status = "planned"
 
 [[requirement]]
 id = "F-34.3-371"
@@ -2365,8 +2365,8 @@ text = "each core value crossing a boundary as an argument, a message, a future 
 source = "spec/foundation_specification.md:14716"
 class = "B"
 stage = 1
-tests = []
-status = "missing"
+tests = ["Conformance-Values.ConformanceCoreValuesTest>>testCoreValuesArriveAsThemselves"]
+status = "planned"
 
 [[requirement]]
 id = "F-34.3-191"
@@ -5717,8 +5717,8 @@ text = "a copy of a value answering an object `==` to the receiver, for a number
 source = "spec/foundation_specification.md:15090"
 class = "B"
 stage = 1
-tests = []
-status = "missing"
+tests = ["Conformance-Values.ConformanceCoreValuesTest>>testACopyOfAValueIsTheValue"]
+status = "planned"
 
 [[requirement]]
 id = "F-34.3-606"
@@ -5727,8 +5727,8 @@ text = "a field-for-field copy of an ordinary identity object answering a new ob
 source = "spec/foundation_specification.md:15091"
 class = "B"
 stage = 1
-tests = []
-status = "missing"
+tests = ["Conformance-SharedAccess.ConformanceCopyTest>>testACopyIsANewObjectWithTheSameFields"]
+status = "planned"
 
 [[requirement]]
 id = "F-34.3-607"
@@ -5737,8 +5737,8 @@ text = "a copy of an object that holds a cancellation capability and an owner-bo
 source = "spec/foundation_specification.md:15092"
 class = "B"
 stage = 1
-tests = []
-status = "missing"
+tests = ["Conformance-SharedAccess.ConformanceCopyTest>>testACopyHoldsTheSameCapabilityAndTheSameHandle"]
+status = "planned"
 
 [[requirement]]
 id = "F-34.3-608"
@@ -5747,8 +5747,8 @@ text = "a field-for-field copy attempted by an execution that may not read the r
 source = "spec/foundation_specification.md:15093"
 class = "B"
 stage = 1
-tests = []
-status = "missing"
+tests = ["Conformance-SharedAccess.ConformanceCopyTest>>testACopyThatFailsCreatesNoObject"]
+status = "planned"
 notes = "The clause on instance enumeration has no subject: ManyTalk provides none (§28.4 requires it only where a corpus offers it)."
 
 [[requirement]]
@@ -5758,8 +5758,8 @@ text = "a field-for-field copy made by a child under an explicit allocation leas
 source = "spec/foundation_specification.md:15094"
 class = "B"
 stage = 1
-tests = []
-status = "missing"
+tests = ["Conformance-Allocation.ConformanceAllocationLeaseTest>>testACopyUnderALeaseIsAcceptedWholeOrNotAtAll"]
+status = "planned"
 notes = "The clause on instance enumeration has no subject: ManyTalk provides none (§28.4 requires it only where a corpus offers it)."
 
 [[requirement]]
@@ -5834,8 +5834,8 @@ text = "a field-for-field copy that fails inside a transaction, its exception ha
 source = "spec/foundation_specification.md:15101"
 class = "B"
 stage = 1
-tests = []
-status = "missing"
+tests = ["Conformance-SharedAccess.ConformanceCopyTest>>testACopyThatFailedInATransactionLeavesItsCommitAlone"]
+status = "planned"
 notes = "The clause on instance enumeration has no subject: ManyTalk provides none (§28.4 requires it only where a corpus offers it)."
 
 [[requirement]]
@@ -5845,8 +5845,8 @@ text = "a `copy` that is built on a field-for-field copy and whose hook stores t
 source = "spec/foundation_specification.md:15102"
 class = "B"
 stage = 1
-tests = []
-status = "missing"
+tests = ["Conformance-SharedAccess.ConformanceCopyTest>>testACopyWhoseHookFailsLeavesAWholeObject"]
+status = "planned"
 
 [[requirement]]
 id = "F-34.3-618"
@@ -5899,8 +5899,8 @@ text = "a descending copy of a graph that holds a future and an actor reference 
 source = "spec/foundation_specification.md:15107"
 class = "B"
 stage = 1
-tests = []
-status = "missing"
+tests = ["Conformance-SharedAccess.ConformanceCopyTest>>testADescendingCopyKeepsFuturesAndActors"]
+status = "planned"
 
 [[requirement]]
 id = "F-34.3-623"
@@ -5919,8 +5919,8 @@ text = "a field-for-field copy made inside a transaction being an allocation of 
 source = "spec/foundation_specification.md:15109"
 class = "B"
 stage = 1
-tests = []
-status = "missing"
+tests = ["Conformance-SharedAccess.ConformanceCopyTest>>testACopyInATransactionIsTheAttempts"]
+status = "planned"
 
 [[requirement]]
 id = "F-34.3-625"
@@ -5929,8 +5929,8 @@ text = "raw instantiation of an ordinary identity class answering an object with
 source = "spec/foundation_specification.md:15110"
 class = "B"
 stage = 1
-tests = []
-status = "missing"
+tests = ["Conformance-SharedAccess.ConformanceCopyTest>>testARawInstanceIsAnEmptyObjectOfItsDomain"]
+status = "planned"
 
 [[requirement]]
 id = "F-34.3-134"

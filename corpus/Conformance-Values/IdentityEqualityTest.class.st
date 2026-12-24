@@ -477,6 +477,7 @@ IdentityEqualityTest >> testAClassIsAnIdentityObject [
 	"A class reference crosses every boundary as itself: an argument, a safe callable's capture, a
 	message's argument and its reply, a future's result."
 	self assert: ([ :class | class ] value: first) == first.
+	self assert: (({ first } parallelCollect: [ :class | class ]) at: 1) == first.
 	self assert: (Task execute: [ first ]) observation value == first.
 	self assert: [ first ] future value == first.
 	callable := [ first ] asSafeCallable.

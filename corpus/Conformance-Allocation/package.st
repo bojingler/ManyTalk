@@ -3,7 +3,8 @@ docs/conformance.md 'Stage 4 plan'): the stage-4 rows of the §34.3 bullets 'Del
 allocation', 'Required illustrative outcome' and 'Recursive allocation delegation'.
 
 - ConformanceAllocationLeaseTest: F-34.3-092 to F-34.3-101, F-34.3-104, F-34.3-202,
-  F-34.3-205, F-34.3-507 to F-34.3-509, F-34.3-511 to F-34.3-514, F-34.3-516 and F-34.3-517 (§4.21; ADR-018 B.4 step 5, C.1–C.4, A9.2) — a borrowed slot refusing a
+  F-34.3-205, F-34.3-507 to F-34.3-509, F-34.3-511 to F-34.3-514, F-34.3-516, F-34.3-517 and
+  F-34.3-609 (§4.21, §28.2; ADR-018 B.4 step 5, C.1–C.4, A9.2) — a borrowed slot refusing a
   child-private store under private allocation; destination ownership and identity of what a lease
   allocates; constructors inheriting the selected lease; allocations outside the lease following
   the default allocation lease; private results refused; constructor and primitive fills

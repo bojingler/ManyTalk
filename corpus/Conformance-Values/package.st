@@ -6,6 +6,8 @@ across the branches, the protected selectors, a class and an exception as identi
 ConformanceWrapper, ConformanceTaggedWrapper, ConformanceMeasure, ConformanceForwarder and
 ConformanceEcho; and array literals (§1.11; ADR-042; F-34.3-371 to F-34.3-376): ArrayLiteralTest
 with its value class ConformanceAmount and its actor ConformanceLiteralActor. ValueEqualityTest
-covers values whose components are shared, too (F-34.3-358, F-34.3-359, F-34.3-367). A test method
-that shows a whole row carries its <conforms: 'ID'> pragma (docs/conformance.md)."
+covers values whose components are shared, too (F-34.3-358, F-34.3-359, F-34.3-367);
+ConformanceCoreValuesTest covers the core values under max: and min:, at the boundaries and copied
+(F-34.3-368 to F-34.3-370, F-34.3-379, F-34.3-605), with the exception ConformanceCoreFailure. A test
+method that shows a whole row carries its <conforms: 'ID'> pragma (docs/conformance.md)."
 Package { #name : #'Conformance-Values', #requires : [ #SUnit, #System, #'Kernel-Shared', #'Kernel-Concurrency', #'Kernel-Transactions', #'Kernel-Actors', #'Kernel-Ownership', #'Kernel-Transfer', #'Kernel-Structured' ] }
