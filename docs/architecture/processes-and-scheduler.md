@@ -212,6 +212,11 @@ interfaces of milestone M2; this document does not restate it:
   deviations are listed in ADR-011 "Implementation notes".
 - **The corpus protocol of H** (WS-C): `SharedQueue`, `SharedDictionary`, `Generator` over a
   producer task, `TestRunner isolated`, `TransferResult build:` and `Context >> tempNames`.
+- **A child's body has no home** (`activate_safe_callable_for`; ADR-011's amendment of 2026-12-24):
+  the frame's `home` is `nil`, not `Oop::NULL`, which says "a method's frame, its own home". Every
+  block made in the body inherits it through its context, so a `^` in one finds a dead home and
+  signals `CannotReturn` (§6.8.8). Every other block's home comes from its closure
+  (`activate_block`): a handler, a cleanup, a transaction's or a scope's block has its maker's.
 - **The facilities' rows and the young space** (ADR-037 B.2; slice WS-Y1): `mt-facilities`' table
   carries the registry's `EscapeClass` too
   ([part 9](bootstrap-and-corpus.md#the-primitive-table-and-the-versions)). Its reads —

@@ -4698,3 +4698,35 @@ held, and two at a turn — fail at 400 seeds without the slice and pass with it
 with `--level0`. The soak list at 100 seeds, in all three modes, has one failure left, a test's: a
 tool session's test took `inTransaction` from a row whose process was out of its slot at that look.
 It and two that look the same way now repeat the look until the row shows it.
+
+## Amendment (2026-12-24): the body of a child has no home
+
+**The defect.** D.1's entry activation, `activate_safe_callable`, is a block's frame without a
+closure. It left the frame's `home` at `Oop::NULL`, which says "a method's frame, its own home", so
+that `materialise` made the body's own context the home of the blocks made in it. A `^` in such a block
+found that home alive and returned to it: the child ended with the value (§6.8.8 "Boundary invocation
+does not rehome a block's non-local returns"). A `^` in the body itself read the frame's empty home
+and signalled `CannotReturn`, which is what the tests asked. It was so from the first interpreter on.
+
+**The rule.** A block's frame names its home, or `nil` where it has none; `Oop::NULL` stands for a
+method's frame alone. The entry activation sets `nil`, and `activate_block` does for a closure without
+an outer context. `home_status` reads `nil` as dead; `materialise` hands it on as `HOME`, as the
+contexts of an imported environment always had it. `materialise` asserts the rule in debug builds and
+does no more work than before.
+
+**Which activations this concerns.** Futures and tasks, forks, the invocations and the members of
+parallel collections and reductions, and a safe callable invoked in its own process, whose block has no
+`^` (§6.9.6). Every other block the runtime starts — a handler, a cleanup, the block of a transaction,
+a scope or a commit action — is a closure and has its maker's home; an actor's turn, its initializer
+and a doit are methods. Compiled code has no rule of its own: a `^` leaves to the interpreter.
+
+**What a program sees.** `CannotReturn` in the child at such a `^`; `Context >> home` answers `nil` for
+the body and its blocks, `isBlockContext` true.
+
+**Images.** The format is unchanged. No image holds a block with a `^` made in a child: the build
+refuses to save an actor that holds a child's storage. A context of a safe callable's body that an
+older build saved names itself as its home; `Context >> home` answers it, and no return reaches it,
+since its process has ended.
+
+**Tests.** `ChildReturnTest`, and F-34.3-042's test for a nested block; each test of a `^` in a child
+fails without the change.
