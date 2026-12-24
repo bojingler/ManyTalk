@@ -6788,7 +6788,8 @@ way, of the 41 after which a leader that no majority answers steps down; and an 
 of 600 ms, of the 2 to 4 seconds after which a voter that hears nobody asks for votes. `check.sh` plays
 20 and 100 ms.
 
-**M2-12: a path slower than a checkpoint. Three rules do badly on it; none is changed.** A voter was
+**M2-12: a path slower than a checkpoint. Three rules do badly on it** (slice 7p, below, changed the
+first two). A voter was
 away until its group had cut a checkpoint and dropped the log before it, and came back over paths of a
 limited rate:
 
@@ -6826,8 +6827,8 @@ voter fared alike.
    evenly.
 
 All depend on how long a checkpoint takes, not on the rate alone: a home whose checkpoint is large meets
-them on a path that is fast. The case stands in `tessera_relay.rs`, left out with its reason
-(`a_checkpoint_slower_than_an_election_arrives_and_the_leader_stays`).
+them on a path that is fast. The case stands in `tessera_relay.rs`
+(`a_checkpoint_slower_than_an_election_arrives_and_the_leader_stays`); it was left out until slice 7p.
 
 **What stays.**
 
@@ -6839,3 +6840,81 @@ them on a path that is fast. The case stands in `tessera_relay.rs`, left out wit
   floors, which need the key of the deployment's issuer.
 - *What passes on the connection that enrolls* (M3-07) is not looked at between machines: no relay
   stands there.
+
+## Implementation notes of slice 7p (a voter that comes back over a slow path; TM7; 2026-12-24)
+
+Slice 7l's case M2-12 found that a voter which returns over a slow path deposes a healthy leader again and
+again and is kept out by copies of what it was sent already (the note above, points 1 and 2). Raft's rules
+of agreement were never wrong there, and are unchanged: who gets a vote, what a leader counts, when an
+entry is committed.
+
+**The vote before the vote** (Ongaro's dissertation, §9.6). A voter whose election deadline passes asks
+the others whether they would vote for it in the next term, `{ #preVote. the next term. id. last index.
+last term }`, and raises its term only when a majority, itself included, says yes
+(`TesseraRaftNode >> askAt:random:into:`, `countSupport:at:random:into:`).
+
+- *Who answers.* A voter that hears a leader leaves the question unread, as it does a request for a vote
+  (slice 7m). Another says yes where the term asked about is later than its own and the asker's log is at
+  least as good as its own, the rule of the vote itself. It answers with its own term, `{ #preVoted. its
+  term. id. the term asked about. yes or no }`, so that one that is behind learns of it.
+- *It promises nothing.* The answer is not written down, needs no validation under the fence (§6.4.3) and
+  binds nobody. The vote that follows is asked for, recorded and validated as before.
+- *What follows.* A voter that was cut off comes back in its group's term and takes the leader's next
+  heartbeat. An election takes one round trip more. A voter whose lease outlives its grant by a fault finds
+  no support among voters whose leases have ended, and writes nothing: §7.6's second broken variant (L2726)
+  is caught with two such voters now, not with one (`TesseraLeaseTest`,
+  `testMeasuringFromTheLastSendingIsCaught`).
+
+**One checkpoint on its way at a time.** A leader sends a peer its checkpoint once and counts on it
+(`noteCheckpoint:to:`). Until the peer has acknowledged it, each heartbeat to that peer is an append of
+nothing after nothing, which every log accepts. The checkpoint goes again with the next heartbeat where
+the node knows that it did not arrive: no channel was open, too much waited on it, or another channel
+opened since (`checkpointLostTo:`). It goes again by the clock after 8 × 41 heartbeats, some 33 seconds,
+then after twice as long, up to eight times, for a peer whose store refused it.
+
+**Each entry once.** With the checkpoints alone cured, the voter still was not back after 40 seconds at
+8,000 bytes a second. A leader also sent the entries that a peer had not acknowledged again with every
+heartbeat, up to eight of them ten times a second. A TESSERA channel keeps the order and loses nothing
+while it stands, so a node's voter now sends an entry once (`isToldOfLosses:`):
+
+- the next index for a peer moves on when entries are sent, not when they are acknowledged;
+- while some are on their way, a heartbeat is an append of nothing after the last entry sent. A peer that
+  has them accepts it; one that has not refuses, and gets what it lacks at once (`mend:after:into:`);
+- a peer that is being given what it lacks gets one batch at a time. The appends that were on their way
+  behind the lost ones are refused as well, and each of those refusals would bring another copy. So an
+  answer to an append now names, as its last field, the index which that append followed. While a batch
+  is on its way a refusal counts only where it names the batch's end, when the batch was lost, or its
+  beginning, when the peer has another entry there and the leader goes back by one. The first form of
+  the rule knew only the end: a leader that had been cut off with entries that nobody else has was then
+  sent the same batch for ever. `a_leader_whose_paths_stall_is_replaced` found it.
+
+The simulated network loses messages, lets one overtake another and tells nobody, and keeps the rule of
+before unless a case asks for the new one (`TesseraWorld >> sendEntriesOnce`). The decisive test and the
+recovery cases run under both (`TesseraGroupOfEntriesSentOnceTest`,
+`TesseraRecoveryOfEntriesSentOnceTest`), and so does every case of `TesseraRaftNodeTest`
+(`TesseraEntriesOnceTest`). `testTheLogsMeetAgainAfterAnyCuts` there plays forty schedules drawn from
+their seeds, in which channels end with what is on them, leaders change and checkpoints replace logs; what
+is committed stays, and afterwards the logs meet within 40 rounds. It fails with the first form of the
+rule.
+
+**The wire between voters** (`TesseraPeerWire`) has two messages more, 6 `preVote` and 7 `preVoted`, and
+an append's answer one field more. Nodes of before and after do not form a group; the wire is the port's
+own, and no vector of edition 17 names it.
+
+**Measured** with the case of slice 7l, one run each of a release build, other work beside it:
+
+| Bytes a second | Everything sent to the voter while it was limited | The voter caught up | Terms of the commits meanwhile |
+|---|---|---|---|
+| 30,000 | 68 KB | after 5.7 s | 1 |
+| 8,000 | 95 KB | after 21.3 s | 1 |
+
+One caller's commits a second at 0, 20 and 100 ms each way, one machine: 3.5, 2.3 and 1.0 with each entry
+sent once, 3.3, 1.9 and 0.9 with the entries sent again; one run of each, and no claim (§7.9).
+
+**The harness runs fewer groups at once.** With this case in `check.sh`, three others ran out of their
+minute: the three test binaries started every case at once, some 200 processes on 16 cores, and a commit
+took 1.3 s. A binary now runs a quarter as many cases at once as the machine has cores, two at least
+(`tessera_harness`, `Turn`).
+
+**What stays.** Point 3 of the note above: a channel that takes nothing for ten seconds ends, and a path
+that is slower than the rate at which its group commits keeps a voter behind for ever, as it must.

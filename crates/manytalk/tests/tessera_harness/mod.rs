@@ -20,7 +20,7 @@ use std::net::{IpAddr, SocketAddr};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::mpsc::{Receiver, Sender};
-use std::sync::{Arc, Mutex, Weak};
+use std::sync::{Arc, Condvar, Mutex, PoisonError, Weak};
 use std::time::{Duration, Instant};
 
 use crate::common;
@@ -492,6 +492,38 @@ pub fn free_ports(count: usize) -> Vec<u16> {
     ports
 }
 
+/// A case's leave to run: a group is some five processes, each with a loop that polls, and a test
+/// binary would start as many cases at once as the machine has cores. Under `scripts/check.sh`,
+/// which runs the three binaries of this harness side by side, that came to 200 processes on 16
+/// cores, a commit took 1.3 s, and waits of a minute ran out. So a quarter of the cores is how many
+/// cases of a binary run at once, two at least; the others wait before they start anything.
+struct Turn;
+
+static RUNNING: (Mutex<usize>, Condvar) = (Mutex::new(0), Condvar::new());
+
+impl Turn {
+    fn take() -> Turn {
+        let cores = std::thread::available_parallelism().map_or(1, usize::from);
+        let most = (cores / 4).max(2);
+        let mut running = RUNNING.0.lock().unwrap_or_else(PoisonError::into_inner);
+        while *running >= most {
+            running = RUNNING
+                .1
+                .wait(running)
+                .unwrap_or_else(PoisonError::into_inner);
+        }
+        *running += 1;
+        Turn
+    }
+}
+
+impl Drop for Turn {
+    fn drop(&mut self) {
+        *RUNNING.0.lock().unwrap_or_else(PoisonError::into_inner) -= 1;
+        RUNNING.1.notify_one();
+    }
+}
+
 /// Runs a case of this module in a fresh scratch directory named after `name`. Its processes
 /// listen on ports that `free_ports` chose, and such a port may be taken by another process before
 /// the one it was chosen for listens on it: the test binaries run side by side, and a node builds
@@ -500,6 +532,7 @@ pub fn free_ports(count: usize) -> Vec<u16> {
 /// run that fails so runs again on fresh ports, in a fresh directory, at most three times in all;
 /// a failure of any other kind is the case's own, and stands.
 pub fn with_fresh_ports_on_a_taken_port(name: &str, case: impl Fn(&Path)) {
+    let _turn = Turn::take();
     for attempt in 1..=3 {
         let dir = scratch(name);
         let run = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| case(&dir)));

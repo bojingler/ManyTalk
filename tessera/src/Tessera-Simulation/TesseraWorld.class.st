@@ -22,7 +22,7 @@ Leaders that do not stay (TM6's slice 6d2b; §7.3 L2521 to L2526): a voter's tim
 Class {
 	#name : #TesseraWorld,
 	#superclass : #IdentityObject,
-	#instVars : [ 'time', 'events', 'random', 'timing', 'delays', 'groupNames', 'perGroup', 'voters', 'stores', 'nodes', 'incarnations', 'groups', 'horizon', 'runReply', 'busy', 'log', 'configuration', 'homes', 'pending', 'deliveries', 'nextDelivery', 'dropped', 'history', 'inboxes', 'clocks', 'seen', 'unincluded', 'lags', 'leases', 'handled', 'suspended', 'archive', 'configurations', 'homeOrder', 'directory', 'silent', 'slow', 'signsEach', 'fetches', 'observing', 'observationLog', 'slowAcks', 'deferred', 'heldObservations', 'heldFetches', 'dispatch', 'holds', 'lost', 'paused' ],
+	#instVars : [ 'time', 'events', 'random', 'timing', 'delays', 'groupNames', 'perGroup', 'voters', 'stores', 'nodes', 'incarnations', 'groups', 'horizon', 'runReply', 'busy', 'log', 'configuration', 'homes', 'pending', 'deliveries', 'nextDelivery', 'dropped', 'history', 'inboxes', 'clocks', 'seen', 'unincluded', 'lags', 'leases', 'handled', 'suspended', 'archive', 'configurations', 'homeOrder', 'directory', 'silent', 'slow', 'signsEach', 'fetches', 'observing', 'observationLog', 'slowAcks', 'deferred', 'heldObservations', 'heldFetches', 'dispatch', 'holds', 'lost', 'paused', 'once' ],
 	#category : 'Tessera-Simulation'
 }
 
@@ -55,6 +55,7 @@ TesseraWorld >> boot: aNode [
 	incarnations at: aNode put: incarnation.
 	clocks at: aNode put: { time. self bootBaseOf: aNode. (clocks at: aNode ifAbsent: [ #(0 0 1) ]) at: 3. self bootBaseOf: aNode }.
 	node := TesseraRaftNode id: aNode peers: ((self votersOfGroup: number) reject: [ :each | each = aNode ]) group: (groupNames at: number) store: (stores at: aNode) incarnation: incarnation timing: timing.
+	node isToldOfLosses: once.
 	nodes at: aNode put: node.
 	(leases notNil and: [ number = 1 ]) ifTrue: [ leases boot: aNode node: node incarnation: incarnation ].
 	(self homesOfGroup: number) do: [ :each | self spawnHome: each on: aNode ].
@@ -1231,7 +1232,8 @@ TesseraWorld >> setSeed: aSeed groups: aGroupCount voters: aCount timing: aTimin
 	observationLog := OrderedCollection new.
 	slowAcks := Dictionary new.
 	heldObservations := Set new.
-	heldFetches := Dictionary new
+	heldFetches := Dictionary new.
+	once := false
 ]
 
 { #category : #groups }
@@ -1500,6 +1502,13 @@ TesseraWorld >> bootBaseOf: aNode [
 	| clock |
 	clock := clocks at: aNode ifAbsent: [ ^ 0 ].
 	^ clock size >= 4 ifTrue: [ clock at: 4 ] ifFalse: [ 0 ]
+]
+
+{ #category : #network }
+TesseraWorld >> sendEntriesOnce [
+	"From their next boot on my voters send each entry once, as a node's voter does over its channels (TesseraRaftNode isToldOfLosses:; TM7's slice 7p). My network is worse than such a channel: it loses messages, lets a later one overtake an earlier one, and tells nobody."
+	once := true.
+	^ #set
 ]
 
 { #category : #timers }

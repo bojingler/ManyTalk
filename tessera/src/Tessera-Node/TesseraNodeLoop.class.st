@@ -237,6 +237,7 @@ TesseraNodeLoop >> peerPorts: anArray [
 	peers do: [ :peer | | kept |
 		kept := TesseraKeptLink to: (machines at: peer) port: (ports at: peer) role: self role peerRole: self role over: connections.
 		kept reporter: [ :why | self note: { #refused. peer. why } ].
+		kept whenOpen: [ :link | raft checkpointLostTo: peer ].
 		outgoing at: peer put: kept ]
 ]
 
@@ -315,15 +316,16 @@ TesseraNodeLoop >> reply: aValue to: aCellReference [
 
 { #category : #connections }
 TesseraNodeLoop >> send: aMessage to: aPeer [
-	"Write the message as one frame on my channel to aPeer; without an open one it is lost (the voter sends again), and a channel that fails is closed, to be made again after the backoff. A message beyond the frame bound — a checkpoint larger than a frame (TM4's slice 4b2) — is lost too, and noted ({ #unsent. name. peer })."
-	| kept |
+	"Write the message as one frame on my channel to aPeer; without an open one it is lost (the voter sends again), and a channel that fails is closed, to be made again after the backoff. A message beyond the frame bound — a checkpoint larger than a frame (TM4's slice 4b2) — is lost too, and noted ({ #unsent. name. peer }). A checkpoint that did not go, since no channel is open or too much waits on it, goes with the voter's next heartbeat; the voter counts on one that went (slice 7p)."
+	| kept went |
 	kept := outgoing at: aPeer ifAbsent: [ nil ].
-	(kept isNil or: [ kept isOpen not ]) ifTrue: [ ^ self ].
-	[ kept write: (TesseraPeerWire bytesOf: aMessage) ]
-		on: TesseraFrameError
-		do: [ :e |
-			self note: { #unsent. aMessage first. aPeer }.
-			e return: false ]
+	went := (kept notNil and: [ kept isOpen ]) and: [
+		[ kept write: (TesseraPeerWire bytesOf: aMessage) ]
+			on: TesseraFrameError
+			do: [ :e |
+				self note: { #unsent. aMessage first. aPeer }.
+				e return: true ] ].
+	(went not and: [ aMessage first = #snapshot ]) ifTrue: [ raft checkpointLostTo: aPeer ]
 ]
 
 { #category : #inbox }
@@ -499,6 +501,7 @@ TesseraNodeLoop >> setAddress: anAddress peers: someIds group: aGroup store: aSt
 	(homes notEmpty and: [ homes allSatisfy: [ :each | each first notNil ] ]) ifTrue: [
 		aStore homes: ((homes collect: [ :each | each first ]) asArray sorted: [ :a :b | a <= b ]) ].
 	raft := TesseraRaftNode id: id peers: peers group: aGroup store: aStore incarnation: 1 timing: anArray.
+	raft isToldOfLosses: true.
 	inbox := SharedQueue on: anAddress inbox.
 	life := anAddress life.
 	connections := nil.

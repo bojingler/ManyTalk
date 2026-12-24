@@ -1,0 +1,12 @@
+"TesseraGroupRecoveryTest's cases again with voters that send each entry once, as a node's voter does (TesseraWorld sendEntriesOnce; TM7's slice 7p), over the simulated network, which loses messages, exchanges them and tells nobody: what went missing is found by the next heartbeat's refusal."
+Class {
+	#name : #TesseraRecoveryOfEntriesSentOnceTest,
+	#superclass : #TesseraGroupRecoveryTest,
+	#category : 'Tessera-Simulation-Tests'
+}
+
+{ #category : #helpers }
+TesseraRecoveryOfEntriesSentOnceTest >> prepareWorld [
+	super prepareWorld.
+	self assert: (self ask: #sendEntriesOnce) equals: #set
+]

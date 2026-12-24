@@ -13,6 +13,14 @@ hood slice, and the decisions T1 onward. What comes next is [ROADMAP.md](ROADMAP
 
 ### The security layer (TM7, in progress)
 
+- **A voter that comes back over a slow path costs its group nothing** (slice 7p; §2.1). A node that was away
+  until its peers had dropped the log it lacks gets a checkpoint. Where that took as long as an election, the
+  voter used to depose the leader again and again, and copies of what it had been sent already kept it out.
+  - *It asks before it campaigns*: a voter raises its term only when a majority would vote for it. One that
+    was cut off for a while no longer costs an election when it returns.
+  - *Each entry and each checkpoint goes once*, and again only where it did not arrive. Before, both went
+    with every heartbeat until they were acknowledged.
+  - The voters' messages changed: all nodes of a deployment have to run this version.
 - **A program that runs a deployment on several machines** (slice 7l, second part;
   `tessera/tools/machines_run.py`; [testing.md](docs/testing.md), "On several machines"). It founds a
   deployment as an operator does, each machine making its keys itself, starts a node on each of three
@@ -23,12 +31,8 @@ hood slice, and the decisions T1 onward. What comes next is [ROADMAP.md](ROADMAP
     is printed, logged and kept nowhere. Processes end at a deadline on their own machine, and by the
     exact id that was written there; what was made is removed, or named where it could not be.
   - *Windows* is written and was not tried: what would be sent is tested as text.
-- **A slow path is measured, and a returning voter does badly on it** (slice 7l, second part; §2.1).
-  Under a delay of up to 300 ms each way a group commits, more slowly, and no election starts without a
-  cause. But a voter that needs a checkpoint, over a path on which one takes as long as an election, catches up late
-  or not at all, and deposes the leader again and again meanwhile; nothing committed is lost. The
-  rules are unchanged so far, and the case is left out with this reason
-  ([deploying.md](docs/deploying.md), "On several machines").
+- **A long path is measured** (slice 7l, second part; §2.1). Under a delay of up to 300 ms each way a group
+  commits, more slowly, and no election starts without a cause.
 - **A new secret after a lost master secret** (slice 7o; §6.5.3, §7.10). The enrollment master secret was
   the one thing at the authority that could not be lost without provisioning machines again.
   `TesseraTrustSetup replaceLostMasterSecret` makes another and gives every machine that is enabled a new

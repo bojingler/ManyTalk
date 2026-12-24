@@ -96,6 +96,10 @@ schedules. Subclass it, name the root class (`rootClass`, `classNames`), and in 
   `T_retire` of the run's clock (`assertRealTimeDelays`), and that every leader elected in the run
   asked for certification once its term began, ready or not (§7.3 L2521;
   `assertEveryLeaderAskedForCertificationSince:`, from the world's `#certificationAsked` lines);
+- have the voters send each entry once, as a node's voter does over channels that keep the order
+  (`ask: #sendEntriesOnce` in `prepareWorld`; `TesseraGroupOfEntriesSentOnceTest`): a loss is found
+  by the next heartbeat's refusal. Without it an entry goes again with each heartbeat until it is
+  acknowledged;
 - have the leader take a full checkpoint (`checkpointAt:`, §5.1), and read what qualified
   (`inclusions`, every replica's last inclusion record) and how far each voter's log was
   compacted (`bases`: `{ node. base. used }`); the world's `log` notes `#restored`,
@@ -563,13 +567,13 @@ history. The cases (TM7's slice 7l):
 | M2-10 | holds every pending place while a peer returns | the peer is back after the deadline |
 | M2-11 | delays everything by 20 and by 100 ms each way | the group commits, more slowly, and no election starts without a cause |
 | M2-12 | lets a voter return that needs a checkpoint | it catches up, and the leader stays |
-| M2-12 | the same at 8,000 bytes a second, on which a checkpoint takes longer than an election | *does not hold*: the case is left out (`--ignored` runs it), and ADR-T01's note on slice 7l's second part has the trace |
+| M2-12 | the same at 8,000 bytes a second, on which a checkpoint takes longer than an election | the same; the checkpoint goes once, or twice where the first was on a channel that ended |
 
 Run them with `cargo test -p manytalk --test tessera_relay`. The cases M1-04 to M1-08, here, in
 `run.rs` and in `tessera_nodes.rs`, run also on an address of this machine on a network, where
 `TESSERA_NETWORK_ADDRESS` names it. They open listeners that the network can reach, so set it only
 where that is agreed; without it they say that they were skipped. `TESSERA_DELAYS=1,20,100,300` names
-other delays for M2-11, in milliseconds, and `TESSERA_RATE` another rate for the case left out.
+other delays for M2-11, in milliseconds, and `TESSERA_RATE` another rate for M2-12, in bytes a second.
 
 ### On several machines
 

@@ -451,10 +451,12 @@ runAuthority: '192.0.2.1:7400'`.
 - **Not yet run between machines.** The cases ran on loopback, a relay standing for the network.
   `tessera/tools/machines_run.py` plays these steps and a group's cases on the machines that an
   inventory names (`tessera/docs/testing.md`, "On several machines").
-- **A path that is too slow** for a checkpoint keeps a voter out that needs one. A node that was away
-  until its peers dropped the log that it lacks gets a checkpoint whole. Where one copy takes some
-  seconds, as long as an election, the voter catches up late or not at all, and the group changes its
-  leader again and again meanwhile. Nothing committed is lost. Stop that node until its path is faster.
+- **A slow path** delays the node behind it, not the group. A node that was away until its peers dropped
+  the log that it lacks gets a checkpoint whole, then the entries since, each once; the leader stays
+  meanwhile. A path that carries less than its group commits keeps the node behind: it counts toward no
+  majority until it has caught up.
+- **All nodes run one version.** What the voters say to each other may change from one version of TESSERA
+  to the next, and nodes of two versions form no group.
 
 ### When a machine is not reached
 

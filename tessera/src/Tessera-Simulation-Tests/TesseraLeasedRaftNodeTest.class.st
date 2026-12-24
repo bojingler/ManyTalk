@@ -32,7 +32,7 @@ TesseraLeasedRaftNodeTest >> testAVoteIsGrantedOnlyAsTheEligibleVote [
 	"L1692: a vote is reported granted only once it is eligible; an unleased voter answers no vote request."
 	| replies |
 	self lapse: 3.
-	self timeout: 1.
+	self stand: 1.
 	replies := pending select: [ :each | (each at: 3) first = #requestVote ].
 	self assert: replies size equals: 2.
 	self deliverAll.

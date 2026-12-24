@@ -1364,9 +1364,12 @@ fn a_taken_port_is_noticed_at_once() {
     let taken = TcpListener::bind(("127.0.0.1", 0)).unwrap();
     let ports = std::cell::Cell::new(taken.local_addr().unwrap().port());
     let runs = std::cell::Cell::new(0);
-    let began = Instant::now();
+    // From the first run on: the case waits for its turn before that.
+    let began = std::cell::Cell::new(Instant::now());
     with_fresh_ports_on_a_taken_port("taken", |dir| {
-        runs.set(runs.get() + 1);
+        if runs.replace(runs.get() + 1) == 0 {
+            began.set(Instant::now());
+        }
         deployed.equip(dir);
         let (lines, received) = std::sync::mpsc::channel();
         let child = start_authority(&deployed, dir, ports.replace(free_ports(1)[0]), &lines);
@@ -1377,7 +1380,8 @@ fn a_taken_port_is_noticed_at_once() {
         case_ends(&deployed, dir);
     });
     assert_eq!(runs.get(), 2, "a second run on another port");
-    assert!(began.elapsed() < SOON, "{:?}", began.elapsed());
+    let took = began.get().elapsed();
+    assert!(took < SOON, "{took:?}");
 }
 
 /// M1-08: the address under which one node finds a peer is a third party's, by a wrong entry in its
@@ -1623,19 +1627,19 @@ fn a_voter_that_returns_behind_a_checkpoint_catches_up() {
     a_voter_returns("returned", 5_000_000, Duration::from_secs(20));
 }
 
-/// M2-12 as it is meant: `TESSERA_RATE` bytes a second, 8,000 unless it is set, on which one copy of
-/// the checkpoint, some 60 KB, takes longer than the 4 s of the longest election timeout.
+/// M2-12 as it is meant: `TESSERA_RATE` bytes a second, 8,000 unless it is set, on which the
+/// checkpoint, some 60 KB, takes longer than the 4 s of the longest election timeout, and the
+/// entries since longer than many heartbeats.
 ///
-/// It does not hold (ADR-T01, the note on the second part of slice 7l). While the checkpoint
-/// is on its way the voter hears nobody and campaigns; the others leave its requests unread, but its
-/// term rises, and it refuses what the leader sent under an earlier one, so that the leader steps
-/// down on reading that refusal. And the leader sends the whole checkpoint again with each heartbeat
-/// until the first is answered, so that everything else to that voter waits behind the copies.
+/// The voter hears nobody for longer than its timeout, and asks whether it would be elected; the
+/// others hear their leader and leave that unread, and its term does not rise (the vote before the
+/// vote). The leader sends the checkpoint once, and after it each entry once (TM7's slice 7p).
+/// Before, it caught up late or never, and the group changed its leader meanwhile (ADR-T01, the
+/// note on the second part of slice 7l).
 #[test]
-#[ignore = "a voter that catches up slowly deposes the leader (ADR-T01, slice 7l's second part)"]
 fn a_checkpoint_slower_than_an_election_arrives_and_the_leader_stays() {
     let rate = std::env::var("TESSERA_RATE").map_or(8_000, |rate| rate.parse().unwrap());
-    a_voter_returns("throttled", rate, Duration::from_secs(50));
+    a_voter_returns("throttled", rate, Duration::from_secs(40));
 }
 
 /// A follower is away while the group commits, cuts a checkpoint `cut` after its first commit, and
@@ -1698,16 +1702,20 @@ fn a_voter_returns(name: &str, rate: u64, cut: Duration) {
             relay.slow(Duration::ZERO, 0);
         }
         let sent = sent.lock().unwrap().clone();
-        let whole = sent.iter().position(|length| *length < FULL);
-        let checkpoint = &sent[..=whole.expect("a checkpoint")];
+        // Heartbeats come before it, and no entries: the voter lacks what they would follow.
+        let starts = sent.iter().position(|length| *length == FULL);
+        let of_it = &sent[starts.expect("a checkpoint")..];
+        let ends = of_it.iter().position(|length| *length < FULL);
+        let checkpoint = &of_it[..=ends.expect("the end of the checkpoint")];
         let copies = sent
             .windows(checkpoint.len())
-            .filter(|run| *run == checkpoint);
+            .filter(|run| *run == checkpoint)
+            .count();
         println!(
-            "{rate} bytes a second: a checkpoint of {} bytes, sent {} times; caught up: {caught}, \
-             {took:?} after its start; {:.1} commits a second",
+            "{rate} bytes a second: a checkpoint of {} bytes, sent {copies} times, of {} bytes in \
+             all; caught up: {caught}, {took:?} after its start; {:.1} commits a second",
             checkpoint.iter().sum::<usize>(),
-            copies.count(),
+            sent.iter().sum::<usize>(),
             (to - from) as f64 / took.as_secs_f64()
         );
         group.finish();
@@ -1717,9 +1725,10 @@ fn a_voter_returns(name: &str, rate: u64, cut: Duration) {
             seen.dedup();
             seen
         });
-        assert!(checkpoint.len() > 1, "a checkpoint came first: {sent:?}");
         assert!(caught, "the replica did not catch up in {took:?}");
         assert_eq!(terms[from - 1], terms[to - 1], "the leader did not stay");
+        // One more where the first did not reach it: the leader sent it on a channel of before.
+        assert!(copies <= 2, "the checkpoint went {copies} times");
         let _ = std::fs::remove_dir_all(dir);
     });
 }

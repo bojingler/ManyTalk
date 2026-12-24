@@ -46,12 +46,12 @@ TesseraFetchWindowTest >> largeOids [
 
 { #category : #helpers }
 TesseraFetchWindowTest >> lastReplyTo: someOids [
-	"The world time at which the last reply to a fetch of one of someOids arrived, nil where none did (TesseraWorld fetchLog)."
+	"The world time at which the last reply to a staging's fetch of one of someOids arrived, nil where none did (TesseraWorld fetchLog). A probe, a fetch of limit zero that a home sends beside the staging (§1.2 rule 8), is none: nobody awaits its reply."
 	| roots var last |
 	roots := Dictionary new.
 	last := nil.
 	(self ask: #fetchLog) do: [ :each |
-		(each at: 2) = #fetch ifTrue: [ roots at: (each at: 3) put: (each at: 5) ].
+		((each at: 2) = #fetch and: [ (each at: 6) > 0 ]) ifTrue: [ roots at: (each at: 3) put: (each at: 5) ].
 		((each at: 2) = #reply and: [ someOids includes: (roots at: (each at: 3) ifAbsent: [ nil ]) ]) ifTrue: [ last := each first ] ].
 	^ last
 ]

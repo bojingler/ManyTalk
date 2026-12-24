@@ -27,7 +27,7 @@ TesseraRaftNodeTest >> dispatch: someActions from: anId [
 
 { #category : #helpers }
 TesseraRaftNodeTest >> elect: anId [
-	self timeout: anId.
+	self stand: anId.
 	self deliverAll.
 	self assert: (nodes at: anId) isLeader
 ]
@@ -109,16 +109,13 @@ TesseraRaftNodeTest >> testALeaderWithoutAMajorityCommitsNothing [
 TesseraRaftNodeTest >> testARestartedVoterVotesOnceInATerm [
 	"Node 2 votes for node 1 in term 1, its reply lost; it crashes and restarts over its store; node 3, which never heard of node 1's campaign, asks for its vote in term 1: refused, since the vote it cast is in its store."
 	| first second replies |
-	self timeout: 1.
+	self stand: 1.
 	first := pending detect: [ :each | (each at: 2) = 2 ].
 	pending removeAll.
 	(nodes at: 2) receive: (first at: 3) from: 1 at: time random: random into: OrderedCollection new.
 	self assert: (nodes at: 2) votedFor equals: 1.
 	self restart: 2.
-	self timeout: 3.
-	self assert: (nodes at: 3) term equals: 1.
-	second := pending detect: [ :each | (each at: 2) = 2 ].
-	pending removeAll.
+	second := { 3. 2. { #requestVote. 1. 3. 0. 0 } }.
 	replies := OrderedCollection new.
 	(nodes at: 2) receive: (second at: 3) from: 3 at: time random: random into: replies.
 	self assert: (replies detect: [ :each | each first = #send ]) last last = false description: 'the vote of term 1 went to node 1, before the restart'
@@ -278,7 +275,7 @@ TesseraRaftNodeTest >> voteOfTwoForThreeInTermTwo [
 	self elect: 1.
 	self propose: #[1] at: 1.
 	self deliverAll.
-	self timeout: 3.
+	self stand: 3.
 	request := pending detect: [ :each | (each at: 2) = 2 ].
 	pending removeAll.
 	(nodes at: 2) receive: (request at: 3) from: 3 at: time random: random into: OrderedCollection new.
@@ -348,8 +345,8 @@ TesseraRaftNodeTest >> testALeaderThatHearsNobodyStepsDown [
 
 { #category : #tests }
 TesseraRaftNodeTest >> testAVoterThatHearsALeaderLeavesAnElectionUnread [
-	"TM7's slice 7m: node 3 hears nobody and campaigns, term after term, 100 ticks after each heartbeat. Neither the leader, which a majority answers, nor node 2, which hears it, reads the request: their term stays, and the leader commits. Once node 2 has heard no leader for the shortest election timeout it votes."
-	| actions request |
+	"TM7's slices 7m and 7p: node 3 hears nobody, and asks whether it would be elected, 100 ticks after each heartbeat. Neither the leader, which a majority answers, nor node 2, which hears it, reads the question, nor a request for a vote in a later term: every term stays, node 3's too, and the leader commits. Once node 2 has heard no leader for the shortest election timeout it says yes, and votes."
+	| actions |
 	self elect: 1.
 	deaf add: 3.
 	3 timesRepeat: [
@@ -357,20 +354,25 @@ TesseraRaftNodeTest >> testAVoterThatHearsALeaderLeavesAnElectionUnread [
 		self deliverAll.
 		time := time - 900.
 		self timeout: 3.
-		self deliverAll ].
-	self assert: (nodes at: 3) term equals: 4.
-	self assert: { (nodes at: 1) term. (nodes at: 2) term } equals: #(1 1).
+		self assert: (pending allSatisfy: [ :each | (each at: 3) first = #preVote ]).
+		self assert: pending size equals: 2.
+		self deliverAll.
+		self assert: pending isEmpty ].
+	actions := OrderedCollection new.
+	#(1 2) do: [ :each | (nodes at: each) receive: { #requestVote. 9. 3. 0. 0 } from: 3 at: time random: random into: actions ].
+	self assert: actions isEmpty.
+	self assert: ((nodes collect: [ :each | each term ]) asArray) equals: #(1 1 1).
 	self assert: (nodes at: 1) isLeader.
 	self propose: #[7] at: 1.
 	self deliverAll.
 	self assert: (nodes at: 1) commitIndex equals: 1.
-	time := time + 10000.
-	self timeout: 3.
-	request := pending detect: [ :each | (each at: 2) = 2 ].
-	pending removeAll.
-	actions := OrderedCollection new.
-	(nodes at: 2) receive: (request at: 3) from: 3 at: time random: random into: actions.
-	self assert: (nodes at: 2) term equals: 5
+	deaf remove: 3.
+	self timeout: 1.
+	self deliverAll.
+	down add: 1.
+	self elect: 3.
+	self assert: (nodes at: 3) term equals: 2.
+	self assert: (nodes at: 2) votedFor equals: 3
 ]
 
 { #category : #tests }
@@ -393,4 +395,142 @@ TesseraRaftNodeTest >> testAVoterThatWasAwayCatchesUpWithoutHeartbeats [
 	self deliverAll.
 	self assert: pending isEmpty.
 	self assert: (nodes at: 1) commitIndex equals: last + 1
+]
+
+{ #category : #helpers }
+TesseraRaftNodeTest >> stand: anId [
+	"The election deadline of anId passes, and its question whether it would be elected is answered (#preVote, #preVoted; slice 7p), other messages waiting; what it sends then, the requests for votes where a majority would vote for it, waits too."
+	| var asked |
+	self timeout: anId.
+	asked := self takeQuestions.
+	[ asked isEmpty ] whileFalse: [
+		asked do: [ :message |
+			((down includes: message first) or: [ (down includes: (message at: 2)) or: [ deaf includes: (message at: 2) ] ]) ifFalse: [ | actions |
+				actions := OrderedCollection new.
+				(nodes at: (message at: 2)) receive: (message at: 3) from: message first at: time random: random into: actions.
+				self dispatch: actions from: (message at: 2) ] ].
+		asked := self takeQuestions ]
+]
+
+{ #category : #helpers }
+TesseraRaftNodeTest >> takeQuestions [
+	"The waiting messages of a vote before the vote, which I take out."
+	| asked |
+	asked := (pending select: [ :each | #(#preVote #preVoted) includes: (each at: 3) first ]) asArray.
+	pending := pending reject: [ :each | #(#preVote #preVoted) includes: (each at: 3) first ].
+	^ asked
+]
+
+{ #category : #tests }
+TesseraRaftNodeTest >> testAVoterThatWasAwayDeposesNobody [
+	"TM7's slice 7p: node 3 is cut off for ten election timeouts and comes back. Its term is the group's still, so that it takes the leader's next heartbeat, and the leader stays; before, it had raised its term each time, and its refusal deposed the leader."
+	self elect: 1.
+	down add: 3.
+	10 timesRepeat: [
+		self timeout: 3.
+		self timeout: 1.
+		self deliverAll ].
+	self propose: #[7] at: 1.
+	self deliverAll.
+	down remove: 3.
+	2 timesRepeat: [ self timeout: 1. self deliverAll ].
+	self assert: ((nodes collect: [ :each | each term ]) asArray) equals: #(1 1 1).
+	self assert: (nodes at: 1) isLeader.
+	self assert: (nodes at: 3) leader equals: 1.
+	self assert: (nodes at: 3) commitIndex equals: 1
+]
+
+{ #category : #tests }
+TesseraRaftNodeTest >> testAnAnswerToAnEarlierQuestionCountsForNothing [
+	"The vote before the vote: an answer about another term than the next, one that says no, and one that comes when nothing is asked, begin no election; one yes does. A no of a later term brings that term, which the next question goes beyond."
+	| third answer |
+	third := nodes at: 3.
+	answer := [ :message | third receive: message from: (message at: 3) at: time random: random into: OrderedCollection new ].
+	answer value: #(#preVoted 0 2 1 true).
+	self assert: third term equals: 0.
+	self timeout: 3.
+	self assert: ((pending collect: [ :each | each at: 3 ]) asArray) equals: #(#(#preVote 1 3 0 0) #(#preVote 1 3 0 0)).
+	answer value: #(#preVoted 0 2 2 true); value: #(#preVoted 0 2 1 false).
+	self assert: { third role. third term } equals: #(#follower 0).
+	answer value: #(#preVoted 4 1 1 false).
+	self assert: { third role. third term } equals: #(#follower 4).
+	answer value: #(#preVoted 0 2 1 true).
+	self assert: third role equals: #follower.
+	pending removeAll.
+	self timeout: 3.
+	self assert: (pending first at: 3) equals: #(#preVote 5 3 0 0).
+	answer value: #(#preVoted 0 2 5 true).
+	self assert: { third role. third term. third votedFor } equals: #(#candidate 5 3)
+]
+
+{ #category : #tests }
+TesseraRaftNodeTest >> testOneCheckpointAtATimeIsOnItsWay [
+	"TM7's slice 7p: node 3 lacks what the logs no longer hold, and what is sent to it takes long. The leader's checkpoint goes once, and then again after the heartbeats of the longest election timeout, 7 here, and after twice as many more, or much later where losses are told (roundsOfFurtherCopies); the rounds between, and an entry proposed, send it no copy, and each heartbeat something that it takes. Where the checkpoint was lost it goes with the next heartbeat. Once node 3 has acknowledged it, the entries follow."
+	| var sent copies |
+	self elect: 1.
+	down add: 3.
+	1 to: 6 do: [ :i | self propose: (ByteArray withAll: { i }) at: 1 ].
+	self deliverAll.
+	#(1 2) do: [ :each |
+		(stores at: each) putCheckpoint: #[1 2 3] home: 2 cut: 4 by: 1.
+		(stores at: each) compactThrough: 4 by: 1 ].
+	down remove: 3.
+	self timeout: 1.
+	self deliverAllBut: 3.
+	self letThreeRefuse.
+	self assert: ((self takeSentTo: 3) collect: [ :each | each first ]) asArray equals: #(#snapshot).
+	copies := ((1 to: 25) collect: [ :round |
+		self timeout: 1.
+		round = 3 ifTrue: [ self propose: #[7] at: 1 ].
+		self deliverAllBut: 3.
+		sent := self takeSentTo: 3.
+		self assert: sent size equals: 1.
+		sent first first = #append ifTrue: [ self assert: sent first equals: #(#append 1 1 0 0 #() 0) ].
+		sent first first ]) asArray.
+	self assert: ((1 to: 25) select: [ :round | (copies at: round) = #snapshot ]) asArray equals: self roundsOfFurtherCopies.
+	(nodes at: 1) checkpointLostTo: 3.
+	self timeout: 1.
+	self assert: ((self takeSentTo: 3) collect: [ :each | each first ]) asArray equals: #(#snapshot).
+	(nodes at: 1) checkpointLostTo: 3.
+	3 timesRepeat: [ self timeout: 1. self deliverAll ].
+	self assert: (stores at: 3) base equals: 4.
+	self assert: (nodes at: 3) commitIndex equals: 7.
+	self assert: ((nodes collect: [ :each | each term ]) asArray) equals: #(1 1 1)
+]
+
+{ #category : #helpers }
+TesseraRaftNodeTest >> deliverAllBut: anId [
+	"deliverAll, what is sent to anId waiting."
+	| held |
+	held := OrderedCollection new.
+	[ pending isEmpty ] whileFalse: [
+		held addAll: (pending select: [ :each | (each at: 2) = anId ]).
+		pending := pending reject: [ :each | (each at: 2) = anId ].
+		pending isEmpty ifFalse: [ | message actions |
+			message := pending removeFirst.
+			actions := OrderedCollection new.
+			(nodes at: (message at: 2)) receive: (message at: 3) from: message first at: time random: random into: actions.
+			self dispatch: actions from: (message at: 2) ] ].
+	pending addAll: held
+]
+
+{ #category : #helpers }
+TesseraRaftNodeTest >> takeSentTo: anId [
+	"The messages that wait for anId, which I take out."
+	| sent |
+	sent := ((pending select: [ :each | (each at: 2) = anId ]) collect: [ :each | each at: 3 ]) asArray.
+	pending := pending reject: [ :each | (each at: 2) = anId ].
+	^ sent
+]
+
+{ #category : #helpers }
+TesseraRaftNodeTest >> letThreeRefuse [
+	"The leader knows what node 3 lacks: it has not acknowledged it."
+	^ self
+]
+
+{ #category : #helpers }
+TesseraRaftNodeTest >> roundsOfFurtherCopies [
+	"Of the 25 heartbeats after a checkpoint went that nobody acknowledges, those with which it goes again."
+	^ #(7 21)
 ]

@@ -55,7 +55,7 @@ TesseraPeerWireTest >> testEveryMessageComesBackAsItWent [
 	copy := { #[1 2 3]. 5. #[9 9 9 9 9 9 9 9 9 9 9 9 9 9 9 9] }.
 	other := { #[1 2 4]. 7. #[8 8 8 8 8 8 8 8 8 8 8 8 8 8 8 8] }.
 	sum := #[7 7 7 7 7 7 7 7 7 7 7 7 7 7 7 7].
-	messages := { #(#requestVote 3 1 5 2). #(#vote 3 2 true). #(#vote 3 2 false). { #append. 3. 1. 4. 2. { self entry: 5. self entry: 6 }. 4 }. #(#append 3 1 0 0 #() 0). { #appended. 3. 2. true. 6. { copy } }. { #appended. 3. 2. true. 6. { copy. other } }. #(#appended 3 2 false 0 #()). { #snapshot. 3. 1. 9. 2. { { #[1 2 3]. 9. sum. #[4 5 6 7] } } }. { #snapshot. 3. 1. 9. 2. { { #[1 2 3]. 9. sum. #[4 5 6 7] }. { #[1 2 4]. 11. sum. #[8] } } } }.
+	messages := { #(#requestVote 3 1 5 2). #(#vote 3 2 true). #(#vote 3 2 false). #(#preVote 4 1 5 2). #(#preVoted 3 2 4 true). { #append. 3. 1. 4. 2. { self entry: 5. self entry: 6 }. 4 }. #(#append 3 1 0 0 #() 0). { #appended. 3. 2. true. 6. { copy }. 4 }. { #appended. 3. 2. true. 6. { copy. other }. 6 }. #(#appended 3 2 false 0 #() 9). { #snapshot. 3. 1. 9. 2. { { #[1 2 3]. 9. sum. #[4 5 6 7] } } }. { #snapshot. 3. 1. 9. 2. { { #[1 2 3]. 9. sum. #[4 5 6 7] }. { #[1 2 4]. 11. sum. #[8] } } } }.
 	messages do: [ :each | | back |
 		back := TesseraPeerWire messageOf: (TesseraPeerWire bytesOf: each).
 		self assert: back size equals: each size.
@@ -74,8 +74,9 @@ TesseraPeerWireTest >> testWhatIsNoMessageIsRefused [
 	self assert: (TesseraPeerWire messageOf: (TesseraTce encode: #(9 3 1))) isNil description: 'an unknown code'.
 	self assert: (TesseraPeerWire messageOf: (TesseraTce encode: #(2 3 2 1))) isNil description: 'a vote whose grant is no Boolean'.
 	self assert: (TesseraPeerWire messageOf: (TesseraTce encode: #(1 3 1 5))) isNil description: 'a request for a vote one field short'.
-	self assert: (TesseraPeerWire messageOf: (TesseraTce encode: { 4. 3. 2. true. 6. { { #[1]. 5 } } })) isNil description: 'an answer whose copy is one field short'.
-	self assert: (TesseraPeerWire messageOf: (TesseraTce encode: { 4. 3. 2. true. 6. { #[1]. 5. sum } })) isNil description: 'an answer whose copies are no list of copies'.
+	self assert: (TesseraPeerWire messageOf: (TesseraTce encode: { 4. 3. 2. true. 6. { { #[1]. 5 } }. 5 })) isNil description: 'an answer whose copy is one field short'.
+	self assert: (TesseraPeerWire messageOf: (TesseraTce encode: { 4. 3. 2. true. 6. { #[1]. 5. sum }. 5 })) isNil description: 'an answer whose copies are no list of copies'.
+	self assert: (TesseraPeerWire messageOf: (TesseraTce encode: { 4. 3. 2. false. 6. #() })) isNil description: 'an answer that does not name the append it answers'.
 	self assert: (TesseraPeerWire messageOf: (TesseraTce encode: { 5. 3. 1. 9. 2. { { #[1]. 9. #[7 7]. #[4] } } })) isNil description: 'a snapshot whose C is not 16 bytes'.
 	self assert: (TesseraPeerWire messageOf: (TesseraTce encode: { 5. 3. 1. 9. 2. { { #[1]. 9. sum. 4 } } })) isNil description: 'a snapshot whose content is no bytes'.
 	self assert: (TesseraPeerWire messageOf: (TesseraTce encode: { 5. 3. 1. 9. 2. #() })) isNil description: 'a snapshot without a copy'.
@@ -87,8 +88,8 @@ TesseraPeerWireTest >> testWhatIsNoMessageIsRefused [
 TesseraPeerWireTest >> testAnAnswersCopyCrossesToAnotherActor [
 	"An append's answer carries the voter's checkpoints, { home. cut. C } each; the copies read from the wire are read-only, each and the list, as the voter's own are, so that the leader's list of holders can be put in a reply cell for the home's actor (TM4's slice 4g: a mutable copy ended the node's loops with a BoundaryViolation)."
 	| back cell |
-	back := TesseraPeerWire messageOf: (TesseraPeerWire bytesOf: { #appended. 3. 2. true. 6. { { #[1 2 3]. 5. #[9 9 9 9 9 9 9 9 9 9 9 9 9 9 9 9] }. { #[1 2 4]. 6. #[8 8 8 8 8 8 8 8 8 8 8 8 8 8 8 8] } } }).
+	back := TesseraPeerWire messageOf: (TesseraPeerWire bytesOf: { #appended. 3. 2. true. 6. { { #[1 2 3]. 5. #[9 9 9 9 9 9 9 9 9 9 9 9 9 9 9 9] }. { #[1 2 4]. 6. #[8 8 8 8 8 8 8 8 8 8 8 8 8 8 8 8] } }. 6 }).
 	cell := SharedQueue new: 1.
-	cell nextPut: { 2. back last } asReadOnlyCopy.
-	self assert: (cell next last = back last) description: 'the copies cross as they came'
+	cell nextPut: { 2. back at: 6 } asReadOnlyCopy.
+	self assert: (cell next last = (back at: 6)) description: 'the copies cross as they came'
 ]

@@ -277,22 +277,23 @@ TesseraLeaseTest >> testALeaseKeptAcrossARestartIsCaught [
 
 { #category : #tests }
 TesseraLeaseTest >> testMeasuringFromTheLastSendingIsCaught [
-	"§7.6 L2726's second broken variant (measureFromLastSending), on L2724's schedule: voter 3 restarts and asks, its grant is committed but withheld for five minutes while it repeats its request, and the repeat answered with the recorded grant reaches it; measured from the last sending, its lease outlives the grant's guard. With the authority stopped before the renewals, voter 3 validates after the guard has ended, and the oracle catches it (#afterGuard)."
+	"§7.6 L2726's second broken variant (measureFromLastSending), on L2724's schedule: voters 2 and 3 restart and ask, their grants are committed but withheld for five minutes while they repeat their requests, and the repeats answered with the recorded grants reach them; measured from the last sending, their leases outlive the grants' guards. With the authority stopped before the renewals, one of them asks the other for its support, campaigns, and validates after the guard has ended, and the oracle catches it (#afterGuard). Two voters, since the vote before the vote (TM7's slice 7p): one alone finds nobody to support it, and writes nothing."
 	| found |
-	self fault: { #measureFromLastSending. 3 } asReadOnlyCopy.
-	self fault: { #withholdGrant. 3. true } asReadOnlyCopy.
-	self fault: { #crash. 3 } asReadOnlyCopy.
-	self fault: { #restart. 3 } asReadOnlyCopy.
+	#(2 3) do: [ :each |
+		self fault: { #measureFromLastSending. each } asReadOnlyCopy.
+		self fault: { #withholdGrant. each. true } asReadOnlyCopy.
+		self fault: { #crash. each } asReadOnlyCopy.
+		self fault: { #restart. each } asReadOnlyCopy ].
 	self runFor: (self minutes: 5).
-	self fault: { #withholdGrant. 3. false } asReadOnlyCopy.
+	#(2 3) do: [ :each | self fault: { #withholdGrant. each. false } asReadOnlyCopy ].
 	self runFor: 30000.
-	self assert: (self leased includes: 3).
+	self assert: ((self leased includes: 2) and: [ self leased includes: 3 ]).
 	self runUntil: (self minutes: 25).
 	self fault: { #authority. #stop } asReadOnlyCopy.
 	self runUntil: (self minutes: 70).
 	found := self ask: #takeFenceViolations.
-	self assert: (found anySatisfy: [ :each | (each at: 2) = 3 and: [ (each at: 3) = #afterGuard ] ]) description: 'a validation after the guard is caught'.
-	self deny: (self leased includes: 3).
+	self assert: (found anySatisfy: [ :each | (#(2 3) includes: (each at: 2)) and: [ (each at: 3) = #afterGuard ] ]) description: 'a validation after the guard is caught'.
+	self assert: self leased isEmpty.
 	self ask: #takeFenceViolations
 ]
 
