@@ -324,10 +324,16 @@ exact class.
 | Scalars, texts, bytes; completed values, walked | Included |
 | A process identity; a descriptor of a region, of a whole region's footprint or of a transfer unit; a class | Included, if it exists outside the scope being left |
 | A shared reference, an actor reference, a future, a task, a safe callable, a cancellation capability, a transfer receiver; every owner-bound or process-owned object | Not admissible |
+| A borrow request, an allocation request, a value that holds one, such as a `CapturePlan` with requests; a transfer-result descriptor | Not admissible: the text includes no other object of §4.11.2. Such an object describes an operation somebody intended (§4.18.2) |
 | The descriptor of a range, of a subregion or of a shared storage's footprint | Not admissible in this version, see below |
 
 The engine walks a read-only object as it walks a value: what the object holds decides. So a
-transfer unit's descriptor, which holds its region's descriptor and a number, is included.
+transfer unit's descriptor, which holds its region's descriptor and a number, is included. So is a
+`CapturePlan` that only names cells: the text does not mention plans.
+
+A request is known by its class. It may hold no reference at all, as `AllocationRequest private` does,
+or be made in the scope that ends, so the engine asks before anything else. It also looks into values
+without references, which pass everywhere else unseen (ADR-016 §2), at each part once.
 
 > **Known limit: some footprint descriptors stay behind.** §19.12.3 includes a footprint descriptor
 > whatever it covers, since it "identifies storage and grants nothing" (§4.11.2, §7.5). In ManyTalk

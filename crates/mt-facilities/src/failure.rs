@@ -729,14 +729,16 @@ impl Encoder<'_> {
     /// subject the value's tag. A value the description holds already was found admissible, but not
     /// for a summary, which admits less.
     pub(crate) fn admissible(&self, interp: &Interpreter, heap: &Heap, value: Oop) -> bool {
-        // A reference-free value (ADR-016 §2) is admissible for every recipient: O(1).
-        if heap.is_reference_free(value)
+        if self.passes_unseen(heap, value)
             || (self.mode != Mode::Summary && interp.exported().carried.holds(value))
         {
             return true;
         }
         let decided = boundary::validate(heap, &interp.authority, value, self.recipient, self.mode);
-        if matches!(self.recipient, Recipient::AbortBoundary { .. }) && value.is_reference() {
+        if matches!(self.recipient, Recipient::AbortBoundary { .. })
+            && value.is_reference()
+            && !heap.is_reference_free(value)
+        {
             self.verdicts.borrow_mut().push(VerdictEntry {
                 subject: VerdictSubject::Tag(heap.tag(value)),
                 op: VerdictOp::Boundary(self.recipient),
@@ -748,6 +750,13 @@ impl Encoder<'_> {
             });
         }
         decided.verdict.is_ok()
+    }
+
+    /// Whether `value` is admissible in O(1): a reference-free value (ADR-016 §2) is so for every
+    /// recipient. A summary has no request, which may hold no reference, so the engine looks
+    /// (§19.12.3).
+    pub(crate) fn passes_unseen(&self, heap: &Heap, value: Oop) -> bool {
+        self.mode != Mode::Summary && heap.is_reference_free(value)
     }
 
     pub(crate) fn is_scalar(&self, interp: &Interpreter, heap: &Heap, value: Oop) -> bool {
@@ -764,9 +773,10 @@ impl Encoder<'_> {
 
     /// `#completedValue` (§19.3, F-34.3-179): a completed value whose embedded identity
     /// references pass the boundary engine for the recipient. A reference-free value (ADR-016
-    /// §2, FORMAT bit 14) has none and is admitted in O(1), whatever its size and depth.
+    /// §2, FORMAT bit 14) has none and is admitted in O(1), whatever its size and depth, but for a
+    /// summary.
     pub(crate) fn is_completed_value(&self, interp: &Interpreter, heap: &Heap, value: Oop) -> bool {
-        if !value.is_reference() || heap.is_reference_free(value) {
+        if !value.is_reference() || self.passes_unseen(heap, value) {
             return true;
         }
         heap.branch(value) == Branch::Value

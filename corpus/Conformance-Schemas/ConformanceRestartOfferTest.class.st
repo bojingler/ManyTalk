@@ -659,6 +659,116 @@ ConformanceRestartOfferTest >> testTheDescriptorsThatHoldAnObject [
 ]
 
 { #category : #'tests - the summary' }
+ConformanceRestartOfferTest >> testASummaryLeavesOutRequests [
+	"§19.12.3, §4.11.2, §4.18.2: a request describes an operation that somebody intended. The failure has
+	it and no summary does, whether it holds a reference or none, by itself or in another value, made
+	before the scope or in it."
+	| region descriptor footprint |
+	region := OwnedRegion create.
+	descriptor := region descriptor.
+	footprint := region control wholeRegionFootprint.
+	{ [ BorrowRequest exclusive: footprint ].
+		[ AllocationRequest into: descriptor named: #growth ].
+		[ AllocationRequest private ].
+		[ 1 -> AllocationRequest private ] } do: [ :maker |
+		#(#transaction #child) do: [ :way |
+			{ false. true } do: [ :inside | | request failure offer |
+				request := maker value.
+				failure := self
+					failureOf: (self class offering: [ | held |
+						held := inside ifTrue: [ maker value ] ifFalse: [ request ].
+						(ConformanceOfferedFailure ledger: held owner: held witness: nil) signal ])
+					in: way.
+				self assert: ConformanceOfferedFailure equals: failure class.
+				self assert: request equals: failure ledger.
+				offer := failure lapsedOffer.
+				self assert: #(#ledger #owner) asArray equals: offer summary withheld asArray.
+				self assert: nil equals: (offer summary fieldAt: #ledger ifAbsent: [ #none ]).
+				self assert: request class name equals: (offer summary fieldAt: #owner ifAbsent: [ #none ]).
+				self deny: (self class has: offer with: [ :each |
+					(each isKindOf: BorrowRequest) or: [ each isKindOf: AllocationRequest ] ]) ] ] ]
+]
+
+{ #category : #'tests - the summary' }
+ConformanceRestartOfferTest >> testACapturePlanInASummaryCountsByWhatItHolds [
+	"§19.12.3 does not name a plan. One that only names cells is kept, one with a request is not."
+	| region footprint |
+	region := OwnedRegion create.
+	footprint := region control wholeRegionFootprint.
+	{ (CapturePlan snapshotting: #(total)) -> true.
+		(CapturePlan snapshotting: #(total) borrowing: { BorrowRequest readOnly: footprint } allocating: nil) -> false.
+		(CapturePlan snapshotting: nil borrowing: nil allocating: { AllocationRequest private }) -> false } do: [ :expected |
+		#(#transaction #child) do: [ :way | | plan failure summary |
+			plan := expected key.
+			failure := self
+				failureOf: (self class offering: [ (ConformanceOfferedFailure ledger: plan) signal ])
+				in: way.
+			self assert: plan equals: failure ledger.
+			summary := failure lapsedOffer summary.
+			self
+				assert: (expected value ifTrue: [ plan ] ifFalse: [ nil ])
+				equals: (summary fieldAt: #ledger ifAbsent: [ #none ]).
+			self assert: expected value equals: summary withheld isEmpty ] ]
+]
+
+{ #category : #'tests - the summary' }
+ConformanceRestartOfferTest >> testASummaryLeavesOutATransfersResult [
+	"§19.12.3, §4.18.2: it describes one transfer and crosses no boundary by itself (§7.5), so here the
+	failure does not have it either."
+	| unit result failure summary |
+	unit := TransferUnit define: OwnedRegion create.
+	result := TransferResult root: #root unit: unit.
+	failure := self
+		failureOf: (self class offering: [ (ConformanceOfferedFailure ledger: nil owner: result witness: nil) signal ])
+		in: #transaction.
+	self assert: failure isDescriptive.
+	self assert: #none equals: (failure description fieldAt: #owner ifAbsent: [ #none ]).
+	summary := failure lapsedOffer summary.
+	self assert: #(#owner) asArray equals: summary withheld asArray.
+	self assert: #TransferResult equals: (summary fieldAt: #owner ifAbsent: [ #none ]).
+	unit unseal
+]
+
+{ #category : #'tests - the summary' }
+ConformanceRestartOfferTest >> testASummaryKeepsIdentitiesThatPermitNothing [
+	"§19.12.3, §8.11.7: the identity of a process and a boolean, in a completed value."
+	self waysDo: [ :way | | process failure summary payload |
+		process := Processor activeProcess.
+		failure := self
+			failureOf: (self class offering: [
+				(ConformancePayloadFailure new setPayload: process -> true reference: nil items: #(); yourself) signal ] in: way)
+			in: way.
+		self assert: ConformancePayloadFailure equals: failure class.
+		summary := failure lapsedOffer summary.
+		self deny: summary isFallback.
+		payload := summary fieldAt: #payload ifAbsent: [ #none -> #none ].
+		self assert: payload key == process.
+		self assert: payload value == true ]
+]
+
+{ #category : #'tests - the summary' }
+ConformanceRestartOfferTest >> testAProjectionInASummaryIsMadeForTheSummary [
+	"§19.12.3, §19.11.10: a value with an object of the process and one of the transaction in it is
+	described. The recipient's description has the process's object itself; that of the summary, which
+	everybody may have, is another one and has neither."
+	#(#transaction #child) do: [ :way | | own failure described offer |
+		own := Array with: #own.
+		failure := self
+			failureOf: (self class offering: [
+				(ConformanceMeasuredFailure measured: (ConformanceProjectedValue kept: own made: (Array with: #made))) signal ])
+			in: way.
+		self assert: ConformanceMeasuredFailure equals: failure class.
+		self assert: (failure measured fieldAt: #kept) == own.
+		offer := failure lapsedOffer.
+		self deny: offer summary isFallback.
+		described := offer summary fieldAt: #measured ifAbsent: [ nil ].
+		self assert: #ConformanceProjectedValue equals: described className.
+		self assert: #Array equals: (described fieldAt: #kept) className.
+		self assert: #made equals: ((described fieldAt: #made) fieldAt: #elements) first.
+		self deny: (self class has: offer with: [ :each | each == own ]) ]
+]
+
+{ #category : #'tests - the summary' }
 ConformanceRestartOfferTest >> testOnlyAnArrayIsASequenceInASummary [
 	"§19.11.4, §19.12.3: a field of the kind #boundedSequence. An array literal and a read-only copy are
 	in the summary. A description is read-only too and has parts, but it is no sequence, and the summary

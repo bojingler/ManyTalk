@@ -33,7 +33,8 @@ exception `ExampleUncoveredPosting`. Run it with `manytalk test --filter Example
 
 The summary keeps what tells and leaves out what permits: numbers, texts, values, classes, process
 identities and the descriptors of regions and transfer units stay; an object of a process, shared
-storage, an actor, a future, a safe callable or a cancellation capability does not.
+storage, an actor, a future, a safe callable or a cancellation capability does not. A `BorrowRequest` or
+an `AllocationRequest` does not either: it describes an operation that somebody intended.
 
 **What stands in its place** is declared in the schema, field by field:
 

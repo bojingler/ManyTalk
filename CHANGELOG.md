@@ -92,7 +92,8 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
   - **`#resume` is offered** when the class's escape schema names a kind, `#resumption : #scalar`, and
     its `isResumable` does nothing but answer `true`.
   - **The summary gives nobody access.** Objects of a process, shared storage, actors, futures, safe
-    callables and capabilities are left out, although the failure itself may have them. The schema says
+    callables and capabilities are left out, although the failure itself may have them, and so is a
+    `BorrowRequest` or an `AllocationRequest`, which describes an intended operation. The schema says
     what stands there instead, `#summary : { #ledger : #absent, #owner : #typeTag }`, and `withheld` names
     the fields. A field without an alternative, and a class without a schema, make a summary without
     fields (`isFallback`), whose `reason` says why. The restarts are on offer all the same. The offer

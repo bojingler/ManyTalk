@@ -344,23 +344,25 @@ ChildFailureExportTest >> testAnIndependentFailureKeepsTheDescriptionItCarries [
 { #category : #'tests - several boundaries' }
 ChildFailureExportTest >> testDescriptionsWithinDescriptionsEndAtALimit [
 	"§19.11.9: a program can put a description into the failure that the next one describes, as often as it
-	likes. The export follows sixteen, and the last one says that it is not whole."
-	| failure var description var levels |
-	failure := [ Transaction atomic: [
-			(1 to: 100) inject: (Error new messageText: 'the innermost'; yourself) into: [ :inner :each |
-				each = 100
-					ifTrue: [ inner signal ]
-					ifFalse: [ IndependentFailure on: (FailureDescription of: inner) ] ] ].
-		nil ] on: Error do: [ :e | e return: e ].
-	self assert: IndependentFailure equals: failure class.
-	description := failure failureDescription.
-	levels := 1.
-	[ (description fieldAt: #failureDescription ifAbsent: [ nil ]) isNil ] whileFalse: [
-		description := description fieldAt: #failureDescription ifAbsent: [ nil ].
-		levels := levels + 1 ].
-	self assert: 16 equals: levels.
-	self assert: description isOmitted.
-	self assert: description isTruncated
+	likes. The export follows sixteen. The last one that it makes, and no other, says that it is not whole;
+	where sixteen are all there are, none does."
+	#(16 17 99) do: [ :nestings | | failure var description var levels |
+		failure := [ Transaction atomic: [
+				((1 to: nestings) inject: (Error new messageText: 'the innermost'; yourself) into: [ :inner :each |
+					IndependentFailure on: (FailureDescription of: inner) ]) signal ].
+			nil ] on: Error do: [ :e | e return: e ].
+		self assert: IndependentFailure equals: failure class.
+		description := failure failureDescription.
+		levels := 1.
+		[ (description fieldAt: #failureDescription ifAbsent: [ nil ]) isNil ] whileFalse: [
+			"The text of an outer one names the inner ones and is cut itself where there are many."
+			nestings < 99 ifTrue: [ self deny: description isTruncated ].
+			description := description fieldAt: #failureDescription ifAbsent: [ nil ].
+			levels := levels + 1 ].
+		self assert: { nestings. 16 } equals: { nestings. levels }.
+		self assert: { nestings. nestings > 16 } equals: { nestings. description isOmitted }.
+		self assert: { nestings. nestings > 16 } equals: { nestings. description isTruncated }.
+		nestings = 16 ifTrue: [ self assert: 'the innermost' equals: description messageText ] ]
 ]
 
 { #category : #'tests - several boundaries' }

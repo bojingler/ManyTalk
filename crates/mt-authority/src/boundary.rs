@@ -13,8 +13,8 @@
 //!
 //! 0. **A reference-free completed value** (FORMAT bit 14, written by completion: ADR-016 §2,
 //!    the ADR-001 amendment) holds no identity reference at any depth, so it passes at once for
-//!    every recipient and mode — as the root, in O(1) whatever its size and depth, and as a part,
-//!    without being visited or pushed.
+//!    every recipient — as the root, in O(1) whatever its size and depth, and as a part, without
+//!    being visited or pushed. A failure summary alone looks into it, for a request (below).
 //! 1. **Class rules** ([`BoundaryKinds`], the table of ADR-011 C.5). A protocol object
 //!    (`Future`, `CancellationCapability`, `Process`, `TransferReceiver`, `SharedReference`,
 //!    `SafeCallable`, compiled code, metaclasses) that is runtime-protected, `Tag::RUNTIME`,
@@ -98,7 +98,10 @@
 //! and nothing more; region, whole-region and transfer-unit descriptors are read-only objects that
 //! hold such parts only. Everything else fails: what gives access where repeated sharing admits it
 //! ([`Violation::GivesAccess`]) — a shared reference, an actor reference, a future, a safe callable,
-//! a cancellation capability, an object of the image's shared domain —, and what fails anyway.
+//! a cancellation capability, an object of the image's shared domain —, and what fails anyway. So
+//! does a request (§4.11.2, §4.18.2): it describes an operation somebody intended, not the failure.
+//! It is a completed value and may hold no reference at all, `AllocationRequest private`, or lie in
+//! the attempt's chunks, so it is asked for before rule 0, and in reference-free values as well.
 //!
 //! **The decider** (ADR-020 D.3, A.3; slices M6.0 and WS-A10.1): the boundary checks —
 //! [`validate`] (a shared store, a child's or an actor's arguments, an export's recipient checks),
@@ -264,8 +267,8 @@ pub enum Violation {
     Exception,
     /// A `TransferResult` outside the publication of its unit (§7.5).
     TransferDescriptorOutsidePublication,
-    /// In a failure summary ([`Mode::Summary`]), a reference that does more than describe
-    /// (§19.12.3).
+    /// In a failure summary ([`Mode::Summary`]), a reference that does more than describe, or a
+    /// request (§19.12.3).
     GivesAccess,
     /// A reference into a unit in escrow (§4.19).
     Escrowed,
@@ -382,6 +385,9 @@ pub struct BoundaryKinds {
     /// The plan classes — `BorrowRequest`, `AllocationRequest`, and `CapturePlan` added by name:
     /// a store under a lease refused for one of them reports [`Violation::PlanUnderLease`].
     plan_elements: Vec<ClassIndex>,
+    /// `BorrowRequest` and `AllocationRequest` (§4.11.2): in no failure summary. A `CapturePlan`
+    /// counts by what it holds.
+    requests: Vec<ClassIndex>,
 }
 
 impl BoundaryKinds {
@@ -425,6 +431,7 @@ impl BoundaryKinds {
             identities: collect(&[w::PROCESS, w::TRUE_CLASS, w::FALSE_CLASS]),
             metaclass: lookup(w::METACLASS),
             plan_elements: collect(&[w::BORROW_REQUEST, w::ALLOCATION_REQUEST]),
+            requests: collect(&[w::BORROW_REQUEST, w::ALLOCATION_REQUEST]),
         }
     }
 
@@ -624,6 +631,17 @@ fn classify(
     mode: Mode,
     extra: Extra<'_>,
 ) -> Result<Next, Violation> {
+    // A failure summary has no request, wherever it lies; any other value without references is
+    // looked into for one (§19.12.3).
+    if mode == Mode::Summary {
+        let class = heap.class_index_of(oop);
+        if class.is_some_and(|class| kinds.requests.contains(&class)) {
+            return Err(Violation::GivesAccess);
+        }
+        if heap.is_reference_free(oop) {
+            return Ok(Next::Descend);
+        }
+    }
     // 0. The abort boundary (ADR-019 L.3; §19.5): an object the aborted attempt allocated is
     // discarded with its chunks. An identity object fails whatever its class — a protocol object
     // included: a safe callable's shareable template does not save it (§6.9.10, F-34.3-156) —;
@@ -773,7 +791,7 @@ pub fn validate(
     // completion escapes nothing; the crossing does).
     heap.local_escape(root);
     // A reference-free value (ADR-016 §2) needs no table: admitted before the read lock.
-    if !root.is_reference() || heap.is_reference_free(root) {
+    if !root.is_reference() || passes_unseen(heap, root, mode) {
         return boundary_free();
     }
     let tables = tables.read();
@@ -861,9 +879,9 @@ fn walk(
         return Ok(());
     }
     // A reference-free completed value (ADR-016 §2, FORMAT bit 14) holds no identity reference
-    // at any depth: admissible at once for every recipient and mode, whatever its size and
-    // depth, without the walk and without allocating its stack.
-    if heap.is_reference_free(root) {
+    // at any depth: admissible at once for every recipient, whatever its size and depth, without
+    // the walk and without allocating its stack.
+    if passes_unseen(heap, root, mode) {
         return Ok(());
     }
     // The common cases — a shared object, a protocol object, an owned object — need no stack.
@@ -878,7 +896,7 @@ fn walk(
     let mut visited: HashSet<u64> = HashSet::new();
     visited.insert(root.raw());
     let mut objects = 0;
-    descend(heap, root, &mut stack, &mut objects)?;
+    descend(heap, root, mode, &mut stack, &mut objects)?;
     while let Some(oop) = stack.pop() {
         if visited.try_reserve(1).is_err() {
             return Err(Violation::TooLarge);
@@ -888,7 +906,7 @@ fn walk(
         }
         match classify(heap, tables, kinds, oop, recipient, mode, extra)? {
             Next::Stop => {}
-            Next::Descend => descend(heap, oop, &mut stack, &mut objects)?,
+            Next::Descend => descend(heap, oop, mode, &mut stack, &mut objects)?,
         }
     }
     Ok(())
@@ -975,12 +993,18 @@ pub fn validate_structured(
     ))
 }
 
+/// Whether `value` is admissible as a whole without a look at it: a reference-free value (ADR-016
+/// §2), but not for a failure summary, which may hold no request.
+fn passes_unseen(heap: &Heap, value: Oop, mode: Mode) -> bool {
+    mode != Mode::Summary && heap.is_reference_free(value)
+}
+
 /// Pushes the fields of `oop` that the walk must judge, and counts it among `objects` unless it is
-/// a completed value. A reference-free part is admissible as a whole: it is never pushed (ADR-016
-/// §2).
+/// a completed value. A part that [`passes_unseen`] is never pushed.
 fn descend(
     heap: &Heap,
     oop: Oop,
+    mode: Mode,
     stack: &mut Vec<Oop>,
     objects: &mut usize,
 ) -> Result<(), Violation> {
@@ -995,7 +1019,7 @@ fn descend(
     }
     for i in 0..heap.len(oop) {
         let field = heap.slot(oop, i);
-        if field.is_reference() && !heap.is_reference_free(field) {
+        if field.is_reference() && !passes_unseen(heap, field, mode) {
             if stack.try_reserve(1).is_err() {
                 return Err(Violation::TooLarge);
             }
@@ -1028,6 +1052,7 @@ mod tests {
     const ERROR: usize = 14;
     const ANSWER_PLAN: usize = 15;
     const LIVE_OFFER: usize = 16;
+    const REQUEST: usize = 17;
 
     struct World {
         heap: Heap,
@@ -1057,7 +1082,7 @@ mod tests {
                 ..HeapConfig::default()
             });
             let mut roots = RootSet::new();
-            for i in 0..=LIVE_OFFER {
+            for i in 0..=REQUEST {
                 let record = ClassRecord {
                     name_symbol: Oop::NULL,
                     class_object: Oop::NULL,
@@ -1072,7 +1097,7 @@ mod tests {
             }
             // Class objects: `Thing`'s class object is an instance of META_OF_THING, whose class
             // object is an instance of METACLASS.
-            let mut class_objects = vec![Oop::NULL; LIVE_OFFER + 1];
+            let mut class_objects = vec![Oop::NULL; REQUEST + 1];
             for (i, meta) in [(THING, META_OF_THING), (META_OF_THING, METACLASS)] {
                 let req = AllocRequest::pointers(class(meta), 1).with_tag(Tag::RUNTIME);
                 let oop = heap.alloc(WorkerId(0), &mut roots, req).unwrap();
@@ -1131,7 +1156,11 @@ mod tests {
         }
 
         fn value(&mut self, fields: &[Oop]) -> Oop {
-            let req = AllocRequest::pointers(class(ARRAY), fields.len())
+            self.value_of(ARRAY, fields)
+        }
+
+        fn value_of(&mut self, kind: usize, fields: &[Oop]) -> Oop {
+            let req = AllocRequest::pointers(class(kind), fields.len())
                 .in_branch(Branch::Value)
                 .in_class(AllocationClass::Application);
             let oop = self.heap.alloc(WorkerId(0), &mut self.roots, req).unwrap();
@@ -1328,6 +1357,36 @@ mod tests {
         }
         let own = Recipient::Owner(Domain::Process(1));
         assert_eq!(w.check(owned, own, Mode::Summary), refused);
+    }
+
+    #[test]
+    fn a_summary_holds_no_request() {
+        // §19.12.3, §4.11.2; ADR-041 H.2: with a reference or without, by itself or in what holds it.
+        let mut w = World::new();
+        w.kinds.requests.push(class(REQUEST));
+        let summary = |w: &World, root| w.check(root, Recipient::Repeated, Mode::Summary);
+        let (one, nil) = (Oop::small_integer(1).unwrap(), w.heap.nil());
+        let descriptor = w.object(ARRAY, Tag::VALUE, &[nil]);
+        let private = w.value_of(REQUEST, &[one, nil]);
+        let into = w.value_of(REQUEST, &[descriptor, nil]);
+        assert!(w.heap.is_reference_free(private));
+        assert!(!w.heap.is_reference_free(into));
+        for request in [private, into] {
+            let held = w.value(&[one, request]);
+            let deep = w.value(&[held, held]);
+            let listed = w.object(ARRAY, Tag::VALUE, &[held]);
+            for root in [request, held, deep, listed] {
+                assert_eq!(w.shared(root), Ok(()));
+                assert_eq!(summary(&w, root), Err(Violation::GivesAccess));
+            }
+        }
+        // Any other value without references passes; each part is looked at once.
+        let mut shared = w.value(&[one]);
+        for _ in 0..64 {
+            shared = w.value(&[shared, shared]);
+        }
+        assert!(w.heap.is_reference_free(shared));
+        assert_eq!(summary(&w, shared), Ok(()));
     }
 
     #[test]

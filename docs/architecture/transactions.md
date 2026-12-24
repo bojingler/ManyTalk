@@ -502,9 +502,9 @@ The export is three pieces (ADR-019 L.3–L.7; WS-X1.1):
   encoder (`mt_facilities::offers`) makes the `OfferDescription` that the failure's description holds as
   `lapsedOffer`: a row for each restart, and the *summary*, a second description of the exception for
   every reader. For it the engine runs in `Mode::Summary`, which admits values, classes, process
-  identities and the descriptors that hold only such, and nothing that gives access. A field that is not
-  admitted carries the alternative its schema declares and is listed in `withheld`, or the summary has
-  no fields. All of it counts in the description's one payload.
+  identities and the descriptors that hold only such, but no request and nothing that gives access. A
+  field that is not admitted carries the alternative its schema declares and is listed in `withheld`,
+  or the summary has no fields. All of it counts in the description's one payload.
 - **`mt_tx::export`** holds the hooks: the entry's reservation, reused per receiving domain; the
   export, which first arms the reservation with the tag and the origin, so that a delivery under
   exhaustion only adds the reason and the packed record, inside a `NoAllocZone`, whatever phase

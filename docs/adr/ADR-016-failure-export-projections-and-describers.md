@@ -83,7 +83,8 @@ any depth: every slot holds an immediate (SmallInteger, Character, SmallFloat), 
   reference-free", so images written before the change are correct without migration, and an
   object that is not reference-free is validated exactly as before.
 - **Used by validation and export.** The boundary engine admits a reference-free completed value
-  at once, without the walk, for every recipient and mode (§7). `#completedValue` export becomes
+  at once, without the walk, for every recipient and mode (§7; since 0.10.0 a failure summary alone
+  has it walked, for a request in it, ADR-041 H.2). `#completedValue` export becomes
   O(1) for such values, independent of size and depth; `MAX_DEPTH`/`MAX_NODES` keep bounding
   only values that embed identity references. Copying a reference-free value out of an aborted
   attempt (M5) needs no reference validation.

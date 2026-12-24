@@ -352,7 +352,7 @@ impl Encoder<'_> {
             || is_nil(interp, value)
             || value == interp.true_object()
             || value == interp.false_object()
-            || heap.is_reference_free(value)
+            || self.passes_unseen(heap, value)
             || (heap.branch(value) == Branch::Value
                 && heap.is_completed(value)
                 && self.admissible(interp, heap, value))
