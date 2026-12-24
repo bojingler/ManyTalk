@@ -1772,10 +1772,10 @@ cancelled outcome, escrow publication with managed discard (C.3), the transfer-r
   handle's `STATE` (and `RESULT`), so `transferState` is a plain read and a terminal handle needs
   no record; a stale `ENDPOINT` means "read the handle". Lock order where both slabs are needed is
   endpoints then children, and never inside `settle_child`'s publish closure.
-- **Recipient termination does not cancel the producer** (§4.20.4 says the producer "remains
-  subject to its own cleanup, settlement and service guarantees"); explicit `abandon` of a
-  pending endpoint does (§4.20.2). A producer whose receiver abandoned or died discards its unit
-  at publication and settles `Succeeded(nil)`.
+- **Recipient termination cancels the producer** as the explicit `abandon` of a pending endpoint does
+  (§4.20.4, §4.20.2); until 0.10.0 it did not (the amendment on the end of a receiving process, at
+  the end of this record). A producer whose receiver abandoned or died, and which publishes all the
+  same, discards its unit at publication and settles `Succeeded(nil)`.
 - **`Future >> cancel` and `cancellation` exist and refuse** with `OwnershipError` before
   inspecting anything (§8.11.8; F-34.3-131 asked for a failure, not `MessageNotUnderstood`).
   `transferResultCreate` fails into the body for a non-owner, a dissolved unit and a
@@ -4720,3 +4720,47 @@ held, and two at a turn — fail at 400 seeds without the slice and pass with it
 with `--level0`. The soak list at 100 seeds, in all three modes, has one failure left, a test's: a
 tool session's test took `inTransaction` from a row whose process was out of its slot at that look.
 It and two that look the same way now repeat the look until the row shows it.
+
+## Amendment (slice R7a, 0.10.0): the end of a receiving process cancels its producers (2026-12-24)
+
+**The defect.** The termination's sweep (`Ledger::abandon_endpoints_of`) abandoned every unclaimed
+endpoint of the process and asked nothing of the producers. §4.20.4 gives the termination "the effects
+of explicit abandonment", and §4.20.2 counts the request for the producer's cancellation among them.
+The sentence of §4.20.4 that the producer "remains subject to its own cleanup, settlement, and service
+guarantees" had been read as an exception from it. It says how the producer ends, not that nobody asks
+it. In 0.9.2 a producer nobody could claim from ran to its end, and one that waited for something that
+never came stayed for good.
+
+**The change** (ADR-041 K, whose offers R7 adds at the same place). The sweep's second pass already
+takes the terminal records whose producer has not made its endpoint step in batches of sixteen, and
+looks at the producers with no ledger lock held (D.1's order: a child shard before the endpoints). For
+each producer whose endpoint was abandoned before a publication it now calls `Ledger::request_cancel`,
+which sets the word, and hands the pid to the caller's `wake`, the scheduler's. `abandon_endpoints_of`
+has a fourth parameter for that. No record changes its layout, and nothing allocates.
+
+- **Which producers.** A record that is `Abandoned` and names no region was never published. One that
+  names a region was: its producer is past its offer, its unit is discarded in the first pass, and it is
+  not asked. The producer of a claimed, failed or cancelled endpoint is not asked either.
+- **Asked twice.** The producer of an endpoint that the process had abandoned itself, and which still
+  runs, is asked again. That changes nothing (§8.4).
+- **Nothing waits.** The endpoint is abandoned before its producer can notice the request. The outcome
+  of the receiving process is published while a producer may still run a cleanup block, which runs once
+  and to its end. A producer inside its publication is masked, as for an explicit abandonment: it
+  publishes, and its unit is discarded.
+- **Actors.** A receiver that a turn creates names the process of the turn, so it ends with the turn. A
+  request in transfer mode has a turn as its producer. One that has not started is asked too: its turn
+  starts, takes the request at its first safepoint and does nothing. It is not withdrawn from the
+  queue, as `Task >> cancel` would withdraw it, since that allocates; §15.6 leaves it open.
+- **The private endpoints of a transfer collection** are disposed of by their operation, which settles
+  before its owner does. They are not concerned.
+
+**Tests.** Three had expected the producer to go on and deliver late, and are turned round: F-34.3-031's
+first order, F-34.3-197 (an actor closed while its turn waits for a transfer) and `mt-facilities`'
+`recipient_termination_abandons_and_discards`. In each the producer's cleanup block is held, and the
+termination is over before it ends.
+`ReceiverTerminationTest`: a producer that is parked, yields, computes or joins a child; a receiving
+process that returns, fails or is cancelled; forty producers; a claimed result's producer.
+`ActorMailboxTest`: a turn's receiver, and requests in transfer mode, one running and one queued. In
+`mt-ledger`, `a_termination_asks_every_producer_that_has_not_published_to_cancel`: the order of the word
+and the wake, no lock held, and who is not asked. All but the tests of who is not asked fail without
+the change.

@@ -280,6 +280,31 @@ ConformanceActorProbe >> handOutRetaining [
 ]
 
 { #category : #transfer }
+ConformanceActorProbe >> handOutWithCleanupUntil: aFlag [
+	"A request in transfer mode whose turn is parked until it is cancelled. Its cleanup block then
+	runs until the first cell of the SharedReference aFlag is not 0."
+	self note: #handOutStarted.
+	[ Checkpoint await: #neverArrivesInConformanceActorProbe ]
+		ensure: [
+			[ (aFlag at: 1) = 0 ] whileTrue: [ Processor yield ].
+			self note: #handOutCleanedUp ].
+	^ self handOutRetaining
+]
+
+{ #category : #transfer }
+ConformanceActorProbe >> startProducerInto: aStorage [
+	"A turn that creates a receiver, binds a parked producer to it and ends without a claim. The
+	receiver goes into the first cell of aStorage, the producer's observation into the second."
+	| receiver |
+	receiver := TransferReceiver new.
+	aStorage at: 1 put: receiver.
+	aStorage at: 2 put: (Task
+		execute: [ Checkpoint await: #neverArrivesInConformanceActorProbe ]
+		transferTo: receiver) observation.
+	self note: #turnEnds
+]
+
+{ #category : #transfer }
 ConformanceActorProbe >> touchRetained [
 	"A later turn reads through the retained alias: #ownershipError once the unit left the actor."
 	^ [ retained at: 1. #readable ] on: OwnershipError do: [ :e | e return: #ownershipError ]

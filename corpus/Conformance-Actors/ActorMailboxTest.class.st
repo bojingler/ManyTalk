@@ -24,6 +24,9 @@ the unit with the sender, acceptance moves it into the actor.
   active turn is cancelled and the actor terminates. A companion closes from the actor's own
   turn while both senders are parked.
 
+- §4.20.4: the receiver that a turn created ends with that turn, and requests in transfer mode end
+  cancelled when the process that sent them ends without a claim.
+
 - F-34.3-570 ('a request that carries an accepted transfer being cancelled before its turn
   starts'; §15.6, §15.11.5): the queued request is withdrawn, but its unit stays the actor's. The
   unit is one the actor handed out before, keeping an alias to its root: the alias faults while
@@ -218,6 +221,54 @@ ActorMailboxTest >> assertNoAccessTo: aRoot of: aUnit [
 	self should: [ aRoot at: 1 put: #changedByTheSender ] raise: OwnershipError.
 	self should: [ aUnit unseal ] raise: OwnershipError.
 	self should: [ TransferResult root: aRoot unit: aUnit ] raise: OwnershipError
+]
+
+{ #category : #tests }
+ActorMailboxTest >> testAReceiverEndsWithTheTurnThatCreatedIt [
+	"§4.20.4, §4.18.1: a receiver that a turn creates belongs to the process of that turn. The turn
+	ends without a claim: the endpoint is abandoned and its producer cancelled, and the actor goes
+	on with its next message."
+	| log actor cells |
+	log := self newLog.
+	cells := SharedStorage size: 2 initial: nil.
+	actor := self spawn: 'receiving' log: log.
+	actor send: #startProducerInto: with: cells.
+	self settle: actor.
+	self assert: #abandoned equals: (cells at: 1) state.
+	self assert: (cells at: 2) awaitOutcome isCancelled.
+	self assert: #(#turnEnds) asArray equals: (self entriesOf: log)
+]
+
+{ #category : #tests }
+ActorMailboxTest >> testARequestInTransferModeIsCancelledWithItsReceivingProcess [
+	"§4.20.4, §15.6: a process has sent two requests in transfer mode and ends without a claim. Both
+	endpoints are abandoned. The turn that runs is cancelled at its wait. Its cleanup block goes on
+	until the test lets it end, long after the process has ended, so the second request is asked to
+	cancel before its turn could start: it ends cancelled and does nothing. The actor goes on."
+	| log flag actor cells sender |
+	log := self newLog.
+	flag := self newFlag.
+	cells := SharedStorage size: 4 initial: nil.
+	actor := self spawn: 'producing' log: log.
+	sender := [
+		| running queued |
+		running := TransferReceiver new.
+		queued := TransferReceiver new.
+		cells at: 1 put: running.
+		cells at: 2 put: (actor request: #handOutWithCleanupUntil: withArguments: { flag } transferTo: running) observation.
+		cells at: 3 put: queued.
+		cells at: 4 put: (actor request: #handOutNotingItsUnit withArguments: #() transferTo: queued) observation.
+		[ (log at: 1) = 0 ] whileTrue: [ Processor yield ].
+		#gone ] future.
+	self assert: #gone equals: sender value.
+	self assert: #abandoned equals: (cells at: 1) state.
+	self assert: #abandoned equals: (cells at: 3) state.
+	self assert: (cells at: 2) isPending.
+	flag at: 1 put: 1.
+	self assert: (cells at: 2) awaitOutcome isCancelled.
+	self assert: (cells at: 4) awaitOutcome isCancelled.
+	self settle: actor.
+	self assert: #(#handOutStarted #handOutCleanedUp) asArray equals: (self entriesOf: log)
 ]
 
 { #category : #tests }

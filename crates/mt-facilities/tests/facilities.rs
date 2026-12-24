@@ -546,12 +546,17 @@ fn recipient_termination_abandons_and_discards() {
     assert_eq!(s.discarded_regions(), before + 1);
     assert_eq!(s.escrowed_regions(), 0);
     assert_eq!(s.interp.ledger.counts().endpoints, 0);
-    // A pending endpoint of a terminated recipient keeps its record while the producer lives
-    // (§4.20.4: the late offer must find Abandoned), then the offer is discarded.
+    // The producer of a pending endpoint is cancelled with its recipient's termination, which does
+    // not wait for it (§4.20.4, §4.20.2): the endpoint keeps its record while the producer lives,
+    // here in its cleanup block, since a late offer would have to find `Abandoned`.
     assert_eq!(
         s.int(&format!(
-            "| h | h := [ | r | r := TransferReceiver new. \
-             [ Checkpoint await: #producerMayGo. {TRANSFER_BLOCK} value ] futureTransferTo: r. r ] future. \
+            "| h | h := [ | r started | r := TransferReceiver new. \
+             started := SharedStorage size: 1 initial: 0. \
+             [ [ started at: 1 put: 1. Checkpoint await: #neverArrives ] \
+                 ensure: [ Checkpoint await: #cleanupMayEnd ]. \
+               {TRANSFER_BLOCK} value ] futureTransferTo: r. \
+             [ (started at: 1) = 1 ] whileFalse: [ Processor yield ]. r ] future. \
              h value isAbandoned ifTrue: [ 1 ] ifFalse: [ 0 ]"
         )),
         1
@@ -559,20 +564,20 @@ fn recipient_termination_abandons_and_discards() {
     assert_eq!(
         s.interp.ledger.counts().endpoints,
         1,
-        "kept for the late offer"
+        "kept while the producer lives"
     );
-    // Releasing the producer: it publishes to the abandoned endpoint, its unit is discarded
-    // and the record freed once it has settled (the yields give it its quanta).
+    // Its cleanup block ends: the producer settles as cancelled, having built no unit, and the
+    // record is freed (the yields give it its quanta).
     assert_eq!(
         s.int(
-            "Checkpoint reach: #producerMayGo. \
+            "Checkpoint reach: #cleanupMayEnd. \
              [ (RuntimeDiagnostics ledgerCounts at: 3) > 0 ] whileTrue: [ Processor yield ]. \
              RuntimeDiagnostics ledgerCounts at: 3"
         ),
         0,
-        "the producer settled: its offer went to discard and the record is freed"
+        "the producer settled and the record is freed"
     );
-    assert_eq!(s.discarded_regions(), before + 2);
+    assert_eq!(s.discarded_regions(), before + 1, "no second unit");
 }
 
 #[test]

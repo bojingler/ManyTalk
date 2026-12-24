@@ -2360,12 +2360,18 @@ impl Ledger {
     /// [`settle_endpoint`](Self::settle_endpoint)). Allocation-free; runs inside a
     /// [`NoAllocZone`].
     ///
+    /// The termination has the effects of an explicit abandonment (§4.20.4, §4.20.2; ADR-041 K): the
+    /// cancellation of every producer that had not published is requested
+    /// ([`request_cancel`](Self::request_cancel)) and its pid handed to `wake`, both in the second
+    /// pass below, with no ledger lock held. The endpoint is `Abandoned` before its producer can
+    /// notice the request, and nothing here waits for a producer.
+    ///
     /// ADR-018 D.1's lock order (actor → scope → child shard → lease → endpoint; slice WS-K12,
     /// ADR-028 O.4 item 1): `producer_settled` — the executor's reads a child shard — never runs
     /// under the slab lock. The sweep decides what the records say alone and keeps those bound
     /// to a producer that has not taken its endpoint step; only if it kept one does a second
-    /// pass ask `producer_settled` about them with no ledger lock held, a batch of at most
-    /// sixteen at a time, and free, under the lock again, each whose producer has
+    /// pass request the cancellations and ask `producer_settled` with no ledger lock held, a batch
+    /// of at most sixteen at a time, and free, under the lock again, each whose producer has
     /// settled and whose record is still the one it read. A producer that takes its step
     /// between the two passes finds the record terminal and frees it itself, and the second
     /// pass then finds a stale index: the record is freed exactly once.
@@ -2374,6 +2380,7 @@ impl Ledger {
         pid: Pid,
         producer_settled: impl Fn(ChildIdx) -> bool,
         mut on_abandoned: impl FnMut(&mut EndpointRecord, bool),
+        mut wake: impl FnMut(Pid),
     ) -> usize {
         let _zone = NoAllocZone::enter();
         // No endpoint record lives or is reserved, or none names `pid` (its bucket counts none):
@@ -2414,7 +2421,7 @@ impl Ledger {
             });
         }
         if waiting > 0 {
-            self.free_endpoints_whose_producers_settled(pid, &producer_settled);
+            self.cancel_or_free_after_producers(pid, &producer_settled, &mut wake);
         }
         abandoned
     }
@@ -2422,18 +2429,26 @@ impl Ledger {
     /// The termination sweep's second pass ([`abandon_endpoints_of`](Self::abandon_endpoints_of);
     /// ADR-018 D.1, slice WS-K12): the terminal records of `pid` still bound to a producer that
     /// has not taken its endpoint step are read under the slab lock in batches of
-    /// `PRODUCER_BATCH`, `producer_settled` is asked about each batch with the lock released,
-    /// and each record whose producer has settled is freed under the lock again if it is still
-    /// the record read — same generation, same producer, still waiting. Allocation-free: the
-    /// batch lives on the stack.
-    fn free_endpoints_whose_producers_settled(
+    /// `PRODUCER_BATCH`. With the lock released, the producers of a batch whose endpoints were
+    /// abandoned before a publication are asked to cancel, the word first and then `wake`
+    /// (§4.20.4, §4.20.2; ADR-041 K), and `producer_settled` is asked about every one. Each record
+    /// whose producer has settled is freed under the lock again if it is still the record read —
+    /// same generation, same producer, still waiting. Allocation-free: the batch lives on the
+    /// stack.
+    ///
+    /// A record that names a region was published: its producer is past its offer and is not asked
+    /// (a hold right after the publication shows such a record). Nor is the producer of a claimed
+    /// endpoint. One whose endpoint the process had abandoned itself is asked a second time, which
+    /// changes nothing (§8.4).
+    fn cancel_or_free_after_producers(
         &self,
         pid: Pid,
         producer_settled: &impl Fn(ChildIdx) -> bool,
+        wake: &mut impl FnMut(Pid),
     ) {
         let mut from = 0u32;
         loop {
-            let mut batch = [None::<(u32, u32, ChildIdx)>; PRODUCER_BATCH];
+            let mut batch = [None::<(u32, u32, ChildIdx, bool)>; PRODUCER_BATCH];
             let mut taken = 0;
             let mut next = None;
             {
@@ -2455,22 +2470,29 @@ impl Ledger {
                         next = Some(slot);
                         break;
                     }
-                    batch[taken] = Some((slot, generation, producer));
+                    let unpublished =
+                        record.state() == EndpointState::Abandoned && record.region.is_none();
+                    batch[taken] = Some((slot, generation, producer, unpublished));
                     taken += 1;
                 }
             }
-            // The producers, read with no ledger lock held (D.1: a child shard before the
-            // endpoints).
+            // The producers, asked and read with no ledger lock held (D.1: a child shard before
+            // the endpoints). A producer that settled meanwhile is a stale index: a no-op.
             let mut settled = [false; PRODUCER_BATCH];
             for (answer, entry) in settled.iter_mut().zip(&batch) {
-                if let Some((_, _, producer)) = *entry {
+                if let Some((_, _, producer, unpublished)) = *entry {
+                    if unpublished
+                        && let CancelOutcome::Requested(producer) = self.request_cancel(producer)
+                    {
+                        wake(producer);
+                    }
                     *answer = producer_settled(producer);
                 }
             }
             if settled.contains(&true) {
                 let mut endpoints = lock(&self.endpoints);
                 for (entry, _) in batch.iter().zip(settled).filter(|(_, settled)| *settled) {
-                    let Some((slot, generation, producer)) = *entry else {
+                    let Some((slot, generation, producer, _)) = *entry else {
                         continue;
                     };
                     let still_waiting = endpoints
@@ -3074,7 +3096,7 @@ mod tests {
             !ledger.endpoint_recipients.may_hold(member),
             "another bucket"
         );
-        let abandon = |pid| ledger.abandon_endpoints_of(pid, |_| true, |_, _| {});
+        let abandon = |pid| ledger.abandon_endpoints_of(pid, |_| true, |_, _| {}, |_| {});
         assert_eq!(walk_steps(|| assert_eq!(abandon(member), 0)), 0);
         assert_eq!(walk_steps(|| assert_eq!(abandon(owner), 1000)), 1000);
         assert_eq!(ledger.counts().endpoints, 0);
@@ -3485,6 +3507,7 @@ mod tests {
                 Pid(2),
                 |_| false,
                 |record, was_ready| seen.push((record.state(), was_ready)),
+                |_| panic!("no child record behind the producer"),
             ),
             1,
             "pending a; claimed b stays"
@@ -3502,7 +3525,12 @@ mod tests {
         assert_eq!(ledger.counts().endpoints, 3);
         // Once the producer has settled, the terminal records of the dead recipient go.
         assert_eq!(
-            ledger.abandon_endpoints_of(Pid(2), |_| true, |_, _| panic!("nothing to abandon")),
+            ledger.abandon_endpoints_of(
+                Pid(2),
+                |_| true,
+                |_, _| panic!("nothing to abandon"),
+                |_| panic!("nobody to ask"),
+            ),
             0
         );
         assert!(!ledger.free_endpoint(a), "already freed");
@@ -3573,7 +3601,7 @@ mod tests {
     /// The recipient's termination as the executor sweeps it (§4.20.4): the producer has settled
     /// once its child record is gone.
     fn terminate(ledger: &Ledger, recipient: Pid) -> usize {
-        ledger.abandon_endpoints_of(recipient, |p| !ledger.child_lives(p), |_, _| {})
+        ledger.abandon_endpoints_of(recipient, |p| !ledger.child_lives(p), |_, _| {}, |_| {})
     }
 
     #[test]
@@ -3771,6 +3799,7 @@ mod tests {
                 !ledger.child_lives(p)
             },
             |_, _| {},
+            |_| {},
         );
         assert_eq!(abandoned, 2, "both pending endpoints are abandoned");
         assert_eq!(
@@ -3852,7 +3881,63 @@ mod tests {
                 !ledger.child_lives(p)
             },
             |_, _| {},
+            |_| {},
         )
+    }
+
+    #[test]
+    fn a_termination_asks_every_producer_that_has_not_published_to_cancel() {
+        // §4.20.4 with §4.20.2 (ADR-041 K): the recipient's termination requests what an explicit
+        // abandonment requests, for more producers than one batch holds. Each is woken once, with
+        // its word set and its endpoint abandoned by then and no ledger lock held. A producer that
+        // is past its publication is not asked: neither the one whose unit the sweep discards nor
+        // the one whose unit was claimed, both before their endpoint step.
+        let recipient = Pid(2);
+        let ledger = Ledger::default();
+        let mut at_work = Vec::new();
+        let mut published = Vec::new();
+        for i in 0..(3 * PRODUCER_BATCH as u64 + 5) {
+            let pid = Pid(100 + i);
+            let bound = bound_endpoint(&ledger, recipient, pid);
+            if i % 11 == 4 {
+                offer(&ledger, bound.0);
+                ledger.with_endpoint_mut(bound.0, |r| {
+                    r.region = Some(9);
+                    if i % 2 == 0 {
+                        r.state
+                            .store(EndpointState::Claimed as u8, Ordering::Release);
+                    }
+                });
+                published.push(bound.1);
+            } else {
+                at_work.push((pid, bound));
+            }
+        }
+        let asked = |child| ledger.with_child(child, |r| r.requested.load(Ordering::Acquire));
+        let woken = std::cell::RefCell::new(Vec::with_capacity(at_work.len()));
+        ledger.abandon_endpoints_of(
+            recipient,
+            |p| !ledger.child_lives(p),
+            |_, _| {},
+            |pid| {
+                let &(_, (endpoint, child)) = at_work
+                    .iter()
+                    .find(|(p, _)| *p == pid)
+                    .expect("a producer at work");
+                assert_eq!(
+                    ledger.with_endpoint(endpoint, |r| r.state()),
+                    Some(EndpointState::Abandoned)
+                );
+                assert_eq!(asked(child), Some(true), "the word, then the wake");
+                woken.borrow_mut().push(pid);
+            },
+        );
+        let expected: Vec<Pid> = at_work.iter().map(|&(pid, _)| pid).collect();
+        assert_eq!(*woken.borrow(), expected);
+        assert_eq!(published.len(), 5);
+        for child in published {
+            assert_eq!(asked(child), Some(false));
+        }
     }
 
     #[test]

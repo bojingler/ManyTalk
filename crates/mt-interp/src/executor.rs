@@ -2649,9 +2649,12 @@ impl<'vm> Executor<'vm> {
     /// endpoint bound to `pid` is abandoned; a `Ready` unit goes to managed discard (§4.20.1:
     /// authority revoked forever, counted in `ledgerCounts`); records whose producer has taken
     /// its endpoint step or settled are freed, the others stay for the late offer and the
-    /// producer's endpoint step frees them (`settle_endpoint`; slice WS-K11).
+    /// producer's endpoint step frees them (`settle_endpoint`; slice WS-K11). A producer that has
+    /// not published is asked to cancel and woken, as an explicit `abandon` does (§4.20.2; ADR-041
+    /// K); this settlement does not wait for it.
     fn abandon_endpoints_of(&mut self, pid: Pid, process: &mut Process) {
         let ledger = Arc::clone(&self.interp.ledger);
+        let sched = Arc::clone(&self.sched);
         let symbols = self.interp.outcome_symbols;
         let nil = self.interp.nil;
         let heap: &mut Heap = self.heap;
@@ -2678,6 +2681,9 @@ impl<'vm> Executor<'vm> {
                     discarded = true;
                 }
                 record.root = Oop::NULL;
+            },
+            |producer| {
+                sched.wake(producer);
             },
         );
         if discarded {

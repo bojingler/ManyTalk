@@ -50,7 +50,7 @@ of §34.3 that a TaskScope carries.
 - F-34.3-197 ('actor termination with pending transfers and children holding borrows of actor
   storage', same revision): closing a ConformanceStructuredActor whose turn lends actor storage
   to a child and waits for a pending transfer settles the child and returns the borrow before
-  the actor terminates, abandons the transfer, and discards its unit when it arrives late.
+  the actor terminates, abandons the transfer, and cancels its producer without waiting for it.
 
 Written by WS-D4 (round 1) as skeletons; every test runs since WS-F3.6 (ADR-018 N)."
 Class {
@@ -558,8 +558,9 @@ ConformanceScopeTest >> testClosingAnActorSettlesItsBorrowersAndAbandonsItsPendi
 	owns to a child and waits for a transfer still pending; closing the actor settles the child
 	first — its cleanup still reads the borrowed slot —, returns the borrow, abandons the pending
 	transfer when the turn's process terminates and only then terminates the actor; nothing after
-	the join runs. Released afterwards, the producer's unit arrives at an abandoned endpoint and
-	goes to managed discard, and the endpoint record goes with its producer. Transfers sent to a
+	the join runs. The abandonment cancels the producer and does not wait for it: its cleanup block
+	is still running when the actor has terminated. Released, the block ends, the endpoint record
+	goes with its producer, and no unit was discarded, since none was built. Transfers sent to a
 	closing actor in envelopes stay with their senders (C-6-009's ActorTest)."
 	log := self newLog.
 	lent := self newFlag.
@@ -582,7 +583,7 @@ ConformanceScopeTest >> testClosingAnActorSettlesItsBorrowersAndAbandonsItsPendi
 	release at: 1 put: 1.
 	self waitUntil: [ (self endpointsOf: self ledgerFootprint) = (self endpointsOf: before) ].
 	after := self ledgerFootprint.
-	self assert: (self discardedUnitsOf: after) equals: (self discardedUnitsOf: before) + 1.
+	self assert: (self discardedUnitsOf: after) equals: (self discardedUnitsOf: before).
 	self assert: (self abandonedEndpointsOf: after) equals: (self abandonedEndpointsOf: before)
 ]
 

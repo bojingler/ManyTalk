@@ -496,12 +496,12 @@ known deviations of 0.10.0, and R6 shows its part without the ID.)
   woken. Nothing can be answered in between, because the offer has ended and the channel is closed.
   A producer that reads `Withdrawn` takes the cancellation transfer from that state alone, whether
   or not it sees the word yet.
-- **Termination of the receiving process** has the same effects (§4.20.4). Today's sweep
-  (`Ledger::abandon_endpoints_of`) abandons and does not request the cancellation: on 0.9.2 the
-  producer runs to its end, where an explicit `abandon` cancels it. The request is added for every
-  producer, supervised or not, with the same split and without allocating. The sweep's second pass
-  already takes the records whose producer has not finished in batches, with no ledger lock held;
-  it is the place for the word and the wake.
+- **Termination of the receiving process** has the same effects (§4.20.4). The sweep of 0.9.2
+  (`Ledger::abandon_endpoints_of`) abandoned and did not request the cancellation: the producer ran
+  to its end, where an explicit `abandon` cancels it. The request is added for every producer,
+  supervised or not, with the same split and without allocating. The sweep's second pass already
+  takes the records whose producer has not finished in batches, with no ledger lock held; it is the
+  place for the word and the wake. *Built* as slice R7a, before the offers (ADR-011's amendment).
 - **The termination does not wait for the producer.** A producer cancelled by it may still run a
   cleanup block when the receiver's termination is established. The block runs once and to its end,
   and the producer settles as cancelled.
@@ -592,7 +592,8 @@ of the row. Three tests belong to no row:
   for the same independent future. The offer is delivered again and both processes end.
 - R7: a producer cancelled because its receiving process has ended, with a cleanup block that still
   runs after that termination is established. The block runs once and to its end, the producer
-  settles as cancelled, and the termination does not wait for it.
+  settles as cancelled, and the termination does not wait for it. *Written* with slice R7a, as the
+  first order of F-34.3-031, which that row shows.
 
 Races (684, 738, 746, 747) are ordered with checkpoints and `ScheduleScript`. The tests of R4 read
 the lapsed offer; that a listed restart can be chosen (701) is completed by R5.

@@ -26,7 +26,9 @@ checkpoints #claimBeforeAcceptance, #claimAccepted and #abandonBeforeAcceptance 
 let a ScheduleScript order a claim against the producer's publication
 (#escrowPublishBeforeAcceptance, #escrowPublished). A reference to me passes a boundary as a
 non-authorising reference, like a Process reference; the recipient's termination abandons
-every endpoint bound to it and discards its ready units (§4.20.4, Companion §1.5)."
+every unclaimed endpoint bound to it, as abandon does: a ready unit is discarded, a pending producer
+is asked to cancel (§4.20.4, Companion §1.5). A receiver that a turn of an actor creates ends with
+that turn."
 Class {
 	#name : #TransferReceiver,
 	#superclass : #IdentityObject,

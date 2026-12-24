@@ -283,7 +283,8 @@ ConformanceTransferTest >> testRecipientTerminatesWhileProducerInsidePublication
 	"§34.3 'transfer races with acceptance and termination' (§4.18.3, §4.20.4; Companion §1.5),
 	order 1: recipient R creates its receiver, spawns producer P and terminates while P is held
 	inside publication at #escrowPublishBeforeAcceptance (ADR-011 A.1, C.3): R's termination
-	abandons the endpoint without waiting for P (#abandoned is observed before P moves), the
+	abandons the endpoint without waiting for P (#abandoned is observed before P moves), and the
+	cancellation it requests is masked there, as an explicit abandonment's is (F-34.3-032): the
 	released publication re-validates the endpoint state and sends the unit to managed discard
 	(one more discarded unit, no ready endpoint), P's outcome is Succeeded, never Failed, and
 	nothing is claimable — the test is not the receiving domain (OwnershipError)."
@@ -588,19 +589,24 @@ ConformanceTransferTest >> testClaimAndAbandonmentAreOrderedAgainstTheEndpointSt
 ConformanceTransferTest >> testRecipientTerminatesWhileProducerPending [
 	<conforms: 'F-34.3-031'>
 	| script log var recipient before var receiver var producer |
-	"§34.3 'recipient termination while a producer is pending' (§4.20.4 'It does not wait for a
-	noncooperating producer to terminate'; Companion §1.5), order 1: R spawns P, which holds at
-	an application checkpoint before building its result, and returns without claiming: the
-	endpoint is #abandoned at R's termination while P has not moved; P is then released,
-	completes, and its valid transfer result goes directly to managed discard (§4.20.2); P's
-	outcome is Succeeded, never Failed, and nothing is claimable."
+	"§34.3 'recipient termination while a producer is pending' (§4.20.4 'It has the effects of
+	explicit abandonment', 'It does not wait for a noncooperating producer to terminate', 'The
+	producer remains subject to its own cleanup'; Companion §1.5; ADR-041 K), order 1: R spawns P,
+	which holds at an application checkpoint before offering its result, and returns without
+	claiming. P is cancelled there, and its cleanup block is held in turn: by then R's outcome is
+	established and the endpoint #abandoned, while P is pending. Released, the block runs to its end
+	and still reads the root of P's unit (§4.20.2 'no unaccepted unit is silently taken from it'). It
+	ran once, P is cancelled, and no unit was discarded."
 	script := ScheduleScript named: #recipientTerminatesWhileProducerPending.
 	script checkpoint: #producerWorking for: #producer.
 	script checkpoint: #recipientReturns for: #recipient.
-	script checkpoint: #releaseProducer.
+	script checkpoint: #cleanupGoesOn for: #producer.
+	script checkpoint: #terminationSeen.
 	script order: #producerWorking before: #recipientReturns.
-	script order: #releaseProducer before: #producerWorking.
-	log := SharedStorage size: 2 initial: nil.
+	script order: #terminationSeen before: #producerWorking.
+	script order: #terminationSeen before: #cleanupGoesOn.
+	log := SharedStorage size: 4 initial: nil.
+	log at: 3 put: 0.
 	before := self footprint.
 	self runSchedule: script during: [
 		recipient := Task
@@ -609,19 +615,34 @@ ConformanceTransferTest >> testRecipientTerminatesWhileProducerPending [
 				Processor activeProcess name: 'recipient'.
 				endpoint := TransferReceiver new.
 				log at: 1 put: endpoint.
-				log at: 2 put: (Task execute: [ Processor activeProcess name: 'producer'. Checkpoint reach: #producerWorking. TransferResult build: [ Array new: 3 ] ] transferTo: endpoint) observation.
+				log at: 2 put: (Task execute: [
+					| region root unit |
+					Processor activeProcess name: 'producer'.
+					region := OwnedRegion create.
+					root := region allocateDuring: [ Array new: 3 ].
+					unit := TransferUnit define: region.
+					[ Checkpoint reach: #producerWorking.
+					  TransferResult root: root unit: unit ]
+						ensure: [
+							log at: 3 put: (log at: 3) + 1.
+							Checkpoint reach: #cleanupGoesOn.
+							log at: 4 put: root size ] ] transferTo: endpoint) observation.
 				Checkpoint reach: #recipientReturns.
 				#returned ].
 		self assert: recipient observation value == #returned.
 		receiver := log at: 1.
 		producer := log at: 2.
 		self assert: receiver state == #abandoned.
+		Checkpoint await: #cleanupGoesOn.
 		self assert: producer isPending.
-		Checkpoint reach: #releaseProducer.
+		self assert: (log at: 4) isNil.
+		Checkpoint reach: #terminationSeen.
 		self settle: producer ].
-	self assert: producer isCompleted.
+	self assert: producer isCancelled.
+	self assert: 1 equals: (log at: 3).
+	self assert: 3 equals: (log at: 4).
 	self assert: receiver state == #abandoned.
-	self assert: (self discardedUnitsOf: before) + 1 equals: (self discardedUnitsOf: self footprint).
+	self assert: (self discardedUnitsOf: before) equals: (self discardedUnitsOf: self footprint).
 	self assert: (self readyEndpointsOf: before) equals: (self readyEndpointsOf: self footprint)
 ]
 
@@ -631,7 +652,7 @@ ConformanceTransferTest >> testProducerPublishesBeforeRecipientTerminates [
 	| script log var recipient before var receiver var producer |
 	"§34.3 'recipient termination while a producer is pending', order 2 (the control): P
 	publishes first — the endpoint is #ready when R returns — and R's termination abandons the
-	Ready endpoint, discarding the escrowed unit; P's outcome is the same Succeeded as in order 1."
+	Ready endpoint, discarding the escrowed unit; P's outcome is Succeeded."
 	script := ScheduleScript named: #producerPublishesBeforeRecipientTerminates.
 	script checkpoint: #escrowPublished for: #producer.
 	script checkpoint: #recipientReturns for: #recipient.

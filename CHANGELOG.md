@@ -352,6 +352,15 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
   an array literal or a read-only Array: `(1 to: 5 by: 2) asArray asReadOnlyCopy`. For one value that
   is no sequence declare `#completedValue`. In an export projection the object is described as in a
   `#projection` field.
+- **A process that ends without claiming a transfer result cancels its producer** (§4.20.2, §4.20.4;
+  ADR-011's amendment), as `TransferReceiver >> abandon` always did. The producer used to run to its
+  end for a result nobody could claim, and one that waited for something that never came stayed for
+  good; 0.9.2 named this as a known limit. Now it is asked to cancel when the receiving process
+  returns, fails or is cancelled. Its cleanup blocks run, and the end of the receiving process does
+  not wait for them. A receiver that a turn of an actor creates ends with the turn, and a request in
+  transfer mode is cancelled when its sender ends. **What to write instead**, where the work must be
+  done although nobody claims its result: claim it before the process ends, or start the work in an
+  ordinary `future` or `Task execute:`, which nobody's end cancels.
 - **An imitated protocol object carries nothing across a boundary** (§28.2, §8.11.1; ADR-011's
   amendment). A boundary let every instance of a protocol class pass, a `Future`, an `Outcome` or a
   `SharedReference` that a program had made itself with `basicNew` too, and with it any reference the
@@ -452,12 +461,6 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
 - **`define_class` on the base `"absent"` says that the class was removed**, where the image still
   holds a version of it; it said that the class exists, which `find_class` denied. `remove_class` on
   that base answers `notFound`.
-
-### Known limits
-
-Found while 0.9.2 was being tested, in 0.9.1 as well; 0.9.2's release page names them:
-- **A process that ends without claiming a transfer result does not cancel its producer** (§4.20.2,
-  §4.20.4), which runs to its end. Send the receiver `abandon` before the process ends.
 
 ## [0.9.2] - 2026-12-24
 

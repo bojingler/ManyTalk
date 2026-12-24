@@ -304,8 +304,10 @@ See: ADR-011 C.3–C.4; WS-F2.
 - **Escrow.** A transfer-mode child's `TransferResult` is published into escrow by a resumable
   settlement that parks at `#escrowPublishBeforeAcceptance`/`#escrowPublished`, and parks there
   again when any wake but the release picks it (WS-K28). It is claimed through `TransferReceiver`
-  (`claim_escrow`), abandoned into managed discard (`discard`), or abandoned with its unit
-  discarded when the recipient terminates.
+  (`claim_escrow`) or abandoned: a published unit goes to managed discard (`discard`), and a producer
+  still at work is asked to cancel. The recipient's termination does the same for every unclaimed
+  endpoint (`Ledger::abandon_endpoints_of`; ADR-011's amendment of slice R7a) and waits for no
+  producer.
 - **No allocation.** Settlement proper allocates nothing.
 
 ### Observing a cancelled producer

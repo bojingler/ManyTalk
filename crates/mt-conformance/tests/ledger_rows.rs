@@ -396,12 +396,16 @@ fn unreachable_unclaimed_endpoint_is_abandoned_at_recipient_termination() {
         );
 
         // The recipient terminates while the producer is still running (Companion §1.5): the
-        // endpoint is abandoned at once, reachability notwithstanding, and the producer's record
-        // is untouched.
+        // endpoint is abandoned at once, reachability notwithstanding, and the producer is asked
+        // to cancel (§4.20.4 with §4.20.2). It is not waited for: its record stays, and this one
+        // publishes before it reaches a cancellation point.
+        let mut woken = Vec::with_capacity(1);
         assert_eq!(
-            ledger.abandon_endpoints_of(recipient, |_| false, |_, _| {}),
+            ledger.abandon_endpoints_of(recipient, |_| false, |_, _| {}, |pid| woken.push(pid)),
             1
         );
+        assert_eq!(woken, [producer_pid]);
+        assert!(ledger.child(producer).unwrap().cancel_requested);
         assert_eq!(state_of(&ledger, endpoint), EndpointState::Abandoned);
         let after_termination = ledger.counts();
         assert_eq!(after_termination.pending_endpoints, 0);
@@ -412,7 +416,7 @@ fn unreachable_unclaimed_endpoint_is_abandoned_at_recipient_termination() {
         );
         assert_eq!(after_termination.children, 1);
         assert_eq!(
-            ledger.abandon_endpoints_of(recipient, |_| false, |_, _| {}),
+            ledger.abandon_endpoints_of(recipient, |_| false, |_, _| {}, |_| {}),
             0,
             "termination bookkeeping is idempotent"
         );

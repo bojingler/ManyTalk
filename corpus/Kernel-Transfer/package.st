@@ -4,7 +4,8 @@ answers (root:unit:), the single-recipient TransferReceiver through which the un
 escrow to its recipient by a one-shot claim or goes to managed discard on abandonment, and
 TransferAbandoned. A child enters transfer-result mode through BlockClosure >> futureTransferTo:
 or Task class >> execute:transferTo: (Kernel-Concurrency); its settlement publishes the unit
-into escrow, claim moves it, abandon or the recipient's termination discards it. Endpoint records
+into escrow, claim moves it, abandon or the recipient's termination discards it, or asks a producer
+that has not published to cancel. Endpoint records
 live in the admission ledger until the endpoint is terminal and the producer has settled
 (§4.20.4). TransferResult class >> build: (§33.5) arrives with the M2 corpus stream (ADR-011
 H.3)."

@@ -20,7 +20,7 @@
 //! - `Pending | Ready → Abandoned`: [`abandon`] (§4.20.2) after `#abandonBeforeAcceptance` — a
 //!   `Ready` unit goes to managed discard (`AuthorityTables::discard`, counted in
 //!   `ledgerCounts`), a `Pending` producer gets a cancellation request; or the recipient's
-//!   termination (`Executor::abandon_endpoints_of`, §4.20.4).
+//!   termination, with the same two effects (`Executor::abandon_endpoints_of`, §4.20.4).
 //!
 //! Every transition writes the handle's `STATE` (and `RESULT`), so `state` is a plain read open
 //! to any holder (§4.18.4) and a terminal handle needs no record. A record lives until the
