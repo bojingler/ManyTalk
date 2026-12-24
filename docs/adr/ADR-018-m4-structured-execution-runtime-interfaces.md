@@ -4877,9 +4877,10 @@ before it looks at the tag, so a forged one crosses a boundary. Read class by cl
 that takes one of the admitted classes and reads its slots asks for the runtime's own object, or
 compares it with the active process: the slots of a forged one stay its maker's. A method of the
 class that reads its instance variables by bytecodes, as `Outcome`'s do, goes through the barrier,
-which refuses another process's object. The walk over a union's parts has no bound of its depth:
-60 000 unions nested in each other, which a program can make without forging anything, end the
-native stack; 20 000 do not.
+which refuses another process's object. (From 0.10.0 on a forged one does not cross: the class
+passes only what is runtime-protected, ADR-011's amendment of 2026-12-24.) The walk over a union's
+parts has no bound of its depth: 60 000 unions nested in each other, which a program can make
+without forging anything, end the native stack; 20 000 do not.
 
 No layout and no image format changes. Allocation by an owner into a region it has lent as a whole
 is not part of this amendment.

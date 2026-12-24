@@ -66,7 +66,7 @@ ConformanceTransferExhaustionTest >> testEveryShortageOfAnExtractionIsReportedAt
 		counts := #(#retryUsing #restart) collect: [ :operation | | var fired var nth |
 			fired := true.
 			nth := 0.
-			[ fired ] whileTrue: [ | cell log var answer |
+			[ fired ] whileTrue: [ | var cell var log var answer |
 				nth := nth + 1.
 				cell := SharedStorage size: 1 initial: #entry.
 				log := Array new: 2 withAll: 0.

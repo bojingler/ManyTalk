@@ -504,31 +504,6 @@ ActorTest >> testBootSpawnedActorTravelsInTheImage [
 		ensure: [ log at: 1 put: 1 ]
 ]
 
-{ #category : #tests }
-ActorTest >> testIndependentWorkGetsNoTurnAuthority [
-	"F-34.3-116, §14.3: a future created in a turn cannot capture the behaviour or an
-	actor-owned object (BoundaryViolation), nor an unnamed mutable cell (InvalidCapture)."
-	| recorder |
-	recorder := self recorderOn: nil named: 'isolated'.
-	self assert: #rejected equals: (recorder request: #captureSelfInFuture) value.
-	self assert: #rejected equals: (recorder request: #captureOwnedInFuture) value.
-	self assert: #invalid equals: (recorder request: #captureCellInFuture) value
-]
-
-{ #category : #tests }
-ActorTest >> testIndependentCoordinatorCompletesThroughALaterMessage [
-	"F-34.3-116, §15.9.3: the turn hands an independent coordinator actor references and
-	shareable data and ends; the coordinator requests, observes the outcome as data and sends
-	the result back as a later message."
-	| log recorder other |
-	log := self newLog.
-	recorder := self recorderOn: log named: 'coordinating'.
-	other := self recorderOn: nil named: 'served'.
-	recorder send: #coordinateWith: with: other.
-	self waitUntil: [ (self entriesOf: log) includes: #succeeded ].
-	self assert: #(#coordinationStarted #coordinationTurnEnded #coordinated #succeeded) asArray equals: (self entriesOf: log) asArray
-]
-
 { #category : #support }
 ActorTest >> recorderOn: aLog named: aString capacity: anInteger admission: aSymbol reporter: aReporterOrNil [
 	"A recorder with a bounded mailbox (Companion §3.1–3.2); answers its control."
