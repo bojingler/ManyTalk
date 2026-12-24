@@ -245,6 +245,12 @@ pub enum BootErrorKind {
     Projection,
     /// A method that does not compile.
     Compile(CompileErrorKind),
+    /// A method `=` or `hash` of a class of the value branch, or of `Object` above both branches
+    /// (§1.7.4, §28.3): operations of the runtime, which would never activate the method. The
+    /// method installation refuses it at run time (`behaviorInstallMethod`'s
+    /// `ProtectedSemanticsError`); `==`, `~~`, `~=` and `identityHash` the compiler refuses, in
+    /// any class.
+    ProtectedSemantics,
     /// A class outside the two roots of `Object` (Foundation §1: "Its only direct subclasses are
     /// `ValueObject` and `IdentityObject`"; ADR-021 F.7): every class but `Object` is a subclass
     /// of one of the two roots. So a third direct subclass of `Object` is refused, and since
@@ -1291,6 +1297,22 @@ impl<'a> Planner<'a> {
             return;
         }
         seen.insert(key, path.clone());
+        if !def.class_side
+            && ["=", "hash"].contains(&def.selector.as_str())
+            && self.defines_no_equality(class_name)
+        {
+            self.errors.push(BootError {
+                kind: BootErrorKind::ProtectedSemantics,
+                path,
+                line: def.line,
+                column: 1,
+                message: format!(
+                    "{class_name} >> {}: = and hash of a value are operations of the runtime: no class of the value branch defines them, nor does Object (§1.7.4)",
+                    def.selector
+                ),
+            });
+            return;
+        }
         let context = self.context(class_name, def.class_side);
         let options = CompileOptions::with_temporaries(package.temporaries);
         match compile_method_with(&def.node, &context, scope, options) {
@@ -1337,6 +1359,12 @@ impl<'a> Planner<'a> {
             current = superclass;
         }
         chain
+    }
+
+    /// Whether `name` is `Object`, `ValueObject` or a class below it, abstract ones included: the
+    /// classes that define neither `=` nor `hash` (§1.7.4).
+    fn defines_no_equality(&self, name: &'a str) -> bool {
+        name == "Object" || self.chain(name).contains(&"ValueObject")
     }
 
     /// Records the boundary-capture warnings of a compiled method (slice A13).
@@ -1996,7 +2024,7 @@ Fixture class >> hit [ Hits := Hits + 1. visits := visits + 1 ]";
         packages[1].classes[0].methods.clear();
         let source = parse_class(
             Path::new("corpus/Kernel-Values/Point.class.st"),
-            "Class { #name : #Point, #superclass : #ValueObject, #kind : #value, #fields : [ #x, #y ] }\nPoint >> hash [ <primitive: #valueHash> ^ Processor fail ]",
+            "Class { #name : #Point, #superclass : #ValueObject, #kind : #value, #fields : [ #x, #y ] }\nPoint >> digest [ <primitive: #valueHash> ^ Processor fail ]",
         )
         .unwrap();
         packages[1].classes[0] = source;
@@ -2009,7 +2037,7 @@ Fixture class >> hit [ Hits := Hits + 1. visits := visits + 1 ]";
         assert!(
             plan.errors[0]
                 .message
-                .contains("Point >> hash: undeclared variable Processor"),
+                .contains("Point >> digest: undeclared variable Processor"),
             "{}",
             plan.errors[0]
         );
@@ -2025,7 +2053,7 @@ Fixture class >> hit [ Hits := Hits + 1. visits := visits + 1 ]";
             plan.errors[0]
         );
         assert!(plan.errors[0].to_string().starts_with(&format!(
-            "corpus/Kernel-Values/Point.class.st:2:{column}: Point >> hash"
+            "corpus/Kernel-Values/Point.class.st:2:{column}: Point >> digest"
         )));
 
         let options = BootOptions {
@@ -2037,12 +2065,12 @@ Fixture class >> hit [ Hits := Hits + 1. visits := visits + 1 ]";
         };
         let plan = BootPlan::build(&packages, &options);
         assert!(plan.is_ok(), "{:#?}", plan.errors);
-        let hash = plan
+        let digest = plan
             .methods_of("Point", false)
-            .find(|m| m.selector == "hash")
+            .find(|m| m.selector == "digest")
             .unwrap();
         assert_eq!(
-            hash.method.primitive.as_ref().unwrap().effect,
+            digest.method.primitive.as_ref().unwrap().effect,
             EffectCategory::Pure
         );
         assert!(plan.globals.contains("Processor"));
@@ -2408,6 +2436,46 @@ Fixture class >> hit [ Hits := Hits + 1. visits := visits + 1 ]";
             &BootOptions::default(),
         );
         assert!(other_root.is_ok(), "{:#?}", other_root.errors);
+    }
+
+    #[test]
+    fn no_class_of_the_value_branch_nor_object_defines_equality_or_its_hash() {
+        // §1.7.4, §28.3 (F-34.3-350): `=` and `hash` of a value are operations of the runtime, so
+        // a method of one of them in `Object`, `ValueObject` or a class below it is refused, from
+        // an extension too; an identity class, and the class side of a value class — a class is an
+        // identity object —, define both. No install primitive runs in a boot.
+        let classes = [
+            "Class { #name : #Object, #superclass : nil }\nObject >> hash [ ^ 1 ]",
+            "Class { #name : #IdentityObject, #superclass : #Object }\nIdentityObject >> = other [ ^ self == other ]\nIdentityObject >> hash [ ^ 2 ]",
+            "Class { #name : #ValueObject, #superclass : #Object, #kind : #abstract }\nValueObject >> = other [ ^ self == other ]",
+            "Class { #name : #Pair, #superclass : #ValueObject, #kind : #value, #fields : [ #x ] }\nPair class >> = other [ ^ self == other ]\nPair class >> hash [ ^ 3 ]\nPair >> x [ ^ x ]",
+        ];
+        let extension =
+            "Extension { #name : #Pair }\n{ #category : #'*Extending' }\nPair >> hash [ ^ x hash ]";
+        let plan = BootPlan::build(
+            &[
+                package("Roots", &[], &[], &classes, &[]),
+                package("Extending", &["Roots"], &[], &[], &[extension]),
+            ],
+            &BootOptions::default(),
+        );
+        let refused: Vec<&str> = plan
+            .errors
+            .iter()
+            .map(|error| {
+                assert_eq!(error.kind, BootErrorKind::ProtectedSemantics, "{error}");
+                assert!(error.message.contains("§1.7.4"), "{error}");
+                error.message.split(':').next().unwrap()
+            })
+            .collect();
+        assert_eq!(
+            refused,
+            ["Object >> hash", "ValueObject >> =", "Pair >> hash"]
+        );
+        assert!(!plan.is_ok());
+        assert_eq!(plan.methods_of("IdentityObject", false).count(), 2);
+        assert_eq!(plan.methods_of("Pair", true).count(), 2);
+        assert_eq!(plan.methods_of("Pair", false).count(), 1);
     }
 
     #[test]

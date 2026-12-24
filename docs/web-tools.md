@@ -2473,7 +2473,9 @@ protocol }] }`:
   a literal block's `value` family and `valueWithArguments:`, and since slice WS-K90 `ifNil:`,
   `ifNotNil:`, `ifNil:ifNotNil:` and `ifNotNil:ifNil:`; `ToolSession class >> inlinedSelectors`),
   `ordinary` otherwise;
-- `note` the sentence the browser shows over the list for the first two and `null` for the third;
+- `note` the sentence the browser shows over the list for the first two and `null` for the third; for
+  the implementors of a protected selector (§1.7.4) it says that no class defines `==`, `~~`, `~=` or
+  `identityHash`, and that `=` and `hash` are methods of identity classes alone;
 - `total` is how many methods there are and `methods` at most `limit` of them (100 when absent, 1
   to 1000) from the 1-based position `from` on (1 when absent; none past the last);
 - each of `methods` is the browser's address of the method: its class, side and selector, the
@@ -2629,8 +2631,8 @@ Its error tags, each refusing before any effect:
 - `stale { epoch }` (the method changed since the page loaded it; `epoch` is the epoch of that
   change, with which a second save overwrites deliberately);
 - `refused { reason, properties }` (the refusing exception's class name and the selectors it
-  concerns: `ProtectedSemanticsError` for `=`, `==`, `hash` or `identityHash` of a value class,
-  §1.10; `TransactionEffectError` inside a transaction, §28.3; since slice WS-E8.2 `reason` `null`
+  concerns: `ProtectedSemanticsError` for `=` or `hash` of a value class, §1.10 (`==`, `~~`, `~=` and
+  `identityHash` do not compile in any class, §1.7.4); `TransactionEffectError` inside a transaction, §28.3; since slice WS-E8.2 `reason` `null`
   with `properties` `["initializeDeclaredBindings"]` for the class side's generated method, which
   the header derives, and `["retired"]` for a method of a retired version — addressed by its
   `identityHash`, or a removed class whose name the class enumeration still finds: the browser edits
@@ -2961,8 +2963,8 @@ The refusals of `code.defineClass`:
   - with `reason` `null` for the manager's own rules — a kernel package (`package`), a bound name
     without `newVersion` (`name`), the subclasses that keep a class from a new version (named as the
     properties), a header change's properties with its `classification`;
-  - or with the refusing exception's name: `ProtectedSemanticsError` for `=`, `==`, `hash` or
-    `identityHash` among a value class's methods, `BoundaryViolation` for a definition whose
+  - or with the refusing exception's name: `ProtectedSemanticsError` for `=` or `hash` among a
+    value class's methods, `BoundaryViolation` for a definition whose
     class-side `initialize` stored a fresh identity object (ADR-011 E.3, abandoned: the text adds
     that a class defined at run time holds only shareable data in its class-side bindings, C.8),
     `InvalidDeclaration` for a header the class-definition primitives refuse,

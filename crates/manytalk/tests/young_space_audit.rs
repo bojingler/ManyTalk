@@ -107,9 +107,10 @@ fn the_contract_states_every_rows_escape_class() {
     // Slice WS-Y1's audit: 77 safe rows and 2 escapeArgs rows; slice WS-Y3's
     // `collectLocalGarbage`; slice WS-Y3b's 47 safe rows and 6 handover rows (`childCreate`,
     // `actorSpawn`, `scopeFork`, `actorClose`, `sharedStorageCreate`, `regionCreate`); slice
-    // WS-RG's safe `allocationDomainAdmits`. A change of the audit changes the counts here, in
-    // ADR-037 B.2 and in the table together.
-    assert_eq!((safe.len(), escape_args.len(), handover.len()), (126, 2, 6));
+    // WS-RG's safe `allocationDomainAdmits`; without `identityEqual` and `identityHash`, which the
+    // runtime answers itself (§1.7.4). A change of the audit changes the counts here, in ADR-037
+    // B.2 and in the table together.
+    assert_eq!((safe.len(), escape_args.len(), handover.len()), (124, 2, 6));
     let names: BTreeSet<&str> = rows().into_iter().map(|row| row.name).collect();
     for name in safe.iter().chain(&escape_args).chain(&handover) {
         assert!(names.contains(name.as_str()), "{name} is a row");
@@ -153,22 +154,15 @@ fn the_contract_states_every_rows_escape_class() {
 /// Each safe row's probe: Smalltalk whose evaluation, with `i` the iteration's index, sends the
 /// row's selector (through its corpus method) to fresh receivers and arguments and drops whatever
 /// it answers, the row's function reached on every call (the review's item 10, checked once with
-/// the measuring build `interp-stats`' counts by primitive). `==` is answered by the runtime before
-/// any lookup (D190), so `identityEqual` is reached through `probeIdentical:`, a method the prelude
-/// compiles to name it; `clockSleepMillis` sleeps a millisecond, so that it parks;
-/// `stdioReadLine` runs to the host's refusal here, which grants the line channel to `manytalk
-/// mcp`'s serving process alone, and reaches the host's read in
+/// the measuring build `interp-stats`' counts by primitive). `clockSleepMillis` sleeps a
+/// millisecond, so that it parks; `stdioReadLine` runs to the host's refusal here, which grants
+/// the line channel to `manytalk mcp`'s serving process alone, and reaches the host's read in
 /// [`stdio_read_line_reaches_the_hosts_read_through_the_line_channel`]. The doit's prelude
 /// ([`prelude`]) binds `log`, `control` (the actor's control), `actor`, `fut`, `task`,
 /// `binding`, `long`, `bytes`, `block` and `ref`.
 const SAFE_PROBES: &[(&str, &str)] = &[
-    (
-        "identityEqual",
-        "(Array new: 1) probeIdentical: (Array new: 2)",
-    ),
     ("semanticEqual", "IdentityObject new = IdentityObject new"),
     ("semanticHash", "IdentityObject new hash"),
-    ("identityHash", "IdentityObject new identityHash"),
     ("objectClass", "(Array new: i \\\\ 4) class"),
     ("objectClassOf", "Behavior classOf: (Array new: 1)"),
     ("objectIsShared", "(Array new: 1) basicIsShared"),
@@ -401,13 +395,9 @@ const SAFE_PROBES: &[(&str, &str)] = &[
 
 /// The doit's objects the probes share: an actor recording into a shared log, a completed future,
 /// a request's task, a dynamic binding, a long String that is no ASCII value (so that `at:` takes
-/// the worker's positions, WS-K54), its bytes, a block, and a shared cell; and `Array >>
-/// probeIdentical:`, which names `identityEqual` under another selector than `==`.
+/// the worker's positions, WS-K54), its bytes, a block, and a shared cell.
 fn prelude() -> &'static str {
-    "Array addSelector: #probeIdentical: withMethod: (Compiler \
-         compile: 'probeIdentical: anObject <primitive: #identityEqual> ^ #failed' \
-         in: Array classified: #probes). \
-     log := SharedStorage size: 4 initial: 0. \
+    "log := SharedStorage size: 4 initial: 0. \
      control := Actor spawn: ActorTestRecorder \
          with: (ActorSpec build: [ :spec | spec arguments: log ]). \
      actor := control reference. \

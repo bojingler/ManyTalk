@@ -1758,8 +1758,8 @@ text = "an identity class whose `=` method answers `true` for every argument: `a
 source = "spec/foundation_specification.md:14656"
 class = "B"
 stage = 1
-tests = []
-status = "missing"
+tests = ["Conformance-Values.IdentityEqualityTest>>testAnIdentityObjectEqualsNoValue"]
+status = "planned"
 
 [[requirement]]
 id = "F-34.3-348"
@@ -1768,8 +1768,8 @@ text = "the same comparisons with a value argument made through a `super` send a
 source = "spec/foundation_specification.md:14657"
 class = "B"
 stage = 1
-tests = []
-status = "missing"
+tests = ["Conformance-Values.IdentityEqualityTest>>testAnIdentityObjectEqualsNoValueThroughSuperAndReflection"]
+status = "planned"
 
 [[requirement]]
 id = "F-34.3-349"
@@ -1778,8 +1778,8 @@ text = "such an identity object whose `hash` answers `42 hash`: a hashed collect
 source = "spec/foundation_specification.md:14658"
 class = "B"
 stage = 1
-tests = []
-status = "missing"
+tests = ["Conformance-Values.IdentityEqualityTest>>testAHashedCollectionKeepsTheBranchesApart"]
+status = "planned"
 
 [[requirement]]
 id = "F-34.3-350"
@@ -1788,8 +1788,8 @@ text = "a definition of `==`, `~~`, `~=`, or `identityHash` in an identity class
 source = "spec/foundation_specification.md:14659"
 class = "B"
 stage = 1
-tests = []
-status = "missing"
+tests = ["Conformance-Values.IdentityEqualityTest>>testNoClassDefinesAProtectedSelector"]
+status = "planned"
 
 [[requirement]]
 id = "F-34.3-351"
@@ -1798,8 +1798,8 @@ text = "`a ~= b` and `a ~~ b` answering the negation of `a = b` and of `a == b` 
 source = "spec/foundation_specification.md:14660"
 class = "B"
 stage = 1
-tests = []
-status = "missing"
+tests = ["Conformance-Values.IdentityEqualityTest>>testTheNegationsNegate"]
+status = "planned"
 
 [[requirement]]
 id = "F-34.3-352"
@@ -1808,8 +1808,8 @@ text = "an identity class whose `=` method answers `true` for every argument: `a
 source = "spec/foundation_specification.md:14661"
 class = "B"
 stage = 1
-tests = []
-status = "missing"
+tests = ["Conformance-Values.IdentityEqualityTest>>testNotEqualNegatesTheReceiversEquality"]
+status = "planned"
 
 [[requirement]]
 id = "F-34.3-353"
@@ -1818,8 +1818,8 @@ text = "`a ~= b` failing in its sender where the `=` method of an identity class
 source = "spec/foundation_specification.md:14662"
 class = "B"
 stage = 1
-tests = []
-status = "missing"
+tests = ["Conformance-Values.IdentityEqualityTest>>testNotEqualNeedsABoolean"]
+status = "planned"
 
 [[requirement]]
 id = "F-34.3-354"
@@ -1828,8 +1828,8 @@ text = "`super ~= other` in a method of an identity class that overrides `=`: th
 source = "spec/foundation_specification.md:14663"
 class = "B"
 stage = 1
-tests = []
-status = "missing"
+tests = ["Conformance-Values.IdentityEqualityTest>>testSuperNotEqualNegatesTheReceiversOwnEquality"]
+status = "planned"
 
 [[requirement]]
 id = "F-34.3-355"
@@ -1838,8 +1838,8 @@ text = "`super == x`, `super ~~ x`, and `super identityHash` in a method of an i
 source = "spec/foundation_specification.md:14664"
 class = "B"
 stage = 1
-tests = []
-status = "missing"
+tests = ["Conformance-Values.IdentityEqualityTest>>testSuperOfAProtectedSelectorIsTheSendToSelf"]
+status = "planned"
 
 [[requirement]]
 id = "F-34.3-356"
@@ -1848,8 +1848,8 @@ text = "for `==`, `~~`, `~=`, and `identityHash` in an identity class and in a v
 source = "spec/foundation_specification.md:14665"
 class = "B"
 stage = 1
-tests = []
-status = "missing"
+tests = ["Conformance-Values.IdentityEqualityTest>>testReflectiveQueriesAboutProtectedSelectors"]
+status = "planned"
 
 [[requirement]]
 id = "F-34.3-357"
@@ -1858,8 +1858,8 @@ text = "for `=` and `hash` in an identity class, the three queries answering fro
 source = "spec/foundation_specification.md:14666"
 class = "B"
 stage = 1
-tests = []
-status = "missing"
+tests = ["Conformance-Values.IdentityEqualityTest>>testReflectiveQueriesAboutAnIdentityClassesOwnEquality"]
+status = "planned"
 
 [[requirement]]
 id = "F-34.3-052"
@@ -2344,8 +2344,8 @@ text = "a class as an identity object: two classes declared with identical defin
 source = "spec/foundation_specification.md:14713"
 class = "B"
 stage = 1
-tests = []
-status = "missing"
+tests = ["Conformance-Values.IdentityEqualityTest>>testAClassIsAnIdentityObject"]
+status = "planned"
 
 [[requirement]]
 id = "F-34.3-378"
@@ -2354,8 +2354,8 @@ text = "a declaration of a value class beneath an exception class being rejected
 source = "spec/foundation_specification.md:14714"
 class = "B"
 stage = 1
-tests = []
-status = "missing"
+tests = ["Conformance-Values.IdentityEqualityTest>>testAnExceptionIsAnIdentityObject"]
+status = "planned"
 
 [[requirement]]
 id = "F-34.3-379"

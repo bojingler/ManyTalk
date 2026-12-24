@@ -228,7 +228,8 @@ the dynamic bindings' bind and unbind, `objectIsReadOnly`, the behaviours' and c
 diagnostics' snapshots, the host's `clockWallMillis`, `entropyBytes`, `transcriptFlush`,
 `stdioWriteLine`, `fileAppend` and the journal's and sources' comparisons, `processAwaitEvent` and
 others, each in `corpus/PRIMITIVES.md` with its reason): 125 safe, 2 escapeArgs, 6 handover (126
-safe since slice WS-RG's `allocationDomainAdmits`, which only reads); and
+safe since slice WS-RG's `allocationDomainAdmits`, which only reads; 124 without `identityEqual`
+and `identityHash`, operations of the runtime since §1.7.4 of the Foundation 0.10.0); and
 **the native frames read per kind**: a handler's search and return, an unwind's continuation, a
 fault's completion, `allocateDuring:`'s return, a parked send reissued (whose primitive `send_at`
 routes by its own row), the fault scope's answer and a parked access re-executed move their own
@@ -238,7 +239,7 @@ scope's exit, a structured join, the transactions' boundaries and the Level 0 fr
 `READ_OF`): the table against the registry, every other row `Freeze`, D.1's sites safe, no safe row
 of the authority, reflective-modification or creation categories; each safe row's probe — its
 function reached through a send (`==`, which the runtime answers before any lookup, through a method
-compiled to name `identityEqual`), a hundred times, twice, on fresh objects under the reference
+compiled to name `identityEqual`, until that row went), a hundred times, twice, on fresh objects under the reference
 executor — leaving no live word after a requested collection (a control that keeps its objects reads
 620 words); `stdioReadLine`, which only the MCP endpoint's serving process may run, also reached a
 hundred times through `manytalk mcp`'s line channel; each escapeArgs row's argument reaching the

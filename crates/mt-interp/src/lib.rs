@@ -2460,7 +2460,10 @@ impl Interpreter {
         selector: Oop,
     ) -> Result<Option<Oop>, VmError> {
         let found = self.lookup_cached(heap, class, selector)?;
-        Ok(found.map(|(method, _)| method))
+        // `identityHash` and a value's `hash` have no method (`Resolved::ProtectedHash`).
+        Ok(found
+            .map(|(method, _)| method)
+            .filter(|method| !method.is_null()))
     }
 
     /// `(hits, misses)` of the method cache since creation.

@@ -128,6 +128,31 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
 - **The holder of an allocation lease can signal an exception that a settled child left in the lease's
   storage** (§4.21.9; F-34.3-505). `signal` was refused with `BoundaryViolation`. Such an exception,
   and one that a process borrows exclusively, names no context: its `signalContext` is nil.
+- **An identity object is never equal to a value, and `~=` is always the negation of `=`** (§1.7.4,
+  §28.3; ADR-004's last amendment). What a program sees differently:
+  - The `=` method of an identity class runs between two identity objects alone. With a value on
+    either side — a number, a String, a Symbol, `nil`, `true`, an instance of a `#kind : #value`
+    class — `=` answers false and no method runs. In 0.9.2 the method ran where its object was the
+    receiver, so `wrapper = 42` could be true while `42 = wrapper` was false. A class that is to
+    compare with a value offers a selector of its own (`equalsText:`), or answers a value that is
+    then compared (`wrapper contents = 42`).
+  - `~=` negates the answer of the receiver's own `=`, through `super` and `perform:` too. A class
+    can no longer define `~=`, nor `==`, `~~` and `identityHash`: the compilers refuse the source in
+    every class, `Object` included, and `addSelector:withMethod:` signals `ProtectedSemanticsError`. A
+    class that defined `~=` drops the method; the negation of its `=` is what a send answers. Where
+    `=` answers neither `true` nor `false`, `~=` signals an `Error` that says so, where `Message not
+    understood: not` came before. The negation of an inherited `=` is `(super = other) not`.
+  - `Object` defines none of the six comparing selectors any more. `IdentityObject` holds the defaults
+    of `=` and `hash`; the others are operations of the runtime, as `=` and `hash` of a value are.
+    `canUnderstand:` and `respondsTo:` answer true for them; `includesSelector:`, `selectors`,
+    `allSelectors`, `lookupSelector:` and `compiledMethodAt:` find no method, so `Object >> #==` signals
+    `KeyNotFound`. A tool asks `Behavior protects: aSymbol in: aClass`. An extension that defines `=` or
+    `hash` on `Object`, `ValueObject` or a class below it is refused, at a build too.
+- **The primitives `identityEqual` and `identityHash` are gone** (ADR-004's last amendment). A method
+  that names one of them still compiles, but its primitive always fails, as every name does that the
+  runtime does not know: the statements below the pragma run. In place of `<primitive:
+  #identityEqual>` send `==`; in place of `<primitive: #identityHash>` send `identityHash`, or name
+  `semanticHash` in a `hash` method of an identity class, which answers the same number.
 
 ## [0.9.2] - 2026-12-24
 

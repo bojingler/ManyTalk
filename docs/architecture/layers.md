@@ -145,7 +145,9 @@ layout and every change of one are `mt_heap::method_dictionary`'s
 2. On a hit it pushes the callee's frame record and jumps into its code.
 3. On a miss it calls the interpreter's own send (`send_prelude`, the one function the
    interpreter's send and the caches' fill go through), entering the code of a frame the send
-   pushed.
+   pushed. A send of `=`, `~=`, `==` or `~~` always goes this way, but for the fast paths of the
+   special selectors: the runtime decides by its operands before any lookup
+   ([part 7](syntax-sources-image.md#protected-selectors-equality-and-hashes)).
 4. A return pops its frame and jumps to its caller's continuation, which the worker finds in its
    own table by the send site the caller's record names.
 

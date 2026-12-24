@@ -94,6 +94,8 @@ to the names of the bound classes whose own method dictionary, instance or class
 - **Upkeep.** Every change the one writer applies maintains it in place, each advancing the epoch
   by a number the manager knows. Any other modification leaves the index at its old epoch, and the
   next query walks the classes again, so every answer is the image's at the manager's turn.
+- **Protected selectors** (§1.7.4). No class defines `==`, `~~`, `~=` or `identityHash`, so their list
+  of implementors is empty, and the answer's note says that the runtime answers them.
 - **Senders** are found by a walk over the indexed methods' literal frames, a block's included. A
   selector the compiler inlines or sends by `sendSpecial` is named as such, since no literal
   records its sends.

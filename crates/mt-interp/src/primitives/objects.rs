@@ -30,26 +30,10 @@ fn is_completed_value(heap: &Heap, oop: Oop) -> bool {
     oop.is_reference() && heap.branch(oop) == Branch::Value && heap.is_completed(oop)
 }
 
-/// `Object >> ==`: identity for identity objects, representation identity for value receivers
-/// (§1.1–1.2): the same class with identical completed representations, so `1 == 1.0` and
-/// `0.0 == -0.0` are false while separately built `(1/2)`s are identical
-/// (`mt_values::representation_identical`). Since the administrator's decision D190 no send of
-/// `==` or `~~` reaches a method: the runtime answers both before any lookup with this primitive's
-/// computation (`Interpreter::identical`, `identity_send`); the primitive itself runs for a method
-/// of another selector that names it (any method may name any primitive, §28.3).
-pub fn identity_equal(
-    interp: &mut Interpreter,
-    heap: &mut Heap,
-    process: &mut Process,
-    call: &PrimCall,
-) -> Out {
-    let (a, b) = (call.receiver(process), call.arg(process, 0));
-    let identical = interp.identical(heap, a, b);
-    ret(interp.boolean(identical.map_err(|e| VmError::comparison(heap, e))?))
-}
-
-/// `Object >> =`: identity equality for identity receivers, descriptor-driven equality or the
-/// numeric domain's relation for values (§1.7.3, §1.8.4).
+/// `IdentityObject >> =`, the default between two identity objects: identity (§1.7.4). A send of
+/// `=` with a value on either side reaches no method (`Interpreter::equality_send`); for a value
+/// receiver of a method of another selector that names the primitive (any method may name any
+/// primitive, §28.3), value equality as the send answers it (§1.7.3, §1.8.4).
 pub fn semantic_equal(
     interp: &mut Interpreter,
     heap: &mut Heap,
@@ -66,9 +50,10 @@ pub fn semantic_equal(
     ret(interp.boolean(equal))
 }
 
-/// `Object >> hash`: the identity hash, which is the semantic hash for completed values
-/// (§1.7.5). Construction storage (an uncompleted value) has no definitive hash yet: the
-/// primitive fails and the body signals.
+/// `IdentityObject >> hash`, the default of the identity branch: the identity hash (§2.2). A
+/// value's `hash` and every `identityHash` reach no method (`Interpreter::protected_hash`); a value
+/// receiver of a method of another selector that names the primitive answers its semantic hash
+/// (§1.7.5), and construction storage, which has none yet, fails into the body.
 pub fn semantic_hash(
     interp: &mut Interpreter,
     heap: &mut Heap,
@@ -79,24 +64,7 @@ pub fn semantic_hash(
     if a.is_reference() && heap.branch(a) == Branch::Value && !heap.is_completed(a) {
         return Ok(PrimResult::Fail);
     }
-    identity_hash(interp, heap, process, call)
-}
-
-/// `Object >> identityHash` (§2.2): the header hash of a heap object, the value hash of an
-/// immediate.
-pub fn identity_hash(
-    interp: &mut Interpreter,
-    heap: &mut Heap,
-    process: &mut Process,
-    call: &PrimCall,
-) -> Out {
-    let a = call.receiver(process);
-    let h = if a.is_reference() {
-        heap.ident_hash(a)
-    } else {
-        interp.values.semantic_hash(heap, a)
-    };
-    ret(small(i64::from(h)))
+    ret(small(i64::from(interp.identity_hash(heap, a))))
 }
 
 /// `Object >> class`.
@@ -1099,11 +1067,13 @@ pub fn behavior_method_at(
         .unwrap_or(interp.nil))
 }
 
-const PROTECTED_SELECTORS: [&[u8]; 4] = [b"=", b"==", b"hash", b"identityHash"];
+/// The protected selectors of every class (§1.7.4): the runtime answers each itself, and no class
+/// defines one (`mt_compiler`'s `PROTECTED_SELECTORS`, `Behavior class >> protectedSelectors`).
+const PROTECTED_SELECTORS: [&[u8]; 4] = [b"==", b"~~", b"~=", b"identityHash"];
 
-/// The selectors only `Object` defines (the administrator's decision D190): the runtime answers
-/// both before any lookup.
-const IDENTITY_SELECTORS: [&[u8]; 2] = [b"==", b"~~"];
+/// The two that are protected for a value besides (§1.7.4): the value branch and `Object`, above
+/// both branches, define neither; `IdentityObject` holds the defaults of the identity branch.
+const VALUE_SELECTORS: [&[u8]; 2] = [b"=", b"hash"];
 
 /// Whether the recorded behavior `class` is `ancestor` or inherits from it, along its
 /// `SUPERCLASS` chain (D141's test; at most 256 steps, as `Interpreter::is_exception_class` walks).
@@ -1151,7 +1121,7 @@ fn behavior_text(interp: &Interpreter, heap: &Heap, behavior: Oop) -> String {
 }
 
 /// `Behavior >> addSelector:withMethod:` with the code-modification epoch bump (§28.3) and the
-/// `ProtectedSemanticsError` rule for value classes.
+/// `ProtectedSemanticsError` rule for the protected selectors (§1.7.4).
 pub fn behavior_install_method(
     interp: &mut Interpreter,
     heap: &mut Heap,
@@ -1212,45 +1182,38 @@ pub fn behavior_install_method(
             &refusal,
         );
     }
-    if class_kind(heap, class)? == class_object::KIND_VALUE
-        && PROTECTED_SELECTORS
-            .iter()
-            .any(|s| symbol_is(heap, selector, s))
+    // §1.7.4, §28.3: a protected selector is the method of no class, root classes and metaclasses
+    // included, and `=` and `hash` are protected in the value branch and at `Object` too. The
+    // runtime answers each before the lookup, so a method of one would never run and the
+    // reflective queries would report it. The compilers refuse a source of the first four
+    // (`PolicyRule::IdentityDefinition`); this refuses the install of any method, one compiled
+    // under another selector included.
+    let one_of = |names: &[&[u8]]| names.iter().any(|s| symbol_is(heap, selector, s));
+    let refusal = if one_of(&PROTECTED_SELECTORS) {
+        Some(
+            "==, ~~, ~= and identityHash are operations of the runtime, answered before any \
+             lookup: no class defines them (§1.7.4)",
+        )
+    } else if one_of(&VALUE_SELECTORS)
+        && (interp.is_value_branch(heap, class)?
+            || interp.class_index_of_class(heap, class).ok()
+                == interp.well_known_class(well_known_classes::OBJECT))
     {
+        Some(
+            "= and hash of a value are operations of the runtime: no class of the value branch \
+             defines them, nor does Object (§1.7.4)",
+        )
+    } else {
+        None
+    };
+    if let Some(refusal) = refusal {
         process.stack.truncate(call.base - 1);
         return Ok(
             match interp.signal_named(
                 heap,
                 process,
                 global_names::PROTECTED_SEMANTICS_ERROR,
-                "the equality and hashing of a value class are protected semantics",
-                FaultCompletion::PushValue,
-            ) {
-                Some(step) => PrimResult::Control(step),
-                None => PrimResult::Fail,
-            },
-        );
-    }
-    // The administrator's decision D190 (1): `==` and `~~` are the runtime's identity, answered
-    // before any lookup for every receiver (`Interpreter::identity_send`), so no class but
-    // `Object` defines either — the compilers refuse such a source
-    // (`PolicyRule::IdentityDefinition`), and this refuses the install of a method compiled under
-    // another selector, a metaclass's (`Object class`'s too) included. `Object`'s own two stay
-    // installable.
-    if IDENTITY_SELECTORS
-        .iter()
-        .any(|s| symbol_is(heap, selector, s))
-        && interp.class_index_of_class(heap, class).ok()
-            != interp.well_known_class(well_known_classes::OBJECT)
-    {
-        process.stack.truncate(call.base - 1);
-        return Ok(
-            match interp.signal_named(
-                heap,
-                process,
-                global_names::PROTECTED_SEMANTICS_ERROR,
-                "== and ~~ are the runtime's identity, answered before any lookup: no class but \
-                 Object defines them (D190)",
+                refusal,
                 FaultCompletion::PushValue,
             ) {
                 Some(step) => PrimResult::Control(step),

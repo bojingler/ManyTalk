@@ -835,8 +835,8 @@ McpEndpointTest >> testTheApplicationsPackagesFollowDefinePackageAndRemovePackag
 
 { #category : #'tests - code' }
 McpEndpointTest >> testIdentityIsNeitherDefinedNorSubclassedOverMcp [
-	"The administrator's decision D190 (slice WS-K93): save_method of == or ~~ on a class other than
-	Object, on either side, is an error with the compilers' policy error, nothing installed;
+	"§1.7.4 and the administrator's decision D190: save_method of ==, ~~, ~= or identityHash, on
+	either side of a class, is an error with the compilers' policy error, nothing installed;
 	define_class of a class under UndefinedObject, True or False is an error with the text that
 	says why, nothing defined."
 	| handle package name |
@@ -844,16 +844,15 @@ McpEndpointTest >> testIdentityIsNeitherDefinedNorSubclassedOverMcp [
 	package := self freshName: 'McpIdentityPackage'.
 	name := self freshName: 'McpIdentity'.
 	[ PackageManager apply: (PackageDefinition name: package requires: #() comment: 'A scratch package of McpEndpointTest.').
-	#('== anObject ^ true' '~~ anObject ^ false') do: [ :source |
+	#('== anObject ^ true' '~~ anObject ^ false' '~= anObject ^ false' 'identityHash ^ 7') do: [ :source |
 		#('instance' 'class') do: [ :side |
 			| refused |
 			refused := self call: 'save_method' arguments: (Dictionary new at: 'workspace' put: handle; at: 'class' put: 'McpEndpointFixture'; at: 'side' put: side; at: 'source' put: source; at: 'base' put: 'absent'; yourself).
 			self assert: true equals: (refused at: 'isError').
-			self assert: ((self text: refused) includesSubstring: 'only Object defines them (D190)') description: (self text: refused) ] ].
-	self deny: (McpEndpointFixture includesSelector: #==).
-	self deny: (McpEndpointFixture includesSelector: #~~).
-	self deny: (McpEndpointFixture class includesSelector: #==).
-	self deny: (McpEndpointFixture class includesSelector: #~~).
+			self assert: ((self text: refused) includesSubstring: 'no class defines them (§1.7.4)') description: (self text: refused) ] ].
+	Behavior protectedSelectors do: [ :selector |
+		self deny: (McpEndpointFixture includesSelector: selector).
+		self deny: (McpEndpointFixture class includesSelector: selector) ].
 	#(#UndefinedObject #True #False) do: [ :superclass |
 		| refused |
 		refused := self call: 'define_class' arguments: (Dictionary new

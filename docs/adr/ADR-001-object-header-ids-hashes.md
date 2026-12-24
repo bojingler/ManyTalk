@@ -600,8 +600,8 @@ of shared levels, and a native stack as deep as the nesting, whose overflow ende
   before either.
 - **Failure.** Working storage is native memory, reserved before each growth. Where it cannot be
   had, the comparison has no answer: `mt_values::ComparisonExhausted`, of which the interpreter
-  makes `VmError::Allocation(OutOfMemory)`, at a send of `==` or `~~` that it answers itself (D190)
-  and in the primitives `identityEqual` and `semanticEqual`. So `=` and `==` can now end their
+  makes `VmError::Allocation(OutOfMemory)`, at a send of `==`, `~~`, `=` or `~=` that it answers itself
+  (D190; §1.7.4) and in the primitive `semanticEqual`. So `=` and `==` can now end their
   process out of memory, as an allocation can; before, the program ended.
 - **As before.** A comparison is one step of its process: no collection runs until it ends. A look
   at two numbers, in either form, still allocates its intermediate integers without a check, so that

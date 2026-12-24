@@ -218,9 +218,10 @@ name and searched, at:ifAbsent: in one lookup with its semantics, a key bound at
 sorted place, boundClasses the walk of Smalltalk keys, allClasses and linkedClassNamed: the
 hierarchy's walks — inside a transaction too — and again after a class's declaration, binding,
 new version and removal, a global rebound to another class and a refused rename.
-Slice WS-K93 (D190, identity is the VM's) adds IdentityTest: == and ~~ answered before any lookup
-by perform: and super, the nil test of every kind of operand, nil, true and false the one instance
-of their class each, == and ~~ installed in Object alone, and no subclass of the three classes; it
+Slice WS-K93 (D190, identity is the VM's) adds IdentityTest: the nil test of every kind of
+operand, nil, true and false the one instance of their class each, and no subclass of the three
+classes (the sends of == and ~~, and that no class defines either, are IdentityEqualityTest's in
+Conformance-Values since the Foundation 0.10.0); it
 replaces WS-K90's IdentityOverrideFixture, an override of == that the policy now refuses.
 Slice WS-K100 (the size audit's F25) adds HashedWalkTest: the hash tables' one walk, the order of
 every hashed collection's enumerations, of the parallel operations and of an exported description,

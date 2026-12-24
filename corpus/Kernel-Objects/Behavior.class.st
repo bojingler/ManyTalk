@@ -282,6 +282,32 @@ Behavior class >> methodOf: aBehavior at: aSymbol [
 	^ InvalidArgument signal: 'methodOf:at: takes a class or a metaclass and a Symbol'
 ]
 
+{ #category : #'protected selectors' }
+Behavior class >> protectedSelectors [
+	"The selectors protected in every class (§1.7.4): operations of the runtime, which answers a
+	send of one, through super or perform: too, before any lookup. No class defines one: the
+	compilers refuse the source (mt_compiler's PROTECTED_SELECTORS), addSelector:withMethod: the
+	method."
+	^ #(#== #~~ #~= #identityHash)
+]
+
+{ #category : #'protected selectors' }
+Behavior class >> protectedValueSelectors [
+	"The selectors protected for a value besides (§1.7.4): no class of the value branch defines
+	one, nor does Object above both branches. In an identity class they are ordinary methods."
+	^ #(#= #hash)
+]
+
+{ #category : #'protected selectors' }
+Behavior class >> protects: aSymbol in: aBehavior [
+	"Whether aSymbol is a protected selector of aBehavior (§1.7.4): understood by its instances
+	and defined by no class, so that a lookup finds no method. Told without a message to
+	aBehavior, as the other readings of a class are."
+	^ (self protectedSelectors includes: aSymbol)
+		or: [ (self protectedValueSelectors includes: aSymbol)
+			and: [ aBehavior == Object or: [ self isValueClass: aBehavior ] ] ]
+]
+
 { #category : #'reading a class' }
 Behavior class >> includesSelector: aSymbol in: aBehavior [
 	"Whether aBehavior itself defines aSymbol (methodOf:at:; slice WS-K44)."
@@ -298,7 +324,8 @@ Behavior class >> selectorsOf: aBehavior [
 Behavior class >> lookupSelector: aSymbol in: aBehavior [
 	"The method dispatch finds for aSymbol in aBehavior — its own, else its superclasses', nearest
 	first — or nil, what Behavior >> lookupSelector: answers, walked through superclassOf: and
-	methodOf:at: (slice WS-K44)."
+	methodOf:at: (slice WS-K44). Nil for a protected selector too, which has no method and is
+	understood all the same (protects:in:, §1.7.4)."
 	| var class |
 	class := aBehavior.
 	[ class == nil ] whileFalse: [
@@ -555,7 +582,8 @@ Behavior >> includesSelector: aSymbol [
 
 { #category : #'accessing method dictionary' }
 Behavior >> lookupSelector: aSymbol [
-	"The method found by dispatch for aSymbol, or nil."
+	"The method found by dispatch for aSymbol, or nil. Nil for a protected selector too, which has
+	no method and is understood all the same (canUnderstand:, §1.7.4)."
 	| var class |
 	class := self.
 	[ class isNil ] whileFalse: [
@@ -566,8 +594,9 @@ Behavior >> lookupSelector: aSymbol [
 
 { #category : #'accessing method dictionary' }
 Behavior >> allSelectors [
-	"The selectors the receiver's instances understand: its own and its superclasses', as a Set
-	of Symbols."
+	"The selectors of the methods the receiver's instances have: the receiver's own and its
+	superclasses', as a Set of Symbols. The protected selectors, which every object understands and
+	no class defines (protects:in:, §1.7.4), are not among them."
 	| all |
 	all := Set new.
 	self withAllSuperclasses do: [ :each | all addAll: each selectors ].
@@ -603,7 +632,9 @@ Behavior >> deepCopiesBySnapshot [
 
 { #category : #'accessing method dictionary' }
 Behavior >> canUnderstand: aSymbol [
-	^ (self lookupSelector: aSymbol) notNil
+	"Whether the receiver's instances understand aSymbol: a protected selector, which the runtime
+	answers and no class defines (§1.7.4), or one a lookup finds a method for."
+	^ (Behavior protects: aSymbol in: self) or: [ (self lookupSelector: aSymbol) notNil ]
 ]
 
 { #category : #'code modification' }
@@ -613,8 +644,8 @@ Behavior >> privateAddSelector: aSymbol withMethod: aCompiledMethod [
 	was compiled for or a subclass of it, so that every method a receiver runs was compiled for
 	an ancestor of its class and stores only into instance variables it has (§28.3: active
 	storage safety; the administrator's decision D141); with ProtectedSemanticsError when aSymbol
-	is a protected semantic operation of a value class; TransactionEffectError inside a
-	transaction. The announcing primAddSelector:withMethod: and addSelector:withMethod: (System)
+	is ==, ~~, ~= or identityHash, in any class, or = or hash in Object or a class of the value
+	branch (§1.7.4); TransactionEffectError inside a transaction. The announcing primAddSelector:withMethod: and addSelector:withMethod: (System)
 	call me and then announce the change to SystemChangeNotifier (ADR-017 J; ADR-035 K.2, slice
 	WS-MV1); the boot's load step and PackageManager's class definitions, whose own record covers
 	the installation, call me alone. Since the review of slice WS-MV1 (M1) the primitive installs
@@ -642,8 +673,7 @@ Behavior class >> privateIn: aBehavior addSelector: aSymbol withMethod: aCompile
 	"aBehavior privateAddSelector: aSymbol withMethod: aCompiledMethod without a message to
 	aBehavior (slice WS-K44): the behaviorModifyOf primitive runs the install row,
 	behaviorInstallMethod, on aBehavior as its receiver — the same refusals (D141's ancestry, the
-	protected selectors of a value class, == and ~~ outside Object since D190,
-	TransactionEffectError), the same world stop and epoch
+	protected selectors of §1.7.4, TransactionEffectError), the same world stop and epoch
 	advance, nothing announced —, so that a class side that overrides addSelector:withMethod: or
 	its private and announcing forms keeps no tool's install from being made. PackageManager's
 	sequences call me under their own record; the announcing in:addSelector:withMethod: (System)

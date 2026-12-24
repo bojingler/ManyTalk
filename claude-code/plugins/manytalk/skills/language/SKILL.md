@@ -52,6 +52,9 @@ one of them:
 - **`IdentityObject`**: objects with identity and, usually, state that changes: an account, a
   connection, a builder, a cache, a test fixture. `new` answers `self basicNew initialize`, as in
   Pharo; `=` is identity unless the class overrides `=` and `hash`, which an identity class may.
+  Such a method decides between two identity objects alone: `=` with a value (a number, a String,
+  `nil`) is false, whatever the class defines. `~=` negates `=`, and `==`, `~~`, `~=` and
+  `identityHash` cannot be defined in any class.
   A class with only class-side methods that have effects (writing a file, mutating their
   arguments) is an identity class too.
 - **`ValueObject` with `#kind : #value`**: immutable objects compared by content: an amount of
@@ -248,8 +251,8 @@ Money >> printOn: aStream [
   freezes the value (`ValueConstructionError` when a constraint fails). There is no `new`
   (`shouldNotImplement`), and the setter fails with `ImmutableError` once the value is complete.
 - **Equality** is the runtime's: same class declaration, equal key fields; an identity object in a
-  field counts by its identity. `=`, `==`, `hash` and `identityHash` are protected: a value class
-  that defines one is refused before effect (`ProtectedSemanticsError`). Accessors, arithmetic,
+  field counts by its identity. `=` and `hash` are protected: a value class that defines one is
+  refused before effect (`ProtectedSemanticsError`). Accessors, arithmetic,
   `printOn:` and other comparisons (`<`, `closeTo:`) are ordinary methods.
 - Every class declaration is an equality domain of its own: values of two declarations never
   compare equal, whatever their fields, and that includes a new version of the same class.

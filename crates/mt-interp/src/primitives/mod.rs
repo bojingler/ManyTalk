@@ -588,17 +588,11 @@ pub fn not_implemented(
 /// The table, in `corpus/PRIMITIVES.md` order, followed by the `Web-*` host primitives.
 pub static PRIMITIVES: &[PrimitiveEntry] = &[
     // Objects and reflection
-    entry("identityEqual", E::Pure, objects::identity_equal)
-        .speculative(objects::identity_equal)
-        .safe(),
     entry("semanticEqual", E::Pure, objects::semantic_equal)
         .speculative(objects::semantic_equal)
         .safe(),
     entry("semanticHash", E::Pure, objects::semantic_hash)
         .speculative(objects::semantic_hash)
-        .safe(),
-    entry("identityHash", E::Pure, objects::identity_hash)
-        .speculative(objects::identity_hash)
         .safe(),
     entry("objectClass", E::ImmutableRead, objects::object_class)
         .speculative(objects::object_class)
@@ -2270,8 +2264,9 @@ mod tests {
             };
             assert_eq!(L0Class::of_entry(entry), expected, "{}", entry.name);
         }
-        // 70 since WS-L1.1; slice WS-K76's three reads of the globals and the class list.
-        assert_eq!(with_column, 73, "the third column of the kernel table");
+        // 70 since WS-L1.1; slice WS-K76's three reads of the globals and the class list; without
+        // `identityEqual` and `identityHash`, which the runtime answers itself (§1.7.4).
+        assert_eq!(with_column, 71, "the third column of the kernel table");
         let object_id = PRIMITIVES
             .iter()
             .find(|e| e.name == "objectId")
@@ -2306,7 +2301,7 @@ mod tests {
             };
             assert_eq!(L0Class::of(effect), expected, "{effect:?}");
         }
-        let with_column = PrimitiveEntry::new("identityEqual", E::Pure, not_implemented)
+        let with_column = PrimitiveEntry::new("semanticEqual", E::Pure, not_implemented)
             .speculative(not_implemented);
         assert_eq!(L0Class::of_entry(&with_column), L0Class::Admitted);
         let object_id = PrimitiveEntry::new("objectId", E::ImmutableRead, not_implemented)
@@ -2512,10 +2507,12 @@ mod tests {
         // low-space levels (ADR-032 E.11); slice WS-M2's `methodCacheStats`, the method cache's
         // sets in force (ADR-039 I); slice WS-RG's `allocationDomainAdmits`, whether the selected
         // domain admits an allocation; and `writeOnceRuleValue` and `effectsRestricted`, the
-        // evaluation of a write-once rule and what it may do (§4.9.4, §4.9.5).
+        // evaluation of a write-once rule and what it may do (§4.9.4, §4.9.5); without
+        // `identityEqual` and `identityHash`, operations of the runtime (§1.7.4).
         assert_eq!(
             PRIMITIVES.len(),
-            137 + 20
+            137 - 2
+                + 20
                 + 13
                 + 12
                 + 3

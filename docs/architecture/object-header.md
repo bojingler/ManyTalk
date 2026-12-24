@@ -121,7 +121,10 @@ slices A11.3 and WS-K54.
 
 - **The identity hash** (H1 0–31) is assigned at allocation from a per-worker,
   address-independent generator (§2.2). For a value, completion replaces it with the semantic
-  hash, so that `identityHash = hash` (§1.1).
+  hash, so that `identityHash = hash` (§1.1). A send of `identityHash`, and of `hash` to a value, is
+  answered from here with no method (§1.7.4; [part
+  7](syntax-sources-image.md#protected-selectors-equality-and-hashes)). Which object is a value the
+  branch bit says, never the ownership tag, which read-only identity objects share.
 - **Object IDs** (§2.1) are separate from hashes. A 64-bit ID is a 48-bit counter value in the
   low bits plus 16 high bits reserved for future use (zero today, preserved verbatim, never
   interpreted).

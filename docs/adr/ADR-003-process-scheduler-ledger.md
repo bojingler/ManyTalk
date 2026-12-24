@@ -756,6 +756,19 @@ as data (`awaitOutcome`), and `retainsCancellation` tells it from one that nobod
 `ConformanceScopeTest` and `ConformanceCollectionTest` the rows of §34.3; `mt-process` the marks and
 the walk.
 
+## Amendment (the frame that negates an answer of `=`, 2026-12-24)
+
+`FaultCompletion`, what an `AfterFault` frame does with the value that reaches it, has a fourth
+variant: `Negate`. It completes a send of `~=` between two identity objects, which is the negation of
+the receiver's own `=` (§1.7.4; ADR-004's amendment of the same date). It is the one use of the frame
+without a fault: `Interpreter::negated_equality` pushes it before it sends `=`, the operands of `~=`
+moved above it. Its step pushes `false` for `true` and `true` for `false`; for any other value it
+signals an `Error` through an `AfterFault(Negate)` frame of its own, at the place of the `~=`.
+
+The variant holds nothing, so `NativeKind` keeps its 48 bytes and no frame record changes. The frame
+is no unwind boundary, no handler and no cleanup. It is copied into an attempt's checkpoint, discarded
+and restored as every `AfterFault` frame is, and holds no oop but its `nil` receiver.
+
 ## Evidence
 
 `spikes/flat-loop` (2026-10-17; `RESULTS.md` there has the details). A throwaway flat interpreter

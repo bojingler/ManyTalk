@@ -566,6 +566,42 @@ fn a_signal_inside_the_attempt_drops_it_and_the_inline_send_signals_into_the_han
 }
 
 #[test]
+fn a_negated_equality_is_decided_once_whatever_becomes_of_its_attempt() {
+    // §1.7.4 (F-34.3-352, F-34.3-353): `a ~= b` between two identity objects keeps its negation
+    // below the send of `=` (`FaultCompletion::Negate`). An attempt that runs it to its end is
+    // accepted; one that meets a guard inside `=` — the wrapper counts its activations, a store
+    // into the continuation's object — drops with the frame, and the inline run negates each answer
+    // once and counts each activation once; one whose `=` answers no Boolean drops, and the inline
+    // run signals.
+    for seed in 1..=3 {
+        let (answer, counts) = both(
+            seed,
+            "| n | n := ConformanceWrapper differencesOfFreshArrays: 40. n + 1",
+        );
+        assert_eq!(answer, "41");
+        assert!(counts.accepted >= 1, "seed {seed}: {counts:?}");
+        let (answer, counts) = both(
+            seed,
+            "| a b n m | a := ConformanceWrapper answering: false. b := ConformanceWrapper new. \
+             n := ConformanceWrapper differencesFrom: a to: b repeated: 30. \
+             m := ConformanceWrapper differencesFrom: b to: a repeated: 30. \
+             { n + 0. m + 0. a activations. b activations }",
+        );
+        assert_eq!(answer, "#(30 0 30 30)");
+        assert!(counts.by_guard >= 1, "seed {seed}: {counts:?}");
+        let (answer, counts) = both(
+            seed,
+            "| a n | a := ConformanceWrapper answering: #maybe. \
+             n := [ (ConformanceWrapper differencesFrom: a to: Object repeated: 30) + 0 ] \
+             on: Error do: [ :e | e return: e class name ]. { n. a activations }",
+        );
+        assert_eq!(answer, "#(#Error 1)");
+        assert!(counts.dropped >= 1, "seed {seed}: {counts:?}");
+        assert_eq!(counts.live, 0);
+    }
+}
+
+#[test]
 fn every_resolution_point_resolves_before_its_effect() {
     // ADR-022 D.3, E.1: a special send's slow path, a send's argument, a block's creation (row 11),
     // `thisContext` (row 8), a conditional jump and the frame's return each resolve the deferred
@@ -1162,6 +1198,7 @@ fn the_contract_states_every_rows_third_column() {
         "the guards of the three categories"
     );
     // 70 since WS-L1.1; slice WS-K76's `globalBoundClasses` (built), `linkedClassesByName` and
-    // `linkedClassNamed` (shared).
-    assert_eq!(shared.len() + built.len(), 73);
+    // `linkedClassNamed` (shared); without `identityEqual` and `identityHash`, operations of the
+    // runtime (§1.7.4).
+    assert_eq!(shared.len() + built.len(), 71);
 }

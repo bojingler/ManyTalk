@@ -306,13 +306,6 @@ PackageManager class >> classifiedProperties [
 ]
 
 { #category : #constants }
-PackageManager class >> protectedSelectors [
-	"The semantic operations a value class never defines (§1.7.4, §28.3; the install primitive's
-	ProtectedSemanticsError)."
-	^ #(#= #== #hash #identityHash)
-]
-
-{ #category : #constants }
 PackageManager class >> classSideStateText [
 	"ADR-021 C.8's sentence for a class-side store ADR-011 E.3 refused in a class defined at run
 	time (the owner's decision D37, question 16: a′)."
@@ -1609,7 +1602,7 @@ PackageManager >> compiled: triples for: aDefinition superclass: aSuperclass pac
 	results with: triples do: [ :model :triple |
 		((triple at: 1) == #class and: [ model selector == #initializeDeclaredBindings ]) ifTrue: [
 			^ self refused: 'initializeDeclaredBindings is generated from the class header (ADR-021 F.1): declare the class-side variables with their forms instead' properties: #(#initializeDeclaredBindings) ].
-		((triple at: 1) == #instance and: [ aDefinition isValueClass and: [ self class protectedSelectors includes: model selector ] ]) ifTrue: [
+		((triple at: 1) == #instance and: [ aDefinition isValueClass and: [ Behavior protectedValueSelectors includes: model selector ] ]) ifTrue: [
 			^ CodeChangeRefusal
 				tag: #refused
 				text: 'ProtectedSemanticsError: ' , model selector printString , ' is a protected semantic operation of a value class (§1.7.4, §28.3)'

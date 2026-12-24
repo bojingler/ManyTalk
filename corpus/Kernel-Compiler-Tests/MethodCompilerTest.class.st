@@ -103,28 +103,27 @@ MethodCompilerTest >> testCompilesAClassSideMethodInTheMetaclassScope [
 ]
 
 { #category : #tests }
-MethodCompilerTest >> testNoClassButObjectDefinesIdentity [
-	"The administrator's decision D190 (slice WS-K93): a method == or ~~ in a class other than
-	Object, a metaclass included, is the policy error #identityDefinition of both compilers — the
-	Rust path (Compiler primCompile:in:classified:, the live compiler's) and mine (Compiler
-	compile:in:classified:, the browser's save) — with the same text at the pattern; compiled for
-	Object it is a method like any other (compiled here, installed nowhere)."
-	#('== anObject ^ true' '~~ anObject ^ false') do: [ :source |
-		| selector |
-		selector := (source copyFrom: 1 to: 2) asSymbol.
-		{ MethodCompilerTest. MethodCompilerTest class. Object class. UndefinedObject } do: [ :behavior |
+MethodCompilerTest >> testNoClassDefinesAProtectedSelector [
+	"§1.7.4 (F-34.3-350's source half): a method ==, ~~, ~= or identityHash, in any class, Object and the metaclasses included,
+	is the policy error #identityDefinition of both compilers — the Rust path (Compiler
+	primCompile:in:classified:, the live compiler's) and mine (Compiler compile:in:classified:, the
+	browser's save) — with the same text at the pattern."
+	{ #('== anObject' '== anObject ^ true'). #('~~ anObject' '~~ anObject ^ false'). #('~= anObject' '~= anObject ^ false'). #('identityHash' 'identityHash "a comment" ^ 7') } do: [ :pair |
+		| pattern source selector |
+		pattern := pair at: 1.
+		source := pair at: 2.
+		selector := (pattern subStrings: ' ') first asSymbol.
+		{ MethodCompilerTest. MethodCompilerTest class. Object. Object class. IdentityObject. UndefinedObject } do: [ :behavior |
 			| rust mine error |
 			rust := self errorTextOf: [ Compiler primCompile: source in: behavior classified: #comparing ].
 			mine := self errorTextOf: [ MethodCompiler compile: source in: behavior classified: #comparing ].
 			self assert: rust isString description: source , ' compiled on the Rust path in ' , behavior name.
 			self assert: mine equals: rust.
-			self assert: rust equals: '1:1: ' , selector , ' cannot be defined in ' , behavior name , ': == and ~~ are the runtime''s identity, answered before any lookup, and only Object defines them (D190)'.
+			self assert: rust equals: '1:1: ' , selector , ' cannot be defined in ' , behavior name , ': ==, ~~, ~= and identityHash are operations of the runtime, answered before any lookup, and no class defines them (§1.7.4)'.
 			error := [ MethodCompiler modelFor: source in: behavior. nil ] on: PolicyError do: [ :e | e return: e ].
 			self assert: #identityDefinition equals: error rule.
 			self assert: (PolicyError definitionRules includes: error rule).
-			self assert: (source copyFrom: error start + 1 to: error end) equals: (source copyFrom: 1 to: 11) ].
-		self assert: (Compiler primCompile: source in: Object classified: #comparing) selector equals: selector.
-		self assert: (MethodCompiler compile: source in: Object classified: #comparing) selector equals: selector ]
+			self assert: (source copyFrom: error start + 1 to: error end) equals: pattern ] ]
 ]
 
 { #category : #tests }

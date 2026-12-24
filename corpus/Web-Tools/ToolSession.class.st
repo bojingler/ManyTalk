@@ -2481,9 +2481,16 @@ ToolSession >> selectorKindOf: aSymbol [
 
 { #category : #'operations - references' }
 ToolSession >> selectorNoteOf: aSymbol operation: anOperation [
-	"The sentence the browser shows over the list of a special or an inlined selector, nil for an ordinary one."
+	"The sentence the browser shows over the list of a special, an inlined or a protected selector, nil for an ordinary one. The implementors of a protected selector (§1.7.4): of ==, ~~, ~= and identityHash there are none, and = and hash are methods of identity classes alone."
 	| kind |
 	kind := self selectorKindOf: aSymbol.
+	anOperation == #implementors ifTrue: [
+		(Behavior protectedSelectors includes: aSymbol) ifTrue: [
+			^ '#' , aSymbol asString , ' is an operation of the runtime (§1.7.4): every object understands it, the runtime answers it before any lookup, and no class defines it' ].
+		(Behavior protectedValueSelectors includes: aSymbol) ifTrue: [
+			^ '#' , aSymbol asString , ' is an operation of the runtime for a value (§1.7.4): ' , (aSymbol == #=
+				ifTrue: [ 'these methods run only between two identity objects; with a value on either side the runtime answers = itself' ]
+				ifFalse: [ 'these methods run only for identity objects' ]) ] ].
 	kind = 'special' ifTrue: [
 		^ anOperation == #senders
 			ifTrue: [ '#' , aSymbol asString , ' is a special selector: the compiler sends it with the instruction sendSpecial, which names no literal (ADR-005), so the methods that send it are not found by their literals; those listed name it as a literal' ]

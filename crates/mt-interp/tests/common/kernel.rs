@@ -492,11 +492,8 @@ fn callables(w: &mut World) {
 
 fn object(w: &mut World) {
     let c = "Object";
-    w.install(
-        c,
-        false,
-        &fails(c, "==", &["o"], "identityEqual", "identityEqualFailed"),
-    );
+    // `==`, `~~`, `~=` and `identityHash` are the runtime's and no class defines them (§1.7.4). The
+    // mini image has no `IdentityObject`: `Object` holds the identity branch's two defaults.
     w.install(
         c,
         false,
@@ -506,11 +503,6 @@ fn object(w: &mut World) {
         c,
         false,
         &fails(c, "hash", &[], "semanticHash", "hashFailed"),
-    );
-    w.install(
-        c,
-        false,
-        &fails(c, "identityHash", &[], "identityHash", "hashFailed"),
     );
     w.install(
         c,
@@ -583,30 +575,6 @@ fn object(w: &mut World) {
             &["s", "a"],
             "performWithArguments",
             "performFailed",
-        ),
-    );
-    w.install(
-        c,
-        false,
-        &method(
-            c,
-            "~=",
-            &["o"],
-            &[],
-            vec![sym("not")],
-            &[ps(), pt(0), sp(S::Equal), send(0, 0), ret()],
-        ),
-    );
-    w.install(
-        c,
-        false,
-        &method(
-            c,
-            "~~",
-            &["o"],
-            &[],
-            vec![sym("not")],
-            &[ps(), pt(0), sp(S::Identical), send(0, 0), ret()],
         ),
     );
     w.install(

@@ -40,7 +40,7 @@ fn is_symbol(interp: &Interpreter, heap: &Heap, oop: Oop) -> bool {
 
 /// Whether `oop` is a Symbol whose bytes can no longer change: a completed value (§1.3), which
 /// `==` holds identical to every completed Symbol of its spelling, the interned one among them
-/// (§1.1; `Object >> ==` compares values by representation). An uncompleted Symbol — `Symbol
+/// (§1.1; `==` compares values by representation). An uncompleted Symbol — `Symbol
 /// basicNew:` before `complete` — is mutable and is never a global's key (slice WS-K76's review).
 fn is_completed_symbol(interp: &Interpreter, heap: &Heap, oop: Oop) -> bool {
     is_symbol(interp, heap, oop) && heap.branch(oop) == Branch::Value && heap.is_completed(oop)

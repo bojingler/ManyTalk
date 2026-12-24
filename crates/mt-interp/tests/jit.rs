@@ -376,6 +376,18 @@ const DOITS: &[&str] = &[
      ifNil: [ n := n + 1 ] ifNotNil: [ :x | n := n + x ] ]. n",
     "{ 3 perform: #== with: 3. 3 perform: #~~ with: 3. nil perform: #== withArguments: { nil }. \
      (1 / 2) perform: #== with: 2 / 4. Object perform: #~~ with: Object class }",
+    // `=` and `~=` (§1.7.4): no `=` of an identity class runs with a value on either side, at a
+    // compiled `super` site too, whose key is one for every receiver, warm with an identity
+    // argument before a value comes; `~=` negates the receiver's own `=`; the activations counted.
+    "| t b var n | t := ConformanceTaggedWrapper tag: true answering: true. b := ConformanceWrapper \
+     new. n := 0. 1 to: 3000 do: [ :i | | x | x := i \\\\ 3 = 0 ifTrue: [ i ] ifFalse: [ b ]. (t \
+     superEquals: x) ifTrue: [ n := n + 1 ]. (t superDiffers: x) ifTrue: [ n := n + 10 ]. t = x \
+     ifTrue: [ n := n + 100 ]. t ~= x ifTrue: [ n := n + 1000 ]. x = t ifTrue: [ n := n + 10000 ]. \
+     (t perform: #= with: x) ifTrue: [ n := n + 100000 ] ]. { n. t activations. t ownActivations. \
+     b activations }",
+    "| w var n | w := ConformanceWrapper answering: false. n := 0. 1 to: 3000 do: [ :i | (w ~= \
+     w class) & (w ~= i) & (i ~= w) & (w ~= nil) & (w hash = 42 hash) & (i hash = i identityHash) \
+     & (w identityHash = w identityHash) ifTrue: [ n := n + 1 ] ]. { n. w activations }",
     // ScaledDecimal in the numeric domain (D175, slice WS-L1a2): compiled code's special sends
     // with a scaled-decimal operand leave the SmallInteger fast path for the helper's send and
     // the method's `numberCompare`, `semanticEqual` and `semanticHash` primitives, and answer as

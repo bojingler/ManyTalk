@@ -34,11 +34,35 @@ x]`, `x` evaluated once. The form allocates nothing: before the slice each such 
 closure and materialised its frame's context, a third of the suite's allocated words under the
 reference executor and about two thirds of an idle MCP endpoint's polling. Since slice WS-K93
 (the administrator's decision D190, ADR-004's amendment) identity is the VM's: the runtime answers
-`==` and `~~` before any lookup for every receiver, no class but `Object` may define either (both
-compilers and the install primitive refuse it), and nil, true and false are the one instance of
-their class each, which take no subclass. So the special selector's fast path, in the interpreter
+`==` and `~~` before any lookup for every receiver, no class may define either (next section), and
+nil, true and false are the one instance of their class each, which take no subclass. So the special selector's fast path, in the interpreter
 and in both JIT templates, answers the nil test of every immediate and reference without a send;
-two different references, neither nil, ask `identityEqual`.
+two different references, neither nil, ask `Interpreter::identical`.
+
+## Protected selectors: equality and hashes
+
+`==`, `~~`, `~=` and `identityHash` are operations of the runtime for every object, and so are `=` and
+`hash` of a value (§1.7.4; ADR-004's last amendment). A send of one is answered before any lookup,
+through `super` and `perform:` too, and no class defines one.
+
+- **Who decides `a = b`.** The branches of the two objects, read from the header's branch bit
+  (`Interpreter::equality_send`, `mt_interp::send`). A value receiver: value equality. An identity
+  receiver and a value: false. Two identity objects: the receiver's `=` method, found by an ordinary
+  lookup. `IdentityObject` holds the default, identity.
+- **`a ~= b`** is the negation of that answer. Between two identity objects a native frame below the
+  send of `=` negates whatever answers it (`FaultCompletion::Negate`), and signals an `Error` in the
+  sender when the answer is no Boolean.
+- **`hash` and `identityHash`** are recognised on a miss of the method cache, whose entry then says so
+  (`Resolved::ProtectedHash`).
+- **Compiled code** has a fast path for two SmallIntegers and asks the send helper for every other
+  pair. No inline cache holds an `=` method, since a hit would not look at the argument.
+- **Definitions** are refused before effect: the four by both compilers, in every class, and by the
+  install primitive; `=` and `hash` in `Object` and the value branch by the install primitive and the
+  boot planner.
+- **Reflection.** `canUnderstand:` and `respondsTo:` answer true for a protected selector.
+  `includesSelector:`, `selectors`, `lookupSelector:` and `compiledMethodAt:` find nothing, since no
+  method dictionary holds one. A tool recognises a protected selector by the two answers together, or
+  asks `Behavior class >> protects:in:`.
 
 ## Immutable temporaries
 

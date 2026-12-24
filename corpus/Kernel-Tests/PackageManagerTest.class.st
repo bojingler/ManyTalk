@@ -213,9 +213,9 @@ PackageManagerTest >> testAStaleSaveIsRefusedAndTheMethodKept [
 
 { #category : #tests }
 PackageManagerTest >> testIdentityIsNeitherDefinedNorSubclassed [
-	"The administrator's decision D190 (slice WS-K93), through the manager the browser, MCP and a
-	load from disk go through: a MethodSave of == or ~~ on a class other than Object, on either
-	side, is refused with the compilers' policy error, nothing installed; a ClassSave under
+	"§1.7.4 and the administrator's decision D190, through the manager the browser, MCP and a load
+	from disk go through: a MethodSave of ==, ~~, ~= or identityHash, on either side of a class, is
+	refused with the compilers' policy error, nothing installed; a ClassSave under
 	UndefinedObject, True or False is refused with the text that says why, and so is a new version
 	of an existing class re-parented under one of them (a migration): nothing is defined and the
 	class keeps its superclass; a new version of True itself is refused (a kernel class's)."
@@ -223,14 +223,13 @@ PackageManagerTest >> testIdentityIsNeitherDefinedNorSubclassed [
 	package := self scratchPackageNamed: 'PMIdentity'.
 	name := self freshName: 'PMIdentity'.
 	[ | var refusal |
-	#('== anObject ^ true' '~~ anObject ^ false') do: [ :source |
+	#('== anObject ^ true' '~~ anObject ^ false' '~= anObject ^ false' 'identityHash ^ 7') do: [ :source |
 		{ PackageManagerFixture. PackageManagerFixture class } do: [ :behavior |
 			refusal := PackageManager apply: (MethodSave behavior: behavior source: source category: #comparing) ifRefused: [ :each | each ].
-			self assert: (refusal text includesSubstring: 'only Object defines them (D190)') description: refusal text ] ].
-	self deny: (PackageManagerFixture includesSelector: #==).
-	self deny: (PackageManagerFixture includesSelector: #~~).
-	self deny: (PackageManagerFixture class includesSelector: #==).
-	self deny: (PackageManagerFixture class includesSelector: #~~).
+			self assert: (refusal text includesSubstring: 'no class defines them (§1.7.4)') description: refusal text ] ].
+	Behavior protectedSelectors do: [ :selector |
+		self deny: (PackageManagerFixture includesSelector: selector).
+		self deny: (PackageManagerFixture class includesSelector: selector) ].
 	#(#UndefinedObject #True #False) do: [ :superclass |
 		refusal := PackageManager apply: (ClassSave package: package definition: 'Class { #name : #' , name , ', #superclass : #' , superclass , ' }' comment: nil) ifRefused: [ :each | each ].
 		self assert: (refusal text includesSubstring: (ClassDefinitionReader unsubclassableMessageFor: superclass)) description: refusal text ].
@@ -247,7 +246,7 @@ PackageManagerTest >> testIdentityIsNeitherDefinedNorSubclassed [
 
 { #category : #tests }
 PackageManagerTest >> testAProtectedSelectorOfAValueClassIsRefused [
-	"ADR-021 C.2 (3), D.2; §28.3, §1.10: the install primitive refuses =, ==, hash and identityHash on a value class before effect, and the manager answers refused with ProtectedSemanticsError's text; nothing is published. An ordinary method of the value class is saved."
+	"ADR-021 C.2 (3), D.2; §28.3, §1.10: the install primitive refuses = and hash on a value class before effect — ==, ~~, ~= and identityHash the compiler, on any class —, and the manager answers refused with ProtectedSemanticsError's text; nothing is published. An ordinary method of the value class is saved."
 	| var changes var refusal |
 	changes := self changesDuring: [
 		refusal := PackageManager apply: (MethodSave behavior: PackageManagerValueFixture source: '= anObject ^ true' category: #comparing) ifRefused: [ :each | each ] ].

@@ -390,6 +390,11 @@ pub struct KnownSelectors {
     pub identical: Oop,
     /// `~~`: as [`identical`](Self::identical), negated (D190).
     pub not_identical: Oop,
+    /// `=`: answered by the runtime before any lookup unless both operands are identity objects
+    /// (§1.7.4; `Interpreter::equality_send`).
+    pub equal: Oop,
+    /// `~=`: the negation of `=`, the method of no class (§1.7.4; `Interpreter::equality_send`).
+    pub not_equal: Oop,
     /// `var`, not a selector: the form Symbol of a mutable class-side binding in a metaclass's
     /// declarations record (`class_object::FORM_VAR`; ADR-021 F.1, runtime layout version 8),
     /// which the class-side store path compares by identity (`runtime::declares_var`).
@@ -410,8 +415,9 @@ impl KnownSelectors {
     /// Looks every selector up in the symbol table of `interp.special`.
     pub fn resolve(heap: &Heap, interp: &Interpreter) -> KnownSelectors {
         let find = |name: &str| find_symbol(heap, interp, name).unwrap_or(Oop::NULL);
-        // `==` and `~~` as the special-selectors array holds them — the Symbols `sendSpecial`
-        // sends, one object with the interned ones in every image —, else the symbol table's.
+        // `==`, `~~`, `=` and `~=` as the special-selectors array holds them — the Symbols
+        // `sendSpecial` sends, one object with the interned ones in every image —, else the symbol
+        // table's.
         let special_selector = |s: mt_bytecode::SpecialSelector, name: &str| {
             special(heap, interp, special_objects::SPECIAL_SELECTORS)
                 .ok()
@@ -431,6 +437,8 @@ impl KnownSelectors {
             at_put: find("at:put:"),
             identical: special_selector(mt_bytecode::SpecialSelector::Identical, "=="),
             not_identical: special_selector(mt_bytecode::SpecialSelector::NotIdentical, "~~"),
+            equal: special_selector(mt_bytecode::SpecialSelector::Equal, "="),
+            not_equal: special_selector(mt_bytecode::SpecialSelector::NotEqual, "~="),
             var_form: find(class_object::FORM_VAR),
             handle_symbols: HANDLE_SYMBOLS.map(find),
         }
@@ -449,6 +457,8 @@ impl KnownSelectors {
             &mut self.at_put,
             &mut self.identical,
             &mut self.not_identical,
+            &mut self.equal,
+            &mut self.not_equal,
             &mut self.var_form,
         ] {
             visitor(s);

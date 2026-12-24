@@ -387,6 +387,7 @@ impl Interpreter {
                     }
                     FaultCompletion::Discard => Step::Continue,
                     FaultCompletion::BlockReturn => self.return_from_top(heap, process, value),
+                    FaultCompletion::Negate => self.negate_answer(heap, process, value),
                 }
             }
             NativeKind::AllocateDuring { .. } => {

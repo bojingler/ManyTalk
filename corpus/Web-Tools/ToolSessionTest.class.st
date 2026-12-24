@@ -4147,6 +4147,14 @@ ToolSessionTest >> testNamesTheSpecialAndTheInlinedSelectors [
 	result := self references: 'code.senders' of: '=='.
 	self assert: 'special' equals: (result at: 'kind').
 	self assert: ((result at: 'note') includesSubstring: 'sendSpecial').
+	"A protected selector (§1.7.4) is understood and has no implementor; = has those of identity classes."
+	#('==' '~~' '~=' 'identityHash') do: [ :selector |
+		result := self references: 'code.implementors' of: selector.
+		self assert: 0 equals: (result at: 'total').
+		self assert: ((result at: 'note') includesSubstring: 'no class defines it') ].
+	result := self references: 'code.implementors' of: '='.
+	self assert: ((self addressesIn: result) includes: 'IdentityObject instance =').
+	self assert: ((result at: 'note') includesSubstring: 'only between two identity objects').
 	self assert: 'special' equals: ((self references: 'code.implementors' of: '+') at: 'kind').
 	self assert: 'ordinary' equals: ((self references: 'code.implementors' of: 'printString') at: 'kind').
 	connection := RecordingConnection new.

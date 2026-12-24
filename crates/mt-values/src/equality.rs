@@ -52,7 +52,7 @@ pub(crate) enum Repr {
     Undeclared,
 }
 
-/// Representation identity (`identityEqual` for a value receiver, §1.1–1.2): the same word, or
+/// Representation identity (`==` of two values, §1.1–1.2): the same word, or
 /// two completed values of the same class whose representations are identical — byte and word
 /// representations equal element for element (a Float's bits, so `0.0` and `-0.0` differ and the
 /// canonical NaN equals itself), and pointer fields pairwise the same identity object or

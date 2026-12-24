@@ -3,8 +3,10 @@ true exactly for the same object, identityHash is definitive before application 
 observe it (§2.2), and every instance lives in exactly one owned region (§4.3), so access to its
 slots passes the access barrier.
 
-Identity classes may define additional equality within the identity branch by overriding = and
-hash; this never changes allocation identity. The default = is identity. objectId answers my stable numeric object ID (spec §2.1; ADR-001; ADR-021 D.3, slice WS-A11.1):
+I hold the defaults of = and hash, identity and the identity hash. My subclasses may define an
+additional equality within the identity branch by overriding both, equal objects with equal hashes;
+this never changes allocation identity. Such an = decides between two identity objects alone: with
+a value on either side = is false, and no method runs (§1.7.4). objectId answers my stable numeric object ID (spec §2.1; ADR-001; ADR-021 D.3, slice WS-A11.1):
 assigned when first observed, the same ever after and across collections and a save and restore
 of the image; a value, having no allocation identity, has none."
 Class {
@@ -12,6 +14,23 @@ Class {
 	#superclass : #Object,
 	#category : 'Kernel-Objects'
 }
+
+{ #category : #comparing }
+IdentityObject >> = anObject [
+	"The default equality of two identity objects: identity (§1.7.4). A subclass that overrides me
+	overrides hash too. Sent only with an identity object: = with a value is false, and ~= is the
+	negation of my answer, both the runtime's."
+	<primitive: #semanticEqual>
+	self primitiveFailed
+]
+
+{ #category : #comparing }
+IdentityObject >> hash [
+	"The default hash: the definitive identity hash (§2.2), stable across relocation and image save.
+	Equal objects answer equal hashes, so a subclass that overrides = overrides me."
+	<primitive: #semanticHash>
+	self primitiveFailed
+]
 
 { #category : #testing }
 IdentityObject >> isValue [

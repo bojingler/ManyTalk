@@ -112,6 +112,12 @@ pub enum FaultCompletion {
     Discard,
     /// The faulting bytecode was a non-local return: return the value locally from the block.
     BlockReturn,
+    /// No fault: a send of `~=` between two identity objects, which is the negation of the answer
+    /// of `=` (§1.7.4). The frame lies below the send of `=`, whatever answers it — a method's
+    /// return, a primitive, a parked send issued again, a resumed signal —, and pushes the
+    /// negation; an answer that is neither `true` nor `false` signals an `Error` in the frame's
+    /// place, in the sender of `~=` (`Interpreter::negated_equality`).
+    Negate,
 }
 
 /// Why a process is terminated by an unwind to the bottom of its stack.
@@ -192,7 +198,8 @@ pub enum NativeKind {
     /// unwind continues with the pending transfer. Decrements the cancellation mask on discard.
     UnwindContinue(Pending),
     /// Pushed before the runtime signals an exception from the middle of a bytecode; completes
-    /// the bytecode's stack effect with the resumption value.
+    /// the bytecode's stack effect with the resumption value. With [`FaultCompletion::Negate`],
+    /// pushed below the send of `=` that decides a `~=`; completes it with the negated answer.
     AfterFault(FaultCompletion),
     /// A native `allocateDuring:`: restores the allocation-domain stack to `depth` on every
     /// exit (`RuntimeCleanup` hook).

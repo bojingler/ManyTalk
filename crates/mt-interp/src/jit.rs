@@ -654,7 +654,12 @@ struct Rt<'a, M> {
 impl<M: Mode> Rt<'_, M> {
     /// The selector and the lookup class of the top frame's send `kind` (`exec`'s reading of the
     /// instructions).
-    fn selector(&self, process: &Process, kind: SendKind) -> Result<(Oop, Option<Oop>), VmError> {
+    fn selector(
+        &self,
+        process: &Process,
+        kind: SendKind,
+        arity: usize,
+    ) -> Result<(Oop, Option<Oop>), VmError> {
         let heap = &*self.heap;
         let fi = process.top_index().ok_or(VmError::NotRunnable)?;
         let frame = process.frames[fi];
@@ -671,10 +676,12 @@ impl<M: Mode> Rt<'_, M> {
                 };
                 let class = rt_slot(heap, home_method, method::CLASS)?;
                 let superclass = rt_slot(heap, class, class_object::SUPERCLASS)?;
-                if superclass.is_null() || superclass == self.interp.nil {
-                    return Err(VmError::Layout("super send from a root class"));
-                }
-                Ok((selector, Some(superclass)))
+                let lookup_class = if superclass.is_null() || superclass == self.interp.nil {
+                    self.interp.rootless_super(heap, process, selector, arity)?
+                } else {
+                    Some(superclass)
+                };
+                Ok((selector, lookup_class))
             }
             SendKind::Special(s) => {
                 let selectors = special(heap, self.interp, special_objects::SPECIAL_SELECTORS)?;
@@ -728,7 +735,7 @@ impl<M: Mode> Runtime for Rt<'_, M> {
     fn send(&mut self, process: &mut Process, kind: SendKind, arity: u32) -> SendOutcome {
         // `exec`'s `send`, `superSend` and `sendSpecial` past their polls: the selector, the send
         // through the interpreter's prelude, lookup and activation, then the yield request.
-        let (selector, lookup_class) = match self.selector(process, kind) {
+        let (selector, lookup_class) = match self.selector(process, kind, arity as usize) {
             Ok(found) => found,
             Err(e) => {
                 self.result = Some(Step::Error(e));
