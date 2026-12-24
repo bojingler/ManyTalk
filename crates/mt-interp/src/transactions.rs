@@ -1519,6 +1519,22 @@ impl<const CHAIN: bool> AccessMode for AttemptAccess<'_, CHAIN> {
             }
         }
     }
+
+    /// §3.4.1, ADR-018's amendment on sub-leases of a storage: the same for an access under a grant
+    /// over a shared storage, whose cells carry no version — the holder's, or a closed child's.
+    fn takes_cells_back(
+        &mut self,
+        tables: &SharedTables,
+        heap: &Heap,
+        position: u64,
+    ) -> Result<(), Conflict> {
+        match self.attempt.as_deref_mut() {
+            Some(attempt) if position > attempt.rv && !chain_record::<CHAIN>(attempt) => {
+                tx(attempt).extend_past(tables, heap, position)
+            }
+            _ => Ok(()),
+        }
+    }
 }
 
 /// The step that began or ended an attempt answers [`Step::ModeSwitch`] where it would have
@@ -3233,7 +3249,8 @@ impl Interpreter {
     /// `exception`, its reconstruction, at the `atomicNested:` send, and that signal still runs:
     /// the exception is recorded as reconstructed at an abort boundary, and its `signal` stands on
     /// the continuation [`signal_existing`](Self::signal_existing) pushed. The same exception
-    /// signalled again by the program stands on the program's own frame.
+    /// signalled again by the program stands on the program's own frame, unless it is signalled
+    /// again while that first signal still runs (by a handler's selection predicate, say).
     fn signalled_by_an_abort(&self, process: &Process, exception: Oop, boundary: usize) -> bool {
         self.non_resumable_kind(exception) == Some(NonResumable::Boundary)
             && process.frames[boundary + 1..].windows(2).any(|pair| {
@@ -4241,7 +4258,14 @@ impl Interpreter {
             RetryWait::Grants { storage, op } => {
                 if let Some(hook) = self.retry_wait {
                     match hook(self, heap, process, storage, op) {
-                        Ok(Some(reason)) => return Step::Parked(reason),
+                        // Registered among the storage's retry waiters, it keeps nobody waiting:
+                        // the holder of the ordinary grant may need a transaction-local grant
+                        // before it settles, over a footprint this transaction waited for before
+                        // (ADR-020 I.5).
+                        Ok(Some(reason)) => {
+                            self.release_pending(process);
+                            return Step::Parked(reason);
+                        }
                         Ok(None) => {}
                         Err(e) => return Step::Error(e),
                     }

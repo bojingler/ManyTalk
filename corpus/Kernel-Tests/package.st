@@ -244,13 +244,20 @@ Slice WS-K100 (the size audit's F25) adds HashedWalkTest: the hash tables' one w
 every hashed collection's enumerations, of the parallel operations and of an exported description,
 and changes during a walk; HashedFillFixture holds the fillings mt-interp's tests/image.rs counts.
 Slices WS-EN and WS-CX add CleanupCancellationTest, a cancellation and the cleanup of ensure:, with
-CleanupCancellationActor, whose turn is cancelled.
+CleanupCancellationActor, whose turn is cancelled, and PrimitiveValueFixture, a cleanup that is no
+block.
 Slice WS-RA adds AuthorityReturnTest, storage that comes back while a transaction's attempt runs,
 with AuthorityReturnActor, whose turn runs such an attempt.
 Slice WS-RG adds SelectedRegionTest: allocation under a selected owned region that is sealed or was
 handed over; and TestRunnerRegionFixture, tests that end inside such a selection, for TestRunnerTest.
+DynamicBindingTest holds that value:during: restores the binding on every exit; for it and for
+SelectedRegionTest BindingCancelledFixture and SelectionCancelledFixture place a cancellation between
+the binding, or the selection, and the block.
 Slice WS-EQ adds ValueComparisonTest: = and == of values whose parts are shared on 200 levels or
 nest 30000 deep, in children and as the keys of collections too.
+SequentialRegrantTest holds for whom a lending in input order inside a transaction waits before it
+grants its next member the footprint (ADR-020's amendment on whom a regrant waits for).
+CopyRangeTest copies ranges at the edges of every kind of sequence and far beyond them.
 Kernel packages never require SUnit; this
 package does, so it loads after the kernel and the system."
 Package { #name : #'Kernel-Tests', #requires : [ #SUnit, #'Kernel-Text' ] }

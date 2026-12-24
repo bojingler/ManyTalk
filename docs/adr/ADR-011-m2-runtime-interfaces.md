@@ -702,7 +702,7 @@ referents (F-34.3-038), reflection sees only the imported bindings (F-34.3-041).
 
 The one difference between the two constructions is `reject_nlr`: safe-callable construction
 rejects a lexical non-local return (§6.9.6); boundary invocation does not. A `^` executed in the
-child finds a frame whose `home` is null and therefore `HomeStatus::Dead` → `CannotReturn` in the
+child finds a frame whose `home` is `nil` and therefore `HomeStatus::Dead` → `CannotReturn` in the
 child (§6.8.8; F-34.3-042 "after successful capture import"). `self` is an immutable binding
 like any other: a process-owned receiver fails validation (F-34.3-034, E-33.6-09).
 
@@ -3129,7 +3129,8 @@ ADR-019 (M5's runtime interfaces, Proposed; its questions decided by the adminis
   re-sending, which would repeat the effect (ADR-019 P).
 - **B.2 and B.3**: a FIFO access queue's entry leaves with its `AccessWait` frame on every exit, so
   "wakers never need to remove entries" holds for `WaitList`s only; a grant's return wakes the
-  queue's head and the attempts that wait on the grant (ADR-019 I.2, I.3).
+  first access in the queue whose wait it has ended and the attempts that wait on the grant
+  (ADR-019 I.2 with its amendment on the waiting accesses' turn, I.3).
 - **"Quiescence (ADR-002)"**: for a registration or a grant over a shared region, the installation
   and the parked processes' flush run inside the round, before its release, instead of the flush
   after it (ADR-019 J.6).
@@ -3962,7 +3963,10 @@ join that abandons after a doom — ends the hold without a re-arrival, its entr
   count by the entries it took. The interpreter calls it where a wait resumes and the
   cancellation is delivered — the `Resend`, `ReExecute` and `Level0Checkpoint` frames, through
   `exec::safepoint_at_wait` — before the unwinding runs any `ensure:` block. A process is listed
-  for the one wait it parked at, so every entry naming it is that wait's.
+  for the one wait it parked at, so every entry naming it is that wait's. *Since then
+  `Interpreter::withdraw_wait` takes back in the same place whatever else a cancelled wait leaves
+  behind: a sender's place at a mailbox (ADR-017 B.5), the registrations for a transaction-local
+  grant (ADR-020 I.5) and the reason of the wait.*
 - **The re-arrival.** The arrival and the name's holder stay recorded: a process that arrives at
   the name again from an `ensure:` block is the holder's re-arrival, as before, held until the
   release, and `reach` now lists it again when its entry was withdrawn (a re-arrival used to find
@@ -4697,3 +4701,35 @@ held, and two at a turn — fail at 400 seeds without the slice and pass with it
 with `--level0`. The soak list at 100 seeds, in all three modes, has one failure left, a test's: a
 tool session's test took `inTransaction` from a row whose process was out of its slot at that look.
 It and two that look the same way now repeat the look until the row shows it.
+
+## Amendment (2026-12-24): the body of a child has no home
+
+**The defect.** D.1's entry activation, `activate_safe_callable`, is a block's frame without a
+closure. It left the frame's `home` at `Oop::NULL`, which says "a method's frame, its own home", so
+that `materialise` made the body's own context the home of the blocks made in it. A `^` in such a block
+found that home alive and returned to it: the child ended with the value (§6.8.8 "Boundary invocation
+does not rehome a block's non-local returns"). A `^` in the body itself read the frame's empty home
+and signalled `CannotReturn`, which is what the tests asked. It was so from the first interpreter on.
+
+**The rule.** A block's frame names its home, or `nil` where it has none; `Oop::NULL` stands for a
+method's frame alone. The entry activation sets `nil`, and `activate_block` does for a closure without
+an outer context. `home_status` reads `nil` as dead; `materialise` hands it on as `HOME`, as the
+contexts of an imported environment always had it. `materialise` asserts the rule in debug builds and
+does no more work than before.
+
+**Which activations this concerns.** Futures and tasks, forks, the invocations and the members of
+parallel collections and reductions, and a safe callable invoked in its own process, whose block has no
+`^` (§6.9.6). Every other block the runtime starts — a handler, a cleanup, the block of a transaction,
+a scope or a commit action — is a closure and has its maker's home; an actor's turn, its initializer
+and a doit are methods. Compiled code has no rule of its own: a `^` leaves to the interpreter.
+
+**What a program sees.** `CannotReturn` in the child at such a `^`; `Context >> home` answers `nil` for
+the body and its blocks, `isBlockContext` true.
+
+**Images.** The format is unchanged. No image holds a block with a `^` made in a child: the build
+refuses to save an actor that holds a child's storage. A context of a safe callable's body that an
+older build saved names itself as its home; `Context >> home` answers it, and no return reaches it,
+since its process has ended.
+
+**Tests.** `ChildReturnTest`, and F-34.3-042's test for a nested block; each test of a `^` in a child
+fails without the change.

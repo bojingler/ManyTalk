@@ -124,7 +124,7 @@ use range_index::{RangeIndex, RangeNode};
 use crate::context::{Access, AuthorityContext};
 use crate::tables::{
     AuthorityTables, Domain, FootprintId, FootprintKind, IdHasher, Principal, RegionId,
-    SubdivisionId,
+    ReturnPositions, SubdivisionId,
 };
 use crate::tm::{Decided, Decider};
 
@@ -252,6 +252,12 @@ pub struct Grant {
     /// its return resumes from (B.5); 0 otherwise — a transaction-local exclusive grant over a
     /// storage leaves its orecs alone (ADR-020 I.3).
     pub saved_version: u64,
+    /// For an exclusive grant over a shared storage: where on the version clock the ordinary
+    /// grants its holder lent on over the same cells last returned (§3.4.1; ADR-018's amendment on
+    /// sub-leases of a storage). The holder's cells are `Granted`, a state without a version, so an
+    /// attempt of the holder, or of a closed child it lent them to, learns of such a return here
+    /// ([`AuthorityTables::storage_returned_since`]). A subdivision keeps its own positions.
+    pub returned: ReturnPositions,
     /// The position of a transaction-compatible operation a transaction-local grant is held for
     /// (ADR-020 D.3: "position j", decided from the grant's holder): the decider of a verdict the
     /// grant gives another execution of its transaction ([`Grant::family_decider`]). `None` for an
@@ -444,6 +450,16 @@ struct Met {
     family: Option<(usize, Decider)>,
     /// A pending count holding a transaction-local request back (ADR-020 I.5).
     pending: Option<(usize, PendingKey)>,
+}
+
+/// Which rule an acceptance meets the pending counts by (ADR-020 I.5).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Acceptance {
+    /// A plan's: a count it does not outrank refuses it ([`AuthorityTables::pending_conflict`]).
+    Plan,
+    /// The grant of a sequential lending to its next member
+    /// ([`AuthorityTables::pending_regrant`]).
+    Regrant,
 }
 
 /// Plans of at most this many requests are checked pair by pair, as every plan was before
@@ -670,8 +686,8 @@ pub enum AccessDependency {
     /// The holders of the ordinary grants that suspend the access (for a grant held by an
     /// operation's pid block, its first pid), in grant order: a known edge to each.
     Holders(Vec<Pid>),
-    /// No grant suspends the access itself; it waits for its turn behind the queue's head,
-    /// this process (FIFO, §4.14.2): a known edge to it.
+    /// No grant suspends the access itself; it waits for its turn behind this process, whose
+    /// earlier access none suspends either (§4.14.2): a known edge to it.
     Behind(Pid),
     /// Nothing known: the access is about to proceed, or no longer queued.
     Unknown,
@@ -1064,6 +1080,12 @@ fn suspends(g: &Grant, pid: u64, op: Access) -> bool {
     }
 }
 
+/// Whether `ctx` holds grant `g`: as its holder or a pid of its block, with the lease in its
+/// context.
+fn holds_in(g: &Grant, ctx: &AuthorityContext) -> bool {
+    g.holds(ctx.pid) && ctx.leases.contains(&g.lease)
+}
+
 /// Which live grants a decision of the slow path consults (ADR-019 F.3, slice WS-A9.3; ADR-020
 /// I.1, D.3, slice WS-A10.1): the classification of a refusal asks the decision again over fewer
 /// grants, in D.3's order of the reasons.
@@ -1355,19 +1377,26 @@ impl AuthorityTables {
         issuer: &AuthorityContext,
         requests: &mut [GrantRequest],
     ) -> Decided<Result<(), GrantRefusal>> {
-        match self.validate_plan(issuer, requests, &mut PlanScratch::default()) {
+        match self.validate_plan(
+            issuer,
+            requests,
+            Acceptance::Plan,
+            &mut PlanScratch::default(),
+        ) {
             Ok(()) => Decided::new(Ok(()), Decider::Own),
             Err((refusal, decider)) => Decided::new(Err(refusal), decider),
         }
     }
 
     /// The verdict of [`validate_grants`](Self::validate_grants) with the decider of a refusal;
-    /// `scratch` is the room of a large plan's pairwise check (a fresh one, or the table's that
+    /// `acceptance` says which rule meets the pending counts, and `scratch` is the room of a large
+    /// plan's pairwise check (a fresh one, or the table's that
     /// [`reserve_grants`](Self::reserve_grants) secured for the acceptance).
     fn validate_plan(
         &self,
         issuer: &AuthorityContext,
         requests: &mut [GrantRequest],
+        acceptance: Acceptance,
         scratch: &mut PlanScratch,
     ) -> Result<(), (GrantRefusal, Decider)> {
         let principal = Principal::of(issuer);
@@ -1403,7 +1432,7 @@ impl AuthorityTables {
                     Decider::Own,
                 ));
             }
-            self.compatible_with_live(issuer, request, i, &mut met)?;
+            self.compatible_with_live(issuer, request, i, acceptance, &mut met)?;
         }
         // ADR-020 D.3's order: another transaction's grant, then a family grant, then a count.
         if let Some((i, lease)) = met.external {
@@ -1670,13 +1699,15 @@ impl AuthorityTables {
     /// for an independent refusal with its decider; otherwise the first transaction-local
     /// conflict of each kind is noted in `met` — another transaction's grant, a family grant with
     /// its decider (ADR-020 I.1, D.3), and for a transaction-local request a pending count that
-    /// holds it back (I.5) — for [`validate_plan`](Self::validate_plan) to answer once every
-    /// request passed every independent check.
+    /// holds it back by the rule of `acceptance` (I.5) — for
+    /// [`validate_plan`](Self::validate_plan) to answer once every request passed every independent
+    /// check.
     fn compatible_with_live(
         &self,
         issuer: &AuthorityContext,
         request: &GrantRequest,
         i: usize,
+        acceptance: Acceptance,
         met: &mut Met,
     ) -> Result<(), (GrantRefusal, Decider)> {
         // A whole-region borrow would cover the fresh storage of the default allocation leases
@@ -1735,7 +1766,13 @@ impl AuthorityTables {
         // transaction-local request meets it whether or not a grant still covers the footprint.
         if met.pending.is_none()
             && let Some(age) = request.class.age()
-            && let Some(key) = self.pending_conflict(&request.coverage, age)
+            && let Some(key) = match acceptance {
+                Acceptance::Plan => self.pending_conflict(&request.coverage, age),
+                Acceptance::Regrant => match self.pending_regrant(&request.coverage, age) {
+                    PendingRegrant::Proceed => None,
+                    PendingRegrant::Doom(key) | PendingRegrant::Wait(key) => Some(key),
+                },
+            }
         {
             met.pending = Some((i, key));
         }
@@ -1870,6 +1907,36 @@ impl AuthorityTables {
         requests: &mut [GrantRequest],
         leases: &[LeaseIdx],
     ) -> Result<(), GrantRefusal> {
+        self.install_accepted(issuer, requests, leases, Acceptance::Plan)
+    }
+
+    /// [`install_grants`](Self::install_grants) for the grant that a sequential lending passes to
+    /// its next member (§4.16.4: "the grant to each invocation has its own acceptance point"): the
+    /// pending counts are met by the rule of a regrant
+    /// ([`pending_regrant`](Self::pending_regrant)).
+    pub fn install_regrant(
+        &mut self,
+        issuer: &AuthorityContext,
+        request: &mut GrantRequest,
+        lease: LeaseIdx,
+    ) -> Result<(), GrantRefusal> {
+        self.install_accepted(
+            issuer,
+            std::slice::from_mut(request),
+            &[lease],
+            Acceptance::Regrant,
+        )
+    }
+
+    /// The acceptance of [`install_grants`](Self::install_grants) and
+    /// [`install_regrant`](Self::install_regrant).
+    fn install_accepted(
+        &mut self,
+        issuer: &AuthorityContext,
+        requests: &mut [GrantRequest],
+        leases: &[LeaseIdx],
+        acceptance: Acceptance,
+    ) -> Result<(), GrantRefusal> {
         assert_eq!(
             requests.len(),
             leases.len(),
@@ -1877,7 +1944,7 @@ impl AuthorityTables {
         );
         // The validation once more, a large plan's pairwise check in the room step 2 reserved.
         let mut scratch = std::mem::take(&mut self.grants.scratch);
-        let validated = self.validate_plan(issuer, requests, &mut scratch);
+        let validated = self.validate_plan(issuer, requests, acceptance, &mut scratch);
         self.grants.scratch = scratch;
         validated.map_err(|(refusal, _)| refusal)?;
         // Nothing grows when step 2 reserved for these requests; an acceptance over the same
@@ -1896,6 +1963,7 @@ impl AuthorityTables {
                 region: request.region,
                 footprint: request.footprint,
                 saved_version: 0,
+                returned: ReturnPositions::default(),
                 held_for: None,
             };
             if matches!(request.class, GrantClass::TransactionLocal(_)) {
@@ -1989,11 +2057,11 @@ impl AuthorityTables {
         }
         // §3.4.1, ADR-019 C.2: the issuer, which may run an attempt now, gets back the right to
         // write, and to read unless the grant left it that. A transaction-local grant returns
-        // within its family, whose order covers it. A grant over shared cells records nothing: an
-        // exclusive one's return releases its cells above the clock (B.5), but a sub-lease's
-        // return to the holder of an exclusive grant does not — the holder's cells are `Granted`,
-        // which carries no version —, a case ADR-019's amendment names as not covered. Under the
-        // write lock, before anyone finds the grant gone.
+        // within its family, whose order covers it. A grant over shared cells records its return
+        // only for the holder of the exclusive grant it was lent on from, whose cells are
+        // `Granted`, a state without a version; for everyone else an exclusive one's return
+        // releases the cells above the clock (B.5). Under the write lock, before anyone finds the
+        // grant gone.
         if grant.class == GrantClass::Ordinary {
             for_each_part(&grant.coverage, &mut |part| match *part {
                 Coverage::Subtree(sub) | Coverage::Fresh(sub) | Coverage::Range { sub, .. } => {
@@ -2001,6 +2069,9 @@ impl AuthorityTables {
                 }
                 Coverage::Union(_) | Coverage::SharedCells { .. } => {}
             });
+            if let Some(outer) = self.outer_storage_grant(&grant) {
+                outer.returned.record(grant.kind == LeaseKind::ReadOnly);
+            }
         }
         let mut part_no = 0;
         for_each_range(&grant.coverage, &mut |part| {
@@ -2020,6 +2091,46 @@ impl AuthorityTables {
             self.end_allocation_lease(lease);
         }
         Some(grant)
+    }
+
+    /// The live exclusive grant over a shared storage from which `grant`, a grant over the same
+    /// cells, was lent on (§4.15.2), if it was: its holder gets the cells back when `grant`
+    /// returns, and nobody else (§4.15.4, §4.16.1). A lease returns after everything lent on from
+    /// it, so the grant found for a returning one is the innermost exclusive grant left. One lookup;
+    /// allocates nothing.
+    pub fn outer_storage_grant(&self, grant: &Grant) -> Option<&Grant> {
+        let Coverage::SharedCells { .. } = grant.coverage else {
+            return None;
+        };
+        self.grants
+            .get(grant.parent?)
+            .filter(|outer| outer.kind == LeaseKind::Exclusive && outer.coverage == grant.coverage)
+    }
+
+    /// The newest clock position at which `op` over the cells of `storage` came back to the authority
+    /// `ctx` uses there ([`Grant::returned`]; §3.4.1): over every grant `ctx` holds, of either
+    /// kind, and every grant outside it, since a grant within a transaction stands under an
+    /// ordinary one, whose cells came back to the transaction as a whole (§16.7.2). 0 when nothing
+    /// was lent on and returned, and for a context that holds no grant, whose accesses meet
+    /// versioned cells. Allocates nothing.
+    pub fn storage_returned_since(&self, ctx: &AuthorityContext, storage: Oop, op: Access) -> u64 {
+        let mut newest = 0;
+        for &lease in self.grants.of_shared() {
+            let over = |g: &&Grant| matches!(g.coverage, Coverage::SharedCells { storage: s } if s == storage);
+            let mut at = self
+                .grants
+                .get(lease)
+                .filter(over)
+                .filter(|g| holds_in(g, ctx));
+            while let Some(grant) = at {
+                newest = newest.max(grant.returned.since(op));
+                at = grant
+                    .parent
+                    .and_then(|outer| self.grants.get(outer))
+                    .filter(over);
+            }
+        }
+        newest
     }
 
     /// Whether a lease of `ctx` covers some of the storage of `target` (tagged `tag`, identity
@@ -2058,13 +2169,14 @@ impl AuthorityTables {
     /// Whether `ctx` may perform `op` on the cells of shared storage `storage` while grants live
     /// over it (ADR-018 B.5; §4.15.4–4.15.6, F-34.3-018): with an exclusive grant only its holder
     /// reaches the cells — the manager included, everyone else is refused — and a holder of a
-    /// read-only sub-lease of it may read; with read-only grants everyone reads and nobody
-    /// writes. A refusal is [`Suspended`](crate::AccessFault::Suspended) (ADR-019 I.1,
-    /// `AccessSuspended`) before any cell is touched: the authority to access the cells is the
-    /// `SharedReference`, a bearer capability whose mode the primitive checked first, so a
-    /// refusal here is always a live grant's suspension. The shared primitives ask only when the
-    /// storage's `STATE` records a grant. A refusal by transaction-local grants alone is a
-    /// suspension here too; [`shared_verdict`](Self::shared_verdict) tells it apart (ADR-019 F.3).
+    /// read-only sub-lease of it may read; where the holder lent it on exclusively, the innermost
+    /// holder alone reaches them; with read-only grants everyone reads and nobody writes. A
+    /// refusal is [`Suspended`](crate::AccessFault::Suspended) (ADR-019 I.1, `AccessSuspended`)
+    /// before any cell is touched: the authority to access the cells is the `SharedReference`, a
+    /// bearer capability whose mode the primitive checked first, so a refusal here is always a
+    /// live grant's suspension. The shared primitives ask only when the storage's `STATE` records
+    /// a grant. A refusal by transaction-local grants alone is a suspension here too;
+    /// [`shared_verdict`](Self::shared_verdict) tells it apart (ADR-019 F.3).
     pub fn shared_access(
         &self,
         ctx: &AuthorityContext,
@@ -2141,41 +2253,89 @@ impl AuthorityTables {
         op: Access,
         consulted: Consulted,
     ) -> bool {
-        let over =
-            |g: &&Grant| matches!(g.coverage, Coverage::SharedCells { storage: s } if s == storage);
-        let live: Vec<&Grant> = self
-            .grants
-            .of_shared()
-            .iter()
-            .filter_map(|&l| self.grants.get(l))
-            .filter(over)
-            .filter(|g| consulted.consults(g, ctx))
-            .collect();
-        let held = |g: &Grant| g.holds(ctx.pid) && ctx.leases.contains(&g.lease);
-        match live.iter().find(|g| g.kind == LeaseKind::Exclusive) {
-            Some(exclusive) => {
-                let lent_on = live
-                    .iter()
-                    .any(|g| g.parent == Some(exclusive.lease) && suspends(g, ctx.pid, op));
-                if held(exclusive) && !lent_on {
-                    return true;
-                }
-                // A read-only sub-lease of the exclusive grant reads.
-                let reader = live
-                    .iter()
-                    .any(|g| g.kind == LeaseKind::ReadOnly && g.parent.is_some() && held(g));
-                op == Access::Read && reader
-            }
-            None => !(op == Access::Write && !live.is_empty()),
-        }
+        self.suspending_among(ctx, storage, op, consulted)
+            .next()
+            .is_none()
+    }
+
+    /// The live grants over `storage` that suspend the queued access `waiting` of another process
+    /// (§4.14.2; ADR-019 I.2): the rule of [`shared_access`](Self::shared_access) for what that
+    /// process itself holds. A parked process keeps the leases it had when it queued, so the
+    /// tables' record of its grants says what its context would. Allocates nothing: a return and
+    /// the end of a wait ask it.
+    fn suspending_waiting(
+        &self,
+        storage: Oop,
+        waiting: &AccessTicket,
+    ) -> impl Iterator<Item = &Grant> {
+        let pid = waiting.pid.0;
+        self.suspending(storage, waiting.op, pid, |_| true, move |g| g.holds(pid))
+    }
+
+    /// Whether the wait of the queued access `waiting` has ended: no grant of the kind it waits
+    /// for suspends it any more ([`AccessTicket::local`]). It may be admitted. It may also be
+    /// suspended by a grant of the other kind, which it has not looked at: an ordinary grant that
+    /// was accepted while it waited for a transaction-local one, under which `at:put:` signals
+    /// `AccessSuspended` ("it may succeed, or fail for an independently valid reason", §4.16.6) and
+    /// `awaitAt:put:` waits on; or a transaction-local grant that outlives the ordinary ones, for
+    /// which it registers in the storage's pending count (ADR-020 I.5).
+    fn wait_has_ended(&self, storage: Oop, waiting: &AccessTicket) -> bool {
+        let pid = waiting.pid.0;
+        !self
+            .suspending_waiting(storage, waiting)
+            .any(|g| match waiting.local {
+                true => g.is_external_local(pid, None),
+                false => g.class == GrantClass::Ordinary,
+            })
+    }
+
+    /// The access whose turn it is among those that wait in `storage`'s queue, to be woken: the
+    /// first one, in the order in which they began waiting, whose wait has ended (§4.14.2; ADR-019
+    /// I.2, F.3). It looks again: it performs, fails for an independent reason, or waits on for a
+    /// grant of the other kind, and in each case passes the turn on. An access that a grant it
+    /// waits for still suspends has no turn and holds nobody up.
+    ///
+    /// Whoever may have changed the answer asks under the write lock of the change and wakes the
+    /// process after it: a return ([`remove_grant`](Self::remove_grant)), a ticket that leaves
+    /// ([`leave_access_queue`](Self::leave_access_queue)), and a woken access that waits on. An
+    /// acceptance ends no wait, so it need not ask. ADR-019's amendment on the turn lists every
+    /// event. So at any time the access whose turn it is, or one before it that will pass the turn
+    /// on, has been woken since it last looked, and none is forgotten.
+    ///
+    /// Allocates nothing. One load while no queue lives; else it asks, for each access up to the
+    /// one it answers, the storage grants of the session.
+    pub fn next_access_to_wake(&self, storage: Oop) -> Option<AccessTicket> {
+        self.access_queues
+            .waiting_for(storage)
+            .find(|waiting| self.wait_has_ended(storage, waiting))
+            .copied()
+    }
+
+    /// The first access, in the order in which they began waiting, of those in `storage`'s queue
+    /// that the live grants admit: the one that an admitted access waits for when it began to wait
+    /// earlier (§4.14.2; ADR-019 I.2). Allocates nothing.
+    fn next_admitted_access(&self, storage: Oop) -> Option<AccessTicket> {
+        self.access_queues
+            .waiting_for(storage)
+            .find(|waiting| self.suspending_waiting(storage, waiting).next().is_none())
+            .copied()
+    }
+
+    /// Whether the queued access `ticket` of `queue`, which the live grants admit, waits its turn:
+    /// an earlier one that they admit as well has not proceeded yet (§4.14.2; ADR-019 I.2).
+    pub fn waits_its_turn(&self, queue: AccessWaitIdx, ticket: u64) -> bool {
+        let first = (self.access_queues.storage(queue))
+            .and_then(|storage| self.next_admitted_access(storage));
+        debug_assert!(
+            first.is_some_and(|first| first.ticket <= ticket),
+            "the tables' record of a waiting process's grants admits what its context does"
+        );
+        first.is_some_and(|first| first.ticket < ticket)
     }
 
     /// The live grants over `storage` that suspend `op` by `ctx` (ADR-018 B.5; ADR-019 I.2,
-    /// I.4): empty exactly when [`shared_access`](Self::shared_access) admits the access. Under
-    /// an exclusive grant: for its holder, the sub-leases of it that suspend the holder; for
-    /// anyone else the grant itself — and every read-only grant for a write —, unless a
-    /// read-only sub-lease of it held by `ctx` admits a read. Without one: every read-only grant
-    /// for a write, nothing for a read. Allocates the answer (the waiting forms and the
+    /// I.4): empty exactly when [`shared_access`](Self::shared_access) admits the access, which
+    /// asks the same function, `suspending_among`. Allocates the answer (the waiting forms and the
     /// diagnostics ask, never a settlement).
     pub fn suspending_grants(
         &self,
@@ -2183,42 +2343,74 @@ impl AuthorityTables {
         storage: Oop,
         op: Access,
     ) -> Vec<&Grant> {
-        let live: Vec<&Grant> = self
-            .grants
-            .of_shared()
-            .iter()
-            .filter_map(|&l| self.grants.get(l))
-            .filter(|g| matches!(g.coverage, Coverage::SharedCells { storage: s } if s == storage))
-            .collect();
-        let held = |g: &Grant| g.holds(ctx.pid) && ctx.leases.contains(&g.lease);
-        match live
-            .iter()
-            .copied()
-            .find(|g| g.kind == LeaseKind::Exclusive)
-        {
-            Some(exclusive) if held(exclusive) => live
+        self.suspending_among(ctx, storage, op, Consulted::All)
+            .collect()
+    }
+
+    /// The grants over `storage`, of those `consulted` names, that suspend `op` by `ctx`: the rule
+    /// ([`suspending`](Self::suspending)) as [`shared_access`](Self::shared_access) and
+    /// [`suspending_grants`](Self::suspending_grants) ask it, for the leases in the context.
+    fn suspending_among<'a>(
+        &'a self,
+        ctx: &AuthorityContext,
+        storage: Oop,
+        op: Access,
+        consulted: Consulted,
+    ) -> impl Iterator<Item = &'a Grant> {
+        self.suspending(
+            storage,
+            op,
+            ctx.pid,
+            move |g| consulted.consults(g, ctx),
+            move |g| holds_in(g, ctx),
+        )
+    }
+
+    /// The grants over `storage`, of those `consults` names, that suspend `op` by the process
+    /// `pid`, which holds the ones `held` names: the one rule of every question about a lent
+    /// storage. Allocates nothing.
+    ///
+    /// Exclusive grants over one storage are nested, each lent on from the one outside it
+    /// (§4.15.2). What the accessor holds decides first (§4.15.4: an exclusive lease authorizes
+    /// reads and writes within its footprint): for the holder of an exclusive grant, only what
+    /// was lent on from it suspends an access, however many grants enclose it. For anyone else
+    /// every exclusive grant does, the outermost one included, which returns last — and every
+    /// read-only grant for a write —, unless a read-only sub-lease held by `ctx` admits a read.
+    /// Without an exclusive grant every read-only grant suspends a write and nothing a read.
+    fn suspending(
+        &self,
+        storage: Oop,
+        op: Access,
+        pid: u64,
+        consults: impl Fn(&Grant) -> bool + Copy,
+        held: impl Fn(&Grant) -> bool + Copy,
+    ) -> impl Iterator<Item = &Grant> {
+        let live = move || {
+            self.grants
+                .of_shared()
                 .iter()
-                .copied()
-                .filter(|g| g.parent == Some(exclusive.lease) && suspends(g, ctx.pid, op))
-                .collect(),
-            Some(exclusive) => {
-                let reader = live
-                    .iter()
-                    .any(|g| g.kind == LeaseKind::ReadOnly && g.parent.is_some() && held(g));
-                if op == Access::Read && reader {
-                    return Vec::new();
-                }
-                live.iter()
-                    .copied()
-                    .filter(|g| {
-                        g.lease == exclusive.lease
-                            || (op == Access::Write && g.kind == LeaseKind::ReadOnly)
-                    })
-                    .collect()
+                .filter_map(|&l| self.grants.get(l))
+                .filter(
+                    move |g| matches!(g.coverage, Coverage::SharedCells { storage: s } if s == storage),
+                )
+                .filter(move |g| consults(g))
+        };
+        let exclusive = |g: &Grant| g.kind == LeaseKind::Exclusive;
+        let holder = live().any(|g| exclusive(g) && held(g));
+        let reader = op == Access::Read
+            && live().any(|g| g.kind == LeaseKind::ReadOnly && g.parent.is_some() && held(g));
+        live().filter(move |g| {
+            if holder {
+                let from_mine = |lease| {
+                    self.grants
+                        .get(lease)
+                        .is_some_and(|outer| exclusive(outer) && held(outer))
+                };
+                g.parent.is_some_and(from_mine) && suspends(g, pid, op)
+            } else {
+                op == Access::Write || (exclusive(g) && !reader)
             }
-            None if op == Access::Write => live,
-            None => Vec::new(),
-        }
+        })
     }
 
     /// The at-once rule of a waiting access (ADR-019 I.2, F-34.3-217; §4.14.2): whether an
@@ -2244,10 +2436,11 @@ impl AuthorityTables {
     /// §31: "a waiting shared-storage access … as a known dependency on the holders of the
     /// ordinary grants that suspend it"): the holders of the ordinary grants that suspend it —
     /// judged with the leases over the storage that `pid` holds, as its own context would —;
-    /// when none suspends it and it waits for its turn behind the queue's head, the head;
+    /// when none suspends it and it waits for its turn behind an earlier access that none suspends
+    /// either, that one (`next_admitted_access`);
     /// [`AccessDependency::Unknown`] otherwise (about to proceed, or no longer queued). A
     /// transaction waiting at its retry point among the queue's retry waiters (I.3, WS-A9.2b)
-    /// depends on the holders alike, and never on the head: it holds no place in the FIFO.
+    /// depends on the holders alike, and never on another access: it holds no place in the FIFO.
     /// Diagnostics only: allocates.
     pub fn access_dependency(&self, queue: AccessWaitIdx, pid: Pid) -> AccessDependency {
         let queues = &self.access_queues;
@@ -2305,8 +2498,8 @@ impl AuthorityTables {
         if !holders.is_empty() {
             return AccessDependency::Holders(holders);
         }
-        match queues.head(queue) {
-            Some(head) if ticketed && head.pid != pid => AccessDependency::Behind(head.pid),
+        match self.next_admitted_access(storage) {
+            Some(first) if ticketed && first.pid != pid => AccessDependency::Behind(first.pid),
             _ => AccessDependency::Unknown,
         }
     }
@@ -3351,9 +3544,9 @@ mod tests {
             w.t.remove_grant(sub);
             w.t.remove_grant(exclusive);
             assert_eq!(
-                w.t.access_queue_head(storage),
+                w.t.next_access_to_wake(storage).map(|t| t.pid),
                 Some(Pid(9)),
-                "what a return wakes, read without allocating"
+                "whom a return wakes, found without allocating"
             );
         }
         assert_eq!(
@@ -3363,7 +3556,7 @@ mod tests {
         assert_eq!(
             w.t.access_dependency(queue, Pid(9)),
             AccessDependency::Unknown,
-            "the head proceeds"
+            "whose turn it is, proceeds"
         );
     }
 
@@ -3386,6 +3579,191 @@ mod tests {
             parent: None,
             manager: true,
         }]
+    }
+
+    #[test]
+    fn a_storage_lent_on_is_its_innermost_holders_and_waits_for_the_outermost_return() {
+        // §4.15.4–4.15.5, §4.16.1; ADR-018's amendment on sub-leases of a storage: 1 (the manager)
+        // lends to 7, 7 to 8, 8 to 9, exclusively, then 8 to 9 read-only. At every step, for every
+        // holder and a stranger: what is admitted, and that the suspending grants are empty exactly
+        // when it is and name the outermost grant for a stranger.
+        let mut w = world();
+        let storage = Oop::small_integer(500).unwrap();
+        let manager = w.owner.clone();
+        let lend = |w: &mut World, issuer: &AuthorityContext, kind, to, n| {
+            let mut requests = cells_request(w, storage, kind, to);
+            requests[0].delegation = Delegation::Partition;
+            requests[0].manager = n == 0;
+            w.install(issuer, requests, n).unwrap()[0]
+        };
+        // The pids whose reads, and whose writes, are admitted.
+        let admitted = |w: &World, contexts: &[AuthorityContext]| {
+            [Access::Read, Access::Write].map(|op| {
+                let mut pids = Vec::new();
+                for ctx in contexts {
+                    let suspending = w.t.suspending_grants(ctx, storage, op);
+                    let access = w.t.shared_access(ctx, storage, op);
+                    assert_eq!(suspending.is_empty(), access.is_ok(), "{} {op:?}", ctx.pid);
+                    if access.is_ok() {
+                        pids.push(ctx.pid);
+                    } else if ctx.pid == 20 {
+                        assert!(suspending.iter().any(|g| g.lease == lease(0)));
+                    }
+                }
+                pids
+            })
+        };
+        let mut contexts = vec![manager.clone(), holder(20, &w, &[])];
+        let outer = lend(&mut w, &manager, LeaseKind::Exclusive, 7, 0);
+        contexts.push(holder(7, &w, &[outer]));
+        assert_eq!(admitted(&w, &contexts), [vec![7], vec![7]]);
+        let middle = lend(&mut w, &contexts[2], LeaseKind::Exclusive, 8, 1);
+        contexts.push(holder(8, &w, &[middle]));
+        assert_eq!(admitted(&w, &contexts), [vec![8], vec![8]]);
+        let inner = lend(&mut w, &contexts[3], LeaseKind::Exclusive, 9, 2);
+        contexts.push(holder(9, &w, &[inner]));
+        assert_eq!(admitted(&w, &contexts), [vec![9], vec![9]]);
+        let names = |w: &World, ctx: &AuthorityContext| {
+            w.t.suspending_grants(ctx, storage, Access::Write)
+                .iter()
+                .map(|g| g.lease)
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(names(&w, &contexts[2]), [middle], "what it lent on itself");
+        let removed = w.t.remove_grant(inner).unwrap();
+        let outside = w.t.outer_storage_grant(&removed).map(|g| g.lease);
+        assert_eq!(outside, Some(middle), "whose marks come back");
+        assert_eq!(admitted(&w, &contexts), [vec![8], vec![8]]);
+        let reader = lend(&mut w, &contexts[3], LeaseKind::ReadOnly, 9, 3);
+        contexts[4] = holder(9, &w, &[reader]);
+        assert_eq!(admitted(&w, &contexts), [vec![8, 9], vec![]]);
+        // The positions of the returns, for the holder that lent on alone (§3.4.1): both rights
+        // after the exclusive one, the right to write after the read-only one.
+        let since = |w: &World, at: usize| {
+            [Access::Read, Access::Write]
+                .map(|op| w.t.storage_returned_since(&contexts[at], storage, op))
+        };
+        let [read, write] = since(&w, 3);
+        assert!(read > 0 && read == write);
+        assert_eq!([since(&w, 1), since(&w, 2)], [[0, 0]; 2]);
+        crate::tm::raise_clock(write + 5);
+        w.t.remove_grant(reader).unwrap();
+        let after = since(&w, 3);
+        assert!(after[0] == read && after[1] > write);
+        assert_eq!(admitted(&w, &contexts), [vec![8], vec![8]]);
+        let removed = w.t.remove_grant(middle).unwrap();
+        assert_eq!(
+            w.t.outer_storage_grant(&removed).map(|g| g.lease),
+            Some(outer)
+        );
+        assert_eq!(admitted(&w, &contexts), [vec![7], vec![7]]);
+        let removed = w.t.remove_grant(outer).unwrap();
+        assert!(w.t.outer_storage_grant(&removed).is_none());
+        assert_eq!(admitted(&w, &contexts).map(|pids| pids.len()), [5, 5]);
+    }
+
+    #[test]
+    fn a_wait_ends_with_the_grants_that_suspend_it_and_the_order_binds_the_admitted() {
+        // §4.14.2: "waiting accesses to the same storage proceed in the order in which they began
+        // waiting", and "the wait ends when the ordinary grants that suspend the access have
+        // returned". 1 lends to 7, 7 to 8, 8 to 9; a stranger, 7 and 8 wait, in this order, the
+        // one that has to wait longest first. Each return gives the turn to the one it admits, and
+        // a leaving ticket to the next one admitted. Everything a return or the end of a wait asks
+        // allocates nothing.
+        let mut w = world();
+        let storage = Oop::small_integer(502).unwrap();
+        let manager = w.owner.clone();
+        let lend = |w: &mut World, issuer: &AuthorityContext, kind, to, n| {
+            let mut requests = cells_request(w, storage, kind, to);
+            requests[0].delegation = Delegation::Partition;
+            requests[0].manager = n % 10 == 0;
+            let lease = w.install(issuer, requests, n).unwrap()[0];
+            (lease, holder(to, w, &[lease]))
+        };
+        let (outer, seven) = lend(&mut w, &manager, LeaseKind::Exclusive, 7, 0);
+        let (middle, eight) = lend(&mut w, &seven, LeaseKind::Exclusive, 8, 1);
+        let (inner, _) = lend(&mut w, &eight, LeaseKind::Exclusive, 9, 2);
+        let queued = |w: &mut World, pid, op| w.t.enqueue_access(storage, Pid(pid), op, false);
+        let (queue, stranger) = queued(&mut w, 20, Access::Write);
+        let (_, outer_holder) = queued(&mut w, 7, Access::Write);
+        let (_, middle_holder) = queued(&mut w, 8, Access::Read);
+        let (_, reader) = queued(&mut w, 21, Access::Read);
+        let turn = |w: &World| w.t.next_access_to_wake(storage).map(|t| t.pid.0);
+        let behind = |w: &World, pid| w.t.access_dependency(queue, Pid(pid));
+        assert_eq!(turn(&w), None, "every one is suspended");
+        let zone = mt_core::NoAllocZone::enter();
+        w.t.remove_grant(inner);
+        assert_eq!(turn(&w), Some(8), "the third of the queue");
+        assert!(!w.t.waits_its_turn(queue, middle_holder));
+        assert_eq!(w.t.leave_access_queue(queue, middle_holder).next, None);
+        w.t.remove_grant(middle);
+        assert_eq!(turn(&w), Some(7));
+        // It ends without its access, as a cancelled one: the others are suspended still.
+        assert_eq!(w.t.leave_access_queue(queue, outer_holder).next, None);
+        w.t.remove_grant(outer);
+        assert_eq!(turn(&w), Some(20));
+        assert!(!w.t.waits_its_turn(queue, stranger) && w.t.waits_its_turn(queue, reader));
+        drop(zone);
+        assert_eq!(behind(&w, 21), AccessDependency::Behind(Pid(20)));
+        // A read-only grant accepted before the write has proceeded suspends it again, and the
+        // read, which it admits, has the turn; its return gives the turn back to the write.
+        let (lent, _) = lend(&mut w, &manager, LeaseKind::ReadOnly, 7, 10);
+        assert_eq!(turn(&w), Some(21));
+        assert!(!w.t.waits_its_turn(queue, reader));
+        assert_eq!(behind(&w, 21), AccessDependency::Unknown);
+        assert_eq!(behind(&w, 20), AccessDependency::Holders(vec![Pid(7)]));
+        let _zone = mt_core::NoAllocZone::enter();
+        w.t.remove_grant(lent);
+        assert_eq!(turn(&w), Some(20));
+        assert_eq!(w.t.leave_access_queue(queue, stranger).next, Some(Pid(21)));
+        assert_eq!(w.t.leave_access_queue(queue, reader).next, None);
+        assert_eq!(w.t.access_queues().queue_count(), 0);
+    }
+
+    #[test]
+    fn a_grant_within_a_transaction_finds_the_return_to_the_grant_it_stands_under() {
+        // §3.4.1, §16.7.2; ADR-018's amendment on sub-leases of a storage: 1 lends to 7, 7 to 10,
+        // which returns; then 7's transaction lends to its closed child 8, exclusively or
+        // read-only, and 8 to a closed child of its own, 9. Each of them uses cells that came back
+        // to 7, so each finds the position 7 finds; what returns within the transaction records
+        // none.
+        let mut w = world();
+        let storage = Oop::small_integer(501).unwrap();
+        let manager = w.owner.clone();
+        let mut next = 0;
+        let mut lend = |w: &mut World, issuer: &AuthorityContext, kind, attempt, to| {
+            let mut requests = cells_request(w, storage, kind, to);
+            requests[0].delegation = Delegation::Partition;
+            requests[0].manager = issuer.pid == 1;
+            if let Some(attempt) = attempt {
+                requests[0].class = GrantClass::TransactionLocal(mt_core::AttemptId(attempt));
+            }
+            next += 1;
+            let lease = w.install(issuer, requests, next).unwrap()[0];
+            (lease, holder(to, w, &[lease]))
+        };
+        let since = |w: &World, ctx: &AuthorityContext| {
+            [Access::Read, Access::Write].map(|op| w.t.storage_returned_since(ctx, storage, op))
+        };
+        let (_, outer) = lend(&mut w, &manager, LeaseKind::Exclusive, None, 7);
+        let (lent_on, _) = lend(&mut w, &outer, LeaseKind::Exclusive, None, 10);
+        assert_eq!(since(&w, &outer), [0, 0]);
+        w.t.remove_grant(lent_on).unwrap();
+        let back = since(&w, &outer);
+        assert!(back[0] > 0 && back[0] == back[1]);
+        for kind in [LeaseKind::Exclusive, LeaseKind::ReadOnly] {
+            let (in_child, child) = lend(&mut w, &outer, kind, Some(30), 8);
+            assert_eq!(since(&w, &child), back, "{kind:?}");
+            let (in_grandchild, grandchild) =
+                lend(&mut w, &child, LeaseKind::ReadOnly, Some(30), 9);
+            assert_eq!(since(&w, &grandchild), back, "{kind:?}");
+            crate::tm::raise_clock(back[1] + 5);
+            w.t.remove_grant(in_grandchild).unwrap();
+            assert_eq!(since(&w, &child), back, "a return within the transaction");
+            w.t.remove_grant(in_child).unwrap();
+            assert_eq!(since(&w, &outer), back, "a return within the transaction");
+        }
+        assert_eq!(since(&w, &holder(20, &w, &[])), [0, 0], "versioned cells");
     }
 
     #[test]
@@ -3414,10 +3792,6 @@ mod tests {
         w.t.register_retry_wait(storage, Pid(13), Access::Read);
         let (_, behind) = w.t.enqueue_access(storage, Pid(10), Access::Write, false);
         let queues = w.t.access_queues();
-        assert!(
-            queues.is_head(queue, ticket),
-            "no ticket goes before the FIFO's head"
-        );
         assert_eq!(
             queues
                 .tickets(queue)
@@ -3448,13 +3822,13 @@ mod tests {
             "a read-only grant suspends no read: the read is about to proceed"
         );
         // A return: the grant goes and the retry waiters are taken, under one write lock and
-        // without allocating; the FIFO's head is what the return wakes beside them.
+        // without allocating; beside them the return wakes whose turn it is in the FIFO.
         let taken = {
             let _zone = mt_core::NoAllocZone::enter();
             w.t.remove_grant(read_only);
-            let head = w.t.access_queue_head(storage);
+            let turn = w.t.next_access_to_wake(storage).map(|t| t.pid);
             let taken = w.t.take_retry_waiters(storage);
-            assert_eq!(head, Some(Pid(9)));
+            assert_eq!(turn, Some(Pid(9)));
             taken
         };
         assert_eq!(
@@ -3469,7 +3843,7 @@ mod tests {
             AccessDependency::Behind(Pid(9))
         );
         // A retry waiter that registers again behind a ticket waits for no turn: once nothing
-        // suspends it, it proceeds, whoever heads the FIFO.
+        // suspends it, it proceeds, whoever waits in the FIFO.
         w.t.register_retry_wait(storage, Pid(12), Access::Write);
         assert_eq!(
             w.t.access_dependency(queue, Pid(12)),
@@ -3885,6 +4259,7 @@ mod tests {
                 region: None,
                 footprint: FootprintId(0),
                 saved_version: 0,
+                returned: ReturnPositions::default(),
                 held_for: None,
             },
         );
@@ -4655,24 +5030,162 @@ mod tests {
         );
         assert_eq!(establish(&w, 45, w.a1), Ok(()));
         assert_eq!(w.t.access_queues().queue_count(), 0, "the count is freed");
-        // An ordinary waiter's count is waited out by a regrant, whatever its age.
+        // An ordinary waiter is waited out by a regrant, whatever the age, once the
+        // transaction-local grant it waited for has returned; until then it is passed by.
         let g = w
             .install(&owner, vec![local(&w, LeaseKind::Exclusive, w.a, 7, 50)], 1)
             .unwrap()[0];
         let (_, key) =
             w.t.register_local_wait(g, Pid(23), PendingWaiter::Ordinary)
                 .expect("the grant lives");
-        assert_eq!(
-            w.t.pending_regrant(&a, mt_core::AttemptId(1)),
-            PendingRegrant::Wait(key)
-        );
-        w.t.release_pending_of(Pid(23));
-        assert_eq!(
-            w.t.pending_regrant(&a, mt_core::AttemptId(1)),
-            PendingRegrant::Proceed
-        );
+        let regrant = |w: &World| w.t.pending_regrant(&a, mt_core::AttemptId(1));
+        assert_eq!(regrant(&w), PendingRegrant::Proceed);
         w.t.take_local_waiters(g);
         w.t.remove_grant(g);
+        assert_eq!(regrant(&w), PendingRegrant::Wait(key));
+        w.t.release_pending_of(Pid(23));
+        assert_eq!(regrant(&w), PendingRegrant::Proceed);
+    }
+
+    #[test]
+    fn a_wait_that_has_ended_keeps_nobody_waiting() {
+        // ADR-020 I.5: 20 waited for a grant of transaction 60 and was cancelled. In its cleanup it
+        // waits for one that transaction 50 lends in input order. Once that has returned nothing
+        // keeps it waiting, though 60's grant still lives: 50's next member waits for it.
+        let mut w = world();
+        let owner = w.owner.clone();
+        let age = mt_core::AttemptId(50);
+        let grants = vec![
+            local(&w, LeaseKind::Exclusive, w.b, 9, 60),
+            local(&w, LeaseKind::Exclusive, w.a, 7, 50),
+        ];
+        let [foreign, passed] = w.install(&owner, grants, 0).unwrap()[..] else {
+            panic!("two grants");
+        };
+        let ordinary = PendingWaiter::Ordinary;
+        w.t.register_local_wait(foreign, Pid(20), ordinary).unwrap();
+        w.t.release_pending_of(Pid(20)).unwrap();
+        assert!(w.t.release_pending_of(Pid(20)).is_none());
+        let (_, key) = w.t.register_local_wait(passed, Pid(20), ordinary).unwrap();
+        assert_eq!(w.t.take_local_waiters(passed).as_slice(), [Pid(20)]);
+        w.t.remove_grant(passed).unwrap();
+        let a = Coverage::Subtree(w.a.0);
+        assert_eq!(w.t.pending_regrant(&a, age), PendingRegrant::Wait(key));
+        // Nobody is left in the queue of the grant that stands.
+        assert!(w.t.take_local_waiters(foreign).is_empty());
+    }
+
+    #[test]
+    fn a_regrant_waits_only_for_a_waiter_that_no_local_grant_keeps_waiting() {
+        // ADR-020 I.5 with its amendment on whom a regrant waits for (§4.16.6): 20 waits for a
+        // grant that transaction 50 lends in input order. It looks again after each return and
+        // finds, one after the other, a grant of the same transaction, one of transaction 60 and
+        // none: 50's next member does not wait for it, whoever's grant keeps it waiting, and waits
+        // when none does. It asks again when 20, woken and thought able to go on, waits on. An
+        // older transaction's registration dooms in every case. The installation meets the counts
+        // by the same rule, an establishment by I.5's: a registration holds that back all the time.
+        let mut w = world();
+        let owner = w.owner.clone();
+        let age = mt_core::AttemptId(50);
+        let a = Coverage::Subtree(w.a.0);
+        let lent = |w: &World, holder, attempt| local(w, LeaseKind::ReadOnly, w.a, holder, attempt);
+        let returned = |w: &mut World, g| {
+            let woken = w.t.take_local_waiters(g);
+            w.t.remove_grant(g).unwrap();
+            woken.as_slice().to_vec()
+        };
+        let grants = [lent(&w, 7, 50), lent(&w, 8, 50), lent(&w, 9, 60)];
+        let [passed, enclosing, foreign] = w.install(&owner, grants.to_vec(), 0).unwrap()[..]
+        else {
+            panic!("three grants");
+        };
+        let wait = |w: &mut World, g| {
+            let (_, key) =
+                w.t.register_local_wait(g, Pid(20), PendingWaiter::Ordinary)
+                    .expect("the grant lives");
+            key
+        };
+        let key = wait(&mut w, passed);
+        assert_eq!(w.t.pending_regrant(&a, age), PendingRegrant::Proceed);
+        assert_eq!(returned(&mut w, passed), [Pid(20)]);
+        // Woken, it has not looked again: the member waits, and is found when 20 waits on.
+        assert_eq!(w.t.pending_regrant(&a, age), PendingRegrant::Wait(key));
+        for g in [enclosing, foreign] {
+            assert!(w.t.register_regrant_wait(&a, Pid(30), age).is_some());
+            assert_eq!(wait(&mut w, g), key);
+            assert_eq!(w.t.take_waiters_behind(Pid(20)).as_slice(), [Pid(30)]);
+            assert!(w.t.take_waiters_behind(Pid(20)).is_empty());
+            assert_eq!(w.t.pending_regrant(&a, age), PendingRegrant::Proceed);
+            assert!(w.t.register_regrant_wait(&a, Pid(30), age).is_none());
+            // An establishment waits for it all the same.
+            let mut plan = [lent(&w, 10, 50)];
+            assert_eq!(
+                w.t.validate_grants(&owner, &mut plan)
+                    .verdict
+                    .map_err(|r| r.local),
+                Err(Some(LocalConflict::Pending(key)))
+            );
+            assert_eq!(returned(&mut w, g), [Pid(20)]);
+            assert_eq!(w.t.pending_regrant(&a, age), PendingRegrant::Wait(key));
+        }
+        let mut next = lent(&w, 11, 50);
+        assert_eq!(
+            w.t.install_regrant(&owner, &mut next, lease(90))
+                .map_err(|r| r.local),
+            Err(Some(LocalConflict::Pending(key)))
+        );
+        assert!(w.t.grant(lease(90)).is_none());
+        // An older transaction, kept waiting by a grant or not, dooms.
+        let kept = w
+            .install(&owner, vec![lent(&w, 9, 35)], 40)
+            .map_err(|r| r.local);
+        assert_eq!(kept, Err(Some(LocalConflict::Pending(key))));
+        w.t.release_pending_of(Pid(20)).unwrap();
+        let kept = w.install(&owner, vec![lent(&w, 9, 60)], 40).unwrap()[0];
+        let older = PendingWaiter::Transaction {
+            age: mt_core::AttemptId(40),
+        };
+        w.t.register_local_wait(kept, Pid(21), older).unwrap();
+        assert_eq!(w.t.pending_regrant(&a, age), PendingRegrant::Doom(key));
+        returned(&mut w, kept);
+        assert_eq!(w.t.pending_regrant(&a, age), PendingRegrant::Doom(key));
+        w.t.release_pending_of(Pid(21)).unwrap();
+        w.t.install_regrant(&owner, &mut next, lease(90)).unwrap();
+        w.t.remove_grant(lease(90)).unwrap();
+        assert_eq!(w.t.access_queues().queue_count(), 0);
+    }
+
+    #[test]
+    fn a_regrant_judges_a_queued_access_by_every_grant_over_its_storage() {
+        // As above for a storage, whose waiters queue: two live grants keep 20's write waiting, one
+        // of transaction 50 and one of 60, and whichever returns first, 50's next member waits for
+        // it only when both have.
+        for first in [0, 1] {
+            let mut w = world();
+            let storage = Oop::small_integer(504).unwrap();
+            let manager = w.owner.clone();
+            let cells = Coverage::SharedCells { storage };
+            let mut grants = Vec::new();
+            for (n, age) in [50, 60].into_iter().enumerate() {
+                let mut requests =
+                    cells_request(&mut w, storage, LeaseKind::ReadOnly, 7 + n as u64);
+                requests[0].class = GrantClass::TransactionLocal(mt_core::AttemptId(age));
+                grants.push(w.install(&manager, requests, n as u32).unwrap()[0]);
+            }
+            let (queue, ticket) = w.t.enqueue_access(storage, Pid(20), Access::Write, true);
+            let regrant = |w: &World| w.t.pending_regrant(&cells, mt_core::AttemptId(50));
+            let _zone = mt_core::NoAllocZone::enter();
+            assert_eq!(regrant(&w), PendingRegrant::Proceed, "both keep it waiting");
+            w.t.remove_grant(grants[first]).unwrap();
+            assert_eq!(regrant(&w), PendingRegrant::Proceed, "the other one does");
+            w.t.remove_grant(grants[1 - first]).unwrap();
+            assert_eq!(
+                regrant(&w),
+                PendingRegrant::Wait(PendingKey::Storage(storage))
+            );
+            w.t.leave_access_queue(queue, ticket);
+            assert_eq!(regrant(&w), PendingRegrant::Proceed);
+        }
     }
 
     #[test]
@@ -4832,6 +5345,72 @@ mod tests {
     }
 
     #[test]
+    fn a_wait_ends_when_the_grants_of_the_kind_it_waits_for_are_gone() {
+        // §4.16.6: "After coordination, the operation is checked against the authority and storage
+        // state then applicable. It may succeed, or fail for an independently valid reason."
+        // ADR-019 F.3, ADR-020 I.5: 20 and 21 wait to write for a transaction-local read-only
+        // grant. An ordinary one is accepted meanwhile, and 22 begins to wait under both. The return
+        // of the transaction-local grant ends the wait of 20 and 21, although the ordinary one
+        // suspends them now: 20 fails and leaves, which gives the turn to 21; 21 waits on for the
+        // ordinary grant, leaves the pending count and has no turn until it returns. The other way
+        // round, 21 and 22 get a turn when the ordinary grant is gone and a transaction-local one is
+        // left, for which they register in the count.
+        let mut w = world();
+        let storage = Oop::small_integer(503).unwrap();
+        let manager = w.owner.clone();
+        let lend = |w: &mut World, age: Option<u64>, to, n| {
+            let mut requests = cells_request(w, storage, LeaseKind::ReadOnly, to);
+            if let Some(age) = age {
+                requests[0].class = GrantClass::TransactionLocal(mt_core::AttemptId(age));
+            }
+            w.install(&manager, requests, n).unwrap()[0]
+        };
+        let turn = |w: &World| w.t.next_access_to_wake(storage).map(|t| t.pid.0);
+        let pending = |w: &World| w.t.access_queues().pending_external(storage);
+        let write = Access::Write;
+        let local = lend(&mut w, Some(30), 7, 0);
+        let (queue, refused) = w.t.enqueue_access(storage, Pid(20), write, true);
+        let (_, waiting) = w.t.enqueue_access(storage, Pid(21), write, true);
+        let ordinary = lend(&mut w, None, 8, 1);
+        let (_, third) = w.t.enqueue_access(storage, Pid(22), write, false);
+        assert_eq!(turn(&w), None, "an acceptance ends no wait");
+        let zone = mt_core::NoAllocZone::enter();
+        w.t.remove_grant(local).unwrap();
+        assert_eq!(turn(&w), Some(20), "suspended by the ordinary grant now");
+        assert_eq!(w.t.leave_access_queue(queue, refused).next, Some(Pid(21)));
+        assert!(pending(&w));
+        let released = w.t.set_access_local(queue, waiting, false);
+        assert_eq!(released.and_then(|r| r.cleared), Some(storage));
+        assert!(!pending(&w), "it keeps no transaction waiting any more");
+        assert!(w.t.set_access_local(queue, waiting, false).is_none());
+        assert_eq!(turn(&w), None, "both wait for the ordinary grant");
+        drop(zone);
+        let local = lend(&mut w, Some(31), 7, 2);
+        assert_eq!(turn(&w), None);
+        w.t.remove_grant(ordinary).unwrap();
+        assert_eq!(
+            turn(&w),
+            Some(21),
+            "only the transaction-local grant is left"
+        );
+        assert!(w.t.set_access_local(queue, waiting, true).is_none());
+        assert!(pending(&w));
+        assert_eq!(turn(&w), Some(22), "whose wait has ended too");
+        assert!(w.t.set_access_local(queue, third, true).is_none());
+        assert_eq!(turn(&w), None);
+        w.t.remove_grant(local).unwrap();
+        assert_eq!(
+            turn(&w),
+            Some(21),
+            "admitted, in the order they began to wait"
+        );
+        assert!(w.t.waits_its_turn(queue, third) && !w.t.waits_its_turn(queue, waiting));
+        assert_eq!(w.t.leave_access_queue(queue, waiting).next, Some(Pid(22)));
+        assert_eq!(w.t.leave_access_queue(queue, third).next, None);
+        assert_eq!(w.t.access_queues().queue_count(), 0);
+    }
+
+    #[test]
     fn a_shared_access_coordinates_with_another_transactions_grant_only() {
         // ADR-019 F.3, I.1 (§4.16.6: "accesses through shared references"); ADR-020 I.1, I.5:
         // over a storage, an access only another transaction's grant refuses is
@@ -4839,8 +5418,9 @@ mod tests {
         // under a read-only one —; one only its own transaction's grant refuses is
         // `SharedVerdict::Family` (`OwnershipError`); an ordinary grant beside it suspends
         // independently. The diagnostics' dependency of a waiting access goes to the granting
-        // attempt's process (I.4). A local ticket registers in the storage's pending count, which
-        // holds back every transaction-local request over the storage until it leaves.
+        // attempt's process (I.4). A ticket that waits for a transaction-local grant registers in
+        // the storage's pending count, which holds back every transaction-local request over the
+        // storage until the ticket leaves.
         let mut w = world();
         let storage = Oop::small_integer(500).unwrap();
         let manager = w.owner.clone();

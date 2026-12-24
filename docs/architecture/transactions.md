@@ -38,9 +38,10 @@ version and, if it is later, extends the view past it as a shared read does (sam
 raise), or retries. The storage enters no read set. Closed children do the same with their own read
 version, bulk primitives through `resolve_object_in`, and the failure export through
 `local_grants::view_of`. A transaction-local grant's return records nothing, since the family's
-order places it. The amendment names three cases that are not covered: an attempt that handles
-`AccessSuspended` and then repeats the access, the return of a read-only sub-lease of a
-`SharedStorage` to its exclusive holder, and a value another execution completes in place.
+order places it. The return of a sub-lease of a `SharedStorage` to its exclusive holder leaves its
+position in the holder's grant, since the holder's cells carry no version (ADR-018's amendment on
+sub-leases of a storage). Two cases are not covered: an attempt that handles `AccessSuspended` and
+then repeats the access, and a value another execution completes in place.
 
 There is one TM in both executors (ADR-019). Mode-specialised dispatch (`Plain` and `InAttempt`;
 [part 3](ownership-and-authority.md#attempt-modes)) decides how a store or a conflict is treated;
@@ -61,7 +62,10 @@ TxLocked(attempt) | Granted(lease) }` and a global clock (TL2-hybrid):
   advance the global clock, because a per-write clock tick serialises all shared writes
   machine-wide (ADR-006 Evidence). Transactional reads raise the clock lazily when they meet a
   newer version.
-- **Grants.** An ordinary exclusive grant over shared storage sets `Granted(lease)`. A
+- **Grants.** An ordinary exclusive grant over shared storage sets `Granted(lease)`. A holder may
+  lend the storage on: the innermost holder alone reaches the cells, and a sub-lease's return sets
+  `Granted(outer lease)` again and records its clock position in the outer grant, for an open
+  attempt of its holder (ADR-018's amendment on sub-leases of a storage). A
   transaction-local one leaves the orecs `Unlocked` and marks the storage exclusively lent, its
   holder's writes staying in the redo buffer (ADR-020 I.3). External conflicting access waits on
   the lease's return (a cancellation point) and revalidates (§4.16.6).
@@ -324,8 +328,18 @@ The waiting forms queue where the grants live (ADR-019 I.2, I.4; WS-A9.2):
 
 - **Queues.** `mt_authority::AccessQueues`, a generation-checked slot table of FIFO queues keyed
   by the storage, sits behind the authority tables' lock. The decision to wait (under the write
-  lock, with the grant check) and a return's wake (`Interpreter::return_lease` reads the head under
-  the same lock and wakes it after the marks are restored) cannot interleave into a lost wake.
+  lock, with the grant check) and a return's wake (`Interpreter::return_lease` finds whose turn it
+  is under the same lock and wakes it after the marks are restored) cannot interleave into a lost
+  wake.
+- **Whose turn it is.** The first ticket's whose wait has ended
+  (`AuthorityTables::next_access_to_wake`): no grant of the kind it waits for, ordinary or
+  transaction-local (`AccessTicket::local`), suspends it any more, judged by the grants its own
+  process holds. It looks again and is performed, is refused, or waits on for a grant of the other
+  kind. The storage's grants nest when it is lent on, so an earlier access may be suspended by the
+  very grant whose holder waits behind it; the order binds only accesses that nothing suspends. An
+  access whose turn it is has been woken since it last looked, or one before it has: by a return, by a
+  ticket that left, or by an access that was woken and waits on under a grant accepted meanwhile.
+  ADR-019's amendment on the waiting accesses' turn lists what can end a wait.
 - **The at-once rule** compares the suspending grants with the waiter's structured ancestry
   (`Ledger::structured_ancestry`: scope memberships climbed to their owners), asked before the
   tables' lock is taken.
@@ -333,7 +347,7 @@ The waiting forms queue where the grants live (ADR-019 I.2, I.4; WS-A9.2):
   park. Whatever ends the access pops it — the access performed, a failed revalidation, a
   cancellation's unwind, the fatal end (`Process::leave_access_waits` in `Executor::settle`) — and
   its `RuntimeCleanup` hook (`mt_process::AccessExit`, installed by the primitive, allocation-free)
-  removes the ticket and wakes the next head.
+  removes the ticket and wakes the access whose turn it is then.
 - **Layering.** `mt-process` knows neither the tables nor the scheduler; the hook object does. The
   diagnostics follow an `#access` edge to the grants' holders
   (`AuthorityTables::access_dependency`).
@@ -347,8 +361,8 @@ Inside an attempt the waiting forms never queue (ADR-019 I.3; WS-A9.2b):
    grants and registers the process among the storage's retry waiters
    (`mt_authority::RetryWaiters`, beside the FIFO in the same `AccessQueues` entry, no ticket)
    under the tables' write lock;
-3. the return takes them whole under the lock that removes the grant and reads the FIFO's head,
-   and wakes them after the marks are restored.
+3. the return takes them whole under the lock that removes the grant and finds whose turn it is in
+   the FIFO, and wakes them after the marks are restored.
 
 The decision and the wake cannot interleave into a lost wake, and the return allocates nothing.
 The registration lives in the tables rather than on the leases' `waiters`, which a return wakes
@@ -394,7 +408,8 @@ commit returns an attempt's grants before it locks anything, and every rollback 
 (`return_local_grants`).
 
 **Fairness.** A storage's local tickets make it pending external (`PENDING_EXTERNAL` in `STATE`,
-kept until the last has performed). External waiters are counted per footprint
+kept until the last has left or waits on for an ordinary grant, whose holder it must not hold back).
+External waiters are counted per footprint
 ([below](#transaction-local-grants-in-families)). The diagnostics follow such a wait as an
 `#access` edge to the granting attempt's process, and the ordinary inspection omits the grants
 (§4.16.7). `mt-conformance/tests/tx_grants.rs` and `mt-interp/tests/local_grants.rs` drive it.
@@ -729,19 +744,27 @@ Transaction-local grants know their family (ADR-020 I.1, I.3, I.5, I.7, D.3; WS-
   lease.
 - **Shared storage.** A transaction-local exclusive grant over a storage takes the local form
   (`EXCLUSIVE_ACTIVE`, orecs left `Unlocked`, returned without a version change), so its holder
-  reads and writes through TL2. Over a shared region's footprint `establish_local_grant` advances
-  the shared epoch (I.7).
+  reads and writes through TL2. One lent on from another exclusive grant leaves the marks as they
+  are when it returns: they are the outer grant's. Over a shared region's footprint
+  `establish_local_grant` advances the shared epoch (I.7).
 
 **Fairness** is a pending count per footprint in the access queues
 (`QueueKey::Count(PendingKey)`):
 
 - an ordinary waiter's registration holds back every transaction-local establishment over the
   footprint until its re-executed access has its verdict (the `ReExecute` step runs the
-  instruction itself; a re-issued `Resend` primitive releases it after);
+  instruction itself; a re-issued `Resend` primitive releases it after). An access whose grant
+  returned between its look and its registration has none: it stays registered and is issued again;
 - a doomed transaction's registration, made with its age, holds back every younger one's until the
   transaction ends;
 - an establishment held back retries and waits for the count (`RetryWait::Pending`);
-- `pending_regrant` is the sequential regrant rule WS-F4.1 calls.
+- a sequential regrant asks `pending_regrant` instead, since its transaction keeps its other grants
+  while the next member waits: an older transaction's registration dooms its transaction, and an
+  ordinary waiter is waited for only if no live transaction-local grant, whoever's it is, keeps it
+  waiting. Such a waiter is passed by for this lending and stays registered. The verdict and the
+  installation (`install_regrant`), or the verdict and the member's entry among the count's waiters
+  (`register_regrant_wait`), are one hold of the tables' write lock; a registered waiter that waits on
+  for another grant wakes the count's waiters, so that the member asks again (`take_waiters_behind`).
 
 `tx_grants.rs` drives it under both executors, the harness standing in for the members.
 

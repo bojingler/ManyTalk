@@ -93,7 +93,10 @@ Context >> selector [
 { #category : #accessing }
 Context >> home [
 	"The method activation a block activation belongs to; the receiver for a method activation.
-	This is a logical description and carries no return authority (§6.8.8)."
+	Nil for the body of a child — a future's, a task's, a fork's, a parallel callback's — or of a
+	safe callable's invocation, and for the blocks made in it: that activation belongs to the process
+	that made the block, and a ^ there signals CannotReturn (§5.4). This is a logical description
+	and carries no return authority (§6.8.8)."
 	<primitive: #contextHome>
 	self primitiveFailed
 ]

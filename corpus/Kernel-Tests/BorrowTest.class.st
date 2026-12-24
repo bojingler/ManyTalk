@@ -4,8 +4,14 @@ storage — are descriptors that grant nothing and cross boundaries; they are no
 The lease handles are made by acceptance only. The borrows themselves — owners suspended through
 retained aliases, holders admitted, per-slot range checks, the structural refusals of C.8, the
 shared-storage marks and the mandatory return — are exercised by mt-interp's executor tests over
-this image until TaskScope fork:under: and the parallel collections accept plans with requests
-(ADR-018 N, round 2), when Conformance-Borrowing takes them over."
+this image and by Conformance-Borrowing.
+
+Here too: a shared storage lent on (§4.15.2, §4.15.4–4.15.6, §4.16.1; ADR-018's amendment on
+sub-leases of a storage). The holder of an exclusive borrow of a storage lends it on, exclusively or
+read-only. Of the nested holders the innermost alone reaches the cells, and each return gives them
+back to the next one outside, not to everybody: the others are admitted when the outermost borrow
+has returned. The steps are ordered by checkpoints: whoever changes the holders awaits the accesses
+of everybody at the step before."
 Class {
 	#name : #BorrowTest,
 	#superclass : #TestCase,
@@ -225,4 +231,235 @@ BorrowTest >> testLeaseDiagnosticsNameTheLeasesRegionByKindAndDiagnosticId [
 	self assert: #range equals: (mine first at: 6).
 	self assert: #process equals: (mine first at: 8).
 	self assert: (mine first at: 9) isInteger
+]
+
+{ #category : #lending }
+BorrowTest class >> accessTo: aStorage [
+	"What the running process may do with aStorage: 'read/write', each #ok or the name of the
+	OwnershipError it signals."
+	^ ((self faultOf: [ aStorage at: 1 ]) , '/' , (self faultOf: [ aStorage at: 2 put: 1 ])) asSymbol
+]
+
+{ #category : #lending }
+BorrowTest class >> faultOf: aBlock [
+	^ [ aBlock value. #ok ] on: OwnershipError do: [ :e | e return: e class name asSymbol ]
+]
+
+{ #category : #lending }
+BorrowTest class >> arrivalsAt: aSymbol [
+	^ RuntimeDiagnostics checkpointTrace count: [ :each | each == aSymbol ]
+]
+
+{ #category : #lending }
+BorrowTest class >> partiesAt: aStep [
+	"Who accesses the storage at step aStep of lendInThreeLevels:footprint:log:."
+	^ #(#(#task #manager #outer)
+		#(#task #manager #outer #middle)
+		#(#task #manager #outer #middle #inner)
+		#(#task #manager #outer #middle #inner)
+		#(#task #manager #outer #middle #reader)
+		#(#task #manager #outer #middle #reader)
+		#(#task #manager #outer #middle)
+		#(#task #manager #outer)) at: aStep
+]
+
+{ #category : #lending }
+BorrowTest class >> begin: aStep [
+	"The holders of step aStep stand: everybody may try the storage."
+	Checkpoint reach: ('step' , aStep printString) asSymbol
+]
+
+{ #category : #lending }
+BorrowTest class >> try: aStorage at: aStep as: aParty log: aLog [
+	Checkpoint await: ('step' , aStep printString) asSymbol.
+	aLog at: aStep - 1 * 6 + (#(#task #manager #outer #middle #inner #reader) indexOf: aParty) put: (self accessTo: aStorage).
+	Checkpoint reach: ('tried' , aStep printString , aParty) asSymbol
+]
+
+{ #category : #lending }
+BorrowTest class >> end: aStep [
+	"Everybody has tried the storage at step aStep."
+	(self partiesAt: aStep) do: [ :each | Checkpoint await: ('tried' , aStep printString , each) asSymbol ]
+]
+
+{ #category : #lending }
+BorrowTest class >> outer: anAuthority holds: aStorage log: aLog [
+	"Step 1: the storage is lent once. Steps 2 to 6: it is lent on to the middle holder. Step 7: the
+	middle one has returned it. Step 8: nobody holds it."
+	self begin: 1.
+	self try: aStorage at: 1 as: #outer log: aLog.
+	self end: 1.
+	TaskScope run: [ :scope |
+		scope
+			fork: [ :mine | self middle: mine holds: aStorage log: aLog ]
+			under: (BorrowRequest exclusive: anAuthority leases first footprint delegation: #partition).
+		2 to: 7 do: [ :step | self try: aStorage at: step as: #outer log: aLog ] ].
+	self end: 7.
+	anAuthority leases first return.
+	self begin: 8.
+	self try: aStorage at: 8 as: #outer log: aLog
+]
+
+{ #category : #lending }
+BorrowTest class >> middle: anAuthority holds: aStorage log: aLog [
+	"Step 3: lent on exclusively. Step 4: returned. Step 5: lent on read-only. Step 6: returned."
+	self begin: 2.
+	self try: aStorage at: 2 as: #middle log: aLog.
+	self end: 2.
+	self lend: (BorrowRequest exclusive: anAuthority leases first footprint) of: aStorage to: #inner at: 3 log: aLog.
+	self lend: (BorrowRequest readOnly: anAuthority leases first footprint) of: aStorage to: #reader at: 5 log: aLog.
+	anAuthority leases first return.
+	self begin: 7.
+	self try: aStorage at: 7 as: #middle log: aLog
+]
+
+{ #category : #lending }
+BorrowTest class >> lend: aBorrowRequest of: aStorage to: aParty at: aStep log: aLog [
+	TaskScope run: [ :scope |
+		scope
+			fork: [ :mine |
+				self begin: aStep.
+				self try: aStorage at: aStep as: aParty log: aLog.
+				self end: aStep.
+				mine leases first return.
+				self begin: aStep + 1.
+				self try: aStorage at: aStep + 1 as: aParty log: aLog ]
+			under: aBorrowRequest.
+		self try: aStorage at: aStep as: #middle log: aLog.
+		self try: aStorage at: aStep + 1 as: #middle log: aLog ].
+	self end: aStep + 1
+]
+
+{ #category : #tests }
+BorrowTest >> testAStorageLentOnInThreeLevelsIsReachedByItsInnermostHolderAlone [
+	"§4.15.4: an exclusive lease authorizes reads and writes within its footprint, and while it is
+	active the issuer's authority and the shared references are suspended; §4.15.5: under a read-only
+	one nobody writes; §4.16.1: a return restores the issuer's authority. Every holder, the manager
+	and an independent task read and write at every step."
+	| control storage log none all table |
+	control := SharedStorage managedSize: 2 initial: 0.
+	storage := control readWrite.
+	log := SharedStorage size: 48 initial: nil.
+	Task execute: [ 1 to: 8 do: [ :step | BorrowTest try: storage at: step as: #task log: log ] ].
+	TaskScope run: [ :scope |
+		scope
+			fork: [ :mine | BorrowTest outer: mine holds: storage log: log ]
+			under: (BorrowRequest exclusive: control footprint delegation: #partition).
+		1 to: 8 do: [ :step | BorrowTest try: storage at: step as: #manager log: log ] ].
+	BorrowTest end: 8.
+	none := #'AccessSuspended/AccessSuspended'.
+	all := #'ok/ok'.
+	table := {
+		{ none. none. all. nil. nil. nil }.
+		{ none. none. none. all. nil. nil }.
+		{ none. none. none. none. all. nil }.
+		{ none. none. none. all. none. nil }.
+		{ none. none. none. #'ok/AccessSuspended'. nil. #'ok/AccessSuspended' }.
+		{ none. none. none. all. nil. none }.
+		{ none. none. all. none. nil. nil }.
+		{ all. all. all. nil. nil. nil } }.
+	1 to: 8 do: [ :step |
+		self
+			assert: { step. table at: step }
+			equals: { step. ((1 to: 6) collect: [ :i | log at: step - 1 * 6 + i ]) asArray } ]
+]
+
+{ #category : #tests }
+BorrowTest >> testAWaitingWriteOfAStorageLentOnWaitsForTheOuterReturn [
+	"§4.14.2, §4.15.6: a waiting access waits until no borrow suspends it. One waiter begins while the
+	sub-lease is live, another after its return, which wakes nobody, since the outer borrow suspends
+	both; neither writes before that returns, and then they write in the order in which they began to
+	wait."
+	| control storage log |
+	control := SharedStorage managedSize: 1 initial: #new.
+	storage := control readWrite.
+	log := SharedStorage size: 3 initial: nil.
+	#(#first #second) do: [ :each |
+		Task execute: [
+			Checkpoint await: (each , 'Waits') asSymbol.
+			log at: (each == #first ifTrue: [ 2 ] ifFalse: [ 3 ]) put: (BorrowTest faultOf: [ storage awaitAt: 1 put: each ]).
+			Checkpoint reach: #waiterWrote ] ].
+	TaskScope run: [ :outer |
+		outer
+			fork: [ :mine | | seen |
+				TaskScope run: [ :inner |
+					inner
+						fork: [ :theirs |
+							storage at: 1 put: #inner.
+							Checkpoint reach: #firstWaits.
+							BorrowTest awaitArrivals: 1.
+							theirs leases first return.
+							nil ]
+						under: (BorrowRequest exclusive: mine leases first footprint) ].
+				Checkpoint reach: #secondWaits.
+				BorrowTest awaitArrivals: 2.
+				seen := storage at: 1.
+				storage at: 1 put: #outer.
+				log at: 1 put: seen ]
+			under: (BorrowRequest exclusive: control footprint delegation: #partition) ].
+	[ (BorrowTest arrivalsAt: #waiterWrote) = 2 ] whileFalse: [ Processor yield ].
+	self assert: #(#inner #ok #ok) equals: ((1 to: 3) collect: [ :i | log at: i ]) asArray.
+	self assert: #second equals: (storage at: 1)
+]
+
+{ #category : #lending }
+BorrowTest class >> awaitArrivals: aNumber [
+	"Until waiting accesses arrived aNumber times where they park, #awaitParked, or one of them has
+	written. Each arrives there once: a return wakes an access only when no borrow suspends it any
+	more."
+	[ (self arrivalsAt: #awaitParked) >= aNumber or: [ (self arrivalsAt: #waiterWrote) > 0 ] ]
+		whileFalse: [ Processor yield ]
+]
+
+{ #category : #tests }
+BorrowTest >> testAStorageLentToAClosedChildComesBackToItsHolderAlone [
+	"§4.15.4, §4.16.4: the holder of an exclusive borrow writes the storage in a transaction, in
+	place, and lends it to a closed child. When the child has returned it, the borrow still suspends
+	everybody else, who would otherwise read what the transaction has not committed."
+	| control storage log |
+	control := SharedStorage managedSize: 2 initial: 0.
+	storage := control readWrite.
+	log := SharedStorage size: 2 initial: nil.
+	TaskScope run: [ :scope |
+		scope
+			fork: [ :mine | | footprint |
+				footprint := mine leases first footprint.
+				Transaction atomic: [
+					storage at: 1 put: #tentative.
+					#(1) parallelDo: [ :i | i ] under: (BorrowRequest exclusiveEach: { footprint }).
+					Checkpoint reach: #childReturned.
+					Checkpoint await: #managerTried ].
+				log at: 1 put: (storage at: 1) ]
+			under: (BorrowRequest exclusive: control footprint delegation: #partition).
+		Checkpoint await: #childReturned.
+		log at: 2 put: (BorrowTest accessTo: storage).
+		Checkpoint reach: #managerTried ].
+	self assert: #tentative equals: (log at: 1).
+	self assert: #'AccessSuspended/AccessSuspended' equals: (log at: 2)
+]
+
+{ #category : #tests }
+BorrowTest >> testAStorageLentOnBetweenClosedChildrenStaysLent [
+	"§4.16.5, §4.16.6: a closed child holds a storage exclusively and lends it on to a closed child of
+	its own. After the inner return an access from outside still waits for the outer one."
+	| control storage footprint |
+	control := SharedStorage managedSize: 1 initial: 0.
+	storage := control readWrite.
+	footprint := control footprint.
+	Task execute: [
+		Checkpoint await: #innerReturned.
+		storage at: 1 put: #outside.
+		Checkpoint reach: #waiterWrote ].
+	Transaction atomic: [
+		#(1)
+			parallelDo: [ :i |
+				#(1)
+					parallelDo: [ :j | storage at: 1 put: #inner ]
+					under: (BorrowRequest exclusiveEach: { footprint }).
+				Checkpoint reach: #innerReturned.
+				BorrowTest awaitArrivals: 1.
+				(BorrowTest arrivalsAt: #waiterWrote) > 0 ifTrue: [ Checkpoint reach: #wroteUnderTheBorrow ] ]
+			under: (BorrowRequest mode: #exclusive footprint: { footprint } delegation: #partition assignment: #each) ].
+	[ (BorrowTest arrivalsAt: #waiterWrote) = 1 ] whileFalse: [ Processor yield ].
+	self assert: 0 equals: (BorrowTest arrivalsAt: #wroteUnderTheBorrow)
 ]

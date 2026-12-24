@@ -1351,10 +1351,11 @@ transaction** that meets the grant dooms its own transaction (E.3), the root's `
 `RetryWait::Lease` (A.2): its outermost attempt rolls back — returning every grant of its families —
 and waits at its retry point for the grant's return (ADR-019 F.3's retry wait, now for a whole
 transaction). A member that would wait on an ordinary grant through `awaitAt:` dooms its transaction
-the same way, with `RetryWait::Grants`. No execution waits while its transaction holds a
-transaction-local grant, so the coordination forms no wait cycle (§4.16.6, "Progress": no permanent
-obstruction through lock ordering), and a family settles in bounded time because a transaction never
-waits on application events (§16.6).
+the same way, with `RetryWait::Grants`. No execution waits for one outside its transaction while the
+transaction holds a transaction-local grant, but for a member at a sequential regrant (I.5), so the
+coordination forms no wait cycle (§4.16.6, "Progress": no permanent obstruction through lock
+ordering; the argument is in the amendment on whom a regrant waits for), and a family settles in
+bounded time because a transaction never waits on application events (§16.6).
 
 **I.5 Progress between transactions, and fairness for ordinary waiters** (§4.16.6 "Progress";
 WS-A9.3's "the older winning"; D35, question 5). A transaction that meets a holder's grant never
@@ -1369,22 +1370,26 @@ establishment of a conflicting transaction-local grant by a transaction younger 
 one, or over a footprint an ordinary waiter's registration holds, is an internal conflict of the
 establishing attempt, which retries and waits for the count (`RetryWait::Pending`); an older
 transaction's establishment ignores a younger one's registration, and every transaction ignores its
-own. A wait on a count therefore goes from a younger transaction to an older one or to an ordinary
-waiter, which waits only for a grant's return, so the waits form no cycle (I.4's argument holds),
-the oldest waiting transaction is served at the grant's next return, and symmetric doom resolves in
-age order, as commits are ordered by age already (ADR-019 B.9). The holder's own sequential regrants
+own. A transaction waits for a count at its retry point only, when every transaction-local grant of
+its own has returned, and there for an older transaction or an ordinary waiter; no cycle closes
+through it (the amendment on whom a regrant waits for has the argument). The oldest waiting
+transaction is served at the grant's next return, and symmetric doom resolves in age order, as
+commits are ordered by age already (ADR-019 B.9). The holder's own sequential regrants
 meet the registrations too, each being an acceptance of its own (§4.16.4: "the grant to each
 invocation has its own acceptance point"): a regrant over a footprint that an older transaction's
-registration holds dooms the holder's transaction (E.3), and one that meets an ordinary waiter's
-count waits until the count clears (the position stays unmaterialised, registered among the count's
-waiters, and the last release requests a driver for it, K.4). Waiting is safe only there: an
-ordinary waiter waits for nothing the holder's transaction holds and performs once the footprint is
-free, and no new waiter registers while no grant covers the footprint, so the count drains; an older
-transaction's retry may need the holder's other grants, so waiting for its count could close a
-cycle, and the holder returns them instead. The trade-off: a younger holder is doomed at a regrant
-until the older transactions that want its footprint are served — finitely many, since its age is
-kept across retries —, and ordinary writers delay a sequential operation by the waiters already
-registered at a regrant, never doom it. A transaction's registration is released when its retried
+registration holds dooms the holder's transaction (E.3), and one that meets the registration of an
+ordinary waiter that no live transaction-local grant keeps waiting waits until that one has
+performed (the position stays unmaterialised, registered among the count's waiters, and the release
+requests a driver for it, K.4). A member that waits there keeps its transaction's other grants, so
+it waits only for somebody who needs nothing that a live transaction-local grant withholds. An
+ordinary waiter that such a grant keeps waiting, whoever's it is, is passed by and stays registered
+(as amended below; until then I.5 took it that an ordinary waiter never waits for anything the
+holder's transaction holds, and the regrant waited for every one). An older transaction's retry may
+need the holder's other grants, so waiting for its count could close a cycle, and the holder returns
+them instead. The trade-off: a younger holder is doomed at a regrant until the older transactions
+that want its footprint are served — finitely many, since its age is kept across retries —, and
+ordinary writers delay a sequential operation by the waiters that can go on at a regrant, never doom
+it. A transaction's registration is released when its retried
 attempt's access or establishment over the footprint has its verdict, or when the transaction ends.
 The alternatives were no registration, as built — starvation of a waiting transaction under repeated
 re-grants is then §36's "successful transaction commit under indefinite contention", and the retry
@@ -2814,11 +2819,15 @@ TL2. `tx_grants.rs` moved to the local forms.
   - A doomed transaction registers `Transaction { age }` at its retry point.
 - **Release.**
   - An ordinary waiter's registration is released by the re-executed access: `step_re_execute`
-    runs the instruction in the frame's own step (again on a refill), and a re-issued `Resend`
-    primitive releases it unless it registered anew (`after_reissue`).
+    runs the instruction in the frame's own step (again until it has its verdict), and a re-issued
+    `Resend` primitive releases it unless it is to be issued once more (`after_reissue`; the
+    amendment on whom a regrant waits for, "When a registration ends").
   - It is also released by a cancellation at the frame's safepoint, and by a fatal end
     (`leave_access_waits`).
-  - A ticket's registration is released when the ticket leaves.
+  - A ticket's registration is released when the ticket leaves. (Since ADR-019's amendment on the
+    waiting accesses' turn also when it waits on for an ordinary grant, and a doomed transaction's
+    when it waits at its retry point for ordinary grants: their holder may be the one the count
+    holds back.)
 - **Departure.** A doomed transaction's registration is released when the transaction ends, as its
   boundary frame leaves the stack. I.5 releases it when the retried attempt's access or
   establishment over the footprint has its verdict. A younger transaction may wait longer; the
@@ -3232,7 +3241,9 @@ merged with 92b886f (WS-X2.1).
 - **Sequential lending (H.5, I.5).** The member installs its position's grant at its start, in
   `callbackLeaseGranted`'s attempt function (`begin_sequential_grant`), after
   `pending_regrant`: an older transaction's registration dooms its transaction; an ordinary
-  waiter's count parks it, registered among the count's waiters, until the count clears.
+  waiter's count parks it, registered among the count's waiters, until the count clears (since the
+  amendment on whom a regrant waits for, only a waiter that no live transaction-local grant keeps
+  waiting).
 - **Deferred return (H.7).** `leaseReturn`'s attempt function (`lease_return_in_attempt`) defers
   a member's return of its own active transaction-local lease: the lease leaves its context, the
   caches are flushed, the handle's `LEASE` and `STATE` are written under the undo log, the lease
@@ -4984,3 +4995,156 @@ member woken all the same. 0 of 20 soaks failed with the change; the suite under
 both Level 0 forms and the JIT off, and the family tests' soak over seeds 1..1000, pass. The
 establishments' wakes (`establish_exhaustion`, the turn's) keep their order: no test asserts an
 order between a member's continuation and `#childEstablished`.
+
+## Amendment (whom a regrant waits for, 2026-12-24)
+
+I.5 let a sequential regrant wait for every ordinary waiter registered over the footprint, and called
+that safe because "an ordinary waiter waits for nothing the holder's transaction holds". That was
+wrong. The footprint may be lent within a grant of the same transaction: a member that was lent a
+storage lends it on in input order. An execution outside the transaction that waits for the storage
+then waits for the enclosing grant too, which returns only when the last member has ended. The second
+member waited for the stranger, and the stranger for the second member's operation. I.5's other
+sentence, that the waits therefore "form no cycle", fell with it.
+
+**The rule.** A regrant waits for an ordinary waiter only if no live transaction-local grant keeps
+that one waiting, whoever's grant it is (`AuthorityTables::pending_regrant`, `is_held_up`). A queued
+access to a storage is judged by every grant over the storage, for what its own process holds
+(ADR-019's amendment on the waiting accesses' turn). Every other waiter waits for the return of one
+grant, and that one decides. Its registration for that return goes with the wait, however the wait
+ends (`release_pending_of`): one that a cancelled wait left behind would speak for the next wait of
+the same process, in a cleanup block. It goes before the unwinding begins
+(`Interpreter::withdraw_wait`), and so does everything else that a cancelled wait leaves behind: an
+`ensure:` argument that is no block is sent `value` in the step that delivers the cancellation, and a
+primitive behind that may wait anew. Taken back after that, the new registration would go with the
+old one, and nothing would wake the process again. A waiter that was woken and has not looked again
+yet counts as able to go on.
+
+The rule rests on one invariant: *a member that waits at a regrant waits only for somebody who needs
+nothing that a live transaction-local grant withholds, so no circle can pass through a regrant.*
+
+**Why the own family's grants are not enough.** Judged by them alone, the regrant would still wait for
+a stranger that another transaction keeps waiting. Two transactions each lend one object for a whole
+operation and a second one in input order, and two strangers each need, in one operation, the second
+object of one transaction and the first of the other: two builders, each writing the buffer of the
+other's transaction. Both strangers wait for the first members' grants. These return, and each
+stranger looks again, finds its builder free and waits for the other transaction's buffer. Then the
+first transaction's second member would wait for its stranger, that one for the second transaction,
+whose second member would wait for the other stranger, and that one for the first transaction. With one
+stranger there is no such circle: the second transaction does not wait for the one that it keeps
+waiting itself. A program that does this never ends in 0.9.2.
+
+**What is given up.** A waiter that is kept waiting elsewhere is passed by for the rest of this one
+lending. It is not "continuously eligible" then (§4.16.6, "Progress"). Its registration stays:
+
+- the next regrant of the same lending waits for it as soon as the last grant that kept it waiting has
+  returned;
+- it holds back every new establishment over the footprint as before (`pending_conflict`), also one of
+  the transaction that passed it by, whether or not a grant keeps it waiting. Whoever is held back
+  waits at its retry point, with all its transaction-local grants returned.
+
+So a transaction that lends the footprint again and again passes it by during the lending in which it
+is kept waiting, and in no later one.
+
+**The two kinds of registration differ,** because the answers do. For an ordinary waiter the member
+waits and its transaction keeps its grants, so it matters what the waiter still needs. For an older
+transaction at its retry point the regrant dooms the holder's transaction, which returns every
+transaction-local grant before it waits, the enclosing ones too. Whatever the older one still waits
+for, the doomed one holds none of it back. Passing an older transaction by because a grant keeps it
+waiting would let younger ones go on over it, against the age order that ends symmetric doom. A
+younger transaction's registration is ignored, as before.
+
+**Why no circle closes** (§4.16.6, "Progress"), by what each execution holds and waits for:
+
+- *A member at a regrant* keeps its transaction's grants. It waits for ordinary waiters that no
+  transaction-local grant keeps waiting. Such a one needs its turn at most, behind accesses in the
+  same state. It performs, or fails for an independent reason, and its registration goes. It cannot
+  come under another grant over the footprint meanwhile: its registration refuses every
+  establishment, and a regrant waits for it too. If its access needs a second object and meets a grant
+  over that one, it wakes the member as it registers for that grant's return, and the member asks
+  again.
+- *Every other member or owner of an attempt that runs* waits for its own transaction alone, for
+  members and joins. One that would wait for somebody else dooms the transaction (E.3, I.4).
+- *A transaction that is being discarded* still holds its grants. Its owner waits for its own members,
+  which stop: a member that waits, at a regrant as elsewhere, is woken for it, and none of them runs a
+  cleanup or waits for anybody outside. Then the grants return.
+- *A transaction at its retry point* holds no transaction-local grant. It may keep a registration with
+  its age, which holds back younger transactions alone. It waits for a grant's return, whose holder is
+  one of the attempts above; or for a count, that is for ordinary waiters and for older transactions;
+  or for ordinary grants, and then it is registered nowhere (ADR-019's amendment on the waiting
+  accesses' turn).
+- *An ordinary waiter* holds no transaction-local grant and waits for the return of some. When it waits
+  on for an ordinary one it is registered no longer.
+
+So a chain of waits goes from transactions at their retry points, each to an older one, to an attempt
+that runs, directly or through an ordinary waiter; and from there, at a regrant, to a waiter that waits
+for no transaction. It ends there.
+
+**The moments.** The verdict that no live grant keeps a waiter waiting is read under the tables' write
+lock twice, and what follows from it happens under the same hold of the lock:
+
+- *The wait* (`register_regrant_wait`): the rule is asked, and if the answer is to wait, the member is
+  entered among the count's waiters. A release, and a waiter that waits on, take the same lock and
+  take the count's waiters out to wake them (`release_count`, `take_waiters_behind`). A wake that
+  reaches the member on its way to its park is remembered by the scheduler.
+- *The grant* (`install_regrant`): the plan is validated with the same rule in place of
+  `pending_conflict`, and the grant is entered. Before, the installation asked `pending_conflict`,
+  which every ordinary registration refuses.
+
+An earlier look under the read lock only decides whether the world has to be stopped for the
+installation. If in between a waiter has registered that can go on, or the last grant that kept one
+waiting has returned, the installation is refused and the member asks from the start. If the waiter
+has gone, the member is granted the footprint without waiting for it.
+
+What happens after the installation changes nothing for it. A waiter that becomes able to go on then
+is suspended by the new grant, or waits for its return, and the next regrant or establishment meets
+its registration.
+
+*Tests.* `SequentialRegrantTest` in `Kernel-Tests`: a stranger under an enclosing grant, exclusive or
+read-only, with `at:put:`, `awaitAt:put:`, an access to a shared region's object and one that needs two
+objects, in a nested transaction, cancelled; one that can go on, cancelled too, with the transaction
+cancelled or run again, or waiting again in the cleanup of a cancelled wait; members that write
+beside a stranger that writes; an older and a younger transaction at the retry point; the two transactions
+above with none, one and two strangers; a stranger that was passed by and goes before the next member,
+the next transaction and the next lending of the transaction, which runs again if it meets the
+registration. In `mt-authority`,
+`a_regrant_waits_only_for_a_waiter_that_no_local_grant_keeps_waiting`,
+`a_wait_that_has_ended_keeps_nobody_waiting` and
+`a_regrant_judges_a_queued_access_by_every_grant_over_its_storage`. `CleanupCancellationTest` has
+the cleanups that are no block and wait for the grant that the cancelled wait was for.
+
+**When a registration ends.** The rule above is worth as much as the registrations it reads. An
+ordinary waiter's ends with the verdict of its access, performed or refused for an independent reason,
+or with the process or its wait: a cancellation that is delivered, a fatal end. *A grant that returned
+meanwhile is no verdict.*
+
+That moment exists because a waiter may be woken while the grant it waits for still stands, by a
+further request to cancel it, say, or by a wake that the scheduler remembered for its next park. It
+issues its access again, meets the grant, and then registers for the return under the tables' write
+lock. If the grant returned in between, there is nothing to register for, and the access is issued
+once more. `after_reissue` took that for a verdict and released the registration, in 0.9.2 too. The
+next regrant saw no waiter and passed one by that could go on; it waited for another member, or for
+the next lending. Nothing was lost but its place.
+
+- A primitive parks without a queue and wakes itself (`park_on_local_grant`). It now says that its
+  operation is to be issued again (`pending_renewed`), as one that registers anew does.
+- An instruction leaves its `pc` where it is. `step_re_execute` reads that as "no verdict", whatever
+  the reason, a refill of the authority cache among them, and puts the `ReExecute` frame back. So the
+  next step takes the safepoint and executes the instruction again, as often as it takes. Before, it
+  was executed at most twice. The instruction's own frame has to be on top: one that was refused has
+  the signal's frames above it, and that is a verdict, whatever the handler answers. Each time
+  took a refill, which the next one hits, or a grant that returned in that same moment. A new grant is
+  given over the footprint only while another one keeps the process waiting (the rule above), so their
+  number has no fixed bound while such lendings go on. The process parks as soon as a grant still
+  stands when it registers.
+
+In between the process waits for nothing and is registered. A regrant that meets the registration
+waits for it as for any waiter that was woken and has not looked again. A cancellation at the frame's
+safepoint releases it before a cleanup block runs, and a fatal end releases it, too
+(`leave_access_waits`). Debug builds assert after every
+step that a process which goes on keeps no registration without such a frame or a transaction.
+
+*Tests.* In `mt-interp`, a hook lets the grant return between the look and the registration:
+`a_primitives_registration_outlasts_grants_that_returned_too_early`, the same for an instruction,
+`a_refused_access_leaves_no_registration_whatever_its_handler_answers`, and
+`a_process_that_ends_between_two_issues_of_its_access_leaves_no_registration`. `SequentialRegrantTest`
+has a cancelled task that writes in its cleanup block, once and while it is woken again and again.

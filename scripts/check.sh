@@ -688,7 +688,9 @@ tail_parallel() {
 # setting stated so that the default does not decide it), the region verifier's write guard in
 # every physical store and its checks after every collection, the heap verifier's too. Since slice
 # WS-J5a the three runs at 15 workers state `--jit off`, the interpreter's runs (the JIT's verify
-# lane below runs the verifying binary with the JIT on).
+# lane below runs the verifying binary with the JIT on). They take 60 s for a test as the other
+# slow runs do: the parallel executor's 10 s are for a released binary, and a test that parses a
+# sixteenth of the corpus passed them here beside another program's load.
 tail_verify_reference() {
     step "the image suite under the verifying binary, the region formed, the reference executor, MANYTALK_GC_STRESS=10000 (ADR-033 B.8, G.8)"
     MANYTALK_GC_STRESS=10000 ./target/barrier-verify/release/manytalk test \
@@ -699,7 +701,7 @@ tail_verify_reference() {
 tail_verify_workers() {
     step "the image suite under the verifying binary, the region formed, 15 workers, --jit off, MANYTALK_GC_STRESS=10000 (ADR-033 B.8, G.8)"
     MANYTALK_GC_STRESS=10000 ./target/barrier-verify/release/manytalk test \
-        --image "$image" --workers 15 --gc-frozen-code on --jit off
+        --image "$image" --workers 15 --gc-frozen-code on --jit off --timeout 60
     step "done"
 }
 
@@ -711,14 +713,14 @@ tail_verify_workers() {
 tail_compact_region() {
     step "the image suite under --gc-compact always, the region formed, 15 workers, --jit off, MANYTALK_GC_STRESS=10000, the verifiers after every compaction (ADR-034 E.4, ADR-033 G.8)"
     MANYTALK_GC_STRESS=10000 ./target/barrier-verify/release/manytalk test \
-        --image "$image" --workers 15 --gc-compact always --gc-frozen-code on --jit off
+        --image "$image" --workers 15 --gc-compact always --gc-frozen-code on --jit off --timeout 60
     step "done"
 }
 
 tail_compact_noregion() {
     step "the image suite under --gc-compact always, without the region (--gc-frozen-code off), 15 workers, --jit off, MANYTALK_GC_STRESS=10000 (ADR-034 E.4, ADR-033 H.3)"
     MANYTALK_GC_STRESS=10000 ./target/barrier-verify/release/manytalk test \
-        --image "$image" --workers 15 --gc-compact always --gc-frozen-code off --jit off
+        --image "$image" --workers 15 --gc-compact always --gc-frozen-code off --jit off --timeout 60
     step "done"
 }
 

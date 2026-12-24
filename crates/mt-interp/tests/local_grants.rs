@@ -20,6 +20,8 @@ use std::path::Path;
 use std::sync::{Arc, OnceLock};
 
 use mt_authority::shared as cells;
+#[cfg(debug_assertions)]
+use mt_authority::{Domain, Principal, RegionId};
 use mt_authority::{PendingKey, PendingRegistration, PendingWaiter};
 use mt_boot::{
     BootOptions, ValuesCompleter, build_image_bytes, compile_doit_into_image, open_image_bytes,
@@ -27,12 +29,19 @@ use mt_boot::{
 };
 use mt_bytecode::Instruction;
 use mt_core::layout::shared_reference as sr;
-use mt_core::{LeaseIdx, Oop, Pid};
+use mt_core::{LeaseIdx, Oop, Pid, WorkerId};
 use mt_heap::{Heap, HeapConfig};
-use mt_interp::{CompletionFailure, Executor, Interpreter, PrimitiveRegistry, Run, ValueSemantics};
+#[cfg(debug_assertions)]
+use mt_interp::LeaseReturn;
+#[cfg(debug_assertions)]
+use mt_interp::local_grants::before_local_waits;
+use mt_interp::{
+    CompletionFailure, Executor, Interpreter, PrimitiveRegistry, Run, Step, ValueSemantics,
+};
 use mt_ledger::LeaseKind;
 use mt_process::{
-    AtomicPhase, FrameKind, NativeKind, ReExecuteWait, RetryWait, Termination, WaitReason,
+    AtomicPhase, Cancellation, FrameKind, NativeKind, Process, ReExecuteWait, RetryWait,
+    Termination, WaitReason,
 };
 use mt_sched::{Mode, Scheduler};
 use mt_values::Values;
@@ -235,9 +244,14 @@ impl Session {
 /// publishes the region's whole footprint in cell 1, waits at `#ownerGo` and then runs `then`
 /// over the collection `oc`.
 fn owner_doit(then: &str) -> String {
+    owner_doit_of("OrderedCollection new", then)
+}
+
+/// [`owner_doit`] over the object that `new` answers.
+fn owner_doit_of(new: &str, then: &str) -> String {
     format!(
         "| region oc | region := OwnedRegion create. \
-         oc := region allocateDuring: [ OrderedCollection new ]. \
+         oc := region allocateDuring: [ {new} ]. \
          self at: 1 put: region control wholeRegionFootprint. \
          Checkpoint await: #ownerGo. \
          {then}"
@@ -489,4 +503,252 @@ fn inside_an_attempt_the_access_retries_and_waits_at_the_retry_point() {
         s.registrations(key).is_empty(),
         "the transaction's end released it"
     );
+}
+
+/// One of the two forms in which an ordinary execution waits for a transaction's grant: the object,
+/// what the owner evaluates over it, and its answer.
+#[cfg(debug_assertions)]
+type Form = (&'static str, &'static str, i64);
+
+/// `at:put:`, a primitive under a `Resend` frame.
+#[cfg(debug_assertions)]
+const PRIMITIVE: Form = ("Array new: 1", "oc at: 1 put: 7. oc at: 1", 7);
+
+/// The store of an instance variable, an instruction under a `ReExecute` frame.
+#[cfg(debug_assertions)]
+const INSTRUCTION: Form = ("OrderedCollection new", "oc addLast: 7. oc size", 1);
+
+/// An owner that waits, with its access `then` to the object `new`, for the first of two read-only
+/// transaction-local grants over it, both held by attempts that wait at `#holderGo`: the session,
+/// the owner, the pending count it is registered in and the object's region.
+#[cfg(debug_assertions)]
+fn waiting_behind_two(new: &str, then: &str) -> (Session, Pid, PendingKey, RegionId) {
+    let mut s = Session::open();
+    let cells = s.value("SharedStorage size: 2 initial: 0");
+    s.interp.pinned().push(cells);
+    let pin = s.interp.pinned_roots().len() - 1;
+    let owner = s.admit_on(Some(pin), &owner_doit_of(new, then));
+    let holders = [s.admit_on(None, HOLDER), s.admit_on(None, HOLDER)];
+    assert!(matches!(s.run(owner), Run::Deadlock(_)), "all three wait");
+    let leases = holders.map(|holder| s.grant(holder, owner, pin, LeaseKind::ReadOnly));
+    let key = s.key_of(leases[0]);
+    assert_eq!(s.key_of(leases[1]), key, "over the same footprint");
+    let region = (s.interp.authority.read().grant(leases[0]))
+        .and_then(|g| g.region)
+        .expect("the footprint's region");
+    let go = s.admit_on(None, "Checkpoint reach: #ownerGo. 0");
+    assert_eq!(s.run(go), Run::Done(Oop::small_integer(0).unwrap()));
+    assert!(matches!(s.run(owner), Run::Deadlock(_)), "the owner waits");
+    assert_eq!(s.waiting_ordinarily(key), [owner]);
+    (s, owner, key, region)
+}
+
+#[cfg(debug_assertions)]
+impl Session {
+    /// The processes registered as ordinary waiters in the pending count of `key`.
+    fn waiting_ordinarily(&self, key: PendingKey) -> Vec<Pid> {
+        let registered = self.registrations(key);
+        assert!(
+            registered
+                .iter()
+                .all(|r| r.waiter == PendingWaiter::Ordinary)
+        );
+        registered.iter().map(|r| r.pid).collect()
+    }
+
+    /// Wakes `pid`, which waits, though what it waits for still stands — as a repeated
+    /// cancellation request does — and takes it out of its slot, picked.
+    fn wake_and_take(&mut self, pid: Pid) -> Box<Process> {
+        assert!(self.sched.wake(pid), "it waits");
+        assert_eq!(self.sched.pick(WorkerId(0)), Some(pid));
+        self.sched.take(pid).expect("the picked process")
+    }
+
+    /// Steps `process` `times` times while every grant it meets returns after its look and before
+    /// its registration, in place of another worker's step; answers how many it met.
+    fn step_while_grants_return(&mut self, process: &mut Process, times: usize) -> usize {
+        let met = std::rc::Rc::new(std::cell::Cell::new(0));
+        let count = std::rc::Rc::clone(&met);
+        before_local_waits(Some(Box::new(move |interp, lease| {
+            count.set(count.get() + 1);
+            assert_eq!(interp.return_lease(lease), LeaseReturn::Returned);
+        })));
+        for _ in 0..times {
+            let step = self.interp.step(&mut self.heap, process);
+            assert!(
+                matches!(step, Step::Continue | Step::Parked(WaitReason::Access(_))),
+                "{step:?}"
+            );
+        }
+        before_local_waits(None);
+        met.get()
+    }
+
+    /// Steps `process`, which no grant holds back any more, until its access has its verdict. Its
+    /// registration in the count of `key` stays until then and goes with it, and so does the frame
+    /// that issues the access again.
+    fn step_to_the_verdict(&mut self, pid: Pid, process: &mut Process, key: PendingKey) {
+        let mut steps = 0;
+        while process.pending.is_some() {
+            assert_eq!(self.waiting_ordinarily(key), [pid], "no verdict yet");
+            assert_eq!(self.step_while_grants_return(process, 1), 0, "none left");
+            steps += 1;
+            assert!(steps < 4, "the access has its verdict");
+        }
+        assert!(self.registrations(key).is_empty(), "gone with the verdict");
+        assert!(
+            !matches!(
+                process.frames.last().map(|f| f.kind),
+                Some(FrameKind::Native(
+                    NativeKind::ReExecute { .. } | NativeKind::Resend { .. }
+                ))
+            ),
+            "issued no more"
+        );
+    }
+
+    /// Puts `process` back, to run on.
+    fn put_back(&mut self, pid: Pid, process: Box<Process>) {
+        self.sched.requeue(pid, process);
+    }
+}
+
+/// ADR-020 I.5, its amendment on the end of a registration (§4.16.6): a waiter is woken while a grant
+/// still stands, issues its access again, meets the grant, and the grant returns before it can
+/// register for the return. The access has no verdict. Nor has it one when the same happens once more
+/// with a second grant. The registration stays through both, so that no regrant passes the waiter by,
+/// and goes with the access that is performed.
+#[cfg(debug_assertions)]
+fn a_registration_outlasts_grants_that_returned_too_early((new, then, answer): Form) {
+    let (mut s, owner, key, _) = waiting_behind_two(new, then);
+    let mut process = s.wake_and_take(owner);
+    let mut met = 0;
+    while met < 2 {
+        let more = s.step_while_grants_return(&mut process, 1);
+        assert!(more > 0, "each step meets a grant");
+        met += more;
+        assert_eq!(s.waiting_ordinarily(key), [owner], "{met} returned");
+        assert_eq!(process.pending, Some(key), "{met} returned");
+    }
+    s.step_to_the_verdict(owner, &mut process, key);
+    s.put_back(owner, process);
+    assert_eq!(s.run(owner), Run::Done(Oop::small_integer(answer).unwrap()));
+    assert!(s.registrations(key).is_empty(), "none comes back");
+    assert_eq!(s.lease_waiting(), 0);
+}
+
+#[cfg(debug_assertions)]
+#[test]
+fn a_primitives_registration_outlasts_grants_that_returned_too_early() {
+    a_registration_outlasts_grants_that_returned_too_early(PRIMITIVE);
+}
+
+#[cfg(debug_assertions)]
+#[test]
+fn an_instructions_registration_outlasts_grants_that_returned_too_early() {
+    a_registration_outlasts_grants_that_returned_too_early(INSTRUCTION);
+}
+
+#[cfg(debug_assertions)]
+#[test]
+fn a_refused_access_leaves_no_registration_whatever_its_handler_answers() {
+    // ADR-020 I.5, the same amendment: a refusal for an independent reason is a verdict. The region
+    // is handed to another process after both grants have returned too early, so the access that is
+    // issued again signals `OwnershipError` (§4.4). The signal's frames are on top then, not the
+    // instruction's own, and the frame of the wait does not come back, whether the handler returns,
+    // evaluates the block again, which is refused again, or tries to resume an exception that is
+    // not resumable.
+    for (new, access, _) in [PRIMITIVE, INSTRUCTION] {
+        for (handler, answer) in [
+            ("e return: 5", 5),
+            (
+                "n := n + 1. n < 3 ifTrue: [ e retry ] ifFalse: [ e return: n ]",
+                3,
+            ),
+            ("e resume: 5", 9),
+        ] {
+            let then = format!(
+                "[ | var n | n := 0. \
+                 [ [ {access} ] on: OwnershipError do: [ :e | {handler} ] ] \
+                 on: Error do: [ :x | 9 ] ] value"
+            );
+            let (mut s, owner, key, region) = waiting_behind_two(new, &then);
+            let mut process = s.wake_and_take(owner);
+            let mut met = 0;
+            while met < 2 {
+                met += s.step_while_grants_return(&mut process, 1);
+            }
+            assert_eq!(s.waiting_ordinarily(key), [owner], "{access}, {handler}");
+            let tables = &s.interp.authority;
+            let principal = Principal::of(&process.authority);
+            let unit = tables.seal(principal, region).expect("sealed");
+            tables
+                .transfer_to(region, unit, principal, Domain::Process(owner.0 + 1000))
+                .expect("handed over");
+            process.authority.flush();
+            s.step_to_the_verdict(owner, &mut process, key);
+            s.put_back(owner, process);
+            assert_eq!(
+                s.run(owner),
+                Run::Done(Oop::small_integer(answer).unwrap()),
+                "{access}, {handler}"
+            );
+            assert!(s.registrations(key).is_empty(), "{access}, {handler}");
+        }
+    }
+}
+
+#[cfg(debug_assertions)]
+#[test]
+fn a_process_that_ends_between_two_issues_of_its_access_leaves_no_registration() {
+    // ADR-020 I.5, the same amendment: between the grant that returned too early and the next issue
+    // of its access the process is registered and waits for nothing. A cancellation that is
+    // delivered there, its own or its scope's, and a fatal end each release the registration;
+    // otherwise every later regrant and establishment would wait for a process that is gone. The
+    // cancellation does so where it is delivered, not only with the process's end: its cleanup
+    // block still waits when the count is looked at.
+    #[derive(Clone, Copy, Debug)]
+    enum End {
+        Cancelled,
+        CancelledByScope,
+        Fatal,
+    }
+    for (new, then, _) in [PRIMITIVE, INSTRUCTION] {
+        for end in [End::Cancelled, End::CancelledByScope, End::Fatal] {
+            let then = format!("[ {then} ] ensure: [ Checkpoint await: #cleanup ]");
+            let (mut s, owner, key, _) = waiting_behind_two(new, &then);
+            let mut process = s.wake_and_take(owner);
+            assert!(s.step_while_grants_return(&mut process, 1) > 0);
+            assert_eq!(s.waiting_ordinarily(key), [owner], "{then}, {end:?}");
+            match end {
+                End::Cancelled => process.cancel.request(),
+                End::CancelledByScope => {
+                    process.cancel = Cancellation::sticky(process.cancel.handle());
+                    process.cancel.request();
+                }
+                // A broken stack: an error of the interpreter, which nothing unwinds.
+                End::Fatal => process.frames.clear(),
+            }
+            s.put_back(owner, process);
+            if !matches!(end, End::Fatal) {
+                assert!(matches!(s.run(owner), Run::Deadlock(_)), "in its cleanup");
+                assert!(
+                    s.registrations(key).is_empty(),
+                    "{then}, {end:?}: released at the delivery"
+                );
+                let go = s.admit_on(None, "Checkpoint reach: #cleanup. 0");
+                assert_eq!(s.run(go), Run::Done(Oop::small_integer(0).unwrap()));
+            }
+            let ended = s.run(owner);
+            assert!(
+                match end {
+                    End::Fatal => matches!(ended, Run::Error(_)),
+                    _ => ended == Run::Terminated(Termination::Cancelled),
+                },
+                "{then}, {end:?}: {ended:?}"
+            );
+            assert!(s.registrations(key).is_empty(), "{then}, {end:?}");
+            assert_eq!(s.lease_waiting(), 0, "{then}, {end:?}");
+        }
+    }
 }

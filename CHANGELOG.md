@@ -41,22 +41,115 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
 - **A `Warning` or `Notification` forwarded inside `atomicNested:` aborts the enclosing transaction**
   (§18.1; ADR-019 L.1). Forwarded with `pass`, `outer` or `signal` and accepted by no handler of the
   transaction, it left the nested block alone: the enclosing transaction ran its default action and
-  committed without the nested block's part, and a handler outside was never asked. An `Error` was
-  not concerned, nor a transaction without `atomicNested:`. In 0.9.2 and before.
+  committed without the nested block's part, and a handler outside was never asked. The member of a
+  parallel collection that forwards one in a nested block of its own fails now, as without the
+  nested block. An `Error` was not concerned, nor a subclass without an escape schema, which crosses
+  as a `TransactionFailure`, nor a transaction without `atomicNested:`. In 0.9.2 and before.
 - **A cancelled test run loses no running test.** A cancel that arrived after `TestRunner` had spawned
   a test's process and before it held the task ended the run without cancelling the test, which went
   on unnamed by the run (`stillRunning`). A cancel may be delivered at any scheduling safe point
   (§8.2); in a cleanup it waits (§8.4), so the runner spawns there. In 0.9.2 and before. A program
   that must not lose a task does the same (since 0.9.1), within the block whose cleanup cancels the
   task: `[ [] ensure: [ task := Task execute: [ … ] ]. … ] ensure: [ task ifNotNil: [ task cancel ] ]`.
+- **A selected allocation domain and a dynamic binding no longer outlast a call whose block never
+  runs** (§4.12.2). `region allocateDuring: nil`, or a number in the block's place, left the region
+  selected until the process ended: later objects became its members, and its transfer unit refused
+  every allocation. `DynamicBinding >> value:during:` left its value bound in the same way. A plain
+  cancellation was enough too: accepted just after the selection, or the binding, it ran the cleanup
+  blocks further out with the inner region still selected, or the inner value still bound. In 0.9.2
+  and before.
+- **A borrow of shared storage that was lent on works, and its return opens the storage to nobody
+  but its lender** (§4.15.2, §4.15.4–4.15.6, §4.16.1; ADR-018's amendment on sub-leases of a
+  storage).
+  A child that holds an exclusive borrow of a `SharedStorage` with `delegation: #partition` can lend
+  the whole storage on to a child of its own. Until now the inner child got `AccessSuspended` for its
+  own reads and writes. When it had returned the storage, everybody could read and write the cells,
+  although the outer borrow was still live. Now the innermost holder reads and writes, everybody
+  else waits or gets `AccessSuspended`, and each return gives the cells back to the next holder
+  outside. The same holds inside a transaction: a closed child that has returned such a storage no
+  longer lets others read what the transaction has not committed. A program that relied on the open
+  storage now gets `AccessSuspended`; it can use `awaitAt:` and `awaitAt:put:`, which wait until every
+  borrow that suspends the access has returned — for a stranger the outer one, too —, or wait for the
+  outer child to end.
+- **A transaction notices when storage it had lent on comes back** (§3.4.1, §16.3; the same
+  amendment). The holder of an exclusive borrow of a `SharedStorage` could read other shared storage
+  in a transaction, get the cells back from a read-only borrow it had issued, write them and commit,
+  although what it had read was no longer current. The transaction now runs again, also when a closed
+  child of it makes the access. 0.9.2's entry on storage that comes back names this case as not
+  covered.
+- **`awaitAt:` and `awaitAt:put:` on a storage that was lent on no longer wait for each other**
+  (§4.14.2; ADR-019's amendment on the waiting accesses' turn). A child that had lent its borrowed
+  storage on and waited for it to come back could wait for ever: when another process had begun to
+  wait for the same storage before it, the child stood behind that process, which itself waited for
+  the child to end. In 0.9.2 too. Now an access waits for the borrows that suspend it, and behind an
+  earlier access only when no borrow suspends that one any more. The order in which accesses began to
+  wait still holds among those that could go on; one that a borrow still suspends can be passed.
+- **A borrower no longer waits for an access that waits for the borrow** (§4.14.2, §4.16.6; the same
+  amendment). When `awaitAt:put:` had waited for a storage that another transaction had lent to a
+  closed child, and an ordinary borrow was accepted before it went on, it waited on for that borrow
+  but kept holding back every lending of the storage inside a transaction. A borrower that lent the
+  storage on inside a transaction then waited for the access, and the access for the borrower's end.
+  The access now stops holding such lendings back when it waits for an ordinary borrow. In 0.9.2 too.
+- **Nor for a transaction that waits for the borrow** (§4.14.2, §4.16.6; the same amendment). A
+  transaction that had to start again because another one had lent storage to a closed child held back
+  the lendings of that storage by younger transactions until it had committed. When its `awaitAt:` or
+  `awaitAt:put:` then waited for an ordinary borrow, and the borrower lent the storage on inside a
+  transaction of its own, the two waited for each other for ever. The transaction now stops holding
+  them back while it waits for a borrow. In 0.9.2 too.
+- **A lending in input order inside a transaction no longer waits for an access that waits for the
+  transaction** (§4.16.4, §4.16.6; ADR-020's amendment on whom a regrant waits for). Two forms never
+  ended, both in 0.9.2 too:
+  - A member of a transaction had been lent a storage and lent it on to members of its own, one after
+    the other (`assignment: #sequential`). Another process waited to write the storage. The second
+    member waited for the write to be made first, and the write waited for the outer lending to end.
+  - Two transactions each lent one object for a whole operation and one in input order, and two other
+    processes each needed one object of both.
+
+  Now the next member waits for another process's access only if no lending inside a transaction keeps
+  that access waiting. An access that is passed by goes before the next lending of the storage or
+  object, and before the next member as soon as nothing else keeps it waiting.
+  What counts is what the access itself waits for, not what its process waited for before, in a wait
+  that was cancelled.
+- **An access that waits for a member of such a lending keeps its place when it is woken early**
+  (§4.16.6; the same amendment, "When a registration ends"). With several workers a process that waited
+  to write what a member had been lent could be woken while the member still held it, by a second
+  request to cancel its task, for example. If the member ended in the very moment in which the process
+  looked again, its place was lost: the next member went first, once, and did not see the write. The
+  write itself was never lost. In 0.9.2 and before.
+- **A lending in input order to many members no longer allocates where nothing may be allocated**
+  (§27.6.8; ADR-018 B.7). Granting the lease to the next member could enlarge a table of the runtime.
+  A debug build stops there with a panic, seen with five transactions of 40 members each; a release
+  build enlarges the table and goes on, so that a program sees nothing of it. In 0.9.2 and before.
+- **A copy of a range that a sequence does not have signals `SubscriptOutOfBounds`, however far the
+  range reaches** (ANSI `copyFrom:to:`; `first:`, `last:`, `allButFirst:` and `allButLast:` are made
+  with it). An Array, an OrderedCollection, a WeakArray and a ByteBuffer allocated the copy before
+  they looked at an index: `{ 1. 2. 3 } copyFrom: 1 to: SmallInteger maxVal` and `first: SmallInteger
+  maxVal` ended the process, where no handler of it can help, and a start as far below 1 signalled a
+  plain `Error`. A nearer index was refused as it should be, but only after its copy had been
+  allocated and charged to a lease's quota. The bounds are checked first now. A range without an
+  index (`stop < start`) still answers an empty copy. In 0.9.2 and before.
+- **A `^` in a nested block of a child signals `CannotReturn`** (§5.4, §6.8.8, §11.5, §18.4; ADR-011's
+  amendment on the home of a child's body). In
+  `[ #(1 2) do: [ :x | x > 1 ifTrue: [ ^ x ] ]. 0 ] future value` the `^` ended the future as if it had
+  answered 2. What followed it was skipped without a word, a `parallelDo:` ended normally, and a
+  transaction committed what was written before it. So it was in every kind of child — futures, tasks,
+  forks, parallel collections and reductions, inside a transaction too — wherever the `^` stood in a
+  block that the child's block makes: the block of a `do:`, the receiver or the handler of an `on:do:`,
+  the receiver or the cleanup of an `ensure:`, the block of an `atomic:`. The home of such a block is
+  the method that wrote it, in another process, so the child now signals `CannotReturn`, as it did for
+  a `^` in its own block: it handles the error or fails, and its transaction aborts. A cancelled child
+  whose cleanup performs such a `^` and doesn't handle the error ends failed, no longer cancelled. In
+  0.9.2 and before.
+  - **What to write instead.** End the child's block with the value: `detect:ifNone:` for a search,
+    `ifTrue:ifFalse:` for a choice. Or put the loop with its `^` into a method that the child calls:
+    a `^` returns from the method around it, there as everywhere. A doit, an actor's turn and a block
+    in the process of its method return as before.
+  - `Context >> home` answers `nil` for the body of a child or of a safe callable's invocation and for
+    the blocks made in it, where it answered the body's own context; `isBlockContext` answers true.
 
 ### Known limits
 
 Found while 0.9.2 was being tested, in 0.9.1 as well; 0.9.2's release page names them:
-- **An exclusively lent `SharedStorage` cannot be lent on exclusively** (§4.15.4). The holder of the
-  inner borrow is refused with `AccessSuspended` at its first access; if the program goes on after
-  that error, or the inner borrow returns unused, the storage is open to every process although the
-  outer borrow still holds. Lend it on read-only, or return the outer borrow first.
 - **A process that ends without claiming a transfer result does not cancel its producer** (§4.20.2,
   §4.20.4), which runs to its end. Send the receiver `abandon` before the process ends.
 - **A failure of a parallel collection inside another one is reported without its cause** (§19.11.9):
@@ -69,6 +162,35 @@ Found after the release, in 0.9.2 and 0.9.1:
 - **A cancellation is lost where a `ScheduleScript` holds the acceptor of a transactional
   collection** at `#childEstablished` when it is requested: the process ends as succeeded. Without a
   script there is no such hold.
+- **An exception without an escape schema loses its class's name where it leaves an `atomicNested:`
+  block and the transaction around it** (§18.2, ADR-019 L.1): `tag` of the `TransactionFailure` is
+  `#TransactionFailure` instead of the name, and a `Notification` counts as an error, so that with no
+  handler outside the process ends where `atomic:` alone answers nil. Declare an escape schema.
+- **`temporaryDisjointRangesOf:specifications:` takes any object with two fields for a pair of start
+  and length** (§4.23.3): `2 to: 4` describes four slots from the second, not the second to the
+  fourth. Give Arrays of two integers.
+- **A refused `shallowCopy` stays charged to an allocation lease's quota** (§27.6.3, ADR-018 C.6):
+  the copy of an object that may not enter the region, one that holds a block say, signals
+  `BoundaryViolation` as it should, and enough of them exhaust the quota.
+- **A failure in a cancelled task's cleanup can be recorded as a cancellation** (§8.5). An error the
+  cleanup leaves unhandled runs the inner `ensure:` blocks on its way out; where one of them signals
+  an exception that a handler still inside the cleanup ends with `return:`, the outcome is cancelled
+  instead of failed. The error is reported all the same. Handle the error itself in the cleanup.
+- **A call that holds up a worker can hold up other processes with it** (§27.2). A worker looks into
+  another worker's queue only when it has nothing else to run. If one worker is held up, by output to
+  the Transcript into a pipe that nobody reads, for example, and every other worker has a process that
+  never waits, such as a loop with `Processor yield`, the processes in the queue of the first one wait
+  until its call returns. While a worker is free, it takes them over. Network calls don't hold up a
+  worker.
+- **With `--low-latency`, a quota does not count what a child allocates in its default lease**
+  (§27.6.3; ADR-018 C.6): under a lease made with `withQuota:`, a structured child that allocates
+  without a lease of its own is not refused when the quota is spent. What the lease's holder allocates
+  itself is counted, and without the option, the default, so is the child's.
+- **With `--level0`, what follows a message that signals can take the program with it** (§2.6), since
+  the process goes on while that message is still pending. Under a handler for `SubscriptOutOfBounds`,
+  `'abc' copyFrom: 5 to: 9. Array new: SmallInteger maxVal` ends the process with "allocation failed",
+  with either form of the option, and `'abc' copyFrom: 5 to: 9. [ true ] whileTrue` loops for ever with
+  `--level0` alone. Without the option, the default, both reach the handler.
 
 ## [0.9.2] - 2026-12-24
 

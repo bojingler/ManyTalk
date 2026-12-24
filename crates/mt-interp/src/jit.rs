@@ -378,7 +378,11 @@ impl Interpreter {
             jit.stats_mut().interpreted += 1;
             *left -= 1;
             match crate::exec::step::<M>(self, heap, process) {
-                Step::Continue => {}
+                Step::Continue => debug_assert!(
+                    Self::keeps_no_registration(process),
+                    "process {} goes on registered as a waiter (ADR-020 I.5)",
+                    process.pid
+                ),
                 other => return other,
             }
         }

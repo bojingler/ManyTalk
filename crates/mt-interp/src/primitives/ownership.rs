@@ -1879,18 +1879,22 @@ impl Interpreter {
     /// world stop: the holder, the only one who reached the cells in place, has stopped
     /// accessing them — it settled or returns the lease itself.
     ///
-    /// It wakes the head of the storage's access queue (ADR-019 I.2; ADR-018 B.6 as amended),
-    /// read under the same lock — the lock a waiting access holds while it checks the grants and
-    /// queues, so no wake is lost —, once the lock is released: the head revalidates and
-    /// performs, or waits again for a grant that still suspends it. Beside the head it wakes every
-    /// transaction waiting at its retry point for the storage's grants (I.3, WS-A9.2b), taken out
-    /// of the queue under the same lock, under which each registered with its grant check: each
-    /// re-executes its attempt, or registers again while another grant suspends it. For a
+    /// It wakes the access whose turn it is in the storage's access queue: the first whose wait the
+    /// return has ended (`next_access_to_wake`; ADR-019 I.2; ADR-018 B.6 as amended). It is found
+    /// under the same lock — the lock a waiting access holds while it checks the grants and queues,
+    /// so no wake is lost — and woken once the lock is released: it revalidates and performs, fails
+    /// for an independent reason, or waits on for a grant accepted meanwhile. Where the grants that
+    /// the waiting accesses wait for still suspend them all, as a stranger's under the grant this
+    /// one was lent on from, none is woken. Beside it
+    /// the return wakes every transaction waiting at its retry point for the storage's grants (I.3,
+    /// WS-A9.2b), taken out of the queue under the same lock, under which each registered with its
+    /// grant check: each re-executes its attempt, or registers again while another grant suspends
+    /// it. For a
     /// transaction-local grant of any coverage it also takes, under the same lock, the processes
     /// waiting for its return in the grant's lease queue (ADR-019 F.3, WS-A9.3: parked bytecodes,
     /// primitives and establishments, attempts at their retry point), each registered under that
     /// lock while the grant lived, and wakes them after it: no wake is lost.
-    /// Allocation-free: the restoration stores atomically, the head's ticket was secured when it
+    /// Allocation-free: the restoration stores atomically, the access's ticket was secured when it
     /// queued, and the retry waiters' and the lease queue's lists move out whole.
     pub fn return_lease(&self, lease: LeaseIdx) -> LeaseReturn {
         self.return_lease_with(lease, |_, _| {})
@@ -1913,35 +1917,43 @@ impl Interpreter {
             ReturnStep::Wait(child) => return LeaseReturn::Wait(child),
             ReturnStep::Ready => {}
         }
-        let (storage, head, mut retrying, mut local) = {
+        let (storage, turn, mut retrying, mut local) = {
             let mut tables = self.authority.write();
             // ADR-019 F.3 (WS-A9.3): the processes waiting for this grant's return — external
             // executions excluded only by it, attempts at their retry point — are taken under the
             // lock that removes it, under which each registered while it lived: no wake is lost.
             let local = tables.take_local_waiters(lease);
-            let (storage, head, retrying) = match tables.remove_grant(lease) {
+            let (storage, turn, retrying) = match tables.remove_grant(lease) {
                 Some(grant) => match grant.coverage {
                     Coverage::SharedCells { storage } => {
                         // The marks go in the step that removes the grant: no access is admitted
                         // between the two (see the documentation above). A transaction-local
                         // exclusive grant wrote nothing in place: its mark clears without a
-                        // version change (ADR-020 I.3).
-                        match (grant.kind, grant.class) {
-                            (mt_ledger::LeaseKind::Exclusive, GrantClass::Ordinary) => {
+                        // version change (ADR-020 I.3). An exclusive grant lent on from another
+                        // exclusive one gives the cells back to that one's holder alone
+                        // (§4.15.4, §4.16.1): the outer grant's marks come back, or, for a
+                        // transaction-local one, which changed none, stay.
+                        let outer = tables.outer_storage_grant(&grant).map(|g| g.lease.slot);
+                        match (grant.kind, grant.class, outer) {
+                            (LeaseKind::Exclusive, GrantClass::Ordinary, Some(outer)) => {
+                                cells::return_to_outer_exclusive(&self.shared_heap, storage, outer);
+                            }
+                            (LeaseKind::Exclusive, GrantClass::Ordinary, None) => {
                                 cells::return_exclusive(
                                     &self.shared_heap,
                                     storage,
                                     grant.saved_version,
                                 );
                             }
-                            (mt_ledger::LeaseKind::Exclusive, GrantClass::TransactionLocal(_)) => {
+                            (LeaseKind::Exclusive, GrantClass::TransactionLocal(_), Some(_)) => {}
+                            (LeaseKind::Exclusive, GrantClass::TransactionLocal(_), None) => {
                                 cells::return_exclusive_local(&self.shared_heap, storage);
                             }
                             _ => cells::return_read_only(&self.shared_heap, storage),
                         }
                         (
                             Some(storage),
-                            tables.access_queue_head(storage),
+                            tables.next_access_to_wake(storage),
                             tables.take_retry_waiters(storage),
                         )
                     }
@@ -1949,13 +1961,13 @@ impl Interpreter {
                 },
                 None => (None, None, RetryWaiters::default()),
             };
-            (storage, head, retrying, local)
+            (storage, turn, retrying, local)
         };
         if let Some(storage) = storage {
             released(self, storage);
         }
-        if let Some(pid) = head {
-            self.sched.wake(pid);
+        if let Some(next) = turn {
+            self.sched.wake(next.pid);
         }
         self.sched.wake_all(&mut retrying.reads);
         self.sched.wake_all(&mut retrying.writes);
@@ -2463,11 +2475,7 @@ impl Interpreter {
     /// acceptance point"). The caller sets a storage's marks in its world stop.
     pub fn install_sequential(&self, lending: &mut SequentialLending) -> Result<(), GrantRefusal> {
         let lease = lending.lease;
-        self.authority.write().install_grants(
-            &lending.issuer,
-            std::slice::from_mut(&mut lending.request),
-            &[lease],
-        )
+        (self.authority.write()).install_regrant(&lending.issuer, &mut lending.request, lease)
     }
 
     /// The end of the operation (ADR-018 B.7): a grant still live returns (a no-op when its
@@ -3539,6 +3547,15 @@ mod tests {
     /// and `accept_borrows` install them. Answers the storage (rooted in the answered roots) and
     /// the leases.
     fn lent_storage(kinds: &[LeaseKind]) -> (Heap, Interpreter, RootSet, Oop, Vec<LeaseIdx>) {
+        lent_storage_by(kinds, false)
+    }
+
+    /// [`lent_storage`], or, `nested`, each grant after the first lent on by the holder of the one
+    /// before it.
+    fn lent_storage_by(
+        kinds: &[LeaseKind],
+        nested: bool,
+    ) -> (Heap, Interpreter, RootSet, Oop, Vec<LeaseIdx>) {
         let mut heap = Heap::new(HeapConfig::default());
         let interp = Interpreter::new(&heap);
         let mut roots = RootSet::new();
@@ -3566,34 +3583,35 @@ mod tests {
         let footprint = {
             let mut tables = interp.authority.write();
             let region = tables.create_region(Domain::Process(1));
-            let owner = AuthorityContext::new(1, region, SubdivisionId(tables.root_tag(region).0));
+            let root = SubdivisionId(tables.root_tag(region).0);
+            let owner = AuthorityContext::new(1, region, root);
             let footprint = tables.shared_storage_footprint(heap.ident_hash(storage));
-            let mut requests: Vec<GrantRequest> = kinds
-                .iter()
-                .enumerate()
-                .map(|(i, &kind)| GrantRequest {
+            for (i, (&kind, &lease)) in kinds.iter().zip(&leases).enumerate() {
+                let mut request = [GrantRequest {
                     kind,
                     class: GrantClass::Ordinary,
-                    delegation: Delegation::ReadOnly,
+                    delegation: if nested {
+                        Delegation::Partition
+                    } else {
+                        Delegation::ReadOnly
+                    },
                     footprint,
                     region: None,
                     coverage: Coverage::SharedCells { storage },
                     holder: Pid(holder(i)),
                     parent: None,
-                    manager: true,
-                })
-                .collect();
-            tables.reserve_grants(&requests);
-            tables
-                .install_grants(&owner, &mut requests, &leases)
-                .expect("the grants are installed");
-            for (&kind, &lease) in kinds.iter().zip(&leases) {
-                if kind == LeaseKind::Exclusive {
-                    let saved = cells::grant_exclusive(&heap, storage, lease.slot);
-                    tables.set_saved_version(lease, saved);
-                } else {
-                    cells::grant_read_only(&heap, storage);
+                    manager: !nested || i == 0,
+                }];
+                let mut issuer = owner.clone();
+                if nested && i > 0 {
+                    issuer = AuthorityContext::new(holder(i - 1), region, root);
+                    issuer.leases = vec![leases[i - 1]];
                 }
+                tables.reserve_grants(&request);
+                tables
+                    .install_grants(&issuer, &mut request, &[lease])
+                    .expect("the grant is installed");
+                set_storage_marks(&mut tables, &heap, &request[0], lease);
             }
             footprint
         };
@@ -3612,7 +3630,7 @@ mod tests {
                     footprint: footprint.0,
                     destination: u32::MAX,
                     delegable: true,
-                    parent: None,
+                    parent: (nested && i > 0).then(|| leases[i - 1]),
                     sequential: false,
                 },
             );
@@ -3629,6 +3647,9 @@ mod tests {
         granted: bool,
         marked: bool,
         orecs: [Option<Orec>; 2],
+        /// For each holder of a grant left, the clock position since which it reads the cells
+        /// again (`Grant::returned`).
+        positions: [u64; 3],
     }
 
     /// Returns `lease` through `return_lease_with`, answering what its hook found.
@@ -3652,6 +3673,13 @@ mod tests {
                 granted,
                 marked: cells::has_grants(heap, storage),
                 orecs: [orec(0), orec(1)],
+                positions: std::array::from_fn(|i| {
+                    tables
+                        .grants_held_by(holder(i))
+                        .map(|g| g.returned.since(mt_authority::Access::Read))
+                        .max()
+                        .unwrap_or(0)
+                }),
             });
         });
         assert_eq!(returned, LeaseReturn::Returned);
@@ -3707,6 +3735,41 @@ mod tests {
                 .iter()
                 .all(|o| matches!(o, Some(Orec::Unlocked(0)))),
             "a read-only grant leaves the versions alone: {last:?}"
+        );
+    }
+
+    #[test]
+    fn a_sub_leases_return_restores_the_outer_grants_marks() {
+        // §4.15.4, §4.16.1; ADR-018's amendment on sub-leases of a storage: three exclusive grants,
+        // each lent on from the one before. Each return but the last leaves the storage marked and
+        // its cells `Granted` to the next holder outside, in the step that removes the grant; the
+        // last releases the cells above the version the first one replaced.
+        let exclusive = [LeaseKind::Exclusive; 3];
+        let (heap, interp, _roots, storage, leases) = lent_storage_by(&exclusive, true);
+        let granted = |lease: LeaseIdx| Some(Orec::Granted(lease.slot));
+        assert_eq!(
+            Orec::from_oop(heap.slot_seqcst(storage, so::orec_slot(0))),
+            granted(leases[2])
+        );
+        // The clock position of the return is there at that first moment too, for the outer holder's
+        // open attempt (§3.4.1), and for no one else.
+        for inner in [2, 1] {
+            let released = return_observed(&heap, &interp, 3, leases[inner]);
+            assert_eq!(
+                (released.granted, released.marked, released.orecs),
+                (true, true, [granted(leases[inner - 1]); 2]),
+                "return of grant {inner}: {released:?}"
+            );
+            assert!(released.positions[inner - 1] > 0, "{released:?}");
+            assert!(released.positions[..inner - 1].iter().all(|&p| p == 0));
+        }
+        let last = return_observed(&heap, &interp, 3, leases[0]);
+        assert_eq!((last.granted, last.marked), (false, false), "{last:?}");
+        assert!(
+            last.orecs
+                .iter()
+                .all(|o| matches!(o, Some(Orec::Unlocked(v)) if *v >= 1)),
+            "above the version the first grant replaced: {last:?}"
         );
     }
 

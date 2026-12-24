@@ -6,8 +6,8 @@
 //! nothing (§31.1). Known edges — a request to an actor, an independent child's future, a
 //! transfer claim on a producer, mailbox capacity, a structured operation's first unsettled
 //! member, and a waiting shared-storage access (ADR-019 I.4: to a holder of an ordinary grant
-//! that suspends it, preferring one that waits itself, or to the head of its queue when it waits
-//! only for its turn) — are followed to the process the wait depends on; a wait the runtime
+//! that suspends it, preferring one that waits itself, or to the earlier access it waits for when
+//! it waits only for its turn) — are followed to the process the wait depends on; a wait the runtime
 //! cannot follow (a service, a sleep, a checkpoint, a lease) is an edge marked unknown, where the
 //! chain ends. A chain is a cycle when it returns to a process or an actor already on it: A's
 //! turn waits for a request to B whose active turn waits for a request queued behind A's turn
@@ -135,8 +135,8 @@ fn wait_edge(
             }
         }
         // A waiting shared-storage access (ADR-019 I.4; §31): a known edge to a holder of an
-        // ordinary grant that suspends it, or to the head of its queue when it only waits for
-        // its turn.
+        // ordinary grant that suspends it, or to the earlier access it waits for when it only
+        // waits for its turn.
         WaitReason::Access(queue) => match tables.read().access_dependency(queue, pid) {
             AccessDependency::Holders(holders) => {
                 edge.target_pid = holders

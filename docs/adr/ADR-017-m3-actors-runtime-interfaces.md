@@ -848,9 +848,10 @@ Departures and findings:
 - **The hand-off** (B.5): a queued message leaving the queue (turn start, withdrawal) hands its
   slot to the oldest waiting sender, who is woken and admitted past senders that did not wait. A
   sender gives a slot back when it is refused (`refuse_send`, every pre-acceptance refusal of
-  `actorSend`), when a cancellation is delivered at the `Resend` of its wait (`unwind.rs`), and
-  when its process settles (`Executor::settle`) — each `Ledger::release_sender`, one atomic load
-  while no sender waits anywhere.
+  `actorSend`), when a cancellation is delivered at the `Resend` of its wait, before the unwinding
+  begins (`Interpreter::withdraw_wait`; a cleanup may send and wait anew), and when its process
+  settles (`Executor::settle`) — each `Ledger::release_sender`, one atomic load while no sender
+  waits anywhere.
 - **Closing** (E.2): `actorClose` checks the principal or the actor's own turn, refuses a
   transaction, arrives at `#actorClosing`, then `Interpreter::close_actor` linearizes `Closing`,
   wakes the waiting senders (their reissued sends fail `ActorUnavailable`), settles drained

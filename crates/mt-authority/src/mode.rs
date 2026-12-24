@@ -254,6 +254,22 @@ pub trait AccessMode {
         let _ = (tables, heap, tag, op);
         Ok(())
     }
+
+    /// An access under a grant over a shared storage, whose cells came back from what was lent on
+    /// over them at the clock position `position`
+    /// ([`AuthorityTables::storage_returned_since`](crate::AuthorityTables::storage_returned_since);
+    /// §3.4.1): [`takes_authority`](Self::takes_authority)'s rule for cells that are `Granted` and
+    /// carry no version. [`Plain`] answers `Ok` — this default.
+    #[inline(always)]
+    fn takes_cells_back(
+        &mut self,
+        tables: &SharedTables,
+        heap: &Heap,
+        position: u64,
+    ) -> Result<(), Conflict> {
+        let _ = (tables, heap, position);
+        Ok(())
+    }
 }
 
 /// Ordinary execution's mode (ADR-019 C.1): every barrier function as it was before M5 — owned
