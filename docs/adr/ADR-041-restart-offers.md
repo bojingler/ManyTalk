@@ -1,6 +1,6 @@
 # ADR-041: Restart offers — one offer point in three steps, answer plans as marked activations, live offers in a table of the ledger
 
-Status: **Proposed**
+Status: **Accepted** (2026-12-24)
 Date: 2026-12-24
 Spec: §19.12 (all of it), §11.9.8, §5.5.2, §8.4, §8.11.2, §18.2, §18.5, §19.11.2, §27.6.4, §4.18.4,
 §4.20.2, §4.20.4; Companion §1.1; the required tests F-34.3-641, F-34.3-650, F-34.3-684 to
@@ -96,10 +96,12 @@ but answer a constant (`Exception`, `ZeroDivide`: true; `Error`: false):
 |---|---|
 | Answers the constant `true` | Offered with a resumption kind; else hidden (F-34.3-695) |
 | Answers the constant `false` | There is none; an application's `#resume` is a restart like others |
-| Computes its answer | As the first row (question 3) |
+| Computes its answer | Not offered, and an application's `#resume` is hidden (question 3) |
 | Any, for a reconstruction | There is none |
 
-An answer to `#resume` is `resume: value` (ADR-040 B).
+The class comment of `Exception` says how a class gets `#resume` offered: a resumption kind in its
+schema, and an `isResumable` that answers a constant. An answer to `#resume` is `resume: value`
+(ADR-040 B).
 
 ### D. Declarations
 
@@ -147,6 +149,9 @@ process's default allocation domain.
 - **The counts live and die with the activation.** A retry, a rollback and a second evaluation
   begin with new ones (§16.2, F-34.3-711, F-34.3-723). Neither checkpoint changes. The array exists
   before it is needed, so applying an entry allocates nothing for it.
+- **A count is raised by an ordinary, logged store.** The plan's activation can lie outside a
+  stretch that is executed speculatively, and the array with it. The store goes the way of every
+  write to an object, so that a Level 0 recovery restores the count (§19.12.6).
 - **A plan does not end with an exit.** The live-frames walk skips handlers and restarts of an
   execution that is exiting. It must not skip plans: in a cleanup block an applicable entry is still
   applied (§8.4, §19.12.7, F-34.3-687). The walk therefore yields a `Governed` activation from an
@@ -240,7 +245,8 @@ A pending offer and the lapsed offer it becomes are two objects with one identit
 description is immutable and others may hold the first. `isSameOfferAs:` compares it.
 
 `answer:` and its kin, sent to a description, signal `TransactionBoundaryError` where it lapsed at
-an abort boundary and `OfferStateError` otherwise.
+an abort boundary and `OfferStateError` otherwise. For an offer that is still pending, the message
+text says that a description cannot be answered and the live offer can (question 7).
 
 **H.2 The summary** is a `FailureDescription` made by the encoder for a new recipient,
 `Recipient::Summary`. It is never reconstructable. It always carries the exact class.
@@ -311,8 +317,12 @@ for all its supervised children; an independent future or task has its own.
 2. Level 0 settles what is speculative.
 3. The description is built and a record reserved. A failure of either is a lapse with the omission
    marked.
-4. Under the lock: the channel is open, no cancellation of this process is requested, the record
-   becomes `Pending`, the supervisor is woken if it waits.
+4. Under the lock, in this order. If the cancellation word is set, nothing is posted: outside a
+   cleanup block the offer wait is a cancellation point, so the process takes the cancellation
+   transfer from its signal point and ends as cancelled, not as a failure; inside one, step 1's rule
+   holds and the offer lapses. If the channel has closed, nothing is posted and the offer lapses.
+   Else the record becomes `Pending`, and the supervisor is woken if it waits. The word comes first
+   because the failure of a scope's body sets it and then closes the channel (I.4).
 
 The process then waits in `NativeKind::OfferWait { offer, exception }` with `WaitReason::Offer`. It
 keeps its frames, leases and borrows, and no worker. Woken, it reads the state: the restart of an
@@ -325,7 +335,8 @@ record says that the process waits inside a cleanup block. Posting reads the wor
 lock. So a request finds the offer, or the posting finds the request, and no answer is accepted
 after a request (F-34.3-684, F-34.3-738). This holds for every source: a sibling's failure, the
 owner's cancellation of the scope (§10.5), an accepted enclosing cancellation, a cancellation
-capability, an abandoned endpoint.
+capability, the clean-up of a host after a test. An abandoned endpoint does the two steps in the
+other order (section K).
 
 The alternative, that the waiting process ends its own offer when it next runs, leaves a gap in
 which an answer given after the request is accepted.
@@ -348,8 +359,9 @@ all supervised children of the scope; the settlement wait of a collection or red
 invoker; `claim` (section K). The exit of a scope without `join` delivers nothing.
 
 **J.2 How.** The condition must be an ordinary signal in the supervising process. For a wait that is
-a primitive, the primitive fails when it would park, the caller supervises, and an offer is
-deliverable; the method's body then loops:
+a primitive, the primitive fails whenever it would park and the caller supervises, whether or not an
+offer is deliverable at that moment. A supervisor that parked in it would be woken by a later
+posting in a wait that delivers nothing. The method's body then loops:
 
 ```smalltalk
 value [
@@ -376,9 +388,12 @@ LiveOffer >> privateDeliver [
 ]
 ```
 
-- An offer is **being handled** while such an activation for it is on the supervisor's stack.
-  Delivery takes the earliest pending offer that is not. A handler that leaves needs no undo: its
-  activation goes and the offer is deliverable again (F-34.3-735).
+- An offer is **being handled** while such an activation for it is live on the supervisor's stack,
+  by the walk of ADR-040 C. Delivery takes the earliest pending offer that is not. A handler that
+  leaves needs no undo: its activation goes and the offer is deliverable again (F-34.3-735). An
+  activation that has ended does not count, although its frame is still there: a supervisor that is
+  cancelled while its handler runs, and whose cleanup block waits for the same future, is delivered
+  the offer again. If the frame counted, both would wait for ever.
 - `privateDecline` has no effect unless the offer is still pending. So a resumption without an
   answer and an absent handler decline (F-34.3-734).
 - `RestartOffered` is a resumable direct subclass of `Exception`, whose default action answers
@@ -422,12 +437,24 @@ known deviations of 0.10.0, and R6 shows its part without the ID.)
 - `awaitOutcomeOrOffer` of the receiver answers the live offer or an `EndpointOutcome`: `ready`,
   `claimed`, `abandoned`, `failed` with the description, `cancelled` with the description. It never
   carries the result and claims nothing.
-- **Abandonment** of a `Pending` endpoint sets it `Abandoned`, requests the producer's cancellation,
-  closes the channel and ends the offer by I.3 while the endpoint's lock is held. No state shows an
-  abandoned endpoint with a pending offer (F-34.3-746).
+- **Abandonment** of a `Pending` endpoint is one event under the endpoint's lock: the state becomes
+  `Abandoned`, and under the offers' lock the channel closes and the offer ends, `Withdrawn` or, in
+  a cleanup block, `Abandoned`. No state shows an abandoned endpoint with a pending offer
+  (F-34.3-746).
+- **The cancellation word follows.** It lies in the child's shard, which comes before the endpoint
+  in the lock order. So it is set after the endpoint's lock is released and before the producer is
+  woken. Nothing can be answered in between, because the offer has ended and the channel is closed.
+  A producer that reads `Withdrawn` takes the cancellation transfer from that state alone, whether
+  or not it sees the word yet.
 - **Termination of the receiving process** has the same effects (§4.20.4). Today's sweep
-  (`Ledger::abandon_endpoints_of`) abandons and does not request the cancellation. That is to be
-  added for every producer, supervised or not.
+  (`Ledger::abandon_endpoints_of`) abandons and does not request the cancellation: on 0.9.2 the
+  producer runs to its end, where an explicit `abandon` cancels it. The request is added for every
+  producer, supervised or not, with the same split and without allocating. The sweep's second pass
+  already takes the records whose producer has not finished in batches, with no ledger lock held;
+  it is the place for the word and the wake.
+- **The termination does not wait for the producer.** A producer cancelled by it may still run a
+  cleanup block when the receiver's termination is established. The block runs once and to its end,
+  and the producer settles as cancelled.
 - **`parallelCollectTransfer:`** is supervised whatever its receiving domain, an actor turn included
   (§11.9.8). Its endpoints stay private to the operation. An exit through a handler disposes of them
   and of the published units before the transfer completes.
@@ -468,8 +495,13 @@ with the array literals (ADR-042). The stages after it change none:
 
 Positions and slots are named through their constants only. The errors, the condition, the entry and
 endpoint-outcome values are ordinary classes of the corpus, found by name where the runtime signals
-them. The object header, the bytecode (version 2) and the sizes of `Frame`, `Marker` and
-`NativeKind` do not change.
+them. The object header and the bytecode (version 2) do not change.
+
+**Sizes.** `NativeKind` stays at 48 bytes and `Pending` at 32. That was measured on a copy of the
+definitions of `frame.rs` with this record's and ADR-040's additions (`Termination::Unhandled` with
+two operands, `OfferWait`, `Pending::Restart`, the flag `pass`); the unchanged copy gives 48 and 32
+as well. `Frame` therefore stays at 160. `Marker` stays at 2: `Governed` has one byte of payload.
+The assertions in `mt-process` hold all of it.
 
 ## Stages
 
@@ -490,18 +522,28 @@ executors, with the JIT on and off.
 | Stage | Rows |
 |---|---|
 | R4 | 641, 646 (offers), 650, 690, 695 to 703, 705 to 707, 752 |
-| R5 | 338, 687, 691 to 694 (plan), 709 to 730, 400 to 403, 409, 328 (plan); 339 and 340 (plan) |
-| R6 | 684 to 686, 691 to 694 (answer), 704, 708, 731 to 742, 749 to 751 |
+| R5 | 338, 687 and 691 to 694 (plan), 709 to 730, 400 to 403, 409, 328 (plan); 339 and 340 (plan) |
+| R6 | 684 to 686, 687 (no live offer), 691 to 694 (answer), 704, 708, 731 to 742, 749 to 751 |
 | R7 | 339 and 340 (answer), 341 to 346, 542, 743 to 748 |
 | R8 | None of its own: the rows of R5 to R7 again, where speculation and compiled code can reach them |
 
-A row in two stages gets its ID in the second: a test carries an ID only if it shows all of the row.
+A row in two stages gets its ID in the later of the two: a test carries an ID only if it shows all
+of the row. Three tests belong to no row:
+
+- R5: an entry applied in a stretch that Level 0 executes speculatively and then recovers. The count
+  is that of the valid execution, with the plan's activation outside the stretch.
+- R6: a supervisor cancelled while its offer handler runs, whose cleanup block in that handler waits
+  for the same independent future. The offer is delivered again and both processes end.
+- R7: a producer cancelled because its receiving process has ended, with a cleanup block that still
+  runs after that termination is established. The block runs once and to its end, the producer
+  settles as cancelled, and the termination does not wait for it.
+
 Races (684, 738, 746, 747) are ordered with checkpoints and `ScheduleScript`. The tests of R4 read
 the lapsed offer; that a listed restart can be chosen (701) is completed by R5.
 
 What a stage hands to the next one: R4 the list of section B as one function, the description and
 `offer_point`; R5 nothing that R6 needs; R6 the two functions that end the offer of a process and
-close a channel, which R7 calls under the endpoint's lock.
+close a channel, which R7 calls under the endpoint's lock. Neither takes another lock.
 
 ## Consequences
 
@@ -520,34 +562,36 @@ close a channel, which R7 calls under the endpoint's lock.
   abandonment, live offers across an abort boundary, restarts that a facility establishes of its own
   accord.
 
-## Questions on the text, with proposals
+## Questions on the text, and how they were settled
+
+The readings below are what is built. The third follows from the text. The others go to the
+administrator as proposed wording, and the text stays as it is until they decide.
 
 1. **§19.12.10, a pending offer when the scope's body fails.** The section says both that a failure
    of the owning scope's body cancels a waiting child "and withdraws its offer", and that the
    channel closes when the body exits, which abandons a pending offer "unless cancellation delivery
-   withdraws it first". *Proposed:* withdrawn. The failure of the body is the reason for both, and
+   withdraws it first". *Settled:* withdrawn. The failure of the body is the reason for both, and
    the cancellation comes first; a normal exit abandons (F-34.3-737).
 2. **§19.12.4, the offer point of a process body and the default action.** The text does not say
-   that the default action has run when the offer point arises. *Proposed:* it has. Whether a signal
+   that the default action has run when the offer point arises. *Settled:* it has. Whether a signal
    ends the process is known only then. Proposed wording: "In a process body, the default action
    runs first; the offer point arises where it would end the process." "The exception's unhandled
    behavior runs" (§19.12.10, after a decline) then means the report and the termination, and the
    default action does not run twice.
 3. **§19.12.2 and §19.12.3, `#resume` for a class whose `isResumable` computes its answer.**
-   Building an offer runs no application code, so the runtime cannot ask. *Proposed:* such a class
-   counts as resumable for the offer: `#resume` is offered if its schema declares a resumption kind,
-   and otherwise hides an application's `#resume`. An answer to `#resume` can then meet an exception
-   that says no at that moment; it fails there with the error of `resume:`, an ordinary signal of
-   the child. The alternative, to count it as not resumable, would offer an application's `#resume`
-   that a handler at the same place might not reach.
+   Building an offer runs no application code, so the runtime cannot ask. *Settled:* the offer does
+   not list `#resume`, and an application's `#resume` is hidden. "An offer lists a name only when
+   invocation by that name at the signal point would reach" the restart (§19.12.3). Listing the name
+   on a guess could break that sentence; leaving it out cannot. A class that wants the offer answers
+   a constant.
 4. **§19.12.6, a `Warning` or `Notification` that leaves a flattened block governed by a plan.** Its
    handler search goes on in the enclosing transaction, which §19.12.4 calls an offer point; the
-   same section says that one whose default action continues reaches none. *Proposed:* the second:
+   same section says that one whose default action continues reaches none. *Settled:* the second:
    the plan is not asked, as at an abort boundary (§18.1). A forwarded one is asked in both places.
-5. **§19.12.3, more restarts than the limit.** *Proposed reading:* what the description does not
+5. **§19.12.3, more restarts than the limit.** *Settled:* what the description does not
    list is not on offer, for a plan either. The limit is 32, innermost first, and the cut is marked.
 6. **§19.12.12, the error of a supervised transfer producer with a foreign receiver.** The text
-   names none. *Proposed:* `InvalidArgument`.
+   names none. *Settled:* `InvalidArgument`.
 7. **§19.12.11, answering a description of an offer that is still pending**, taken from a live
-   offer. The text speaks of lapsed ones. *Proposed:* `OfferStateError` too: a description is never
-   the endpoint.
+   offer. The text speaks of lapsed ones. *Settled:* `OfferStateError` too: a description is never
+   the endpoint. The message text says so, because "no longer pending" would be wrong there.
