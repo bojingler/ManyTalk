@@ -213,7 +213,7 @@ soak_filters=(
 )
 # The fault-injection build's reference run and soak, stage 6's selections verbatim:
 # Conformance-Exhaustion holds ConformanceLevel0ExhaustionTest (X-27.6.10-06, F-34.3-142's row 6).
-reference_fi_filters=(--filter Conformance-Exhaustion --filter Example29)
+reference_fi_filters=(--filter Conformance-Exhaustion --filter Example29 --filter TaskScopeTest)
 fi_soak_filters=(
     --filter Conformance-Exhaustion --filter ExportProjectionTest --filter ActorTest
     --filter Example29 --filter TransactionFailureTest --filter TaskScopeTest

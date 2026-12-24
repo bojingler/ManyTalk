@@ -165,7 +165,7 @@ soak_filters=(
     --filter CleanupCancellationTest
 )
 # The fault-injection build's reference run: the classes of the rows' injection tests.
-reference_fi_filters=(--filter Conformance-Exhaustion --filter Example29)
+reference_fi_filters=(--filter Conformance-Exhaustion --filter Example29 --filter TaskScopeTest)
 # The fault-injection build's soak: the rows' injection tests and every runtime suite that injects
 # (stage 5's selection, with M6's NestedTransactionTest, whose reservation legs inject, and
 # ChildFailureExportTest, whose reservation leg injects), and TransactionalCollectionTest, which
