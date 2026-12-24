@@ -199,7 +199,9 @@ fn context_receiver_of(
 }
 
 /// `Context >> sender`: the next non-native frame below a live context (materialised on
-/// demand), the recorded sender for a dead one, `nil` at the bottom.
+/// demand), the recorded sender for a dead one, `nil` at the bottom. The entry method below the
+/// body of an operation's invocation is no activation of the child's: the body is its base
+/// (§28.1; `Interpreter::is_callback_entry`).
 pub fn context_sender(
     interp: &mut Interpreter,
     heap: &mut Heap,
@@ -215,6 +217,9 @@ pub fn context_sender(
     let Some(sender) = (0..index).rev().find(|&j| !process.frames[j].is_native()) else {
         return ret(interp.nil);
     };
+    if interp.is_callback_entry(heap, process, sender) {
+        return ret(interp.nil);
+    }
     let sender_ctx = interp.materialise(heap, process, sender)?;
     let ctx = call.receiver(process);
     // C.11 bookkeeping: the sender link of a live context, a runtime cache of the frame chain.

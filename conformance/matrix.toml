@@ -5638,8 +5638,8 @@ text = "`thisContext` and its sender chain answering the activations of the curr
 source = "spec/foundation_specification.md:15082"
 class = "B"
 stage = 1
-tests = []
-status = "missing"
+tests = ["Conformance-Transactions.ConformanceContextTest>>testTheChainOfAChildEndsAtItsOwnBody", "Conformance-Transactions.ConformanceContextTest>>testTheSenderChainIsTheProcesssOwn"]
+status = "planned"
 
 [[requirement]]
 id = "F-34.3-599"
@@ -5648,8 +5648,8 @@ text = "reads of the receiver, an argument, and a temporary through a live conte
 source = "spec/foundation_specification.md:15083"
 class = "B"
 stage = 1
-tests = []
-status = "missing"
+tests = ["Conformance-Transactions.ConformanceContextTest>>testARetriedAttemptReadsNothingOfTheDiscardedOne", "Conformance-Transactions.ConformanceContextTest>>testReadsInsideATransactionAnswerTheAttemptsView", "Conformance-Transactions.ConformanceContextTest>>testReadsThroughALiveContextAnswerCurrentValues"]
+status = "planned"
 
 [[requirement]]
 id = "F-34.3-600"

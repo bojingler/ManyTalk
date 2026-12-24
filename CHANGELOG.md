@@ -220,6 +220,10 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
   one such footprint named for two children, one of them exclusively, is refused with
   `InvalidFootprint` like any other duplicate, where 0.9.2 accepted it: register one for each.
   `basicResize:` signals `BorrowConflict` where it would invalidate an empty range that is lent.
+- **The sender chain of a parallel callback ends at the callback** (§28.1; F-34.3-598). The new text
+  shows no runtime machinery in the chain. In a callback of `parallelCollect:`, `parallelDo:` or a
+  parallel reduction, `thisContext sender` answers `nil`, as it does in a future, a task and a fork;
+  in 0.9.2 it answered a context of the method in which the runtime starts the callback.
 
 ### Fixed
 

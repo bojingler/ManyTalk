@@ -699,7 +699,11 @@ invocation takes (`mt_ledger::Topology`).
   claimed (`Ledger::claim_positions`, `Interpreter::materialise_invocation`, by the operation's
   drivers), carries `Process.invocation`, enters at `SafeCallable >> privateCallback:` and settles
   into its position: its result judged for the invoker and written into the result Array, its
-  failure into the aggregate.
+  failure into the aggregate. The entry method is no part of the child's logical stack: `Context >>
+  sender` ends the chain at the callback's body (`Interpreter::is_callback_entry`, §28.1), as it
+  ends at the body of a future, a task or a fork, which has no entry method. The frame itself stays:
+  what reads frames, as the report of an unhandled exception does
+  (`Interpreter::describe_exception`), still shows it.
 - **The join.** The invoker joins in the same `StructuredJoin` frame as a task scope's owner.
 - **Reductions** are the same operation with readiness. A fixed tree's node takes its two operands'
   results (leaves from the input snapshot, `initial` first), and the settlement that brings a node

@@ -34,14 +34,15 @@
 //! None of this changes what a program or a diagnostic observes: the views are the record's
 //! values, and a re-armed process is indistinguishable from a new one.
 
-use mt_core::layout::safe_callable;
+use mt_bytecode::layout::method;
+use mt_core::layout::{safe_callable, well_known_classes};
 use mt_core::{Oop, ScopeIdx};
 use mt_heap::Heap;
 use mt_ledger::{OperationView, ScopeKind};
 use mt_process::Process;
 
 use crate::Interpreter;
-use crate::runtime::rt_int;
+use crate::runtime::{rt_int, rt_slot};
 
 /// The operations a worker caches at once: a worker usually serves one collection at a time; a
 /// few entries keep nested and concurrent ones from evicting each other.
@@ -196,6 +197,37 @@ impl Interpreter {
         let selector = self.symbol_named(heap, callback_selector(nargs)?)?;
         self.operations.selectors[nargs] = selector;
         Some(selector)
+    }
+
+    /// Whether the frame at `index` is the entry method an invocation's process began in
+    /// ([`callback_selector`]), below the operation's callable: the runtime's machinery, which the
+    /// logical stack of the child does not show (§28.1: "A child's chain ends at its own body").
+    /// It is the process's lowest activation; a method of that name which the callback itself
+    /// reaches is an ordinary one.
+    pub(crate) fn is_callback_entry(
+        &mut self,
+        heap: &Heap,
+        process: &Process,
+        index: usize,
+    ) -> bool {
+        if process.invocation.is_none()
+            || process.frames[..index]
+                .iter()
+                .any(|frame| !frame.is_native())
+        {
+            return false;
+        }
+        let code = process.frames[index].code;
+        if !self.is_instance_of_well_known(heap, code, well_known_classes::COMPILED_METHOD) {
+            return false;
+        }
+        let entry = rt_int(heap, code, method::NUM_ARGS)
+            .ok()
+            .and_then(|nargs| usize::try_from(nargs).ok())
+            .and_then(|nargs| self.callback_entry_selector(heap, nargs));
+        entry.is_some_and(|entry| {
+            rt_slot(heap, code, method::SELECTOR).is_ok_and(|selector| selector == entry)
+        })
     }
 
     /// A native process for a new invocation with pid `pid`: a spare one re-armed
