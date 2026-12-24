@@ -702,7 +702,7 @@ referents (F-34.3-038), reflection sees only the imported bindings (F-34.3-041).
 
 The one difference between the two constructions is `reject_nlr`: safe-callable construction
 rejects a lexical non-local return (§6.9.6); boundary invocation does not. A `^` executed in the
-child finds a frame whose `home` is null and therefore `HomeStatus::Dead` → `CannotReturn` in the
+child finds a frame whose `home` is `nil` and therefore `HomeStatus::Dead` → `CannotReturn` in the
 child (§6.8.8; F-34.3-042 "after successful capture import"). `self` is an immutable binding
 like any other: a process-owned receiver fails validation (F-34.3-034, E-33.6-09).
 

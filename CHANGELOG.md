@@ -126,7 +126,8 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
   the receiver or the cleanup of an `ensure:`, the block of an `atomic:`. The home of such a block is
   the method that wrote it, in another process, so the child now signals `CannotReturn`, as it did for
   a `^` in its own block: it handles the error or fails, and its transaction aborts. A cancelled child
-  whose cleanup holds such a `^` ends failed with it, no longer cancelled. In 0.9.2 and before.
+  whose cleanup performs such a `^` and doesn't handle the error ends failed, no longer cancelled. In
+  0.9.2 and before.
   - **What to write instead.** End the child's block with the value: `detect:ifNone:` for a search,
     `ifTrue:ifFalse:` for a choice. Or put the loop with its `^` into a method that the child calls:
     a `^` returns from the method around it, there as everywhere. A doit, an actor's turn and a block
