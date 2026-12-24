@@ -13,6 +13,24 @@ hood slice, and the decisions T1 onward. What comes next is [ROADMAP.md](ROADMAP
 
 ### The security layer (TM7, in progress)
 
+- **The gate's cases of machine trust, read against the text** (slice 7z, first part; §7.10). Each
+  sentence of a case was looked up in the test that asserts it; most of those without one got one. The
+  new cases, among others:
+  - *A forced rise with machines out of reach*: eight machines through four pending places come back
+    by themselves, and no operator acts.
+  - *A rotation under backlog*: a sale committed while the journal is away is registered once after
+    the floor has passed every credential of its time, and a replica that shows an old one is not
+    heard.
+  - *A connection that is not an open channel* is given nothing, holds a pending place, and ends at
+    its deadline in every state.
+  - *Keys and secrets in two hands*, a lost pair, a departure in good order, and acts by anybody but
+    an authorized caller, each as one run with the issuer, the machine, the second party and a peer.
+  - *What speaks for the identity authority carries its signature*, on its own channel too.
+
+  One case found a defect, which is mended: **an opening that the machine itself could not sign**,
+  because its key pair was gone or its directory of keys failed, ended the machine's loop and not
+  that opening alone. So a machine that lost its pair did not come back when it was provisioned
+  again. Now the opening ends, the operator is told, and the machine enrolls.
 - **A silent channel is given up after ten seconds** (slice 7n; §6.5.4). Where a path forgets its
   connections, as a firewall does that starts again, or a machine loses its power, nobody is told.
   The system found that out after minutes, and until then a voter was cut off and a caller waited a

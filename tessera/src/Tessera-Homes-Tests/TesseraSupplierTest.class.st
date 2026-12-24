@@ -307,6 +307,8 @@ TesseraSupplierTest >> testARelayedReplyIsJudgedByItsStatement [
 	self deny: (judges value: (self with: items members: { members first. members last } , (members copyFrom: 3 to: members size) in: bundle)).
 	self deny: (judges value: (self with: items members: (self fetch: other limit: TesseraProfile stagedBytes) members in: bundle)).
 	self deny: (judges value: (bundle basicCopyWithStatement: bundle statement credential: nil)).
+	self deny: (judges value: (bundle basicCopyWithStatement: (TesseraTce encode: { (TesseraTrustRecords partsOfSigned: bundle statement) first. #[] }) credential: bundle credential)) description: 'the statement without its signature'.
+	self assert: (judges value: (bundle basicCopyWithStatement: bundle statement credential: bundle credential)).
 	"The home and the revision beside the statement are the statement's; the lineage and the timeline beside it are not read."
 	{ { bundle home + 1. bundle revision }. { bundle home. bundle revision + 1 } } do: [ :names | | made |
 		made := self copyOf: bundle lineage: 1 timeline: 1 home: names first revision: (names at: 2) items: items members: members.

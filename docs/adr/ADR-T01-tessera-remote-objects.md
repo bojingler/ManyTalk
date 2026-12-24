@@ -6433,3 +6433,43 @@ one node after another pays the ten seconds for each.
   made it. What the authority tells unasked is lost on it, and the machine hears of it with its next
   question, ten minutes later at most (Appendix A, "Order check interval"), or from the next peer that
   opens a channel to it.
+
+## Implementation notes of slice 7z, first part, the cases in one process (TM7; 2026-12-24)
+
+Tests, and one repair; no layout, message or rule changed.
+
+**What the reading of §7.10 against the tests gave.** A case that the tests name is not yet a case
+that they assert. Most sentences without an assertion were of two kinds: that something does *not*
+happen (nothing read after a length over the bound, no signature verified, no mark set, nothing
+listed), and that the record or the machine is as it should be *after a restart*. The new cases
+assert these at the record, the count or the bytes, and not by the absence of an error.
+
+**The new classes.**
+
+- `TesseraForcedRiseTest`: twice as many machines out of reach as the issuer has pending places.
+  `TesseraFewPlaces` is `TesseraConnections` with four places, because the rule for pending
+  connections is one for the process and every listener of a test must ask for the same.
+- `TesseraEnrollmentCasesTest`, `TesseraPendingConnectionTest`, `TesseraDeskCostTest`,
+  `TesseraLargestFloorTest`, `TesseraUnsignedStatementTest`: enrollment and rotation with a second
+  party, connections that are not open channels, what a refusal costs, a stop inside the largest
+  floor, and statements without their signature.
+- `TesseraRotationUnderBacklogTest` (the home, in the simulated world) and `TesseraJournalTrustTest`
+  (the journal, over channels): §7.10, "Rotation under backlog". The world's floor passes its
+  credentials by revoking them at one epoch, since its credentials know no second one; over channels
+  the epoch turns twice.
+
+**What the port's form of a case differs in.** A registration at the journal carries no signature of
+its own: the channel says which replica offers it. "The same association under a credential of the
+earlier epoch" is therefore an opening under that credential, which the journal refuses.
+
+**Found, and mended.** `TesseraConnections advanceAt:` took a refusal and a network error of an
+opening, and not `TesseraTrustUnavailable`, which says that the machine's own pair is gone or its
+directory of keys fails. The error left the loop's pass. A machine whose pair was lost while its
+credential stood at the floor it held opened under that credential first, and did not get as far as
+enrolling; and one whose directory failed for a moment lost its loop to the next peer that called. Now
+such an opening ends alone (`testALostKeyPair`, `testAnOpeningThatNobodyCanSign`).
+
+**A wait counted in rounds is no wait.** `TesseraIssuerTestCase>>stepUntil:` gives up after 2,000
+rounds of 5 ms at most. A channel that holds what nobody reads ends each of them at once, and 2,000
+are over in about four seconds, less than the five that a refused keeper may rest. The cases above
+one keeper's rest wait by the clock (`TesseraForcedRiseTest>>stepUntil:`).

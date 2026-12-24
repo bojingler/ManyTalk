@@ -525,8 +525,8 @@ TesseraKeyRotationTest >> testARotationThatRaisesTheFloorWaitsForThoseInReach [
 
 { #category : #tests }
 TesseraKeyRotationTest >> testTheFleetRotates [
-	"§7.10, 'A rotation of the fleet', of five machines at once where a floor lists four: each ends with a key of its own making, none is provisioned or enrolls again, and no floor lists more than the bound, though the epoch advances early and the floor is forced up on the way."
-	| names fleet keys floors |
+	"§7.10, 'A rotation of the fleet', of five machines at once where a floor lists four: each ends with a key of its own making, none is provisioned or enrolls again, and no floor lists more than the bound, though the epoch advances early and the floor is forced up on the way. The run prints the two numbers that the report gives."
+	| names fleet keys floors early |
 	names := (4 to: 8) collect: [ :each | 'node-' , each printString ].
 	fleet := names collect: [ :each | self stayingKeeperOf: each ].
 	authority issuer period: TesseraProfile credentialRotationMicros bound: 4.
@@ -540,7 +540,10 @@ TesseraKeyRotationTest >> testTheFleetRotates [
 	floors := (authority journal records select: [ :each | each first = 95 ]) collect: [ :each | TesseraFloor fromSigned: (each at: 7) ].
 	self assert: (floors allSatisfy: [ :each | each revoked size <= 4 ]).
 	self assert: authority epoch > 1.
-	self assert: authority issuer floor epoch > 1
+	self assert: authority issuer floor epoch > 1.
+	early := (authority journal records select: [ :each | each first = 99 and: [ each at: 4 ] ]) size.
+	self assert: early equals: authority epoch - 1.
+	Transcript show: 'a rotation of the fleet, 5 machines where a floor lists 4: at most ' , (floors inject: 0 into: [ :most :each | most max: each revoked size ]) printString , ' revocations on the list, ' , early printString , ' epochs advanced early'; cr
 ]
 
 { #category : #helpers }

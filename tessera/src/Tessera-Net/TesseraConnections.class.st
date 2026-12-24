@@ -110,14 +110,14 @@ TesseraConnections >> accepted [
 
 { #category : #private }
 TesseraConnections >> advanceAt: aReading [
-	"Move on the openings that something came for, and end those whose deadline passed; those that ended, well or badly, or whose request for a key was answered, are counted (openingsPerStep), so that a peer who sends its message byte by byte takes nobody's turn."
+	"Move on the openings that something came for, and end those whose deadline passed; those that ended, well or badly, or whose request for a key was answered, are counted (openingsPerStep), so that a peer who sends its message byte by byte takes nobody's turn. An opening that this machine cannot sign, since its own key pair is gone or its directory of keys fails (TesseraTrustUnavailable), ends alone as well, whoever began it."
 	| var ended |
 	ended := 0.
 	links asArray do: [ :each |
 		(each isOpen not and: [ each isClosed not and: [ each hasArrived or: [ each isLateAt: aReading ] ] ]) ifTrue: [ | answered |
 			answered := each isDone.
 			[ each stepAt: aReading ]
-				on: NetError, TesseraFrameError, TesseraTrustRefused
+				on: NetError, TesseraFrameError, TesseraTrustRefused, TesseraTrustUnavailable
 				do: [ :e | e return: (self end: each because: e) ].
 			each isOpen ifTrue: [ self noteOpened: each ].
 			(answered not and: [ each isOpen or: [ each isClosed or: [ each isDone ] ] ]) ifTrue: [
