@@ -237,7 +237,7 @@ linked in every `manytalk` (T67, T68), with private keys in files of a directory
 | The issuer, enrollment, renewal, the floor, revocation | 7e to 7g | done |
 | Key rotation, the authority's own among them | 7h | done |
 | Statements signed once for each run of closed sessions (T65) | 7i | done |
-| The model of machine trust, written apart (T27) | 7k | done; it follows the eleventh draft next |
+| The model of machine trust, written apart (T27) | 7k, 7o, 7r | done; it follows the eleventh draft |
 | Addresses beyond loopback, long and slow paths, runs on several machines (T70) | 7l, 7m, 7p, 7r | done but for the runs that need somebody at a machine |
 | The second peer, written apart, and §7.10's two-peer run | 7j, 7o | done |
 | What the tenth and the eleventh draft ask | 7o, 7r | done |
@@ -293,4 +293,5 @@ The findings against TESSERA's text that the branch collected for the administra
 notes of TM2, TM4 and TM5) are answered by v1.6 (2026-12-05), committed unedited; what they ask of
 the port is under 'Left open by TM5'. Those of TM6 and slices 6n and 6o are answered by v1.6's
 second to ninth drafts (2026-12-15 to 23), TM7's first nineteen by its tenth (2026-12-24, with edition
-17 and `P0-default-23`) and ten more by its eleventh (2026-12-25); none is open.
+17 and `P0-default-23`) and ten more by its eleventh (2026-12-25). Six small ones against the eleventh are
+with the administrator, all of §6.5.3 and §7.10; the port waits for none of them.
