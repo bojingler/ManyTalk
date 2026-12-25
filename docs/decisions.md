@@ -331,6 +331,7 @@ administrator's answers. What the TESSERA session decided within an accepted rec
 | T76 | **A rebuilt voter votes for nobody until it holds what it once acknowledged** (the same review; finding 37). It learns from its leader how far that is. A voter's directory that was emptied is no first start. Decided by the TESSERA session. (2026-12-25) | finding 37; tessera/docs/conformance-0a.md |
 | T77 | **Weak structures refuse a stand-in**, as they refuse a value (D47); a compiled super send tests no receiver; a stand-in answers `mustBeBoolean` itself. Main agreed on 2026-12-25. Decided by the TESSERA session. | ADR-T01, notes of the review; ADR-023 A.3; ADR-036 |
 | T78 | **A deep copy begins with a walk that asks nothing about stand-ins**, and gives way to the one that does where it meets one: a program without remote objects pays nothing a referent (main's request). Decided by the TESSERA session. (2026-12-25) | ADR-T01, notes of the review |
+| T79 | **A voter has its leases on one storage** (the review before the merge, second round). A store draws an identity when it is begun; the authority binds the voter to it with the first grant and refuses any other, so that no voter comes back with an empty disk (§2.1, L901). Its place stays empty until a change of the group's members is supported. Decided by the TESSERA session. (2026-12-25) | ADR-T01, notes of the review; `tessera/docs/deploying.md` |
 
 ## The decision queue (all decided)
 
