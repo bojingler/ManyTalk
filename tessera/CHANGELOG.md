@@ -41,6 +41,8 @@ hood slice, and the decisions T1 onward. What comes next is [ROADMAP.md](ROADMAP
   guide's way to bring a node back let one whose disk was lost begin anew and vote, and a request that had
   been answered could be lost. Each storage has an identity now, the authority binds a voter to it with its
   first lease, and refuses any other. The guide says that such a node's place stays empty.
+- **The authority's journal notices that its log file is gone** (§6.4.1), and stops. It would have begun the
+  deployment's history again, and given out its sessions a second time.
 - **A checkpoint beyond 16 MiB arrives** (the same review; §2.1). A leader sends the copies of all homes of a
   group in one message, and one larger than a frame was never sent: a voter that had been away too long
   stayed behind for good. It goes in pieces of 256 KiB now (`TesseraPieces`), and heartbeats between them.

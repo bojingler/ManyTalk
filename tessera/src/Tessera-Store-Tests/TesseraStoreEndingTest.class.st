@@ -234,3 +234,17 @@ TesseraStoreEndingTest >> testAStorageKeepsItsIdentity [
 	disk damage: store begunPath at: 20.
 	self assert: (self storeOn: disk) isStopped
 ]
+
+{ #category : #tests }
+TesseraStoreEndingTest >> testAJournalWhoseLogIsGoneIsNoNewOne [
+	"The identity authority's journal has no voter's record of what it acknowledged; it says itself how many entries it held when it was opened, and that it has any. With its log file gone, or empty, it stops, and does not begin the deployment's history again."
+	{ [ :disk :path | disk delete: path ]. [ :disk :path | disk truncate: path to: 0 ] } do: [ :loss |
+		{ 1. 3 } do: [ :count | | disk store journal |
+			disk := TesseraMemoryDisk empty.
+			store := TesseraFileStore node: 0 disk: disk prefix: 'authority' segmentBytes: 8388608 quota: 1000000.
+			journal := TesseraAuthorityJournal on: store incarnation: 1.
+			1 to: count do: [ :i | journal append: { 87. i } ].
+			journal detach.
+			loss value: disk value: store segmentPaths first.
+			self assert: (TesseraFileStore node: 0 disk: disk prefix: 'authority' segmentBytes: 8388608 quota: 1000000) isStopped ] ]
+]
