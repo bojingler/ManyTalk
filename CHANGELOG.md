@@ -535,6 +535,16 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
   the children before the cleanup blocks run. It did so only at the scope's end, and such a block waited for
   ever, where an exception had been forwarded out of an inner scope, and where the exception was no `Error`
   and nobody handled it.
+- **So can a cleanup block in a scope body whose process is cancelled** (§8.6, §10.8). The children are
+  cancelled as the cancellation is accepted, those of every scope that the process is in, and not after the
+  cleanup blocks of the body. In 0.9.3 and before `[ … ] ensure: [ child outcome ]` waited until the child had
+  done all its work, and for ever if that has no end: a task or an actor could then not be stopped. **What
+  changes for a program:** such a block finds its child cancelled where it found its result. Read `child
+  outcome`, which tells how the child ended. A `join` in it delivers the cancellation, so that the rest of the
+  block does not run, also where every child has finished or none was forked. **What to write:** `ensure: [
+  [ scope join ] ensure: [ self close ] ]`. And the cleanup blocks of the owner and of its children may run at
+  the same time, where the children's came after the owner's: if both write to one collection, give each its
+  own, or use an actor or a transaction.
 - **Under `--level0` and `--level0=broad` a process that waits no longer waits for itself** (§26.3;
   ADR-022's amendment of H.3). While a send ran ahead on a helper, its process could come to a cell or
   an object that a transaction had lent, and waited for it. If the send was to signal, and the handler

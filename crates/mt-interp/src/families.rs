@@ -2046,6 +2046,7 @@ impl Interpreter {
         if accepts && process.cancel.is_requested() && process.cancel.accept_in_join() {
             process.begin_cancellation();
             self.cancel_structured(scope, CancelSource::OwnerAccepted);
+            self.cancel_bodies_above(process, 0);
         }
         // An acceptance is not undone (§8.9): a step that accepted may have ended at a hold, after
         // the scope settled, and this one delivers what that one accepted. The transfer can only

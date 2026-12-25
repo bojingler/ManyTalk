@@ -19,10 +19,12 @@ accepted with the child all or none (§4.15.3, §4.21.3) and held in its ChildAu
 Every child runs in my owner's band and pool and starts from the dynamic bindings my owner had
 when I was created, those whose values may cross to it (§6.2, §10.4); it polls my cancellation
 word (§8.6, §10.5): a child failure or cancellation, an accepted cancellation of my owner, a
-failure of the body and my owner's cancel request cancel the unfinished children. From then on I
-carry the scope-cancellation condition (isCancelled), which is no state of mine: while I am open
-I still accept forks, and never refuse one on that account; such a child settles cancelled
-without its body having begun, since the start of a body is a cancellation point (§8.2).
+failure of the body and my owner's cancel request cancel the unfinished children. The second and
+the third do so before a cleanup block of the body runs, so that the block may wait for a child to
+end (§10.8). From then on I carry the scope-cancellation condition (isCancelled), which is no state
+of mine: while I am open I still accept forks, and never refuse one on that account; such a child
+settles cancelled without its body having begun, since the start of a body is a cancellation point
+(§8.2).
 
 cancel is how my owner stops the children it no longer needs and goes on (§10.5):
 

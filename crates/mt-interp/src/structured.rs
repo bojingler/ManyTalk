@@ -1599,6 +1599,24 @@ impl Interpreter {
         }
     }
 
+    /// The cancellation of `process` ends the body of every task scope that its transfer leaves:
+    /// those whose exit frame lies at or above `floor`, which is 0 but for a cancellation that ends
+    /// one cleanup only (§8.4). Nobody can stop it, so the unfinished children of all of them are
+    /// asked to end where it begins (§8.6, §10.8), and a cleanup of an inner body may wait for the
+    /// children of an outer one. A scope that a cleanup opens later is not concerned (§8.4), and the
+    /// children of a collection or a reduction are its join's to ask (E.5, J.3).
+    pub(crate) fn cancel_bodies_above(&self, process: &Process, floor: usize) {
+        for frame in process.frames.get(floor..).into_iter().flatten() {
+            if let FrameKind::Native(NativeKind::ScopeExit {
+                scope,
+                phase: ScopePhase::Body,
+            }) = frame.kind
+            {
+                self.cancel_structured(scope, CancelSource::Body { cancelled: true });
+            }
+        }
+    }
+
     /// Whether `exception` is an `Error` (the boundary of E.6 stops handler search for errors
     /// only; `Notification` and `Warning` pass it with their ordinary semantics). A class test
     /// that runs no application method, `isResumable` included: also what decides a
@@ -1667,6 +1685,7 @@ impl Interpreter {
             // §8.3, §8.9: the owner's own transfer begins here; the settlement is its first part.
             process.begin_cancellation();
             c_now = !self.cancel_structured(scope, CancelSource::OwnerAccepted);
+            self.cancel_bodies_above(process, 0);
         }
         if let Some(step) = self.resume_join_hold(process, accepted) {
             return Err(step);

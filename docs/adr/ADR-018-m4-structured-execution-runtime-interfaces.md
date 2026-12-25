@@ -889,6 +889,16 @@ before each cleanup that an unhandled failure runs, for the scope whose boundary
 meets (`Interpreter::cancel_failing_body`), and an exit frame that it reaches without a cleanup asks for
 itself, as before. For an `Error` that the body signals this is the same step as before.
 
+The owner's cancellation differs in one point: nobody can stop it, so it ends the body of every scope that the
+owner is in. Where it is accepted, at a cancellation point or by a join, the unfinished children of all of
+them are asked (`Interpreter::cancel_bodies_above`; §8.6, §10.8: "A body failure or accepted body cancellation
+requests cancellation of unfinished children"). Until 0.9.3 each exit frame asked as the unwinding reached it,
+after the cleanups of its body had run: one that waited for a child whose work has no end did not end either,
+and the owner with it. A cleanup that joins now finds the scope cancelled: the join waits for the children to
+settle and delivers the cancellation, which ends that cleanup, and the owner's transfer goes on (§8.4, §8.9). A
+cancellation that ends one cleanup only asks for the scopes which that cleanup opened. The children of a
+collection or a reduction are asked by its join, as before (E.5).
+
 The frame waits for settlement like a join (`WaitReason::Scope`). The scope reaches `Exited`;
 afterwards `fork:`, `join` and the other control operations signal `ScopeStateError`, and owner
 inspection reads the recorded outcome (§10.9).

@@ -205,6 +205,8 @@ impl Interpreter {
             );
             self.level0_cancel(heap, process);
         }
+        let begins = matches!(pending, Pending::Terminate(Termination::Cancelled))
+            && !process.cancel.is_under_way();
         if matches!(pending, Pending::Terminate(Termination::Cancelled)) {
             process.begin_cancellation();
         }
@@ -247,6 +249,9 @@ impl Interpreter {
             },
             Pending::Terminate(_) => within.unwrap_or(0),
         };
+        if begins || within.is_some() {
+            self.cancel_bodies_above(process, floor);
+        }
         // §8.3, §18.4, §5.5.3 (ADR-003's amendments of slices WS-CX and NF1): a cleanup of a
         // cancellation, of a scope's abortive exit or of a failure that ends a body is as far as a
         // non-local return goes. One whose home lies
