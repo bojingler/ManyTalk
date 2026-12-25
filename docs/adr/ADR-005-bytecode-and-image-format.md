@@ -195,7 +195,10 @@ module documentation is the authoritative table. Essentials:
   2026-10-17 so `escapeSchemaFor` needs no new class-object slot. The lowering fills the slots
   from the class's own `#escapeSchema` header (slot indices resolved from the corpus class's
   layout, schema version 1, `fields` and `omissions` as read-only Arrays of pairs); schemas are
-  not inherited (§19.11.2), so a subclass without a header holds `nil`.
+  not inherited (§19.11.2), so a subclass without a header holds `nil`. *Since 0.10.0* the slot of an
+  abstract value class with a constrained field holds a read-only Array of its fields' constraints
+  (ADR-004's amendment of 2026-12-25); a reader asks for the kind of the class or for the class of
+  what it finds.
 - Globals: one `global_binding` per class name, `#globals` entry (a fresh instance of the named
   identity class) and `extra_globals` entry, sorted by name; `Smalltalk` is both the special
   object and the global's value.

@@ -151,8 +151,8 @@ The manager applies the class changes over WS-A11.1's primitives (ADR-021 C.3–
    models before anything is defined. Any failure refuses the whole change before effect, every
    failure listed.
 3. `Behavior primDefine:` defines the class, its argument built from the `ClassDefinition`:
-   instance variables or fields, the class-side declarations with their rules' source text, the
-   schema and projection as pairs, the package.
+   instance variables or fields, an equality key only when the header names one, the class-side
+   declarations with their rules' source text, the schema and projection as pairs, the package.
 4. The models are assembled and installed.
 5. The class-side `initialize` runs (never `initializeDeclaredBindings`, whose facilities
    `classDefine` built into region 0: C.8).
@@ -165,7 +165,11 @@ definition, refused with C.8's text.
   header with the class's reflective state row by row (§28.6.1; ADR-021 C.4; the comparison B.4's
   headers leg makes, the type through WS-E8.4's `Behavior >> instanceShape`). It answers a
   `Classification`: `#noChange`, `#ordinary`, `#descriptorChanging` or `#refused`, the properties
-  that decide it, `newVersionPossible`, and the subclasses that prevent one.
+  that decide it, `newVersionPossible`, and the subclasses that prevent one. Of a value class it
+  compares the fields and constraints the class declares, and the whole key, the default filled in
+  (`equalityKeyOfDefinition:superclass:`); a key's entry that is no field, own or inherited, and a
+  constraint outside the vocabulary are refused (`valueProblemsOf:superclass:`; ADR-004's amendment of
+  2026-12-25). An abstract value class with fields gets no new version (ADR-021 C.3).
 - **`ClassUpdate`** applies an ordinary header change in place through `Class >> primUpdate:`
   (`#classChanged`) and refuses any other with its classification.
 - **A new version.** A `ClassSave` with `newVersion` recompiles every method of the class bound to

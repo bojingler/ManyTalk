@@ -806,6 +806,49 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
   released, the locks would show others a part of the transaction; kept, they would hold the others
   up for ever. No such panic is known.
 - **An image in which a cell of a shared storage is locked is refused** at the load, as damaged.
+- **The equality key of a value class has the inherited fields** (§1.7.1; ADR-004's amendment). A
+  value class whose header names no `#equalityKey` is compared by every field, those of its
+  superclasses first. Built from files, or defined through the browser or MCP, it was compared by the
+  fields of its own header alone. With `Price` under `Amount`, whose field is `#number`, two prices of
+  different numbers were equal and had one hash, and a Set kept one of them. A class with no field of
+  its own had an empty key: all its values were equal.
+  - **What an application must do:** build its image again, as this release asks anyway. `=`, `hash`,
+    sets and dictionaries of such a class change. A class that is to leave an inherited field out says
+    so with a key.
+  - **Look at the files that the browser or MCP of 0.9.3 and before saved.** They put the short key
+    into the file, and the inherited field among `#fields`: `#fields : [ #number, #currency ],
+    #equalityKey : [ #currency ]` for `Price`. From an abstract class's file they dropped `#fields` and
+    `#constraints`. The short key counts as meant now: two prices of different numbers stay equal. Look
+    for every value class whose `#equalityKey` lacks one of its fields, its own or inherited, and delete
+    the line where that was not intended. Look for abstract value classes whose file has lost its
+    `#fields`, too. As long as both files say that a class declares a field, the build refuses them
+    (`instance variable number of Price is already defined in a superclass`); once one of them has lost
+    it, they build.
+  - **An explicit key may name inherited fields**, `#equalityKey : [ #number, #currency ]`. It was
+    refused. A name that is no field of the class, its own or inherited, is refused as before.
+  - **The header of a class shows what the class declares**, in the browser, over MCP and in an export:
+    its own fields and their constraints. It used to show the inherited fields as the class's own, so
+    that a new version made from it was refused and an exported file did not build. `#equalityKey`
+    stands in it only when the key is not every field; a default written out would leave out a field
+    that the class or a superclass gains later. An abstract value class shows its fields too.
+    `ClassDefinition >> equalityKey` is `nil` for a header without a key.
+- **An inherited field keeps its constraint** (§1.9.2; ADR-004's amendment). `#constraints : {
+  #number : #number }` in the header of `Amount` holds for a `Price` too. It was lost in every
+  subclass, and the constraints that an abstract value class declares had no effect at all. A subclass
+  whose values break the constraint of an inherited field now gets `ValueConstructionError` at
+  `complete`. The browser and MCP show the fields and the constraints of an abstract class and keep
+  them in its file. `Behavior fieldConstraintsOf: aClass` answers the constraints of any value class.
+  `Behavior primDefine:` refuses a constraint of an inherited field, as a header does.
+- **A constraint outside the vocabulary is refused with its place** (§1.9.2). The build names the file,
+  the line, the class, the field and the constraint: `Amount.class.st:2:7: #constraints entry #number of
+  Amount has the unsupported constraint #numeric`. For a concrete class it used to say `constraint 0 is
+  outside the vocabulary` alone. An abstract class with such a constraint built until now, since the
+  constraint had no effect. It no longer does: write `#number`, `#integer`, `#text`, `#value` or
+  `#identity`, or take the entry out.
+- **A new abstract value class with fields is refused in a running image** (ADR-021 C.3), as the rule
+  has been. The browser and MCP defined it without the fields and said nothing. A change of such a
+  class that would need a new version is refused too, and the dry run says so. In a file such a class
+  declares fields as before.
 
 ### Known limits
 

@@ -77,9 +77,12 @@ into an image and `manytalk verify` proves the image matches them.
   `initialize` and sealed after the boot phase; the marker `var` inside the entry declares a
   mutable one, whose writers the class comment names), `#type : #variable | #variableByte` for
   indexed layouts; value classes `#kind : #value`, `#fields : [ #x, #y ]`,
-  `#equalityKey : [ #x ]` (default: all fields), `#constraints : { #x : #number }` with the
-  constraint vocabulary `#number #integer #text #value #identity`; abstract value classes
-  `#kind : #abstract`; classes of a privileged exceptional domain (§1.8) `#domain : #numeric |
+  `#equalityKey : [ #x ]` (default: every field in declaration order, the inherited ones first; an
+  explicit key may name inherited fields too), `#constraints : { #x : #number }` with the
+  constraint vocabulary `#number #integer #text #value #identity`, for the class's own fields (an
+  inherited field keeps the constraint of its superclass's header); abstract value classes
+  `#kind : #abstract`, which may declare `#fields` and `#constraints` for the classes under them;
+  classes of a privileged exceptional domain (§1.8) `#domain : #numeric |
   #text | #symbol | #bytes | #character` (their descriptor comes from the runtime, `#fields` only
   names slots the compiler must know); exception classes `#escapeSchema : { #tag : #Name,
   #delivery : #typed | #descriptive, #fields : { #field : #kind }, #omitting : { #field : default },

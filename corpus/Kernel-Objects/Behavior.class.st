@@ -265,6 +265,18 @@ Behavior class >> valueDescriptorOf: aClass [
 ]
 
 { #category : #'reading a class' }
+Behavior class >> fieldConstraintsOf: aClass [
+	"The constraints of a value class's representation fields (§1.9.2), a read-only Array parallel to
+	allInstanceVariableNamesOf: with the constraint Symbol of each field or nil — of a concrete class
+	what its ValueDescriptor has, of an abstract one, which has no descriptor, what its header and its
+	superclasses' declare —, or nil for a class that records none: an abstract value class without a
+	constrained field, own or inherited, and an identity class. Read without a message to aClass (the
+	behaviorFieldConstraintsOf primitive)."
+	<primitive: #behaviorFieldConstraintsOf>
+	^ InvalidArgument signal: 'fieldConstraintsOf: takes a class'
+]
+
+{ #category : #'reading a class' }
 Behavior class >> methodDictionaryOf: aBehavior [
 	"A snapshot of aBehavior's own methods, an IdentityDictionary from selector to CompiledMethod
 	of one published version — what Behavior >> methodDictionary answers — read without a message

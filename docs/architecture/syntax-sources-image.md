@@ -268,6 +268,14 @@ Beside the manager, `Kernel-Shared` holds the facilities of D19's forms (ADR-021
   package's temporaries policy from them.
 - **The boot planner's refusals.** It refuses a third direct subclass of `Object`
   (`BootErrorKind::Branch`, F.7) and a second class without a superclass (WS-K10).
+- **Inherited fields** (ADR-004's amendment of 2026-12-25). A header shows the fields its class
+  declares, so neither reader fills in a default equality key or refuses a key's entry it does not
+  know. The planner does, from the instance layout: the default key is every representation field,
+  the inherited ones first; an entry that names none, and a constraint outside the vocabulary, is a
+  `BootErrorKind::Value` at the header's place. An inherited field keeps its constraint.
+  `mt_boot::live::define_class` follows the same rules in a running image. An abstract value class has
+  no descriptor: the constraints of its fields are an Array in the class object's `DESCRIPTOR` slot,
+  and `Behavior class >> fieldConstraintsOf:` reads those of any value class.
 - **Declarations** (value classes, escape schemas) are data in the Tonel class header, loaded
   through privileged primitives. An escape schema says two things for restart offers (§19.12; ADR-041):
   `#resumption`, the kind of the value that the exception is resumed with, and `#summary`, what an
@@ -396,7 +404,8 @@ doits stay on the Rust path (D37, question 13).
   `Bytecodes`.
 - **`ClassDefinitionReader`** reads a header, never a file (B.6), into a `ClassDefinition` with
   its `VariableDeclaration`s, `EscapeSchemaDefinition` and `ExportProjectionDefinition`. It reads
-  the declaration grammar of `mt_syntax::tonel` with its refusals and positions.
+  the declaration grammar of `mt_syntax::tonel` with its refusals and positions. Its `equalityKey`
+  is `nil` for a header that names none, as `ClassDef::equality_key` is `None`.
 
 Every method of every class in the image parses and passes the policy in the image, and every
 header the browser renders reads back (the headers leg of B.4).

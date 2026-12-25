@@ -1696,8 +1696,9 @@ fn descriptors_and_state_come_from_mt_values() {
 
 #[test]
 fn declaration_errors_are_reported() {
-    // A constraint outside the vocabulary is rejected by mt-values.
-    let plan = plan_kernel(
+    // A constraint outside the vocabulary is an error of the plan (§1.9.2), which is not lowered;
+    // mt-values rejects it from a plan that says nothing.
+    let mut plan = plan_kernel(
         "bad-constraint",
         &[(
             "Weird",
@@ -1705,7 +1706,16 @@ fn declaration_errors_are_reported() {
         )],
         "",
     );
-    assert!(plan.is_ok(), "{:#?}", plan.errors);
+    assert_eq!(plan.errors.len(), 1, "{:#?}", plan.errors);
+    assert_eq!(plan.errors[0].kind, mt_boot::BootErrorKind::Value);
+    assert!(
+        plan.errors[0]
+            .to_string()
+            .ends_with("Weird.class.st:1:7: #constraints entry #x of Weird has the unsupported constraint #weird (§1.9.2: #number, #integer, #text, #value or #identity)"),
+        "{}",
+        plan.errors[0]
+    );
+    plan.errors.clear();
     let error = build_image_bytes(
         &plan,
         &BootOptions::default(),

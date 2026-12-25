@@ -50,6 +50,11 @@ format) and the administrator's decision D205 (the resized mark; slice WS-PF6);
 - **Bit 7** stays unused: an attempt's allocations, a transaction's or a speculative attempt's,
   are told apart by its chunk ranges instead (ADR-022 M.2). It is the last of ADR-006 hook 2's two
   reserved bits.
+- **The class index** (bits 16–39) leads to the class record, which holds the value descriptor of a
+  concrete value class. The class object's `DESCRIPTOR` slot
+  (`mt_core::layout::class_object::DESCRIPTOR`) holds the same descriptor, an exception class's escape
+  schema, or, for an abstract value class with a constrained field, an Array of its fields'
+  constraints (ADR-004's amendment of 2026-12-25).
 - **The reference-free bit** (bit 14) is set at completion and marks a value that holds no
   identity reference at any depth (ADR-016 §2).
 - **The ownership tag** in H1 is 0 for runtime-protected storage, 1 for a completed value, and

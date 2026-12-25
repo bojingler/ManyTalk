@@ -494,7 +494,11 @@ pub mod class_object {
     pub const CLASS_INDEX: usize = 9;
     /// SmallInteger: [`KIND_IDENTITY`], [`KIND_VALUE`] or [`KIND_ABSTRACT`].
     pub const KIND: usize = 10;
-    /// The `ValueDescriptor` object of a value class, or `nil`.
+    /// The `ValueDescriptor` object of a concrete value class; the `ExceptionEscapeSchema` of an
+    /// exception class that established one (§19.11.2); for an abstract value class with a
+    /// constrained field, its own or inherited, a read-only Array parallel to its instance layout,
+    /// the constraint Symbol of each field or `nil` (ADR-004's amendment of 2026-12-25); else `nil`.
+    /// A reader asks [`KIND`], or the class of what it finds.
     pub const DESCRIPTOR: usize = 11;
     /// Array of direct subclasses, or `nil`: the subclasses in link order, then, at run time, nil
     /// spare room that a publication fills under the world stop, doubling the Array when full

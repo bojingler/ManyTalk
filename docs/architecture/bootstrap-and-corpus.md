@@ -224,7 +224,11 @@ The runtime gives the one-writer path and the inspectors what they need (ADR-021
 D.3, D.7, E.1, E.4 e, E.4 h; WS-A11.1; ADR-021 "Implementation notes of slice A11.1"):
 
 - **`mt_boot::define_class`** generalises `define_value_class` to a class of any kind — identity,
-  value or abstract value — validated completely before anything is created.
+  value or abstract value — validated completely before anything is created. A value class's default
+  equality key is every field of the chain and its own. An entry that names none and a constraint
+  outside the vocabulary are refused with the boot planner's texts. An inherited field keeps the
+  constraint that the nearest superclass records for it (ADR-004's amendment of 2026-12-25; [part
+  7](syntax-sources-image.md#packages-declarations-and-the-image-format)).
 - **The `classDefine` primitive** (`mt-interp/src/primitives/system.rs`) parses an Array of header
   pairs, refuses `Object` and a privileged-domain superclass, publishes the class-table entries
   under the world stop and answers the class unbound and unsealed.

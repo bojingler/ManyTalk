@@ -172,11 +172,15 @@ pub struct PlannedClass {
     /// metaclass), one `{ name. form }` pair each (runtime layout version 8); a constant has no
     /// entry.
     pub declarations: Vec<PlannedDeclaration>,
-    /// Value descriptor data (§1.7.1): fields, equality key and constraints.
+    /// The fields a value class declares (`#fields`), without the inherited ones, which
+    /// [`PlannedClass::layout`] has before them.
     pub fields: Vec<String>,
-    /// The equality key.
+    /// The equality key (§1.7.1): the header's `#equalityKey`, which may name inherited fields, or
+    /// every representation field in declaration order, the inherited ones first. Empty for an
+    /// identity class.
     pub equality_key: Vec<String>,
-    /// Field constraints.
+    /// The constraints of the representation fields, those of the inherited fields first, as the
+    /// superclasses' headers declare them: a field keeps its constraint in a subclass.
     pub constraints: Vec<(String, String)>,
     /// The privileged equality domain (`#domain`) of a value class, whose descriptor the
     /// runtime provides (§1.8).
@@ -236,6 +240,10 @@ pub enum BootErrorKind {
     Hierarchy,
     /// A class or method defined twice in the corpus.
     Duplicate,
+    /// A value class's declaration that the runtime would reject: an `#equalityKey` entry that
+    /// names no field of the class, its own or inherited (§1.7.1), or a constraint outside the
+    /// vocabulary (§1.9.2).
+    Value,
     /// An escape schema that names a field the class does not store, declares a runtime-handled
     /// field as payload, leaves a stored field unaccounted for or declares an unsupported
     /// representation kind (§19.11.1, §19.11.4, ADR-011 F.2).
@@ -278,6 +286,32 @@ pub enum BootErrorKind {
 /// and redundant.
 pub const RUNTIME_HANDLED_EXCEPTION_FIELDS: [&str; 3] =
     mt_core::layout::exception_object::RUNTIME_HANDLED;
+
+/// The refusal of an `#equalityKey` entry of the class `class_name` that names none of its fields
+/// (§1.7.1): the boot planner's for a header, and [`crate::live::define_class`]'s for a class
+/// defined at run time.
+pub(crate) fn unknown_key_field(class_name: &str, entry: &str) -> String {
+    format!(
+        "#equalityKey entry #{entry} is not a declared field of {class_name}, its own or inherited"
+    )
+}
+
+/// The refusal of the constraint a header gives the field `field` of the class `class_name`, or
+/// `None` for one of the vocabulary (§1.9.2; [`mt_values::Constraint`]): the boot planner's and
+/// [`crate::live::define_class`]'s, as [`unknown_key_field`].
+pub(crate) fn unsupported_constraint(
+    class_name: &str,
+    field: &str,
+    constraint: &str,
+) -> Option<String> {
+    mt_values::Constraint::from_name(constraint.as_bytes())
+        .is_none()
+        .then(|| {
+            format!(
+                "#constraints entry #{field} of {class_name} has the unsupported constraint #{constraint} (§1.9.2: #number, #integer, #text, #value or #identity)"
+            )
+        })
+}
 
 /// The problems of the escape schema `schema` of the class `class_name`, whose instances store
 /// the named slots `layout` (inherited first); empty when the schema may be established
@@ -756,6 +790,7 @@ impl<'a> Planner<'a> {
             if self.is_valid(name) {
                 let layout = self.instance_layout(name);
                 self.refuse_named_weak_slots(name, &layout);
+                self.validate_value_declaration(name, &layout);
                 self.class_side_layout(name);
                 self.class_variables(name);
                 self.validate_escape_schema(name);
@@ -960,6 +995,34 @@ impl<'a> Planner<'a> {
                 format!("{name}: {WEAK_INSTANCE_VARIABLES_REFUSED}"),
             );
         }
+    }
+
+    /// Refuses an `#equalityKey` entry that names no representation field of the class (§1.7.1:
+    /// "Key entries must identify declared fields") and a constraint outside the vocabulary
+    /// (§1.9.2: "Unsupported constraints are rejected"), an abstract value class's too, whose
+    /// subclasses would have it ([`BootErrorKind::Value`]). The Tonel reader sees a header's own
+    /// `#fields` only; the planner sees the inherited ones too. Reported where the reader reports a
+    /// header's problems ([`ClassDef::position`]). The class stays planned and the plan is not ok.
+    fn validate_value_declaration(&mut self, name: &'a str, layout: &[String]) {
+        let def = self.def(name);
+        let key = def.equality_key.as_deref().unwrap_or_default();
+        let unknown = key
+            .iter()
+            .filter(|entry| !layout.contains(entry))
+            .map(|entry| unknown_key_field(name, entry));
+        let unsupported = def
+            .constraints
+            .iter()
+            .filter_map(|(field, constraint)| unsupported_constraint(name, field, constraint));
+        let (line, column) = def.position;
+        self.errors
+            .extend(unknown.chain(unsupported).map(|message| BootError {
+                kind: BootErrorKind::Value,
+                path: def.path.clone(),
+                line,
+                column,
+                message,
+            }));
     }
 
     fn valid_superclass(&self, name: &str) -> Option<&'a str> {
@@ -1199,6 +1262,19 @@ impl<'a> Planner<'a> {
                 })
             })
             .collect();
+        // §1.7.1: the default key is every representation field; a header shows its own alone.
+        let instance = self.instance_layout(name);
+        let equality_key = match &def.equality_key {
+            Some(key) => key.clone(),
+            None if def.is_value_class() => instance.clone(),
+            None => Vec::new(),
+        };
+        let constraints = self
+            .chain(name)
+            .into_iter()
+            .rev()
+            .flat_map(|class| self.def(class).constraints.iter().cloned())
+            .collect();
         PlannedClass {
             name: def.name.clone(),
             superclass: def.superclass.clone(),
@@ -1208,7 +1284,7 @@ impl<'a> Planner<'a> {
             category: def.category.clone(),
             comment: def.comment.clone(),
             layout: ClassLayout {
-                instance: self.instance_layout(name),
+                instance,
                 class_side: self.class_side_layout(name),
             },
             own_slots: def.slot_names().to_vec(),
@@ -1216,8 +1292,8 @@ impl<'a> Planner<'a> {
             class_inst_vars: def.class_inst_vars.clone(),
             declarations,
             fields: def.fields.clone(),
-            equality_key: def.equality_key.clone(),
-            constraints: def.constraints.clone(),
+            equality_key,
+            constraints,
             domain: def.domain.clone(),
             escape_schema: def.escape_schema.clone(),
             export_projection: def.export_projection.clone(),
@@ -2520,6 +2596,112 @@ Fixture class >> hit [ Hits := Hits + 1. visits := visits + 1 ]";
             &BootOptions::default(),
         );
         assert!(other_root.is_ok(), "{:#?}", other_root.errors);
+    }
+
+    #[test]
+    fn a_value_class_has_the_inherited_fields_in_its_key_and_constraints() {
+        // §1.7.1: the default key is every representation field, an abstract superclass's too, and
+        // an explicit one may name inherited fields and leave one out. A header shows its own
+        // fields, so the reader leaves both to the plan. A field keeps its constraint (§1.9.2).
+        let classes = [
+            "Class { #name : #Object, #superclass : nil }",
+            "Class { #name : #IdentityObject, #superclass : #Object }",
+            "Class { #name : #ValueObject, #superclass : #Object, #kind : #abstract }",
+            "Class { #name : #Quantity, #superclass : #ValueObject, #kind : #abstract, #fields : [ #unit ], #constraints : { #unit : #text } }",
+            "Class { #name : #Bare, #superclass : #Quantity, #kind : #value }",
+            "Class { #name : #Count, #superclass : #Bare, #kind : #value, #fields : [ #count ], #constraints : { #count : #number } }",
+            "Class { #name : #Noted, #superclass : #Count, #kind : #value, #fields : [ #note ], #equalityKey : [ #note, #count ] }",
+        ];
+        let plan = BootPlan::build(
+            &[package("Values", &[], &[], &classes, &[])],
+            &BootOptions::default(),
+        );
+        assert!(plan.is_ok(), "{:#?}", plan.errors);
+        let unit = ("unit".to_string(), "text".to_string());
+        let count = ("count".to_string(), "number".to_string());
+        let bare = plan.class("Bare").unwrap();
+        assert!(bare.fields.is_empty());
+        assert_eq!(bare.equality_key, ["unit"]);
+        assert_eq!(bare.constraints, std::slice::from_ref(&unit));
+        let counted = plan.class("Count").unwrap();
+        assert_eq!(counted.fields, ["count"]);
+        assert_eq!(counted.equality_key, ["unit", "count"]);
+        assert_eq!(counted.constraints, [unit.clone(), count.clone()]);
+        let noted = plan.class("Noted").unwrap();
+        assert_eq!(noted.layout.instance, ["unit", "count", "note"]);
+        assert_eq!(noted.equality_key, ["note", "count"]);
+        assert_eq!(noted.constraints, [unit, count]);
+        assert!(plan.class("Object").unwrap().equality_key.is_empty());
+    }
+
+    #[test]
+    fn a_key_entry_that_names_no_field_own_or_inherited_is_refused() {
+        // §1.7.1: "Key entries must identify declared fields." The plan knows the inherited ones,
+        // and reports the header's place as the reader does.
+        let classes = [
+            "Class { #name : #Object, #superclass : nil }",
+            "Class { #name : #IdentityObject, #superclass : #Object }",
+            "Class { #name : #ValueObject, #superclass : #Object, #kind : #abstract }",
+            "Class { #name : #Bare, #superclass : #ValueObject, #kind : #value, #fields : [ #unit ] }",
+            "\"A count.\"\nClass { #name : #Count, #superclass : #Bare, #kind : #value, #fields : [ #count ], #equalityKey : [ #unit, #width ] }",
+        ];
+        let plan = BootPlan::build(
+            &[package("Values", &[], &[], &classes, &[])],
+            &BootOptions::default(),
+        );
+        assert_eq!(plan.errors.len(), 1, "{:#?}", plan.errors);
+        let error = &plan.errors[0];
+        assert_eq!(error.kind, BootErrorKind::Value);
+        assert_eq!((error.line, error.column), (2, 7), "{error}");
+        assert_eq!(
+            error.message,
+            "#equalityKey entry #width is not a declared field of Count, its own or inherited"
+        );
+        assert!(error.path.ends_with("Values/Count.class.st"), "{error}");
+        assert!(!plan.is_ok());
+    }
+
+    #[test]
+    fn a_constraint_outside_the_vocabulary_is_refused_at_the_header_that_gives_it() {
+        // §1.9.2: "Unsupported constraints are rejected when the descriptor is established." An
+        // abstract value class establishes none, but its subclasses have its fields' constraints:
+        // the header that gives it is named, once, and not the subclass's.
+        let classes = [
+            "Class { #name : #Object, #superclass : nil }",
+            "Class { #name : #IdentityObject, #superclass : #Object }",
+            "Class { #name : #ValueObject, #superclass : #Object, #kind : #abstract }",
+            "\"A quantity.\"\nClass { #name : #Quantity, #superclass : #ValueObject, #kind : #abstract, #fields : [ #unit ], #constraints : { #unit : #string } }",
+            "Class { #name : #Bare, #superclass : #Quantity, #kind : #value }",
+            "Class { #name : #Count, #superclass : #ValueObject, #kind : #value, #fields : [ #count ], #constraints : { #count : #numeric } }",
+        ];
+        let plan = BootPlan::build(
+            &[package("Values", &[], &[], &classes, &[])],
+            &BootOptions::default(),
+        );
+        let errors: Vec<(BootErrorKind, usize, usize, &str)> = plan
+            .errors
+            .iter()
+            .map(|e| (e.kind, e.line, e.column, e.message.as_str()))
+            .collect();
+        assert_eq!(
+            errors,
+            [
+                (
+                    BootErrorKind::Value,
+                    1,
+                    7,
+                    "#constraints entry #count of Count has the unsupported constraint #numeric (§1.9.2: #number, #integer, #text, #value or #identity)"
+                ),
+                (
+                    BootErrorKind::Value,
+                    2,
+                    7,
+                    "#constraints entry #unit of Quantity has the unsupported constraint #string (§1.9.2: #number, #integer, #text, #value or #identity)"
+                ),
+            ]
+        );
+        assert!(plan.errors[1].path.ends_with("Values/Quantity.class.st"));
+        assert!(!plan.is_ok());
     }
 
     #[test]
