@@ -31,6 +31,7 @@ STAGE8_LEGS = {
         "testABusyWriterInvalidatingEverySegmentCompletesWithTheSiteSuppressed",
         "testABufferedWriteReachesAPollingPeer",
         "testOneWorkerAnswersTheOraclesDigestOverTheChainsKinds",
+        "testSpeculativeAccessesDoNotDiscardATransactionForever",
     ),
     "Conformance-LevelZero/Level0WorkloadTest.class.st": (
         "testTheStoresKindAnswersTheOraclesDigest",
@@ -538,7 +539,7 @@ class CommittedStage8PlanTests(unittest.TestCase):
                                                   "RuntimeDiagnostics levelZeroMode == #broad")),
                                 f"{name} checks the flag first: {first}")
         self.assertEqual(dict(skips), self.SKIPS)
-        self.assertEqual(len(tests), 40)
+        self.assertEqual(len(tests), 41)
 
     def test_the_stage8_vocabulary(self):
         # N.1: nine facilities; the Level 0 package, the exhaustion package (row 6 of §27.6.10),
