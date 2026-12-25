@@ -526,6 +526,14 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
   return: #returned ] ] ]` published `#tentative` in 0.9.2 and 0.9.3, and `retry` and `retryUsing:` did the
   same. Now it answers `#returned`, and the cell keeps its value. It holds as well where the handler has
   signalled its exception again inside the transaction and had a second handler there.
+- **An exception that is forwarded out of an inner task scope no longer cancels the children of the outer one**
+  (§10.8; ADR-018 E.6). A handler in the body of a scope that opened a second scope and sent `pass` or `outer`
+  in it ended the second scope only, and the body could take its `ScopeFailure` and go on. In 0.9.3 and
+  before, the first scope's children had been cancelled all the same, and their results were lost.
+- **A cleanup block in a failing scope body can always wait for a child to end** (§10.8). The failure cancels
+  the children before the cleanup blocks run. It did so only at the scope's end, and such a block waited for
+  ever, where an exception had been forwarded out of an inner scope, and where the exception was no `Error`
+  and nobody handled it.
 - **Under `--level0` and `--level0=broad` a process that waits no longer waits for itself** (§26.3;
   ADR-022's amendment of H.3). While a send ran ahead on a helper, its process could come to a cell or
   an object that a transaction had lent, and waited for it. If the send was to signal, and the handler

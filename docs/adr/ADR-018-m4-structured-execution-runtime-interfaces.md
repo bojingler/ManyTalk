@@ -877,6 +877,18 @@ after its last child has completed records the scope as `Cancelled`: closed firs
 once and as `Succeeded`, before the request could reach it. A body that returns closes the channel and
 then the scope, and a child that still waits for an answer fails.
 
+*Which body fails, and when its children are asked (0.10.0).* Until 0.9.3 the search requested the
+cancellation, for the scope at whose boundary it ended. That need not be the scope whose body the failure
+unwinds first. A handler of a body can open a scope and forward its exception from there with `pass` or
+`outer`: the search goes on below the handler and ends at the outer scope, and the unwinding meets the
+inner one, whose `ScopeFailure` the outer body may take. The outer scope's children were then cancelled
+although its body went on, and the inner scope's were not asked before the inner body's cleanups ran. Nor
+were those of a scope whose body ends by an exception that is no `Error` and that nobody handles, whose
+search passes the boundary; a cleanup that waited for such a child waited for ever. Now the unwinder asks,
+before each cleanup that an unhandled failure runs, for the scope whose boundary is the next one that it
+meets (`Interpreter::cancel_failing_body`), and an exit frame that it reaches without a cleanup asks for
+itself, as before. For an `Error` that the body signals this is the same step as before.
+
 The frame waits for settlement like a join (`WaitReason::Scope`). The scope reaches `Exited`;
 afterwards `fork:`, `join` and the other control operations signal `ScopeStateError`, and owner
 inspection reads the recorded outcome (§10.9).

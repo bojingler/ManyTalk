@@ -19,8 +19,8 @@
 //! whose body still runs as it stops at an `ensure:` activation — whichever is innermost — and
 //! hands the frame its pending transfer (`Interpreter::begin_scope_exit`), never discarding it
 //! with a bounded hook, because the exit waits and may allocate; handler search for an `Error`
-//! does not continue below such a frame (`Interpreter::scope_body_failure`). The exit frame and
-//! the structured join are stepped by `mt_interp::structured`.
+//! does not continue below such a frame. The exit frame and the structured join are stepped by
+//! `mt_interp::structured`.
 //!
 //! **The abort boundary** (ADR-019 B.5, B.7, L.1–L.2; §18.2): a transaction's boundary frame is
 //! a boundary of the same kind while its attempt is open — the unwinder hands it the transfers
@@ -302,6 +302,13 @@ impl Interpreter {
             return Step::Continue;
         }
         if let Some(i) = cleanup {
+            // §10.8 (ADR-018 E.6): a failure ends the body of the scope whose boundary it meets first,
+            // and that one's children are asked to end before the body's cleanups run.
+            if let Some(boundary) = boundary
+                && matches!(pending, Pending::Terminate(Termination::Unhandled(_)))
+            {
+                self.cancel_failing_body(process, boundary);
+            }
             let location = process.arm_cleanup(i, pending, self.nil, context::NAMED_SLOTS);
             let block = match self.read_location(heap, process, location) {
                 Ok(b) => b,
@@ -851,9 +858,12 @@ impl Interpreter {
                 return self.abort_boundary_crossing(heap, process, exception, None);
             }
             // ADR-018 E.6: an `Error` no handler inside a scope's body accepted does not
-            // reach the handlers below the scope; the scope settles and signals its failure.
+            // reach the handlers below the scope. It ends the body that it unwinds first, that of this
+            // scope or of one inside it, which a handler of this body has opened and forwards from
+            // (§10.8): that scope settles and signals its failure.
             Marker::ScopeBoundary => {
-                return self.scope_body_failure(heap, process, i, exception);
+                let failure = Termination::Unhandled(exception.into());
+                return self.unwind(heap, process, Pending::Terminate(failure));
             }
             _ => {}
         }

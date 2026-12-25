@@ -1585,28 +1585,18 @@ impl Interpreter {
         self.ledger.close_scope(scope);
     }
 
-    /// An `Error` signalled inside a scope's body found no handler above the scope's boundary
-    /// at `boundary` (E.6): handler search does not continue below it. The unfinished children's
-    /// cancellation is requested, then the body unwinds — its cleanups run — to the exit frame,
-    /// which settles the children and signals a `ScopeFailure` whose cause is `exception` from
-    /// below the boundary (§10.8).
-    pub(crate) fn scope_body_failure(
-        &mut self,
-        heap: &mut Heap,
-        process: &mut Process,
-        boundary: usize,
-        exception: Oop,
-    ) -> Step {
+    /// A failure that nobody has handled unwinds from the top of the stack, and the frame at
+    /// `boundary` is the innermost boundary that it meets. If that is a task scope's, the scope's body
+    /// fails, and the cancellation of its unfinished children is requested here, before the first
+    /// cleanup of the body: one may wait for a child to end. The scopes around it are not asked yet,
+    /// for a handler between may take the `ScopeFailure` (§10.8; E.6). Asked again before each of
+    /// the body's cleanups, which changes nothing.
+    pub(crate) fn cancel_failing_body(&self, process: &Process, boundary: usize) {
         if let FrameKind::Native(NativeKind::ScopeExit { scope, .. }) =
             process.frames[boundary].kind
         {
             self.cancel_structured(scope, CancelSource::Body { cancelled: false });
         }
-        self.unwind(
-            heap,
-            process,
-            Pending::Terminate(Termination::Unhandled(exception.into())),
-        )
     }
 
     /// Whether `exception` is an `Error` (the boundary of E.6 stops handler search for errors

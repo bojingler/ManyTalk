@@ -809,7 +809,8 @@ cancellation (§8.3) and in an abortive exit (§18.4).
   cleanup is armed, as it does with a cancellation's.
 
 *A scope's body.* An `Error` that no handler in the body takes is offered to nobody outside: the search ends
-at the boundary, the children are cancelled, and once they have settled the `ScopeFailure` that contains it is
+at the boundary, the children of the scope that the unwinding meets first are cancelled (ADR-018 E.6), and once
+they have settled the `ScopeFailure` that contains it is
 signalled at `TaskScope run:`, where the owner's handlers are asked. Any other exception is offered outside as
 it was signalled. If a handler there takes it, the body is left by a transfer, which is no failure. If nobody
 does and its default action ends the process, the failure reaches the scope on its way and becomes a

@@ -105,6 +105,49 @@ ConformanceFailureExitTest class >> leaveAScopeBy: aWay then: anAction [
 					do: [ :e | e return: #transferred ]
 ]
 
+{ #category : #fixtures }
+ConformanceFailureExitTest class >> forward: anException by: aWay outOf: anInteger [
+	"The handler of anException opens so many task scopes, each in the body of the one before, and forwards it
+	from the innermost. A cleanup block in each body tells whether its scope has cancelled its children."
+	^ TaskScope run: [ :scope |
+		[ anInteger > 1 ifTrue: [ self forward: anException by: aWay outOf: anInteger - 1 ].
+		aWay == #pass ifTrue: [ anException pass ] ifFalse: [ anException outer ] ]
+			ensure: [ self note: (scope isCancelled ifTrue: [ #cancelled ] ifFalse: [ #notCancelled ]) ] ]
+]
+
+{ #category : #fixtures }
+ConformanceFailureExitTest class >> failAnInnerBodyBy: aWay then: anAction [
+	"Within the body of an outer scope that of an inner one fails, while a child of it runs: by an Error, by an
+	exception that is no Error, or by an Error of the outer body whose handler has opened the inner scope and
+	forwards it from there. The cleanup block of the inner body then waits for the child, joins, or leaves the
+	scope by a restart, which all last until the child has ended. If nobody has cancelled the child, that
+	would be for ever, and the block says so instead."
+	^ TaskScope run: [ :outer |
+		[ [ [ ZeroDivide signal ] on: ZeroDivide do: [ :forwarded |
+			TaskScope run: [ :inner | | began ended |
+				began := SharedStorage size: 1 initial: 0.
+				ended := SharedStorage size: 1 initial: 0.
+				inner fork: [ [ began at: 1 put: 1. [ true ] whileTrue: [ Processor yield ] ] ensure: [ ended at: 1 put: 1 ] ].
+				self waitForFlag: began.
+				[ aWay == #error ifTrue: [ KeyNotFound signal ].
+				aWay == #noError ifTrue: [ TestFailure new signal ].
+				aWay == #pass ifTrue: [ forwarded pass ].
+				forwarded outer ] ensure: [
+					self note: (outer isCancelled ifTrue: [ #outerToo ] ifFalse: [ #innerAlone ]).
+					inner isCancelled
+						ifTrue: [ self note: #cancelled. self settle: inner childEnding: ended by: anAction ]
+						ifFalse: [ self note: #notCancelled ] ] ] ] ]
+							withRestart: #around do: [ #transferred ] ]
+								ensure: [ outer isCancelled ifTrue: [ self note: #outerThen ] ] ]
+]
+
+{ #category : #fixtures }
+ConformanceFailureExitTest class >> settle: aScope childEnding: aFlag by: anAction [
+	anAction == #wait ifTrue: [ self waitForFlag: aFlag ].
+	anAction == #join ifTrue: [ aScope join ].
+	anAction == #restart ifTrue: [ [ Error signal ] on: Error do: [ :e | e invokeRestart: #around ] ]
+]
+
 { #category : #'tests - a process' }
 ConformanceFailureExitTest >> testAHandlerFromBeforeDoesNotTakeTheCleanupsFailure [
 	"§5.5.3: the second failure ends the process in place of the first."
@@ -414,6 +457,45 @@ ConformanceFailureExitTest >> testScopesInScopes [
 				on: ScopeFailure
 				do: [ :e | e return: #outerFailed ]).
 	self assert: 0 equals: (self arrivalsAt: #handlerRan)
+]
+
+{ #category : #'tests - a task scope' }
+ConformanceFailureExitTest >> testAFailureForwardedOutOfAnInnerScope [
+	"A handler of the outer body opens a scope and forwards its exception from there. The search for another
+	handler ends at the outer scope, and yet it is the inner body that fails: the outer body takes its
+	ScopeFailure and goes on, with the child that is running and with a new one. If a scope lies between, its
+	body fails as well, by the ScopeFailure of the inner one."
+	#(#pass #outer) do: [ :how | #(1 2) do: [ :depth | | go |
+		go := SharedStorage size: 1 initial: 0.
+		self assert: { #inner. false. 7. 8 } equals: (TaskScope run: [ :outer | | running taken later |
+			running := outer fork: [ ConformanceFailureExitTest waitForFlag: go. 7 ].
+			taken := [ ZeroDivide signal ] on: ZeroDivide do: [ :e |
+				[ self class forward: e by: how outOf: depth ]
+					on: ScopeFailure
+					do: [ :failure |
+						self assert: depth = 1 equals: failure cause == e.
+						failure return: #inner ] ].
+			go at: 1 put: 1.
+			later := outer fork: [ 8 ].
+			{ taken. outer isCancelled. running value. later value } ]) ] ].
+	self assert: 6 equals: (self arrivalsAt: #cancelled).
+	self assert: 0 equals: (self arrivalsAt: #notCancelled)
+]
+
+{ #category : #'tests - a task scope' }
+ConformanceFailureExitTest >> testTheChildrenAreCancelledBeforeTheBodysCleanup [
+	"§10.8, 'A body failure ... requests cancellation of unfinished children', whatever the exception is: as the
+	unwinding begins, so that a cleanup block may wait for a child to end. The outer scope is asked when the
+	unwinding goes on out of its body."
+	#(#error #noError #pass #outer) do: [ :way |
+		#(#wait #join #restart) do: [ :action | | outcome |
+			outcome := [ ConformanceFailureExitTest failAnInnerBodyBy: way then: action ] future awaitOutcome.
+			action == #wait ifTrue: [
+				self assert: { #failed. #ScopeFailure } equals: (self class endOf: outcome) ] ] ].
+	self assert: 12 equals: (self arrivalsAt: #cancelled).
+	self assert: 0 equals: (self arrivalsAt: #notCancelled).
+	self assert: 12 equals: (self arrivalsAt: #innerAlone).
+	self assert: (self arrivalsAt: #outerThen) >= 4
 ]
 
 { #category : #'tests - a task scope' }
