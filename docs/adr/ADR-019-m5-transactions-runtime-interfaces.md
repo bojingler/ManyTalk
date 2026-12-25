@@ -5870,5 +5870,6 @@ more, up to the first that is held.
 
 Tests: `one_hold_costs_a_transaction_one_attempt_however_long_it_lasts` and
 `a_commit_that_gives_way_waits_with_nothing_held_until_that_hold_has_ended` in `mt-authority`;
-`testASmallTransactionLosesFewAttemptsToALargeCommit` in the corpus's `ConformanceRetryTest`, and
-`testACancelledProcessThatWaitsForALargeCommitEnds` for the cancellation.
+`testASmallTransactionLosesFewAttemptsToALargeCommit` in the corpus's `LargeCommitTest`, and
+`testACancelledProcessThatWaitsForALargeCommitEnds` there for the cancellation. The release gate's runs over
+many seeds leave that class out for its many allocations.

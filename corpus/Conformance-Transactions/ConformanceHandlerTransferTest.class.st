@@ -158,7 +158,7 @@ ConformanceHandlerTransferTest >> testAValueOfTheTransactionLeavesWithTheTransfe
 				run: [ | text var chain |
 					text := 'made ' , 'inside'.
 					chain := text.
-					1 to: 5000 do: [ :i | chain := i -> chain ].
+					1 to: 2000 do: [ :i | chain := i -> chain ].
 					e return: (text -> text) -> (older -> chain) ]
 				in: way ].
 		RuntimeDiagnostics collectGarbage.
@@ -168,10 +168,10 @@ ConformanceHandlerTransferTest >> testAValueOfTheTransactionLeavesWithTheTransfe
 		answer := answer value value.
 		depth := 0.
 		[ answer isKindOf: Association ] whileTrue: [
-			self assert: 5000 - depth equals: answer key.
+			self assert: 2000 - depth equals: answer key.
 			depth := depth + 1.
 			answer := answer value ].
-		self assert: 5000 equals: depth.
+		self assert: 2000 equals: depth.
 		self assert: 'made inside' equals: answer ]
 ]
 

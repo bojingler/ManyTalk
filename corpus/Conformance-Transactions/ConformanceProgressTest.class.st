@@ -109,7 +109,7 @@ ConformanceProgressTest class >> awaitChange: aNumber [
 
 { #category : #waiting }
 ConformanceProgressTest class >> waitForPass: aSymbol [
-	"Yield until the checkpoint aSymbol has been passed."
+	"Yield until the checkpoint aSymbol has been passed. Every look copies the trace: one for eight turns."
 	| var seen |
 	seen := 0.
 	[ true ] whileTrue: [ | size |
@@ -117,7 +117,7 @@ ConformanceProgressTest class >> waitForPass: aSymbol [
 		size = seen ifFalse: [
 			seen := size.
 			(self passesOf: aSymbol) > 0 ifTrue: [ ^ self ] ].
-		Processor yield ]
+		8 timesRepeat: [ Processor yield ] ]
 ]
 
 { #category : #tasks }
