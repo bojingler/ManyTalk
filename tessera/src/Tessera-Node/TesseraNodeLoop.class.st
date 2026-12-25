@@ -14,7 +14,7 @@ The non-production journal's process (TM6's slice 6k2; TESSERA §6.4.5 L1786): w
 Class {
 	#name : #TesseraNodeLoop,
 	#superclass : #IdentityObject,
-	#instVars : [ 'id', 'peers', 'group', 'raft', 'homes', 'inbox', 'life', 'connections', 'machines', 'groupNumber', 'ports', 'outgoing', 'random', 'origin', 'pending', 'notified', 'stopped', 'events', 'wakes', 'holder', 'authority', 'leaseDueAt', 'validations', 'lookups', 'ranges', 'journalLinks', 'paused', 'keeper', 'sharing', 'toldTrust', 'untold', 'teller' ],
+	#instVars : [ 'id', 'peers', 'group', 'raft', 'homes', 'inbox', 'life', 'connections', 'machines', 'groupNumber', 'ports', 'outgoing', 'random', 'origin', 'pending', 'notified', 'stopped', 'events', 'wakes', 'holder', 'authority', 'leaseDueAt', 'validations', 'lookups', 'ranges', 'journalLinks', 'paused', 'keeper', 'sharing', 'toldTrust', 'untold', 'teller', 'going', 'arriving', 'number' ],
 	#category : 'Tessera-Node'
 }
 
@@ -225,6 +225,7 @@ TesseraNodeLoop >> pass [
 	self perform: actions.
 	self serviceLease.
 	self connectPeers.
+	self sendPieces.
 	self fireWakes.
 	self notifyHome
 ]
@@ -301,11 +302,73 @@ TesseraNodeLoop >> readPeersInto: someActions [
 { #category : #connections }
 TesseraNodeLoop >> receive: aPayload on: aLink into: someActions [
 	"A message of the channel's peer, stepped by the voter."
-	| message peer |
+	| var message peer |
 	message := TesseraPeerWire messageOf: aPayload.
 	peer := self peerOf: aLink.
 	(message notNil and: [ (message at: 3) = peer ]) ifFalse: [ ^ TesseraFrameError new signal: 'a frame that is no message of its peer' ].
+	message first = #piece ifTrue: [
+		message := self wholeWith: message on: aLink.
+		message isNil ifTrue: [ ^ self ].
+		(message at: 3) = peer ifFalse: [ ^ TesseraFrameError new signal: 'a checkpoint in pieces that is not its peer''s' ] ].
 	raft receive: message from: peer at: self now random: random into: someActions
+]
+
+{ #category : #connections }
+TesseraNodeLoop >> wholeWith: aPiece on: aLink [
+	"The checkpoint of which aPiece is the last piece on aLink (TesseraPieces), or nil while pieces are missing. One that does not follow the piece before it leaves nothing of that checkpoint: the leader sends it again."
+	| var pieces message |
+	(aPiece at: 4) = 1 ifTrue: [
+		(arriving keys select: [ :each | each isOpen not ]) do: [ :each | arriving removeKey: each ].
+		pieces := TesseraPieces from: aPiece ]
+		ifFalse: [ pieces := arriving at: aLink ifAbsent: [ nil ] ].
+	(pieces notNil and: [ pieces take: aPiece ]) ifFalse: [
+		arriving removeKey: aLink ifAbsent: [ nil ].
+		^ nil ].
+	arriving at: aLink put: pieces.
+	pieces isWhole ifFalse: [ ^ nil ].
+	arriving removeKey: aLink.
+	message := TesseraPeerWire messageOf: pieces bytes.
+	(message notNil and: [ message first = #snapshot ]) ifFalse: [ ^ TesseraFrameError new signal: 'pieces that make no checkpoint' ].
+	^ message
+]
+
+{ #category : #connections }
+TesseraNodeLoop >> sendCheckpoint: aMessage to: aPeer [
+	"A leader's checkpoints for aPeer: as one message where they are small, else in pieces (TesseraPieces), which go one after the other as the channel takes them (sendPieces). While pieces are on their way nothing begins anew. The voter hears where they did not go."
+	| bytes kept |
+	(going includesKey: aPeer) ifTrue: [ ^ self ].
+	bytes := TesseraPeerWire bytesOf: aMessage.
+	kept := outgoing at: aPeer ifAbsent: [ nil ].
+	(kept notNil and: [ kept isOpen ]) ifFalse: [ ^ raft checkpointLostTo: aPeer ].
+	bytes size > TesseraPieces pieceBytes ifFalse: [
+		(kept write: bytes) ifFalse: [ raft checkpointLostTo: aPeer ].
+		^ self ].
+	number := number + 1.
+	going at: aPeer put: (TesseraPieces of: bytes number: number from: id over: kept link).
+	self sendPiecesTo: aPeer
+]
+
+{ #category : #connections }
+TesseraNodeLoop >> sendPieces [
+	"In each pass: the next pieces of the checkpoints that are on their way."
+	going isEmpty ifFalse: [ going keys do: [ :each | self sendPiecesTo: each ] ]
+]
+
+{ #category : #connections }
+TesseraNodeLoop >> sendPiecesTo: aPeer [
+	"The next pieces of aPeer's checkpoint, a few in a pass, each only when nothing waits on the channel, so that a heartbeat never waits behind more than one. Where the channel they were begun on is gone they are lost."
+	| pieces kept |
+	pieces := going at: aPeer.
+	kept := outgoing at: aPeer.
+	8 timesRepeat: [
+		(kept isOpen and: [ pieces isOver: kept link ]) ifFalse: [
+			going removeKey: aPeer.
+			^ raft checkpointLostTo: aPeer ].
+		kept link hasWaiting ifTrue: [ ^ self ].
+		(kept write: (TesseraPeerWire bytesOf: pieces next)) ifFalse: [
+			going removeKey: aPeer.
+			^ raft checkpointLostTo: aPeer ].
+		pieces atEnd ifTrue: [ ^ going removeKey: aPeer ] ]
 ]
 
 { #category : #inbox }
@@ -316,16 +379,16 @@ TesseraNodeLoop >> reply: aValue to: aCellReference [
 
 { #category : #connections }
 TesseraNodeLoop >> send: aMessage to: aPeer [
-	"Write the message as one frame on my channel to aPeer; without an open one it is lost (the voter sends again), and a channel that fails is closed, to be made again after the backoff. A message beyond the frame bound — a checkpoint larger than a frame (TM4's slice 4b2) — is lost too, and noted ({ #unsent. name. peer }). A checkpoint that did not go, since no channel is open or too much waits on it, goes with the voter's next heartbeat; the voter counts on one that went (slice 7p)."
-	| kept went |
+	"Write the message as one frame on my channel to aPeer; without an open one it is lost (the voter sends again), and a channel that fails is closed, to be made again after the backoff. A message beyond the frame bound is lost too, and noted ({ #unsent. name. peer }); no batch of entries is one (defaultTiming). A checkpoint goes its own way (sendCheckpoint:to:): one that did not go, since no channel is open or too much waits on it, goes with the voter's next heartbeat; the voter counts on one that went (slice 7p)."
+	| kept |
+	aMessage first = #snapshot ifTrue: [ ^ self sendCheckpoint: aMessage to: aPeer ].
 	kept := outgoing at: aPeer ifAbsent: [ nil ].
-	went := (kept notNil and: [ kept isOpen ]) and: [
+	(kept notNil and: [ kept isOpen ]) ifTrue: [
 		[ kept write: (TesseraPeerWire bytesOf: aMessage) ]
 			on: TesseraFrameError
 			do: [ :e |
 				self note: { #unsent. aMessage first. aPeer }.
-				e return: true ] ].
-	(went not and: [ aMessage first = #snapshot ]) ifTrue: [ raft checkpointLostTo: aPeer ]
+				e return: nil ] ]
 ]
 
 { #category : #inbox }
@@ -509,6 +572,9 @@ TesseraNodeLoop >> setAddress: anAddress peers: someIds group: aGroup store: aSt
 	groupNumber := nil.
 	ports := #().
 	outgoing := Dictionary new.
+	going := Dictionary new.
+	arriving := IdentityDictionary new.
+	number := 0.
 	random := self class newRandom.
 	origin := SystemClock monotonicMillis.
 	pending := Dictionary new.

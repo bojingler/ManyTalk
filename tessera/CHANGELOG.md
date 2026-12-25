@@ -37,6 +37,9 @@ hood slice, and the decisions T1 onward. What comes next is [ROADMAP.md](ROADMAP
   far the log goes, in two new messages between voters, and votes once it holds that much. No running
   deployment was affected, as a rebuild is not a command yet. Whoever emptied a node's directory did the
   same without knowing it, so a store now remembers beside its directory that it was begun.
+- **A checkpoint beyond 16 MiB arrives** (the same review; §2.1). A leader sends the copies of all homes of a
+  group in one message, and one larger than a frame was never sent: a voter that had been away too long
+  stayed behind for good. It goes in pieces of 256 KiB now (`TesseraPieces`), and heartbeats between them.
 - **The guide no longer advises to put the authority's backup back** (the same review; §6.4.1). An authority
   that runs from an older copy gives out sessions and ranges a second time.
 - **TM7 is closed** (slice 7z; §6.5, §7.10). Version 6 of the port's profile is published with the edition
