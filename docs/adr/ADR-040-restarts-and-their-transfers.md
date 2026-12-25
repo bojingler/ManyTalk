@@ -412,6 +412,14 @@ Built: A to E, without step 3 of E. What the sections above leave open:
     beyond the boundary." That signal's expression has the value, as without the transaction, and the
     handler does not go on (§5.5.5).
 
+    That signal can have ended while its handler goes on: a cleanup of a failing body raised it, the
+    handler lies outside the task scope, and the body has failed again in the handler (§10.8; ADR-003,
+    amendment of 2026-12-25). Then no expression can have the value, and `CannotReturn` is signalled where
+    the exception was forwarded (§5.5.6): at the `pass`, or, where that stood in a transaction, at the
+    transaction's entry. The scope with the `pass` in it was discarded before anybody was asked, and no
+    handler or cleanup of it is left. The reconstruction is a signal at the entry (§18.5), so that is the
+    innermost expression of the forwarding handler which still runs and stands for the `pass`.
+
   So `pass` travels with the crossing (`Pending::Forward`, `NativeKind::Forwarded`), through every
   scope that the exception leaves. An `outer` or a `pass` that a later handler sends to the
   reconstruction is a `pass`, by the rule above: nothing can resume it.

@@ -614,7 +614,8 @@ slice NF1, ADR-040 F); only the block's value and a non-local return commit.
   on below that handler, so handlers it established around the transaction are not asked; so does a
   search that goes on with that signal after a `pass` (`Process::goes_on_with`). Where
   nobody takes the reconstruction, the value of its default action comes back to this frame: it is the
-  value of the transaction's expression, or after `pass` of the signal that was passed (§5.5.5).
+  value of the transaction's expression, or after `pass` of the signal that was passed (§5.5.5). If that
+  signal has ended meanwhile (§10.8), the frame goes and `CannotReturn` is signalled there (§5.5.6).
 - **During an exit.** A cleanup that such an unwind runs is one of the scope's abortive exit
   (`Marker::AbortCleanup`), and a completion, a forwarding or the choice of a restart outside takes
   the pending exit's place inside such a cleanup (§18.4).

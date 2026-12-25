@@ -266,6 +266,41 @@ ConformanceFailureExitTest class >> commitIn: aCell byAHandlerOf: aBlock [
 ]
 
 { #category : #fixtures }
+ConformanceFailureExitTest class >> forward: aClass by: aWay leaving: aNest with: aCell catching: aBoolean [
+	"A cleanup block of a failing body signals aClass. The handler outside lets the body fail again, which ends
+	that signal and not the handler, and forwards the exception in a cleanup block of its own: there as it is,
+	in a transaction, or in an atomicNested: in one; or as it is, to a handler further out that forwards it from
+	a transaction. #outerBefore does so with outer before the body fails again as well, and then with pass. With
+	aBoolean the handler takes a CannotReturn around that."
+	| run |
+	run := [ [ [ TaskScope run: [ :scope |
+		[ [ ZeroDivide signal ] ensure: [ aClass new signal ] ] ensure: [ self note: #first ] ] ]
+			ensure: [ self note: #second ] ]
+				on: aClass
+				do: [ :e | | forwarding leaving |
+					aWay == #outerBefore ifTrue: [ e outer. self note: #cameBack ].
+					forwarding := [
+						aCell at: 1 put: #tentative.
+						aWay == #outer ifTrue: [ e outer ] ifFalse: [ e pass ].
+						self note: #wentOn ].
+					leaving := [
+						(aNest == #nothing or: [ aNest == #further ]) ifTrue: [ forwarding value ].
+						aNest == #transaction ifTrue: [ Transaction atomic: [ forwarding value ] ].
+						aNest == #layer ifTrue: [
+							Transaction atomic: [ Transaction atomicNested: [ forwarding value ] ] ].
+						self note: #wentOn ].
+					[ KeyNotFound signal ] ensure: [
+						aBoolean
+							ifTrue: [ leaving on: CannotReturn do: [ :g | self note: #caught. g return: nil ] ]
+							ifFalse: [ leaving value ] ] ] ].
+	aNest == #further ifFalse: [ ^ run value ].
+	^ run on: aClass do: [ :e | Transaction atomic: [
+		aCell at: 2 put: #tentative.
+		e pass.
+		self note: #wentOn ] ]
+]
+
+{ #category : #fixtures }
 ConformanceFailureExitTest class >> failTheOuterBody [
 	"The body of an outer scope fails. Its cleanup block has a handler around an inner scope, whose body fails as
 	well and signals in its cleanup block. The handler's ^ leaves the inner scope and ends the outer cleanup
@@ -677,6 +712,36 @@ ConformanceFailureExitTest >> testSuchAReturnAndTransactions [
 	self assert: #returned equals: (self class commitIn: cell byAHandlerOf: [
 		self class failWith: #running signalling: #signal then: #return ]).
 	self assert: #written equals: (cell at: 2)
+]
+
+{ #category : #'tests - a task scope' }
+ConformanceFailureExitTest >> testAHandlerOutsideForwardsAfterItsSignalHasEnded [
+	"§5.5.5, §5.5.6, §18.5: nobody takes the exception, and its default action answers for a signal that the
+	second failure has ended. CannotReturn, where the exception is forwarded or at the entry of the transaction
+	that it has left, which is discarded; and the body fails with that, or goes on failing where the handler
+	takes it."
+	{ Notification. ConformanceResumableSignal } do: [ :class |
+		#(#pass #outer #outerBefore) do: [ :way |
+			#(#nothing #transaction #layer #further) do: [ :nest | | cell run |
+				cell := SharedStorage size: 2 initial: #before.
+				run := [ :catching | self class forward: class by: way leaving: nest with: cell catching: catching ].
+				self assert: #(#failed #ScopeFailure) asArray equals: (self endOf: [
+					ConformanceFailureExitTest forward: class by: way leaving: nest with: cell catching: false ]).
+				self
+					assert: #CannotReturn
+					equals: ([ run value: false ] on: ScopeFailure do: [ :e | e return: e cause class name asSymbol ]).
+				self
+					assert: #KeyNotFound
+					equals: ([ run value: true ] on: ScopeFailure do: [ :e | e return: e cause class name asSymbol ]).
+				self
+					assert: ((nest == #nothing or: [ nest == #further ]) ifTrue: [ #tentative ] ifFalse: [ #before ])
+					equals: (cell at: 1).
+				self assert: #before equals: (cell at: 2) ] ] ].
+	self assert: 72 equals: (self arrivalsAt: #first).
+	self assert: 72 equals: (self arrivalsAt: #second).
+	self assert: 24 equals: (self arrivalsAt: #cameBack).
+	self assert: 24 equals: (self arrivalsAt: #caught).
+	self assert: 0 equals: (self arrivalsAt: #wentOn)
 ]
 
 { #category : #'tests - a task scope' }

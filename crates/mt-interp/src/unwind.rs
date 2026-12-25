@@ -484,7 +484,21 @@ impl Interpreter {
             } => {
                 let value = pop_operand(process, index).unwrap_or(self.nil);
                 let Some(signal) = process.signal_handled_by(handler) else {
-                    return Step::Error(VmError::Layout("a passed exception without its signal"));
+                    // The body that raised it has failed again since: its signal has ended (§10.8), and
+                    // the handler, from outside the scope, goes on. `CannotReturn`, as without the
+                    // transaction (§5.5.6). That is discarded with the `pass` in it, and its entry, where
+                    // the reconstruction is a signal (§18.5), is what the handler still runs of it.
+                    let Some(f) = process.pop_frame() else {
+                        return Step::Error(VmError::NotRunnable);
+                    };
+                    process.stack.truncate(f.receiver_slot());
+                    return self.signal_well_known(
+                        heap,
+                        process,
+                        well_known_classes::CANNOT_RETURN,
+                        "pass: no handler of the exception is running",
+                        FaultCompletion::PushValue,
+                    );
                 };
                 let pending = Pending::Resume {
                     signal: process.frame_ref(signal),
