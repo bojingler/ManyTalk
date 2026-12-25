@@ -216,8 +216,8 @@ BoundaryRules class >> warningsOf: aMethodNode model: aMethodModel scope: aScope
 BoundaryRules class >> warningsOf: aMethodNode model: aMethodModel table: aDictionary receiverKind: aKind className: aClassName instanceVariables: anArray [
 	"The warnings of a compiled method or doit (boundaries::method_warnings, doit_warnings): none
 	for an empty table or a method declaring <expectsBoundaryRejection>."
-	aDictionary isEmpty ifTrue: [ ^ #() ].
-	(aMethodNode isMethodNode and: [ aMethodNode pragmas anySatisfy: [ :each | each selector == self silencingPragma ] ]) ifTrue: [ ^ #() ].
+	aDictionary isEmpty ifTrue: [ ^ Array new: 0 ].
+	(aMethodNode isMethodNode and: [ aMethodNode pragmas anySatisfy: [ :each | each selector == self silencingPragma ] ]) ifTrue: [ ^ Array new: 0 ].
 	^ (self new setTable: aDictionary receiverKind: aKind className: aClassName instanceVariables: anArray) check: aMethodNode model: aMethodModel
 ]
 

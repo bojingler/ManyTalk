@@ -9,8 +9,9 @@ Number class >> readFrom: aStringOrStream [
 	ScaledDecimal, slice WS-L1a2). Separators before it are skipped, and a stream is left right
 	after the number. InvalidArgument when no number is there, a stream left where it was; a
 	scaled decimal written with a radix or with a scale above ScaledDecimal maxScale, which no
-	literal can denote, is refused too. 1.5e2s2 reads as 1.5e2, leaving s2: a scale never
-	follows an exponent."
+	literal can denote, is refused too, and so is an Integer with an exponent above 10000 (§1.11;
+	NumberParts maxIntegerExponent). 1.5e2s2 reads as 1.5e2, leaving s2: a scale never follows an
+	exponent."
 	| stream start numberStart text parts |
 	stream := aStringOrStream isString
 		ifTrue: [ ReadStream on: aStringOrStream ]

@@ -815,7 +815,7 @@ fn under_a_ceiling_a_re_form_the_copy_cannot_hold_is_declined() {
 }
 
 /// The review of the batch of slices WS-FC3 and WS-FC4, m3 (the reviewer's doit): a `WeakArray`
-/// holding region methods and a literal across a re-form whose slide moves them — `Object >>
+/// holding region methods and a block's code across a re-form whose slide moves them — `Object >>
 /// #yourself` re-saved, so that its old region copy dies early in the region — keeps them, each
 /// slot mapped by the weak pass to the object's new address, under both executors.
 #[test]
@@ -823,14 +823,15 @@ fn a_weak_array_keeps_region_methods_mapped_across_a_re_form() {
     let Some(image) = kernel("weak") else {
         return;
     };
-    let doit = "| w m p lit before after | \
-        m := String >> #size. p := Object >> #printString. lit := #(7 8 9). \
-        w := WeakArray new: 3. w at: 1 put: m. w at: 2 put: p. w at: 3 put: lit. \
+    let doit = "| w m p b before after | \
+        m := String >> #size. p := Object >> #printString. \
+        b := (Iterable >> #anySatisfy:) literals detect: [ :e | e isKindOf: CompiledBlock ]. \
+        w := WeakArray new: 3. w at: 1 put: m. w at: 2 put: p. w at: 3 put: b. \
         PackageManager apply: (MethodSave behavior: Object source: (Object >> #yourself) \
           sourceCode category: (Object >> #yourself) category) ifRefused: [ :a | ^ a ]. \
         before := RuntimeDiagnostics frozenCode. RuntimeDiagnostics collectCodeGarbage. \
         after := RuntimeDiagnostics frozenCode. \
-        { (w at: 1) == m. (w at: 2) == p. (w at: 3) == lit. (w at: 1) == (String >> #size). \
+        { (w at: 1) == m. (w at: 2) == p. (w at: 3) == b. (w at: 1) == (String >> #size). \
           ((after at: 9) - (before at: 9)) > 0 }";
     for executor in [&[][..], &["--parallel", "--workers", "4"]] {
         let (ok, out, err) = run(

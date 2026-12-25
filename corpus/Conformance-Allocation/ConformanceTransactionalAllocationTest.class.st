@@ -221,10 +221,10 @@ ConformanceTransactionalAllocationTest >> testAFailedChildsDelegatedAllocationsA
 		  #noFailure ]
 			on: CollectionFailure
 			do: [ :failure | failure return: failure positions asArray ] ].
-	self assert: #(2) equals: outcome.
+	self assert: #(2) asArray equals: outcome.
 	self assert: (slots at: 2) == earlier.
 	self assert: #kept equals: (slots at: 1) payload.
-	self assert: #(#parent #kept 1 2 #earlier) equals: (ConformanceTreeBuilder payloadsOf: parent).
+	self assert: #(#parent #kept 1 2 #earlier) asArray equals: (ConformanceTreeBuilder payloadsOf: parent).
 	self deny: ((ConformanceTreeBuilder payloadsOf: parent) includes: #failed)
 ]
 
@@ -290,7 +290,7 @@ ConformanceTransactionalAllocationTest >> testALocalAllocationExclusionCoordinat
 		ConformanceTransactionalAllocationTest note: 'managerLent105'.
 		self assert: #committed equals: holder observation value ].
 	self assert: #ok equals: fault.
-	self assert: #(#OwnershipError true #committed) equals: (self entriesOf: log).
+	self assert: #(#OwnershipError true #committed) asArray equals: (self entriesOf: log).
 	self assert: 0 equals: (self arrivalsAt: #memberAllocated105).
 	self assert: (self indexOf: #refused105 occurrence: 1) < (self indexOf: #forkRan105 occurrence: 1).
 	self assert: (self indexOf: #forkRan105 occurrence: 1) < (self indexOf: #managerLent105 occurrence: 1)
@@ -299,6 +299,7 @@ ConformanceTransactionalAllocationTest >> testALocalAllocationExclusionCoordinat
 { #category : #tests }
 ConformanceTransactionalAllocationTest >> testTemporaryFootprintsDieWithTheirLeaseAndTheRetry [
 	<conforms: 'F-34.3-135'>
+	<conforms: 'F-34.3-626'>
 	| trigger log script baseline |
 	"§34.3 'temporary footprints invalidated on lease return and transaction retry' (§4.23.6, §4.23.8:
 	'child or parent rollback invalidates affected temporary descriptors'; ADR-020 H.5, I.6; D35,
@@ -352,7 +353,7 @@ ConformanceTransactionalAllocationTest >> testADescendantFailureDiscardsItsSubtr
 	tree := Transaction atomic: [
 		region allocateDuring: [
 			ConformanceTreeBuilder build: ConformanceTransactionalAllocationTest treePlan counting: counter failing: #g ] ].
-	self assert: #(#root #a #a1 #a2 #b #b1 #c) equals: (ConformanceTreeBuilder payloadsOf: tree).
+	self assert: #(#root #a #a1 #a2 #b #b1 #c) asArray equals: (ConformanceTreeBuilder payloadsOf: tree).
 	self assert: 7 equals: (counter at: 1).
 	hashes := (ConformanceTreeBuilder hashesOf: tree) collect: [ :each | each printString ].
 	failedHashes := ((self notesBeginningWith: 'node #g') collect: [ :each | (each substrings: ' ') last ]) asArray.

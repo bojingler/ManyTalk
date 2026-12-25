@@ -28,15 +28,17 @@ own allocation domain; under exhaustion it fills, without allocating, the instan
 reserved at the transaction's entry (ADR-019 L.7) — armed before the rollback with the tag and
 the origin — and spends the reservation. Unhandled, my default action ends the process, as an
 unhandled Error's does, when my origin is #error, and answers nil when it is #nonError: a
-forwarded Notification or Warning subclass without a schema of its own crosses as me (L.1), and
-must not end a process the original, unhandled outside a transaction, would have left running.
+Notification or Warning subclass without a schema of its own that pass or outer forwards crosses
+as me (L.1), and must not end a process the original, unhandled outside a transaction, would have
+left running.
 My typed escape schema lets me cross later boundaries as myself — a future's result, another
-transaction's abort. The accessors are corpus choices; my layout is
+transaction's abort: with the tag, the reason, the origin and the description of the first
+crossing. My lapsedOffer is that of the last one (§19.12.11). The accessors are corpus choices; my layout is
 mt_core::layout::transaction_failure.
 
 Slice M5.0 declared me (ADR-019 A.2, well-known class 73); WS-X1.1 built the export, the
 reconstruction and the reservation that instantiate me, my schema and my default action. WS-T1.3
-lets every exception but an unforwarded Warning or Notification cross (L.1), so that non-Error
+lets every exception cross but a Warning or Notification that nobody forwards (L.1), so that non-Error
 exceptions reach me; WS-X1.2 makes every read of shared storage the export makes the aborted
 attempt's (L.3) — projected payloads, a region-0 exception's fields, the references they hold —:
 its own tentative writes first, a reference into its discarded allocations making the delivery

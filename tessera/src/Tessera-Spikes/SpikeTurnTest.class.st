@@ -40,9 +40,9 @@ SpikeTurnTest >> testRequestsAreServedOneTurnAtATime [
 	home := self newHome.
 	tasks := (1 to: 3) collect: [ :i | home request: #reserve: with: 1 ].
 	answers := (tasks collect: [ :task | task observation value ]) asArray.
-	self assert: (answers collect: [ :answer | answer at: 1 ]) equals: #(10 9 8).
-	self assert: (answers collect: [ :answer | answer at: 2 ]) equals: #(9 8 7).
-	self assert: (answers collect: [ :answer | answer at: 3 ]) equals: #(1 2 3)
+	self assert: (answers collect: [ :answer | answer at: 1 ]) equals: #(10 9 8) asArray.
+	self assert: (answers collect: [ :answer | answer at: 2 ]) equals: #(9 8 7) asArray.
+	self assert: (answers collect: [ :answer | answer at: 3 ]) equals: #(1 2 3) asArray
 ]
 
 { #category : #tests }

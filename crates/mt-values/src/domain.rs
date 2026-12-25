@@ -5,7 +5,7 @@ use std::fmt;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 /// The identity of an equality domain: a 48-bit number that is the only thing two values
-/// compare by before their keys (§1.7.3). The five privileged domains have fixed ids below
+/// compare by before their keys (§1.7.3). The six privileged domains have fixed ids below
 /// [`DomainId::FIRST_NOMINAL`]; every ordinary declaration draws a fresh id from the
 /// [`DomainGenerator`], which is persisted with the image so that no id is ever issued twice.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -23,6 +23,8 @@ impl DomainId {
     pub const BYTES: DomainId = DomainId(4);
     /// The privileged character domain (`#character`: Character immediates).
     pub const CHARACTER: DomainId = DomainId(5);
+    /// The privileged domain of array literals (`#literalArray`: LiteralArray; §1.11).
+    pub const LITERAL_ARRAY: DomainId = DomainId(6);
     /// The first id the generator hands out to an ordinary declaration.
     pub const FIRST_NOMINAL: u64 = 16;
     /// The largest id (2⁴⁸ − 1).
@@ -42,7 +44,7 @@ impl DomainId {
         self.0
     }
 
-    /// `true` for one of the five privileged domains.
+    /// `true` for one of the six privileged domains.
     pub const fn is_privileged(self) -> bool {
         self.privileged().is_some()
     }
@@ -55,6 +57,7 @@ impl DomainId {
             3 => Some(PrivilegedDomain::Symbol),
             4 => Some(PrivilegedDomain::Bytes),
             5 => Some(PrivilegedDomain::Character),
+            6 => Some(PrivilegedDomain::LiteralArray),
             _ => None,
         }
     }
@@ -69,7 +72,7 @@ impl fmt::Debug for DomainId {
     }
 }
 
-/// The five protected exceptional equality domains the runtime installs (§1.8.3). Their
+/// The six protected equality domains the runtime installs (§1.8.3, §1.11). Their
 /// semantic descriptors are this crate's trusted implementation; the corpus names them with
 /// `#domain :` in the class header (ADR-004) and cannot add members.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -84,16 +87,19 @@ pub enum PrivilegedDomain {
     Bytes,
     /// Characters compare by Unicode scalar value.
     Character,
+    /// Array literals compare element by element, in order (§1.11).
+    LiteralArray,
 }
 
 impl PrivilegedDomain {
     /// Every privileged domain.
-    pub const ALL: [PrivilegedDomain; 5] = [
+    pub const ALL: [PrivilegedDomain; 6] = [
         PrivilegedDomain::Numeric,
         PrivilegedDomain::Text,
         PrivilegedDomain::Symbol,
         PrivilegedDomain::Bytes,
         PrivilegedDomain::Character,
+        PrivilegedDomain::LiteralArray,
     ];
 
     /// The fixed domain id.
@@ -104,6 +110,7 @@ impl PrivilegedDomain {
             PrivilegedDomain::Symbol => DomainId::SYMBOL,
             PrivilegedDomain::Bytes => DomainId::BYTES,
             PrivilegedDomain::Character => DomainId::CHARACTER,
+            PrivilegedDomain::LiteralArray => DomainId::LITERAL_ARRAY,
         }
     }
 
@@ -115,6 +122,7 @@ impl PrivilegedDomain {
             PrivilegedDomain::Symbol => "symbol",
             PrivilegedDomain::Bytes => "bytes",
             PrivilegedDomain::Character => "character",
+            PrivilegedDomain::LiteralArray => "literalArray",
         }
     }
 

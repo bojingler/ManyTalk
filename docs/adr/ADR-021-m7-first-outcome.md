@@ -3380,7 +3380,7 @@ with the entry's position):
 4. **`once` requires a block rule** (`once Default` and `once Default := 3` are refused): the rule
    is what the first reader evaluates; a rule-less write-once register, legitimate as it is, waits
    for a `WriteOnce` constructor without a rule (C8.1's choice; the generator then maps `once N`
-   onto it).
+   onto it). *Since 0.10.0 `once Default` is accepted (the amendment of 2026-12-24, item 2).*
 5. **The block rules are safe callables**: `ProcessLocal fresh: [ … ] asSafeCallable`,
    `WriteOnce rule: [ … ] asSafeCallable` — a departure from F.1's table, whose text reads
    `ProcessLocal fresh: [ Dictionary new ]`. Found when the first image booted: an ordinary block
@@ -4380,7 +4380,7 @@ landed, and where:
   (two live objects may share an identity hash, so every candidate is confirmed by the caller
   against its descriptor's target before it counts), overlap being `RegionControl >>
   registerRangeOf:from:length:`'s rule `a < b + lb && b < a + la` (a zero-length range strictly
-  inside another overlaps it). `ranges_of_object` serves `basicResize:`'s invalidation. The shared
+  inside another overlaps it; not since ADR-018's amendment for empty footprints, 2026-12-24). `ranges_of_object` serves `basicResize:`'s invalidation. The shared
   tables (`shared_tables.rs`) wrap both under the read lock.
   `mt-interp/src/primitives/ownership.rs`: `overlaps_registration` calls `range_conflict` with the
   target's identity hash, confirming a candidate through `registration_with_id` — a binary search
@@ -4619,7 +4619,7 @@ code:**
    every published class side is sealed) and a class already linked — checked again under the
    world stop, so of several concurrent binds of one class exactly one succeeds.
 9. *`ownerOf`'s vocabulary (D.3).* D.3 names five domains; the record also answers `#runtime`
-   (classes, methods), `#readOnly` (a literal Array, a descriptor), `#escrow`, `#discarded` and
+   (classes, methods), `#readOnly` (a read-only Array, a descriptor), `#escrow`, `#discarded` and
    `#retired`, each a domain of the object and still never a tag, an address or a worker.
 10. *D.7.* The lease record needed no new field (`destination` holds the region id); the
     diagnostics' record grew by two elements at its end so that every existing index keeps its
@@ -9549,3 +9549,118 @@ the JIT's exits — is shown only where it is already merged
 (`MANYTALK_JIT_STATS`). `ToolSessionTest >> testAnswersThePressureCountersInTheSystemDiagnostics`
 reads the groups, the collections' and the reply's keys their new names; `InspectorPrimitivesTest`
 the three records.
+
+## Amendment (the Foundation revision of 2026-12-24: known deviations apart from what is left out, 2026-12-24)
+
+A.2's statement had one list for what ManyTalk leaves out, and the rows of the highest stages were
+that list. The revision adds requirements that bind every implementation and that ManyTalk does not
+meet yet. A facility that the specification leaves to an implementation and a requirement not met
+are different facts, so the statement has two lists now:
+
+- **What it leaves out** (stage 9 of the matrix): optional facilities, and the variants of an
+  implementation path of §34.3 that ManyTalk does not use. A request for a facility is refused before
+  effect.
+- **The known deviations** (stage 10, new; no §34 stage): required, not met. While the list has an
+  entry, the statement says that ManyTalk does not claim full baseline conformance; before, it called
+  ManyTalk a conforming implementation of the reference language.
+
+A row of these stages names in the matrix's new field `awaits` what it waits for, and the two lists
+have one entry for each name with its number of rows; 224 identifiers one by one would tell a reader
+nothing. `tools/spec_matrix.py --check` compares names and numbers, refuses a `passing` row at either
+stage, and requires the sentence. The rows that a release has to show take stage 1, so that every
+gate requires them, and no gate passes while a row has no stage.
+
+The statement also names the implementation paths of §34.3 and their variants that ManyTalk uses, as
+§34.3 asks. `StagedConformance` gains `paths`, `leftOut` and `deviations`, three Arrays of Symbols
+(row `R-21.1-10`; `R-21.1-09` is the refusal of condition waits, still to be built). `printOn:` is as
+it was. The rows' lists of ADR-022 A.3 and ADR-028 A.4 change in this one point: "the rows of stage 9"
+are the list of what is left out.
+
+## Amendment (0.10.0: what a read and a rule of a write-once binding may do, 2026-12-24)
+
+F.1's `once` form follows the Foundation's new §4.9.3 to §4.9.5. Five points change.
+
+1. **A read without a rule gives nothing** (§4.9.4). `WriteOnce >> value` on an unbound cell without
+   a rule signals `UnboundBinding` and stores nothing; it answered `nil` and bound it. `nil` stored
+   by the program, or answered by a rule, binds as before.
+2. **`once Settings` needs no rule** (decision 4 of "Implementation notes of slice
+   B7.1" is withdrawn for it). The generator emits `Settings := WriteOnce rule: nil`,
+   which is `WriteOnce new`; the program makes the first store. A rule that is given is still a block.
+   The form is what §4.9.5 asks for where the value needs an external effect. `Class >>
+   classVarIsBound:` asks without evaluating a rule; the plain name reads `value` and cannot.
+3. **`RecursiveInitialization`** (§4.9.4), a subclass of `UnboundBinding`, is signaled at the read of
+   the binding that its own evaluation makes while the binding is unbound. "In progress" is a frame:
+   `writeOnceRuleValue`, the primitive of `WriteOnce >> valueOfRule:`, pushes
+   `NativeKind::RuleExtent { facility, scope, outer }`, marked `RuntimeCleanup`, over its send and
+   sends `value` to the rule above it. A nested read searches the process's frames for the facility
+   and fails into the body that signals. The search runs only when a rule is about to be evaluated.
+   No flag in the facility can say this: it would be shared by every process, and a retry or an
+   abort would have to clear it. A structured child of the rule is born with the evaluations in
+   progress (ADR-018's amendment).
+4. **The rule does what a transaction may do** (§4.9.5), whoever reads first. Inside a transaction
+   the effect gate says so already. Outside one the process is of kind `ProcessKind::Rule` for the
+   extent and runs in the mode `InRule` (ADR-019's amendment); no ordinary send, access or
+   allocation tests anything new.
+5. **What is not the rule's** is not held to it: a handler block and a `handles:` test of an `on:do:`
+   that encloses the read, although they run above the extent's frame; and the block of `Transaction
+   afterCommit:`, which a transaction would run after its commit and which outside one is evaluated
+   at once. `TranscriptStream` writes through `afterCommit:`, so a rule may use the `Transcript`,
+   as a transaction may. `unhandledException` is let through: a refusal would signal an `Error`
+   about the unhandled `Error` without end.
+
+*Alternatives weighed.* Running the rule in a transaction of its own would refuse the same
+operations but give its writes another meaning: outside a transaction they remain when the result is
+discarded (F-34.3-470). A test of a process flag in the gate of the `Plain` mode would cost every
+primitive send. A list of forbidden primitives beside `TxClass` would be a second one to keep.
+
+*What it costs.* An evaluation pushes one frame more and changes the mode twice. A bound read is
+unchanged. *Known limit:* `complete` of a value's construction storage that is older than the
+evaluation is refused in a transaction (ADR-019 C.11) and accepted in a rule outside one: no
+attempt's undo log says there which storage is older, and the completion is the process's own.
+
+Images: the primitive's name is new in the kernel's table; bytecode, image format and layouts are
+unchanged by this amendment. Tests: `ConformanceWriteOnceTest`, `ConformanceInitializationRuleTest`
+(F-34.3-462 to -483, -486 to -490), `ClassDefinitionTest`, `ClassDefinitionReaderTest`; in
+`mt-process` `rules::tests`.
+
+## Amendment (0.10.0: the rule of a process-local binding, 2026-12-24)
+
+F.1's `local` form with a rule follows the Foundation's new §6.4. `ProcessLocal fresh:` already
+evaluated the rule in each process at its first read, inside the attempt when there is one, and an
+abort, a retry or a discarded layer took the value back. Two points change.
+
+1. **A rule that reads its own binding** signals `RecursiveInitialization` at that read, the error of
+   §4.9.4; it evaluated itself again without end. `processLocalRuleValue`, the
+   primitive of `ProcessLocal >> valueOfRule:`, pushes the same `NativeKind::RuleExtent` frame as a
+   write-once rule's with the scope `RuleScope::Local`: it restricts nothing, since one process
+   evaluates the rule for itself and no race decides who does (§6.4), and a child is not handed it,
+   since the child has a binding of its own. Inside a write-once rule the restriction of that rule
+   stands (F-34.3-500).
+2. **A rule that stores into its own binding** decides its value: what the rule answers afterwards is
+   dropped. The answer replaced the store.
+
+A read of a bound variable does what it did. The first read is evaluated by a primitive now and no
+longer by a plain send, so it is a barrier for Level 0. Tests: `ConformanceProcessLocalTest`
+(F-34.3-491 to -501).
+
+## Amendment (the exponent of an integer literal, 2026-12-25)
+
+§1.11 gives the exponent of an integer literal a bound. ManyTalk takes 10 000, for its magnitude
+(`mt_syntax::lexer::MAX_INTEGER_EXPONENT`, `NumberParts class >> maxIntegerExponent`). An Integer is
+exact, so `1e2147483647`, twelve characters, named a number of two billion digits: 890 MB, and more
+work than anybody waits for. Both lexers refuse a greater one with `exponent too large (at most 10000
+in an Integer)`, before any power is computed. So a method and a doit get their `CompilationError`,
+`Number readFrom:` signals `InvalidArgument`, and `asNumber` answers nil.
+
+- **Why not 1000**, the scale's bound and the least that §1.11 allows: the exponent counts in the
+  literal's radix, so `2r1e4096` is 2⁴⁰⁹⁶, a number that programs write. With 10 000 the slowest way to
+  read a literal, one multiplication by the radix after the other, takes some ten million steps.
+- **A Float literal has none** but the 2 147 483 647 that both lexers have always had. Beyond the range
+  it is infinity or 0, and no power is computed for it (`NumberParts class >> floatOf:digits:scale:`).
+  An integer mantissa whose trailing zeros do not cover a negative exponent is such a literal:
+  `1e-20000` is 0.0.
+- **A computed Integer has none** (§1.8.4): `10 raisedTo: 50000` answers what it did. JSON's numbers are
+  Floats where they have an exponent.
+
+Tests: `an_integer_literals_exponent_has_a_limit` in `mt-syntax`, `ScannerTest >>
+testAnIntegersExponentHasALimit`.

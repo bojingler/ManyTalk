@@ -3,14 +3,15 @@
 **Modules:** `crates/mt-heap/src/ids.rs` · `crates/mt-core/src/header.rs` ·
 `crates/mt-core/src/oop.rs` · `crates/mt-core/src/layout.rs` · `crates/mt-core/src/ids.rs` ·
 `crates/mt-values/src/layout.rs` · `crates/mt-values/src/equality.rs` ·
-`crates/mt-values/src/compare.rs`
+`crates/mt-values/src/compare.rs` · `crates/mt-values/src/representation.rs`
 
 Every heap object starts with two 64-bit header words, which travel with it through relocation
 and image save. They hold the object's branch (identity or value), its completion state, format,
 class and size, its identity hash and its ownership tag; immediates are tagged words instead.
 [ADR-001](../adr/ADR-001-object-header-ids-hashes.md) governs the layout, amended by ADR-016 §2
 (reference-free values), ADR-021 E.4 b (the ASCII kind), ADR-023 D.1–D.2 (ephemerons, the weak
-format) and the administrator's decision D205 (the resized mark; slice WS-PF6).
+format) and the administrator's decision D205 (the resized mark; slice WS-PF6);
+[ADR-042](../adr/ADR-042-array-literals-are-values.md) governs the array literals' domain.
 
 ## The two header words
 
@@ -22,7 +23,7 @@ format) and the administrator's decision D205 (the resized mark; slice WS-PF6).
 | H0 3 | BRANCH | 0 identity, 1 value (§1) |
 | H0 4 | COMPLETED | construction storage vs completed value (§1.3) |
 | H0 5 | HAS_ID | a 64-bit object ID exists in the side table |
-| H0 6 | REMOTE | a stand-in of a remote object (branch TESSERA; ADR-T01 D.1, the decision T10; runtime layout version 13): the remote object's class in CLASS_INDEX, identity branch, `Bytes` of 24 — the OID and the timeline —, tag 1; set by `standInNew` alone, refused by the loader on any other shape |
+| H0 6 | REMOTE | a stand-in of a remote object (branch TESSERA; ADR-T01 D.1, the decision T10; runtime layout version 15): the remote object's class in CLASS_INDEX, identity branch, `Bytes` of 24 — the OID and the timeline —, tag 1; set by `standInNew` alone, refused by the loader on any other shape |
 | H0 7 | RESIZED | `basicResize:` shrank the object; its logical length is in its dropped tail (see below) |
 | H0 8–13 | FORMAT: the kind | see [Formats](#formats) |
 | H0 14 | FORMAT: reference-free | a completed value with no identity reference at any depth |
@@ -98,17 +99,19 @@ format:
   (`Header0::live_format`), the formats' own code. The loader validates every kind exactly
   (`Header0::format`).
 
-**Stand-ins** (branch TESSERA; ADR-T01 B.1, D.1–D.4; runtime layout version 13). `Object` has a
-third root, `RemoteObject` (well-known class 76), whose residents are identity objects of their
+**Stand-ins** (branch TESSERA; ADR-T01 B.1, D.1–D.4; runtime layout version 15). `Object` has a
+third root, `RemoteObject` (well-known class 80), whose residents are identity objects of their
 home's region; outside its home a remote object is a stand-in, an object with H0's `REMOTE` whose
 body is its own 24 bytes, the OID and the big-endian timeline (`mt_core::layout::stand_in`), whose
 identity hash is the OID's last four bytes modulo 2^30 and whose tag is 1. A send to it reads H0
 once, for the class and the bit: its selector is looked up in `RemoteStandIn`'s own method
-dictionary (well-known class 77) without a superclass walk, and a miss is sent to the stand-in's
+dictionary (well-known class 81) without a superclass walk, and a miss is sent to the stand-in's
 class as `remoteForward:arguments:to:` — no `Message`, no `doesNotUnderstand:` (`mt_interp`'s
 `send_at`); any other receiver pays one bit test. Two stand-ins with equal bodies are `==`
-(`identityEqual`, `mt_values::stand_ins_identical`), and the boundary engine admits a stand-in
-without a walk, as an `ActorReference`.
+(`mt_values::stand_ins_identical`). `=` with a value on either side is `false` and sends nothing;
+between a stand-in and an identity object it goes to the home, and `~=` negates that answer (§1.7.4).
+The boundary engine admits a stand-in without a walk, as an `ActorReference`, and like one refuses it
+in a failure summary (§19.12.3).
 
 ## Strings
 
@@ -134,7 +137,10 @@ slices A11.3 and WS-K54.
 
 - **The identity hash** (H1 0–31) is assigned at allocation from a per-worker,
   address-independent generator (§2.2). For a value, completion replaces it with the semantic
-  hash, so that `identityHash = hash` (§1.1).
+  hash, so that `identityHash = hash` (§1.1). A send of `identityHash`, and of `hash` to a value, is
+  answered from here with no method (§1.7.4; [part
+  7](syntax-sources-image.md#protected-selectors-equality-and-hashes)). Which object is a value the
+  branch bit says, never the ownership tag, which read-only identity objects share.
 - **Object IDs** (§2.1) are separate from hashes. A 64-bit ID is a 48-bit counter value in the
   low bits plus 16 high bits reserved for future use (zero today, preserved verbatim, never
   interpreted).
@@ -164,6 +170,17 @@ shared and may nest as deep as memory allows, so the walk goes one of two ways, 
 On the branch TESSERA a pair of two stand-ins is alike when their bodies are equal, in either walk
 and for both relations (ADR-T01 D.4); any other pair with an identity object in it is not.
 
+**The size of a value** (§1.4: its representation size) needs no pairs. `Representations`
+(`representation`, the module) gives equal records to equal parts, bottom up, and counts each record
+once; the failure encoder counts its payload with it ([part 7](transactions.md)).
+
 Working storage that cannot be reserved is an error (`ComparisonExhausted`), which the interpreter
 makes the existing out-of-memory of (`VmError::Allocation`): it ends the process, not the program. A
 comparison is one step of its process, without a safepoint, as every primitive that only reads.
+
+**Array literals** (§1.11; ADR-042) are the sixth privileged domain, `#literalArray`, claimed by the
+known class `LiteralArray`: format `Pointers`, branch value, tag 1, one slot for each element. Two of
+one length are compared by their elements, in either relation; every other pair is different, a
+mutable `Array` with the same elements included. The hash mixes the elements' semantic hashes and
+their number. Completion checks each element's exact class and completion, so every member is
+reference-free (ADR-016 §2).

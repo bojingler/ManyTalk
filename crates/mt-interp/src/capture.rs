@@ -47,8 +47,8 @@
 //! (C.3), whose plain load is what the attempt's mode itself does (C.1).
 
 use mt_bytecode::layout::block;
+use mt_core::layout::safe_callable_template;
 use mt_core::layout::{block_closure, capture_manifest_object as cm, context, manifest_entry};
-use mt_core::layout::{safe_callable_template, well_known_classes};
 use mt_core::{Oop, Tag};
 use mt_heap::Heap;
 use mt_process::Process;
@@ -78,6 +78,12 @@ pub struct ResolvedPlan {
     pub references_self: bool,
     /// A lexical non-local return exists in the block or a nested block.
     pub has_nlr: bool,
+    /// The answer plan that governs the child (§19.12.6; ADR-041 G), or `nil`: for the judgement of its
+    /// arguments, before the first allocation, which may move it.
+    pub answering: Oop,
+    /// The plan asks the operation to supervise the child (§19.12.8; ADR-041 G): its creator
+    /// answers its restart offers. Of a safe callable, which has no child, that is refused.
+    pub supervised: bool,
 }
 
 impl ResolvedPlan {
@@ -121,6 +127,14 @@ pub enum PlanError {
     Borrowing,
     /// The plan allocates under a lease (M4).
     Allocating,
+    /// A safe callable's plan brings an answer plan, which governs the child of an operation
+    /// (§19.12.6; ADR-041 G).
+    Answering,
+    /// The plan's `answering` facet holds an object that the runtime did not make as an answer plan.
+    NotAnAnswerPlan,
+    /// A safe callable's plan asks to supervise the child of an operation (§19.12.8; ADR-041 G), or the
+    /// plan's `supervised` facet holds no Boolean.
+    Supervised,
     /// The plan is neither `nil`, an Array of Symbols nor a `CapturePlan`.
     NotAPlan,
     /// The block is not a closure over the runtime's code and context
@@ -128,6 +142,10 @@ pub enum PlanError {
     /// `CompiledBlock basicNew:` would carry bytecodes nothing verified into a child or a safe
     /// callable (§28.3).
     NotARuntimeBlock,
+    /// The plan names a mutable cell of a block that another process created: a snapshot would
+    /// read the cell under an authority the running process does not have (§6.8.11: "only when
+    /// the block has no mutable lexical cell").
+    ForeignCell(Oop),
 }
 
 /// Why a template could not be built.
@@ -152,6 +170,13 @@ pub enum Captured {
         /// The binding's name Symbol.
         name: Oop,
         /// The value the binding holds.
+        value: Oop,
+    },
+    /// An argument of the answer plan that governs the child (§6.8.9, §19.12.6).
+    Answer {
+        /// The Symbol of the restart whose argument it is.
+        restart: Oop,
+        /// The argument.
         value: Oop,
     },
 }
@@ -224,12 +249,26 @@ pub fn plan_failure_text(heap: &Heap, site: CaptureSite, error: PlanError) -> St
         PlanError::Borrowing | PlanError::Allocating => {
             format!("{prefix}: borrow and allocation requests are for structured operations")
         }
+        PlanError::Answering => {
+            format!("{prefix}: an answer plan governs a child of an operation, and this is none")
+        }
+        PlanError::NotAnAnswerPlan => {
+            format!("{prefix}: the plan answers with an object that is no answer plan")
+        }
+        PlanError::Supervised => {
+            format!("{prefix}: only the child of an operation is supervised, or is not")
+        }
         PlanError::NotAPlan => {
             format!("{prefix}: the plan is neither nil, an Array of Symbols nor a CapturePlan")
         }
         PlanError::NotARuntimeBlock => {
             format!("{prefix}: the block is not a closure the runtime made over compiled code")
         }
+        PlanError::ForeignCell(name) => format!(
+            "{prefix}: another process created the block, and it captures the var cell {}, which \
+             only that process may read",
+            symbol_text(heap, name)
+        ),
     }
 }
 
@@ -246,6 +285,16 @@ pub fn boundary_failure_text(
     let (subject, value, receiver) = match captured {
         Captured::Receiver(r) => ("self".to_string(), r, true),
         Captured::Binding { name, value } => (symbol_text(heap, name), value, false),
+        Captured::Answer { restart, value } => {
+            let class = interp.class_name_of(heap, value);
+            return format!(
+                "{}: its answer plan chooses {} with {} {class}, which may not enter: {}",
+                site.prefix(),
+                symbol_text(heap, restart),
+                article(&class),
+                violation.describe()
+            );
+        }
     };
     let class = interp.class_name_of(heap, value);
     let owned = matches!(
@@ -291,12 +340,16 @@ pub struct BuiltTemplate {
 }
 
 /// Fields of the corpus value class `CapturePlan` (`#fields : [ #snapshotting, #borrowing,
-/// #allocating, #snapshotKey ]`; the fourth is the plan's derived equality key, ADR-013, which
-/// the resolver does not read).
+/// #allocating, #snapshotKey, #requestKey, #answering, #supervised ]`; the two keys are the plan's
+/// derived equality key, ADR-013, which the resolver does not read).
 pub(crate) mod capture_plan {
     pub const SNAPSHOTTING: usize = 0;
     pub const BORROWING: usize = 1;
     pub const ALLOCATING: usize = 2;
+    /// The `AnswerPlan` that governs the child, or `nil` (§19.12.6; ADR-041 G).
+    pub const ANSWERING: usize = 5;
+    /// Boolean: the creator supervises the child (§19.12.8).
+    pub const SUPERVISED: usize = 6;
 }
 
 fn is_nil(interp: &Interpreter, oop: Oop) -> bool {
@@ -327,9 +380,7 @@ pub(crate) fn manifest_entries(
 /// `nil` and an empty Array hold none (ADR-013 §2: every facet is an Array, empty when
 /// absent; `nil` is the M2 spelling); anything else is a request, which M2 rejects.
 fn requests(interp: &Interpreter, heap: &Heap, facet: Oop) -> bool {
-    !(is_nil(interp, facet)
-        || (interp.is_instance_of_well_known(heap, facet, well_known_classes::ARRAY)
-            && heap.len(facet) == 0))
+    !(is_nil(interp, facet) || (interp.is_array(heap, facet) && heap.len(facet) == 0))
 }
 
 /// The names of an Array of Symbols, or `None` when `plan` is not an Array.
@@ -337,7 +388,7 @@ fn names_of(interp: &Interpreter, heap: &Heap, plan: Oop) -> Result<Option<Vec<O
     if is_nil(interp, plan) {
         return Ok(Some(Vec::new()));
     }
-    if !interp.is_instance_of_well_known(heap, plan, well_known_classes::ARRAY) {
+    if !interp.is_array(heap, plan) {
         return Ok(None);
     }
     (0..heap.len(plan))
@@ -350,38 +401,25 @@ fn names_of(interp: &Interpreter, heap: &Heap, plan: Oop) -> Result<Option<Vec<O
 /// Symbols naming the cells to snapshot, or a `CapturePlan` value (ADR-011 D.1, §6.8.3, §6.9.3):
 /// every mutable cell of the manifest must be named ([`PlanError::MutableWithoutPolicy`],
 /// F-34.3-036), every plan name must resolve to exactly one binding
-/// ([`PlanError::UnknownName`], [`PlanError::Conflicting`]); unused source receivers and locals
+/// ([`PlanError::UnknownName`], [`PlanError::Conflicting`]), and a block with a mutable cell must be
+/// `process`'s own ([`PlanError::ForeignCell`]); unused source receivers and locals
 /// are not in the manifest and are therefore never imported (F-34.3-035). `Err(VmError)` is a
 /// broken layout; `Ok(Err(_))` a plan the corpus rejects with `InvalidCapture`.
+///
+/// `site` says who takes the plan. Borrow and allocation requests are for structured operations
+/// (ADR-018 B.1, B.3 step 1; WS-F3.6), whose `crate::plans` resolves and validates them; the plan of
+/// any other taker is refused here when it has one. An answer plan governs a child, so a safe
+/// callable takes none (ADR-041 G).
 pub fn resolve_plan(
     interp: &Interpreter,
     heap: &Heap,
+    process: &Process,
     closure: Oop,
     plan: Oop,
+    site: CaptureSite,
 ) -> Result<Result<ResolvedPlan, PlanError>, VmError> {
-    resolve(interp, heap, closure, plan, false)
-}
-
-/// [`resolve_plan`] for a structured operation (ADR-018 B.1, B.3 step 1; WS-F3.6): the plan's
-/// snapshot entries are resolved against `closure`'s manifest as for any child, while its borrow
-/// and allocation requests are the operation's, resolved and validated for its children or
-/// positions by `crate::plans` — so neither refuses the plan here.
-pub fn resolve_structured_plan(
-    interp: &Interpreter,
-    heap: &Heap,
-    closure: Oop,
-    plan: Oop,
-) -> Result<Result<ResolvedPlan, PlanError>, VmError> {
-    resolve(interp, heap, closure, plan, true)
-}
-
-fn resolve(
-    interp: &Interpreter,
-    heap: &Heap,
-    closure: Oop,
-    plan: Oop,
-    structured: bool,
-) -> Result<Result<ResolvedPlan, PlanError>, VmError> {
+    let structured = site.lends();
+    let mut answering = interp.nil;
     // Slice WS-K34: every capture — a child's, a structured operation's, a safe callable's —
     // takes a closure over the runtime's code and context alone.
     if !interp.is_runtime_closure(heap, closure) {
@@ -409,6 +447,7 @@ fn resolve(
     };
     // The plan: an Array of names, or a CapturePlan whose borrowing and allocating parts must
     // be empty (nil or an empty Array) in M2.
+    let mut supervised = false;
     let plan_names = match names_of(interp, heap, plan)? {
         Some(names) => names,
         None => {
@@ -417,9 +456,26 @@ fn resolve(
             };
             if heap.class_index_of(plan) != Some(plan_class)
                 || !heap.format(plan).holds_oops()
-                || heap.len(plan) <= capture_plan::ALLOCATING
+                || heap.len(plan) <= capture_plan::SUPERVISED
             {
                 return Ok(Err(PlanError::NotAPlan));
+            }
+            let flag = rt_slot(heap, plan, capture_plan::SUPERVISED)?;
+            supervised = flag == interp.true_object();
+            // Whatever is neither supervised nor plainly unsupervised is refused.
+            if !(supervised || flag == interp.boolean(false))
+                || (supervised && site == CaptureSite::SafeCallable)
+            {
+                return Ok(Err(PlanError::Supervised));
+            }
+            answering = rt_slot(heap, plan, capture_plan::ANSWERING)?;
+            if !is_nil(interp, answering) {
+                if site == CaptureSite::SafeCallable {
+                    return Ok(Err(PlanError::Answering));
+                }
+                if crate::answer_plans::rows(interp, heap, answering).is_none() {
+                    return Ok(Err(PlanError::NotAnAnswerPlan));
+                }
             }
             if !structured && requests(interp, heap, rt_slot(heap, plan, capture_plan::BORROWING)?)
             {
@@ -442,6 +498,15 @@ fn resolve(
     for &(name, ..) in &mutable {
         if !plan_names.contains(&name) {
             return Ok(Err(PlanError::MutableWithoutPolicy(name)));
+        }
+    }
+    // §6.8.11: the cells of a block found in storage stay its creator's.
+    if let Some(&(name, ..)) = mutable.first()
+        && !process.object.is_null()
+    {
+        let outer = rt_slot(heap, closure, block_closure::OUTER_CONTEXT)?;
+        if !is_nil(interp, outer) && rt_slot(heap, outer, context::PROCESS)? != process.object {
+            return Ok(Err(PlanError::ForeignCell(name)));
         }
     }
     for &name in &plan_names {
@@ -469,6 +534,8 @@ fn resolve(
         entries,
         references_self,
         has_nlr,
+        answering,
+        supervised,
     }))
 }
 
@@ -493,6 +560,36 @@ fn entry_names(interp: &Interpreter, heap: &Heap, closure: Oop) -> Result<Vec<Oo
         .collect())
 }
 
+/// What the code of a closure, and of the blocks nested in it, uses of its environment (§6.8.3): the
+/// facts of its capture manifest that carrying the closure to another activation needs.
+#[derive(Debug, Default)]
+pub struct Captures {
+    /// Each captured outer binding: the lexical level of its context, 1 for the closure's own outer
+    /// context, and its index among the context's named slots.
+    pub bindings: Vec<(u16, u16)>,
+    /// Whether `self`, `super` or an instance variable occurs.
+    pub uses_receiver: bool,
+}
+
+/// The [`Captures`] of `closure`, a closure the runtime made; none without a manifest. Unlike
+/// [`resolve_plan`] it asks for no policy: the closure stays in its process (§18.5).
+pub fn captures(interp: &Interpreter, heap: &Heap, closure: Oop) -> Result<Captures, VmError> {
+    let cb = rt_slot(heap, closure, block_closure::COMPILED_BLOCK)?;
+    let manifest = rt_slot(heap, cb, block::MANIFEST)?;
+    if is_nil(interp, manifest) {
+        return Ok(Captures::default());
+    }
+    let mut bindings = Vec::new();
+    for part in [cm::IMMUTABLE_BINDINGS, cm::MUTABLE_CELLS] {
+        let entries = manifest_entries(interp, heap, rt_slot(heap, manifest, part)?)?;
+        bindings.extend(entries.into_iter().map(|(_, level, index)| (level, index)));
+    }
+    Ok(Captures {
+        bindings,
+        uses_receiver: rt_slot(heap, manifest, cm::REFERENCES_SELF)? == interp.true_object,
+    })
+}
+
 /// The current contents of the outer binding `level`/`index` of `closure` (a snapshot read under
 /// the creator's authority, §6.8.6; a clean closure's captured value, `blockCleanParts`).
 pub(crate) fn captured_value(
@@ -515,7 +612,8 @@ pub(crate) fn captured_value(
     rt_slot(heap, ctx, context::NAMED_SLOTS + index as usize)
 }
 
-fn admissible(
+/// The boundary engine's verdict on `value`, shared with `recipient` (§7, §6.9.4).
+pub(crate) fn admissible(
     interp: &Interpreter,
     heap: &Heap,
     value: Oop,
@@ -631,6 +729,15 @@ fn build_judged(
             return Ok(Err(TemplateError::Boundary(
                 v,
                 Captured::Binding { name, value },
+            )));
+        }
+    }
+    // §6.8.9, §19.12.6: the arguments of the answer plan enter with it, as captures do.
+    for (restart, value) in crate::answer_plans::arguments(interp, heap, plan.answering) {
+        if let Err(v) = judged(interp, heap, value, judge) {
+            return Ok(Err(TemplateError::Boundary(
+                v,
+                Captured::Answer { restart, value },
             )));
         }
     }

@@ -54,7 +54,8 @@ RegionControl >> registerSubregionContaining: members [
 { #category : #registering }
 RegionControl >> registerRangeOf: indexedObject from: first length: count [
 	"Atomically register a range of logical slots within indexedObject, recording the layout
-	version it depends on; a zero-length range is permitted. Fails with OwnershipError,
+	version it depends on; a zero-length range is permitted and overlaps nothing, not even a
+	range around it (§4.13.4 'Empty footprints'). Fails with OwnershipError,
 	InvalidFootprint (out of bounds, split access unit, not a member), RegionSealed,
 	TransactionEffectError (§4.13.3)."
 	<primitive: #regionRegisterRange>
@@ -86,7 +87,8 @@ RegionControl >> printOn: aStream [
 RegionControl >> wholeRegionFootprint [
 	"A fresh FootprintDescriptor of kind #region covering the whole region — every subdivision,
 	registered or not (spec §4.13.4: a whole-region grant; ADR-018 B.3): what the owner lends
-	read-only to let children read the region's data, or exclusively. Owner only
+	read-only to let children read the region's data, or exclusively. While it is lent the region
+	takes no allocation but the exclusive holder's: AccessSuspended (§4.12.2). Owner only
 	(OwnershipError). It is no registration: registeredFootprints does not list it and
 	unregister: refuses it (InvalidFootprint)."
 	<primitive: #regionWholeFootprint>

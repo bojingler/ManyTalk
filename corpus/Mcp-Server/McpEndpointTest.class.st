@@ -286,8 +286,8 @@ McpEndpointTest >> testDiscoveryAnswersEveryRevisionTheIdentityAndTheInstruction
 	| result |
 	result := (self respond: 'server/discover' params: Dictionary new) at: 'result'.
 	self assert: 'complete' equals: (result at: 'resultType').
-	self assert: #('2026-07-28' '2025-11-25' '2025-06-18') equals: (result at: 'supportedVersions').
-	self assert: #('resources' 'tools') equals: (result at: 'capabilities') keys asArray sorted.
+	self assert: #('2026-07-28' '2025-11-25' '2025-06-18') asArray equals: (result at: 'supportedVersions').
+	self assert: #('resources' 'tools') asArray equals: (result at: 'capabilities') keys asArray sorted.
 	self assert: 'manytalk' equals: (((result at: '_meta') at: 'io.modelcontextprotocol/serverInfo') at: 'name').
 	self assert: StagedConformance current version equals: (((result at: '_meta') at: 'io.modelcontextprotocol/serverInfo') at: 'version').
 	self assert: (result at: 'instructions') size <= McpEndpoint instructionsLimit.
@@ -317,7 +317,7 @@ McpEndpointTest >> testAnUnsupportedVersionAndMissingMetadataAreRefused [
 	self assert: -32602 equals: (none at: 'code').
 	self assert: ((none at: 'message') includesSubstring: 'initialize').
 	self assert: -32601 equals: (unknown at: 'code').
-	self assert: #(-32700 -32600) equals: ((transport sentObjects copyFrom: transport sent size - 1 to: transport sent size) collect: [ :each | (each at: 'error') at: 'code' ]) asArray
+	self assert: #(-32700 -32600) asArray equals: ((transport sentObjects copyFrom: transport sent size - 1 to: transport sent size) collect: [ :each | (each at: 'error') at: 'code' ]) asArray
 ]
 
 { #category : #'tests - protocol' }
@@ -341,7 +341,7 @@ McpEndpointTest >> testTheLegacyEraNegotiatesARevisionAndAnswersInItsShape [
 	self legacy: 'resources/read' params: (Dictionary new at: 'uri' put: 'manytalk://class/NoSuchClassAnywhere'; yourself) id: 4 session: 'a'.
 	missing := (transport responseTo: 4) at: 'error'.
 	self assert: (((transport responseTo: 100) at: 'result') isKindOf: Dictionary).
-	self assert: #('2025-06-18' '2025-11-25' '2025-11-25') equals: { first at: 'protocolVersion'. second at: 'protocolVersion'. third at: 'protocolVersion' }.
+	self assert: #('2025-06-18' '2025-11-25' '2025-11-25') asArray equals: { first at: 'protocolVersion'. second at: 'protocolVersion'. third at: 'protocolVersion' }.
 	self assert: 'manytalk' equals: ((first at: 'serverInfo') at: 'name').
 	self assert: ((first at: 'instructions') includesSubstring: 'workspace').
 	self deny: (list includesKey: 'resultType').
@@ -386,7 +386,7 @@ McpEndpointTest >> testTheReadOnlyProfileListsAndAnswersOnlyWhatReads [
 	#('open_workspace' 'close_workspace' 'evaluate' 'inspect' 'release' 'save_method' 'define_class' 'remove_package' 'cancel_evaluation' 'collect_garbage' 'watch' 'unwatch' 'watch_changes') do: [ :each | self deny: (names includes: each) ].
 	refused := #('open_workspace' 'evaluate' 'save_method') collect: [ :each |
 		((self respond: 'tools/call' params: (Dictionary new at: 'name' put: each; at: 'arguments' put: Dictionary new; yourself)) at: 'error') at: 'code' ].
-	self assert: #(-32602 -32602 -32602) equals: refused asArray.
+	self assert: #(-32602 -32602 -32602) asArray equals: refused asArray.
 	browse := self call: 'find_class' arguments: (Dictionary new at: 'pattern' put: 'OrderedCollection'; yourself).
 	self assert: false equals: (browse at: 'isError')
 ]
@@ -409,7 +409,7 @@ McpEndpointTest >> testAWorkspaceEvaluatesInspectsAndReleases [
 	self assert: (((self structured: inspected) at: 'owner') includesKey: 'diagnostic').
 	released := self call: 'release' arguments: (Dictionary new at: 'workspace' put: handle; at: 'handles' put: { object. 999999 }; yourself).
 	self assert: { object } equals: ((self structured: released) at: 'released').
-	self assert: #(999999) equals: ((self structured: released) at: 'notFound').
+	self assert: #(999999) asArray equals: ((self structured: released) at: 'notFound').
 	again := self call: 'inspect' arguments: (Dictionary new at: 'workspace' put: handle; at: 'handle' put: object; yourself).
 	self assert: true equals: (again at: 'isError').
 	self assert: 'notFound' equals: (((self structured: again) at: 'error') at: 'tag').
@@ -649,7 +649,7 @@ McpEndpointTest >> testDefinePackageOnItsBaseRedefinesIt [
 	newBase := (self structured: reply) at: 'base'.
 	self deny: base = newBase.
 	record := PackageManager packageNamed: name asSymbol.
-	self assert: { #(#'Kernel-Objects'). 'Second.' } equals: { record requires asArray. record comment }.
+	self assert: { #(#'Kernel-Objects') asArray. 'Second.' } equals: { record requires asArray. record comment }.
 	self assert: 'stale' equals: (self tagOf: (self call: 'define_package' arguments: (self packageArguments: name in: a base: base with: #(#('comment' 'Third.'))))).
 	self assert: 'stale' equals: (self tagOf: (self call: 'define_package' arguments: (self packageArguments: name in: a base: 'absent' with: #()))).
 	self assert: 'badRequest' equals: (self tagOf: (self call: 'define_package' arguments: (self packageArguments: name in: a base: 'c1.2' with: #()))).
@@ -666,7 +666,7 @@ McpEndpointTest >> testDefinePackageOnItsBaseRedefinesIt [
 	self assert: false equals: (reply at: 'isError').
 	newBase := (self structured: reply) at: 'base'.
 	record := PackageManager packageNamed: name asSymbol.
-	self assert: { #(#'Kernel-Objects' #'Kernel-Collections'). 'Second.' } equals: { record requires asArray. record comment }.
+	self assert: { #(#'Kernel-Objects' #'Kernel-Collections') asArray. 'Second.' } equals: { record requires asArray. record comment }.
 	self assert: 'refused' equals: (self tagOf: (self call: 'define_package' arguments: (self packageArguments: name in: a base: newBase with: #(#('requires' #('No-Such-Package')))))).
 	self call: 'define_package' arguments: (self packageArguments: other in: a base: 'absent' with: { { 'requires'. { name } } }).
 	refused := self call: 'define_package' arguments: (self packageArguments: name in: a base: newBase with: { { 'requires'. { other } } }).
@@ -751,7 +751,7 @@ McpEndpointTest >> testAProjectsPackageRemovedIsTheApplicationsAgainOnceDefinedA
 	self assert: false equals: ((self call: 'define_package' arguments: (self packageArguments: name in: b base: 'absent' with: #())) at: 'isError').
 	self assert: { name } equals: ((self structured: (self call: 'image_info' arguments: Dictionary new)) at: 'applicationPackages') asArray.
 	self assert: false equals: ((self call: 'remove_package' arguments: (Dictionary new at: 'workspace' put: b; at: 'name' put: name; at: 'base' put: (self packageBaseOf: name in: b); yourself)) at: 'isError').
-	self assert: #() equals: ((self structured: (self call: 'image_info' arguments: Dictionary new)) at: 'applicationPackages') asArray.
+	self assert: #() asArray equals: ((self structured: (self call: 'image_info' arguments: Dictionary new)) at: 'applicationPackages') asArray.
 	self assert: ((self text: (self evaluate: '(PackageManager apply: (PackageDefinition name: #', name, ' requires: #() comment: nil)) kind' in: b)) includesSubstring: 'packageDefined').
 	self assert: { name } equals: ((self structured: (self call: 'image_info' arguments: Dictionary new)) at: 'applicationPackages') asArray.
 	listed := ((self structured: (self call: 'list_packages' arguments: (Dictionary new at: 'workspace' put: b; yourself))) at: 'packages') detect: [ :each | (each at: 'name') = name ].
@@ -809,7 +809,7 @@ McpEndpointTest >> testTheApplicationsPackagesFollowDefinePackageAndRemovePackag
 	name := (self freshName: 'K42App') asString.
 	class := (self freshName: 'K42AppTest') asString.
 	[ | defined classBase structured removed |
-	self assert: #() equals: ((self structured: (self call: 'image_info' arguments: Dictionary new)) at: 'applicationPackages') asArray.
+	self assert: #() asArray equals: ((self structured: (self call: 'image_info' arguments: Dictionary new)) at: 'applicationPackages') asArray.
 	defined := self call: 'define_package' arguments: (self packageArguments: name in: handle base: 'absent' with: #(#('requires' #('SUnit')))).
 	self assert: false equals: (defined at: 'isError').
 	self assert: { name } equals: ((self structured: (self call: 'image_info' arguments: Dictionary new)) at: 'applicationPackages') asArray.
@@ -827,7 +827,7 @@ McpEndpointTest >> testTheApplicationsPackagesFollowDefinePackageAndRemovePackag
 	self assert: false equals: ((self call: 'remove_class' arguments: (Dictionary new at: 'workspace' put: handle; at: 'class' put: class; at: 'base' put: classBase; yourself)) at: 'isError').
 	removed := self call: 'remove_package' arguments: (Dictionary new at: 'workspace' put: handle; at: 'name' put: name; at: 'base' put: (self packageBaseOf: name in: handle); yourself).
 	self assert: false equals: (removed at: 'isError').
-	self assert: #() equals: ((self structured: (self call: 'image_info' arguments: Dictionary new)) at: 'applicationPackages') asArray.
+	self assert: #() asArray equals: ((self structured: (self call: 'image_info' arguments: Dictionary new)) at: 'applicationPackages') asArray.
 	self assert: 0 equals: ((self structured: (self runTests: #() in: handle)) at: 'selected') ]
 		ensure: [
 			(Smalltalk includesKey: class asSymbol) ifTrue: [ PackageManager apply: (ClassRemoval className: class asSymbol) ifRefused: [ :each | each ] ].
@@ -836,8 +836,8 @@ McpEndpointTest >> testTheApplicationsPackagesFollowDefinePackageAndRemovePackag
 
 { #category : #'tests - code' }
 McpEndpointTest >> testIdentityIsNeitherDefinedNorSubclassedOverMcp [
-	"The administrator's decision D190 (slice WS-K93): save_method of == or ~~ on a class other than
-	Object, on either side, is an error with the compilers' policy error, nothing installed;
+	"§1.7.4 and the administrator's decision D190: save_method of ==, ~~, ~= or identityHash, on
+	either side of a class, is an error with the compilers' policy error, nothing installed;
 	define_class of a class under UndefinedObject, True or False is an error with the text that
 	says why, nothing defined."
 	| handle package name |
@@ -845,16 +845,15 @@ McpEndpointTest >> testIdentityIsNeitherDefinedNorSubclassedOverMcp [
 	package := self freshName: 'McpIdentityPackage'.
 	name := self freshName: 'McpIdentity'.
 	[ PackageManager apply: (PackageDefinition name: package requires: #() comment: 'A scratch package of McpEndpointTest.').
-	#('== anObject ^ true' '~~ anObject ^ false') do: [ :source |
+	#('== anObject ^ true' '~~ anObject ^ false' '~= anObject ^ false' 'identityHash ^ 7') do: [ :source |
 		#('instance' 'class') do: [ :side |
 			| refused |
 			refused := self call: 'save_method' arguments: (Dictionary new at: 'workspace' put: handle; at: 'class' put: 'McpEndpointFixture'; at: 'side' put: side; at: 'source' put: source; at: 'base' put: 'absent'; yourself).
 			self assert: true equals: (refused at: 'isError').
-			self assert: ((self text: refused) includesSubstring: 'only Object defines them (D190)') description: (self text: refused) ] ].
-	self deny: (McpEndpointFixture includesSelector: #==).
-	self deny: (McpEndpointFixture includesSelector: #~~).
-	self deny: (McpEndpointFixture class includesSelector: #==).
-	self deny: (McpEndpointFixture class includesSelector: #~~).
+			self assert: ((self text: refused) includesSubstring: 'no class defines them (§1.7.4)') description: (self text: refused) ] ].
+	Behavior protectedSelectors do: [ :selector |
+		self deny: (McpEndpointFixture includesSelector: selector).
+		self deny: (McpEndpointFixture class includesSelector: selector) ].
 	#(#UndefinedObject #True #False) do: [ :superclass |
 		| refused |
 		refused := self call: 'define_class' arguments: (Dictionary new
@@ -1038,7 +1037,7 @@ McpEndpointTest >> testTheTranscriptBufferKeepsTheLatestPiecesWithinItsLimit [
 	buffer add: 'abcd'; add: 'efgh'; add: 'ijkl'.
 	answer := buffer since: 0.
 	self assert: 3 equals: buffer cursor.
-	self assert: #(2 3) equals: ((answer at: 'pieces') collect: [ :each | each at: 'number' ]) asArray.
+	self assert: #(2 3) asArray equals: ((answer at: 'pieces') collect: [ :each | each at: 'number' ]) asArray.
 	self assert: 1 equals: (answer at: 'dropped').
 	self assert: 'efghijkl' equals: (buffer textSince: 0).
 	answer := buffer since: 1 limit: 5.
@@ -1131,8 +1130,8 @@ McpEndpointTest >> testTheResources [
 	templates := ((self respond: 'resources/templates/list' params: Dictionary new) at: 'result') at: 'resourceTemplates'.
 	read := (self respond: 'resources/read' params: (Dictionary new at: 'uri' put: 'manytalk://class/McpEndpointFixture'; yourself)) at: 'result'.
 	missing := (self respond: 'resources/read' params: (Dictionary new at: 'uri' put: 'manytalk://nothing'; yourself)) at: 'error'.
-	self assert: #('manytalk://image' 'manytalk://transcript') equals: (list collect: [ :each | each at: 'uri' ]) asArray.
-	self assert: #('manytalk://class/{name}' 'manytalk://package/{name}') equals: (templates collect: [ :each | each at: 'uriTemplate' ]) asArray.
+	self assert: #('manytalk://image' 'manytalk://transcript') asArray equals: (list collect: [ :each | each at: 'uri' ]) asArray.
+	self assert: #('manytalk://class/{name}' 'manytalk://package/{name}') asArray equals: (templates collect: [ :each | each at: 'uriTemplate' ]) asArray.
 	self assert: ((((read at: 'contents') at: 1) at: 'text') includesSubstring: 'McpEndpointFixture').
 	self assert: 0 equals: (read at: 'ttlMs').
 	self assert: -32602 equals: (missing at: 'code').
@@ -1222,7 +1221,7 @@ McpEndpointTest >> testACodeChangeAndItsFilesEntryArePairedUnderASourcesWriter [
 	self assert: change epoch equals: files epoch.
 	self assert: (files files anySatisfy: [ :each | each includesSubstring: 'McpEndpointFixture' ]).
 	self assert: (entries indexOf: change) < (entries indexOf: files).
-	self assert: #() equals: ((ChangeJournal attributionIn: entries) at: 'unattributed')
+	self assert: #() asArray equals: ((ChangeJournal attributionIn: entries) at: 'unattributed')
 ]
 
 { #category : #'tests - journal' }
@@ -1235,9 +1234,9 @@ McpEndpointTest >> testACodeChangeWithoutItsFilesEntryLeavesItsFilesUnattributed
 	quiet := ChangeJournalEntry change: (MethodRemoval className: #McpEndpointFixture side: #instance selector: #c) prior: #absent sequence: 12 epoch: 8 workspace: nil filesFollow: false.
 	stray := ChangeJournalEntry filesWritten: #('App/Other.class.st') sequence: 99 epoch: 7 workspace: nil.
 	attribution := ChangeJournal attributionIn: { change. paired. files. quiet. stray }.
-	self assert: #(10) equals: (attribution at: 'unattributed').
-	self assert: #('App/McpEndpointFixture.class.st') equals: (attribution at: 'attributed').
-	self assert: #(99) equals: (attribution at: 'unmatched').
+	self assert: #(10) asArray equals: (attribution at: 'unattributed').
+	self assert: #('App/McpEndpointFixture.class.st') asArray equals: (attribution at: 'attributed').
+	self assert: #(99) asArray equals: (attribution at: 'unmatched').
 	self deny: quiet filesFollow.
 	self assert: #() equals: quiet files
 ]
@@ -1250,13 +1249,13 @@ McpEndpointTest >> testTheSeamHasNoSecondPath [
 		senders := (PackageManager sendersOf: selector) reject: [ :each | (((Smalltalk at: (each at: 1)) package ifNil: [ '' ]) asString endsWith: 'Tests') or: [ self isTestClass: (Smalltalk at: (each at: 1)) ] ].
 		self assert: (senders allSatisfy: [ :each | (each at: 1) == #Behavior or: [ (each at: 1) == #PackageManager ] ]) description: selector printString, ' sent by ', senders printString ].
 	senders := PackageManager sendersOf: (#(#applyIn:) at: 1).
-	self assert: #(#(#PackageManager #instance #apply:origin:writer:filesFollow:throughTools:expecting:)) equals: (senders collect: [ :each | each asArray ]) asArray.
+	self assert: { #(#PackageManager #instance #apply:origin:writer:filesFollow:throughTools:expecting:) asArray } equals: (senders collect: [ :each | each asArray ]) asArray.
 	#(#apply: #apply:ifRefused: #apply:origin:filesFollow:ifRefused: #apply:origin:filesFollow:throughTools: #apply:origin:writer:filesFollow:expecting:ifRefused: #apply:origin:writer:filesFollow:throughTools:expecting:) do: [ :selector |
 		senders := ((PackageManager sendersOf: selector)
 			reject: [ :each | (each at: 1) == #PackageManager or: [ self isTestClass: (Smalltalk at: (each at: 1)) ] ])
 			collect: [ :each | each asArray ].
-		self assert: (senders allSatisfy: [ :each | each = #(#ToolSession #instance #applyCodeChange:) ]) description: selector printString, ' sent by ', senders printString ].
-	self assert: (((PackageManager sendersOf: (#(#apply:origin:writer:filesFollow:expecting:ifRefused:) at: 1)) collect: [ :each | each asArray ]) includes: #(#ToolSession #instance #applyCodeChange:))
+		self assert: (senders allSatisfy: [ :each | each = #(#ToolSession #instance #applyCodeChange:) asArray ]) description: selector printString, ' sent by ', senders printString ].
+	self assert: (((PackageManager sendersOf: (#(#apply:origin:writer:filesFollow:expecting:ifRefused:) at: 1)) collect: [ :each | each asArray ]) includes: { #ToolSession. #instance. #applyCodeChange: })
 ]
 
 { #category : #'tests - protocol' }
@@ -1268,7 +1267,7 @@ McpEndpointTest >> testServeTakesTheHostsLinesUntilTheEnd [
 	inbox nextPut: (Json render: (Dictionary new at: 'jsonrpc' put: '2.0'; at: 'id' put: 2; at: 'method' put: 'ping'; at: 'params' put: (Dictionary new at: '_meta' put: self meta; yourself); yourself)).
 	inbox nextPut: McpWorkspace endMark.
 	endpoint serve: inbox reference.
-	self assert: #(1 2) equals: (transport sentObjects collect: [ :each | each at: 'id' ]) asArray.
+	self assert: #(1 2) asArray equals: (transport sentObjects collect: [ :each | each at: 'id' ]) asArray.
 	self assert: (((transport responseTo: 1) at: 'result') includesKey: 'supportedVersions').
 	self assert: -32601 equals: (((transport responseTo: 2) at: 'error') at: 'code').
 	self deny: endpoint mintLegacySession = endpoint mintLegacySession
@@ -1316,7 +1315,7 @@ McpEndpointTest >> testAPrimitivesChangeIsAnInstalledEntry [
 	entries := OrderedCollection new.
 	[ journal isEmpty ] whileFalse: [ entries add: journal next ].
 	installed := entries select: [ :each | each kind == #installed and: [ each change selector == #mcpPrimProbe ] ].
-	self assert: #(#methodAdded #methodRemoved) equals: (installed collect: [ :each | each change kind ]) asArray.
+	self assert: #(#methodAdded #methodRemoved) asArray equals: (installed collect: [ :each | each change kind ]) asArray.
 	self assert: (installed allSatisfy: [ :each | each writer = ('evaluation in workspace ', handle) and: [ each workspace = handle ] ]).
 	self assert: 'mcpPrimProbe ^ 1' equals: installed first change method sourceCode.
 	evaluation := entries detect: [ :each | each kind == #evaluation ].
@@ -1451,7 +1450,7 @@ McpEndpointTest >> testRunTestsRunsInAWorkspaceInBothEras [
 	self assert: 5 equals: (structured at: 'selected').
 	self assert: 5 - skips equals: (structured at: 'passed').
 	self assert: { 0. 0. skips } equals: { structured at: 'failed'. structured at: 'errors'. structured at: 'skipped' }.
-	self assert: #('Mcp-Server.McpRunTestsFixture>>testChangesTheImageWhenArmed' 'Mcp-Server.McpRunTestsFixture>>testFailsWhenArmed' 'Mcp-Server.McpRunTestsFixture>>testParksWhenArmed' 'Mcp-Server.McpRunTestsFixture>>testPasses' 'Mcp-Server.McpRunTestsFixture>>testRunsASchedule') equals: ((structured at: 'tests') collect: [ :each | each at: 'name' ]) asArray.
+	self assert: #('Mcp-Server.McpRunTestsFixture>>testChangesTheImageWhenArmed' 'Mcp-Server.McpRunTestsFixture>>testFailsWhenArmed' 'Mcp-Server.McpRunTestsFixture>>testParksWhenArmed' 'Mcp-Server.McpRunTestsFixture>>testPasses' 'Mcp-Server.McpRunTestsFixture>>testRunsASchedule') asArray equals: ((structured at: 'tests') collect: [ :each | each at: 'name' ]) asArray.
 	self assert: ((structured at: 'tests') allSatisfy: [ :each | ((each at: 'outcome') = 'passed' or: [ skips = 1 and: [ (each at: 'outcome') = 'skipped' ] ]) and: [ (each at: 'millis') isInteger ] ]).
 	self assert: ((self text: result) includesSubstring: '5 tests: ', (5 - skips) printString, ' passed, 0 failed, 0 errors, ', skips printString, ' skipped').
 	narrowed := self structured: (self runTests: #(#('class' 'McpRunTestsFixture') #('selector' 'testPasses')) in: handle).
@@ -1479,7 +1478,7 @@ McpEndpointTest >> testRunTestsRefusesWhatItCannotSelect [
 		result := self runTests: each in: handle.
 		self assert: true equals: (result at: 'isError').
 		((self structured: result) at: 'error') at: 'tag' ].
-	self assert: #('notFound' 'notFound' 'notFound' 'notFound' 'badRequest') equals: tags asArray.
+	self assert: #('notFound' 'notFound' 'notFound' 'notFound' 'badRequest') asArray equals: tags asArray.
 	self assert: true equals: ((self call: 'run_tests' arguments: Dictionary new) at: 'isError').
 	empty := self structured: (self runTests: #() in: handle).
 	self assert: 0 equals: (empty at: 'selected').
@@ -1490,7 +1489,7 @@ McpEndpointTest >> testRunTestsRefusesWhatItCannotSelect [
 McpEndpointTest >> testRunTestsReportsEachOutcomeTheLimitProgressAndTheHygiene [
 	"In a served image (run_tests with kernel true) the fixture's schedule test is skipped, which the counts expect. The armed fixture's run (ADR-035 E.3, E.4, E.6, J.9): a failure with its message and stack, a test parked past its limit ended as an error naming the limit while the run goes on, progress notifications while it parks — the tests done of those selected, increasing, the running test named —, and a test that changes the image under the hygiene: the script it left installed is uninstalled, its Transcript output drained into the endpoint's buffer, and the method it installed stays in the live image, reported as not written and journaled as installed for the workspace; the run's #testRun entry carries the selection, the counts and the workspace; the reply keeps its bound, and the workspace goes on. The limit is a second of real time under the parallel executor — room for a debug build's compile —, of virtual time under the reference executor."
 	| counts handle journal var response var result var structured var byName var entries var run var progress |
-	counts := TestCase isServed ifTrue: [ #(2 1 1 1) ] ifFalse: [ #(3 1 1 0) ].
+	counts := TestCase isServed ifTrue: [ { 2. 1. 1. 1 } ] ifFalse: [ { 3. 1. 1. 0 } ].
 	endpoint progressIntervalMillis: 0.
 	handle := self open: 'armed'.
 	journal := SharedQueue new: 256 producers: #many consumers: #one.
@@ -1566,7 +1565,7 @@ McpEndpointTest >> testRunTestsProgressNamesTheTestThatRunsNext [
 		prefix := done printString, ' of 5 tests done'.
 		(done > 0 and: [ (each at: 'message') = prefix ])
 			or: [ (done + 1 to: names size) anySatisfy: [ :index | (each at: 'message') = (prefix, '; running ', (names at: index)) ] ] ].
-	self assert: #() equals: (wrong collect: [ :each | each at: 'message' ]) asArray
+	self assert: #() asArray equals: (wrong collect: [ :each | each at: 'message' ]) asArray
 ]
 
 { #category : #'tests - tests' }
@@ -1807,7 +1806,7 @@ McpEndpointTest >> testARunGivenUpNamesTheTestsItLeftBefore [
 
 { #category : #'tests - cleanups' }
 McpEndpointTest >> testACancelledEvaluationWhoseCleanupFailsIsCancelledInTheJournal [
-	"Slice WS-LIM (J.9; section 8.3): an evaluation is cancelled at its limit and its cleanup then fails. The session's handler meets the error outside the cleanup and the cancellation goes on after it: the reply is timeout with the error as failure, and the journal has one entry, #cancelled — it said #failed —, whose print string is the error's text. An evaluation that fails uncancelled, its cleanup too, is #failed as before, the next one #succeeded, and neither reply has the first one's failure. A cancel that comes while a cleanup runs which had begun by itself waits for its end: when that is an error, the entry is #cancelled with the error's text as well — there was none at all —, here of an evaluation given up before."
+	"Slice WS-LIM (J.9; section 8.3): an evaluation is cancelled at its limit and its cleanup then fails. The session's handler, outside the cleanup, is not asked, and the turn ends as that failure: the reply is timeout with the error as failure, and the journal has one entry, #cancelled, without a text. An evaluation that fails uncancelled, its cleanup too, is #failed as before, the next one #succeeded, and neither reply has the first one's failure. A cancel that comes while a cleanup runs which had begun by itself waits for its end: when that is an error, the entry is #cancelled with the error's text as well — there was none at all —, here of an evaluation given up before."
 	| journal var handle var error var failed var entries |
 	handle := self open: 'fails'.
 	journal := SharedQueue new: 256 producers: #many consumers: #one.
@@ -1839,8 +1838,9 @@ McpEndpointTest >> testACancelledEvaluationWhoseCleanupFailsIsCancelledInTheJour
 	entries := OrderedCollection new.
 	[ journal isEmpty ] whileFalse: [ entries add: journal next ].
 	entries := entries select: [ :each | each kind == #evaluation ].
-	self assert: #(#cancelled #failed #succeeded #cancelled) equals: (entries collect: [ :each | each outcome ]) asArray.
-	#(1 4) do: [ :index | self assert: ((entries at: index) printed includesSubstring: 'the fixture''s cleanup fails on purpose') ].
+	self assert: #(#cancelled #failed #succeeded #cancelled) asArray equals: (entries collect: [ :each | each outcome ]) asArray.
+	self assert: (entries at: 1) printed isNil.
+	self assert: ((entries at: 4) printed includesSubstring: 'the fixture''s cleanup fails on purpose').
 	self assert: ((entries at: 2) printed includesSubstring: 'not cancelled')
 ]
 
@@ -1972,21 +1972,19 @@ McpEndpointTest >> testTheEndpointStopsBesideACleanupThatNeverEnds [
 ]
 
 { #category : #'tests - cleanups' }
-McpEndpointTest >> testASecondCancelEndsAnEvaluationThatHandledItsScopesFailure [
-	"Slice WS-LIM, WS-CX: an evaluation past its limit may go on for another reason than a cleanup: the cancel ended the body of a task scope whose cleanup failed, the scope's failure took the cancellation's place (section 8.9), and the evaluation handled it. Its answer says that it was asked to stop and still runs, not what it runs, and cancel_evaluation of the process, passed on once more, ends it: the workspace evaluates again with nothing released."
+McpEndpointTest >> testACancelEndsAnEvaluationThatWouldHandleItsScopesFailure [
+	"Slices WS-LIM, WS-CX, NF1: an evaluation past its limit goes on in a cleanup alone. The cancel ends the body of a task scope whose cleanup fails, and the scope's failure takes the cancelled outcome's place (section 8.9); the evaluation's handler for it is not asked, and the evaluation ends within its grace. Its answer names no process that still runs, and the workspace evaluates again with nothing released and no second cancel."
 	| handle var error var again |
-	endpoint cancelGraceMillis: 50.
 	handle := self open: 'asked twice'.
 	LastingCleanupFixture hold: #waiting.
 	[ self callAsync: 'evaluate' arguments: (Dictionary new at: 'workspace' put: handle; at: 'source' put: 'LastingCleanupFixture goOnAfterItsScopeFailed'; yourself) id: 967.
 	self serveUntil: [ LastingCleanupFixture bodyRuns ].
 	self passTheLimitOf: handle.
 	error := (self structured: ((self awaitResponse: 967) at: 'result')) at: 'error'.
-	self assert: false equals: ((self call: 'cancel_evaluation' arguments: (Dictionary new at: 'pid' put: ((error at: 'stillRunning') first at: 'pid'); yourself)) at: 'isError').
 	again := self evaluateOnceFree: handle ]
 		ensure: [ LastingCleanupFixture release ].
 	self assert: 'timeout' equals: (error at: 'tag').
-	self assert: ((error at: 'text') includesSubstring: 'was asked to stop, but is still running as process ', ((error at: 'stillRunning') first at: 'pid') printString).
+	self deny: (error includesKey: 'stillRunning').
 	self assert: '7' equals: again
 ]
 
@@ -2020,7 +2018,7 @@ McpEndpointTest >> testATestRunGoesOnBesideTestsWhoseCleanupsNeverEnd [
 	self assert: 2 equals: (structured at: 'passed').
 	self assert: 2 equals: (structured at: 'errors').
 	self assert: 2 equals: still size.
-	self assert: #('Web-Tools.LastingCleanupFixture>>testFailsAndCleansUpWhenHeld' 'Web-Tools.LastingCleanupFixture>>testParksAndCleansUpWhenHeld') equals: (still collect: [ :each | each at: 'test' ]).
+	self assert: #('Web-Tools.LastingCleanupFixture>>testFailsAndCleansUpWhenHeld' 'Web-Tools.LastingCleanupFixture>>testParksAndCleansUpWhenHeld') asArray equals: (still collect: [ :each | each at: 'test' ]).
 	errors := (structured at: 'tests') select: [ :each | (each at: 'outcome') = 'error' ].
 	errors with: still do: [ :error :left |
 		self assert: (left at: 'test') equals: (error at: 'name').
@@ -2135,7 +2133,7 @@ McpEndpointTest >> testKernelTrueAddsTheKernelsTests [
 	without := self structured: (self runTests: #(#('selector' 'testPasses')) in: handle).
 	with := self structured: (self runTests: #(#('selector' 'testPasses') #('kernel' true)) in: handle).
 	self assert: 0 equals: (without at: 'selected').
-	self assert: #('Kernel-Tests.TestRunnerLimitFixture>>testPasses' 'Mcp-Server.McpRunTestsFixture>>testPasses') equals: ((with at: 'tests') collect: [ :each | each at: 'name' ]) asArray.
+	self assert: #('Kernel-Tests.TestRunnerLimitFixture>>testPasses' 'Mcp-Server.McpRunTestsFixture>>testPasses') asArray equals: ((with at: 'tests') collect: [ :each | each at: 'name' ]) asArray.
 	self assert: 2 equals: (with at: 'passed')
 ]
 
@@ -2262,7 +2260,7 @@ McpEndpointTest >> testReplacingAnotherWritersVersionAsksTheUserByRetry [
 	self assert: 'form' equals: ((dialog at: 'params') at: 'mode').
 	self assert: (((dialog at: 'params') at: 'message') includesSubstring: '- mcpAsked ^ 1').
 	self assert: (((dialog at: 'params') at: 'message') includesSubstring: '+ mcpAsked ^ 2').
-	self assert: #('replace' 'keep') equals: ((((((dialog at: 'params') at: 'requestedSchema') at: 'properties') at: 'decision') at: 'enum') asArray).
+	self assert: #('replace' 'keep') asArray equals: ((((((dialog at: 'params') at: 'requestedSchema') at: 'properties') at: 'decision') at: 'enum') asArray).
 	self assert: 1 equals: McpEndpointFixture new mcpAsked.
 	kept := self retry: (self saveArguments: 'mcpAsked ^ 2' in: b base: base) state: state decision: 'keep'.
 	self assert: 'declined' equals: (self tagOf: kept).
@@ -2487,7 +2485,7 @@ McpEndpointTest >> testARetryWhoseArgumentsComeInAnotherOrderIsTheSameCall [
 		value: ',"requestState":' , (Json render: state) , ',"inputResponses":' , (Json render: (Dictionary new at: 'approval' put: (self answer: 'replace'); yourself))).
 	written := (self awaitResponse: retried) at: 'result'.
 	self assert: (written at: 'isError') == false description: (self text: written).
-	self assert: #('x') equals: ((Smalltalk at: name) instanceVariableNames asArray collect: [ :each | each asString ]) ]
+	self assert: #('x') asArray equals: ((Smalltalk at: name) instanceVariableNames asArray collect: [ :each | each asString ]) ]
 		ensure: [
 			(Smalltalk includesKey: name) ifTrue: [ PackageManager apply: (ClassRemoval className: name) ifRefused: [ :refusal | nil ] ].
 			PackageManager apply: (PackageRemoval name: package) ifRefused: [ :refusal | nil ] ]
@@ -2639,8 +2637,8 @@ C
 d
 e
 f'.
-	self assert: #('  …' '  b' '- c' '+ C' '  d' '  …') equals: diff asArray.
-	self assert: #('  (the two versions are the same text)') equals: (McpApproval diffFrom: 'x' to: 'x') asArray.
+	self assert: #('  …' '  b' '- c' '+ C' '  d' '  …') asArray equals: diff asArray.
+	self assert: #('  (the two versions are the same text)') asArray equals: (McpApproval diffFrom: 'x' to: 'x') asArray.
 	long := McpApproval diffFrom: ((1 to: 100) inject: '' into: [ :all :each | all, each printString, '
 ' ]) to: ''.
 	self assert: 40 equals: long size.
@@ -3088,14 +3086,14 @@ McpEndpointTest >> testNoObjectOfAProgramsClassRunsInAPrivilegedProcess [
 	"Group 8: the sources writer."
 	writer := SourcesWriter on: '/granted-never-written' files: nil applicationPackages: nil.
 	answer := writer syncPackage: odd basicNew complete.
-	self assert: #() equals: (answer at: 1) asArray.
+	self assert: #() asArray equals: (answer at: 1) asArray.
 	self assert: (((answer at: 2) at: 1) includesSubstring: 'plain data').
 	self deny: (writer acceptsActorMessage: #write:to:).
 	"The review's M2: an argument asked isNil or notNil before its class was told ran its method."
 	self assert: nil equals: ((PackageManager service request: #packageNamed: with: odd basicNew complete) value).
 	self assert: false equals: ((SystemChangeNotifier service request: #isImageName: with: odd basicNew complete) value).
 	self assert: false equals: (server adoptMcpApprovals: odd basicNew complete).
-	self assert: #() equals: (writer methodKeysIn: odd basicNew complete) asArray
+	self assert: #() asArray equals: (writer methodKeysIn: odd basicNew complete) asArray
 ]
 
 { #category : #'tests - plain data' }
@@ -3203,7 +3201,7 @@ McpEndpointTest >> testAnEvaluationsApplyDoesNotReplaceAnotherWritersClass [
 		self assert: true equals: (each at: 'isError').
 		self assert: ((self text: each) includesSubstring: theirs, ' was changed last by browser session 99') ].
 	self assert: 'theirs' equals: (Smalltalk at: theirs) comment.
-	self assert: #(#a) equals: (Smalltalk at: theirs) instanceVariableNames asArray.
+	self assert: #(#a) asArray equals: (Smalltalk at: theirs) instanceVariableNames asArray.
 	ownAnswer := self evaluate: 'PackageManager apply: (ClassSave package: #', package, ' definition: ', (self literal: (header value: own value: '''a''')), ' comment: ''first''). PackageManager apply: (ClassUpdate className: #', own, ' definition: ', (self literal: (header value: own value: '''a''')), ' comment: ''second''). (Smalltalk at: #', own, ') comment' in: b.
 	self assert: false equals: (ownAnswer at: 'isError').
 	self assert: ((self text: ownAnswer) includesSubstring: 'second') ]
@@ -3374,7 +3372,7 @@ McpEndpointTest >> testUnderTheBrowserSettingTheDialogAloneIsRefused [
 	asked := self call: 'save_method' arguments: arguments.
 	self assert: 'input_required' equals: (asked at: 'resultType').
 	schema := ((((asked at: 'inputRequests') at: 'approval') at: 'params') at: 'requestedSchema').
-	self assert: #('continue' 'keep') equals: (((schema at: 'properties') at: 'decision') at: 'enum').
+	self assert: #('continue' 'keep') asArray equals: (((schema at: 'properties') at: 'decision') at: 'enum').
 	self assert: (((((asked at: 'inputRequests') at: 'approval') at: 'params') at: 'message') includesSubstring: 'in its browser page alone').
 	refused := self retry: arguments state: (asked at: 'requestState') decision: 'replace'.
 	self assert: 'declined' equals: (self tagOf: refused).
@@ -3489,8 +3487,8 @@ Package {
 	self assert: false equals: (adopted at: 'isError').
 	self assert: 'adopted' equals: ((((self structured: adopted) at: 'files') at: 1) at: 'state').
 	record := PackageManager packageNamed: name asSymbol.
-	self assert: { #(#'Kernel-Objects' #'Kernel-Collections'). 'Edited on disk.' } equals: { record requires asArray. record comment }.
-	self assert: #() equals: ((self structured: (self call: 'image_info' arguments: Dictionary new)) at: 'diverged').
+	self assert: { #(#'Kernel-Objects' #'Kernel-Collections') asArray. 'Edited on disk.' } equals: { record requires asArray. record comment }.
+	self assert: #() asArray equals: ((self structured: (self call: 'image_info' arguments: Dictionary new)) at: 'diverged').
 	"A requirement the image does not hold: reported, nothing taken in."
 	files at: path put: 'Package { #name : #''', name, ''', #requires : [ #''Kernel-Objects'', #''No-Such-Package'' ] }'.
 	self call: 'list_packages' arguments: (Dictionary new at: 'workspace' put: w; yourself).
@@ -3500,7 +3498,7 @@ Package {
 	self assert: 'remaining' equals: ((((self structured: adopted) at: 'files') at: 1) at: 'state').
 	self assert: 'package ', name equals: ((((self structured: adopted) at: 'refused') at: 1) at: 'target').
 	self assert: ((self text: adopted) includesSubstring: 'package ', name, ' was not taken in').
-	self assert: #(#'Kernel-Objects' #'Kernel-Collections') equals: (PackageManager packageNamed: name asSymbol) requires asArray.
+	self assert: #(#'Kernel-Objects' #'Kernel-Collections') asArray equals: (PackageManager packageNamed: name asSymbol) requires asArray.
 	self assert: { name, '/package.st' } equals: ((((self structured: (self call: 'image_info' arguments: Dictionary new)) at: 'diverged') collect: [ :each | each at: 'path' ]) asArray) ]
 		ensure: [
 			capabilities := nil.
@@ -3533,7 +3531,7 @@ McpEndpointTest >> testAFileThatDoesNotReadAsTonelIsNoticedSoAndNeverOffered [
 	reply := self call: 'adopt_changes' arguments: (Dictionary new at: 'workspace' put: w; yourself).
 	self assert: false equals: (reply at: 'isError').
 	self deny: ((reply at: 'resultType' ifAbsent: [ nil ]) = 'input_required').
-	self assert: #('Mcp-Server/McpEndpointFixture.class.st') equals: ((self structured: reply) at: 'unread' ifAbsent: [ #() ]) asArray.
+	self assert: #('Mcp-Server/McpEndpointFixture.class.st') asArray equals: ((self structured: reply) at: 'unread' ifAbsent: [ #() ]) asArray.
 	self assert: ((self text: reply) includesSubstring: 'does not read as Tonel') ]
 		ensure: [ capabilities := nil ]
 ]
@@ -3612,7 +3610,7 @@ McpEndpointTest >> testAChangeOnDiskIsANoticeRefusesAWriteAndIsTakenInOnTheUsers
 	self assert: 'conflict' equals: (self tagOf: refused).
 	self assert: #image equals: McpEndpointFixture new mcpDisk.
 	info := self structured: (self call: 'image_info' arguments: Dictionary new).
-	self assert: #('Mcp-Server/McpEndpointFixture.class.st') equals: ((info at: 'diverged') collect: [ :each | each at: 'path' ]) asArray.
+	self assert: #('Mcp-Server/McpEndpointFixture.class.st') asArray equals: ((info at: 'diverged') collect: [ :each | each at: 'path' ]) asArray.
 	capabilities := self asking.
 	arguments := Dictionary new at: 'workspace' put: w; yourself.
 	id := self nextId.
@@ -3631,7 +3629,7 @@ McpEndpointTest >> testAChangeOnDiskIsANoticeRefusesAWriteAndIsTakenInOnTheUsers
 	self assert: false equals: (adopted at: 'isError').
 	self assert: 'adopted' equals: ((((self structured: adopted) at: 'files') at: 1) at: 'state').
 	self assert: #disk equals: McpEndpointFixture new mcpDisk.
-	self assert: #() equals: ((self structured: (self call: 'image_info' arguments: Dictionary new)) at: 'diverged').
+	self assert: #() asArray equals: ((self structured: (self call: 'image_info' arguments: Dictionary new)) at: 'diverged').
 	"After the merge with WS-MV5 (slice WS-MV3b; D143): what was taken in from disk is the writer disk's, another writer's to a workspace's evaluation, as the image's own code is — refused, nothing changed."
 	conflict := self evaluate: '[ McpEndpointFixture addSelector: #mcpDisk withMethod: (Compiler compile: ''mcpDisk ^ #evaluated'' in: McpEndpointFixture classified: nil). #replaced ] on: CodeChangeConflict do: [ :error | error return: error messageText asString ]' in: w.
 	self assert: ((self text: conflict) includesSubstring: 'McpEndpointFixture >> mcpDisk was changed last by disk').
@@ -3676,7 +3674,7 @@ McpEndpointTest >> testAReadOnlyEndpointTakesWritingOverWhenTheWriterEnds [
 	floor := (self structured: reply) at: 'floor' ifAbsent: [ self fail: 'no floor in the reply' ].
 	self assert: true equals: (floor at: 'writes').
 	self assert: 'process 7 (manytalk mcp, over stdio)' equals: (floor at: 'before').
-	self assert: #('Mcp-Server/McpEndpointFixture.class.st') equals: (floor at: 'diverged') asArray.
+	self assert: #('Mcp-Server/McpEndpointFixture.class.st') asArray equals: (floor at: 'diverged') asArray.
 	self assert: ((self text: reply) includesSubstring: 'This process writes the project now').
 	self assert: ((self text: reply) includesSubstring: 'adopt_changes').
 	self assert: 'build/journal/previous/1' equals: (floor at: 'setAside').
@@ -4079,7 +4077,7 @@ McpEndpointTest >> testAGrantLetsOneSessionReplaceOtherWritersVersionsUnasked [
 	self assert: 'input_required' equals: (other at: 'resultType').
 	self assert: { 'replace'. 'keep'. McpApproval grantWord } equals: (self enumOf: other).
 	plain := self call: 'save_method' arguments: (self saveArguments: 'mcpGranted ^ 6' in: d base: (self baseOf: #mcpGranted in: d)).
-	self assert: #('replace' 'keep') equals: (self enumOf: plain).
+	self assert: #('replace' 'keep') asArray equals: (self enumOf: plain).
 	self assert: 4 equals: McpEndpointFixture new mcpGranted.
 	number := (endpoint grants first) at: 'number'.
 	self assert: #refused equals: ((listener reference request: #revokeGrant:presenting: withArguments: { number. 'notalivetab' }) value).
@@ -4128,7 +4126,7 @@ McpEndpointTest >> testUnderTheBrowserSettingTheGrantIsGivenInThePageAlone [
 	capabilities := self asking.
 	arguments := self saveArguments: 'mcpPageGrant ^ 2' in: b base: (self baseOf: #mcpPageGrant in: b).
 	asked := self call: 'save_method' arguments: arguments.
-	self assert: #('continue' 'keep') equals: (self enumOf: asked).
+	self assert: #('continue' 'keep') asArray equals: (self enumOf: asked).
 	refused := self retry: arguments state: (asked at: 'requestState') decision: McpApproval grantWord.
 	self assert: 'declined' equals: (self tagOf: refused).
 	self assert: endpoint grants isEmpty.
@@ -4237,7 +4235,7 @@ McpEndpointTest >> testOnlyASessionIdNamesASession [
 		self assert: false equals: ((self save: 'mcpNoSession ^ 1' in: e base: 'absent') at: 'isError').
 		other := self call: 'save_method' arguments: (self saveArguments: 'mcpNoSession ^ 2' in: f base: (self baseOf: #mcpNoSession in: f)).
 		self assert: 'input_required' equals: (other at: 'resultType').
-		self assert: #('replace' 'keep') equals: (self enumOf: other) ]
+		self assert: #('replace' 'keep') asArray equals: (self enumOf: other) ]
 			ensure: [
 				capabilities := nil.
 				self removeFixtureSelector: #mcpNoSession ] ].
@@ -4256,7 +4254,7 @@ McpEndpointTest >> testAnApprovalOfTheImagesCodeAloneOffersNoGrant [
 	[ | asked |
 	asked := self call: 'save_method' arguments: (self saveArguments: 'fixed ^ 0' in: b base: (self baseOf: #fixed in: b)).
 	self assert: 'input_required' equals: (asked at: 'resultType').
-	self assert: #('replace' 'keep') equals: (self enumOf: asked).
+	self assert: #('replace' 'keep') asArray equals: (self enumOf: asked).
 	self deny: ((self dialogTextOf: asked) includesSubstring: McpApproval grantWord) ]
 		ensure: [ capabilities := nil ]
 ]
@@ -4418,7 +4416,7 @@ McpEndpointTest >> testTheLoopEndsAtTheInputsEnd [
 	"The round that took the end mark answered false: one wait before it, ended by the signal."
 	self assert: ended.
 	self assert: 1 equals: (endpoint wakeCounts at: 1).
-	self assert: #(0 0) equals: (endpoint wakeCounts copyFrom: 2 to: 3) ]
+	self assert: #(0 0) asArray equals: (endpoint wakeCounts copyFrom: 2 to: 3) ]
 		ensure: [ inbox unwatchPuts ]
 ]
 
@@ -4551,7 +4549,7 @@ McpEndpointTest >> testAWorkspacesSessionWaitsForItsRequestAndItsEvaluatorsAnswe
 		queue: (SharedQueue new: 16)
 		control: (SharedStorage size: 12 initial: nil).
 	session backstopEnds: true.
-	self assert: #(0 0 0) equals: session eventWaits.
+	self assert: #(0 0 0) asArray equals: session eventWaits.
 	replies := OrderedCollection new.
 	[ | var rounds |
 	Task execute: [
@@ -4573,7 +4571,7 @@ McpEndpointTest >> testAWorkspacesSessionWaitsForItsRequestAndItsEvaluatorsAnswe
 		[ outbox isEmpty ] whileFalse: [ replies add: (Json parse: outbox next) ] ].
 	self assert: '7' equals: (((replies detect: [ :each | (each at: 'id' ifAbsent: [ nil ]) = 2 ]) at: 'result') at: 'printString').
 	self assert: (session eventWaits at: 1) >= 2.
-	self assert: #(0 0) equals: (session eventWaits copyFrom: 2 to: 3).
+	self assert: #(0 0) asArray equals: (session eventWaits copyFrom: 2 to: 3).
 	"Closed while an evaluation runs: detached, it waits for the evaluation's end — its grace no deadline meanwhile, so no spin, which on the virtual clock would never let the evaluation's sleep end — and retires."
 	inbox nextPut: '{"id": 3, "op": "eval.evaluate", "args": {"source": "SystemClock sleepMillis: 50. 6 * 7"}}'.
 	inbox nextPut: McpWorkspace endMark.
@@ -4665,10 +4663,10 @@ McpEndpointTest >> testALowSpaceChangeHeadsEveryOpenWorkspacesNextReplyOnce [
 	self stubLowSpace: 'low' changes: 5.
 	self stubLowSpace: 'critical' changes: 6.
 	first := self lowSpaceNoticesOf: (self call: 'list_packages' arguments: (Dictionary new at: 'workspace' put: a; yourself)).
-	self assert: #('critical') equals: (first collect: [ :each | each at: 'state' ]) asArray.
+	self assert: #('critical') asArray equals: (first collect: [ :each | each at: 'state' ]) asArray.
 	self stubLowSpace: 'normal' changes: 7.
 	first := self lowSpaceNoticesOf: (self call: 'list_packages' arguments: (Dictionary new at: 'workspace' put: a; yourself)).
-	self assert: #('normal') equals: (first collect: [ :each | each at: 'state' ]) asArray.
+	self assert: #('normal') asArray equals: (first collect: [ :each | each at: 'state' ]) asArray.
 	self assert: ((first first at: 'text') beginsWith: 'low space ended: 41 %').
 	self assert: 'normal' equals: (((self structured: (self call: 'image_info' arguments: Dictionary new)) at: 'lowSpace') at: 'state') ]
 		ensure: [ endpoint stubLowSpace: nil ]
@@ -4698,7 +4696,7 @@ McpEndpointTest >> testALowSpaceNoticeHoldsNoCallAndReachesANewWorkspaceTheHookA
 	self stubLowSpace: 'critical' changes: 2.
 	self serveUntil: [ ((self taskDetail: (task at: 'taskId')) at: 'status') = 'completed' ].
 	done := (self taskDetail: (task at: 'taskId')) at: 'result'.
-	self assert: #('critical') equals: (((done at: 'structuredContent') at: 'notices') collect: [ :each | each at: 'state' ]) asArray.
+	self assert: #('critical') asArray equals: (((done at: 'structuredContent') at: 'notices') collect: [ :each | each at: 'state' ]) asArray.
 	self assert: (((done at: 'content') first at: 'text') includesSubstring: 'do not act on it unasked') ]
 		ensure: [
 			capabilities := nil.
@@ -4718,7 +4716,7 @@ McpEndpointTest >> testALowSpaceNoticeReachesAWorkspaceHoldingItsLimitOfNotices 
 	self stubLowSpace: 'low' changes: 1.
 	self stubLowSpace: 'critical' changes: 2.
 	self assert: 0 equals: workspace noticesMore.
-	self assert: #('critical') equals: ((workspace pendingNotices select: [ :each | (each at: 'kind') = 'lowSpace' ]) collect: [ :each | each at: 'state' ]) asArray.
+	self assert: #('critical') asArray equals: ((workspace pendingNotices select: [ :each | (each at: 'kind') = 'lowSpace' ]) collect: [ :each | each at: 'state' ]) asArray.
 	self assert: CodeDependent noticeLimit + 1 equals: workspace pendingNotices size ]
 		ensure: [ endpoint stubLowSpace: nil ]
 ]

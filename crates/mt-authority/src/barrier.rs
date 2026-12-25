@@ -60,8 +60,10 @@ use mt_heap::{ByFlag, Heap, StoreForm, TrustedSlot};
 
 use crate::boundary::{self, Mode, Recipient, Violation};
 use crate::context::{Access, AuthorityContext};
+use crate::grant_versions::Ground;
 use crate::grants::{SlotProbe, Verdict};
 use crate::mode::{AccessMode, ModeFault};
+use crate::precedence::Mark;
 use crate::shared_tables::SharedTables;
 use crate::tm::{Decided, Location, VerdictEntry, VerdictOp, VerdictOutcome, VerdictSubject};
 
@@ -196,6 +198,12 @@ pub enum AccessFault {
     /// guarded mode's dispatch answers it (the barrier's `dispatch_guarded`) and the hooks of
     /// such a mode: the `Speculative` mode of `mt-interp`, whose drop slice WS-L1.1 built.
     Guard,
+    /// The barrier's form of [`ModeFault::HeldBack`] (§16.8.2; [`crate::precedence`]): the write is
+    /// authorized, and waits for the end of a pause that a transaction has. As with
+    /// [`Coordinate`](Self::Coordinate) a bytecode parks under a `ReExecute` frame
+    /// ([`Denied::HeldBack`]) and a primitive under its `Resend` frame. Never signalled, never
+    /// cached.
+    HeldBack(Mark),
 }
 
 /// The outcome of a barrier miss.
@@ -218,6 +226,9 @@ pub enum Denied {
     /// candidate's turn, and the frame executes the instruction again once the member is woken,
     /// promoted or still a candidate. Never cached.
     Turn,
+    /// The write waits for the end of a transaction's pause ([`AccessFault::HeldBack`]; §16.8.2):
+    /// parked as [`Wait`](Self::Wait) is. Never cached.
+    HeldBack(Mark),
 }
 
 #[inline]
@@ -560,6 +571,37 @@ fn takes_owner_only(verdict: &Result<Verdict, AccessFault>) -> bool {
     )
 }
 
+/// A verdict of the slow path, and what a refusal that has to be placed rests on ([`decide`]).
+type Placed<'h> = (
+    Decided<Result<Verdict, AccessFault>>,
+    Option<(&'h Heap, Ground)>,
+);
+
+/// The slow path's verdict, and for a refusal in a mode that places its refusals
+/// ([`AccessMode::places_refusals`]: a transaction's attempt) what it rests on, taken under one lock
+/// of the tables. A check by tag alone holds no heap and answers none: no primitive of an attempt
+/// makes one ([`resolve_in`]).
+#[inline(always)]
+fn decide<'h, M: AccessMode>(
+    mode: &M,
+    tables: &SharedTables,
+    ctx: &AuthorityContext,
+    tag: Tag,
+    op: Access,
+    at: Option<At<'h>>,
+) -> Placed<'h> {
+    if mode.places_refusals()
+        && let Some(at) = at
+    {
+        let (decided, ground) =
+            tables.verdict_with_ground(at.heap, ctx, tag, op, || Some(at.probe()));
+        let refused = decided.verdict.is_err();
+        return (decided, refused.then_some((at.heap, ground)));
+    }
+    let decided = tables.verdict_at(ctx, tag, op, || at.map(At::probe));
+    (decided, None)
+}
+
 /// The slow path: one cold out-of-line call that refills the per-operation set and reports
 /// `Retry`, admits one uncached access (a write under a lease after validating what it stores,
 /// an access to range-granted storage after deciding it per slot), or a self-contained denial.
@@ -581,7 +623,7 @@ fn barrier_miss<M: AccessMode>(
     op: Access,
     at: Option<At<'_>>,
 ) -> Miss {
-    let decided = tables.verdict_at(ctx, tag, op, || at.map(At::probe));
+    let (decided, ground) = decide(mode, tables, ctx, tag, op, at);
     // ADR-020 J.3 (slice WS-F4.2): a verdict a preceding position's grant decides never reaches a
     // candidate's evaluation, nor its witness: the candidate waits for its turn.
     if mode.awaits_turn(decided.decider) {
@@ -590,6 +632,11 @@ fn barrier_miss<M: AccessMode>(
     mode.record_verdict(access_entry(tag, op, at, decided));
     if takes_owner_only(&decided.verdict)
         && let Err(conflict) = mode.takes_authority(tables, at.map(|at| at.heap), tag, op)
+    {
+        return Miss::Fault(AccessFault::Conflict(conflict));
+    }
+    if let Some((heap, ground)) = ground
+        && let Err(conflict) = mode.refused_on(tables, heap, &ground)
     {
         return Miss::Fault(AccessFault::Conflict(conflict));
     }
@@ -680,6 +727,7 @@ pub fn resolve_in<M: AccessMode>(
         Err(Denied::Fault(f)) => Err(f),
         Err(Denied::Wait(lease)) => Err(AccessFault::Coordinate(lease)),
         Err(Denied::Turn) => Err(AccessFault::Turn),
+        Err(Denied::HeldBack(mark)) => Err(AccessFault::HeldBack(mark)),
     }
 }
 
@@ -764,6 +812,7 @@ pub fn resolve_object_in<M: AccessMode>(
             Err(Denied::Fault(f)) => Err(f),
             Err(Denied::Wait(lease)) => Err(AccessFault::Coordinate(lease)),
             Err(Denied::Turn) => Err(AccessFault::Turn),
+            Err(Denied::HeldBack(mark)) => Err(AccessFault::HeldBack(mark)),
         };
     }
     // ADR-019 J.3: a shared region's tag the context cached since the last install round over a
@@ -786,7 +835,7 @@ pub fn resolve_object_in<M: AccessMode>(
         index: None,
         value: None,
     };
-    let decided = tables.verdict_at(ctx, tag, op, || Some(at.probe()));
+    let (decided, ground) = decide(mode, tables, ctx, tag, op, Some(at));
     if mode.awaits_turn(decided.decider) {
         stat!(stats::missed(probe, Outcome::Refused));
         return Err(AccessFault::Turn);
@@ -800,6 +849,10 @@ pub fn resolve_object_in<M: AccessMode>(
     {
         stat!(stats::missed(probe, Outcome::Refused));
         return Err(AccessFault::Conflict(conflict));
+    }
+    if let Some((heap, ground)) = ground {
+        mode.refused_on(tables, heap, &ground)
+            .map_err(AccessFault::Conflict)?;
     }
     let verdict = decided.verdict?;
     // TESSERA, ADR-T01 H14 (ADR-019 C.12 as amended): an owned read the slow path admitted — the
@@ -868,8 +921,8 @@ pub fn validate_store(
 }
 
 /// The barrier's outcome for a mode's refusal (ADR-019 A.5). `Plain` refuses a region-0 access
-/// only for an orec that is no state word or a hold beyond the wait budget (`ModeFault::Cell`,
-/// answered as `NoSuchSlot`), which no sound image produces. A conflict is the attempt's retry
+/// only for an orec that is no state word (`ModeFault::Cell`, answered as `NoSuchSlot`), which no
+/// sound image produces; a hold is waited for (D.6). A conflict is the attempt's retry
 /// ([`AccessFault::Conflict`], which the interpreter's `raise_fault` turns into
 /// `Interpreter::retry_attempt`; ADR-019 B.6, slice WS-T1.2), never [`Denied::Retry`]: that
 /// re-executes the instruction, as an authority refill needs, and would re-read the same
@@ -885,6 +938,7 @@ fn denied(fault: ModeFault) -> Denied {
         // ADR-022 C.4 (slices M8.0, WS-L1.1): a speculative attempt's guard, answered by the
         // hooks of the `Speculative` mode.
         ModeFault::Guard => Denied::Fault(AccessFault::Guard),
+        ModeFault::HeldBack(mark) => Denied::HeldBack(mark),
     }
 }
 
@@ -1193,6 +1247,7 @@ fn fault_of(fault: ModeFault) -> AccessFault {
         Denied::Retry => AccessFault::Ownership,
         Denied::Wait(lease) => AccessFault::Coordinate(lease),
         Denied::Turn => AccessFault::Turn,
+        Denied::HeldBack(mark) => AccessFault::HeldBack(mark),
     }
 }
 
@@ -1213,6 +1268,7 @@ pub fn read_slot_resolving<M: AccessMode>(
         Err(Denied::Fault(f)) => Err(f),
         Err(Denied::Wait(lease)) => Err(AccessFault::Coordinate(lease)),
         Err(Denied::Turn) => Err(AccessFault::Turn),
+        Err(Denied::HeldBack(mark)) => Err(AccessFault::HeldBack(mark)),
     }
 }
 
@@ -1252,6 +1308,7 @@ pub fn write_slot_resolving_as<M: AccessMode, F: StoreForm>(
         Err(Denied::Fault(f)) => Err(f),
         Err(Denied::Wait(lease)) => Err(AccessFault::Coordinate(lease)),
         Err(Denied::Turn) => Err(AccessFault::Turn),
+        Err(Denied::HeldBack(mark)) => Err(AccessFault::HeldBack(mark)),
     }
 }
 
@@ -1265,6 +1322,7 @@ fn fault_after_refill(d: Denied) -> AccessFault {
         Denied::Wait(lease) => AccessFault::Coordinate(lease),
         // ADR-020 J.3: a candidate meeting a preceding position's grant; the primitive parks.
         Denied::Turn => AccessFault::Turn,
+        Denied::HeldBack(mark) => AccessFault::HeldBack(mark),
     }
 }
 
@@ -1656,6 +1714,7 @@ pub fn write_shared_slot_trusted<M: AccessMode>(
         Denied::Retry => AccessFault::Ownership,
         Denied::Wait(lease) => AccessFault::Coordinate(lease),
         Denied::Turn => AccessFault::Turn,
+        Denied::HeldBack(mark) => AccessFault::HeldBack(mark),
     })
 }
 
@@ -4586,6 +4645,11 @@ mod tests {
         assert_eq!(
             write_slot(&mut Plain, &tables, &mut cb, &heap, obj, 1, other),
             Ok(())
+        );
+        assert!(
+            !cb.permits(root, Access::Write),
+            "nor after its writes: compiled code stores in place for a tag of the write set alone, so \
+             every store into a shared region meets the marks of `crate::precedence` (§16.8.2)"
         );
         // The bulk accessors: `Resolution::Shared`, the bytes unit by unit through the mode.
         assert_eq!(

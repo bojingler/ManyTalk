@@ -29,7 +29,8 @@ tentative state: it is rolled back, waits for the borrows' return outside the qu
 place in it, so the accesses that wait in it keep their order — and runs its block again from
 the start, once woken, invisibly to the application; a cancellation while it waits ends the
 transaction at its entry state. at: and at:put: under a borrow signal AccessSuspended inside a
-transaction as outside.
+transaction as outside; one that handles it and makes the access again after the borrow's return
+runs again from its start, since no point of the history has both the refusal and the access.
 Possession is the authority: I pass every boundary keeping my mode (F-34.3-147), a SafeCallable
 may capture me (E-33.6-11), and reflection reaches my two slots only, never a cell (basicAt:
 fails with OwnershipError). I replace the SharedRef of ADR-002: a shared storage has no region.

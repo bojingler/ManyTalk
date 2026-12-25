@@ -75,6 +75,13 @@ answers the block's value once every child has settled.
   success: a `ScopeFailure`, or cancellation. A later `fork:` signals `ScopeStateError`.
 - A failing child, a failure of the body or a cancellation of the owner cancels the unfinished
   children. An `Error` escaping the body becomes a `ScopeFailure` whose `cause` is that error.
+- `cancel` stops the children the owner no longer needs, and the owner goes on: it waits for
+  nothing, and the join (or the end of the body) then waits for their cleanup and returns. A
+  completed child keeps its result, a cancelled one's `value` is `NoResult`. A child whose
+  cleanup fails still fails the scope, and a cancellation of the owner itself still ends it.
+- A `fork:` into an open scope that is cancelled already, by a failure or by `cancel`, is
+  accepted, and its body does not begin. `isCancelled` tells; `recordedOutcome` answers
+  `#successful`, `#failed`, `#cancelled` or `#cancelledByOwner` once the scope has settled.
 - Children run in the owner's band and pool and start with the owner's dynamic bindings that may
   cross. A scope is refused inside a transaction.
 
@@ -85,6 +92,20 @@ TaskScope run: [ :scope |
     scope join.
     results collect: [ :each | each value ] ]
 "=> #(2 6 9)"
+```
+
+The first result, and the rest stopped:
+
+```smalltalk run
+TaskScope run: [ :scope |
+    | quick slow answer |
+    quick := scope fork: [ 6 * 7 ].
+    slow := scope fork: [ [ true ] whileTrue: [ Processor yield ] ].
+    answer := quick value.
+    scope cancel.
+    scope join.
+    { answer. slow state. scope recordedOutcome } ]
+"=> #(42 #cancelled #cancelledByOwner)"
 ```
 
 ## Parallel collections and reductions
@@ -128,7 +149,7 @@ What enters a child beyond its immutable bindings travels in the operation's one
 | `aBlock futureUnder: (CapturePlan snapshotting: #(total))` | `aBlock futureUnder: #(total)` |
 | `CapturePlan build: [ :plan \| plan snapshot: #total; readOnly: aFootprint ]` | `#(total) asCapturePlan , (BorrowRequest readOnly: aFootprint)` |
 
-A literal Array of Symbols in the `under:` position is compiled to the plan once. `,` composes
+An array literal of Symbols in the `under:` position is compiled to the plan once. `,` composes
 (start from a plan or a request, since an Array's own `,` concatenates Arrays). A snapshot reads
 the `var` cell once, when the operation is accepted; the child works on a private copy, and
 neither side sees the other's later assignments. Futures, tasks, generators and safe callables

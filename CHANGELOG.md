@@ -13,22 +13,719 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
   [tessera/CHANGELOG.md](tessera/CHANGELOG.md); at the merge with `main` the hood's entries come
   here.
 
+### Added
+
+- **The owner of a task scope cancels it and goes on: `TaskScope >> cancel`** (§10.5, §10.7, §10.8;
+  F-34.3-412 to F-34.3-418, F-34.3-420, F-34.3-421, F-34.3-425; ADR-018's
+  amendment). To take the first result and stop the rest, write `result := first value. scope
+  cancel. scope join. result`. `cancel` requests the cancellation of the unfinished children and
+  answers the scope at once. The join, or the end of the body, waits for their cleanup and returns:
+  the owner is not cancelled, and its handlers stay in force. A completed child keeps its result;
+  the `value` of a cancelled one signals `NoResult`. A child whose cleanup fails still fails the
+  scope, and a cancellation of the owner itself still ends the owner. Until now the remaining
+  children could be stopped only by a failure, or by ending the owner. After the scope's exit
+  `cancel` signals `ScopeStateError`, inside a transaction `TransactionEffectError`.
+- **`TaskScope >> isCancelled` and `recordedOutcome`** (§10.9): whether the scope carries a
+  cancellation, and what it recorded: `#successful`, `#failed`, `#cancelled` or
+  `#cancelledByOwner`, `nil` before it has settled.
+- **`CapabilityUnavailable`, and `Transaction atomicWaiting:` that signals it** (§16.9.1;
+  R-21.1-09). Condition waits are an optional capability that ManyTalk does not provide. The entry
+  of a waiting transaction is now refused by an error of its own, inside a transaction and outside
+  one, and its block is not evaluated; it was a `MessageNotUnderstood`. The specification leaves the
+  error open, so the category is ManyTalk's until §4.11.4 names one.
+- **Nine programming-model examples of §33.6** (E-33.6-39, -40, -41, -45, -47, -50, -51, -53, -55), each
+  with a page in `docs/programming-model/`: the wrapped private result, a cleanup block that waits
+  while cancellation is requested, the handler for a scope failure, a copy that fails, a cancelled
+  producer observed in a cleanup block, `outer` beside `pass`, a handler that leaves the transaction it
+  has entered, an owner that cancels its scope, and an initialization rule with an external effect. The comments of `parallelCollect:`,
+  `parallelReduceFixed:initial:`, `parallelReduce:initial:` and `ScopedResult >> value` show the
+  wrapped private result, a mistake that the operation does not report, and what to write instead.
+- **Restarts: code around a signal offers recoveries, and a handler chooses one** (§5.5; ADR-040).
+  `aBlock withRestart: #useValue do: [ :value | value ]` establishes a restart while the block runs. A
+  handler of an exception signalled in it sends `invokeRestart: #useValue with: 3`: the stack unwinds
+  to the `withRestart:do:` expression, whose value the restart's block answers, and the code around it
+  goes on. `withRestart:report:do:` adds a text for people. `restarts` answers what a signal sees as
+  `RestartDescription`s, innermost first, and `hasRestart:` asks for one name. A resumable exception has
+  a restart of its own, `#resume`, which does what `resume:` does. A name that is not there, or a
+  wrong number of arguments, signals `RestartSelectionError` with nothing unwound. Restarts belong to
+  the process that established them: a future, a task, a callback of a parallel collection and an actor
+  start without any.
+- **A restart may declare what its block takes, so that it can be offered outside its process**
+  (§5.5.2, §19.12.2; ADR-041 D). `aBlock withRestart: #useValue offering: { #replacement ->
+  #completedValue } do: [ :replacement | replacement ]`, and `withRestart:offering:report:do:`. The
+  declaration names each argument of the block and its kind: `#scalar`, `#immutableText`,
+  `#immutableBytes`, `#completedValue`, `#admissibleReference`, `{ #optional. aKind }` or
+  `{ #boundedSequence. aKind. 10 }`. Anything else, two parameters of one name, or another number of
+  them than the block takes signals `InvalidArgument` before the protected block runs. `parameters` of
+  the `RestartDescription` answers what was declared as an array literal,
+  `#(#(replacement completedValue))`, and `isOfferable` is true. A handler in the process chooses such a
+  restart as it does any other, with any arguments.
+- **An answer plan says in advance which restart answers which exception** (§19.12.6; F-34.3-712,
+  F-34.3-721; ADR-041 F). `AnswerPlan on: ParseError choose: #useValue with: { 0 }` has one entry: the
+  exceptions it selects, the name of a restart and its arguments. `on:` takes a class, with its
+  subclasses, or a set, `ZeroDivide , KeyNotFound`; `onExactly:choose:with:` a class without its
+  subclasses; `onTagOf:choose:with:` the tag of the class's escape schema;
+  `onEveryExceptionChoose:with:` selects all. An entry applies once, or as often as `times: 3` at the end
+  says. `aPlan , anotherPlan` tries the entries of the first plan first, and `entries` shows them.
+  Anything else as a selector, a name or a number of times signals `InvalidArgument` at once: `2.0` is no
+  number of times. A plan is read-only, and it may go to another process when all its arguments may.
+- **Operations take an answer plan, which governs the block they run** (§19.12.6; F-34.3-409,
+  F-34.3-709; ADR-041 E, G): `futureAnswering:`, `Task execute:answering:`, `scope fork:answering:`,
+  `parallelCollect:answering:` and the same for `parallelDo:`, `parallelCollectTransfer:` and the
+  reductions, `Transaction atomic:answering:` and `atomicNested:answering:`. `under:` takes one too, alone
+  or with other requests: `items parallelCollect: aBlock under: aRequest , aPlan`. A plan with an argument
+  that a child may not have, such as an Array of its creator, is refused with `BoundaryViolation` before
+  there is a child, for an empty collection as well. A safe callable and a generator take no plan.
+- **A failure that a plan answers does not leave its block** (§19.12.4, §19.12.6, §19.12.7, §18.5;
+  F-34.3-400 to F-34.3-403, F-34.3-710, F-34.3-711, F-34.3-713 to F-34.3-720, F-34.3-722 to F-34.3-730;
+  ADR-041 A, E, F). When no handler in the block takes an exception, the first entry applies that selects
+  its class and names a restart which the block has on offer (`withRestart:offering:do:`, or `#resume` of
+  a class whose escape schema declares a resumption value) with arguments that it declares. The
+  restart runs where the exception was signalled: `lines parallelCollect: [ :line | [ parser parse: line ]
+  withRestart: #skip offering: #() do: [ nil ] ] answering: (AnswerPlan on: ParseError choose: #skip with:
+  #() times: 100)` answers `nil` for the lines that do not parse, and no other invocation is cancelled. A
+  transaction goes on in the same way instead of being rolled back. The matching runs none of the
+  program's code. Without an applicable entry everything is as before. `failure lapsedOffer planChoosing:
+  #skip` makes a plan for executing the operation again. Four examples of §33.6 show it (E-33.6-32, -34,
+  -35, -56), each with a page in `docs/programming-model/`: failed callbacks of a collection completed, a
+  transaction kept, a transaction executed again with an answer, and `outer` beside `pass` under a plan.
+- **A failure tells what was on offer: `lapsedOffer`** (§19.12.3, §19.12.11; ADR-041 H;
+  `docs/programming-model/37-hidden-offer.md`, `38-withheld-ledger.md`). When an exception leaves a
+  transaction, a closed child or a process, the restarts established there with
+  `withRestart:offering:do:` have ended. The exception that the receiver handles, and the
+  `FailureDescription` of an outcome or an aggregate, now answer an `OfferDescription`: `restarts`,
+  innermost first, with names, reports and parameters; `origin`, `position`, `disposition`; and
+  `summary`, a description of the failure for every reader. `lapsedOffer` is `nil` where nothing was
+  offered. `isOfferOmitted` is true where memory was too short to describe the offer.
+  - **`#resume` is offered** when the class's escape schema names a kind, `#resumption : #scalar`, and
+    its `isResumable` does nothing but answer `true`.
+  - **The summary gives nobody access.** Objects of a process, shared storage, actors, futures, safe
+    callables and capabilities are left out, although the failure itself may have them, and so is a
+    `BorrowRequest` or an `AllocationRequest`, which describes an intended operation. The schema says
+    what stands there instead, `#summary : { #ledger : #absent, #owner : #typeTag }`, and `withheld` names
+    the fields. A field without an alternative, and a class without a schema, make a summary without
+    fields (`isFallback`), whose `reason` says why. The restarts are on offer all the same. The offer
+    crosses every boundary, also where the failure does not.
+  - **A description cannot be answered.** `answer:`, `answer:with:`, `answer:withArguments:` and
+    `decline`, sent to one, signal `TransactionBoundaryError` for the offer of a transaction, else
+    `OfferStateError`. A waiting child's offer is answered through the next entry.
+  - **Known limit.** The specification lets a summary keep every footprint descriptor. ManyTalk keeps that
+    of a whole region. The descriptor of a range or a subregion holds the object it covers, and that of a
+    shared storage a reference to it, so these are left out like any object of a process (ADR-041 H.2).
+- **A child asks the process that created it, instead of failing: supervised children**
+  (§19.12.8 to §19.12.12; ADR-041 G, I, J). Write `futureSupervised`, `Task executeSupervised:`,
+  `scope forkSupervised:` or `parallelCollectSupervised:`, or give any other form `under: CapturePlan
+  supervised`. When nobody in the child handles an exception and a restart around the signal declares
+  its arguments (`withRestart:offering:do:`), the child now waits at the signal with nothing unwound.
+  The creator is asked where it waits for the child: `value`, `join`, `exception`, `awaitOutcome`, the
+  `join` of a scope and the parallel operation signal `RestartOffered` there. A handler chooses, and
+  the observation goes on:
+
+  ```smalltalk
+  [ files parallelCollectSupervised: [ :file | self load: file ] ]
+      on: RestartOffered
+      do: [ :offered | offered answer: #skipFile ]
+  ```
+
+  `answer:with:` and `answer:withArguments:` pass arguments, `decline` lets the child fail as before,
+  and so does an observation without a handler. A handler that returns instead leaves the observation,
+  and the offer is signalled again at the next one; one that leaves a parallel operation cancels the
+  other callbacks first. `awaitOutcomeOrOffer` of a future or task answers the outcome or the
+  `LiveOffer` as data. An offer that has ended refuses an answer with `OfferStateError`, a name or an
+  argument that does not fit is `InvalidAnswer`, another process gets `OwnershipError`. A scope whose
+  body ends without `join` asks nobody, and the waiting child fails, or ends as cancelled where the
+  scope was cancelled before. Without supervision nothing changes.
+- **The producer of a transfer result asks as well** (§19.12.12, §11.9.8; ADR-041 K). Give
+  `futureTransferTo:under:`, `Task execute:transferTo:under:` or `parallelCollectTransfer:under:` the plan
+  `CapturePlan supervised`. `claim` signals `RestartOffered` while it waits, and the restart builds the
+  result in the producer from the answer's data:
+
+  ```smalltalk
+  receiver := TransferReceiver new.
+  [ [ TransferResult build: [ self parse: file ] ]
+      withRestart: #useText
+      offering: { #text -> #completedValue }
+      do: [ :text | TransferResult build: [ self parseText: text ] ] ]
+          futureTransferTo: receiver
+          under: CapturePlan supervised.
+  tree := [ receiver claim ] on: RestartOffered do: [ :offered | offered answer: #useText with: '()' ]
+  ```
+
+  `receiver awaitOutcomeOrOffer` answers the `LiveOffer` or an `EndpointOutcome`, which says `isReady`,
+  `isClaimed`, `isAbandoned`, `isFailed` or `isCancelled` and claims nothing. `abandon` ends the offer
+  with the endpoint, and an answer after it is `OfferStateError`. The receiver must be the creating
+  process's own: another one's, and any receiver in a turn of an actor, is `InvalidArgument`. A turn uses
+  `parallelCollectTransfer:under:`, which it may supervise.
+- **`RuntimeDiagnostics ledgerCounts` has two more elements**, the offer channels and the offers
+  (ADR-041 I.1), and `processes` shows the wait kind `#offer`. A program that compares the size of the
+  Array writes 17.
+- **A restart outside a transaction, chosen inside it, abandons the transaction** (§18.5; ADR-040 F;
+  `docs/programming-model/36-restart-out-of-a-transaction.md`). `[ Transaction atomic: [ … ] ]
+  withRestart: #refuse do: [ :reason | reason ]`: when a handler in the transaction sends
+  `invokeRestart: #refuse with: 'ink is out'`, everything the transaction wrote is discarded before
+  the restart's block runs. `abandonsTransaction` of the description says so beforehand. A restart
+  established in the transaction is ordinary control flow, and one between `Transaction atomic:` and
+  `atomicNested:` abandons the closed child alone. The arguments follow the rules for what a handler
+  completion carries, below: a value goes as a copy, an older object as itself, a block made inside as
+  a new block, and for any other object that the transaction made the send signals
+  `TransactionBoundaryError` with nothing unwound.
+
 ### Changed
 
 - **0.9.3 accepted** (D218) and released; the roadmap moves to 0.10.0.
+- **The exponent of an Integer literal is 10,000 at most** (§1.11). `1e2147483647` names a number of two
+  billion digits, and whoever read it, a compiler or `asNumber` on a text from outside, was busy
+  practically without end; 0.9.3 named this as a known limit. A greater exponent is refused now: a
+  `CompilationError` in source text, `InvalidArgument` from `Number readFrom:`, nil from `asNumber`.
+  It counts in the literal's radix, so `2r1e4096` is 2 to the power of 4096. A Float literal and a
+  computed number have no such limit: in place of `1e20000` write `10 raisedTo: 20000`. A method with
+  such a literal in an image that exists runs on, but can't be compiled again.
+- **A `Warning` or `Notification` that a handler signals again with `signal` stays in its transaction**
+  (§18.1, §5.5.5; F-34.3-829; ADR-019 L.1). `signal` is a new signal and forwards nothing. If no other
+  handler in the transaction takes the exception, its default action runs at that expression, a
+  `Warning` printing its text, and the handler goes on with the value.
+
+  ```smalltalk
+  Transaction atomic: [
+      ledger post: entry.
+      [ self checkStock ] on: Warning do: [ :low | self note: low. low signal ] ]
+  ```
+
+  Until 0.9.3 the `low signal` aborted the transaction, and a handler outside received the warning. Now the
+  transaction commits: **what was discarded before is kept.** `atomicNested:` does the same for its block. A
+  handler outside the transaction that entered it, and signalled its warning again there, always had the new
+  behaviour. **What to write instead** where the transaction is to be given up: `low pass`, or `low outer`.
+  Every other exception leaves the transaction as before, signalled again or not.
+- **A cancellation may end a transaction between two of its attempts** (§8.4; F-34.3-688). The text
+  spoke of the new attempt alone. ManyTalk does as before: a request that was made while a cleanup block
+  of the discarded attempt ran is delivered once that attempt is undone, and no further attempt begins.
+  While a cleanup block around the whole transaction runs, the request waits for its end.
+- **A scope whose body was cancelled records `#cancelled`, also when every child had completed**
+  (§10.5, §10.8). It recorded `#successful` when the last child settled before the body's cancellation
+  was accepted. Only a cleanup block of the cancelled owner can see it, with `recordedOutcome`.
+- **An array literal is a value, and equals no mutable array** (§1.11; ADR-042). `#(1 2)` was a
+  read-only `Array`, a new object wherever it was written. It is now an instance of `LiteralArray`, a
+  value as a String or a Symbol is. What a program sees differently:
+
+  | Expression | Until 0.9.3 | Now |
+  |---|---|---|
+  | `#(1 2) == #(1 2)` | false | true |
+  | `#(1 2) = { 1. 2 }`, `{ 1. 2 } = #(1 2)` | true | **false** |
+  | `(#(1 2) collect: [ :each | each ]) = #(1 2)` | true | **false** |
+  | `#(1 2) class`, `#(1 2) isKindOf: Array` | `Array`, true | `LiteralArray`, **false** |
+  | `#(1 2) isKindOf: Collection`, `#(1 2) isValue` | true, false | **false**, true |
+  | `#(1 2) asArray` | the literal itself, read-only | a new mutable `Array` |
+
+  The false comparisons signal nothing. **What to write instead:** where the answer is an `Array`,
+  compare it with one, `#(1 2) asArray` or `{ 1. 2 }`; or convert the answer, `answer asLiteralArray =
+  #(1 2)`. For a literal of literals the outer one is a brace array: `{ #(1 2) asArray. #(3 4) asArray
+  }`. Ask `isArray`, true of both, where either form may come. A key of a Dictionary or a member of a
+  Set is found by the form it was stored in. `assert:equals:` names the two classes, or the element
+  that differs, when the two sides print alike. The kernel's own methods that answer an `Array` answer
+  an empty `Array` where there is nothing, no `#()`.
+
+  **How to find the places in your program:** `python3 -B tools/literal_arrays.py <your sources>` lists
+  every assertion, comparison, key and class test that a literal takes part in; with `--observe` and
+  `--convert` it converts the assertions from what your tests see (ADR-042 G). By hand, search your
+  sources for `#(` beside `equals:`, `=`, `~=`, `includes:` or `at:`, and for `isKindOf: Array`.
+
+  Unchanged: the reading protocol, the printed form, `at:put:` signalling `ImmutableError`, `copy`
+  answering the literal, and `collect:`, `select:`, `,` and `copyFrom:to:` answering a mutable `Array`.
+- **`asLiteralArray`** (new; `Collection`, `ValueSequence`) answers the literal with the receiver's
+  elements, `==` to a written one. An element that no literal can hold is a `ValueConstructionError`.
+- **Rebuild your images.** The runtime layout is 14 and the image format 3: an image of 0.9 holds its
+  literals as Arrays and is refused with the remedy, `manytalk build` (ADR-042 B). The bytecode is
+  unchanged.
+- **A restart of a discarded transaction, chosen through its failure, signals
+  `TransactionBoundaryError`** (§18.3, §18.5) where the failure's offer lists the name and the receiver
+  has no restart of that name. A name that nobody offered signals `RestartSelectionError`, as before.
+- **`Exception` has a fourth instance variable, `lapsedOffer`** (§19.12.11; ADR-041 H). It belongs to
+  the runtime, as `signalContext` and `cause` do: an escape schema does not list it. A subclass of
+  yours that declares an instance variable of that name is refused as a duplicate; rename yours.
+- **`pass` hands an exception on for good** (§5.5.5; ADR-040 B). The handler that sends it does not go
+  on. For an exception that is not resumable, where no further handler accepted it and its default
+  action returned, `pass` answered that value and the statements after it ran. Now the value is that of
+  the `signal` send, as where nobody handled it. A resumable exception behaved so before. **What to
+  write instead**: do what is to be done before `pass`.
+- **`outer` of an exception that is not resumable is `pass`** (§5.5.5), so it does not return either. Of
+  a resumable exception it is as before.
+- **`resume:` works in a default action** (§5.5.5, §5.5.6): a signal lasts until its expression ends, so
+  `defaultAction` can resume the exception it is run for. It signalled an `Error`. `return:`, `retry`,
+  `resignalAs:`, `pass` and `outer` need a handler and signal `CannotReturn` there.
+- **A copy of a signalled exception has no signal** (§28.2; F-34.3-623). `signalerContext` and
+  `signalContext` of an exception's `copy` or `deepCopy` answer `nil` until the copy is signalled
+  itself; they answered the activation that had signalled the original. As before, `return:`, `retry`
+  and `resume:` sent to the copy fail and leave the original's handler as it is.
+- **The Foundation Specification and the Companion of 2026-12-24.** No section is renumbered and no
+  conformance ID changes its meaning. §34.3 gives each required test a class: observable by any
+  program (B), of an optional feature (F), or of an implementation path that test instrumentation
+  forces (I). The conformance matrix gains 631 rows, 945 in all: 596 tests of §34.3, 29 examples of
+  §33.6, two exhaustion rows of §27.6.10 and four hand-selected ones. 410 of the new rows are to be
+  shown before the next release; 19 of them have a test already.
+- **ManyTalk no longer claims full conformance.** The new text requires what ManyTalk does not meet
+  yet, finalizers, transfer arguments of messages and a layout change that reaches existing instances
+  among it. The staged-conformance statement (`docs/conformance.md`) lists these **known deviations**,
+  12 names with 118 rows, apart from **what ManyTalk leaves out**, 11 names with 110 rows. It also names
+  the implementation paths of §34.3 that ManyTalk uses. A program asks the image with `StagedConformance
+  current paths`, `leftOut` and `deviations`; `printOn:` answers what it did.
+- **Two rows go from passing to missing**: F-34.3-198 (another process writes a captured cell between
+  snapshot and abort) and F-34.3-040 (borrowed cells and borrowed referents). The new text asks them of
+  an implementation with live shared or with borrowed lexical bindings, which ManyTalk leaves out. No
+  test went: the tests of the two show R-17.2-02 and R-6.8.5-01 now, which say what they test.
+  F-34.3-142, "every exhaustion scenario", is open again until the two new scenarios have their tests.
+- **F-34.3-194 is withdrawn** for F-34.3-380 to F-34.3-385, which ask more of nested parallel
+  collections inside a transaction. Its two tests go on running and carry no ID, since they show
+  parts of the new rows only.
+- **A failing cleanup of a cancellation asks no handler outside that cleanup** (§8.3, §8.9; ADR-003's
+  amendment of slice NF1; it replaces 0.9.1's rule, D212). When a process is cancelled and one of its
+  `ensure:` blocks signals an error, only a handler established inside that block is asked. An `on:do:`
+  around the whole, which used to run before the cancellation went on, no longer does. The error takes
+  the place of the cancelled outcome: the cleanups that remain run once each, and the process ends as
+  *failed*, not as cancelled. The same holds for the failure of a `TaskScope`, a parallel operation or
+  a transaction that reaches an owner whose own cancellation was accepted: its handler for
+  `ScopeFailure` or `CollectionFailure` does not run, where it used to and the owner went on. An owner
+  that was not cancelled handles such a failure as before. **What to write instead**: handle a cleanup's
+  error in the cleanup, `[ … ] ensure: [ [ aFile close ] on: Error do: [ :e | e return: nil ] ]`, and
+  read a process's failure from outside, `awaitOutcome`.
+- **A failed outcome tells whether the process had been cancelled**: `FailureDescription >>
+  retainsCancellation`. `causes` of a process's outcome lists the failures of the children that a
+  structured failure contains, and last the cancellation.
+- **A `^` out of a cleanup does not save a failing transaction** (§18.4; ADR-003's amendment of slice
+  NF1). While an error leaves `Transaction atomic:` or `atomicNested:`, a `^` in an `ensure:` block on
+  the way answered from the method and **committed** the transaction, and a handler of the transaction
+  outside the block could handle an error of the block and commit it too. Neither happens now: the
+  transaction is discarded and the failure reaches the handlers outside it. The return is not
+  performed, and no error says so; a handler of the transaction outside the block is not asked. A `^`
+  within what the block itself calls is as before, and so is a handler the block establishes. **What to
+  write instead**: handle the error with `on:do:` inside the transaction, around the part that may
+  fail.
+- **A `^` that leaves a cleanup of a cancellation or of an abandoned transaction is not performed, in a
+  child too** (§8.3, §18.4). In 0.9.3 a cancelled child whose cleanup performed a `^` in a nested block
+  ended failed, with `CannotReturn`. It ends cancelled now, or the transaction's failure stays the one
+  that was pending.
+- **What leaves a cleanup ends the handlers and restarts of that cleanup** (§8.3, §8.5, §18.4; ADR-003's
+  amendment of slice NF1). While a cancellation or a failing transaction runs a cleanup block, a second
+  failure can escape that block. An `on:do:` that the block had put around it was still asked by an
+  `ensure:` block further inside, and by answering it made the second failure disappear: the first
+  failure left the transaction in its place, and a cancelled task whose cleanup had failed ended as
+  cancelled. Now the second failure leaves, and the task ends as failed. The same holds in a
+  transaction for `return:` and the other completions, and for a chosen restart, whose target lies
+  outside the transaction. A handler that the inner `ensure:` block establishes itself is asked as
+  before.
+- **A handler that leaves a transaction it has entered abandons it** (§18.5; ADR-019's amendment of slice
+  NF1, ADR-040 F). When a handler enters `Transaction atomic:` or `atomicNested:` and the block sends
+  `return:`, `retry`, `retryUsing:`, `resume:` or `resignalAs:` to the exception the handler handles, the
+  transaction used to commit, or the closed child to merge. **Now what the block wrote is discarded, and no
+  error says so**: such a program loses writes that it used to keep. The operation itself arrives as
+  before, with its value. A `^` out of the block still commits. **What to write instead**: let the
+  transaction complete and return after it, `[ … ] on: LedgerBusy do: [ :e | e return: (Transaction atomic: [
+  … ]) ]`. To find such places, look for `atomic:` and `atomicNested:` inside handler blocks.
+- **What such an operation carries must be able to leave the transaction** (§18.5). An object older than
+  the transaction goes as itself, a completed value as a copy, and a block made inside as a new block, so
+  `e retryUsing: [ self fallback: mode ]` works there. Such a block reads a temporary of the
+  transaction's block with what it held at the send, and a variable from outside with what it holds after
+  the rollback: declare `mode` inside the `atomic:` block, not in the handler block. For any other object
+  the transaction made, also one that such a block uses, the send signals `TransactionBoundaryError`
+  before anything unwinds, and the transaction goes on. `resignalAs:` takes a replacement made before the
+  transaction.
+- **`pass` and `outer` of an exception handled outside the transaction discard it** (§18.5). They signalled
+  `TransactionEffectError` inside. The handlers that enclose the forwarding one now receive a
+  reconstruction after the rollback, a handler established around the transaction is not asked, and
+  neither operation returns, also for a `Warning` or a `Notification`. When nobody takes one of these,
+  its default action's value goes, after `pass`, to the `signal` send as without a transaction, and
+  after `outer` to the `atomic:` expression, behind which the handler goes on.
+- **`isResumable` answers false for an exception that crossed a boundary** (§5.5.5, §18.3). A `Warning`,
+  a `Notification`, a `ZeroDivide` or a `MessageNotUnderstood` that a handler received from a transaction,
+  a child or a future answered true, although `resume:` refuses it. A class of your own that overrides
+  `isResumable` still answers for itself.
+- **`return:`, `retry`, `retryUsing:`, `resignalAs:`, `isNested`, `pass` and `outer` of an exception
+  signal `CannotReturn` while no handler of it is running, and `resume:` once its signal has ended**
+  (§5.5.5, §5.5.6, §8.3, §18.4), an `Error`. All but `pass` and `outer` signalled a plain `Error`, and
+  those two ran the exception's default action. The exception was never signalled, its signal has ended,
+  or another process signalled it; or, for all but `resume:`, its own `defaultAction` sends the message,
+  which runs because no handler took the exception. That is so too in a cleanup of an exit that ended the
+  handler.
+- **A cancelled evaluation whose cleanup fails** is told as cancelled with the error as `failure`, as
+  before; its entry in the change journal says `#cancelled` and no longer has the error's text
+  (ADR-035 E.3, J.9). `run_tests` records a test that ends so as one that passed its limit.
+- **No stage gate passes while a row of the matrix has no stage** (`tools/conformance_results.py
+  --stage N`).
+- **A lease is not returned where its holder still depends on it** (§4.16.1, §4.21.9; ADR-018's and
+  ADR-020's amendments; F-34.3-237 to F-34.3-244, F-34.3-503 to F-34.3-506). Three uses of
+  `return` behave differently, and a refused return changes nothing:
+  - *Inside a transaction* every return signals `TransactionEffectError`: of a borrow or an allocation
+    lease, of a lease that a parallel collection's plan granted inside the transaction, and of one that
+    was returned before. The second kind was accepted and completed when the callback ended, the third
+    did nothing. Return the lease before `atomic:` or after it; a callback's ends with the callback.
+    Outside a transaction a second return still does nothing.
+  - *An allocation lease inside its own `allocateDuring:`* signals `OwnershipError`, where it was
+    `BorrowConflict`: a handler for `BorrowConflict` around such a return names `OwnershipError` now.
+    That holds as well while an inner `allocateDuring:` selects another domain, where 0.9.2 returned
+    the lease and left the inner region selected (its known limit), and while the holder evaluates a
+    block, or signals or handles an exception, that a settled child of its own left in the lease's
+    storage. End the block first, then return the lease.
+  - *A default allocation lease* is never returned explicitly: `OwnershipError`, where it was
+    `BorrowConflict`. It returns when its child settles.
+- **`AllocationDomain defaultLease` signals `OwnershipError` where there is none** (§4.21.4): in
+  a child with private allocation, and in a process that is no structured child. It answered nil;
+  `AllocationDomain defaultLease isNil` becomes
+  `[ AllocationDomain defaultLease. false ] on: OwnershipError do: [ :e | e return: true ]`.
+- **A write-once binding has a value only when one was given to it** (§4.9.4; ADR-021 F.1). Reading a
+  `once` binding that has no rule and no value signals **`UnboundBinding`**, an `Error`, and leaves
+  the binding unbound; it answered `nil` and bound `nil` for good. A program that wants `nil` stores
+  it (`Settings := nil`, `aWriteOnce value: nil`); one that does not know whether the value is there
+  asks `isBound`, or `classVarIsBound: 'Settings'` for a class-side name.
+- **`once Settings` may be declared without a rule** (§4.9.4, §4.9.5), for a value the program gives
+  it: the first store binds it, every later one fails with `ImmutableError`. The standard form is
+  `Settings := WriteOnce new`.
+- **An initialization rule that reads its own binding ends** (§4.9.4). While the binding is unbound,
+  the read by its own rule signals **`RecursiveInitialization`**, an `UnboundBinding`, at that read:
+  directly, through the rule of another binding, or in a callback of a parallel collection the rule
+  runs. It evaluated the rule again without end. A rule that stores into its own binding is served:
+  the store is the first one, and the read answers it.
+- **The rule of a write-once binding has no external effect, whoever reads first** (§4.9.5). What a
+  transaction refuses signals `TransactionEffectError` at the operation outside a transaction too:
+  files, sockets, the clock and entropy, a send to an actor, the creation of a region, a
+  `SharedStorage` or a future, a task scope, a transfer collection, compiling and rebinding a name.
+  Outside a transaction such a rule ran, and it could run more than once when several processes read
+  at the same time. Write the initialization as ordinary code that performs the effect and makes the
+  first store: `once Settings` with `Settings := self readSettings` where the program starts, for
+  `once Settings := [ self readSettings ]`. A rule reads and writes shared cells, runs
+  `Transaction atomic:` and parallel collections as before, and what it shows in the `Transcript` is
+  shown. `Transaction restrictsEffects` answers whether the running code is held to this.
+- **A parallel collection or reduction over an empty input is refused for what refuses it over any
+  other input** (§11.2, §12.3; ADR-018's amendment of 2026-12-24). An empty receiver still runs no
+  callback and answers an empty `Array`, itself or the initial value. Until now it passed over a
+  capture the callback may not have, a plan's footprint that is unregistered or another process's, a
+  sealed or otherwise refused destination of a lease, and an initial value that may not cross to a
+  callback; the program failed at its first use with an element. Those now signal the same error as
+  over one element: `BoundaryViolation`, `InvalidFootprint`, `OwnershipError`, `RegionSealed`,
+  `BorrowConflict`. A program that relied on it lends the captured storage in its plan, registers
+  the footprint before the operation, or does not run the operation when there is nothing to do. The
+  recursive builder of §4.22.11 runs unchanged.
+- **`parallelCollectTransfer:` allocates its result collection in the selected allocation domain and
+  is refused where that cannot hold the units** (§11.9.9; ADR-018 F.5): under a selected shared
+  region or explicit allocation lease with `BoundaryViolation`, in a sealed region with
+  `RegionSealed`, in one that was handed over with `OwnershipError`, in one lent as a whole with
+  `AccessSuspended`; before any callback runs, and over an empty input too. Until now the collection
+  was made in the invoker's home region whatever was selected. Write
+  `workspace allocateDuring: [ items parallelCollectTransfer: … ]` with a region of your own, or
+  `parallelCollect:` where the results are meant for the shared region or the lease's owner.
+- **A child forked into a scope that is cancelled already does not begin** (§8.2, §10.5;
+  F-34.3-411, F-34.3-420, F-34.3-422, F-34.3-423; ADR-018's amendment). The fork is accepted as
+  before, and the child settles as cancelled. In 0.9.2 it began and ended at its first send, so a
+  body without one, `[ 42 ]` or a store into a borrowed slot, ran to its end after a sibling had
+  failed, and its `value` answered. It signals `NoResult` now. A program that relied on this does
+  such work in the scope's body, or forks it before the child that may fail and reads its `value`
+  first.
+- **A region that is lent as a whole takes no allocation** (§4.12.2, §4.15.4 to §4.15.6; ADR-018's
+  amendment for lent regions; F-34.3-263 to F-34.3-266). Under `allocateDuring:`, an allocation into
+  a region whose `wholeRegionFootprint` is lent signals `AccessSuspended` before anything is
+  allocated. 0.9.2 allocated. An exclusive borrow leaves the allocation to its holder, a read-only
+  borrow to nobody. In a shared region this holds for every process, whoever lent it. The selection
+  stays in force, and allocation works again once the borrow has returned. Lend a range or a
+  subregion where the region must grow meanwhile, or allocate before lending.
+- **An exception is never a member of a selected region** (§4.12.2, §4.14.5, §4.21.4; F-34.3-255 to
+  F-34.3-262). An exception made or copied inside `allocateDuring:` belongs to the process that made
+  it, as blocks and their variables do, also while an owned region accepts allocations. So
+  `TransferResult build: [ ZeroDivide new ]` ends in `BoundaryViolation`, and so does the transfer
+  of a region in which an object refers to such an exception; 0.9.2 transferred it. Return or store
+  a value in its place: the exception's `messageText`, its class's name or its description
+  (`FailureDescription of:`). What the exception's `initialize` allocates besides it still goes to
+  the selected region.
+- **A sealed region may be selected** (§4.12.2, §4.17.1; F-34.3-257, F-34.3-259). `allocateDuring:`
+  on a region that a transfer unit seals runs its block, and each allocation in it signals
+  `RegionSealed`. It signalled `RegionSealed` at once. A program that uses the refusal to learn
+  whether a region is sealed sends `isSealed`.
+- **An empty footprint overlaps nothing** (§4.13.4, §4.16.3; F-34.3-235, F-34.3-236). A range of
+  length 0 is registered inside another registered range, and lent beside the object that holds it,
+  where 0.9.2 signalled `InvalidFootprint`; the same holds for a subregion without members. In turn
+  one such footprint named for two children, one of them exclusively, is refused with
+  `InvalidFootprint` like any other duplicate, where 0.9.2 accepted it: register one for each.
+  `basicResize:` signals `BorrowConflict` where it would invalidate an empty range that is lent.
+- **The sender chain of a parallel callback ends at the callback** (§28.1; F-34.3-598). The new text
+  shows no runtime machinery in the chain. In a callback of `parallelCollect:`, `parallelDo:` or a
+  parallel reduction, `thisContext sender` answers `nil`, as it does in a future, a task and a fork;
+  in 0.9.2 it answered a context of the method in which the runtime starts the callback.
+- **A process-local rule that reads its own binding ends** (§6.4; F-34.3-498). The read signals
+  `RecursiveInitialization`; the rule evaluated itself again without end. A rule that stores into its
+  own binding decides its value (F-34.3-499): `value:` in the rule stands, and what the rule answers
+  is dropped, where it replaced the stored value.
+- **A block of another process that contains a `^` is refused before its first statement**
+  (§6.8.11; F-34.3-519). It is a block found in storage, such as one a settled child left in its
+  result. `CannotReturn` was signalled at the `^`, after the statements before it had run, and not at
+  all where the `^` was not reached. Write the block without `^`, or hand over a safe callable.
+  `asSafeCallableUnder:` and the `under:` plans take no snapshot of such a block's cells any more:
+  `InvalidCapture`, since only its creator may read them (F-34.3-522).
+- **A block in the storage of a returned allocation lease is refused** (§4.21.9, §6.8.11) with
+  `OwnershipError`, as every other object there. A block that a settled child of the holder had left
+  there still ran.
+- **A size limit counts what a value is, not how it was built** (§1.4, §19.8; ADR-016's amendment;
+  F-34.3-358 to F-34.3-367). The limits of a failure description, and the `#nodes` and `#bytes` of an
+  export projection, count each distinct value once, with its fields or its contents, however many
+  paths reach it and whether its occurrences are shared or were built separately. Two values that are
+  `==` are treated alike, and a value within the limits arrives whole. What a program sees differently:
+  - *A number counts its bits*, eight to a byte, rounded up, under a projection's `#bytes` too, where it
+    counted nothing. One that does not fit is left out or described as a whole, marked truncated, and
+    never shortened. A projection with a tight `#bytes` needs a few more.
+  - *A payload holds 65536 nodes and 16 MiB in all.* A value the program had completed before a
+    transaction was not counted at all, one the aborted attempt had completed to 4096 nodes. A
+    `#completedValue` field beyond them is omitted, and the description is descriptive, truncated and
+    omitted: export a larger value through a projection or a reference to shared storage.
+  - *A completed value described field by field* is described once at each depth below an object, and
+    its occurrences there share the description. A shared identity object is described at each
+    occurrence, as before.
+- **The depth of a value is no limit at a boundary** (§1.4). A value that holds identity references which
+  may cross was refused with `BoundaryViolation` beyond 64 levels or 65536 parts. It crosses now, however
+  deep.
+- **`manytalk test` scales its limits from 16,000 methods on** (ADR-011), no longer from 12,000, which the
+  kernel's own image has passed. An image with more methods than 12,000 so has up to a quarter less of the
+  step budget and of the time limit than before, unless its classes, more than 1,000, decide. Give
+  `--timeout` where a test needs longer.
+
+### Fixed
+
+- **Under `--level0` and `--level0=broad` a process that waits no longer waits for itself** (§26.3;
+  ADR-022's amendment of H.3). While a send ran ahead on a helper, its process could come to a cell or
+  an object that a transaction had lent, and waited for it. If the send was to signal, and the handler
+  to let the transaction go on, neither came: `[ 'abc' copyFrom: 5 to: 9. lent at: 1 ] on:
+  SubscriptOutOfBounds do: [ :e | flag at: 1 put: 1 ]` stood still. Under `--level0=broad` a write to
+  shared storage before such a wait was not published while it lasted. Now what ran ahead is settled
+  before the process waits. A fault of its own, repaired with it: under `--level0=broad` `at:` of a
+  shared cell that a transaction had lent took its place in the queue in the middle of what ran ahead
+  (ADR-028 I.1). It settles that first now, as every other access that has to wait did.
+- **Under `--level0` a loop without end no longer hides the signal of a send before it** (§26.3;
+  ADR-022's amendment of H.3). `[ 'abc' copyFrom: 5 to: 9. [ true ] whileTrue ] on:
+  SubscriptOutOfBounds do: [ … ]` answers the handler's value without the flag, since the copy
+  signals before the loop begins. With it the copy ran ahead on a helper and the loop never asked
+  for its result, so a task that ran it never ended. Now a process asks after about 260 000 of its
+  own steps at the latest. `--level0=broad` was not affected.
+- **Under `--level0` and `--level0=broad` a process no longer ends with an error it would not meet
+  without the flag** (§21.4, §25.4; ADR-022's amendment of C.8). While a send ran ahead on a helper,
+  the statements after it could come to a fatal error, such as an allocation beyond every limit,
+  although the send was to signal: `[ 'abc' copyFrom: 5 to: 9. Array new: SmallInteger maxVal ] on:
+  SubscriptOutOfBounds do: [ … ]` ended the process instead of answering the handler's value. The
+  heap could also lack room only because Level 0 kept an array that the program had let go. Such an
+  error now goes back to the send, which runs in its place; an error of the program itself is met
+  again and ends the process as before. Under `--level0=broad` what the process wrote to shared
+  storage before it is now published.
+- **`RuntimeDiagnostics levelZero` no longer ends a program that asks while others run ahead** (§31;
+  ADR-022's amendment of N.3). In 0.9.3 and before, under `--parallel` with `--level0` or
+  `--level0=broad`, the runtime could rarely stop with `value fits a SmallInteger` when a process
+  read these counts while attempts of other processes began and ended: the program ended, or the
+  process that asked never went on and could not be cancelled. The web tools read them too, for the
+  views Processes and System. The count of live attempts could come out below 0 for a moment. It is
+  now 0 then, and may otherwise be off by the attempts that began or ended meanwhile.
+- **A `#boundedSequence` of a failure is an Array, not any object with fields** (§19.11.4; ADR-016's
+  amendment). An exception whose escape schema declares a field so could hold an Interval, a Point, an
+  Association or a read-only object of the runtime there. The failure arrived typed, with an Array of
+  the object's internal fields in its place: `1 to: 5 by: 2` as `#(1 5 2)`. Such a field now violates
+  its declaration, as a mutable Array did before. The failure arrives as a `TransactionFailure` or an
+  `IndependentFailure` whose `description` lacks the field and answers true to `isOmitted`. Give the field
+  an array literal or a read-only Array: `(1 to: 5 by: 2) asArray asReadOnlyCopy`. For one value that
+  is no sequence declare `#completedValue`. In an export projection the object is described as in a
+  `#projection` field.
+- **The specifications of temporary footprints are Arrays** (§4.23.3, §4.23.4; ADR-018 C.7).
+  `temporaryDisjointRangesOf:specifications:` read any object with fields as a pair, and only the first
+  two of them: `{ 2 to: 4 }` gave a range of four elements from 2 on, and `{ #(2 3 9) }` passed. These
+  now signal `InvalidFootprint`, as does anything but an Array for the specifications themselves and for
+  the indices of `temporarySlotsOf:indices:`. Write `{ { 2. 3 } }` or `#(#(2 3))`.
+- **An export projection reads the elements of a collection from an Array only** (ADR-016). An ordered
+  collection, a set or a dictionary whose internal array was replaced by another object, which reflection
+  alone can do, was described with that object's fields as its elements. It is now described without
+  elements, as any layout is that the encoder does not recognise.
+- **A process that ends without claiming a transfer result cancels its producer** (§4.20.2, §4.20.4;
+  ADR-011's amendment), as `TransferReceiver >> abandon` always did. The producer used to run to its
+  end for a result nobody could claim, and one that waited for something that never came stayed for
+  good; 0.9.2 named this as a known limit. Now it is asked to cancel when the receiving process
+  returns, fails or is cancelled. Its cleanup blocks run, and the end of the receiving process does
+  not wait for them. A receiver that a turn of an actor creates ends with the turn, and a request in
+  transfer mode is cancelled when its sender ends. **What to write instead**, where the work must be
+  done although nobody claims its result: claim it before the process ends, or start the work in an
+  ordinary `future` or `Task execute:`, which nobody's end cancels.
+- **An imitated protocol object carries nothing across a boundary** (§28.2, §8.11.1; ADR-011's
+  amendment). A boundary let every instance of a protocol class pass, a `Future`, an `Outcome` or a
+  `SharedReference` that a program had made itself with `basicNew` too, and with it any reference the
+  program had put into it: to another process, into shared storage, to an actor. The receiver of a
+  transfer unit could take the reference out of it; what it named stayed protected, and an access to it
+  signaled `OwnershipError`. Such an object is its maker's own storage and is refused with
+  `BoundaryViolation`, as any other is. So is an `Outcome` or a `FailureDescription` that the runtime
+  made and that holds an object of its reader's, such as the outcome of a scoped child whose result may
+  not cross itself.
+- **An exception does not change owner with a region** (§4.17.4; ADR-011's amendment). A structured
+  child allocates in the region it was given, and what it leaves there may hold a block, a context or
+  an exception of its own. A transfer of the region was refused for the first two and accepted for the
+  third, as a result and as an actor's input. It is refused with `BoundaryViolation` now, before
+  anything moves, where the transferred root reaches the exception. `FailureDescription of:` answers a
+  description that can be transferred.
+- **A range specification the holder of a lease may not read is an `OwnershipError`** (§4.11.4,
+  §4.23.4), the pair `{ first. count }` like the Array of them. The pair was reported as an
+  `InvalidFootprint`, as if it were malformed.
+- **The failure of a nested operation is told with the failures below it, inside a transaction too**
+  (§19.11.9, §27.6.6; F-34.3-383; ADR-020's amendment). When a callback of a parallel collection in a
+  transaction failed because a collection inside it had failed, `failures` of the outer
+  `CollectionFailure` had an entry for the inner one without `causes`, and nothing said that a failure
+  was missing. The inner failures are its causes now, as outside a transaction. The same holds for
+  the `description` of the `TransactionFailure` that a failed collection or reduction leaves
+  behind. They are kept within the limits of one payload and 1024 failures, the nearest levels first;
+  a description that lost some answers true to `isTruncated`. So does now the description of a
+  structured failure that retains fewer failures than there were, in a process's outcome too.
+- **A failure without a schema keeps its name through every transaction it leaves** (§19.8; ADR-019 L.6).
+  An `ApplicationError` that has no escape schema arrives as a `TransactionFailure` with the tag
+  `#ApplicationError` and the description of the exception. When it left a closed child and then the
+  transaction around it, a second `TransactionFailure` came out that described the first: its tag was
+  `#TransactionFailure`, and with two children the name of the class was gone. After a forwarded
+  `Notification` its origin was `#error` instead of `#nonError`, so without a handler outside it ended the
+  process. Now the tag, the reason, the origin and the description are those of the first crossing after
+  any number of them; where the memory for reporting runs out at a later one, the tag and the origin
+  still are. An `IndependentFailure` keeps the description it carries in the same way. `lapsedOffer` is
+  the offer made at the last boundary, or nil; what the exception itself offered is in `description
+  lapsedOffer` (§19.12.11).
+- **An exception with a deeply shared value leaves a transaction as itself** (§1.4, §19.3). The export
+  copied a part once for each path to it, so that a value of thirteen shared levels, built in the
+  transaction, exceeded the limit and the program received a `TransactionFailure` in place of its own
+  exception.
+- **A transaction no longer holds both a refused access and the same access made** (§3.4.1, §4.14.2,
+  §16.3; ADR-019's amendment on refusals and grants; F-34.3-245, -246, -249 to -253, -453, -454). A
+  transaction that handled `AccessSuspended` and tried the access again in the same attempt succeeded
+  once the borrow had returned, and committed both. Now the return begins the transaction again, and
+  the new run does not meet the refusal. The same holds for `OwnershipError` where the authority
+  comes back, for an allocation into a lent region, for a borrow or a plan of `under:` that met
+  `BorrowConflict`, and for everything the transaction does after the refusal that places it after
+  the return. A program that waited in the handler (`e retry` after a `yield`) still ends, but its block
+  runs from the start again; `awaitAt:` and `awaitAt:put:` say directly that it waits.
+- **A transaction is not established while a borrow suspends what it read or wrote** (the same
+  sections). A transaction could read a slot of a shared region's object before another process
+  borrowed the region exclusively, read a flag that process set, and commit while the borrow was
+  live. It now runs again and meets the borrow. The same holds for a transaction that allocated into a
+  shared region before the whole region was lent.
+- **A transaction completes beside a process that keeps writing next to its data** (§16.8.2; ADR-019's
+  amendment on the bound on discards; F-34.3-429, F-34.3-431, F-34.3-432). ManyTalk detects conflicts in
+  a ByteBuffer eight bytes at a time, and every change of code counts as one. So a transaction whose own
+  data nobody touched could be discarded again and again, for as long as another process wrote a
+  neighbouring byte or installed methods. So could one that lends a storage on more than once while
+  others keep writing it. Now at most 32 attempts are lost that way, one more for each doubling of the
+  block's length beyond 65 536 steps, and a few more that a program can count
+  (`docs/architecture/transactions.md`, "The bound on discards"). After 16 the transaction holds back
+  whoever causes it, for a moment, and everybody else goes on; after 32 it runs alone. **While it runs
+  alone all other processes stand still.** If the pause was too short for its block, they go on for as
+  many steps, and the next one is twice as long. So a block that computes for long is better split, or
+  its computation done before the transaction. A process held back shows the wait kind `#precedence` in
+  `RuntimeDiagnostics processes`. A transaction that others really interfere with has no such promise
+  (§16.8.4), as before.
+- **The holder of an allocation lease can signal an exception that a settled child left in the lease's
+  storage** (§4.21.9; F-34.3-505). `signal` was refused with `BoundaryViolation`. Such an exception,
+  and one that a process borrows exclusively, names no context: its `signalContext` is nil.
+- **An identity object is never equal to a value, and `~=` is always the negation of `=`** (§1.7.4,
+  §28.3; ADR-004's last amendment). What a program sees differently:
+  - The `=` method of an identity class runs between two identity objects alone. With a value on
+    either side — a number, a String, a Symbol, `nil`, `true`, an instance of a `#kind : #value`
+    class — `=` answers false and no method runs. In 0.9.2 the method ran where its object was the
+    receiver, so `wrapper = 42` could be true while `42 = wrapper` was false. A class that is to
+    compare with a value offers a selector of its own (`equalsText:`), or answers a value that is
+    then compared (`wrapper contents = 42`).
+  - `~=` negates the answer of the receiver's own `=`, through `super` and `perform:` too. A class
+    can no longer define `~=`, nor `==`, `~~` and `identityHash`: the compilers refuse the source in
+    every class, `Object` included, and `addSelector:withMethod:` signals `ProtectedSemanticsError`. A
+    class that defined `~=` drops the method; the negation of its `=` is what a send answers. Where
+    `=` answers neither `true` nor `false`, `~=` signals an `Error` that says so, where `Message not
+    understood: not` came before. The negation of an inherited `=` is `(super = other) not`.
+  - `Object` defines none of the six comparing selectors any more. `IdentityObject` holds the defaults
+    of `=` and `hash`; the others are operations of the runtime, as `=` and `hash` of a value are.
+    `canUnderstand:` and `respondsTo:` answer true for them; `includesSelector:`, `selectors`,
+    `allSelectors`, `lookupSelector:` and `compiledMethodAt:` find no method, so `Object >> #==` signals
+    `KeyNotFound`. A tool asks `Behavior protects: aSymbol in: aClass`. An extension that defines `=` or
+    `hash` on `Object`, `ValueObject` or a class below it is refused, at a build too.
+- **The primitives `identityEqual` and `identityHash` are gone** (ADR-004's last amendment). A method
+  that names one of them still compiles, but its primitive always fails, as every name does that the
+  runtime does not know: the statements below the pragma run. In place of `<primitive:
+  #identityEqual>` send `==`; in place of `<primitive: #identityHash>` send `identityHash`, or name
+  `semanticHash` in a `hash` method of an identity class, which answers the same number.
+- **`Warning signal:` works inside a region that refuses allocations** (§4.14.5, §4.17.1). Its
+  default action writes the warning and resumes. In a sealed region it ended in `RegionSealed`.
+- **The guides in `docs/programming-model/` say what the runtime does.** Corrected: what a child
+  allocates without an allocation plan (example 2), the observer that is cancelled before it has begun
+  (5), the error that a refused write in a future arrives as, and compound updates (11), and the
+  omissions of an escape schema beside a literal (17). New: where a literal crosses a boundary that an
+  Array does not (9, 18), and that a region lent as a whole is not selected around the operation.
+- **A schedule script no longer loses the cancellation of a transactional collection's owner** (§8.9). When
+  the script held the owner at one of its checkpoints after the last callback had settled, a request made
+  there was consumed, and the collection answered its result.
+- **With `--low-latency` a child's allocations charge the quota above it** (§27.6.3, §4.22.2;
+  ADR-037 B.1, ADR-018 A9.3). A child of a lease's holder allocates in a default lease beneath that
+  lease and charges its quota. With `--low-latency` its objects up to 8 KiB were placed in the
+  process-local young space and charged nothing: a child under a quota of 100 words allocated 1000
+  without `ResourceExhausted`. Now the objects of a process beneath a quota go where they are
+  charged, which takes longer; every other process allocates as before. In 0.9.3 and before.
+- **A copy that is refused takes nothing from a lease's quota** (§28.2; ADR-018 C.6). A
+  `shallowCopy` or `copy` under an allocation lease that ends with `BoundaryViolation` creates no
+  object, but was charged like one: with a quota of 100 words, eight refused copies of a ten-element
+  Array used the lease up. The same held for the buffer that a `StringBuilder` of a shared region is
+  not allowed to grow into. In 0.9.3 and before.
+- **`TransferUnit define:` for a region that was handed over signals `OwnershipError`** (§4.17.5),
+  as every other use of the former owner's region does. While the new owner had not dissolved the
+  unit, it signalled `RegionSealed`, which now tells the owner alone that the region is sealed. In
+  0.9.3 and before.
+- **An empty description of a failure prints as any object** (§28.2).
+  `FailureDescription basicNew printString` signalled `MessageNotUnderstood`, and so did
+  `ProjectedDescription basicNew printString`: the runtime alone fills these objects, and one made by
+  `basicNew` has nil in every field. In 0.9.3 and before.
+- **A claim that met the failure of its producer on another processor core** (§4.19.3; ADR-011, "Handle
+  publication"). The recipient reads the state of its `TransferReceiver` without a lock once the
+  endpoint has settled, and nothing ordered that reading after the settlement's writes. The recipient
+  could have found the endpoint settled and its state still pending. `claim` would then have signalled
+  `OwnershipError` instead of the failure of the producer. A test with two threads over the receiver alone
+  shows the old state. No program has been seen to meet it: 900,000 claims in 0.9.2, each about the time
+  its producer failed, met none. In 0.9.3 and before.
+- **Processes go on running while another one waits for its output to be read** (§27.2; ADR-011's
+  amendment on a host call and the queue behind its caller). With several workers, a program whose
+  output went to a full pipe held up more than the process that wrote. If every other worker had a
+  process that never waits, the processes queued on the writer's worker stood until somebody read the
+  pipe: two of eight tasks that only called `Processor yield` waited 4.6 seconds in a run whose output
+  was not read for 5 seconds. The same held for writing to the change journal and to files under a
+  sources root, for the reports of unhandled errors, and, when every thread for such calls is taken, for
+  the clock, for random bytes and for opening a listener or closing a connection. Now the other workers
+  take those processes over; "Known limits" names what still holds them up. In 0.9.3 and before.
+- **`asFloat` of a Fraction and of a ScaledDecimal answers the nearest Float**, as its comment said.
+  It divided the numerator's Float by the denominator's, three roundings:
+  `(9007199254740995 / 3) asFloat` was 3002399751580332.0 and is 3002399751580331.5. Where a part was
+  beyond the range of a Float the answer could be far off:
+  `((10 raisedTo: 400) + 1 / (10 raisedTo: 400)) asFloat` was not a number and is 1.0. `sqrt`, `ln`,
+  the arithmetic of a Fraction with a Float and `ieeeEquals:`, `ieeeLessThan:` and `ieeeLessOrEqual:`
+  convert with it, so their answers can change; `=`, `hash` and `<` are exact and do not. In 0.9.3 and
+  before too.
+- **Nobody fails any more beside the commit of a very large transaction** (§3.4, §16.3; ADR-019's
+  amendment on holds). A commit publishes all writes of its transaction in one step. With some ten
+  million written slots of shared objects, before 0.9.3 with about 250,000, that step took longer
+  than others were ready to wait, under the parallel executor, whatever shared object they used. An
+  ordinary read, and one in a transaction, signalled `SubscriptOutOfBounds` for a valid index, a
+  write `Improper store into indexable object`. An older transaction that came to its own commit
+  meanwhile ended its process with a fatal error (`vmFault`), without its handlers and cleanups; the
+  main process ended the run. Now each of them waits until the commit is through. 0.9.3 named this as
+  a known limit.
+  - **What stays:** whoever starts such a transaction holds the others up. While it commits, an
+    access to a slot of a shared object waits, an ordinary read as well; from about 250,000 written
+    slots on, whichever object it is. The worker of a process that waits runs nothing else
+    meanwhile, and a cancellation is delivered afterwards. The more it has written, the longer that
+    takes; several smaller transactions hold nobody up for long. The cells of a `SharedStorage` and
+    the `var` bindings have locks of their own.
+- **A thread that panics inside a commit ends the runtime's process**, with a line on standard
+  error. Until now it ended alone and left locked what the commit held. Nothing else would be right:
+  released, the locks would show others a part of the transaction; kept, they would hold the others
+  up for ever. No such panic is known.
+- **An image in which a cell of a shared storage is locked is refused** at the load, as damaged.
 
 ### Known limits
 
-Found while 0.9.3 was being tested, in 0.9.2 as well; 0.9.3's release page names them:
-- **With either form of `--level0`, a process that waits for something a transaction has lent can wait
-  for ever, if a message before it was to signal** (§2.6, ADR-028), until somebody cancels its task.
-  Whoever waits for what its handler would have done goes on waiting. Without the option, the default,
-  the handler runs.
-- **With either form of `--level0` and several workers, asking for Level 0's counts can end the
-  program** (§21.6; ADR-022 N.1), or leave the process that asks without an end, which a cancellation
-  does not change. `RuntimeDiagnostics levelZero` asks for them, and so does the System view of the web
-  tools. It is rare: another process has to start and end an attempt in the instant in which the counts
-  are added up. Without the option, the default, and with one worker it can't happen.
+In 0.9.3 and before too:
+- **A worker can still hold up the processes in its queue while every other worker is busy** (§27.2):
+  during one long computation in the runtime, such as the product of two very large integers; during
+  a call when no other worker is free of such calls, with `--workers 1` for example; and while `serve`
+  and `mcp` do their own work between two turns of the program. And a garbage collection waits for a call
+  that reads the clock, asks for random bytes, opens a listener, closes a connection, or writes to the
+  change journal or to a file under a sources root: if one comes while such a call hangs, every process
+  stands still until the call returns. Ordinary network traffic, accepting, reading and writing, holds up
+  no worker and no collection.
 
 ## [0.9.3] - 2026-12-25
 

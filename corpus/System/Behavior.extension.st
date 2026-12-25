@@ -21,9 +21,8 @@ Behavior class >> in: aBehavior addSelector: aSymbol withMethod: aCompiledMethod
 	privateIn:addSelector:withMethod:, which runs privateAddSelector:withMethod:'s row on aBehavior
 	without a message to it): rejected with InvalidArgument unless aBehavior is the class
 	aCompiledMethod was compiled for or a subclass of it (D141), with ProtectedSemanticsError when
-	aSymbol is a protected semantic operation of a value class or, since the administrator's
-	decision D190, == or ~~ in any class but Object, and with TransactionEffectError
-	inside a transaction, before any effect and any announcement. Once installed, the change is
+	aSymbol is ==, ~~, ~= or identityHash, in any class, or = or hash in Object or a class of the
+	value branch (§1.7.4), and with TransactionEffectError inside a transaction, before any effect and any announcement. Once installed, the change is
 	announced to SystemChangeNotifier (ADR-014 §5, ADR-017 J) as #methodAdded, or #methodChanged
 	when the selector had a method; the record names the method installed (ADR-035 J.9, slice
 	WS-MC1a) and, since slice WS-MV1 (ADR-035 K.2: every code change announces itself, J.9's
@@ -103,11 +102,11 @@ Behavior class >> primDefine: aClassDefinition [
 { #category : #'*System' }
 Behavior class >> nameInDefinition: aClassDefinition [
 	"The #name a ClassDefinition — key -> value Associations or { key. value } pairs — gives, as a Symbol, or nil (slice WS-MV3b: the name an evaluation's declaration would take)."
-	(aClassDefinition isKindOf: Array) ifFalse: [ ^ nil ].
+	aClassDefinition isArray ifFalse: [ ^ nil ].
 	aClassDefinition do: [ :each |
 		(each isKindOf: Association)
 			ifTrue: [ each key == #name ifTrue: [ ^ (each value isKindOf: String) ifTrue: [ each value asSymbol ] ifFalse: [ nil ] ] ]
-			ifFalse: [ ((each isKindOf: Array) and: [ each size = 2 and: [ (each at: 1) == #name ] ]) ifTrue: [
+			ifFalse: [ (each isArray and: [ each size = 2 and: [ (each at: 1) == #name ] ]) ifTrue: [
 				^ ((each at: 2) isKindOf: String) ifTrue: [ (each at: 2) asSymbol ] ifFalse: [ nil ] ] ] ].
 	^ nil
 ]

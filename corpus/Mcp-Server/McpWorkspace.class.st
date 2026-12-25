@@ -282,7 +282,7 @@ McpWorkspace >> noteStillRunning: anObject [
 { #category : #requests }
 McpWorkspace >> hasGivenUp: aPid [
 	"Whether the session said of the process aPid that it was asked to stop and still ran (noteStillRunning:) — in a reply's text, so its shape is looked at."
-	^ (stillRunning isKindOf: Array) and: [ stillRunning anySatisfy: [ :each | (each isKindOf: Dictionary) and: [ (each at: 'pid' ifAbsent: [ nil ]) = aPid ] ] ]
+	^ stillRunning isArray and: [ stillRunning anySatisfy: [ :each | (each isKindOf: Dictionary) and: [ (each at: 'pid' ifAbsent: [ nil ]) = aPid ] ] ]
 ]
 
 

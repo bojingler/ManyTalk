@@ -43,7 +43,7 @@ TesseraGroupTest >> testTheDecisiveTest [
 	self assert: (self outboxAt: second) size = 1 description: 'one shipment instruction'.
 	sold := self submit: (self attempt: #sellOneFor: with: #('order-b') token: 'order-b' session: bob attempt: 1) at: second.
 	self assert: sold isRejected.
-	self assert: sold detail equals: #(#signal #TesseraSoldOut 'sold out').
+	self assert: sold detail equals: #(#signal #TesseraSoldOut 'sold out') asArray.
 	(world request: #fault:at: withArguments: { { #restart. first } asReadOnlyCopy. self now } asReadOnlyCopy) observation value.
 	self runFor: 3000.
 	self assert: (self ask: #roles) size equals: 3.

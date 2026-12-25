@@ -25,7 +25,7 @@ TesseraSimulationTest >> testADamagedEntryStopsTheNodeUntilItIsRebuiltWithItsVot
 	self assert: store rebuild equals: 1.
 	self deny: store isStopped.
 	self assert: store lastIndex equals: 0.
-	self assert: store termAndVote = #(3 2) description: 'a rebuilt voter keeps the vote it cast'.
+	self assert: store termAndVote = #(3 2) asArray description: 'a rebuilt voter keeps the vote it cast'.
 	store damageVote.
 	self should: [ store termAndVote ] raise: TesseraLogFault.
 	self should: [ store rebuild ] raise: TesseraStoreRefused.
@@ -59,7 +59,7 @@ TesseraSimulationTest >> testEventsComeInTheOrderOfTheirTimeThenOfTheirArrival [
 	self assert: q nextTime equals: 1.
 	out := OrderedCollection new.
 	[ q isEmpty ] whileFalse: [ out add: q next last ].
-	self assert: out asArray equals: #(#a #b #c #d).
+	self assert: out asArray equals: #(#a #b #c #d) asArray.
 	self assert: q nextTime isNil
 ]
 
@@ -88,7 +88,7 @@ TesseraSimulationTest >> testTheStoreKeepsWhatItAcknowledgedThroughACrash [
 	self assert: store lastIndex equals: 2.
 	self assert: store lastTerm equals: 1.
 	self assert: ((store entriesFrom: 1) collect: [ :each | each payload ]) asArray equals: { #[1 2 3]. #[4] }.
-	self assert: store termAndVote equals: #(2 3).
+	self assert: store termAndVote equals: #(2 3) asArray.
 	self assert: store used equals: 4.
 	store truncateFrom: 2 by: #second.
 	self assert: store lastIndex equals: 1
@@ -142,7 +142,7 @@ TesseraSimulationTest >> testAStoreKeepsACopyPerHome [
 	store attach: 1.
 	1 to: 6 do: [ :i | store append: (self entry: i term: 1 payload: #[1]) by: 1 ].
 	store homes: #(2 1).
-	self assert: store homes asArray equals: #(1 2).
+	self assert: store homes asArray equals: #(1 2) asArray.
 	store putCheckpoint: #[1 1] home: 1 cut: 5 by: 1.
 	self assert: store coveredCut isNil.
 	self assert: (store compactThrough: 4 by: 1) equals: 0.
@@ -152,17 +152,17 @@ TesseraSimulationTest >> testAStoreKeepsACopyPerHome [
 	self assert: (store compactThrough: 3 by: 1) equals: 3.
 	self assert: store used equals: 8.
 	self assert: store snapshotCut equals: 3.
-	self assert: (store snapshotCopies collect: [ :each | each first ]) asArray equals: #(1 2).
+	self assert: (store snapshotCopies collect: [ :each | each first ]) asArray equals: #(1 2) asArray.
 	self should: [ store checkpointManifest ] raise: Error.
 	other := TesseraMemoryStore node: 2 quota: 10000.
 	other attach: 1.
 	1 to: 2 do: [ :i | other append: (self entry: i term: 1 payload: #[1]) by: 1 ].
 	other putCheckpoint: #[9] home: 3 cut: 1 by: 1.
 	manifests := other installSnapshot: store snapshotCopies cut: 3 term: 1 by: 1.
-	self assert: (manifests collect: [ :each | each first ]) asArray equals: #(1 2).
+	self assert: (manifests collect: [ :each | each first ]) asArray equals: #(1 2) asArray.
 	self assert: other base equals: 3.
 	self assert: other lastIndex equals: 3.
-	self assert: other checkpointHomes asArray equals: #(1 2).
+	self assert: other checkpointHomes asArray equals: #(1 2) asArray.
 	self assert: (other checkpointBytesOf: 2) equals: #[2 2 2].
 	store damageCheckpointOf: 2.
 	self should: [ store coveredCut ] raise: TesseraLogFault.

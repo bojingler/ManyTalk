@@ -19,6 +19,14 @@ F.6): the structured-outcome rows of §34.3 that collections and reductions carr
 - F-34.3-079 ('empty structured operations distinguishing pending requests from accepted
   cancellation'): an empty collection, reduction or scope succeeds while a cancellation request
   is masked and pending, and delivers the request when it is deliverable.
+- F-34.3-405 and F-34.3-406: the result of a combining invocation that its consumer may not receive
+  fails the producer; the consumer settles as cancelled without running. In a transaction the
+  parent's handler finds an established sibling's writes and none of the producer's.
+  (F-34.3-407, the failure of an operand's delivery, is in ConformanceStructuredExhaustionTest.)
+- F-34.3-408 and F-34.3-410 (§11.2 'Empty input', §12.3): an operation over empty input rejects what
+  the same operation over one element rejects, a capture or an initial value. So it does a plan's
+  footprint, position or destination: two tests without an ID, since F-34.3-409 asks for an answer
+  plan as well (§19.12.6).
 
 F-34.3-067's cancelled future belongs to a task the test cancelled (cancelledFuture). The
 cancellation-only rows cancel the operation's invoker itself while a callback holds: since the
@@ -161,7 +169,41 @@ ConformanceCollectionTest >> testCancellationOnlyCollectAnswersNothingAndSignals
 	invoker cancel.
 	self settle: invoker observation.
 	self assert: invoker observation isCancelled.
-	self assert: #(#holding #unwound) equals: (self entriesOf: log)
+	self assert: #(#holding #unwound) asArray equals: (self entriesOf: log)
+]
+
+{ #category : #tests }
+ConformanceCollectionTest >> testACollectionsFailureEndsACancelledInvoker [
+	<conforms: 'F-34.3-427'>
+	| log invoker failure |
+	"§8.9: the invoker waits for its operation when its cancellation is accepted, which cancels the
+	invocation that holds; that one fails in its cleanup. The operation's failure is selected: the
+	invoker's handler, established before the acceptance, does not run, its cleanup does, and it
+	ends as the CollectionFailure, which contains the invocation's failure and retains the
+	cancellation."
+	log := self newLog.
+	invoker := Task execute: [
+		[ [ #(1 2 3) parallelCollect: [ :each |
+			each = 2 ifTrue: [
+				[ ConformanceStructuredCase logEntry: #holding in: log.
+				  ConformanceStructuredCase spinUntilCancelled ]
+					ensure: [ Error signal: 'the callback' ] ].
+			each * 10 ] ]
+				ensure: [ ConformanceStructuredCase logEntry: #unwound in: log ] ]
+			on: CollectionFailure
+			do: [ :e |
+				ConformanceStructuredCase logEntry: #failureSignalled in: log.
+				e return: nil ].
+		ConformanceStructuredCase logEntry: #wentOn in: log ].
+	self waitUntil: [ (self entriesOf: log) includes: #holding ].
+	invoker cancel.
+	self settle: invoker observation.
+	self assert: #(#holding #unwound) asArray equals: (self entriesOf: log).
+	self assert: invoker observation awaitOutcome isFailed.
+	failure := invoker observation awaitOutcome failureDescription.
+	self assert: #CollectionFailure equals: failure className.
+	self assert: 'the callback' equals: failure causes first messageText.
+	self assert: failure retainsCancellation
 ]
 
 { #category : #tests }
@@ -192,7 +234,7 @@ ConformanceCollectionTest >> testCancellationOnlyDoNeverReportsSuccess [
 	invoker cancel.
 	self settle: invoker observation.
 	self assert: invoker observation isCancelled.
-	self assert: #(#holding #unwound) equals: (self entriesOf: log)
+	self assert: #(#holding #unwound) asArray equals: (self entriesOf: log)
 ]
 
 { #category : #tests }
@@ -299,4 +341,254 @@ ConformanceCollectionTest >> testEmptyOperationsDeliverADeliverableRequest [
 		self settle: task observation.
 		self assert: task observation isCancelled.
 		self assert: (handoff at: 2) isNil ]
+]
+
+{ #category : #support }
+ConformanceCollectionTest class >> operations [
+	"The operations of §11.2 that answer without a transfer, each a block over the input, the
+	callback — of one argument, or of two for a reduction — and the plan."
+	^ {
+		#collect -> [ :input :one :two :plan | input parallelCollect: one under: plan ].
+		#do -> [ :input :one :two :plan | input parallelDo: one under: plan ].
+		#fixedTree -> [ :input :one :two :plan | input parallelReduceFixed: two initial: 7 under: plan ].
+		#associative -> [ :input :one :two :plan | input parallelReduce: two initial: 7 under: plan ] }
+]
+
+{ #category : #support }
+ConformanceCollectionTest >> outcomesOver: anArray under: aPlan log: aLog [
+	"What each of the operations signals over anArray under aPlan (faultOf:), in their order; every
+	callback logs its run in aLog."
+	^ (self class operations collect: [ :each |
+		self class faultOf: [
+			each value
+				valueWithArguments: {
+					anArray.
+					[ :item | ConformanceStructuredCase logEntry: #ran in: aLog. item ].
+					[ :left :right | ConformanceStructuredCase logEntry: #ran in: aLog. left ].
+					aPlan } ] ]) asArray
+]
+
+{ #category : #tests }
+ConformanceCollectionTest >> testAnInadmissibleCaptureIsRejectedOverEmptyInput [
+	<conforms: 'F-34.3-408'>
+	<expectsBoundaryRejection>
+	| owned log |
+	"§34.3 'parallelCollect:, parallelDo:, and parallelReduceFixed:initial: over an empty collection
+	with a block whose capture is inadmissible for a callback: each rejected as for a collection
+	with one element, no callback having run' (§11.2 'Empty input': the captured values are
+	snapshotted and validated as for an invocation of the operation; §6.8.3, §6.8.9). The callback
+	captures an OrderedCollection of the invoker, a snapshot of a mutable binding that holds one,
+	or the invoker itself through self: BoundaryViolation over #() as over #(1), for any receiver."
+	owned := OrderedCollection new.
+	log := self newLog.
+	{ #(). #(1). OrderedCollection new. 5 to: 1 } do: [ :input | | var held |
+		held := owned.
+		self assert: #BoundaryViolation equals: (self class faultOf: [
+			input parallelCollect: [ :each | ConformanceStructuredCase logEntry: owned size in: log ] ]).
+		self assert: #BoundaryViolation equals: (self class faultOf: [
+			input parallelDo: [ :each | ConformanceStructuredCase logEntry: owned size in: log ] ]).
+		self assert: #BoundaryViolation equals: (self class faultOf: [
+			input
+				parallelReduceFixed: [ :left :right | ConformanceStructuredCase logEntry: owned size in: log. left ]
+				initial: 7 ]).
+		self assert: #BoundaryViolation equals: (self class faultOf: [
+			input
+				parallelReduce: [ :left :right | ConformanceStructuredCase logEntry: owned size in: log. left ]
+				initial: 7 ]).
+		self assert: #BoundaryViolation equals: (self class faultOf: [
+			input parallelCollectTransfer: [ :each | TransferResult build: [ Array with: owned size ] ] ]).
+		self assert: #BoundaryViolation equals: (self class faultOf: [
+			input parallelDo: [ :each | ConformanceStructuredCase logEntry: held size in: log ] under: #(held) ]).
+		self assert: #BoundaryViolation equals: (self class faultOf: [
+			input parallelDo: [ :each | self log: each in: log ] ]) ].
+	self assert: (self entriesOf: log) isEmpty
+]
+
+{ #category : #tests }
+ConformanceCollectionTest >> testAnInvalidPlanIsRejectedOverEmptyInput [
+	<conforms: 'F-34.3-409'>
+	| region data range gone foreign sealed answering log before rejected |
+	"§34.3 'the same operations over an empty collection with an answer plan whose argument is
+	inadmissible for a child, and with an authority plan that names an invalid footprint or assigns a
+	grant to a position that does not exist: each rejected before returning, with no grant
+	established' (§19.12.6: an answer plan's arguments are validated for the child; §11.2 'Empty
+	input': the plan's registrations, the issuer's authority and its overlap restrictions are
+	validated, §4.16.3; a plan that assigns a grant to a position the input does not have is rejected;
+	§4.21.2: the destination of an allocation request). Every operation answers over #() what it answers over #(1): an unregistered
+	footprint InvalidFootprint in each assignment, the footprint of another process's region
+	OwnershipError, a footprint lent twice InvalidFootprint, a sealed destination RegionSealed, and
+	exclusiveEach: with one footprint more than the input has positions InvalidArgument, and an answer
+	plan that holds an Array of the issuer's BoundaryViolation, alone and beside a request. No callback
+	runs and no lease is left. A valid plan is accepted over #() as well."
+	region := OwnedRegion create.
+	data := region allocateDuring: [ Array new: 2 ].
+	range := region registerRangeOf: data from: 1 length: 2.
+	gone := region registerRangeOf: (region allocateDuring: [ Array new: 1 ]) from: 1 length: 1.
+	region unregister: gone.
+	foreign := [ OwnedRegion create control wholeRegionFootprint ] future value.
+	sealed := OwnedRegion create.
+	TransferUnit define: sealed.
+	answering := AnswerPlan on: ZeroDivide choose: #use with: { Array new: 1 }.
+	log := self newLog.
+	before := self liveLeasesOf: self ledgerFootprint.
+	rejected := {
+		(BorrowRequest exclusive: gone) -> #InvalidFootprint.
+		(BorrowRequest readOnly: gone) -> #InvalidFootprint.
+		(BorrowRequest sequential: gone) -> #InvalidFootprint.
+		(BorrowRequest exclusive: foreign) -> #OwnershipError.
+		(BorrowRequest readOnly: foreign) -> #OwnershipError.
+		((BorrowRequest exclusive: range) , (BorrowRequest readOnly: range)) -> #InvalidFootprint.
+		(AllocationRequest into: sealed named: #growth) -> #RegionSealed.
+		answering -> #BoundaryViolation.
+		((BorrowRequest exclusive: range) , answering) -> #BoundaryViolation }.
+	rejected do: [ :each |
+		#(#() #(1)) do: [ :input |
+			(self outcomesOver: input under: each key log: log) do: [ :outcome |
+				self assert: each value equals: outcome ] ] ].
+	#(#() #(1)) do: [ :input |
+		(self
+			outcomesOver: input
+			under: (BorrowRequest exclusiveEach: ((0 to: input size) collect: [ :i | range ]) asArray)
+			log: log) do: [ :outcome | self assert: #InvalidArgument equals: outcome ] ].
+	self assert: (self entriesOf: log) isEmpty.
+	self assert: before equals: (self liveLeasesOf: self ledgerFootprint).
+	{ BorrowRequest exclusive: range.
+	  BorrowRequest readOnly: range.
+	  BorrowRequest sequential: range.
+	  BorrowRequest exclusiveEach: #().
+	  AllocationRequest into: region named: #growth.
+	  AllocationRequest private } do: [ :plan |
+		self assert: #(#ok #ok #ok #ok) asArray equals: (self outcomesOver: #() under: plan log: log) ].
+	self assert: (self entriesOf: log) isEmpty.
+	self assert: before equals: (self liveLeasesOf: self ledgerFootprint).
+	data at: 1 put: #owner.
+	self assert: #owner equals: (data at: 1)
+]
+
+{ #category : #tests }
+ConformanceCollectionTest >> testARequestThroughANondelegableLeaseIsRejectedOverEmptyInput [
+	| region log |
+	"§11.2 'Empty input' as in testAnInvalidPlanIsRejectedOverEmptyInput (the issuer's authority; §4.22.2: a nondelegable lease permits no descendant lease): a child
+	requests a descendant of its nondelegable lease, over #() and over #(1): OwnershipError. Through
+	a delegable lease the empty collection answers."
+	region := OwnedRegion create.
+	log := self newLog.
+	{ (AllocationRequest into: region named: #growth) nondelegable. AllocationRequest into: region named: #growth } do: [ :request |
+		TaskScope run: [ :scope |
+			scope
+				fork: [ :authority | | growth |
+					growth := authority allocationNamed: #growth.
+					#(#() #(1)) do: [ :input |
+						ConformanceStructuredCase
+							logEntry: (ConformanceStructuredCase faultOf: [
+								input parallelCollect: [ :i :a | i ] under: (AllocationRequest fromLease: growth named: #growth) ])
+							in: log ] ]
+				under: request.
+			scope join ] ].
+	self assert: #(#OwnershipError #OwnershipError #ok #ok) asArray equals: (self entriesOf: log)
+]
+
+{ #category : #tests }
+ConformanceCollectionTest >> testTheInitialValueIsValidatedOverEmptyInput [
+	<conforms: 'F-34.3-410'>
+	| log initial script |
+	"§34.3 'parallelReduceFixed:initial: over an empty collection: an initial that is inadmissible as
+	a leaf operand rejected, and an admissible initial answered itself, no combining invocation and
+	no logical process having been created' (§11.2, §12.3, §12.6, §12.7): an OrderedCollection of the
+	invoker crosses to no combining invocation, so it is BoundaryViolation over #() as over #(1), in
+	both contracts. A SharedStorage is answered itself. The script's trace starts with it: no
+	operation has reached its admission and no invocation has started, as the reduction over #(1)
+	then does."
+	log := self newLog.
+	{ #(). #(1). OrderedCollection new } do: [ :input |
+		self assert: #BoundaryViolation equals: (self class faultOf: [
+			input
+				parallelReduceFixed: [ :left :right | ConformanceStructuredCase logEntry: #ran in: log. 1 ]
+				initial: OrderedCollection new ]).
+		self assert: #BoundaryViolation equals: (self class faultOf: [
+			input
+				parallelReduce: [ :left :right | ConformanceStructuredCase logEntry: #ran in: log. 1 ]
+				initial: OrderedCollection new ]) ].
+	initial := SharedStorage size: 1 initial: 0.
+	script := ScheduleScript named: #emptyReduction.
+	script checkpoint: #emptyInputAnswered.
+	self runSchedule: script during: [
+		self assert: initial == (#() parallelReduceFixed: [ :left :right | ConformanceStructuredCase logEntry: #ran in: log. left ] initial: initial).
+		self assert: initial == (#() parallelReduce: [ :left :right | ConformanceStructuredCase logEntry: #ran in: log. left ] initial: initial).
+		Checkpoint reach: #emptyInputAnswered.
+		self assert: #(0 0) asArray equals: (self arrivalsAt: #(#collectionBeforeAdmission #callbackStarted)).
+		self assert: (self entriesOf: log) isEmpty.
+		self assert: initial == (#(1) parallelReduceFixed: [ :left :right | left ] initial: initial).
+		self assert: #(1 1) asArray equals: (self arrivalsAt: #(#collectionBeforeAdmission #callbackStarted)) ]
+]
+
+{ #category : #support }
+ConformanceCollectionTest >> arrivalsAt: anArray [
+	"How often each checkpoint in anArray was reached since the script was installed."
+	| trace |
+	trace := RuntimeDiagnostics checkpointTrace.
+	^ (anArray collect: [ :name | trace count: [ :each | each == name ] ]) asArray
+]
+
+{ #category : #tests }
+ConformanceCollectionTest >> testAnInadmissibleOperandFailsItsProducer [
+	<conforms: 'F-34.3-405'>
+	| cells failure |
+	"§34.3 'a combining invocation returning a result inadmissible for the invocation that consumes
+	it: the producing invocation failing with a safe boundary failure, the consuming invocation
+	settling as cancelled without running, and the reduction signaling failure with that one
+	combining failure' (§12.6 with its example, §12.7): over the leaves 0, 1, 2, 3 the node (0 1)
+	answers a mutable OrderedCollection, which may not cross to the root node. The reduction fails
+	with one combining failure, at the node's position 1, and no operation-level failure; the root
+	node has not run and is the cancellation the failure retains. What the producer published
+	outside a transaction remains."
+	cells := SharedStorage size: 2 initial: #none.
+	failure := [ #(1 2 3)
+		parallelReduceFixed: [ :left :right |
+			left = 0
+				ifTrue: [ cells at: 1 put: #ran. OrderedCollection new ]
+				ifFalse: [
+					left = 2
+						ifTrue: [ 5 ]
+						ifFalse: [ cells at: 2 put: #ran. 6 ] ] ]
+		initial: 0 ]
+		on: ReductionFailure
+		do: [ :f | f return: f ].
+	self assert: #fixedTree equals: failure kind.
+	self assert: #(1) asArray equals: failure positions.
+	self assert: #BoundaryViolation equals: failure failures first className.
+	self assert: failure operationFailures isEmpty.
+	self assert: failure cancellation notNil.
+	self assert: #ran equals: (cells at: 1).
+	self assert: #none equals: (cells at: 2)
+]
+
+{ #category : #tests }
+ConformanceCollectionTest >> testParentRecoveryFindsTheEstablishedSiblingOfAnInadmissibleOperand [
+	<conforms: 'F-34.3-406'>
+	| cells seen |
+	"§34.3 'the same reduction inside a transaction with a recovering parent handler: the producing
+	invocation's writes absent, an established sibling's writes present, and no write of the
+	consuming invocation' (§12.6 'Parent recovery finds', §16.7.8, §20.4): the outcomes are
+	established in left-to-right postorder, so the node (0 1) is an established success when the
+	node (2 3) answers the inadmissible operand. The handler in the transaction body reads the
+	first node's write and neither of the others, and the commit publishes the same."
+	cells := SharedStorage size: 3 initial: #none.
+	seen := Transaction atomic: [
+		| failure |
+		failure := [ #(1 2 3)
+			parallelReduceFixed: [ :left :right |
+				left = 0
+					ifTrue: [ cells at: 1 put: #written. 1 ]
+					ifFalse: [
+						left = 2
+							ifTrue: [ cells at: 2 put: #written. OrderedCollection new ]
+							ifFalse: [ cells at: 3 put: #written. 6 ] ] ]
+			initial: 0 ]
+			on: ReductionFailure
+			do: [ :f | f return: f ].
+		{ failure positions first. failure positions size. failure failures first className. failure operationFailures size.
+		  cells at: 1. cells at: 2. cells at: 3 } ].
+	self assert: { 2. 1. #BoundaryViolation. 0. #written. #none. #none } equals: seen.
+	self assert: #(#written #none #none) asArray equals: ((1 to: 3) collect: [ :i | cells at: i ]) asArray
 ]

@@ -146,6 +146,6 @@ TesseraSessionCompactionTest >> testClosedSessionsCompactToMarkersWithTheirDispo
 	self assert: ((content at: 21) collect: [ :each | each first ]) asArray equals: { bob session. carol session }.
 	self assert: (content at: 22) size equals: 2.
 	self assert: (content at: 28) isEmpty description: 'no retired range outside certified coverage'.
-	self assert: ((content at: 13) collect: [ :each | (each at: 2) utf8Decoded ]) asArray equals: #('pending').
+	self assert: ((content at: 13) collect: [ :each | (each at: 2) utf8Decoded ]) asArray equals: #('pending') asArray.
 	self assert: self digests asSet size equals: 1
 ]

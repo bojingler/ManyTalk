@@ -221,7 +221,7 @@ SharedCacheTest >> testADeferredFillPublishesWithTheCommitAndAnAbortDropsIt [
 			seen ] future ] value: cache readOnly reference.
 		seenOutside := observer value.
 		inside := filler value ].
-	self assert: #(7 7 true 7) equals: inside.
+	self assert: #(7 7 true 7) asArray equals: inside.
 	self assert: #absent equals: seenOutside.
 	self assert: 7 equals: (cache at: #k ifAbsent: [ #none ]).
 	self assert: 7 equals: ([ :reference | [ (SharedCache on: reference) at: #k ifAbsent: [ #none ] ] future ] value: cache readOnly reference) value.

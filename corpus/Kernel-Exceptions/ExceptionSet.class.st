@@ -22,6 +22,18 @@ ExceptionSet >> handles: anException [
 	^ selectors anySatisfy: [ :each | each handles: anException ]
 ]
 
+{ #category : #accessing }
+ExceptionSet >> exceptionClasses [
+	"My members in order, those of the sets among them in their place, as an Array."
+	| classes |
+	classes := OrderedCollection new.
+	(selectors ifNil: [ #() ]) do: [ :each |
+		(each isMemberOf: ExceptionSet)
+			ifTrue: [ classes addAll: each exceptionClasses ]
+			ifFalse: [ classes add: each ] ].
+	^ classes asArray
+]
+
 { #category : #'handler selection' }
 ExceptionSet >> , anotherExceptionSelector [
 	^ self class new setSelectors: (selectors copyWith: anotherExceptionSelector)

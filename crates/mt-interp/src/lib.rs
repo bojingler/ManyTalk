@@ -40,7 +40,8 @@
 //!   its address (ADR-026 B.5 as amended, the administrator's decision D153), and since slice
 //!   WS-M2 as many as the image's methods ask for (ADR-039 C.2; [`MethodCache`]).
 //! - **Primitive failure falls through** to the method body; a marker primitive
-//!   (`unwindMarker`, `handlerMarker`) always fails and stamps the activation with its marker.
+//!   (`unwindMarker`, `handlerMarker`, `restartMarker`, `planMarker`, `deliveryMarker`) always fails
+//!   and stamps the activation with its marker.
 //! - **The allocation path follows the selection for the program only** (ADR-018 C.2–C.3;
 //!   [`allocation`]). What the program allocates takes [`Interpreter::alloc_tag`] — under a
 //!   selected allocation lease its fresh storage —, what the runtime creates for the execution
@@ -166,10 +167,13 @@ pub mod actor_diagnostics;
 pub mod actor_persistence;
 pub mod actors;
 pub mod allocation;
+mod answer_plans;
 pub mod blocks;
 pub mod capture;
+pub mod channels;
 pub mod class_order;
 mod compiled_code;
+pub mod declarations;
 pub mod defaults;
 pub mod exec;
 pub mod executor;
@@ -192,10 +196,16 @@ pub use level0::Level0Form;
 pub mod local_grants;
 // ADR-037 (slice WS-Y3): the process-local young space's route, freezes, escapes and checks.
 mod local_route;
+pub mod offers;
 pub mod placeholders;
 mod plans;
 pub mod primitives;
+mod progress;
+#[cfg(debug_assertions)]
+#[doc(hidden)]
+pub use progress::in_appends;
 pub mod retirement;
+pub mod rules;
 pub mod runtime;
 pub mod send;
 pub mod structured;
@@ -213,7 +223,7 @@ use mt_core::layout::special_objects;
 use mt_core::{ClassIndex, Oop, WorkerId};
 use mt_heap::{AllocError, Heap, Roots, Visit};
 use mt_ledger::{Capacities, CountingGovernor, Ledger};
-use mt_process::{Process, Termination, WaitReason};
+use mt_process::{Process, ProcessKind, Termination, WaitReason};
 use mt_sched::{Mode, Scheduler};
 use mt_values::{KnownClasses, Values};
 
@@ -224,7 +234,7 @@ pub use primitives::{
     PrimCall, PrimResult, PrimitiveEntry, PrimitiveRegistry, SequentialLending, TxClass,
     primitive_table,
 };
-pub use runtime::{AllocFault, KnownSelectors};
+pub use runtime::{AllocFault, KnownSelectors, publish_receiver_slot};
 pub use send::{
     METHOD_CACHE_SETS_MAX, METHOD_CACHE_SETS_MIN, MethodCache, method_cache_sets_allowed,
     method_cache_sets_for,
@@ -235,7 +245,7 @@ pub use traits::{
     EscapeSchemaSpec, ExportProjectionSpec, Host, HostCaller, HostError, IntegerOp, NullHost,
     SchemaDefault, StubBigIntegers, StubValues, ValueSemantics,
 };
-pub use transactions::{Arming, Export, ReservationSite, TxHooks};
+pub use transactions::{Abandoned, Arming, Export, ReservationSite, TxHooks};
 
 /// The default speculation window (ADR-020 J.2; D35, stream default 11; slice WS-F4.2): 16
 /// positions past a family's frontier may run ahead as candidates — the drivers' claim chunk,
@@ -333,6 +343,15 @@ pub enum VmError {
     /// lexical cell (§6.8.1, §6.8.11; ADR-018 A9.1): refused before its body begins, and the send
     /// signals `OwnershipError` in the evaluating process.
     ForeignEnvironment,
+    /// The activation of a block another process created, which contains a lexical non-local
+    /// return, in it or in a block nested in it (§6.8.11; ADR-018 A9.1): refused before its body
+    /// begins, whether the return would be reached or not, and the send signals `CannotReturn` in
+    /// the evaluating process.
+    ForeignReturn,
+    /// The activation of a block another process created, which lies in the fresh storage of an
+    /// allocation lease that the evaluating process has returned (§4.21.9; ADR-018 B.6): refused
+    /// before its body begins, and the send signals `OwnershipError`.
+    ReturnedStorage,
     /// The activation of a closure over a block or an outer context the runtime did not make
     /// (slice WS-K34; §28.2, §28.3): a `BlockClosure basicNew:`, refused before anything is read
     /// through it; the block primitives fail into their method bodies. Since slice WS-K40 also a
@@ -392,6 +411,12 @@ impl std::fmt::Display for VmError {
             }
             VmError::ForeignEnvironment => f.write_str(
                 "a block created by another process whose environment holds a mutable cell",
+            ),
+            VmError::ForeignReturn => {
+                f.write_str("a block created by another process that contains a non-local return")
+            }
+            VmError::ReturnedStorage => f.write_str(
+                "a block of another process in the storage of a returned allocation lease",
             ),
             VmError::ForgedClosure => {
                 f.write_str("a closure over a block or a context the runtime did not make")
@@ -564,7 +589,7 @@ pub struct World {
     /// The session's attempt counter (ADR-019 A.1): every attempt of a transaction, a retry
     /// included, draws a fresh id from it, starting at `AttemptId::FIRST` (`TxLocked(0)` is the
     /// ordinary writer's pseudo-attempt). Drawn by WS-T1.1's entry and WS-T1.2's retry.
-    next_attempt: AtomicU64,
+    next_attempt: Arc<mt_core::AttemptIds>,
     /// The speculation window (ADR-020 J.2; `--speculation-window N`): how many positions past a
     /// family's frontier may run ahead as candidates — position `q` is ready once `q ≤ frontier +
     /// window` —, [`DEFAULT_SPECULATION_WINDOW`] unless the session sets it before anything runs;
@@ -796,13 +821,15 @@ impl World {
     /// A fresh world over an image without a method: Level 0's predictor tables at their floor
     /// ([`level0_predictor::Level0Sizes::FLOOR`]).
     pub fn new() -> World {
-        World::for_methods(0)
+        World::for_methods(0, Arc::default())
     }
 
     /// A fresh world over an image of `methods` methods, which `Interpreter::new` counts: Level
     /// 0's predictor tables have their sizes ([`level0_predictor::Level0Sizes::for_methods`];
     /// slice WS-K82), and the count goes on ([`image_methods`](Self::image_methods)).
-    pub(crate) fn for_methods(methods: usize) -> World {
+    /// `attempts` is the counter that the session's authority tables read
+    /// ([`SharedTables::attempts`]).
+    pub(crate) fn for_methods(methods: usize, attempts: Arc<mt_core::AttemptIds>) -> World {
         let sizes = level0_predictor::Level0Sizes::for_methods(methods);
         let world = World {
             code_epoch: AtomicU64::new(0),
@@ -818,7 +845,7 @@ impl World {
             retirement: retirement::RetirementState::default(),
             sequential: Mutex::new(HashMap::new()),
             sequential_count: AtomicUsize::new(0),
-            next_attempt: AtomicU64::new(mt_core::AttemptId::FIRST.0),
+            next_attempt: attempts,
             speculation_window: AtomicU32::new(DEFAULT_SPECULATION_WINDOW),
             families: Mutex::new(HashMap::new()),
             family_count: AtomicUsize::new(0),
@@ -848,8 +875,7 @@ impl World {
     /// starts at `AttemptId::FIRST`. `None` once `AttemptId::LIMIT`, the orec payload, is reached
     /// — after 2⁶⁰ attempts, which no session reaches; an entry then fails as an exhaustion.
     pub fn next_attempt_id(&self) -> Option<mt_core::AttemptId> {
-        let id = mt_core::AttemptId(self.next_attempt.fetch_add(1, Ordering::Relaxed));
-        id.is_valid().then_some(id)
+        self.next_attempt.draw()
     }
 
     /// The session's speculation window (ADR-020 J.2): how many positions past a family's
@@ -1126,10 +1152,7 @@ impl World {
     /// so no visit rebuilds anything (ADR-034 A.5).
     pub fn trace(&self, _visit: Visit, visitor: &mut dyn FnMut(&mut Oop)) {
         for step in lock(&self.outcomes).values_mut() {
-            match step {
-                Step::Done(v) | Step::Terminated(Termination::Unhandled(v)) => visitor(v),
-                _ => {}
-            }
+            executor::trace_raw(step, visitor);
         }
         for pending in lock(&self.pending_settlements).values_mut() {
             pending.trace(visitor);
@@ -1209,6 +1232,8 @@ pub struct Interpreter {
     pub(crate) scratch: Vec<Oop>,
     /// Oops an embedder keeps alive across runs (its handles), traced with the interpreter.
     pinned: Vec<Oop>,
+    /// The values of the failure export under way ([`Interpreter::exported`]), traced likewise.
+    exported: ExportedValues,
     /// Processes a host holds outside the scheduler (tests stepping a process themselves);
     /// traced as roots so their stacks survive collections triggered by the running process.
     parked: Vec<Process>,
@@ -1308,12 +1333,14 @@ impl Interpreter {
         host: Box<dyn Host + Send>,
     ) -> Interpreter {
         let methods = level0_predictor::image_methods(heap);
+        let authority = Arc::new(SharedTables::new());
+        let attempts = authority.attempts();
         let mut interp = Interpreter::over(
             heap,
-            Arc::new(SharedTables::new()),
+            authority,
             Arc::new(Scheduler::new(Mode::Reference { seed: 1 })),
             Arc::new(Ledger::new(Capacities::default())),
-            Arc::new(World::for_methods(methods)),
+            Arc::new(World::for_methods(methods, attempts)),
             PrimitiveRegistry::default(),
             None,
             None,
@@ -1414,6 +1441,7 @@ impl Interpreter {
             well_known: Vec::new(),
             scratch: Vec::new(),
             pinned: Vec::new(),
+            exported: ExportedValues::default(),
             parked: Vec::new(),
             known: None,
             cache,
@@ -1784,7 +1812,9 @@ impl Interpreter {
         // starts unmasked, as a fresh process does. Slice WS-L1.1 found the leak: `manytalk
         // test` re-arms the process that ran `selector:` for `runCase`, which therefore ran
         // masked — never a Level 0 candidate (ADR-022 C.1 item 3), and deaf to a cancellation.
+        // So did a cancellation's transfer that ended it (§8.1).
         process.cancel.mask_depth = 0;
+        process.cancel.forget_acceptance();
         match self.send(heap, process, selector, args.len(), None) {
             // An entry send that enters an attempt goes on in its mode at the next step
             // (ADR-019 C.1: `run_for` and `step` dispatch on `Process.txn`).
@@ -1863,8 +1893,8 @@ impl Interpreter {
             }
         }
         loop {
-            let step = if process.kind.is_shell() {
-                self.run_speculative(heap, process, &mut left)
+            let step = if process.kind != ProcessKind::Logical {
+                self.run_unusual(heap, process, &mut left)
             } else if process.txn.is_some() {
                 // ADR-019 B.12 as amended for ADR-T01 H3 (TESSERA): a live step limit clamps
                 // the steps `run_in_attempt` is given — one load and one compare without one.
@@ -1879,7 +1909,7 @@ impl Interpreter {
                 // `--low-latency` the quantum runs `Plain`'s on twin, interpreted or compiled —
                 // one test of the heap's switch per dispatch, never one per store; out of line,
                 // so that the off twins' arms below keep their code.
-                self.run_low_latency(heap, process, &mut left)
+                self.run_low_latency::<transactions::PlainLowLatency>(heap, process, &mut left)
             } else if self.world.jit() {
                 // ADR-036 B.1, D.1 (slice WS-J1a): with the session's JIT on, the `Plain` quantum
                 // runs in `run_jit`, compiled code where it can; one test of the session's flag.
@@ -1997,16 +2027,21 @@ impl Interpreter {
     /// where the quantum ends with the process inside an attempt (an `atomic:` begun in it,
     /// interpreted or compiled), the domain freezes first (D.3; RV-Y2's condition (a)).
     #[inline(never)]
-    fn run_low_latency(&mut self, heap: &mut Heap, process: &mut Process, left: &mut u32) -> Step {
+    fn run_low_latency<M: transactions::Mode>(
+        &mut self,
+        heap: &mut Heap,
+        process: &mut Process,
+        left: &mut u32,
+    ) -> Step {
         LOW_LATENCY_QUANTA.fetch_add(1, Ordering::Relaxed);
         let outer = heap.local_attached();
         if outer != Some(process.pid) {
             heap.local_attach(process.pid);
         }
         let step = if self.world.jit() {
-            self.run_jit::<transactions::PlainLowLatency>(heap, process, left)
+            self.run_jit::<M>(heap, process, left)
         } else {
-            self.run_mode::<transactions::PlainLowLatency>(heap, process, left)
+            self.run_mode::<M>(heap, process, left)
         };
         if process.txn.is_some() && !heap.local_quiet() {
             self.local_collect(heap, process, Some(mt_heap::FreezeCause::Attempt));
@@ -2018,6 +2053,26 @@ impl Interpreter {
             }
         }
         step
+    }
+
+    /// The steps of a process that is not simply a logical one, out of line: a speculative
+    /// attempt's shell, or a write-once rule's evaluation (§4.9.5), in the attempt's mode inside a
+    /// transaction and in [`rules::InRule`] outside one, under Level 0 too, where it issues no
+    /// attempt: the primitive that began it is a barrier (ADR-022 E.1).
+    #[inline(never)]
+    fn run_unusual(&mut self, heap: &mut Heap, process: &mut Process, left: &mut u32) -> Step {
+        use rules::InRule;
+        if process.kind.is_shell() {
+            self.run_speculative(heap, process, left)
+        } else if process.txn.is_some() {
+            self.run_in_attempt(heap, process, left)
+        } else if heap.low_latency() {
+            self.run_low_latency::<InRule<transactions::PlainLowLatency>>(heap, process, left)
+        } else if self.world.jit() && !self.world.level0() {
+            self.run_jit::<InRule<mt_authority::Plain>>(heap, process, left)
+        } else {
+            self.run_mode::<InRule<mt_authority::Plain>>(heap, process, left)
+        }
     }
 
     /// The steps of a speculative attempt's shell (ADR-022 C.4; [`transactions::Speculative`]),
@@ -2046,6 +2101,13 @@ impl Interpreter {
     /// wherever it is wired — the command line refuses it as a usage error, and this asserts it
     /// for any other wiring (a `World` given a Level 0 form over such a heap), one load per Level
     /// 0 quantum.
+    ///
+    /// An error the continuation meets while attempts live rewinds to the earliest live send, which
+    /// runs inline, in either form ([`level0_past_error`](Self::level0_past_error)): the error is
+    /// the process's only where the sends before it have their outcomes (§21.4, §25.4). And where a
+    /// quantum of the `Level0` mode ends with an attempt live, the bound of its life is asked
+    /// ([`level0_bound`](Self::level0_bound); §26.3), as the chain's is. A process that is about to
+    /// wait resolves its attempts first ([`level0_before_wait`](Self::level0_before_wait)).
     #[inline(never)]
     fn run_level0(&mut self, heap: &mut Heap, process: &mut Process, left: &mut u32) -> Step {
         assert!(
@@ -2070,9 +2132,21 @@ impl Interpreter {
             {
                 return bound;
             }
-            return step;
+            let step = self.level0_before_wait(heap, process, step);
+            return self.level0_past_error(heap, process, step);
         }
-        self.run_mode::<transactions::Level0>(heap, process, left)
+        let step = self.run_mode::<transactions::Level0>(heap, process, left);
+        if step == Step::Yield
+            && process
+                .level0
+                .as_ref()
+                .is_some_and(|table| table.live() != 0)
+            && let Some(bound) = self.level0_bound(heap, process)
+        {
+            return bound;
+        }
+        let step = self.level0_before_wait(heap, process, step);
+        self.level0_past_error(heap, process, step)
     }
 
     /// The steps of mode `M` (ADR-019 C.1), at most `left` of them: answers `Step::Yield` when
@@ -2123,6 +2197,12 @@ impl Interpreter {
                 }
                 exec::step::<transactions::InAttempt>(self, heap, process)
             }
+        } else if process.kind == ProcessKind::Rule {
+            if heap.low_latency() {
+                exec::step::<rules::InRule<transactions::PlainLowLatency>>(self, heap, process)
+            } else {
+                exec::step::<rules::InRule<mt_authority::Plain>>(self, heap, process)
+            }
         } else if self.world.level0() {
             // ADR-037 F.3 (WS-Y2's review, carried by slice WS-Y3): Level 0's modes have no on
             // twin, as `run_level0` asserts.
@@ -2131,11 +2211,13 @@ impl Interpreter {
                 "Level 0 with the process-local young space engaged (ADR-037 F.3, J.6)"
             );
             // ADR-028 B.5 (slice WS-L2.1): a process with an open chain steps in its mode.
-            if process.level0_chain_open() {
+            let step = if process.level0_chain_open() {
                 exec::step::<transactions::Level0Chain>(self, heap, process)
             } else {
                 exec::step::<transactions::Level0>(self, heap, process)
-            }
+            };
+            let step = self.level0_before_wait(heap, process, step);
+            self.level0_past_error(heap, process, step)
         } else if heap.low_latency() {
             // ADR-037 F.3 (slice WS-Y2): `Plain`'s on twin under `--low-latency`.
             exec::step::<transactions::PlainLowLatency>(self, heap, process)
@@ -2225,6 +2307,12 @@ impl Interpreter {
         {
             return Err(crate::runtime::AllocFault::HeapExhausted.into());
         }
+        // ADR-040 F.3 (the fault-injection build only): an allocation between the first rollback of
+        // a transfer out of a transaction and its arrival; the transfer makes none (F-34.3-689).
+        #[cfg(feature = "fault-injection")]
+        if mt_ledger::check_transferring(process.pid).is_err() {
+            return Err(crate::runtime::AllocFault::HeapExhausted.into());
+        }
         if !request.runtime {
             match process.authority.alloc_stack.last().copied() {
                 // A selected lease, or the default lease selected again with its quota (A9.4).
@@ -2294,6 +2382,8 @@ impl Interpreter {
     /// safepoint (ADR-002's quiescence, step 2). Its object and steps are not published
     /// (`Scheduler::publish_parked`): a wait outlasts rounds, and a collection moves the object
     /// before a later round would read it, so the diagnostics list the process without a name.
+    /// The processes queued behind this one on the worker run on the pool's other workers meanwhile
+    /// ([`in_operating_system`](Self::in_operating_system), §27.2).
     pub(crate) fn in_host<T>(
         &mut self,
         heap: &mut Heap,
@@ -2306,6 +2396,8 @@ impl Interpreter {
 
     /// [`in_host`](Self::in_host) with `roots` lent beside the interpreter. `call` gets the host
     /// alone: it has no heap to touch, and inside it the interpreter has no host.
+    /// A transaction that wants to run alone does not wait for the call either
+    /// ([`in_operating_system`](Self::in_operating_system)).
     pub(crate) fn in_host_rooted<T>(
         &mut self,
         heap: &mut Heap,
@@ -2321,14 +2413,18 @@ impl Interpreter {
                 self.1.trace(visit, visitor);
             }
         }
-        let mut host =
-            std::mem::replace(&mut self.host, Box::new(crate::traits::NullHost::default()));
-        let answer = {
-            let mut both = Both(roots, self);
-            heap.idle(&mut [&mut both], || call(host.as_mut()))
-        };
-        self.host = host;
-        answer
+        self.in_operating_system(|interp| {
+            let mut host = std::mem::replace(
+                &mut interp.host,
+                Box::new(crate::traits::NullHost::default()),
+            );
+            let answer = {
+                let mut both = Both(roots, interp);
+                heap.idle(&mut [&mut both], || call(host.as_mut()))
+            };
+            interp.host = host;
+            answer
+        })
     }
 
     /// The quiescence handshake of ADR-002 (ADR-011 A.2): the caller's process flushes its
@@ -2483,6 +2579,17 @@ impl Interpreter {
         &self.pinned
     }
 
+    /// The values of the failure export under way (`mt_facilities::failure`), empty outside one: no
+    /// export runs within another, since it sends no message.
+    pub fn exported(&self) -> &ExportedValues {
+        &self.exported
+    }
+
+    /// [`exported`](Self::exported), for the export to change.
+    pub fn exported_mut(&mut self) -> &mut ExportedValues {
+        &mut self.exported
+    }
+
     /// The image's privileged value classes (`runtime::known_classes`), `None` when one is
     /// missing; `scaled_decimal` is the `ScaledDecimal` the class table declares (D175).
     pub fn known_classes(&self) -> Option<&KnownClasses> {
@@ -2556,7 +2663,10 @@ impl Interpreter {
         selector: Oop,
     ) -> Result<Option<Oop>, VmError> {
         let found = self.lookup_cached(heap, class, selector)?;
-        Ok(found.map(|(method, _)| method))
+        // `identityHash` and a value's `hash` have no method (`Resolved::ProtectedHash`).
+        Ok(found
+            .map(|(method, _)| method)
+            .filter(|method| !method.is_null()))
     }
 
     /// `(hits, misses)` of the method cache since creation.
@@ -2666,6 +2776,21 @@ impl Interpreter {
             })
     }
 
+    /// Why nothing can resume `exception`, whatever its class answers (§18.3, §5.5.5): what it was
+    /// reconstructed at. A `TransactionFailure`, exactly that class, without a record is of the
+    /// boundary's kind, since the runtime creates it only there (ADR-019 L.6, L.7). Such an
+    /// exception has no standard restart.
+    pub(crate) fn refuses_resumption(&self, heap: &Heap, exception: Oop) -> Option<NonResumable> {
+        self.non_resumable_kind(exception).or_else(|| {
+            self.is_instance_of_well_known(
+                heap,
+                exception,
+                mt_core::layout::well_known_classes::TRANSACTION_FAILURE,
+            )
+            .then_some(NonResumable::Boundary)
+        })
+    }
+
     /// Whether `exception` was reconstructed — from a failure description or at an abort
     /// boundary — and is still recorded (the record lasts as long as the exception).
     pub fn is_non_resumable(&self, exception: Oop) -> bool {
@@ -2751,6 +2876,18 @@ impl Interpreter {
     }
 }
 
+/// The distinct values one description of a failure export works on, each once (§1.4). They hold
+/// their values like the interpreter's pinned oops, as roots of every collection.
+#[derive(Debug, Default)]
+pub struct ExportedValues {
+    /// What the description carries, counted under its limits, with a copy in the place of a value
+    /// that the rollback discards.
+    pub carried: mt_values::Representations,
+    /// The values it describes field by field, since they do not cross as themselves, and their
+    /// descriptions.
+    pub described: mt_values::Representations,
+}
+
 impl Roots for Interpreter {
     fn trace(&mut self, visit: Visit, visitor: &mut dyn FnMut(&mut Oop)) {
         visitor(&mut self.nil);
@@ -2760,6 +2897,8 @@ impl Roots for Interpreter {
         self.selectors.trace(visitor);
         self.scratch.iter_mut().for_each(&mut *visitor);
         self.pinned.iter_mut().for_each(&mut *visitor);
+        self.exported.carried.trace(visitor);
+        self.exported.described.trace(visitor);
         self.parked.iter_mut().for_each(|p| p.trace(visit, visitor));
         let mut symbols = self.outcome_symbols;
         for slot in symbols.slots() {

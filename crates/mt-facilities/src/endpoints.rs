@@ -20,7 +20,7 @@
 //! - `Pending | Ready → Abandoned`: [`abandon`] (§4.20.2) after `#abandonBeforeAcceptance` — a
 //!   `Ready` unit goes to managed discard (`AuthorityTables::discard`, counted in
 //!   `ledgerCounts`), a `Pending` producer gets a cancellation request; or the recipient's
-//!   termination (`Executor::abandon_endpoints_of`, §4.20.4).
+//!   termination, with the same two effects (`Executor::abandon_endpoints_of`, §4.20.4).
 //!
 //! Every transition writes the handle's `STATE` (and `RESULT`), so `state` is a plain read open
 //! to any holder (§4.18.4) and a terminal handle needs no record. A record lives until the
@@ -42,18 +42,27 @@
 //! lifecycle observations), refused by the effect gate before its function runs, so the trusted
 //! stores into a handle's `STATE`, `RESULT` and `ENDPOINT` never run inside an attempt; the debug
 //! check of `rt_set_slot` holds them to that.
+//!
+//! **The handle without the lock** (ADR-011, "Handle publication"). A settlement on another worker
+//! writes the handle under the endpoints' lock, which `state` does not take, nor whoever finds
+//! `ENDPOINT` cleared. Hence the release fence before every store of `STATE` and of `nil` into
+//! `ENDPOINT` ([`publish_receiver_slot`]) and the acquire fence behind the two loads
+//! ([`endpoint_of`], [`state`]).
 
 use std::sync::Arc;
+use std::sync::atomic::{Ordering, fence};
 
 use mt_authority::{Domain, Principal, RegionId, UnitId};
 use mt_core::layout::{transfer_receiver as tr, transfer_result, well_known_classes as w};
 use mt_core::{AllocationClass, EndpointIdx, FaultOperation, InjectionPoint, Oop, Pid, Tag};
 use mt_heap::{AllocRequest, Heap};
-use mt_interp::{Interpreter, PrimCall, PrimResult, VmError};
-use mt_ledger::{CancelOutcome, EndpointInit, EndpointState, Plan, Recipient};
+use mt_interp::{Interpreter, PrimCall, PrimResult, VmError, publish_receiver_slot};
+use mt_ledger::{CancelOutcome, Closing, EndpointInit, EndpointState, Plan, Recipient};
 use mt_process::{Process, WaitReason};
 
-use crate::futures::{deliver_failure, failure_payload, observe_cancelled_producer};
+use crate::futures::{
+    cancellation_payload, deliver_failure, failure_payload, observe_cancelled_producer,
+};
 use crate::support::{
     Out, fail, is_scheduled, is_well_known, or_nil, ret, rt_int, rt_set_slot, rt_slot,
     signal_named, signal_well_known, small,
@@ -72,11 +81,21 @@ fn is_recipient(heap: &Heap, receiver: Oop, process: &Process) -> bool {
     rt_int(heap, receiver, tr::RECIPIENT).is_ok_and(|p| p == mt_core::Pid(process.pid).as_small())
 }
 
-/// The endpoint record index of a receiver while its record lives.
+/// Whether the producer bound to `receiver` was created with an offer channel (§19.12.12), settled or
+/// not. Its supervising process is the recipient.
+fn is_supervised(heap: &Heap, receiver: Oop) -> bool {
+    rt_int(heap, receiver, tr::SUPERVISOR).is_ok()
+}
+
+/// The endpoint record index of a receiver while its record lives. `None` comes with the terminal
+/// `STATE` and its `RESULT` and `ORIGIN`, whichever worker settled the endpoint: the load has an
+/// acquire fence behind it, for the release before the store of `nil`
+/// ([`publish_receiver_slot`]; ADR-011, "Handle publication"). With an index the record is read under
+/// the endpoints' lock.
 fn endpoint_of(heap: &Heap, receiver: Oop) -> Option<EndpointIdx> {
-    rt_int(heap, receiver, tr::ENDPOINT)
-        .ok()
-        .and_then(EndpointIdx::unpack)
+    let idx = (rt_int(heap, receiver, tr::ENDPOINT).ok()).and_then(EndpointIdx::unpack);
+    fence(Ordering::Acquire);
+    idx
 }
 
 /// `TransferReceiver class >> new` (`transferReceiverCreate`; §4.18.1, ADR-011 C.4): a
@@ -141,6 +160,7 @@ pub fn receiver_create(
     rt_set_slot(heap, handle, tr::STATE, or_nil(interp, symbols.pending))?;
     rt_set_slot(heap, handle, tr::RESULT, nil)?;
     rt_set_slot(heap, handle, tr::ORIGIN, nil)?;
+    rt_set_slot(heap, handle, tr::SUPERVISOR, nil)?;
     // Acceptance: the record exists from here and the handle points at it.
     let idx = ledger.accept_endpoint(
         &mut reservation,
@@ -157,7 +177,9 @@ pub fn receiver_create(
     ret(handle)
 }
 
-/// `TransferReceiver >> state` (§4.18.4): the endpoint state Symbol, open to any holder.
+/// `TransferReceiver >> state` (§4.18.4): the endpoint state Symbol, open to any holder. Read with
+/// acquire ordering, as a future's: a holder that sees the endpoint settled sees what the producer
+/// did before.
 pub fn state(
     interp: &mut Interpreter,
     heap: &mut Heap,
@@ -168,7 +190,9 @@ pub fn state(
     if !is_receiver(interp, heap, receiver) {
         return fail();
     }
-    ret(rt_slot(heap, receiver, tr::STATE)?)
+    let state = rt_slot(heap, receiver, tr::STATE)?;
+    fence(Ordering::Acquire);
+    ret(state)
 }
 
 /// Frees the endpoint record unless it still waits for its producer — bound, before its
@@ -179,17 +203,16 @@ fn free_if_producer_settled(
     heap: &mut Heap,
     receiver: Oop,
     idx: EndpointIdx,
-) -> Result<(), VmError> {
+) {
     if interp.ledger.free_endpoint_once_settled(idx) {
-        let nil = interp.nil();
-        rt_set_slot(heap, receiver, tr::ENDPOINT, nil)?;
+        publish_receiver_slot(heap, receiver, tr::ENDPOINT, interp.nil());
     }
-    Ok(())
 }
 
 /// `TransferReceiver >> privateClaim` (`transferClaim`; §4.19, ADR-011 C.4). Recipient only
 /// (the body signals `OwnershipError`); forbidden in a transaction (`TransactionEffectError`).
-/// `Pending` parks (`WaitReason::Claim`); `Ready` claims after `#claimBeforeAcceptance`;
+/// `Pending` parks (`WaitReason::Claim`), or fails into the body where the recipient supervises the
+/// producer: the body delivers its offers ([`await_offer`]); `Ready` claims after `#claimBeforeAcceptance`;
 /// `Claimed` signals `AlreadyClaimed`, `Abandoned` `TransferAbandoned`, `Failed` the producer's
 /// safe failure, `Cancelled` delivers cancellation (§4.19.3).
 pub fn claim(
@@ -213,7 +236,7 @@ pub fn claim(
             .with_endpoint(idx, |r| (r.state(), r.region, r.unit, r.root));
         match record {
             Some((EndpointState::Pending, ..)) => {
-                if !is_scheduled(interp, process) {
+                if !is_scheduled(interp, process) || is_supervised(heap, receiver) {
                     return fail();
                 }
                 if interp.ledger.push_endpoint_waiter(idx, Pid(process.pid)) {
@@ -276,6 +299,84 @@ pub fn claim(
     fail()
 }
 
+/// `TransferReceiver >> privateAwaitOffer: aBoolean` (`endpointAwaitOffer`; §19.12.12, ADR-041 K):
+/// waits until the bound producer offers restarts or its endpoint has left `Pending`, whichever is
+/// first, and answers the `LiveOffer`. With `true`, for `awaitOutcomeOrOffer`, any pending offer is
+/// answered, and at a `Failed` or `Cancelled` endpoint its description; with `false`, for the wait of
+/// `claim`, an offer whose condition the process is handling is left out. `nil` otherwise. The
+/// endpoint's state is not changed.
+///
+/// `OwnershipError`, before anything is observed, for every process but the recipient that created the
+/// producer with an offer channel, also when the producer has settled.
+pub fn await_offer(
+    interp: &mut Interpreter,
+    heap: &mut Heap,
+    process: &mut Process,
+    call: &PrimCall,
+) -> Out {
+    let receiver = call.receiver(process);
+    if call.arity != 1 || !is_receiver(interp, heap, receiver) || !is_scheduled(interp, process) {
+        return fail();
+    }
+    let as_data = call.arg(process, 0) == interp.boolean(true);
+    if !is_recipient(heap, receiver, process) || !is_supervised(heap, receiver) {
+        return signal_well_known(
+            interp,
+            heap,
+            process,
+            call,
+            w::OWNERSHIP_ERROR,
+            if as_data {
+                "only the process that created the producer with an offer channel waits for its \
+                 offers (§19.12.9)"
+            } else {
+                "only the recipient of a transfer receiver may claim its result"
+            },
+        );
+    }
+    // Read again where the endpoint leaves `Pending` between the reads (ADR-011 A.2).
+    while let Some(idx) = endpoint_of(heap, receiver) {
+        let Some((EndpointState::Pending, channel)) =
+            interp.ledger.with_endpoint(idx, |r| (r.state(), r.channel))
+        else {
+            break;
+        };
+        if let Some(channel) = channel {
+            let handled = if as_data {
+                Vec::new()
+            } else {
+                interp.handled_offers(heap, process)
+            };
+            if let Some(offer) = interp.ledger.next_offer(channel, None, &handled, true) {
+                let live = interp.new_live_offer(heap, process, offer)?;
+                return ret(live);
+            }
+        }
+        // Once: a posting wakes the process without taking it from the list.
+        if interp
+            .ledger
+            .push_endpoint_waiter_once(idx, Pid(process.pid))
+        {
+            return Ok(PrimResult::Park(WaitReason::Claim(idx)));
+        }
+    }
+    if !as_data {
+        return ret(interp.nil());
+    }
+    let symbols = interp.outcome_symbols();
+    let state = rt_slot(heap, receiver, tr::STATE)?;
+    if state == symbols.failed {
+        let description = failure_payload(interp, heap, process, receiver, tr::RESULT, tr::ORIGIN)?;
+        return ret(description);
+    }
+    if state == symbols.cancelled {
+        let description =
+            cancellation_payload(interp, heap, process, receiver, tr::RESULT, tr::ORIGIN)?;
+        return ret(description);
+    }
+    ret(interp.nil())
+}
+
 /// Claim acceptance (§4.19.2): `#claimBeforeAcceptance`, then — indivisibly — the unit leaves
 /// escrow into the recipient's domain, the caches are flushed, the record and the handle become
 /// `Claimed` with the root as `RESULT`, and the root is answered. The record is freed here, or
@@ -316,22 +417,22 @@ fn claim_ready(
     let symbols = interp.outcome_symbols();
     let mut root = Oop::NULL;
     interp.ledger.with_endpoint_mut(idx, |r| {
-        r.state.store(
-            EndpointState::Claimed as u8,
-            std::sync::atomic::Ordering::Release,
-        );
+        r.state
+            .store(EndpointState::Claimed as u8, Ordering::Release);
         root = r.root;
         r.root = Oop::NULL;
     });
-    rt_set_slot(heap, receiver, tr::STATE, or_nil(interp, symbols.claimed))?;
     rt_set_slot(heap, receiver, tr::RESULT, root)?;
-    free_if_producer_settled(interp, heap, receiver, idx)?;
+    let claimed = or_nil(interp, symbols.claimed);
+    publish_receiver_slot(heap, receiver, tr::STATE, claimed);
+    free_if_producer_settled(interp, heap, receiver, idx);
     ret(root)
 }
 
 /// `TransferReceiver >> abandon` (`transferAbandon`; §4.20.2–4.20.3, ADR-011 C.4). Recipient
 /// only; forbidden in a transaction. After `#abandonBeforeAcceptance`: `Ready` → `Abandoned`
-/// and managed discard of the unit; `Pending` → `Abandoned` and a cancellation request to the
+/// and managed discard of the unit; `Pending` → `Abandoned`, in the same event the end of the
+/// producer's offers and of its channel (§19.12.12, ADR-041 K), and a cancellation request to the
 /// producer; `Abandoned`, `Failed`, `Cancelled` → no-op; `Claimed` → `TransferStateError`.
 pub fn abandon(
     interp: &mut Interpreter,
@@ -392,12 +493,15 @@ pub fn abandon(
                 .with_endpoint_mut(idx, |r| match r.state() {
                     EndpointState::Pending | EndpointState::Ready => {
                         let was_ready = r.state() == EndpointState::Ready;
-                        r.state.store(
-                            EndpointState::Abandoned as u8,
-                            std::sync::atomic::Ordering::Release,
-                        );
+                        r.state
+                            .store(EndpointState::Abandoned as u8, Ordering::Release);
                         r.root = Oop::NULL;
-                        let _ = rt_set_slot(heap, receiver, tr::STATE, abandoned);
+                        publish_receiver_slot(heap, receiver, tr::STATE, abandoned);
+                        // No answer is accepted from here on (§19.12.12). The request below wakes
+                        // the producer; so does another one that came before it.
+                        if let Some(channel) = r.channel {
+                            drop(interp.ledger.close_channel(channel, Closing::Withdraw));
+                        }
                         Some(Ok((was_ready, r.region, r.unit, r.producer)))
                     }
                     EndpointState::Claimed => Some(Err(())),
@@ -426,7 +530,7 @@ pub fn abandon(
             }
             // The handshake is a GC point: the receiver is read afresh.
             let receiver = call.receiver(process);
-            free_if_producer_settled(interp, heap, receiver, idx)?;
+            free_if_producer_settled(interp, heap, receiver, idx);
             ret(receiver)
         }
     }
@@ -492,4 +596,114 @@ pub fn result_create(
     // A read-only descriptor; the boundary engine admits it only as a transfer-mode result.
     heap.set_tag(result, Tag::VALUE);
     ret(result)
+}
+
+#[cfg(test)]
+mod tests {
+    use std::collections::HashSet;
+    use std::sync::atomic::AtomicUsize;
+
+    use mt_core::{ClassIndex, WorkerId};
+    use mt_heap::{HeapConfig, RootSet};
+
+    use super::*;
+
+    /// How often the receivers are settled anew: a million settlements in all.
+    const ROUNDS: i64 = 2_000;
+
+    /// Spins until `done`. The other thread gets the core now and then, should there be one alone.
+    fn spin_until(done: impl Fn() -> bool) {
+        let mut turns = 0_u32;
+        while !done() {
+            turns = turns.wrapping_add(1);
+            if turns.is_multiple_of(4096) {
+                std::thread::yield_now();
+            } else {
+                std::hint::spin_loop();
+            }
+        }
+    }
+
+    /// Settles a receiver as `Interpreter::take_endpoint_step` does, with `payload` for all of it.
+    fn settle(heap: &mut Heap, receiver: Oop, payload: Oop, nil: Oop) {
+        rt_set_slot(heap, receiver, tr::RESULT, payload).unwrap();
+        rt_set_slot(heap, receiver, tr::ORIGIN, payload).unwrap();
+        publish_receiver_slot(heap, receiver, tr::STATE, payload);
+        publish_receiver_slot(heap, receiver, tr::ENDPOINT, nil);
+    }
+
+    #[test]
+    fn whoever_finds_the_endpoint_cleared_finds_the_settled_state() {
+        // ADR-011, "Handle publication"; ADR-015: the recipient reads its receiver without the lock
+        // that the settling worker holds. Two threads on one heap, in step from receiver to
+        // receiver; between the two stores and the two loads of one receiver nothing orders them
+        // but the fences. Two loads of one cache line hardly change their order, so the receivers lie at
+        // every offset in a line that an object can have, and some have the two slots in different ones.
+        // In three runs each on an Apple M4 Max, the recipient read an old state or result 35 to 3,220
+        // times without the fences, 210 to 527 times with the release fence alone, 109 to 189 times with
+        // the acquire fence alone and never with both.
+        let mut heap = Heap::new(HeapConfig {
+            workers: 2,
+            ..HeapConfig::default()
+        });
+        let mut roots = RootSet::new();
+        let class = ClassIndex::new(1).unwrap();
+        let request = AllocRequest::pointers(class, tr::SLOT_COUNT).with_tag(Tag::RUNTIME);
+        let filler = AllocRequest::pointers(class, 1);
+        let receivers: Vec<Oop> = (0..512)
+            .map(|_| {
+                heap.alloc(WorkerId(0), &mut roots, filler).unwrap();
+                heap.alloc(WorkerId(0), &mut roots, request).unwrap()
+            })
+            .collect();
+        let offsets: HashSet<u64> = (receivers.iter())
+            .map(|receiver| receiver.address().unwrap() % 128)
+            .collect();
+        assert_eq!(offsets.len(), 16, "of the 16 words in 128 bytes");
+        // Any reference does for nil: it is no index.
+        let nil = receivers[0];
+        let live = small(EndpointIdx::new(1, 1).pack().unwrap());
+        for &receiver in &receivers {
+            rt_set_slot(&mut heap, receiver, tr::ENDPOINT, live).unwrap();
+        }
+        let mut recipient = heap.shared().clone().attach(WorkerId(1));
+        // How many settlements the recipient has read: the next receiver is settled, and the last one
+        // made pending again, only then.
+        let read = AtomicUsize::new(0);
+        // Counted and not asserted there: the settling thread waits for every reading.
+        let stale = AtomicUsize::new(0);
+        std::thread::scope(|threads| {
+            threads.spawn(|| {
+                let heap = &mut recipient;
+                for round in 1..=ROUNDS {
+                    for &receiver in &receivers {
+                        // Its slots are in this core's cache, as after an earlier look.
+                        let _ = rt_slot(heap, receiver, tr::STATE);
+                        spin_until(|| endpoint_of(heap, receiver).is_none());
+                        let seen = [tr::STATE, tr::RESULT, tr::ORIGIN]
+                            .map(|slot| rt_slot(heap, receiver, slot).unwrap());
+                        if seen != [small(round); 3] {
+                            stale.fetch_add(1, Ordering::Relaxed);
+                        }
+                        read.fetch_add(1, Ordering::Release);
+                    }
+                }
+            });
+            let mut settled = 0;
+            for round in 1..=ROUNDS {
+                for &receiver in &receivers {
+                    settle(&mut heap, receiver, small(round), nil);
+                    settled += 1;
+                    spin_until(|| read.load(Ordering::Acquire) == settled);
+                    rt_set_slot(&mut heap, receiver, tr::ENDPOINT, live).unwrap();
+                }
+            }
+        });
+        assert_eq!(
+            stale.into_inner(),
+            0,
+            "of {} settlements",
+            read.into_inner()
+        );
+    }
 }

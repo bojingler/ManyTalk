@@ -23,7 +23,9 @@ IndependentFailure class >> on: aFailureDescription [
 
 { #category : #initialization }
 IndependentFailure >> setDescription: aFailureDescription [
+	"What the producer offered is my lapsedOffer, too."
 	failureDescription := aFailureDescription.
+	lapsedOffer := aFailureDescription isOfferOmitted or: [ aFailureDescription lapsedOffer ].
 	messageText := 'independent failure: ', aFailureDescription printString
 ]
 

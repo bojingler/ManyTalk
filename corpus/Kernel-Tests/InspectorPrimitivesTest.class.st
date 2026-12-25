@@ -61,9 +61,9 @@ InspectorPrimitivesTest >> testObjectIdIsLazyStableAcrossACollectionAndAnIdentit
 { #category : #tests }
 InspectorPrimitivesTest >> testOwnerOfNamesTheDomainNeverATagAnAddressOrAWorker [
 	"D.3: { domain. pid. actor. referenceFree } with domain one of a fixed vocabulary — #process
-	with this process's pid for its own objects, #value for an immediate or a completed value,
-	#runtime for a class, #readOnly for a literal Array, #image for a region-0 binding, #shared for
-	a shared region's object — and nothing else in the record."
+	with this process's pid for its own objects, #value for an immediate or a completed value, an
+	array literal among them, #runtime for a class, #readOnly for a read-only Array, #image for a
+	region-0 binding, #shared for a shared region's object — and nothing else in the record."
 	| domains mine other shared |
 	domains := #(#process #actor #shared #image #value #runtime #readOnly #escrow #discarded #retired).
 	mine := RuntimeDiagnostics ownerOf: (Array new: 2).
@@ -81,7 +81,8 @@ InspectorPrimitivesTest >> testOwnerOfNamesTheDomainNeverATagAnAddressOrAWorker 
 	self assert: #value equals: ((RuntimeDiagnostics ownerOf: nil) at: 1).
 	self assert: #runtime equals: ((RuntimeDiagnostics ownerOf: Array) at: 1).
 	self assert: #runtime equals: ((RuntimeDiagnostics ownerOf: Array class) at: 1).
-	self assert: #readOnly equals: ((RuntimeDiagnostics ownerOf: #(1 2)) at: 1).
+	self assert: #value equals: ((RuntimeDiagnostics ownerOf: #(1 2)) at: 1).
+	self assert: #readOnly equals: ((RuntimeDiagnostics ownerOf: { 1. 2 } asReadOnlyCopy) at: 1).
 	self assert: #image equals: ((RuntimeDiagnostics ownerOf: (TransactionRegionZeroBindings classVariableBindingAt: #X)) at: 1).
 	shared := SharedRegion create.
 	self assert: #shared equals: ((RuntimeDiagnostics ownerOf: (shared allocateDuring: [ Array new: 1 ])) at: 1).

@@ -182,7 +182,7 @@ TesseraAuthorityLoopTest >> testRequestsThatArriveTogetherAreGrantedInOneTransit
 	loop pass.
 	answers := links collect: [ :each | TesseraAuthorityWire answerFrom: (each nextPayloadWithin: 3000) ].
 	self assert: (answers allSatisfy: [ :each | each first = #grant ]).
-	self assert: ((((loop status at: 6) select: [ :each | (each at: 2) = #granted ]) collect: [ :each | each at: 3 ]) asArray) equals: #(3).
+	self assert: ((((loop status at: 6) select: [ :each | (each at: 2) = #granted ]) collect: [ :each | each at: 3 ]) asArray) equals: #(3) asArray.
 	voters do: [ :each | each close ].
 	loop stop
 ]

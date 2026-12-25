@@ -220,9 +220,9 @@ CodeGeneratorTest >> testScaledDecimalLiterals [
 	self assert: 5 equals: literals size.
 	self assert: (literals copyFrom: 1 to: 4) asArray equals: { 3 / 2. 3 / 2. 3. -13 / 4 }.
 	self assert: ((literals copyFrom: 1 to: 4) collect: [ :each | each printString ]) asArray
-		equals: #('1.50s2' '1.50s2' '3s0' '-3.25s2').
+		equals: #('1.50s2' '1.50s2' '3s0' '-3.25s2') asArray.
 	self assert: ((literals copyFrom: 1 to: 4) allSatisfy: [ :each | each class == ScaledDecimal ]).
-	self assert: ((literals at: 5) collect: [ :each | each printString ]) asArray equals: #('1.5s1' '2s0').
+	self assert: ((literals at: 5) collect: [ :each | each printString ]) asArray equals: #('1.5s1' '2s0') asArray.
 	error := [ (CodeGenerator context: (self goldenContext: #instance forms: true) policy: #classic)
 			compileMethod: (Parser parseMethod: 'literals ^ { 1. 16r1Fs2. 3s }') ]
 		on: CompileError do: [ :e | e return: e ].
@@ -242,7 +242,7 @@ CodeGeneratorTest >> testScaledDecimalLiterals [
 		equals: '1:14: the scaled decimal 1s1001 is not decimal digits with a scale of at most 1000'.
 	self assert: ((literals copyFrom: 1 to: 4) collect: [ :each |
 			[ :builder | MethodModel printLiteral: each on: builder. builder contents ] value: StringBuilder new ]) asArray
-		equals: #('1.5s2' '1.5s2' '3s0' '-3.25s2').
+		equals: #('1.5s2' '1.5s2' '3s0' '-3.25s2') asArray.
 	self assert: ([ :builder | MethodModel printLiteral: 1s2 / 3 on: builder. builder contents ] value: StringBuilder new)
 		equals: '0.33s2'
 ]
@@ -270,14 +270,14 @@ CodeGeneratorTest >> testReflectionOfAnInstalledMethod [
 	model := MethodCompiler modelFor: method sourceCode in: CodeGeneratorFixture.
 	self assert: method header equals: { 0. 0. 1. nil. method category }.
 	self assert: method bytecodes equals: model bytecodes.
-	self assert: method temps equals: #().
+	self assert: method temps equals: #() asArray.
 	self assert: method literals size equals: 1.
 	block := method literals first.
 	blockModel := model literals first.
 	self assert: (block isKindOf: CompiledBlock).
 	self assert: block header equals: { 2. 3. blockModel maxStack. 1. false }.
 	self assert: block homeDepth equals: 1.
-	self assert: block temps equals: #(#(#a #argument) #(#b #argument) #(#sum #binding)).
+	self assert: block temps equals: { #(#a #argument) asArray. #(#b #argument) asArray. #(#sum #binding) asArray }.
 	self assert: block bytecodes equals: blockModel bytecodes.
 	self assert: block captureManifest referencesSelf.
 	self assert: blockModel manifest referencesSelf.
@@ -436,7 +436,7 @@ CodeGeneratorTest >> testInlinedCellsAreResetBeforeInitialisersRun [
 	b := ((model temps collect: [ :each | each name ]) indexOf: #b) - 1.
 	code := self instructionsOf: model bytecodes.
 	reset := (1 to: code size - 1) detect: [ :i |
-		(code at: i) = #(#pushNil 0 0) and: [ (code at: i + 1) = (Array with: #popStoreTemporary with: b with: 0) ] ] ifNone: [ nil ].
+		(code at: i) = #(#pushNil 0 0) asArray and: [ (code at: i + 1) = (Array with: #popStoreTemporary with: b with: 0) ] ] ifNone: [ nil ].
 	initialised := (1 to: code size - 1) detect: [ :i |
 		(code at: i) = (Array with: #pushTemporary with: b with: 0) and: [ (code at: i + 1) = (Array with: #popBindTemporary with: a with: 0) ] ] ifNone: [ nil ].
 	self assert: reset notNil description: 'the cell is reset'.
@@ -453,14 +453,14 @@ CodeGeneratorTest >> testTemporariesAreBindingsByDefault [
 	| model code block classic |
 	model := self compile: 'foo: a | b var c d := (a + 1) | b := a * 2. c := b. c := c + d. ^ [ b + c + d ]'.
 	self assert: (model temps collect: [ :each | Array with: each name with: each kind ])
-		equals: #(#(#a #argument) #(#b #binding) #(#c #temporary) #(#d #binding)).
+		equals: { #(#a #argument) asArray. #(#b #binding) asArray. #(#c #temporary) asArray. #(#d #binding) asArray }.
 	code := self instructionsOf: model bytecodes.
-	self assert: (code includes: #(#popBindTemporary 1 0)).
-	self assert: (code includes: #(#popBindTemporary 3 0)).
-	self assert: (code includes: #(#popStoreTemporary 2 0)).
+	self assert: (code includes: { #popBindTemporary. 1. 0 }).
+	self assert: (code includes: { #popBindTemporary. 3. 0 }).
+	self assert: (code includes: { #popStoreTemporary. 2. 0 }).
 	self deny: (code anySatisfy: [ :each |
 		(#(#storeTemporary #popStoreTemporary) includes: each first) and: [ #(1 3) includes: (each at: 2) ] ]).
-	self assert: (code copyFrom: 1 to: 4) equals: #(#(#pushTemporary 0 0) #(#pushLiteral 0 0) #(#sendSpecial 0 0) #(#popBindTemporary 3 0)).
+	self assert: (code copyFrom: 1 to: 4) equals: { #(#pushTemporary 0 0) asArray. #(#pushLiteral 0 0) asArray. #(#sendSpecial 0 0) asArray. #(#popBindTemporary 3 0) asArray }.
 	block := (self blocksOf: model) first.
 	self assert: block manifest entries equals: {
 		ManifestModel entryNamed: #b kind: #immutableBinding level: 1 index: 1.
@@ -485,7 +485,7 @@ CodeGeneratorTest >> testDoItsAndClassSideContexts [
 	meta bePermissive.
 	model := (CodeGenerator context: meta policy: #immutable) compileMethod: (Parser parseMethod: 'count ^ instanceCount').
 	self assert: model className equals: #'Point class'.
-	self assert: (self instructionsOf: model bytecodes) first equals: #(#pushReceiverVariable 0 0).
+	self assert: (self instructionsOf: model bytecodes) first equals: #(#pushReceiverVariable 0 0) asArray.
 	meta := ScopeAnalyser named: #Point instanceVariables: #(#instanceCount) classVariables: #(#Registry) meta: true.
 	meta globals: #().
 	model := (CodeGenerator context: meta policy: #immutable) compileDoIt: (Parser parseDoIt: '').
@@ -511,7 +511,7 @@ CodeGeneratorTest >> testPrimitivesAndPragmasAreRecorded [
 	self assert: primitive errorVariable isNil.
 	self assert: model pragmas size equals: 2.
 	self assert: model pragmas first selector equals: #conforms:.
-	self assert: model pragmas first arguments equals: #('F-1').
+	self assert: model pragmas first arguments equals: #('F-1') asArray.
 	self assert: (model pragmas at: 2) selector equals: #flag.
 	model := self compile: 'foo <primitive: #p error: ec> ^ ec'.
 	self assert: model temps size equals: 1.
@@ -543,12 +543,12 @@ CodeGeneratorTest >> testLiteralPlansAreCapturePlanLiterals [
 	| var model var pushed plans |
 	model := self compile: 'foo: r | var a var b | a := 1. b := 2. ^ { [ a ] futureUnder: #(a). Task execute: [ b ] transferTo: r under: #(b b). [ a + b ] futureUnder: #(a b a). [ a ] futureUnder: #(a). [ 7 ] futureUnder: #() }'.
 	plans := model literals select: [ :each | each isKindOf: CapturePlan ].
-	self assert: (plans collect: [ :each | each printString ]) asArray equals: #('CapturePlan(#a)' 'CapturePlan(#b)' 'CapturePlan(#a #b)' 'CapturePlan()').
+	self assert: (plans collect: [ :each | each printString ]) asArray equals: #('CapturePlan(#a)' 'CapturePlan(#b)' 'CapturePlan(#a #b)' 'CapturePlan()') asArray.
 	self deny: (model literals anySatisfy: [ :each | each isArray ]).
 	pushed := ((self instructionsOf: model bytecodes) select: [ :each | each first == #pushLiteral ])
 		collect: [ :each | model literals at: (each at: 2) + 1 ].
 	pushed := pushed select: [ :each | each isKindOf: CapturePlan ].
-	self assert: (pushed collect: [ :each | each printString ]) asArray equals: #('CapturePlan(#a)' 'CapturePlan(#b)' 'CapturePlan(#a #b)' 'CapturePlan(#a)' 'CapturePlan()').
+	self assert: (pushed collect: [ :each | each printString ]) asArray equals: #('CapturePlan(#a)' 'CapturePlan(#b)' 'CapturePlan(#a #b)' 'CapturePlan(#a)' 'CapturePlan()') asArray.
 	self assert: (pushed at: 1) == (pushed at: 4).
 	self assert: (pushed at: 3) equals: (CapturePlan snapshotting: #(a b)).
 	self assert: (model printString includesSubstring: '; CapturePlan(#a #b)').

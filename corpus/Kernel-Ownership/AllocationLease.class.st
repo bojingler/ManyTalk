@@ -30,7 +30,11 @@ specifications: and temporarySlotsOf:indices: establish temporary footprints ove
 fresh storage, all or none, borrowable by my holder's children and invalid once I return (§4.23).
 
 return gives an explicit lease back after its descendants returned; it is mandatory at my holder's
-settlement (§4.16.2), and a default lease returns only then. I am runtime-protected
+settlement (§4.16.2). My holder cannot return me while it is running on me (§4.21.9): a default
+lease never, since its fresh storage is the holder's working heap, and an explicit one not while an
+allocateDuring: of it has not ended, while the holder evaluates a block that lies in my fresh
+storage — a settled descendant's —, or while it signals or handles an exception that does. Such a
+return signals OwnershipError and changes nothing; end the body first, then return me. I am runtime-protected
 (mt_core::layout::allocation_lease) and holder-bound: only my designated execution may use me
 (§7.5), and no boundary passes me."
 Class {
@@ -58,12 +62,12 @@ AllocationLease >> return [
 	"Return the lease once every lease issued beneath it has returned — the default leases of the
 	children forked under it included (§4.16.1, §4.22.6): the holder only (OwnershipError),
 	waiting for the descendants with cancellation deferred until the return ends; the storage it
-	allocated consolidates into the issuing lease, or into the destination and its owner.
-	Returning a lease selected as the allocation domain is BorrowConflict: the binding ends
-	first, and so is returning a default lease, which returns at its holder's settlement. A second
-	return is a no-op. Inside a transaction a member's return of its transaction-local lease is
-	deferred to its establishment (ADR-020 H.7), an ordinary lease's refused with
-	TransactionEffectError (ADR-019 H.3), as for a BorrowLease."
+	allocated consolidates into the issuing lease, or into the destination and its owner. A second
+	return is a no-op. OwnershipError, the lease untouched, for a default lease, which returns at its
+	holder's settlement alone, and for an explicit one the holder is running on (§4.21.9): inside an
+	allocateDuring: of it, whatever an inner one selects, or while a block or an active exception in
+	its fresh storage is in use. Inside a transaction TransactionEffectError before effect, whatever
+	the lease and even a returned one (§4.16.1), as for a BorrowLease."
 	<primitive: #leaseReturn>
 	^ self primitiveFailed
 ]
@@ -102,7 +106,7 @@ AllocationLease >> temporaryDisjointRangesOf: anObject specifications: specifica
 	"Establish temporary range footprints over anObject, an object of the lease's current fresh
 	storage (consolidated storage included, a live descendant's excluded), one per { first. count }
 	specification of 1-based indexed slots, all or none; answers their FootprintDescriptors
-	(§4.23.4). The holder only (OwnershipError); InvalidFootprint for an object outside the fresh
+	(§4.23.4). The specifications and each pair are Arrays or array literals. The holder only (OwnershipError); InvalidFootprint for an object outside the fresh
 	storage or malformed, out-of-range or overlapping specifications; BorrowConflict where a live
 	grant covers a slot. Describing lends nothing: borrow the descriptors through a plan. Inside a
 	transaction only over a lease of the transaction itself — a member's transaction-local or

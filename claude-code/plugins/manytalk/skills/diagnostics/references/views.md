@@ -24,7 +24,7 @@ entry.
 | `pid` | the process number |
 | `name` | its name, or null (`Processor activeProcess name: 'reader'` sets it) |
 | `state` | `runnable` (ready, or spinning), `running` (on a worker now), `waiting`, `terminal` |
-| `waitKind` | what a waiting process waits on: `future` (a value or an outcome), `scope` (a task scope's children), `checkpoint`, `sleep`, `service` (a socket read or accept), `access` (a shared-storage access a borrow suspends), `turn` (a parallel member awaiting its turn in a transaction), `level0` (its own speculative attempt), … |
+| `waitKind` | what a waiting process waits on: `future` (a value or an outcome), `scope` (a task scope's children), `checkpoint`, `sleep`, `service` (a socket read or accept), `access` (a shared-storage access a borrow suspends), `turn` (a parallel member awaiting its turn in a transaction), `offer` (a supervised child whose restart offer nobody has answered yet), `level0` (its own speculative attempt), … |
 | `steps` | interpreter steps so far: compare two looks to tell a loop from a park |
 | `band` | priority band, 0 low, 1 normal, 2 high |
 | `pool` | `default`, or `secondary` for work started on the secondary pool |
@@ -174,7 +174,7 @@ and `grants`.
 - `scopes`: `{ total, byKind, byState, unsettled, records }`, a record `{ kind (scope, collect,
   do, collectTransfer, fixedTree, associative), state (open, settling, settled, exited),
   ownerPid, ownerName, positions, unsettled, cancelled }`, the open ones first;
-- `ledger`: `{ regions, leases, leasesCapacity, scopes, aggregatesCapacity, temporaryFootprints }`.
+- `ledger`: `{ regions, leases, leasesCapacity, scopes, aggregatesCapacity, temporaryFootprints, offerChannels, offers }`.
 
 A scope `settling` with `unsettled: 1` is waiting for a child that does not end.
 

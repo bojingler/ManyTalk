@@ -241,7 +241,6 @@ pub struct MemberLink {                 // the record of a member (B.3)
 //   accepted_request: bool             its join consumed its owner's cancellation request (E.5)
 //   replaced_by: Oop                   the failure in the place of a cancellation it accepted (E.5)
 //   replaced_layers: usize             the layers open around that failure (E.5)
-//   deferred_returns: Vec<LeaseIdx>    a member's explicit returns, due at its establishment (H.7)
 //   report: Option<AttemptId>          a member's report label from its export to its hand-in
 //                                      (F.2; added by WS-X2.1, see its implementation notes)
 // and keeps `parent` (the parent's label, Some for a member) and `local_grants`.
@@ -707,8 +706,7 @@ operation, verdict, decider)` records:
 the check is made — the barrier's slow path (`verdict_at`) on a miss, at a refill and for every
 verdict it never caches (a write under a lease, a subdivision with live range grants, a shared
 region a grant covers); every `SharedStorage` verdict (`shared_verdict`); a nested admission's plan
-checks and establishments (`validate_borrows`, `validate_grants`); a deferred return (H.7); and the
-boundary checks — a store into lent storage (ADR-018 B.4 step 5), the result's validation (ADR-018
+checks and establishments (`validate_borrows`, `validate_grants`); and the boundary checks — a store into lent storage (ADR-018 B.4 step 5), the result's validation (ADR-018
 F.4), the export's recipient checks (F.2). A negative verdict is an entry like a positive one, and a
 direct-mapped filter, as the read set's, drops a duplicate. The fast path records nothing, and that
 is complete: the caches hold positive verdicts only (`AuthorityContext::admit`: "denials are never
@@ -807,10 +805,8 @@ their undo replayed, chunks discarded, quota refunded, redo, reads, witness and 
 and re-executed **with the same `Process`** (B.5): a fresh record and label — the old record's open
 layers go with it, their reservations and spares included (F.5) —, `rv` from the family, its entry
 checkpoint restored, its `AuthorityContext` given the position's leases again as its materialisation
-did (H.3), with empty caches — `EntryCheckpoint` does not hold the context's leases, which a
-deferred return removes (H.7) —, and its callback re-entered from its `ChildBoundary`. Its grants
-are kept (I.6), and a deferred return of the discarded execution is dropped with it (H.7), so the
-re-execution runs under the same accepted plan. This is internal recovery, not failure followed by
+did (H.3), with empty caches — `EntryCheckpoint` does not hold the context's leases —, and its
+callback re-entered from its `ChildBoundary`. Its grants are kept (I.6), so the re-execution runs under the same accepted plan. This is internal recovery, not failure followed by
 recovery: no exception, no aggregate entry, no derived decision, no `ensure:` block of the discarded
 execution runs (§16.5), and an invalid candidate's failure description is never delivered (§19.2). A
 member re-executed after its predecessors are established runs as the head, which nothing can
@@ -889,6 +885,11 @@ three legs: F with C handled and committed, with no second cancellation; an acce
 forced retry; and F with C handled, then an abort by another exception, the request delivered after
 it (R.4).
 
+*Amended 2026-12-24 (slice NF1): a step of the join that ends at a hold.* The join takes several steps,
+and a script can hold the owner between them. What the join delivers is therefore read from the
+process, whose transfer began with the acceptance (`Cancellation::is_under_way`), and not from the
+step that accepted: once the scope had settled, that step alone knew.
+
 *Amended 2026-12-23 (slice WS-CX): a cancellation accepted in the attempt whose place a failure
 took* (§8.7; ADR-003's amendment of the slice). Its cleanup failed, and the exception reached a
 layer's boundary or the attempt's own. Until then nothing in the attempt recorded the cancellation,
@@ -911,6 +912,18 @@ mark is still on the stack there, and the second failure takes its place as the 
 cancellation accepted outside the attempt is no part of this. `CleanupCancellationTest` has each
 case. A task scope cannot stand in an attempt (§10.6), and a collection's join notes its acceptance
 itself, as above.
+
+*Amended 2026-12-24 (slice NF1): the notes are gone; `Attempt.cancelling` stands in their place*
+(§8.9; ADR-003's amendment of the slice). The Foundation of 2026-12-24 says of an acceptance that no
+selected outcome undoes it: a join that accepts its owner's request begins the owner's transfer, and a
+failure that is selected takes the cancelled outcome's place. So nothing is consumed that would have
+to be delivered later, and no handler can end the matter in the attempt. `accepted_request`,
+`replaced_by`, `replaced_layers` and `Cancellation::rearm_request` are removed. The attempt notes that
+the transfer began in it; a retry, whatever asks for it, then discards the attempt and goes on with
+the cancellation below the boundary (§17.3), and an abort by a failure, a witness exhaustion included,
+delivers that failure below it as the outcome of the same transfer. `TransactionalCollectionTest` has
+two legs now: F with C ends the owner, and a conflict in the cleanup on the way discards F and not C.
+The third, a request delivered after an abort, has no case any more.
 
 **E.6 Parent recovery after mixed outcomes** (§20.8, §20.10; F-34.3-004). Every member settles
 before the outcome is delivered (D.1's last line); a failure (F, with or without C) is delivered in
@@ -957,7 +970,9 @@ with the rest of the attempt's structured-invocation state, while an invalid can
 abandoned member's report label is discarded with its contribution. The member's own label, which
 the discard takes, never holds it, and the establishment allocates nothing for it. The discard
 follows the encoding (§18.2 steps 4–5), and the "reconstruction" of a member's failure is the
-aggregate's delivery in the parent's attempt (D.4 condition 6). A layer's failure is reconstructed
+aggregate's delivery in the parent's attempt (D.4 condition 6). *Amended (Foundation 0.10.0,
+2026-12-24): what the failed operation retained of its own children goes with it, see the last
+amendment.* A layer's failure is reconstructed
 as an exception, typed or a `TransactionFailure` (ADR-019 L.4), in the enclosing attempt (G.4).
 
 **F.3 Cancellation of members** (§8.7, §20.7). A member accepting a cancellation runs its in-scope
@@ -1097,7 +1112,9 @@ change: the block runs in `InAttempt`, in the invoking process, with its dynamic
 process-local state and handlers (§20.14's second paragraph). A flattened `atomic:` inside a layer
 evaluates in place (ADR-019 B.2), and an `atomicNested:` inside a layer pushes a deeper one.
 
-**G.3 Success.** The block's normal return, a valid non-local return out of it, or any transfer
+**G.3 Success.** *Since slice NF1 (2026-12-24, ADR-019's amendment) `return:`, `retry`, `retryUsing:` and
+`resume:` of an exception handled below discard the layer and go on outward, as a cancellation does
+(§18.5).* The block's normal return, a valid non-local return out of it, or any transfer
 whose target lies below the frame — `return:`, `retry`, `retryUsing:`, `resume:` of an exception
 handled below — reaches the frame through the unwinder's stop at the innermost boundary (ADR-019
 B.5); the frame merges the layer (B.2), arrives at `#nestedMerged` (after the merge, so a hold
@@ -1247,18 +1264,13 @@ family, and a nested plan's checks and establishments are a head's, holding by c
 | transfer units, receivers, results, claims, abandonment; region creation; registration changes; shared-storage and shared-region creation; an explicit return of an ordinary lease | §16.6's forbidden classifications; ADR-019 H.3: a holder's in-place writes rely on its ordinary grant outliving the attempt |
 | code modification, external I/O, clocks, entropy | §16.6, §28.3, §30.4 |
 
-**An explicit return of a transaction-local lease** (§4.16.1) by its holder, a member, is not
-refused (D35, question 9): §4.11.5 makes "a transaction-local lease return" "mandatory settlement,
-not a forbidden external authority operation", and §16.6 permits borrow return "through the
-structured transaction-compatible collection protocol". It is a **deferred return**. It begins at
-once — no new delegation under the lease, the lease out of the member's `AuthorityContext`, its
-handle's state `#returned`, all tentative state of the member (`Attempt.deferred_returns`, the
-handle's write under its undo log), which a re-execution undoes with the undo replay and E.1's fresh
-context — and completes at the member's establishment, when the owner returns its grants (I.6):
-§4.16.1's return "settles or discards affected speculative accesses", and a member's accesses stay
-tentative until then. Until it completes the exclusion stands, which §20.13.3's "authority then
-applicable" permits, and a discarded execution's return is dropped with it, so a re-execution runs
-under the grant again (E.1).
+**An explicit return of a transaction-local lease** (§4.16.1) by its holder, a member, is refused
+with `TransactionEffectError` before effect, as an ordinary lease's is (*amended for the Foundation's
+0.10.0; "Amendment: no lease returned inside a transaction", at the end*). §4.16.1 forbids every
+explicit return while the borrower has a transaction open, whatever the lease and even for one that
+was returned before: a transaction-local lease "ends only through mandatory settlement (§4.16.5)", and
+its explicit return "would give no execution earlier access". Until then such a return was a *deferred
+return* (D35, question 9): begun at once and completed at the member's establishment.
 
 ### I. Transaction-local grants for families (§4.11.6, §4.15.6, §4.16.5–4.16.7, §14.4, §20.13; the open items of WS-A9.3 and WS-A9.4)
 
@@ -1412,7 +1424,7 @@ count waits for it as above (`RetryWait::Pending`, keyed by the footprint; F-34.
 transaction publishes or delivers across its boundary (§4.11.6):
 
 - a member's grants — borrows, allocation leases, temporary footprints — at its **establishment**,
-  by the owner, a deferred return (H.7) completing there: after the merge for a success, after the
+  by the owner — the member cannot return one itself (H.7) —: after the merge for a success, after the
   discard for a failure or cancellation ("child failure or cancellation returns its grants after
   discarding its contribution", §4.16.5);
 - **not** at a candidate's completion and **not** at its re-execution (E.1): the re-execution runs
@@ -1627,7 +1639,7 @@ a second tab (`attempts.families`).
 | `collectionRun` | `privateParallel:kind:plan:` | H; kind `#collectTransfer` refused inside an attempt | as M4, `TransactionEffectError` for `#collectTransfer` | suspension | Transactional (was Staged) |
 | `reductionRun` | `privateReduce:initial:structure:plan:` | H | as M4 | suspension | Transactional (was Staged) |
 | `leaseTemporaryFootprints` | `AllocationLease >> temporarySlotsOf:indices:`, `temporaryDisjointRangesOf:specifications:` | H.5 | as M4; `TransactionEffectError` over an ordinary lease inside an attempt | authority | Transactional over a lease of the current transaction (was Staged) |
-| `leaseReturn` | `BorrowLease >> return`, `AllocationLease >> return` | H.7: a member's transaction-local lease returns deferred, at its establishment | as M4 | authority | Transactional for a member's transaction-local lease; Forbidden for an ordinary one (ADR-019 H.3) |
+| `leaseReturn` | `BorrowLease >> return`, `AllocationLease >> return` | H.7 as amended: no lease is returned inside a transaction (§4.16.1) | as M4 | authority | Forbidden (ADR-019 H.3) |
 | `callbackLeaseGranted` | `SafeCallable >> privateLeaseGranted` | H.1, H.5 | as M4 | suspension | Transactional for a member; Forbidden elsewhere in an attempt |
 | `speculationWindow` (added by WS-F4.2) | `RuntimeDiagnostics class >> speculationWindow` | J.2: the session's window, for tests that assert what it decides | never | diagnostics | Diagnostic |
 
@@ -2362,7 +2374,8 @@ J.3 build in.
    `leaseTemporaryFootprints` over the transaction's own leases only; over an ordinary lease it
    signals `TransactionEffectError`.
 9. **An explicit return of a transaction-local lease** (§4.11.5's last sentence, §4.16.1, §16.6;
-   H.7). *Decided*: the deferred return, completing at the member's establishment.
+   H.7). *Decided*: the deferred return, completing at the member's establishment. *Withdrawn for the
+   Foundation's 0.10.0*, whose §4.16.1 forbids the return (H.7 as amended).
 10. **Authority in the witness** (§16.7.6's "authority and boundary checks", §16.7.7, §16.7.9's
     "relevant authority and lifetime conditions"; D.3). *Decided*, in the administrator's words: "A
     child's witness records each authority verdict on which its evaluation depends. At
@@ -2839,6 +2852,16 @@ TL2. `tx_grants.rs` moved to the local forms.
   recorded.
 - **The sequential regrant rule**, `pending_regrant`, answers `Proceed`, `Doom(key)` or
   `Wait(key)`. It is built in the tables for WS-F4.1 to call, and unit-tested.
+- **The holder of the session's token** (§16.8.2; ADR-019's amendment on the bound on discards) is
+  held back by an ordinary registration only when the access began to wait before the transaction's
+  first attempt began. A registration notes that moment in the clock of the ages
+  (`PendingRegistration::since`) and keeps it as long as the wait goes on, whatever holds the access
+  back when it is issued again; a queued one that waits for an ordinary borrow in between registers
+  after that with its first moment. Older
+  transactions hold the holder back as they do any other. An establishment and a regrant ask this
+  first (`PendingRegistration::holds_back`); a regrant asks whether a live transaction-local grant
+  keeps the waiter waiting after that, for the holder too. An establishment that a count refuses is a
+  discard that the runtime chose, and counts towards that bound.
 - The waiting forms inside an attempt (`awaitAt:`, `awaitAt:put:`) that meet another transaction's
   grant now retry with `RetryWait::Lease` and register with their age, as `at:` and `at:put:` do
   (I.4).
@@ -3140,6 +3163,9 @@ tentative state (§18.2). So `exceptionOuter`'s attempt function refuses, before
 the layer, an exception whose active handler lies below the innermost layer's `NestedBoundary`,
 with `TransactionEffectError`; a handler inside the layer may handle it, otherwise it crosses as the
 layer's failure. A transfer out (`return:`, `retry`, `resume:`) still merges the layer (G.3).
+*Both replaced by slice NF1 (2026-12-24, ADR-019's amendment): a forwarded exception crosses the
+layer's boundary, and its search goes on below the forwarding handler; a completion discards the
+layer (§18.5).*
 
 Departures from F and S:
 1. **`Attempt.report`** (a layout change of the record, A.2 amended): F.2 does not say where the
@@ -3244,7 +3270,8 @@ merged with 92b886f (WS-X2.1).
   waiter's count parks it, registered among the count's waiters, until the count clears (since the
   amendment on whom a regrant waits for, only a waiter that no live transaction-local grant keeps
   waiting).
-- **Deferred return (H.7).** `leaseReturn`'s attempt function (`lease_return_in_attempt`) defers
+- **Deferred return (H.7).** *Removed for 0.10.0 ("Amendment: no lease returned inside a
+  transaction").* `leaseReturn`'s attempt function (`lease_return_in_attempt`) defers
   a member's return of its own active transaction-local lease: the lease leaves its context, the
   caches are flushed, the handle's `LEASE` and `STATE` are written under the undo log, the lease
   is pushed on `Attempt.deferred_returns` and the verdict entered (`Lease`, `Own`), after
@@ -4996,6 +5023,74 @@ both Level 0 forms and the JIT off, and the family tests' soak over seeds 1..100
 establishments' wakes (`establish_exhaustion`, the turn's) keep their order: no test asserts an
 order between a member's continuation and `#childEstablished`.
 
+## Amendment: no lease returned inside a transaction (Foundation 0.10.0; slice leases, 2026-12-24)
+
+§4.16.1 now reads: "An explicit return executed while the borrower has an open transaction scope
+signals `TransactionEffectError` before effect. ... The rule holds for every lease, ordinary or
+transaction-local, borrow or allocation (§4.21.9). It holds whether or not the transaction has accessed
+the footprint, and for a lease that has already been returned." That withdraws D35's answer to
+question 9, the deferred return.
+
+**H.7, O.** `leaseReturn` has its category's class again, `Forbidden`, and no attempt function: the
+effect gate refuses it at the send (ADR-019 H.1), before the primitive looks at the handle. So the
+refusal precedes every other one — another process's lease, a lease in use (ADR-018 B.6 as amended) and
+a returned one, whose return outside a transaction stays a no-op. `refuse_effect` names in its message
+what does return the lease: the holder outside the transaction, or its child's settlement. The
+registry's counts are 98 forbidden and 165 transactional rows of 313 (`mt-tx`).
+
+**A.2, B.2, D.4, E.1, I.6.** Removed with it: `Attempt.deferred_returns` and `LayerMarks.deferred`,
+their undoing at a layer's discard, their condition for a member's own establishment, the undo-logged
+write of the handle and the verdict entered in the witness. A member's leases stay in its context from
+its materialisation to its establishment, where the owner returns them, and a re-execution is given the
+same ones again; nothing a member does changes them.
+
+**Tests.** F-34.3-237 to F-34.3-239, `ConformanceLeaseReturnTest`: the refusal of an ordinary lease, a
+returned one and a member's. The last takes over the test of the deferred return's completion, turned
+round; the two of its undoing are turned round in `TransactionLocalGrantTest`, for a re-execution and
+for a nested layer. The first replaces two tests that asserted one thing
+(`TransactionTest >> testALeaseIsNotReturnedInsideATransaction`, `TransactionLocalGrantTest >>
+testAnOrdinaryLeaseIsNotReturnedInsideATransaction`).
+
+## Amendment: a closed child's failure keeps the failures below it (Foundation 0.10.0; slice values, 2026-12-24)
+
+F-34.3-383 asks that the outer aggregate's entry for a child be "the reconstruction of the nested
+aggregate, with the grandchild's failure among its entries within the declared limits" (§19.11.9,
+§27.6.6). The entry was the description of a `CollectionFailure` with no causes, and nothing in it
+said that a failure was missing. The same was true of the description at a layer's boundary and at the
+transaction's own.
+
+**F.2, ADR-019 L.3.** An abort boundary's export sets `Limits::children`, as a settlement's does: the
+descriptions that a structured failure retains follow its own causes in `CAUSES`
+(`mt_facilities`' module `children`). They cannot be referred to as they are. They lie in the member's
+label, into which the grandchildren's report labels were relabelled, and the discard takes them.
+So one that the recipient may not have with all that it holds is **made again** with the export's
+placement: its fields go through the encoder by the kinds its schema declares, its values are copied
+out of the label, its references are judged for the new recipient, and its causes follow in the same
+way. A description that the discard does not take, and which holds nothing the recipient may not have,
+is referred to.
+
+- **The limits** (§19.8, §27.6.6). All descriptions an export makes again are one payload:
+  `payload_nodes` and `payload_bytes` count each distinct value once in all of them, and
+  `Limits::child_failures` (1024) bounds their number. They are made level by level in the aggregate's
+  order, so that the earliest entries of the nearest levels remain. The description whose causes were
+  cut is truncated; a field that does not fit is left out of its description, which is then truncated,
+  omitted and descriptive.
+- **An aggregate that is itself incomplete** — more failures than it retains, or one of which only a
+  minimal record is left — makes its description truncated, in a process's outcome too (§27.6.6: it
+  "must not claim that retained entries are the complete failure set").
+- **An outcome judges what it takes over.** A closed child's description may keep a reference to an
+  object of the process that runs the transaction (§19.4). The outcome of that process is read by
+  others, so the description is made again there without it (§9.4).
+
+No layout changes, and a member's establishment allocates nothing more: the work is the failing
+member's, under its report label. A chain of failures through *n* levels is made again at each of
+them.
+
+**Tests.** F-34.3-383, `ConformanceNestedChildrenTest >>
+testAnEscapingGrandchildFailureDiscardsItsMember`; `ChildFailureExportTest`'s nested failures: three
+levels at a member's, a layer's and the outer boundary, the one payload, the incomplete aggregate,
+the reference in an outcome.
+
 ## Amendment (whom a regrant waits for, 2026-12-24)
 
 I.5 let a sequential regrant wait for every ordinary waiter registered over the footprint, and called
@@ -5016,8 +5111,10 @@ the same process, in a cleanup block. It goes before the unwinding begins
 (`Interpreter::withdraw_wait`), and so does everything else that a cancelled wait leaves behind: an
 `ensure:` argument that is no block is sent `value` in the step that delivers the cancellation, and a
 primitive behind that may wait anew. Taken back after that, the new registration would go with the
-old one, and nothing would wake the process again. A waiter that was woken and has not looked again
-yet counts as able to go on.
+old one, and nothing would wake the process again. A transaction that is cancelled at a wait inside
+its attempt so gives its place up a little before its rollback returns its grants. That costs it its
+precedence over younger transactions and nothing else, for it ends without a commit. A waiter that was
+woken and has not looked again yet counts as able to go on.
 
 The rule rests on one invariant: *a member that waits at a regrant waits only for somebody who needs
 nothing that a live transaction-local grant withholds, so no circle can pass through a regrant.*

@@ -14,6 +14,8 @@ It specifies:
 
 Unless explicitly amended below, Foundation semantics remain unchanged.
 
+The two documents are published and revised together. The Foundation’s section “Companion document” divides the rules between them. Each rule has one normative statement, in one of the two documents. Where this companion repeats a rule that the Foundation states, the repetition is a summary of the Foundation’s statement.
+
 **Acceptance**, **outcome establishment**, and **publication** remain distinct events. An implementation must not treat physical allocation, queue insertion into an internal work queue, or worker assignment as application-level acceptance.
 
 ---
@@ -390,6 +392,8 @@ The operation must:
 An invocation that never began application execution may settle as cancelled without running an application body or body-local cleanup.
 
 Its cancellation must not be misreported as a callback failure.
+
+This section governs the invocations that a collection or reduction accepts at its operation-admission point. A child that is accepted individually, such as a future, a task, or a child of a task scope, records a safe resource failure of its own (Foundation §27.6.7).
 
 The operation must not:
 

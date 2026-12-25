@@ -22,6 +22,12 @@ pub const UNICODE_BINARY_CHARS: [char; 4] = ['\u{b7}', '\u{d7}', '\u{f7}', '\u{b
 /// The reserved words: pseudo-variables and the three literal constants.
 pub const RESERVED_WORDS: [&str; 6] = ["self", "super", "thisContext", "nil", "true", "false"];
 
+/// The greatest magnitude of an integer literal's exponent (§1.11, which asks for 1000 at least).
+/// The value is exact, so a short text could name a number of two billion digits. The exponent counts
+/// in the literal's radix: `2r1e4096` is 2⁴⁰⁹⁶. `NumberParts class >> maxIntegerExponent` is the
+/// image's.
+pub const MAX_INTEGER_EXPONENT: u32 = 10_000;
+
 /// Whether `c` may be part of a binary selector.
 pub fn is_binary_char(c: char) -> bool {
     if c.is_ascii() {
@@ -275,6 +281,14 @@ impl<'a> NumberParts<'a> {
             exponent,
             scale,
         };
+        if parts.kind() == NumberKind::Integer
+            && exponent.is_some_and(|e| e.unsigned_abs() > MAX_INTEGER_EXPONENT)
+        {
+            return Err(ParseError::new(
+                format!("exponent too large (at most {MAX_INTEGER_EXPONENT} in an Integer)"),
+                Span::new(start, pos),
+            ));
+        }
         Ok((parts, pos))
     }
 
@@ -783,6 +797,36 @@ mod tests {
                 .message
                 .contains("exponent too large")
         );
+    }
+
+    #[test]
+    fn an_integer_literals_exponent_has_a_limit() {
+        // §1.11: the magnitude of the exponent, whatever the radix and the digits before it.
+        for text in ["1e10000", "-13rC1e10000", "0e10000", "2r1e4096"] {
+            let parts = NumberParts::parse(text).unwrap();
+            assert_eq!(parts.kind(), NumberKind::Integer, "{text}");
+            assert!(parts.exponent.is_some(), "{text}");
+        }
+        for text in ["1e10001", "0e10001", "2r1e2147483647", "-7d99999"] {
+            let error = lex_error(text);
+            assert!(
+                error.message.contains("at most 10000"),
+                "{text}: {}",
+                error.message
+            );
+        }
+        let zeros = |n| format!("1{}e-{n}", "0".repeat(n));
+        assert_eq!(
+            NumberParts::parse(&zeros(10_000)).unwrap().kind(),
+            NumberKind::Integer
+        );
+        assert!(lex_error(&zeros(10_001)).message.contains("at most 10000"));
+        // A Float needs none: beyond its range it is infinite or 0.
+        assert_eq!(
+            NumberParts::parse("1.0e10001").unwrap().float_value(),
+            f64::INFINITY
+        );
+        assert_eq!(NumberParts::parse("1e-10001").unwrap().float_value(), 0.0);
     }
 
     #[test]

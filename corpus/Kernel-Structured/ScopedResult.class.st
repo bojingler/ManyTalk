@@ -36,15 +36,44 @@ ScopedResult class >> new [
 { #category : #observing }
 ScopedResult >> value [
 	"The fork's result once the fork has settled, waiting for it before (a cancellation point);
-	NoResult for a failed or cancelled fork (§10.3)."
+	NoResult for a failed or cancelled fork (§10.3). The wait signals the offers of every supervised
+	fork of the scope (RestartOffered, §19.12.12).
+
+	The result was examined when the fork settled, what it reaches was not (§4.21.5, §7.5):
+
+		scope fork: [ OwnedRegion create allocateDuring: [ Widget new ] ]
+		scope fork: [ { OwnedRegion create allocateDuring: [ Widget new ] } ]
+
+	The first fork fails with BoundaryViolation, and I signal NoResult. The second succeeds, I answer
+	the array, and every access to its widget is an OwnershipError for good, since the region ended
+	with the fork. An AccessSuspended is another matter: what I answered is still lent to a sibling
+	and comes back. Write instead: no region, so that the widget is the owner's; or a completed value;
+	or, for a unit of its own, parallelCollectTransfer: (§33.6; Example39WrappedPrivateResult)."
 	<primitive: #scopedResultValue>
-	^ self primitiveFailed
+	^ self privateDeliverOffers value
 ]
 
 { #category : #observing }
 ScopedResult >> outcome [
-	"The fork's Outcome as data once the fork has settled, waiting for it before (§9.8, §10.3)."
+	"The fork's Outcome as data once the fork has settled, waiting for it before (§9.8, §10.3); the
+	wait signals offers as that of value does."
 	<primitive: #scopedResultOutcome>
+	^ self privateDeliverOffers outcome
+]
+
+{ #category : #private }
+ScopedResult >> privateDeliverOffers [
+	"My owner waits for my fork, in a scope with supervised forks (§19.12.12; ADR-041 J.1): signal
+	their offers here, one at a time, whichever fork makes them, until mine has settled."
+	| var offer |
+	[ (offer := self privateAwaitOffer: false) isNil ] whileFalse: [ offer privateDeliver ]
+]
+
+{ #category : #private }
+ScopedResult >> privateAwaitOffer: aBoolean [
+	"Wait for an offer of a supervised fork of the scope or for the settlement of my fork and answer
+	the LiveOffer or nil; with aBoolean also an offer that is being handled further down."
+	<primitive: #offerAwait>
 	^ self primitiveFailed
 ]
 

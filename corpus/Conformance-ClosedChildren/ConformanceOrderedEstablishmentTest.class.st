@@ -209,9 +209,9 @@ ConformanceOrderedEstablishmentTest >> testAStaleCandidateFailureIsDiscarded [
 	script order: #childCompleted before: #c0Named003.
 	script checkpoint: #childInvalidated for: 'parent003' occurrence: 1.
 	self runSchedule: script during: [ outcome := self collect: #(0 1) flag: flag tag: '003' ].
-	self assert: #(#c0 #c1) equals: outcome.
+	self assert: #(#c0 #c1) asArray equals: outcome.
 	self assert: (flag at: 1).
-	self assert: #(#'c1Read003 false' #'c1Read003 true') equals: (self notesBeginningWith: 'c1Read003 ').
+	self assert: #(#'c1Read003 false' #'c1Read003 true') asArray equals: (self notesBeginningWith: 'c1Read003 ').
 	self assert: 0 equals: (self arrivalsAt: #failureDelivered003)
 ]
 
@@ -236,9 +236,9 @@ ConformanceOrderedEstablishmentTest >> testAStaleCandidateFailureDisappears [
 	script order: #c2Done064 before: #c0Named064.
 	script checkpoint: #childInvalidated for: 'parent064' occurrence: 1.
 	self runSchedule: script during: [ outcome := self collect: #(0 1 2) flag: flag tag: '064' ].
-	self assert: #(#c0 #c1 #c2) equals: outcome.
+	self assert: #(#c0 #c1 #c2) asArray equals: outcome.
 	self assert: 1 equals: (self arrivalsAt: #'ran064 C2').
-	self assert: #(#'c1Read064 false' #'c1Read064 true') equals: (self notesBeginningWith: 'c1Read064 ').
+	self assert: #(#'c1Read064 false' #'c1Read064 true') asArray equals: (self notesBeginningWith: 'c1Read064 ').
 	self assert: 0 equals: (self arrivalsAt: #failureDelivered064)
 ]
 
@@ -293,11 +293,11 @@ ConformanceOrderedEstablishmentTest >> testACandidateCancellationDeterminesNothi
 				on: CollectionFailure
 				do: [ :failure | failure return: { failure positions asArray. failure cancellation notNil } ] ].
 		self assert: #written equals: writer observation value ].
-	self assert: { #(2). true } equals: outcome.
+	self assert: { #(2) asArray. true } equals: outcome.
 	self assert: { #ok } equals: (self entriesOf: log).
 	self assert: #c3 equals: ((cells at: 4) at: 1).
 	self assert: #writer equals: ((cells at: 3) at: 1).
-	self assert: #(#'c2Cleanup078 writerParked true') equals: (self notesBeginningWith: 'c2Cleanup078 ').
+	self assert: #(#'c2Cleanup078 writerParked true') asArray equals: (self notesBeginningWith: 'c2Cleanup078 ').
 	self assertPassOf: #'c2Cleanup078 writerParked true' occurrence: 1 before: #childEstablished occurrence: 3.
 	self assertPassOf: #leaseReturned occurrence: 3 before: #writerWrote078 occurrence: 1
 ]
@@ -328,7 +328,7 @@ ConformanceOrderedEstablishmentTest >> testACandidateFailureCancelsNoSiblingEarl
 			  #noFailure ]
 				on: CollectionFailure
 				do: [ :failure | failure return: failure positions asArray ] ] ].
-	self assert: #(2) equals: outcome.
+	self assert: #(2) asArray equals: outcome.
 	self assert: 0 equals: (self arrivalsAt: #c0Curtailed138).
 	self assert: 0 equals: (self arrivalsAt: #c2Curtailed138).
 	self assert: #c2 equals: (cell at: 1).
@@ -357,7 +357,7 @@ ConformanceOrderedEstablishmentTest >> testALateFailureJoinsTheAggregateInPositi
 			  #noFailure ]
 				on: CollectionFailure
 				do: [ :failure | failure return: { failure positions asArray. (failure failures collect: [ :each | each messageText ]) asArray } ] ] ].
-	self assert: { #(2 4). #('C1 fails' 'C3 fails') } equals: outcome
+	self assert: { #(2 4) asArray. #('C1 fails' 'C3 fails') asArray } equals: outcome
 ]
 
 { #category : #tests }
@@ -385,7 +385,7 @@ ConformanceOrderedEstablishmentTest >> testACancelledLaterFailureLeavesOneEntry 
 			  #noFailure ]
 				on: CollectionFailure
 				do: [ :failure | failure return: { failure positions asArray. (failure failures collect: [ :each | each messageText ]) asArray. failure cancellation notNil } ] ] ].
-	self assert: { #(2). #('C1 fails'). true } equals: outcome
+	self assert: { #(2) asArray. #('C1 fails') asArray. true } equals: outcome
 ]
 
 { #category : #tests }
@@ -409,9 +409,9 @@ ConformanceOrderedEstablishmentTest >> testTheStaleFailureExample [
 	script order: #childCompleted before: #c0Named2011.
 	script checkpoint: #childInvalidated for: 'parent2011a' occurrence: 1.
 	self runSchedule: script during: [ outcome := self staleExampleWithCondition: condition changes: true ].
-	self assert: #(#c0 #c1 #c2) equals: outcome.
+	self assert: #(#c0 #c1 #c2) asArray equals: outcome.
 	self assert: 0 equals: (self arrivalsAt: #handler2011).
-	self assert: #(#'c1Read2011 false' #'c1Read2011 true') equals: (self notesBeginningWith: 'c1Read2011 ').
+	self assert: #(#'c1Read2011 false' #'c1Read2011 true') asArray equals: (self notesBeginningWith: 'c1Read2011 ').
 	self assert: 1 equals: (self arrivalsAt: #c2Done2011).
 	self assert: 0 equals: (self arrivalsAt: #c2Curtailed2011).
 	self assert: (condition at: 1)
@@ -442,9 +442,9 @@ ConformanceOrderedEstablishmentTest >> testTheContrastingValidFailure [
 	script checkpoint: #c2Started2011 for: 'C2' occurrence: 1.
 	script order: #c2Started2011 before: #c0Named2011.
 	self runSchedule: script during: [ outcome := self staleExampleWithCondition: condition changes: false ].
-	self assert: { #(2). #(#ConformanceConditionFailure). true } equals: outcome.
+	self assert: { #(2) asArray. #(#ConformanceConditionFailure) asArray. true } equals: outcome.
 	self assert: 1 equals: (self arrivalsAt: #handler2011).
-	self assert: #(#'c1Read2011 false') equals: (self notesBeginningWith: 'c1Read2011 ').
+	self assert: #(#'c1Read2011 false') asArray equals: (self notesBeginningWith: 'c1Read2011 ').
 	self assert: 0 equals: (self arrivalsAt: #c2Done2011).
 	self assertPassOf: #childEstablished occurrence: 1 before: #c2Curtailed2011 occurrence: 1.
 	self deny: (condition at: 1)

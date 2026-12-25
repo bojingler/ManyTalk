@@ -123,7 +123,9 @@ pub struct AuthorityContext {
     /// Selected allocation domains, innermost last (`allocateDuring:`, §4.12.2).
     pub alloc_stack: Vec<Selection>,
     /// The leases the process holds (ADR-018 B.2): borrows and allocation leases its accepted
-    /// plans granted it, filled when the process materialises and shrunk when one returns. The
+    /// plans granted it, filled when the process materialises; a borrow the process returns
+    /// leaves the list, an allocation lease it returns stays in it
+    /// ([`AuthorityTables::in_returned_lease`](crate::AuthorityTables::in_returned_lease)). The
     /// barrier's slow path admits a non-owner through the grant of one of them; an index whose
     /// lease has returned names no grant and admits nothing.
     pub leases: Vec<LeaseIdx>,

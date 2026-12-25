@@ -267,6 +267,22 @@ fn the_image_carries_the_statement_the_binary_prints() {
     );
     assert_eq!(eval(&image, "StagedConformance current replay"), "#absent");
     assert_eq!(eval(&image, "StagedConformance current isValue"), "true");
+    // R-21.1-10 (the Foundation revision of 2026-12-24): what is left out and what is not met yet are
+    // two lists; tools/tests/test_spec_matrix.py compares both with the matrix.
+    assert_eq!(
+        eval(
+            &image,
+            "StagedConformance current leftOut includes: #'condition waits'"
+        ),
+        "true"
+    );
+    assert_eq!(
+        eval(
+            &image,
+            "StagedConformance current deviations includes: #'finalizers'"
+        ),
+        "true"
+    );
     // ADR-022 A.1, A.3 (slice M8.0): `run`, `test`, `serve` and `verify --fixpoint` accept
     // `--level0` under both executors; the session's mode is the record's one fact of the session —
     // `#restricted` with the flag, `#disabled` without —, and nothing speculates yet, so a doit
@@ -455,7 +471,7 @@ fn every_primitive_the_image_uses_is_implemented() {
     // ADR-021 A.2: the native surface is the primitive table alone. `manytalk inspect` reports
     // the primitives the image uses; every one of them is an entry of this binary's registry
     // (`session::primitive_registry`'s three tables) and implemented — not the always-failing
-    // placeholder a vocabulary slice registers for a later stream (M7.0) — or one of the two
+    // placeholder a vocabulary slice registers for a later stream (M7.0) — or one of the three
     // exception markers the interpreter resolves itself (`send::resolve_primitive`).
     let Some(image) = kernel("primitives") else {
         return;
@@ -472,7 +488,13 @@ fn every_primitive_the_image_uses_is_implemented() {
         mt_facilities::PRIMITIVES,
         mt_tx::PRIMITIVES,
     ]);
-    let markers = ["handlerMarker", "unwindMarker"];
+    let markers = [
+        "handlerMarker",
+        "unwindMarker",
+        "restartMarker",
+        "planMarker",
+        "deliveryMarker",
+    ];
     let unimplemented: Vec<&str> = report
         .primitive_names
         .iter()

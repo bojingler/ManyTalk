@@ -40,7 +40,9 @@
 //! turn; `Principal::domain`), for a member the invoker's: no reference into the aborted label's
 //! chunks survives, a value it allocated is copied out, after the fault hook
 //! `(DuringFailureEncoding, Reporting, FailureEncode)` (the module documentation of
-//! `mt_facilities::failure`). Its allocations lie outside the attempt at the outer boundary and,
+//! `mt_facilities::failure`). The child failures that a structured failure retains are among the
+//! description's causes (`Limits::children`; §19.11.9): descriptions of the aborted label, so they
+//! are made again under the same rules. Its allocations lie outside the attempt at the outer boundary and,
 //! at a closed child's, in the worker's current allocation frame — the enclosing label's chunks
 //! for a layer, whose own label its boundary detached first, the member's report label for a
 //! member (`Placement::CurrentLabel`). The encoder's minimal record is `Export::Minimal`; a read
@@ -91,7 +93,7 @@
 //! unit of a region-0 or shared region's object a projection describes — is the attempt's: its
 //! own redo first, a read-set entry otherwise, validated with the attempt's other reads
 //! (`mt_facilities::failure`, "Reading in the attempt's view"). A read that cannot be made
-//! consistent — a failed extension, a hold beyond the wait budget — answers `Export::Retry`, and
+//! consistent — a failed extension — answers `Export::Retry`, and
 //! the boundary retries the attempt for the conflict the answer carries
 //! (`Interpreter::retry_attempt_for`; `RetryWait::None`; ADR-020 E.1–E.3): nothing of
 //! it is delivered, neither a description nor the minimal record (§19.2), and the next attempt's
@@ -122,7 +124,8 @@ use mt_facilities::failure::{
 };
 use mt_heap::{AllocRequest, Heap};
 use mt_interp::{Arming, Export, Interpreter, NonResumable, ReservationSite, VmError};
-use mt_process::Process;
+use mt_ledger::flags;
+use mt_process::{Failed, Process};
 
 /// `Oop::small_integer` for a packed minimal record (24 bits, always a SmallInteger).
 fn small(v: i64) -> Oop {
@@ -229,7 +232,8 @@ pub fn reserve_failure(
 /// application method, `isResumable` included (L.6). **Nothing is written into a reservation**:
 /// it is armed only when it is delivered (F.5), so an export that retries leaves it unarmed. The
 /// exception, the tag and the origin are rooted across the allocations; the boundary frame's
-/// transfer holds the exception too.
+/// transfer holds the exception too. So with what the scope offered, whose description the failure's
+/// has as its lapsed offer (§19.12.11; ADR-041 H).
 ///
 /// - **The recipient** is `Recipient::AbortBoundary { attempt: the innermost open label,
 ///   receiving }`: the layer's label at a nested boundary — a reference into the layer's chunks,
@@ -250,7 +254,7 @@ pub fn export(
     interp: &mut Interpreter,
     heap: &mut Heap,
     process: &mut Process,
-    exception: Oop,
+    failed: Failed,
 ) -> Result<Export, VmError> {
     let Some((attempt, code_epoch, member, layered)) = process.attempt.as_ref().map(|a| {
         (
@@ -282,34 +286,45 @@ pub fn export(
         Placement::OutsideAttempt
     };
     let mark = interp.pinned().len();
-    // The exception at `mark`, the origin at `mark + 1`, the tag at `mark + 2`.
-    interp.pinned().push(exception);
+    // The exception at `mark`, what the scope offered at `mark + 1`, the origin at `mark + 2`, the
+    // tag at `mark + 3`.
+    interp.pinned().extend([failed.exception, failed.offer]);
     let result = (|| -> Result<Export, VmError> {
-        // L.6: a class test, no application method — `isResumable` included.
-        let origin = if interp.is_error(heap, exception) {
-            "error"
+        if let Some((origin, tag)) = first_crossing(interp, heap, failed.exception) {
+            interp.pinned().extend([origin, tag]);
         } else {
-            "nonError"
-        };
-        let origin = symbol(interp, heap, process, origin);
-        interp.pinned().push(origin);
-        let exception = interp.pinned_roots()[mark];
-        let tag = failure::tag_of(interp, heap, exception)?;
-        interp.pinned().push(tag);
+            // L.6: a class test, no application method — `isResumable` included.
+            let origin = if interp.is_error(heap, failed.exception) {
+                "error"
+            } else {
+                "nonError"
+            };
+            let origin = symbol(interp, heap, process, origin);
+            interp.pinned().push(origin);
+            let exception = interp.pinned_roots()[mark];
+            let tag = failure::tag_of(interp, heap, exception)?;
+            interp.pinned().push(tag);
+        }
         let recipient = Recipient::AbortBoundary { attempt, receiving };
         let encoded = failure::encode_placed(
             interp,
             heap,
             process,
-            exception,
+            Failed {
+                exception: interp.pinned_roots()[mark],
+                offer: interp.pinned_roots()[mark + 1],
+            },
             recipient,
-            &Limits::default(),
+            &Limits {
+                children: true,
+                ..Limits::default()
+            },
             placement,
         )?;
         // Read afresh: the encoder's allocations may have moved them.
         let arming = Arming {
-            origin: interp.pinned_roots()[mark + 1],
-            tag: interp.pinned_roots()[mark + 2],
+            origin: interp.pinned_roots()[mark + 2],
+            tag: interp.pinned_roots()[mark + 3],
         };
         Ok(match encoded {
             Encoded::Description(description) => Export::Description {
@@ -323,6 +338,24 @@ pub fn export(
     })();
     interp.pinned().truncate(mark);
     result
+}
+
+/// The origin and the tag of a `TransactionFailure`, exactly that class, which it has from the
+/// exception that crossed the first boundary: a delivery under exhaustion says them at a later one as
+/// well (L.6). `None` for any other exception, and where a program has put something else there.
+fn first_crossing(interp: &Interpreter, heap: &Heap, exception: Oop) -> Option<(Oop, Oop)> {
+    let is = |oop, class| interp.is_instance_of_well_known(heap, oop, class);
+    if !is(exception, well_known_classes::TRANSACTION_FAILURE)
+        || !is_failure_record(heap, exception)
+    {
+        return None;
+    }
+    let (origin, tag) = (
+        heap.slot(exception, tf::ORIGIN),
+        heap.slot(exception, tf::TAG),
+    );
+    (is(origin, well_known_classes::SYMBOL) && is(tag, well_known_classes::SYMBOL))
+        .then_some((origin, tag))
 }
 
 /// The fault hook of the reconstruction (ADR-019 L.4; A.3's `FailureReconstruct`).
@@ -386,7 +419,11 @@ pub fn reconstruct(
         let Some(description) = description else {
             return Err(VmError::Layout("an export without its description"));
         };
-        let exhausted = failure::minimal_failure(Reason::ReconstructionExhaustion, process.pid);
+        let mut exhausted = failure::minimal_failure(Reason::ReconstructionExhaustion, process.pid);
+        // §27.6.4: a delivery without the description says that its offer is missing.
+        if heap.slot(description, fd::LAPSED_OFFER) != interp.nil() {
+            exhausted = exhausted.with_flag(flags::OFFER_OMITTED);
+        }
         if !reconstruction_check(interp) {
             return deliver_reserved(interp, heap, mark, exhausted);
         }
@@ -410,9 +447,9 @@ pub fn reconstruct(
 
 /// The descriptive delivery (L.6; §19.8, §19.11.7): a fresh `TransactionFailure` with the runtime
 /// tag, placed by `placement` (outside any attempt at the outer boundary, in the enclosing label
-/// at a layer's), after the fault hook, carrying the description pinned at `mark + 3`, its tag
-/// (also the `messageText`), `reason`, and the origin the export answered, pinned at `mark + 2`
-/// (ADR-020 F.5: `descriptive` takes the origin from the `Export`, never from the reservation) —
+/// at a layer's), after the fault hook, carrying the description pinned at `mark + 3`, `reason`, and
+/// the tag (also the `messageText`) and the origin the export answered, pinned at `mark + 1` and
+/// `mark + 2` (ADR-020 F.5: `descriptive` takes them from the `Export`, never from the reservation) —
 /// of the boundary kind by its class, so no record is needed. The reservation pinned at `mark`
 /// under exhaustion.
 fn descriptive(
@@ -466,18 +503,16 @@ fn descriptive(
     let origin = interp.pinned_roots()[mark + 2];
     let description = interp.pinned_roots()[mark + 3];
     let reason = interp.pinned_roots()[mark + 4];
-    let tag = if heap.len(description) > fd::TAG {
-        heap.slot(description, fd::TAG)
-    } else {
-        interp.nil()
-    };
+    let tag = interp.pinned_roots()[mark + 1];
     let origin = if origin.is_reference() && origin != interp.nil() {
         origin
     } else {
         find(interp, heap, "error")
     };
+    let lapsed = heap.slot(description, fd::LAPSED_OFFER);
     for (slot, value) in [
         (tf::MESSAGE_TEXT, tag),
+        (tf::LAPSED_OFFER, lapsed),
         (tf::DESCRIPTION, description),
         (tf::TAG, tag),
         (tf::REASON, reason),
@@ -493,7 +528,8 @@ fn descriptive(
 /// allocating — inside a `NoAllocZone`, whose guard panics on an allocation in debug builds —:
 /// `TAG`, `MESSAGE_TEXT`, `ORIGIN`, `REASON` and `MINIMAL` written together — the export's tag
 /// and origin pinned at `mark + 1` and `mark + 2`, the reason of `minimal` and the packed record
-/// —, its description, signal context and cause `nil`, so no rejected reference is kept;
+/// —, its description, signal context and cause `nil`, so no rejected reference is kept, and
+/// `LAPSED_OFFER` `true` when the record says that an offer was omitted (§27.6.4);
 /// answered, it is spent (its boundary forgets it). Arming at delivery is the fix of WS-X1.2's
 /// armed reservation: an export that retried left nothing in it.
 fn deliver_reserved(
@@ -518,6 +554,11 @@ fn deliver_reserved(
     let reason = minimal
         .reason()
         .map_or(nil, |reason| find(interp, heap, reason.symbol()));
+    let lapsed = if minimal.flags & flags::OFFER_OMITTED != 0 {
+        interp.true_object()
+    } else {
+        nil
+    };
     // C.11 bookkeeping: the reservation (L.7), finished after the rollback — outside any attempt
     // — or after a layer's discard — in the enclosing label's chunks, where its entry allocated
     // it (F.5) —, with direct stores inside the `NoAllocZone`.
@@ -525,6 +566,7 @@ fn deliver_reserved(
         (tf::MESSAGE_TEXT, tag),
         (tf::SIGNAL_CONTEXT, nil),
         (tf::CAUSE, nil),
+        (tf::LAPSED_OFFER, lapsed),
         (tf::DESCRIPTION, nil),
         (tf::TAG, tag),
         (tf::REASON, reason),

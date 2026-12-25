@@ -10,12 +10,18 @@ derived cancellation, structured outcomes and callback identity.
   scripted orders), the layer's reconstruction refusing resume: and belonging to the enclosing
   attempt (F-34.3-222, two legs), atomicNested: outside a transaction behaving as atomic:
   (F-34.3-223).
-- ConformanceChildOutcomeTest: parent recovery after mixed child outcomes (F-34.3-004) and
-  nested parallel collections inside a transaction (F-34.3-194, two legs).
+- ConformanceChildOutcomeTest: parent recovery after mixed child outcomes (F-34.3-004).
+- ConformanceNestedChildrenTest: collections and layers inside a member (F-34.3-380 to F-34.3-386,
+  F-34.3-388 and F-34.3-389; stage 1, of the
+  Foundation's 0.10.0): the recursive construction, the family's logical order over two levels, a
+  grandchild's failure handled by its member or escaping it, derived cancellation at depth,
+  §16.7.16's example, and a nested failure whose supporting read is invalidated; seven scripted
+  orders.
 - ConformanceChildRecoveryTest: imported environments discarded by a retry and by a member's
   re-execution (F-34.3-043), recovery writes and later outcomes invalidated with the outcome they
   depend on (F-34.3-062, F-34.3-063), attempt-local derived cancellation removed by a retry while
-  an external request persists (F-34.3-065); all scripted.
+  an external request persists (F-34.3-065), and a plan's entry applied in a child that ran on stale
+  state (F-34.3-730); all scripted.
 - ConformanceWitnessTest: the witness-model group — mixed versions rejected (F-34.3-059, beside
   its Rust companion mt-conformance::tx_rows::members_never_see_mixed_versions), reads a failed
   child's own writes explain (F-34.3-060), failure-payload dependencies retained (F-34.3-061),

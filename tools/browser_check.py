@@ -1124,7 +1124,7 @@ SYNTHETIC_GRANTS = {
                     "holderName": "synthetic reader", "depth": 0, "coverage": "subtree"}]},
     "scopes": {"total": 0, "byKind": {}, "byState": {}, "unsettled": 0, "records": []},
     "ledger": {"regions": 3, "leases": 3, "leasesCapacity": 16384, "scopes": 0, "aggregatesCapacity": 4096,
-               "temporaryFootprints": 2, "count16": 5},
+               "temporaryFootprints": 2, "count18": 5},
 }
 
 SYNTHETIC_REGIONS = {
@@ -1238,7 +1238,7 @@ def synthetic_rendering(cdp):
     shown["ok"] = (shown["rows"] == 3 and shown["kinds"] == ["allocation", "exclusive", "readOnly"]
                    and shown["extraHeads"] == ["field7", "field8"] and "4096" in first and "region 77" in first
                    and "9001 'synthetic grower'" in first and (shown["ledger"] or {}).get("temporaryFootprints") == 2
-                   and "temporary footprints" in shown["ledgerText"] and "count16" in shown["ledgerText"]
+                   and "temporary footprints" in shown["ledgerText"] and "count18" in shown["ledgerText"]
                    and "3 live leases" in shown["note"]
                    and shown["grantRows"] == 2 and shown["grantExtraHeads"] == ["field5"]
                    and shown["grantModes"] == ["exclusive", "allocation"]
@@ -2529,9 +2529,11 @@ def attempts(page_url, shot_path):
                                     and not any(r["inTransaction"] for r in v["processes"] if r["name"] == name), 10.0)
         held["gone_after_commit"] = gone
         keys = held["lifecycle_keys"]
+        # reads 2: the cell, and the state of the grants of the storage that the attempt has written
+        # a cell of (ADR-019's amendment on refusals and grants).
         held["ok"] = bool(seen and record is not None and record.get("state") == "parked"
                           and record.get("waitKind") == "checkpoint" and record.get("retries") == 0
-                          and record.get("reads") == 1 and record.get("redo") == 1 and record.get("undo") == 0
+                          and record.get("reads") == 2 and record.get("redo") == 1 and record.get("undo") == 0
                           and isinstance(record.get("pid"), int)
                           and row is not None and row["inTransaction"] is True
                           and held["owner_marked"] is False and held["self_marked"] is False

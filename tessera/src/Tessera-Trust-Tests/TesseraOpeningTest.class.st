@@ -146,7 +146,7 @@ TesseraOpeningTest >> testAFloorIsMetBeforeThePeerIsJudged [
 	node2 := self voterNamed: 'node-2'.
 	node2 whenFloorRises: [ :floor | told addLast: floor sequence ].
 	(self respond: node2) receive: (self bodyOf: (self initiate: (self trustOf: 'node-1' roles: { self voter } floor: (self floor: 9 epoch: 3 revoked: { third })) to: 'node-2') message).
-	self assert: told asArray equals: #(9).
+	self assert: told asArray equals: #(9) asArray.
 	self assert: node2 floor sequence equals: 9.
 	self
 		assert: (self refusalOf: [ (self respond: node2) receive: (self bodyOf: (self initiate: (self voterNamed: 'node-3') to: 'node-2') message) ])

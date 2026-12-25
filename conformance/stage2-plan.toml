@@ -120,7 +120,7 @@ package = "Conformance-Transfer"
 blocked_by = ["transfer endpoints", "process termination bookkeeping (automatic abandonment)", "runtime-internal checkpoints at escrow publication", "endpoint state observable by any holder"]
 streams = ["WS-F", "WS-A"]
 orders = ["recipientTerminatesWhileProducerPending", "producerPublishesBeforeRecipientTerminates"]
-assertion = "Recipient task R spawns producer P and returns without claiming while P is parked inside publication before acceptance: R's termination abandons the endpoint without waiting for P (state #abandoned observed before P moves), P then completes and its unit goes to managed discard, P's outcome is not Failed and nothing is claimable; the control order lets P publish first (Ready) and then abandons at R's termination."
+assertion = "Recipient task R spawns producer P and returns without claiming while P is parked before it offers its result: R's termination abandons the endpoint and requests P's cancellation without waiting for P (state #abandoned and R's outcome observed while P's cleanup block is held), the cleanup block then runs to its end, once, P is Cancelled, keeps its unit and nothing is claimable; the control order lets P publish first (Ready) and then abandons at R's termination."
 
 [[row]]
 id = "F-34.3-032"

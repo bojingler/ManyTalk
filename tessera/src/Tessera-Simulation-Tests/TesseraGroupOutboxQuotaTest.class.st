@@ -100,7 +100,7 @@ TesseraGroupOutboxQuotaTest >> testTheGroupsQuotaHoldsBackEitherHomesEffects [
 	account := self accountAt: self leader.
 	self assert: account first equals: first + secondBacklog.
 	self assert: account first <= 1500.
-	self assert: (account last collect: [ :each | each last ]) asArray = #(0 0) description: 'no reservation outlives its transition'.
+	self assert: (account last collect: [ :each | each last ]) asArray = #(0 0) asArray description: 'no reservation outlives its transition'.
 	(1 to: 3) do: [ :node | self assert: (self accountAt: node) first equals: account first ]
 ]
 

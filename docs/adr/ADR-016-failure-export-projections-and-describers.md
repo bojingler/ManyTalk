@@ -83,7 +83,8 @@ any depth: every slot holds an immediate (SmallInteger, Character, SmallFloat), 
   reference-free", so images written before the change are correct without migration, and an
   object that is not reference-free is validated exactly as before.
 - **Used by validation and export.** The boundary engine admits a reference-free completed value
-  at once, without the walk, for every recipient and mode (§7). `#completedValue` export becomes
+  at once, without the walk, for every recipient and mode (§7; since 0.10.0 a failure summary alone
+  has it walked, for a request in it, ADR-041 H.2). `#completedValue` export becomes
   O(1) for such values, independent of size and depth; `MAX_DEPTH`/`MAX_NODES` keep bounding
   only values that embed identity references. Copying a reference-free value out of an aborted
   attempt (M5) needs no reference validation.
@@ -450,6 +451,75 @@ line, slice B8.1); no change to describers.
 *Declared in slice M8.0 (2026-10-29; ADR-022 "Implementation notes (M8.0)"):*
 `mt_bytecode::summary::candidacy`, the census's function, called by nothing.
 
+## Amendment (one size for what a description carries, 2026-12-24)
+
+The specification of 2026-12-24 says what a size limit measures (§1.4 "Shared components", §19.8): the
+**representation size** — each distinct representation among the values once, with its fields or its
+elements, however many paths reach it and however it was built; a number by its bits. Two values that
+are `==` are treated alike at every limit, a value within the limits is neither cut nor refused, and a
+number is never shortened. The implementation notes above counted otherwise. A value in a projected
+position counted one node whatever it held, a value the aborted attempt had allocated was copied once
+for each path to a part (thirteen shared levels passed the 4096 nodes, and the program's exception
+arrived as a `TransactionFailure`), and one it had not allocated was not counted at all. What replaces
+them:
+
+- **One payload.** `Limits::payload_nodes` (65 536) and `payload_bytes` (16 MiB) bound everything one
+  description carries. `projection_nodes` and `projection_bytes` are gone. A node is a field of the
+  exception, an element of a sequence, a description, or a field of a distinct value. The bytes are
+  the elements of each distinct text, byte sequence, word value, character and number: a number's bits
+  as §1.4 counts them, eight to a byte, rounded up — the unit is part of the limits' declaration, for
+  `#bytes` too. A float takes eight, a small integer between one and eight.
+- **What does not fit.** A field of the exception is omitted as a whole, with `TRUNCATED` and
+  `OMITTED` and descriptive delivery; a text is still cut to `text_bytes`, a sequence to
+  `sequence_len`. In a projected position a value is described instead, `#truncated` with `#nodes` or
+  `#bytes`: through its projection where it has one, by marks alone where not, as every number is.
+- **The order.** The `#projection` fields of an exception are encoded after the others, so that a
+  large projection leaves no other field out; the description lists them in the schema's order.
+- **A projection's own `#nodes` and `#bytes`** count what its subtree carries, each distinct value
+  once, whether or not the payload counted it before.
+- **Values described field by field** — they hold a reference that may not cross, or do not fit — are
+  described once for each depth below one object, and all occurrences there share the description: a
+  value has no identity that this could alias. An identity object is described again at each
+  occurrence, as before. A cycle is cut at the identity object it passes through, where a value on the
+  path was a place to cut too.
+- **One mechanism.** `mt_values::Representations` holds the distinct representations a description
+  carries. It finds the one of a value from its class and its content or from those of its fields, a
+  component before its container, so that no comparison descends; its walk has a stack of its own,
+  costs time and native memory in proportion to the stored size, and stops at the first limit it
+  meets. `Encoder::carry` is the one way for a value into a description. At an abort boundary it
+  copies what the walk found new, component before container, each once. The copies are roots like the
+  encoder's pins (`Interpreter::exported`).
+- **The boundary engine** judges a value whatever its size and nesting: `MAX_DEPTH` is gone, and
+  `MAX_OBJECTS` (65 536) bounds only the identity objects a walk descends into, those of a transfer
+  unit and read-only arrays (`Violation::TooLarge`, before `TooDeep`). Departure 1 and the open
+  question on a description that crosses again beyond `MAX_DEPTH` are settled by it.
+- **The cost.** A settlement's export walks each value it carries once, a reference-free one too, whose
+  admission alone stays O(1).
+
+## Amendment (what a `#boundedSequence` is, 2026-12-24)
+
+§19.11.4 names a "bounded immutable value sequence". The encoder asked only whether the object had
+slots that hold references and could no longer be changed. Every completed value with fields passed,
+and every read-only object of the runtime. An Interval in such a field arrived, in a failure delivered
+as `#typed`, as an Array of its fields, a Point as its coordinates, and the descriptor of a transfer
+unit as the runtime's own slots. The receiver could not tell this from a sequence that the program had
+given.
+
+- **A sequence is an array literal or a read-only Array** (`asReadOnlyCopy`), and nothing else. It is
+  the only object that the encoder takes apart. A restart's declaration means the same by its
+  `#boundedSequence` (ADR-041 D), and both ask one function, `declarations::is_sequence`.
+- **Any other object violates the kind.** In a schema the field is omitted and the delivery is
+  descriptive (§19.11.6), as for a mutable Array before. In a projection the object is described by
+  the rule for a projected position: a value crosses as itself, an identity object through its class's
+  projection or by its class name. That includes objects that a program may regard as sequences: an
+  Interval is a value with three fields, and its elements are what its methods compute, which the
+  encoder does not run (§19.11.5).
+- **The other kinds had no such gap.** `#optional`, `#completedValue`, `#survivingReference` and the
+  elements of a sequence carry a value or a reference whole.
+- **The `array` of a kernel layout is asked in the same way** (*Kernel projections*). An
+  `OrderedCollection`, a set or a dictionary has its elements in an `Array` or an array literal. With
+  anything else there the layout is one that the encoder does not recognise, and it lists no fields.
+
 ## Open questions
 
 - ~~The exact set of kernel projections (which streams, which views) is decided with the
@@ -458,9 +528,8 @@ line, slice B8.1); no change to describers.
   shared subobject again; revisit with real diagnostics.
 - Whether reporting limits should be adjustable per observation site (an `awaitOutcome` option,
   a transaction option) rather than only per projection and per export.
-- A `ProjectedDescription` holding another description that is no longer admissible as a value
-  (a re-crossing beyond `MAX_DEPTH`) is described `#noProjection`; a built-in projection for
-  descriptions, or a value-sequence representation that makes every description reference-free,
-  would keep its content.
+- ~~A `ProjectedDescription` holding another description that is no longer admissible as a value
+  (a re-crossing beyond `MAX_DEPTH`) is described `#noProjection`.~~ *Settled:* the nesting of a value
+  makes it no longer inadmissible (the amendment of 2026-12-24).
 - An exception inside a projected graph has a schema but no projection and is described by its
   class name only; describing it through its schema is a possible extension.

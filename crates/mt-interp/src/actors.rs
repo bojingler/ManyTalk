@@ -438,13 +438,9 @@ impl Interpreter {
     }
 
     /// The endpoint side of a transfer-mode request settled without publishing (ADR-017 D.1;
-    /// allocation-free): a failed or cancelled producer flips a still-pending endpoint to
-    /// `Failed`/`Cancelled` with the description as its `RESULT` — and the origin of a packed
-    /// record as `ORIGIN`, `producer` being that of a packed cancellation (ADR-018 A.1) — and
-    /// wakes the claimers (§4.19.3, §4.20.3). It is the producer's endpoint step,
-    /// `Ledger::settle_endpoint` (§4.20.4; slice WS-K11): a terminal endpoint's record is freed,
-    /// any other kept with its producer marked settled, so that the side that makes it terminal
-    /// frees it. The executor's `settle_endpoint` does the same for a turn that ran.
+    /// allocation-free): takes the producer's endpoint step (`take_endpoint_step`) and wakes the
+    /// claimers (§4.19.3, §4.20.3). The executor's `settle_endpoint` does the same for a turn that
+    /// ran.
     pub fn end_endpoint(
         &mut self,
         heap: &mut Heap,
@@ -452,44 +448,7 @@ impl Interpreter {
         settled: &Settled,
         producer: Pid,
     ) {
-        let ledger = Arc::clone(&self.ledger);
-        let symbols = self.outcome_symbols;
-        let nil = self.nil;
-        let or_nil = |oop: Oop| if oop.is_null() { nil } else { oop };
-        let (payload, origin) = self.packed_outcome(settled, producer);
-        let transition = match settled {
-            Settled::Succeeded(_) => None,
-            Settled::Failed(..) => Some((mt_ledger::EndpointState::Failed, payload)),
-            Settled::Cancelled(_) => Some((mt_ledger::EndpointState::Cancelled, payload)),
-        };
-        let waiters = ledger
-            .settle_endpoint(ep, |r| {
-                let mut waiters = None;
-                if let Some((state, payload)) = transition
-                    && r.state() == mt_ledger::EndpointState::Pending
-                {
-                    r.state
-                        .store(state as u8, std::sync::atomic::Ordering::Release);
-                    r.failure = payload;
-                    if r.handle.is_reference() {
-                        let _ = rt_set_slot(
-                            heap,
-                            r.handle,
-                            transfer_receiver::STATE,
-                            or_nil(symbols.endpoint_state(state)),
-                        );
-                        let _ = rt_set_slot(heap, r.handle, transfer_receiver::RESULT, payload);
-                        let _ = rt_set_slot(heap, r.handle, transfer_receiver::ORIGIN, origin);
-                    }
-                    waiters = Some(std::mem::take(&mut r.waiters));
-                }
-                if r.state().is_terminal() && r.handle.is_reference() {
-                    let _ = rt_set_slot(heap, r.handle, transfer_receiver::ENDPOINT, nil);
-                }
-                waiters
-            })
-            .and_then(|(waiters, _)| waiters);
-        if let Some(mut waiters) = waiters {
+        if let Some(mut waiters) = self.take_endpoint_step(heap, ep, settled, producer) {
             self.sched.wake_all(&mut waiters);
         }
     }
@@ -552,11 +511,12 @@ impl Interpreter {
         else {
             return Ok(fallback);
         };
-        let Ok(tag) = self.reporting_tag(process) else {
+        let Ok(tag) = self.runtime_tag(process) else {
             return Ok(fallback);
         };
         let request = AllocRequest::pointers(class, cancellation_description::SLOT_COUNT)
             .with_tag(tag)
+            .for_runtime()
             .in_class(AllocationClass::Reporting);
         let description = match self.alloc(heap, process, request) {
             Ok(description) => description,
@@ -842,7 +802,7 @@ impl Interpreter {
             return Settled::Failed(Oop::NULL, minimal);
         };
         match self.failure_encoder {
-            Some(encode) => match encode(self, heap, process, exception, None) {
+            Some(encode) => match encode(self, heap, process, exception.into(), None, false) {
                 Ok(Some(description)) => Settled::Failed(description, minimal),
                 Ok(None) | Err(_) => Settled::Failed(Oop::NULL, minimal),
             },
@@ -1592,7 +1552,8 @@ pub fn prim_spawn(
     let started = interp.start_init_turn(heap, process, aid, queued);
     let control = interp.scratch.pop().expect("pushed above");
     started?;
-    Ok(PrimResult::Return(control))
+    // A turn that could not start was reported through the host.
+    Ok(interp.answer_after_a_call(process, call, control))
 }
 
 /// `ActorReference >> privateSend: aSymbol arguments: anArray kind: aKind` and
@@ -1629,7 +1590,7 @@ pub fn prim_send(
         return Ok(PrimResult::Fail);
     };
     if !interp.is_instance_of_well_known(heap, selector, well_known_classes::SYMBOL)
-        || !interp.is_instance_of_well_known(heap, arguments, well_known_classes::ARRAY)
+        || !interp.is_array(heap, arguments)
     {
         return Ok(PrimResult::Fail);
     }
@@ -2135,7 +2096,7 @@ impl Interpreter {
             let _ = self.bind_handle_child(heap, task, idx);
             if let Some(ep) = binding.endpoint {
                 // Checked bindable at step 0; only the recipient — this process — binds one.
-                let bound = ledger.bind_producer(ep, idx);
+                let bound = ledger.bind_producer(ep, idx, None);
                 debug_assert!(bound, "the endpoint was pending and unbound a moment ago");
             }
         })
@@ -2291,7 +2252,9 @@ pub fn prim_close(
     if let Some(out) = interp.runtime_checkpoint(heap, process, call, "actorClosed", true) {
         return out;
     }
-    Ok(PrimResult::Return(call.receiver(process)))
+    // A discarded message may have been reported through the host.
+    let answer = call.receiver(process);
+    Ok(interp.answer_after_a_call(process, call, answer))
 }
 
 /// `ActorReference >> state`, `ActorControl >> state`: the lifecycle Symbol.

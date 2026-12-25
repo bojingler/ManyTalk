@@ -163,7 +163,7 @@ TesseraFileStoreTest >> testATornFirstRecordRemovesItsSegment [
 	again := self storeWith: 200.
 	self deny: again isStopped.
 	self assert: again lastIndex equals: 3.
-	self assert: again segmentPaths equals: #('raft/log/000000000001').
+	self assert: again segmentPaths equals: #('raft/log/000000000001') asArray.
 	self assert: (disk sizeOf: 'raft/log/000000000004') isNil
 ]
 
@@ -312,7 +312,7 @@ TesseraFileStoreTest >> testOneWriterAndTheQuota [
 TesseraFileStoreTest >> testTheLogRollsOverIntoSegments [
 	| store again |
 	store := self fill: (self storeWith: 200) count: 7.
-	self assert: store segmentPaths equals: #('raft/log/000000000001' 'raft/log/000000000004' 'raft/log/000000000007').
+	self assert: store segmentPaths equals: #('raft/log/000000000001' 'raft/log/000000000004' 'raft/log/000000000007') asArray.
 	again := self storeWith: 200.
 	self assert: again segmentPaths equals: store segmentPaths.
 	self assert: again lastIndex equals: 7.
@@ -324,7 +324,7 @@ TesseraFileStoreTest >> testTruncationAcrossSegmentsLeavesAPrefix [
 	| store again |
 	store := self fill: (self storeWith: 200) count: 7.
 	self assert: (store truncateFrom: 3 by: #w) equals: 2.
-	self assert: store segmentPaths equals: #('raft/log/000000000001').
+	self assert: store segmentPaths equals: #('raft/log/000000000001') asArray.
 	self assert: (disk list: 'raft/log') size equals: 1.
 	self assert: (disk sizeOf: 'raft/log/000000000001') equals: 2 * 58.
 	self assert: store used equals: 6.
@@ -339,9 +339,9 @@ TesseraFileStoreTest >> testTruncationAtASegmentsFirstEntryDropsTheSegment [
 	| store again |
 	store := self fill: (self storeWith: 200) count: 7.
 	self assert: (store truncateFrom: 4 by: #w) equals: 3.
-	self assert: store segmentPaths equals: #('raft/log/000000000001').
+	self assert: store segmentPaths equals: #('raft/log/000000000001') asArray.
 	store append: (self entry: 4 term: 2) by: #w.
-	self assert: store segmentPaths equals: #('raft/log/000000000001' 'raft/log/000000000004').
+	self assert: store segmentPaths equals: #('raft/log/000000000001' 'raft/log/000000000004') asArray.
 	again := self storeWith: 200.
 	self assert: again lastIndex equals: 4.
 	self assertEntry: (again entryAt: 4) is: 4 term: 2
@@ -429,7 +429,7 @@ TesseraFileStoreTest >> testACompactedLogKeepsItsBaseAcrossAReopen [
 	self assert: again lastIndex equals: 8.
 	self assert: again lastTerm equals: 2.
 	self assert: (again termAt: 5) equals: 1.
-	self assert: ((again entriesFrom: 6) collect: [ :each | each index ]) asArray equals: #(6 7 8).
+	self assert: ((again entriesFrom: 6) collect: [ :each | each index ]) asArray equals: #(6 7 8) asArray.
 	self assert: again used equals: 9
 ]
 
@@ -544,7 +544,7 @@ TesseraFileStoreTest >> testEachHomeOfTheGroupHasACopyOfItsOwn [
 	| store again other manifests |
 	store := self fill: (self storeWith: 200) count: 7.
 	store homes: #(2 1).
-	self assert: store homes asArray equals: #(1 2).
+	self assert: store homes asArray equals: #(1 2) asArray.
 	store putCheckpoint: #[1 2 3] home: 1 cut: 5 by: #w.
 	self assert: store coveredCut isNil.
 	self assert: (store compactThrough: 5 by: #w) equals: 0.
@@ -552,7 +552,7 @@ TesseraFileStoreTest >> testEachHomeOfTheGroupHasACopyOfItsOwn [
 	self assert: store coveredCut equals: 4.
 	self assert: (store compactThrough: 5 by: #w) equals: 0.
 	self assert: (store compactThrough: 4 by: #w) equals: 4.
-	self assert: (store checkpointManifests collect: [ :each | each at: 2 ]) asArray equals: #(5 4).
+	self assert: (store checkpointManifests collect: [ :each | each at: 2 ]) asArray equals: #(5 4) asArray.
 	self should: [ store checkpointBytes ] raise: Error.
 	again := self storeWith: 200.
 	self deny: again isStopped.
@@ -560,16 +560,16 @@ TesseraFileStoreTest >> testEachHomeOfTheGroupHasACopyOfItsOwn [
 	self assert: (again checkpointBytesOf: 1) equals: #[1 2 3].
 	self assert: (again checkpointBytesOf: 2) equals: #[4 5].
 	self assert: again snapshotCut equals: 4.
-	self assert: (again snapshotCopies collect: [ :each | each first ]) asArray equals: #(1 2).
+	self assert: (again snapshotCopies collect: [ :each | each first ]) asArray equals: #(1 2) asArray.
 	other := self fill: (TesseraFileStore node: 2 disk: disk prefix: 'other' segmentBytes: 200 quota: 1000000) count: 7.
 	other putCheckpoint: #[8] home: 2 cut: 2 by: #w.
 	other putCheckpoint: #[8 8] home: 3 cut: 2 by: #w.
 	other putCheckpoint: #[8 8 8] home: 4 cut: 6 by: #w.
 	manifests := other installSnapshot: again snapshotCopies cut: 4 term: 1 by: #w.
-	self assert: (manifests collect: [ :each | each at: 2 ]) asArray equals: #(5 4).
+	self assert: (manifests collect: [ :each | each at: 2 ]) asArray equals: #(5 4) asArray.
 	self assert: other base equals: 4.
 	self assert: other lastIndex equals: 7.
-	self assert: other checkpointHomes asArray equals: #(1 2 4).
+	self assert: other checkpointHomes asArray equals: #(1 2 4) asArray.
 	self assert: (other checkpointBytesOf: 2) equals: #[4 5].
 	self assert: (disk sizeOf: (other checkpointPathOf: 3)) isNil.
 	self deny: (TesseraFileStore node: 2 disk: disk prefix: 'other' segmentBytes: 200 quota: 1000000) isStopped.
@@ -605,8 +605,8 @@ TesseraFileStoreTest >> testTheCopiesSizesAreKnownWithoutReading [
 	store putCheckpoint: #[1 2 3 4 5] home: 2 cut: 2 by: #w.
 	store putCheckpoint: #[1 2 3 4] home: 1 cut: 3 by: #w.
 	sizes := [ :aStore | ((aStore copySizes asArray sorted: [ :a :b | a first <= b first ]) collect: [ :each | each asArray ]) asArray ].
-	self assert: (sizes value: store) equals: #(#(1 3 4) #(2 2 5)).
-	self assert: (sizes value: self store) equals: #(#(1 3 4) #(2 2 5))
+	self assert: (sizes value: store) equals: { #(1 3 4) asArray. #(2 2 5) asArray }.
+	self assert: (sizes value: self store) equals: { #(1 3 4) asArray. #(2 2 5) asArray }
 ]
 
 { #category : #tests }

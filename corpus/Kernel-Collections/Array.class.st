@@ -1,11 +1,10 @@
 "I am the fixed-size identity collection of arbitrary objects, an owned mutable object in the
-allocation domain of my creator. A literal array #(1 2 3) is a read-only instance (ADR-004,
-spec §19.11.4 immutable-content identity object): at:put: rejects the store with
-ImmutableError, isReadOnly answers true, and copy answers the literal itself — a read-only
-object is its own copy —, while copyFrom:to: and Array withAll: answer writable Arrays. Brace
-arrays { a. b } compile to Array with:... sends and are writable; asReadOnlyCopy answers a
-fresh read-only Array with the same elements (ADR-018 F.7), which crosses boundaries as a
-literal array does, its elements validated one by one."
+allocation domain of my creator. An array literal #(1 2 3) is no instance of mine but a
+LiteralArray, a completed value (spec §1.11; ADR-042), and equals none of my instances: write
+#(1 2 3) asArray, or { 1. 2. 3 }, where an Array is wanted, and asLiteralArray for the way back.
+Brace arrays { a. b } compile to Array with:... sends and are writable; asReadOnlyCopy answers a
+fresh read-only Array with the same elements (ADR-018 F.7), an identity object that is its own copy
+and crosses boundaries, its elements validated one by one."
 Class {
 	#name : #Array,
 	#superclass : #ArrayedCollection,
@@ -41,7 +40,7 @@ Array >> printOn: aStream [
 
 { #category : #copying }
 Array >> asReadOnlyCopy [
-	"A fresh read-only identity Array (tag 1, like a literal array) holding the receiver's
+	"A fresh read-only identity Array (tag 1) holding the receiver's
 	elements (ADR-018 F.7): isReadOnly answers true, at:put: fails with ImmutableError, copy
 	answers it itself (Array withAll: makes a writable Array again), and every process may read
 	it. It belongs to no ownership domain, so it crosses boundaries with its elements validated

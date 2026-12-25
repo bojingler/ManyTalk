@@ -139,8 +139,8 @@ TesseraFurtherWaitTest >> testAnAnswerTheFloorDropsIsAskedForAgainByName [
 	self assert: (outcomes includes: #answerDropped) description: 'no hold was given up for the dropped answer: ' , outcomes printString.
 	requests := self requestsToB.
 	self assert: 2 equals: requests size.
-	self assert: #(1 1) equals: (requests collect: [ :each | each at: 3 ]) asArray.
-	self assert: #(1 1) equals: (requests collect: [ :each | self namedOf: (self digestOf: attempt) in: each ]) asArray.
+	self assert: #(1 1) asArray equals: (requests collect: [ :each | each at: 3 ]) asArray.
+	self assert: #(1 1) asArray equals: (requests collect: [ :each | self namedOf: (self digestOf: attempt) in: each ]) asArray.
 	self fault: { #releaseFetchesOf. next } asReadOnlyCopy.
 	self runUntilDecided: { k }.
 	response := k next.

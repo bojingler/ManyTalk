@@ -40,7 +40,7 @@ fn is_symbol(interp: &Interpreter, heap: &Heap, oop: Oop) -> bool {
 
 /// Whether `oop` is a Symbol whose bytes can no longer change: a completed value (§1.3), which
 /// `==` holds identical to every completed Symbol of its spelling, the interned one among them
-/// (§1.1; `Object >> ==` compares values by representation). An uncompleted Symbol — `Symbol
+/// (§1.1; `==` compares values by representation). An uncompleted Symbol — `Symbol
 /// basicNew:` before `complete` — is mutable and is never a global's key (slice WS-K76's review).
 fn is_completed_symbol(interp: &Interpreter, heap: &Heap, oop: Oop) -> bool {
     is_symbol(interp, heap, oop) && heap.branch(oop) == Branch::Value && heap.is_completed(oop)
@@ -134,6 +134,10 @@ pub fn global_at_put(
     process: &mut Process,
     call: &PrimCall,
 ) -> Out {
+    // §16.8.2 (`crate::progress`): a change of code that keeps discarding a transaction waits.
+    if let Some(waits) = interp.code_change_waits(process) {
+        return Ok(waits);
+    }
     // ADR-035 K.2 (slice WS-MV1, the review's M1): a private primitive method changes code
     // only in the load step or for an announcing caller; elsewhere its body announces.
     if !super::code_change_permitted(interp, heap, process, call) {
@@ -722,6 +726,7 @@ fn string_arg(
             Err(Denied::Fault(f)) => return Err(f),
             Err(Denied::Wait(lease)) => return Err(AccessFault::Coordinate(lease)),
             Err(Denied::Turn) => return Err(AccessFault::Turn),
+            Err(Denied::HeldBack(mark)) => return Err(AccessFault::HeldBack(mark)),
         }
     }
     Err(AccessFault::Ownership)
@@ -763,7 +768,8 @@ pub fn transcript_write(
     interp.in_host(heap, process, |host| {
         host.transcript_write(&bytes);
     });
-    Ok(PrimResult::Return(call.receiver(process)))
+    let answer = call.receiver(process);
+    Ok(interp.answer_after_a_call(process, call, answer))
 }
 
 /// `TranscriptStream >> flush`.
@@ -774,7 +780,8 @@ pub fn transcript_flush(
     call: &PrimCall,
 ) -> Out {
     interp.in_host(heap, process, |host| host.transcript_flush());
-    Ok(PrimResult::Return(call.receiver(process)))
+    let answer = call.receiver(process);
+    Ok(interp.answer_after_a_call(process, call, answer))
 }
 
 /// Runs `f` with the host taken out of the interpreter so that both the process and the
@@ -1073,7 +1080,10 @@ fn host_arguments(
 /// operation (`Host::admits`; since slice WS-MC1b `manytalk mcp`'s line channel, its serving
 /// process's alone) fails before anything is read or done. A byte-object argument the process may
 /// not read fails with `OwnershipError` first ([`authorize_host_arguments`]); a shared one is
-/// handed over as a copy read through the mode ([`host_arguments`]).
+/// handed over as a copy read through the mode ([`host_arguments`]). Every one of them may wait —
+/// for the disk, or for a free thread of the service pool, which even the clock's go through —, and
+/// a stop waits for it; what is queued behind the process runs on other workers meanwhile
+/// (`Interpreter::in_operating_system`, §27.2).
 pub fn host_operation(
     interp: &mut Interpreter,
     heap: &mut Heap,
@@ -1089,12 +1099,15 @@ pub fn host_operation(
     let args = host_arguments(interp, heap, process, call)?;
     let name = call.name;
     let caller = host_caller(interp, process);
-    let result = with_host(interp, heap, process, |host, heap, roots| {
-        host.caller(caller);
-        host.net_operation(heap, roots, name, &args)
+    let result = interp.in_operating_system(|interp| {
+        with_host(interp, heap, process, |host, heap, roots| {
+            host.caller(caller);
+            host.net_operation(heap, roots, name, &args)
+        })
     });
     Ok(match result {
-        Ok(v) => PrimResult::Return(v),
+        Ok(v) => interp.answer_after_a_call(process, call, v),
+        // The method's body begins with a push, after which the loop looks for a requested yield.
         Err(_) => PrimResult::Fail,
     })
 }
@@ -1297,7 +1310,7 @@ fn text_of(interp: &Interpreter, heap: &Heap, oop: Oop) -> Option<String> {
 
 /// Whether `oop` is an `Array`.
 fn is_array(interp: &Interpreter, heap: &Heap, oop: Oop) -> bool {
-    interp.is_instance_of_well_known(heap, oop, well_known_classes::ARRAY)
+    interp.is_array(heap, oop)
 }
 
 /// The elements of an Array argument element.
@@ -1518,7 +1531,8 @@ fn symbol_pairs(
 }
 
 /// The `#escapeSchema` of a definition (§19.11.1): `{ #tag -> Symbol. #delivery -> Symbol.
-/// #fields -> pairs. #omitting -> pairs. #causalLimit -> Integer }`.
+/// #fields -> pairs. #omitting -> pairs. #causalLimit -> Integer. #resumption -> Symbol.
+/// #summary -> pairs }`.
 fn escape_schema_of(
     interp: &Interpreter,
     heap: &Heap,
@@ -1531,6 +1545,17 @@ fn escape_schema_of(
         fields: Vec::new(),
         omitting: Vec::new(),
         causal_limit: None,
+        resumption: None,
+        summary: Vec::new(),
+    };
+    let optional_symbol = |value: Oop, key: &str| {
+        if value == interp.nil {
+            return Ok(None);
+        }
+        text_of(interp, heap, value)
+            .filter(|_| is_symbol(interp, heap, value))
+            .map(Some)
+            .ok_or_else(|| format!("escapeSchema: #{key} is not a Symbol"))
     };
     for (key, value) in pairs_of(interp, heap, oop, what)? {
         match key.as_str() {
@@ -1539,18 +1564,12 @@ fn escape_schema_of(
                     .filter(|_| is_symbol(interp, heap, value))
                     .ok_or("escapeSchema: #tag is not a Symbol")?;
             }
-            "delivery" => {
-                schema.delivery = if value == interp.nil {
-                    None
-                } else {
-                    Some(
-                        text_of(interp, heap, value)
-                            .filter(|_| is_symbol(interp, heap, value))
-                            .ok_or("escapeSchema: #delivery is not a Symbol")?,
-                    )
-                };
-            }
+            "delivery" => schema.delivery = optional_symbol(value, "delivery")?,
             "fields" => schema.fields = symbol_pairs(interp, heap, value, "escapeSchema fields")?,
+            "resumption" => schema.resumption = optional_symbol(value, "resumption")?,
+            "summary" => {
+                schema.summary = symbol_pairs(interp, heap, value, "escapeSchema summary")?;
+            }
             "omitting" => {
                 schema.omitting = pairs_of(interp, heap, value, "escapeSchema omitting")?
                     .into_iter()
@@ -2058,6 +2077,10 @@ pub fn class_define(
     process: &mut Process,
     call: &PrimCall,
 ) -> Out {
+    // §16.8.2 (`crate::progress`): a change of code that keeps discarding a transaction waits.
+    if let Some(waits) = interp.code_change_waits(process) {
+        return Ok(waits);
+    }
     // ADR-035 K.2 (slice WS-MV1, the review's M1): a private primitive method changes code
     // only in the load step or for an announcing caller; elsewhere its body announces.
     if !super::code_change_permitted(interp, heap, process, call) {
@@ -2200,6 +2223,10 @@ pub fn class_bind(
     process: &mut Process,
     call: &PrimCall,
 ) -> Out {
+    // §16.8.2 (`crate::progress`): a change of code that keeps discarding a transaction waits.
+    if let Some(waits) = interp.code_change_waits(process) {
+        return Ok(waits);
+    }
     // ADR-035 K.2 (slice WS-MV1, the review's M1): a private primitive method changes code
     // only in the load step or for an announcing caller; elsewhere its body announces.
     if !super::code_change_permitted(interp, heap, process, call) {
@@ -2488,6 +2515,10 @@ pub fn class_update(
     process: &mut Process,
     call: &PrimCall,
 ) -> Out {
+    // §16.8.2 (`crate::progress`): a change of code that keeps discarding a transaction waits.
+    if let Some(waits) = interp.code_change_waits(process) {
+        return Ok(waits);
+    }
     // ADR-035 K.2 (slice WS-MV1, the review's M1): a private primitive method changes code
     // only in the load step or for an announcing caller; elsewhere its body announces.
     if !super::code_change_permitted(interp, heap, process, call) {
@@ -2891,6 +2922,10 @@ pub fn global_remove(
     process: &mut Process,
     call: &PrimCall,
 ) -> Out {
+    // §16.8.2 (`crate::progress`): a change of code that keeps discarding a transaction waits.
+    if let Some(waits) = interp.code_change_waits(process) {
+        return Ok(waits);
+    }
     // ADR-035 K.2 (slice WS-MV1, the review's M1): a private primitive method changes code
     // only in the load step or for an announcing caller; elsewhere its body announces.
     if !super::code_change_permitted(interp, heap, process, call) {
@@ -2986,7 +3021,7 @@ pub fn object_id(
 /// for an actor-owned region's, `#image` for region 0 (the boot's shared storage, the sealed
 /// bindings and the forms' facilities), `#shared` for a shared region of ordinary objects
 /// (§4.14.5), `#runtime` for runtime-protected metadata (classes, methods), `#readOnly` for a
-/// read-only identity object (a literal Array, a descriptor), `#escrow` and `#discarded` for a
+/// read-only identity object (a read-only Array, a descriptor), `#escrow` and `#discarded` for a
 /// unit in escrow or discarded, `#retired` for an object whose region retired with its owner;
 /// never a tag, an address, a record index or a worker (§31, hook 10). `referenceFree` is the
 /// header's mark of ADR-016 §2 (`isReferenceFree:`). Reading the domain takes no authority over

@@ -234,6 +234,9 @@ pub struct Level0Issue {
     pub issued_ns: u64,
     /// The send's receiver and arguments, receiver first (C.7's rewind pushes them back).
     pub operands: Vec<Oop>,
+    /// The owner's step count at the issue (`Process.steps`), from which restricted Level 0's bound
+    /// of a live attempt counts (ADR-022 H.3 as amended).
+    pub steps: u64,
     /// The attempt's id (`Attempt.id.0` of the shell's record; 0 before the first issue).
     pub attempt: u64,
     /// The code-modification epoch at the issue (hook 8; C.5's validation).
@@ -410,7 +413,9 @@ pub struct Level0Table {
     /// recovered, whose return ends the candidacy suppression the path imposed for the inline
     /// re-execution's extent (a count of `Process.level0_off`): its index and its generation, the
     /// generation 0 when none is imposed (no frame has it, [`FrameRef`]). Two relaxed words, so that
-    /// a candidacy inside `withoutLevelZeroDo:` pays two loads for the test. The owner's alone.
+    /// a candidacy inside `withoutLevelZeroDo:` pays two loads for the test. The owner's alone. An
+    /// error the continuation met beside a live attempt takes the same path under either form, its
+    /// frame the issuer of the earliest one (ADR-022 C.8 as amended).
     exhausted_index: AtomicU32,
     exhausted_generation: AtomicU64,
     /// Whether the process's next application allocation consults the fault-injection governor
@@ -445,9 +450,16 @@ impl Level0Table {
     }
 
     /// How many attempts live — neither `Free` nor `Resolved` — (D.6: the one load every barrier
-    /// and send of the `Level0` mode pays while no attempt lives).
+    /// and send of the `Level0` mode pays while no attempt lives). An attempt that its owner has
+    /// abandoned is among them until the worker that runs it has given its shell back; whoever
+    /// means one that the owner still wants asks [`has_wanted`](Self::has_wanted).
     pub fn live(&self) -> u8 {
         self.live.load(Ordering::Relaxed)
+    }
+
+    /// Whether an attempt lives that its owner has not abandoned. The owner's alone.
+    pub fn has_wanted(&self) -> bool {
+        self.live() != 0 && self.earliest().is_some()
     }
 
     fn slot(&self, slot: u8) -> &Level0Slot {
@@ -857,6 +869,17 @@ impl Level0Table {
         n
     }
 
+    /// The earliest live slot its owner has not abandoned, if any: the one an accepted cancellation
+    /// and an error go back to (ADR-022 C.8). The owner's alone.
+    pub fn earliest(&self) -> Option<u8> {
+        let mut order = [0u8; LEVEL0_SLOTS];
+        let n = self.live_slots_in_order(&mut order);
+        order[..n]
+            .iter()
+            .copied()
+            .find(|&slot| !self.with_issue(slot, |issue| issue.abandoned))
+    }
+
     /// Whether the shell of `slot` is in the slot (a worker runs it otherwise).
     pub fn holds_shell(&self, slot: u8) -> bool {
         lock(&self.slot(slot).shell).is_some()
@@ -967,8 +990,8 @@ impl Level0Table {
         issue.temps.try_reserve(t).is_ok() && issue.operands.try_reserve(o).is_ok()
     }
 
-    /// The issuing frame whose return ends an exhaustion's candidacy suppression (ADR-028 F.2),
-    /// if one is imposed.
+    /// The issuing frame whose return ends the candidacy suppression of an exhaustion (ADR-028 F.2)
+    /// or of an error (ADR-022 C.8 as amended), if one is imposed.
     pub fn exhaustion_frame(&self) -> Option<FrameRef> {
         match self.exhausted_generation.load(Ordering::Relaxed) {
             0 => None,

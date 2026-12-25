@@ -72,7 +72,7 @@ TesseraJournalTrustTest >> testAnItemIsRegisteredByACurrentReplicaAlone [
 	old := self copyOf: node named: 'node-1'.
 	item := self registration.
 	unheard := self linkOver: (self connectionsUnder: old) as: TesseraTrustRecords journal port: place.
-	self assert: (self call: #lookup: of: #journal with: #(7) on: unheard) equals: #(#unknown).
+	self assert: (self call: #lookup: of: #journal with: #(7) on: unheard) equals: #(#unknown) asArray.
 	unheard close.
 	link := self linkOver: node connections as: TesseraTrustRecords journal port: place.
 	journal stop.
@@ -93,14 +93,14 @@ TesseraJournalTrustTest >> testAnItemIsRegisteredByACurrentReplicaAlone [
 	self assert: journal notes isEmpty.
 	link := self linkOver: node connections as: TesseraTrustRecords journal port: place.
 	2 timesRepeat: [ self assert: (self call: #register: of: #journal with: { item } on: link) first equals: #registered ].
-	self assert: (self call: #authorize: of: #journal with: #(7) on: link) equals: #(#authorized 1).
+	self assert: (self call: #authorize: of: #journal with: #(7) on: link) equals: #(#authorized 1) asArray.
 	unheard := self linkOver: (self connectionsUnder: old) as: TesseraTrustRecords recipient port: place.
 	notes := journal notes size.
 	self assert: (self call: #deliver: of: #recipient with: { 7. self instruction. #(1 5 0) } on: unheard) equals: #(#unavailable).
 	self assert: journal notes size equals: notes.
 	self assert: journal recipient orderCount equals: 0.
 	self assert: (self call: #deliver: of: #recipient with: { 7. self instruction. #(1 5 0) } on: (self linkOver: node connections as: TesseraTrustRecords recipient port: place)) first equals: #created.
-	self assert: (self call: #report:attempt:outcome:evidence: of: #journal with: { 7. 1. #created. #[5] } on: link) equals: #(#resolved).
+	self assert: (self call: #report:attempt:outcome:evidence: of: #journal with: { 7. 1. #created. #[5] } on: link) equals: #(#resolved) asArray.
 	self assert: (self call: #acknowledge: of: #journal with: #(7) on: link) first equals: #acknowledged.
 	self assert: journal recipient orderCount equals: 1
 ]

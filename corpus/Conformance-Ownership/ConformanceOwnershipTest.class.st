@@ -2,7 +2,8 @@
 creation (§4.12.1), the allocation domain and its restoration on normal return, exception and
 non-local return (§4.12.2), all-or-none batch registration of ranges (§4.13.3, F-34.3-015) and
 the invalidation of range descriptors by a structural mutation of the containing object
-(§4.13.4, F-34.3-016; the mutation is Object>>basicResize:). Membership of an object in a region
+(§4.13.4, F-34.3-016; the mutation is Object>>basicResize:), and empty footprints, which overlap
+nothing (§4.13.4). Membership of an object in a region
 is observed through registration: registering a range of a non-member fails with
 InvalidFootprint. The registrations a region currently holds are observed with
 registeredFootprints, an owner-only inspection."
@@ -51,8 +52,8 @@ ConformanceOwnershipTest >> testDisjointRangesAllOrNone [
 	self assert: footprints size = 3.
 	self assert: (footprints allSatisfy: [ :each | each isRange and: [ each isValid ] ]).
 	self assert: (footprints allSatisfy: [ :each | each target == buffer ]).
-	self assert: (footprints collect: [ :each | each first ]) = #(1 5 8).
-	self assert: (footprints collect: [ :each | each length ]) = #(3 2 0).
+	self assert: (footprints collect: [ :each | each first ]) = #(1 5 8) asArray.
+	self assert: (footprints collect: [ :each | each length ]) = #(3 2 0) asArray.
 	self assert: region registeredFootprints size = 3.
 	self assert: (footprints allSatisfy: [ :each | region registeredFootprints includes: each ])
 ]
@@ -99,6 +100,30 @@ ConformanceOwnershipTest >> testStaleRangeDescriptorAfterStructuralMutation [
 	self assert: (region registeredFootprints includes: fresh).
 	"Read-only storage has no structural mutation."
 	self should: [ #(1 2 3) basicResize: 2 ] raise: ImmutableError
+]
+
+{ #category : #tests }
+ConformanceOwnershipTest >> testAnEmptyFootprintOverlapsNothing [
+	"§4.13.4 'Empty footprints': a zero-length range is registered within a registered range, and a
+	range around a registered empty one, alone or in a batch; a union takes an empty range, or a
+	subregion without a member, beside the footprint that contains its position. A range that holds a
+	slot overlaps as before."
+	| region buffer outer inner hollow batch |
+	region := OwnedRegion create.
+	buffer := region allocateDuring: [ Array new: 10 ].
+	outer := region registerRangeOf: buffer from: 1 length: 4.
+	inner := region registerRangeOf: buffer from: 3 length: 0.
+	region registerRangeOf: buffer from: 7 length: 0.
+	region registerRangeOf: buffer from: 6 length: 3.
+	self should: [ region registerRangeOf: buffer from: 3 length: 1 ] raise: InvalidFootprint.
+	self should: [ region registerRangeOf: buffer from: 7 length: 1 ] raise: InvalidFootprint.
+	batch := region registerDisjointRanges: { { buffer. 9. 2 }. { buffer. 10. 0 } }.
+	self assert: #(2 0) asArray equals: (batch collect: [ :each | each length ]) asArray.
+	hollow := region registerSubregionContaining: #().
+	self assert: (FootprintDescriptor unionOf: { outer. inner. hollow }) isValid.
+	self
+		should: [ FootprintDescriptor unionOf: { outer. inner. outer } ]
+		raise: InvalidFootprint
 ]
 
 { #category : #tests }

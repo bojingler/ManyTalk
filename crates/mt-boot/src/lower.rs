@@ -30,10 +30,10 @@
 //! | `CompiledMethod`, `CompiledBlock` | the corpus class | `CompiledCode`, 11 header slots + literals | `RUNTIME` |
 //! | bytecodes | `ByteArray` | `Bytes`, completed value | `VALUE` |
 //! | TEMPS array and its pairs, PRAGMAS array and its pairs, PRIMITIVE declaration, block SOURCE span | `Array` | `Pointers` | `RUNTIME` |
-//! | the argument Array of a pragma | `Array` | `Pointers`, identity branch | `VALUE` (read-only, like a literal array: the corpus reads it through `CompiledMethod >> pragmas`) |
+//! | the argument Array of a pragma | `Array` | `Pointers`, identity branch | `VALUE` (read-only: the corpus reads it through `CompiledMethod >> pragmas`) |
 //! | `CaptureManifest` and its arrays (entry triples, home descriptor, nested manifests) | `CaptureManifest` / `Array` | `Pointers`, identity branch | `VALUE` (read-only, set with `freeze` after filling) |
-//! | literal `#( )` array (nested ones too) | `Array` | `Pointers`, identity branch | `VALUE` (read-only, set with `freeze` after filling) |
-//! | capture-plan literal (ADR-022 J row 3) and its two Arrays | `CapturePlan` / `Array` | `Pointers`, 5 slots, value branch, completed / `Pointers`, identity branch | `VALUE` (completed; the Arrays read-only, `freeze`) |
+//! | literal `#( )` array (nested ones too) | `LiteralArray` | `Pointers`, value branch, completed (ADR-042) | `VALUE` |
+//! | capture-plan literal (ADR-022 J row 3) and its two facet arrays | `CapturePlan` / `LiteralArray` | `Pointers`, 5 slots / `Pointers`, value branch, completed | `VALUE` |
 //! | global binding, class-variable binding | `Array` (3 slots, `global_binding` layout: KEY, VALUE and the inline OREC `Unlocked(0)` since layout version 7, ADR-019 A.2) | `Pointers` | [`IMAGE_SHARED_TAG`] (tag 1 once the boot phase seals it, ADR-014) |
 //! | globals table and its two arrays | `Array` | `Pointers` | [`IMAGE_SHARED_TAG`] |
 //! | instances bound to `#globals` (`Processor`, `Smalltalk`, `Transcript`) | the named class | the class's format, named slots `nil` | [`IMAGE_SHARED_TAG`] |
@@ -131,18 +131,19 @@
 //! Literals: SmallIntegers and Characters are immediates; an integer outside ±2⁶² is a
 //! `LargeInteger` byte value (two's complement, little-endian, minimal); a Float a one-word
 //! value; Strings, Symbols and ByteArrays byte values (Symbols interned); `nil`/`true`/`false`
-//! the well-known objects; a literal array a read-only identity `Array` (tag `VALUE`,
-//! ADR-004); a block its `CompiledBlock` object; `Global` and `ClassVariable` literals the
+//! the well-known objects; an array literal a completed `LiteralArray` (§1.11, ADR-042), its
+//! elements made first, so that a nested one is complete before the one around it; a block its
+//! `CompiledBlock` object; `Global` and `ClassVariable` literals the
 //! binding objects.
 //! Scaled decimals are rejected (no corpus class yet).
 //!
 //! A capture-plan literal (`Literal::CapturePlan`, ADR-022 J row 3; slice WS-B8.1) becomes the
 //! completed `CapturePlan` value `CapturePlan snapshotting: names` answers, its slots by the
-//! corpus class's fields ([`CAPTURE_PLAN_SLOTS`]): `snapshotting` a read-only `Array` of the
+//! corpus class's fields ([`CAPTURE_PLAN_SLOTS`]): `snapshotting` a `LiteralArray` of the
 //! name Symbols in the literal's order (distinct, first occurrence kept by the compiler);
-//! `borrowing` and `allocating` one empty read-only `Array`, which an empty `snapshotting` is
-//! as well — the plan's empty facets share one Array, as every empty facet of a plan the
-//! corpus builds holds `CapturePlan noEntries`' one —; `snapshotKey` the String value of the
+//! `borrowing` and `allocating` one empty `LiteralArray`, which an empty `snapshotting` is
+//! as well, as the empty facets of a plan the corpus builds hold `CapturePlan noEntries`' one, so
+//! that the two plans are `=` and `==` —; `snapshotKey` the String value of the
 //! distinct names in ascending byte order separated by spaces (`CapturePlan class >> keyOf:`,
 //! `''` for none); `requestKey` `nil` (no requests). The value completes through the completer
 //! like every boot value (`complete_pointer_value`: its descriptor's equality key, so its hash
@@ -161,14 +162,18 @@
 //! 2-slot Arrays `[field Symbol, reconstruction default]` where the default is the lowered
 //! STON literal (`nil`, `true`, `false`, SmallInteger, String value, Symbol, Array of
 //! lowered items, or an Array of 2-slot `[key, value]` Arrays for a dictionary);
-//! `causalLimit` = SmallInteger or `nil`. The instance and every Array are read-only (tag 1,
+//! `causalLimit` = SmallInteger or `nil`; `resumption` = a kind of
+//! `mt_core::layout::exception_escape_schema::ANSWER_KINDS` as a Symbol, or `nil`; `summary` =
+//! Array of 2-slot Arrays `[field Symbol, alternative Symbol]` in header order (`#resumption` and
+//! `#summary`, §19.12.2, §19.12.3; ADR-041 H.2). The instance and every Array are read-only (tag 1,
 //! `freeze`). Only the class's own header is lowered — a subclass without `#escapeSchema` has
 //! `DESCRIPTOR` `nil` (§19.11.2: schemas are not inherited). The plan validates the header
 //! before lowering (`BootPlan`, `BootErrorKind::Schema`; §19.11.1, ADR-011 F.2): every field
-//! and omission names a stored instance variable, the runtime-handled `signalContext` and
-//! `cause` are never payload and need no omission, every other stored variable is a field
-//! or an explicit omission, and every kind is one of
-//! `mt_core::layout::exception_escape_schema::REPRESENTATION_KINDS` (§19.11.4).
+//! and omission names a stored instance variable, the runtime-handled `signalContext`, `cause`
+//! and `lapsedOffer` are never payload and need no omission, every other stored variable is a
+//! field or an explicit omission, every kind is one of
+//! `mt_core::layout::exception_escape_schema::REPRESENTATION_KINDS` (§19.11.4), and `#summary`
+//! gives declared fields one of its `SUMMARY_ALTERNATIVES`.
 //!
 //! # Export projections (ADR-016 §3)
 //!
@@ -321,17 +326,19 @@ pub const CAPTURE_MANIFEST_SLOTS: [&str; 6] = [
 /// The fields of the corpus value class `CapturePlan` (`Kernel-Closures`; ADR-013) a
 /// capture-plan literal fills, by name (ADR-022 J row 3): the class's whole layout, so a plan
 /// literal sets every slot.
-pub const CAPTURE_PLAN_SLOTS: [&str; 5] = [
+pub const CAPTURE_PLAN_SLOTS: [&str; 7] = [
     "snapshotting",
     "borrowing",
     "allocating",
     "snapshotKey",
     "requestKey",
+    "answering",
+    "supervised",
 ];
 
 /// The instance variables of the corpus class `ExceptionEscapeSchema` whose slots a lowered
 /// `#escapeSchema` fills.
-pub const ESCAPE_SCHEMA_SLOTS: [&str; 7] = [
+pub const ESCAPE_SCHEMA_SLOTS: [&str; 9] = [
     "exceptionClass",
     "tagName",
     "version",
@@ -339,6 +346,8 @@ pub const ESCAPE_SCHEMA_SLOTS: [&str; 7] = [
     "fields",
     "omissions",
     "causalLimit",
+    "resumption",
+    "summary",
 ];
 
 /// The schema version written into every lowered escape schema (§19.11.2).
@@ -377,6 +386,10 @@ pub struct EscapeSchemaSlots {
     pub omissions: usize,
     /// `causalLimit`.
     pub causal_limit: usize,
+    /// `resumption`.
+    pub resumption: usize,
+    /// `summary`.
+    pub summary: usize,
 }
 
 impl EscapeSchemaSlots {
@@ -393,6 +406,8 @@ impl EscapeSchemaSlots {
             fields: index(ESCAPE_SCHEMA_SLOTS[4])?,
             omissions: index(ESCAPE_SCHEMA_SLOTS[5])?,
             causal_limit: index(ESCAPE_SCHEMA_SLOTS[6])?,
+            resumption: index(ESCAPE_SCHEMA_SLOTS[7])?,
+            summary: index(ESCAPE_SCHEMA_SLOTS[8])?,
         })
     }
 }
@@ -668,6 +683,7 @@ pub fn lower_plan<B: ImageBuilder>(
         fraction: core.fraction,
         character: core.character,
         scaled_decimal: core.scaled_decimal,
+        literal_array: core.literal_array,
     })?;
     Lowering {
         plan,
@@ -766,6 +782,7 @@ struct Core {
     /// `ScaledDecimal` (D175), whose instance layout must be exactly
     /// [`SCALED_DECIMAL_SLOTS`] (`mt-values` reads it by position).
     scaled_decimal: Option<ClassIndex>,
+    literal_array: Option<ClassIndex>,
     compiled_method: Option<ClassIndex>,
     compiled_block: Option<ClassIndex>,
     capture_manifest: Option<ClassIndex>,
@@ -866,6 +883,7 @@ impl Core {
             fraction: optional("Fraction"),
             character: optional("Character"),
             scaled_decimal: optional("ScaledDecimal"),
+            literal_array: optional("LiteralArray"),
             compiled_method: optional("CompiledMethod"),
             compiled_block: optional("CompiledBlock"),
             capture_manifest: optional("CaptureManifest"),
@@ -882,6 +900,7 @@ impl Core {
     fn code_classes(&self) -> CodeClasses {
         CodeClasses {
             array: self.array,
+            literal_array: self.literal_array,
             byte_array: self.byte_array,
             string: self.string,
             large_integer: self.large_integer,
@@ -949,16 +968,20 @@ impl ManifestSlots {
 /// ([`CAPTURE_PLAN_SLOTS`]): where a capture-plan literal puts what (ADR-022 J row 3).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct CapturePlanSlots {
-    /// `snapshotting`: the read-only Array of the snapshot names.
+    /// `snapshotting`: the LiteralArray of the snapshot names.
     pub snapshotting: usize,
-    /// `borrowing`: an empty read-only Array.
+    /// `borrowing`: an empty LiteralArray.
     pub borrowing: usize,
-    /// `allocating`: an empty read-only Array.
+    /// `allocating`: an empty LiteralArray.
     pub allocating: usize,
     /// `snapshotKey`: the String value of the sorted distinct names.
     pub snapshot_key: usize,
     /// `requestKey`: `nil`.
     pub request_key: usize,
+    /// `answering`: `nil`.
+    pub answering: usize,
+    /// `supervised`: `false`.
+    pub supervised: usize,
 }
 
 /// Why a `CapturePlan` class's layout cannot hold a capture-plan literal
@@ -973,7 +996,7 @@ pub enum PlanLayoutError {
 
 impl CapturePlanSlots {
     /// The slots of a `CapturePlan` class whose whole instance layout is `layout`, which must be
-    /// exactly the five fields of [`CAPTURE_PLAN_SLOTS`] in some order — a plan literal sets
+    /// exactly the fields of [`CAPTURE_PLAN_SLOTS`] in some order — a plan literal sets
     /// every slot of its value; the error names the first field the layout lacks, or the first
     /// it has beyond them.
     pub fn from_layout(layout: &[String]) -> Result<CapturePlanSlots, PlanLayoutError> {
@@ -995,6 +1018,8 @@ impl CapturePlanSlots {
             allocating: index(CAPTURE_PLAN_SLOTS[2])?,
             snapshot_key: index(CAPTURE_PLAN_SLOTS[3])?,
             request_key: index(CAPTURE_PLAN_SLOTS[4])?,
+            answering: index(CAPTURE_PLAN_SLOTS[5])?,
+            supervised: index(CAPTURE_PLAN_SLOTS[6])?,
         })
     }
 }
@@ -1004,6 +1029,8 @@ impl CapturePlanSlots {
 pub struct CodeClasses {
     /// `Array`.
     pub array: ClassIndex,
+    /// `LiteralArray` (ADR-042): array literals and the facets of capture-plan literals.
+    pub literal_array: Option<ClassIndex>,
     /// `ByteArray` (bytecodes, byte-array literals).
     pub byte_array: ClassIndex,
     /// `String` (string literals, sources).
@@ -1472,13 +1499,7 @@ impl<B: ImageBuilder> Lowering<'_, B> {
             None => self.nil(),
         };
         self.set(object, slots.delivery, value)?;
-        let mut fields = Vec::with_capacity(schema.fields.len());
-        for (name, kind) in &schema.fields {
-            let name = self.sym(name)?;
-            let kind = self.sym(kind)?;
-            fields.push(self.frozen_array_of(&[name, kind])?);
-        }
-        let value = self.frozen_array_of(&fields)?;
+        let value = self.symbol_pairs(&schema.fields)?;
         self.set(object, slots.fields, value)?;
         let mut omissions = Vec::with_capacity(schema.omitting.len());
         for (name, default) in &schema.omitting {
@@ -1493,9 +1514,27 @@ impl<B: ImageBuilder> Lowering<'_, B> {
             None => self.nil(),
         };
         self.set(object, slots.causal_limit, value)?;
+        let value = match &schema.resumption {
+            Some(kind) => self.sym(kind)?,
+            None => self.nil(),
+        };
+        self.set(object, slots.resumption, value)?;
+        let value = self.symbol_pairs(&schema.summary)?;
+        self.set(object, slots.summary, value)?;
         self.b.freeze(object)?;
         self.stats.escape_schemas += 1;
         Ok(object)
+    }
+
+    /// A read-only Array of read-only pairs of Symbols.
+    fn symbol_pairs(&mut self, pairs: &[(String, String)]) -> Res<B::Handle, B> {
+        let mut lowered = Vec::with_capacity(pairs.len());
+        for (name, value) in pairs {
+            let name = self.sym(name)?;
+            let value = self.sym(value)?;
+            lowered.push(self.frozen_array_of(&[name, value])?);
+        }
+        self.frozen_array_of(&lowered)
     }
 
     /// The `ExportProjection` of a class (ADR-016 §3; see the module doc): a declared one from
@@ -2114,7 +2153,7 @@ impl<'a, B: ImageBuilder> CodeLowerer<'a, B> {
         for (i, pragma) in pragmas.iter().enumerate() {
             let selector = self.sym(&pragma.selector)?;
             // The arguments are literal data the corpus reads (`CompiledMethod >> pragmaAt:`),
-            // so they are a read-only literal array, not a protected runtime table.
+            // so they are a read-only Array, not a protected runtime table.
             let arguments = self.array(pragma.arguments.len(), Tag::RUNTIME)?;
             for (j, argument) in pragma.arguments.iter().enumerate() {
                 let value = self.literal(argument, home, reference, with_source)?;
@@ -2149,11 +2188,22 @@ impl<'a, B: ImageBuilder> CodeLowerer<'a, B> {
         self.array_of(&[name, module, effect, error], Tag::RUNTIME)
     }
 
+    /// The completed LiteralArray of `elements` (§1.11; ADR-042 D).
+    fn literal_array_of(&mut self, elements: &[B::Handle]) -> Res<B::Handle, B> {
+        let class = required(self.classes.literal_array, "LiteralArray", "array literals")?;
+        let array = self.b.allocate_value(class, elements.len())?;
+        for (i, element) in elements.iter().enumerate() {
+            self.set(array, i, *element)?;
+        }
+        self.b.complete_pointer_value(array)?;
+        Ok(array)
+    }
+
     /// A capture-plan literal (ADR-022 J row 3; slice WS-B8.1): the completed `CapturePlan`
-    /// value `CapturePlan snapshotting: names` answers — the read-only Array of the name
-    /// Symbols, one empty read-only Array for the empty facets (the snapshot facet too when
-    /// `names` is empty), the key String of the sorted names, no request key —, built once,
-    /// here (see the module documentation, "Compiled code").
+    /// value `CapturePlan snapshotting: names` answers for a literal `names` — the LiteralArray of
+    /// the name Symbols, one empty LiteralArray for the empty facets (the snapshot facet too when
+    /// `names` is empty; ADR-042 D), the key String of the sorted names, no request key, no answer
+    /// plan, not supervised —, built once, here (see the module documentation, "Compiled code").
     fn capture_plan(&mut self, names: &[String]) -> Res<B::Handle, B> {
         let (class, slots) = self
             .classes
@@ -2167,11 +2217,11 @@ impl<'a, B: ImageBuilder> CodeLowerer<'a, B> {
         for name in names {
             symbols.push(self.sym(name)?);
         }
-        let empty = self.frozen_array_of(&[])?;
+        let empty = self.literal_array_of(&[])?;
         let snapshotting = if symbols.is_empty() {
             empty
         } else {
-            self.frozen_array_of(&symbols)?
+            self.literal_array_of(&symbols)?
         };
         // `CapturePlan class >> keyOf:`: the distinct names in ascending order (Symbol `<=`
         // compares code points, which byte order of UTF-8 is) separated by one space.
@@ -2185,6 +2235,8 @@ impl<'a, B: ImageBuilder> CodeLowerer<'a, B> {
         self.set(plan, slots.snapshot_key, key)?;
         let nil = self.nil();
         self.set(plan, slots.request_key, nil)?;
+        self.set(plan, slots.answering, nil)?;
+        self.set(plan, slots.supervised, self.boolean(false))?;
         self.b.complete_pointer_value(plan)?;
         self.stats.capture_plans += 1;
         Ok(plan)
@@ -2258,14 +2310,13 @@ impl<'a, B: ImageBuilder> CodeLowerer<'a, B> {
             Literal::Symbol(name) => self.sym(name),
             Literal::Character(c) => Ok(self.b.character(*c)?),
             Literal::Array(items) => {
+                // §1.11, ADR-042: the elements first, inner arrays completed before outer ones.
                 self.stats.literal_arrays += 1;
-                let array = self.array(items.len(), Tag::RUNTIME)?;
-                for (i, item) in items.iter().enumerate() {
-                    let value = self.literal(item, home, reference, with_source)?;
-                    self.set(array, i, value)?;
+                let mut elements = Vec::with_capacity(items.len());
+                for item in items {
+                    elements.push(self.literal(item, home, reference, with_source)?);
                 }
-                self.b.freeze(array)?;
-                Ok(array)
+                self.literal_array_of(&elements)
             }
             Literal::CapturePlan(names) => self.capture_plan(names),
             Literal::ByteArray(bytes) => Ok(self.b.value_bytes(self.classes.byte_array, bytes)?),

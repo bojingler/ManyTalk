@@ -66,7 +66,7 @@ TesseraFurtherRangeTest >> testAHomeObtainsItsNextRangeBeforeItsReservationIsSpe
 	self assert: (responses allSatisfy: [ :each | each notNil and: [ each isCommitted ] ]) description: 'every publication commits, past the first range'.
 	ranges := self rangeReservations select: [ :each | (each at: 3) = 1 ].
 	self assert: ranges notEmpty description: 'a further range of OIDs is committed'.
-	self assert: (ranges first copyFrom: 5 to: 7) asArray equals: #(2 25 48).
+	self assert: (ranges first copyFrom: 5 to: 7) asArray equals: #(2 25 48) asArray.
 	serials := self serialsOfLastTransition.
 	self assert: (serials allSatisfy: [ :each | each between: 25 and: 48 ]) description: 'published from the second range'
 ]

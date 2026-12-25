@@ -54,7 +54,7 @@ BoundaryRulesTest >> testSelfReachedThroughInstanceVariablesIsReportedForAFuture
 	found := self warnings: 'projection ^ [ balance * rate ] future' receiver: #owned.
 	self assert: found size equals: 1.
 	self assert: found first check equals: #selfReference.
-	self assert: found first names equals: #(#balance #rate).
+	self assert: found first names equals: #(#balance #rate) asArray.
 	self assert: found first selector equals: #future.
 	self assert: (found first message includesSubstring: 'captures self (through balance and rate)').
 	self assert: (found first message includesSubstring: 'an Account owned by a process or an actor cannot cross').
@@ -82,7 +82,7 @@ BoundaryRulesTest >> testAVarCellIsReportedUnlessALiteralPlanNamesIt [
 	found := self warnings: 'count | var n | n := 1. ^ [ n + 1 ] future' receiver: #owned.
 	self assert: found size equals: 1.
 	self assert: found first check equals: #mutableCells.
-	self assert: found first names equals: #(#n).
+	self assert: found first names equals: #(#n) asArray.
 	self assert: (found first message includesSubstring: 'under: plan (#(n))').
 	self assert: (self warnings: 'count | var n | n := 1. ^ [ n + 1 ] futureUnder: #(n)' receiver: #owned) isEmpty.
 	self assert: (self warnings: 'count: p | var n | n := 1. ^ [ n + 1 ] futureUnder: p' receiver: #owned) isEmpty
@@ -120,7 +120,7 @@ BoundaryRulesTest >> testADoitReportsItsVarCells [
 	found := BoundaryRules warningsOf: node model: model table: self table receiverKind: #shareable className: #UndefinedObject instanceVariables: #().
 	self assert: found size equals: 1.
 	self assert: found first check equals: #mutableCells.
-	self assert: found first names equals: #(#t)
+	self assert: found first names equals: #(#t) asArray
 ]
 
 { #category : #tests }
@@ -130,12 +130,12 @@ BoundaryRulesTest >> testPragmasDeclareTheTableAndChainsClassifyTheReceiver [
 	a class and a root."
 	| var table |
 	table := BoundaryRules tableFromPragmas: BlockClosure >> #future into: Dictionary new.
-	self assert: (table at: #future) equals: #(0 #independent).
+	self assert: (table at: #future) equals: #(0 #independent) asArray.
 	table := BoundaryRules tableFromPragmas: Object >> #printString into: Dictionary new.
 	self assert: table isEmpty.
 	table := BoundaryRules tableFromImage.
-	self assert: (table at: #future) equals: #(0 #independent).
-	self assert: (table at: #futureUnder:) equals: #(0 #independent).
+	self assert: (table at: #future) equals: #(0 #independent) asArray.
+	self assert: (table at: #futureUnder:) equals: #(0 #independent) asArray.
 	self assert: ((table at: #parallelCollect:) at: 2) equals: #structured.
 	self assert: (BoundaryRules receiverKindOf: CodeGeneratorFixture) equals: #owned.
 	self assert: (BoundaryRules receiverKindOf: CodeGeneratorFixture class) equals: #shareable.
@@ -175,9 +175,9 @@ BoundaryRulesTest >> testTheTextsOfAMethodsWarningsAreEachWarningsText [
 	self assert: found size equals: 3.
 	texts := BoundaryWarning textsOf: found in: source.
 	self assert: texts equals: (found collect: [ :each | each textIn: source ]) asArray.
-	self assert: (texts collect: [ :each | each copyFrom: 1 to: 5 ]) equals: #('3:7: ' '4:7: ' '5:4: ').
+	self assert: (texts collect: [ :each | each copyFrom: 1 to: 5 ]) equals: #('3:7: ' '4:7: ' '5:4: ') asArray.
 	self assert: (BoundaryWarning textsOf: found reversed in: source) equals: texts reversed.
-	self assert: (BoundaryWarning textsOf: #() in: source) equals: #()
+	self assert: (BoundaryWarning textsOf: #() in: source) equals: #() asArray
 ]
 
 { #category : #tests }
@@ -202,10 +202,10 @@ BoundaryRulesTest >> testTheLintFixtureWarnsAsManytalkLintDoes [
 	^ self spawn: [ balance ]'.
 	self
 		assert: ((self warningsOf: naive in: #Savings instanceVariables: #(#balance) table: table receiver: #owned) collect: [ :each | each textIn: naive ])
-		equals: #('2:16: the block of #spawn: captures self (through balance); a Savings owned by a process or an actor cannot cross the boundary (BoundaryViolation at run time): bind the values the block needs to temporaries before it, or make Savings an actor and send it requests (inside a turn, capture Actor current rather than self)').
+		equals: #('2:16: the block of #spawn: captures self (through balance); a Savings owned by a process or an actor cannot cross the boundary (BoundaryViolation at run time): bind the values the block needs to temporaries before it, or make Savings an actor and send it requests (inside a turn, capture Actor current rather than self)') asArray.
 	self
 		assert: ((self warningsOf: counted in: #Savings instanceVariables: #(#balance) table: table receiver: #owned) collect: [ :each | each textIn: counted ])
-		equals: #('4:16: the block of #spawn: captures the var cell count without a snapshot (InvalidCapture at run time): name it in the operation''s under: plan (#(count)), or bind the value to a temporary before the block').
+		equals: #('4:16: the block of #spawn: captures the var cell count without a snapshot (InvalidCapture at run time): name it in the operation''s under: plan (#(count)), or bind the value to a temporary before the block') asArray.
 	self assert: (self warningsOf: bound in: #Savings instanceVariables: #(#balance) table: table receiver: #owned) isEmpty.
 	self assert: (self warningsOf: rejected in: #Savings instanceVariables: #(#balance) table: table receiver: #owned) isEmpty
 ]

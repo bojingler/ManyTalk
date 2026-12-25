@@ -175,7 +175,7 @@ ConformanceSchemasTest >> testValuePayloadSurvivesWithNonKeyField [
 	self deny: d isOmitted.
 	self assert: (d fieldAt: #payload ifAbsent: [ nil ]) equals: 1 -> 2.
 	self assert: (d fieldAt: #reference ifAbsent: [ nil ]) == shared.
-	self assert: (d fieldAt: #items ifAbsent: [ nil ]) equals: #(1 2 3).
+	self assert: (d fieldAt: #items ifAbsent: [ nil ]) equals: #(1 2 3) asArray.
 	self assert: (d fieldAt: #items ifAbsent: [ nil ]) isReadOnly.
 	self assert: d reconstruct reference == shared.
 	d := FailureDescription of: (ConformancePayloadFailure new setPayload: 1 -> 2 reference: OrderedCollection new items: #(); yourself).
@@ -192,7 +192,7 @@ ConformanceSchemasTest >> testValuePayloadSurvivesWithNonKeyField [
 		self assert: #none equals: (d fieldAt: #items ifAbsent: [ #none ]) ].
 	d := FailureDescription of: (ConformancePayloadFailure new setPayload: 1 -> 2 reference: nil items: (1 to: 5 by: 2) asArray asReadOnlyCopy; yourself).
 	self assert: d isTyped.
-	self assert: #(1 3 5) equals: (d fieldAt: #items ifAbsent: [ nil ])
+	self assert: { 1. 3. 5 } equals: (d fieldAt: #items ifAbsent: [ nil ])
 ]
 
 { #category : #tests }
@@ -262,7 +262,7 @@ ConformanceSchemasTest >> testReconstructionIsFreshAndNotResumable [
 	self deny: r identityHash = ex identityHash.
 	self assert: r signalContext isNil.
 	self assert: r messageText equals: 'r'.
-	self assert: r isResumable.
+	self deny: r isResumable.
 	"The original resumes; the reconstruction has no resumption authority."
 	resumed := [ ex signal ] on: ConformanceResumableFailure do: [ :e | e resume: 7 ].
 	self assert: resumed equals: 7.
@@ -348,13 +348,13 @@ ConformanceSchemasTest >> testALayoutChangeIsRoutedToANewClassAndDescriptor [
 	  newClass := Smalltalk at: name.
 	  self deny: newClass == oldClass.
 	  self assert: name equals: newClass name.
-	  self assert: #(#a #b #c) equals: newClass valueDescriptor fieldNames asArray.
+	  self assert: #(#a #b #c) asArray equals: newClass valueDescriptor fieldNames asArray.
 	  self deny: newClass valueDescriptor == descriptor.
 	  self deny: newClass valueDescriptor domain == domain.
 	  self assert: old class == oldClass.
 	  self assert: oldClass valueDescriptor == descriptor.
 	  self assert: descriptor domain == domain.
-	  self assert: #(#a #b) equals: descriptor fieldNames asArray.
+	  self assert: #(#a #b) asArray equals: descriptor fieldNames asArray.
 	  self assert: hash equals: old hash.
 	  self assert: old = (oldClass fromFields: #(1 2)).
 	  fresh := newClass fromFields: #(1 2 nil).

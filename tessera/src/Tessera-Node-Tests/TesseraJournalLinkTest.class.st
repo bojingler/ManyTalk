@@ -16,7 +16,7 @@ TesseraJournalLinkTest >> testACallWithoutAJournalIsAnsweredUnavailable [
 	link := self linkTo: TesseraTrustRecords journal port: port over: connections.
 	link want: { 7. #journal. #authorize:. #(7). 3 } for: probe.
 	self assert: probe answers equals: { { 7. 3. #(#unavailable) } }.
-	self assert: link status equals: #(false 0 0 0).
+	self assert: link status equals: #(false 0 0 0) asArray.
 	connections close
 ]
 
@@ -60,23 +60,23 @@ TesseraJournalLinkTest >> testACallIsAnsweredOverTheChannelAndLostWithIt [
 	probe := TesseraJournalLinkProbe new.
 	link := self linkTo: TesseraTrustRecords journal port: loop port over: connections.
 	[ link want: { 7. #journal. #lookup:. #(7). 3 } for: probe.
-	  self assert: link status equals: #(false 1 0 0).
+	  self assert: link status equals: #(false 1 0 0) asArray.
 	  self assert: probe answers isEmpty description: 'a call waits while the channel opens'.
 	  self assert: (self passes: loop links: { link } over: connections probe: probe until: [ probe answers notEmpty ]).
-	  self assert: probe answers equals: { { 7. 3. #(#unknown) } }.
-	  self assert: link status equals: #(true 0 0 1).
+	  self assert: probe answers equals: { { 7. 3. #(#unknown) asArray } }.
+	  self assert: link status equals: #(true 0 0 1) asArray.
 	  probe refusing: true.
 	  link want: { 7. #journal. #lookup:. #(8). 4 } for: probe.
 	  self assert: (self passes: loop links: { link } over: connections probe: probe until: [ loop notes size = 2 and: [ (link status at: 3) = 0 ] ]).
 	  self assert: probe answers size equals: 1.
 	  probe refusing: false.
 	  link readFor: probe.
-	  self assert: probe answers last equals: { 7. 4. #(#unknown) }.
+	  self assert: probe answers last equals: { 7. 4. #(#unknown) asArray }.
 	  link want: { 7. #journal. #lookup:. #(9). 5 } for: probe.
 	  loop stop.
 	  self assert: (self passes: loop links: { link } over: connections probe: probe until: [ probe answers size = 3 ]).
 	  self assert: probe answers last equals: { 7. 5. #(#lost) }.
-	  self assert: link status equals: #(false 0 0 3) ]
+	  self assert: link status equals: #(false 0 0 3) asArray ]
 		ensure: [
 			loop isStopped ifFalse: [ loop stop ].
 			connections close ]
@@ -99,7 +99,7 @@ TesseraJournalLinkTest >> testACallThatWaitedForAChannelThatNeverOpenedNeverLeft
 			connections step.
 			link readFor: probe ] ].
 	self assert: probe answers equals: { { 7. 3. #(#unavailable) } }.
-	self assert: link status equals: #(false 0 0 0).
+	self assert: link status equals: #(false 0 0 0) asArray.
 	connections close.
 	other close
 ]
@@ -134,7 +134,7 @@ TesseraJournalLinkTest >> testTheJournalAndTheRecipientHaveChannelsOfTheirOwn [
 	  self assert: (self passes: loop links: #() over: harness probe: probe until: [
 			harness read: { asked } do: [ :its :payload | got addLast: (TesseraJournalWire answerFrom: payload) ].
 			got notEmpty ]).
-	  self assert: ((got first at: 2) collect: [ :each | each at: 4 ]) asArray equals: #(#deliver:) ]
+	  self assert: ((got first at: 2) collect: [ :each | each at: 4 ]) asArray equals: #(#deliver:) asArray ]
 		ensure: [
 			loop stop.
 			connections close.
@@ -152,17 +152,17 @@ TesseraJournalLinkTest >> testAChannelBehindItsCredentialsIsDrainedFirst [
 	[ link want: { 7. #journal. #lookup:. #(7). 3 } for: probe.
 	  self assert: (self passes: loop links: { link } over: connections probe: probe until: [ probe answers size = 1 ]).
 	  link want: { 7. #journal. #lookup:. #(8). 4 } for: probe.
-	  self assert: link status equals: #(true 0 1 2).
+	  self assert: link status equals: #(true 0 1 2) asArray.
 	  trust := connections trust.
 	  given := TesseraTestDeployment renewalOf: 'node-1' deployment: 'tessera-journal'.
 	  trust installIssuer: given first credential: (given at: 3) key: trust keyName.
 	  self assert: link isDraining.
 	  link want: { 7. #journal. #lookup:. #(9). 5 } for: probe.
-	  self assert: link status equals: #(true 1 1 2).
+	  self assert: link status equals: #(true 1 1 2) asArray.
 	  self assert: (self passes: loop links: { link } over: connections probe: probe until: [ probe answers size = 3 ]).
-	  self assert: probe answers asArray last equals: { 7. 5. #(#unknown) }.
-	  self assert: (probe answers at: 2) equals: { 7. 4. #(#unknown) }.
-	  self assert: link status equals: #(true 0 0 3).
+	  self assert: probe answers asArray last equals: { 7. 5. #(#unknown) asArray }.
+	  self assert: (probe answers at: 2) equals: { 7. 4. #(#unknown) asArray }.
+	  self assert: link status equals: #(true 0 0 3) asArray.
 	  self deny: link isDraining ]
 		ensure: [
 			loop isStopped ifFalse: [ loop stop ].

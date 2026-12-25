@@ -2,7 +2,7 @@
 //! source compiled in its class's scope through `mt_boot::compile_method_into_image` — the path
 //! behind `Compiler compile:in:classified:` — equals the method `manytalk build` installed, slot
 //! by slot: header, bytecodes, temps, pragmas, source, category, the literal frame with its
-//! binding objects, classes, read-only literal arrays and capture-plan literals (ADR-022 J row 3:
+//! binding objects, classes, array literals and capture-plan literals (ADR-022 J row 3:
 //! the live lowering builds the boot's plan value, its hash included), and every nested
 //! `CompiledBlock` with its capture manifest. Then the façade itself through `manytalk run --eval`: the method is
 //! answered uninstalled, a compile error is `CompilationError`, and the send is refused inside
@@ -231,16 +231,17 @@ impl Shape<'_, '_> {
                     .collect();
                 format!("{class_name}[{tag:?}]({})", items.join(", "))
             }
-            // A capture-plan literal (ADR-022 J row 3; slice WS-B8.1): a value the lowering
-            // builds, structurally, with its completion and the hash completion gave it.
-            "CapturePlan" if format == Format::Pointers => {
+            // An array literal (ADR-042) and a capture-plan literal (ADR-022 J row 3; slice
+            // WS-B8.1): values the lowering builds, structurally, with their completion and the
+            // hash completion gave them.
+            "LiteralArray" | "CapturePlan" if format == Format::Pointers => {
                 let items: Vec<String> = view
                     .slots(oop)
                     .into_iter()
                     .map(|slot| self.describe(slot, depth + 1))
                     .collect();
                 format!(
-                    "CapturePlan[{tag:?}, completed {}, hash {:#x}]({})",
+                    "{class_name}[{tag:?}, completed {}, hash {:#x}]({})",
                     view.heap().header0(oop).completed(),
                     view.heap().ident_hash(oop),
                     items.join(", ")

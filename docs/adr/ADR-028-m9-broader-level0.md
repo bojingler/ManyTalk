@@ -723,8 +723,8 @@ would become the administrator's to read (O.6's off-ramp 2).
   (`OwnershipError` after a revocation ordered before it);
 - *mandatory progress and service*: the orecs are held for one step, as a commit holds them, and
   an ordinary access of another process to a held orec waits as it waits for a commit (ADR-019
-  D.6's spin, then yield); a release's own waits are bounded — its lock step waits for an ordinary
-  writer or a younger commit as a commit's does (`tm.rs:1635–1640`, under the TM's wait budget) —
+  D.6's spin, then yield); a release's own waits end with another worker's step — its lock step
+  waits for an ordinary writer or a younger commit as a commit's does (ADR-019 D.6) —
   and it never makes a managed wait while it holds orecs;
 - *the distinction between ordinary execution and explicit transaction rollback*: a released
   segment stays published whatever the continuation does next, while the same code inside
@@ -4707,3 +4707,10 @@ moves the generation and empties the words only when the new generation is a mul
 records and site records carry its predictor's stamp, which the reset moves (ADR-022's amendment).
 So a reset costs the same at every size, where it emptied tables that now grow with the image.
 ADR-029's notes of the slice have the shares, the memory and the tests.
+
+## Amendment (F.2, D.4: an error beside an open chain, 2026-12-24)
+
+A fatal error of the continuation while a chain is open recovers the frontier's segment as a barrier
+inside a primitive does (cause `Barrier`, counted in `recovered` alone) and imposes F.2's
+suppression until the frame that issued the frontier's slot returns. The error stands when it is met
+with no attempt live. ADR-022's amendment of C.8 has the rule, the reasons and the tests.

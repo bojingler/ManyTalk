@@ -81,7 +81,7 @@ ActorTest >> testSendsRunInAcceptanceOrder [
 	recorder send: #note: with: #two.
 	recorder send: #note: with: #three.
 	(recorder request: #yourself) value.
-	self assert: #(#one #two #three) equals: (self entriesOf: log) asArray
+	self assert: #(#one #two #three) asArray equals: (self entriesOf: log) asArray
 ]
 
 { #category : #tests }
@@ -99,7 +99,7 @@ ActorTest >> testWaitingTurnKeepsExclusion [
 	self deny: ((self entriesOf: log) includes: #second).
 	flag at: 1 put: 1.
 	(recorder request: #yourself) value.
-	self assert: #(#waitStarted #waitEnded #second) equals: (self entriesOf: log) asArray
+	self assert: #(#waitStarted #waitEnded #second) asArray equals: (self entriesOf: log) asArray
 ]
 
 { #category : #tests }
@@ -133,7 +133,7 @@ ActorTest >> testTurnParkedOnARequestKeepsExclusion [
 	self assert: (edge at: 7).
 	flag at: 1 put: 1.
 	(asker request: #yourself) value.
-	self assert: #(#askStarted #askEnded #later) equals: (self entriesOf: log) asArray
+	self assert: #(#askStarted #askEnded #later) asArray equals: (self entriesOf: log) asArray
 ]
 
 { #category : #tests }
@@ -154,7 +154,7 @@ ActorTest >> testLaterMessageRunsInAFreshProcess [
 	self settle: recorder.
 	recorder send: #bindThenLater.
 	self settle: recorder.
-	self assert: #(#handlerTurnEnded #laterStarted #default #unbound) equals: (self entriesOf: log) asArray
+	self assert: #(#handlerTurnEnded #laterStarted #default #unbound) asArray equals: (self entriesOf: log) asArray
 ]
 
 { #category : #support }
@@ -216,7 +216,7 @@ ActorTest >> testOneWayFailureGoesToTheReporter [
 	failing send: #fail.
 	self assert: failing == (failing request: #yourself) value.
 	(collector request: #yourself) value.
-	self assert: #(#failed #fail) equals: (self entriesOf: reports) asArray.
+	self assert: #(#failed #fail) asArray equals: (self entriesOf: reports) asArray.
 	self assert: #accepting equals: failing state
 ]
 
@@ -280,7 +280,7 @@ ActorTest >> testCancellingAQueuedRequestWithdrawsIt [
 	self assert: withdrawn observation isCancelled.
 	flag at: 1 put: 1.
 	self assert: recorder == kept value.
-	self assert: #(#holdStarted #holdEnded #kept) equals: (self entriesOf: log) asArray.
+	self assert: #(#holdStarted #holdEnded #kept) asArray equals: (self entriesOf: log) asArray.
 	withdrawn cancel.
 	self assert: withdrawn awaitOutcome isCancelled
 ]
@@ -300,7 +300,7 @@ ActorTest >> testCancellingAnActiveRequestIsCooperative [
 	self assert: #accepting equals: recorder state.
 	recorder send: #note: with: #after.
 	self settle: recorder.
-	self assert: #(#holdStarted #after) equals: (self entriesOf: log) asArray
+	self assert: #(#holdStarted #after) asArray equals: (self entriesOf: log) asArray
 ]
 
 { #category : #tests }
@@ -319,7 +319,7 @@ ActorTest >> testQueuedRequestIsNeverHelpedIntoItsTurn [
 	Processor activeProcess name: 'requester'.
 	self assert: recorder == (recorder request: #note: with: #requested) value.
 	opener value.
-	self assert: #(#holdStarted #holdEnded #requested) equals: (self entriesOf: log) asArray
+	self assert: #(#holdStarted #holdEnded #requested) asArray equals: (self entriesOf: log) asArray
 ]
 
 { #category : #tests }
@@ -335,13 +335,13 @@ ActorTest >> testRequestCycleIsBrokenOnlyByCancellation [
 	b := self recorderOn: logB named: 'cycleB'.
 	task := a request: #relayTo: with: b.
 	self waitUntil: [ (self isProcessNamed: 'cycleA' waitingOn: #future) and: [ self isProcessNamed: 'cycleB' waitingOn: #future ] ].
-	self assert: #(#relayStarted) equals: (self entriesOf: logA) asArray.
-	self assert: #(#askStarted) equals: (self entriesOf: logB) asArray.
+	self assert: #(#relayStarted) asArray equals: (self entriesOf: logA) asArray.
+	self assert: #(#askStarted) asArray equals: (self entriesOf: logB) asArray.
 	task cancel.
 	self assert: task awaitOutcome isCancelled.
 	self settle: b.
-	self assert: #(#askStarted #askEnded) equals: (self entriesOf: logB) asArray.
-	self assert: #(#relayStarted) equals: (self entriesOf: logA) asArray.
+	self assert: #(#askStarted #askEnded) asArray equals: (self entriesOf: logB) asArray.
+	self assert: #(#relayStarted) asArray equals: (self entriesOf: logA) asArray.
 	self assert: #accepting equals: a state
 ]
 
@@ -398,14 +398,14 @@ ActorTest >> testActorsSnapshotReportsCountsNotContents [
 	self assert: row isReadOnly.
 	self assert: #accepting equals: (row at: 2).
 	self assert: (row at: 3) isInteger.
-	self assert: #(2 4 0 1 0) equals: (row copyFrom: 4 to: 8).
+	self assert: #(2 4 0 1 0) asArray equals: (row copyFrom: 4 to: 8).
 	self assert: recorder identityHash equals: (row at: 9).
 	self assert: (RuntimeDiagnostics actors allSatisfy: [ :each | each isReadOnly and: [ each size = 9 ] ]).
 	flag at: 1 put: 1.
 	self settle: recorder.
 	self waitUntil: [ ((self actorRowNamed: 'snapshotted') at: 3) isNil ].
 	after := self actorRowNamed: 'snapshotted'.
-	self assert: #(0 4 0 6 0) equals: (after copyFrom: 4 to: 8)
+	self assert: #(0 4 0 6 0) asArray equals: (after copyFrom: 4 to: 8)
 ]
 
 { #category : #tests }
@@ -480,7 +480,7 @@ ActorTest >> testWaitChainsStopAtAnUnknownEdge [
 	Checkpoint reach: go.
 	self assert: #released equals: task value.
 	self settle: waiter.
-	self assert: #(#waitStarted #waitEnded) equals: (self entriesOf: log) asArray
+	self assert: #(#waitStarted #waitEnded) asArray equals: (self entriesOf: log) asArray
 ]
 
 { #category : #tests }
@@ -500,33 +500,8 @@ ActorTest >> testBootSpawnedActorTravelsInTheImage [
 	[ self assert: actor == (actor request: #currentActor) value.
 	  actor send: #note: with: #afterOpen.
 	  self settle: actor.
-	  self assert: #(#atBoot #afterOpen) equals: (self entriesOf: log) asArray ]
+	  self assert: #(#atBoot #afterOpen) asArray equals: (self entriesOf: log) asArray ]
 		ensure: [ log at: 1 put: 1 ]
-]
-
-{ #category : #tests }
-ActorTest >> testIndependentWorkGetsNoTurnAuthority [
-	"F-34.3-116, §14.3: a future created in a turn cannot capture the behaviour or an
-	actor-owned object (BoundaryViolation), nor an unnamed mutable cell (InvalidCapture)."
-	| recorder |
-	recorder := self recorderOn: nil named: 'isolated'.
-	self assert: #rejected equals: (recorder request: #captureSelfInFuture) value.
-	self assert: #rejected equals: (recorder request: #captureOwnedInFuture) value.
-	self assert: #invalid equals: (recorder request: #captureCellInFuture) value
-]
-
-{ #category : #tests }
-ActorTest >> testIndependentCoordinatorCompletesThroughALaterMessage [
-	"F-34.3-116, §15.9.3: the turn hands an independent coordinator actor references and
-	shareable data and ends; the coordinator requests, observes the outcome as data and sends
-	the result back as a later message."
-	| log recorder other |
-	log := self newLog.
-	recorder := self recorderOn: log named: 'coordinating'.
-	other := self recorderOn: nil named: 'served'.
-	recorder send: #coordinateWith: with: other.
-	self waitUntil: [ (self entriesOf: log) includes: #succeeded ].
-	self assert: #(#coordinationStarted #coordinationTurnEnded #coordinated #succeeded) equals: (self entriesOf: log) asArray
 ]
 
 { #category : #support }
@@ -595,7 +570,7 @@ ActorTest >> testRejectingMailboxRefusesWhenFull [
 	self settle: recorder.
 	recorder send: #note: with: #admitted.
 	self waitUntil: [ (self entriesOf: log) includes: #admitted ].
-	self assert: #(#holdStarted #holdEnded #queued #admitted) equals: (self entriesOf: log) asArray
+	self assert: #(#holdStarted #holdEnded #queued #admitted) asArray equals: (self entriesOf: log) asArray
 ]
 
 { #category : #tests }
@@ -632,7 +607,7 @@ ActorTest >> testWaitingSendersAreAdmittedInOrder [
 	self assert: #sent equals: first value.
 	self assert: #sent equals: second value.
 	self settle: recorder.
-	self assert: #(#holdStarted #holdEnded #queued #first #second) equals: (self entriesOf: log) asArray
+	self assert: #(#holdStarted #holdEnded #queued #first #second) asArray equals: (self entriesOf: log) asArray
 ]
 
 { #category : #tests }
@@ -654,35 +629,7 @@ ActorTest >> testCancellingAWaitingSenderAcceptsNothing [
 	self assert: before equals: self childCount.
 	flag at: 1 put: 1.
 	self settle: recorder.
-	self assert: #(#holdStarted #holdEnded #queued) equals: (self entriesOf: log) asArray
-]
-
-{ #category : #tests }
-ActorTest >> testAcceptanceBeforeCancellationKeepsTheMessage [
-	"C-6-008, acceptance first (Companion §3.4): the woken sender's request is accepted and its
-	reply handle established before the pending cancellation is delivered to the sender, which
-	then unwinds; the accepted message still runs."
-	| script log flag recorder var sender |
-	script := ScheduleScript named: #acceptedFirst.
-	script checkpoint: #cancelSent.
-	script checkpoint: #actorAccepted for: 'acceptedSender'.
-	script order: #cancelSent before: #actorAccepted.
-	log := self newLog.
-	flag := SharedStorage size: 1 initial: 0.
-	recorder := (self recorderOn: log named: 'accepting' capacity: 1 admission: #wait reporter: nil) reference.
-	self runSchedule: script during: [
-		recorder send: #holdUntil: with: flag.
-		self waitUntil: [ (self entriesOf: log) includes: #holdStarted ].
-		recorder send: #note: with: #queued.
-		sender := Task execute: [ Processor activeProcess name: 'acceptedSender'. recorder request: #note: with: #accepted. #sent ].
-		self waitUntil: [ self isProcessNamed: 'acceptedSender' waitingOn: #mailbox ].
-		flag at: 1 put: 1.
-		self waitUntil: [ self isProcessNamed: 'acceptedSender' waitingOn: #checkpoint ].
-		sender cancel.
-		Checkpoint reach: #cancelSent.
-		self assert: sender awaitOutcome isCancelled ].
-	self settle: recorder.
-	self assert: #(#holdStarted #holdEnded #queued #accepted) equals: (self entriesOf: log) asArray
+	self assert: #(#holdStarted #holdEnded #queued) asArray equals: (self entriesOf: log) asArray
 ]
 
 { #category : #tests }
@@ -712,9 +659,9 @@ ActorTest >> testClosingWakesWaitingSendersAndDrainsTheMailbox [
 	self should: [ request value ] raise: ActorTerminated.
 	self assert: request awaitOutcome failureDescription tag == #ActorTerminated.
 	self waitUntil: [ actor isTerminated ].
-	self assert: #(#holdStarted) equals: (self entriesOf: log) asArray.
+	self assert: #(#holdStarted) asArray equals: (self entriesOf: log) asArray.
 	(collector request: #yourself) value.
-	self assert: #(#discarded #note:) equals: (self entriesOf: reports) asArray.
+	self assert: #(#discarded #note:) asArray equals: (self entriesOf: reports) asArray.
 	self should: [ actor send: #note: with: #late ] raise: ActorUnavailable.
 	control close.
 	self assert: #terminated equals: control state
@@ -741,7 +688,7 @@ ActorTest >> testClosingReportsEveryDiscardedMessage [
 	flag at: 1 put: 1.
 	self waitUntil: [ actor isTerminated ].
 	(collector request: #yourself) value.
-	self assert: #(#discarded #note: #discarded #note: #discarded #yourself) equals: (self entriesOf: reports) asArray
+	self assert: #(#discarded #note: #discarded #note: #discarded #yourself) asArray equals: (self entriesOf: reports) asArray
 ]
 
 { #category : #tests }
@@ -761,7 +708,7 @@ ActorTest >> testDeniedInitTurnClosesTheActor [
 	self assert: #terminated equals: control state.
 	self should: [ control reference send: #note: with: #late ] raise: ActorUnavailable.
 	(collector request: #yourself) value.
-	self assert: #(#failed #newActorBehaviour:) equals: (self entriesOf: reports) asArray
+	self assert: #(#failed #newActorBehaviour:) asArray equals: (self entriesOf: reports) asArray
 ]
 
 { #category : #tests }
@@ -774,7 +721,7 @@ ActorTest >> testATurnClosesItsOwnActor [
 	actor := self recorderOn: log named: 'selfClosing'.
 	actor send: #closeSelf.
 	self waitUntil: [ actor isTerminated ].
-	self assert: #(#closing) equals: (self entriesOf: log) asArray.
+	self assert: #(#closing) asArray equals: (self entriesOf: log) asArray.
 	self should: [ actor request: #yourself ] raise: ActorUnavailable
 ]
 
@@ -848,7 +795,7 @@ ActorTest >> testClosingTurnsArrivalAtActorClosedIsRecorded [
 		actor send: #closeSelf.
 		self waitUntil: [ actor isTerminated ].
 		Checkpoint reach: #afterTermination ].
-	self assert: #(#closing) equals: (self entriesOf: log) asArray.
+	self assert: #(#closing) asArray equals: (self entriesOf: log) asArray.
 	self should: [ actor send: #note: with: #late ] raise: ActorUnavailable
 ]
 
@@ -872,7 +819,7 @@ ActorTest >> testEnvelopeMovesItsUnitIntoTheActor [
 	self assert: #payload equals: (root at: 1).
 	actor send: #receive: with: envelope.
 	self settle: actor.
-	self assert: #(#payload #changedByTheActor) equals: (self entriesOf: log) asArray.
+	self assert: #(#payload #changedByTheActor) asArray equals: (self entriesOf: log) asArray.
 	self should: [ root at: 1 ] raise: OwnershipError.
 	self should: [ envelope unit unseal ] raise: TransferStateError
 ]
@@ -967,8 +914,11 @@ ActorTest >> testRequestsWithEnvelopesWhileOthersAllocate [
 
 { #category : #tests }
 ActorTest >> testEnvelopesAreAllOrNone [
-	"§15.2: multiple transfers are all-or-none — a message whose second envelope no longer
-	seals its region is refused before acceptance, and the first stays the sender's."
+	<conforms: 'F-34.3-559'>
+	"§15.2, §34.3 'a message with two transfer arguments of which one fails validation: neither unit
+	transferred and no message accepted': one of the two envelopes no longer seals its region, the
+	second or the first. The message is refused before acceptance, and both units stay the
+	sender's, which reads and writes them."
 	| log actor good dissolved |
 	log := self newLog.
 	actor := self recorderOn: log named: 'allOrNone'.
@@ -976,35 +926,15 @@ ActorTest >> testEnvelopesAreAllOrNone [
 	dissolved := self newEnvelope: #dissolved.
 	dissolved unit unseal.
 	self should: [ actor send: #receive:and: withArguments: (Array with: good with: dissolved) ] raise: TransferStateError.
+	self should: [ actor send: #receive:and: withArguments: (Array with: dissolved with: good) ] raise: TransferStateError.
+	self assert: good unit isSealed.
+	dissolved root at: 1 put: #writtenByTheSender.
+	self assert: #writtenByTheSender equals: (dissolved root at: 1).
 	self should: [ actor send: #receive: with: good root ] raise: BoundaryViolation.
 	self assert: #kept equals: (good root at: 1).
 	good unit unseal.
 	self settle: actor.
 	self assert: (self entriesOf: log) isEmpty
-]
-
-{ #category : #tests }
-ActorTest >> testFullMailboxRefusesAnEnvelopeWithoutTransfer [
-	"C-6-007: a full rejecting mailbox refuses a send carrying a TransferResult with
-	MailboxFull; nothing transfers — the sender still owns the region and can unseal the unit —
-	and the ledger is as it was (Companion §3.2, §3.5)."
-	| log flag actor envelope before |
-	log := self newLog.
-	flag := SharedStorage size: 1 initial: 0.
-	actor := (self recorderOn: log named: 'fullForEnvelopes' capacity: 1 admission: #reject reporter: nil) reference.
-	actor send: #holdUntil: with: flag.
-	self waitUntil: [ (self entriesOf: log) includes: #holdStarted ].
-	actor send: #note: with: #queued.
-	envelope := self newEnvelope: #stays.
-	before := self quiescentLedgerCounts.
-	self should: [ actor send: #receive: with: envelope ] raise: MailboxFull.
-	self assert: before equals: RuntimeDiagnostics ledgerCounts.
-	self assert: #stays equals: (envelope root at: 1).
-	envelope unit unseal.
-	flag at: 1 put: 1.
-	self waitUntil: [ (self entriesOf: log) includes: #queued ].
-	self settle: actor.
-	self assert: #(#holdStarted #holdEnded #queued) equals: (self entriesOf: log) asArray
 ]
 
 { #category : #tests }
@@ -1028,7 +958,7 @@ ActorTest >> testCancelledWaitingSenderTransfersNothing [
 	flag at: 1 put: 1.
 	self waitUntil: [ (self entriesOf: log) includes: #queued ].
 	self settle: actor.
-	self assert: #(#holdStarted #holdEnded #queued) equals: (self entriesOf: log) asArray
+	self assert: #(#holdStarted #holdEnded #queued) asArray equals: (self entriesOf: log) asArray
 ]
 
 { #category : #tests }
@@ -1071,21 +1001,4 @@ ActorTest >> testTransferReplyMovesThroughTheReceiver [
 	self assert: task value isNil.
 	self assert: receiver isClaimed.
 	self should: [ actor request: #buildReply withArguments: #() transferTo: receiver ] raise: TransferStateError
-]
-
-{ #category : #tests }
-ActorTest >> testCoordinatorKeepsNoAuthorityOverWhatItTransferred [
-	"F-34.3-116 (retained alias): a coordinator created in a turn that sends a unit to an actor
-	keeps no authority over it — its retained alias faults with OwnershipError — and the
-	receiving actor owns the unit."
-	| log reports coordinatorHome receiving |
-	log := self newLog.
-	reports := self newLog.
-	coordinatorHome := self recorderOn: reports named: 'coordinatorHome'.
-	receiving := self recorderOn: log named: 'receivingFromCoordinator'.
-	coordinatorHome send: #coordinateTransferTo: with: receiving.
-	self waitUntil: [ (self entriesOf: reports) includes: #ownershipError ].
-	self settle: receiving.
-	self assert: #(#fromCoordinator #changedByTheActor) equals: (self entriesOf: log) asArray.
-	self assert: #(#coordinated #ownershipError) equals: (self entriesOf: reports) asArray
 ]

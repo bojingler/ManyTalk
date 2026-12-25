@@ -31,6 +31,7 @@ STAGE8_LEGS = {
         "testABusyWriterInvalidatingEverySegmentCompletesWithTheSiteSuppressed",
         "testABufferedWriteReachesAPollingPeer",
         "testOneWorkerAnswersTheOraclesDigestOverTheChainsKinds",
+        "testSpeculativeAccessesDoNotDiscardATransactionForever",
     ),
     "Conformance-LevelZero/Level0WorkloadTest.class.st": (
         "testTheStoresKindAnswersTheOraclesDigest",
@@ -146,7 +147,8 @@ class CommittedStage6PlanTests(unittest.TestCase):
         stage6 = stage_plan.vocabulary(6)
         stage_ids = [r.id for r in reqs if r.stage == 6]
         self.assertEqual(len(stage_ids), 51)
-        self.assertEqual(sum(1 for r in reqs if r.stage == 6 and r.status != "withdrawn"), 50)
+        # Two withdrawn: R-4.22.11-01 and, since the Foundation revision of 2026-12-24, F-34.3-194.
+        self.assertEqual(sum(1 for r in reqs if r.stage == 6 and r.status != "withdrawn"), 49)
         tests = {r.id: list(r.tests) for r in reqs if r.stage == 6}
         self.assertEqual(stage_plan.check_plan(rows, stage_ids, stage6, tests), [])
         self.assertEqual(len(rows), 51)
@@ -158,9 +160,9 @@ class CommittedStage6PlanTests(unittest.TestCase):
                           "Examples-ProgrammingModel": 7, "Conformance-Allocation": 6})
         # Every row has its tests linked since WS-D6's round 1 but the examples WS-C7 had still to
         # write and the withdrawn row: WS-C7.1 wrote examples 4 and 26 and filled E-33.6-15's
-        # skeleton, WS-C7.2 wrote examples 24 and 25 (M6b), so only the withdrawn row is left.
+        # skeleton, WS-C7.2 wrote examples 24 and 25 (M6b), so only the withdrawn rows are left.
         unlinked = sorted(r["id"] for r in rows if not tests[r["id"]])
-        self.assertEqual(unlinked, ["R-4.22.11-01"])
+        self.assertEqual(unlinked, ["F-34.3-194", "R-4.22.11-01"])
         # WS-C7.2: each M6b example lists a test per scripted order (example 24's second order
         # runs its invocations outside a transaction, the contrast §20.12.2 draws).
         plan = {r["id"]: r for r in rows}
@@ -338,7 +340,13 @@ class CommittedStage7PlanTests(unittest.TestCase):
         # 48, every one running. Slice WS-L1c added Level0LibraryTest's test of the library's hot
         # paths inside an accepted attempt: 49. Slice WS-K72 added Level0SharedCopyTest's copy of a
         # shared object, a guard and then inline: 50. Slice WS-K90 added Level0OperandTest's
-        # `== nil` and inlined `ifNil:ifNotNil:` of a deferred result: 52.
+        # `== nil` and inlined `ifNil:ifNotNil:` of a deferred result: 52. The rule of §1.7.4 on `=`
+        # added Level0OperandTest's test of an equality with a deferred operand: 53. Answer plans
+        # added Level0BarrierTest's test of an entry that counts each signal once: 54.
+        # An error beside a live attempt (ADR-022 C.8 as amended) has Level0ErrorTest's two: 56.
+        # A live attempt's bound (H.3 as amended) has Level0ProgressTest's loop without end: 57.
+        # A wait beside a live attempt (H.3 as amended) has Level0WaitTest's four: 61.
+        # A quota beside a live attempt (C.1 item 3) has Level0ErrorTest's third: 62.
         package = REPO / "corpus" / "Conformance-LevelZero"
         stage8 = set(stage8_tests())
         tests = 0
@@ -367,8 +375,8 @@ class CommittedStage7PlanTests(unittest.TestCase):
                                 "self skip: 'needs WS-L1.1, WS-L1.2 (ADR-022 L)'.")
                 self.assertNotIn(statements[0], merged_alone,
                                  f"{path.name}: {header} waits for merged slices alone")
-        self.assertEqual(tests, 52)
-        self.assertEqual(running, 52)
+        self.assertEqual(tests, 62)
+        self.assertEqual(running, 62)
 
     def test_the_stage7_vocabulary(self):
         # K.1: seven facilities, the new package beside the statement's and the Rust package, the
@@ -423,7 +431,7 @@ class CommittedStage7PlanTests(unittest.TestCase):
 
 class CommittedStage8PlanTests(unittest.TestCase):
     """ADR-028 N.1, N.2, O.3: slice M9.0 added the stage-8 vocabulary and committed an empty plan;
-    WS-D9.1 planned the eight rows in M9's round 1 — F-34.3-127 to F-34.3-130 and R-23.7.5-01
+    WS-D9.1 planned eight of the nine rows in M9's round 1 — F-34.3-127 to F-34.3-130 and R-23.7.5-01
     (LevelZeroPrefixTest), X-27.6.10-06 and the row over rows F-34.3-142
     (ConformanceLevel0ExhaustionTest with the seven other rows' tests of §27.6.10) and E-33.6-20
     (Example20Level0SuffixRecovery) —, each running only under --level0=broad (level0, broad), the
@@ -441,6 +449,9 @@ class CommittedStage8PlanTests(unittest.TestCase):
         "R-23.7.5-01": ["normativeTransition"],
         "E-33.6-20": ["depositAfterPublishedBalance"],
     }
+    # The Foundation revision of 2026-12-24: a row on a transaction's progress that runs only under the
+    # flag, missing until the bound on retries of §16.8 is built.
+    ADDED = ["F-34.3-432"]
     # N.2's four ambiguity entries.
     AMBIGUOUS = ["F-34.3-130", "F-34.3-142", "X-27.6.10-06", "R-23.7.5-01"]
     # N.2: the slice that merges a test's last mechanism removes its line — WS-L2.1 the prefix
@@ -457,12 +468,15 @@ class CommittedStage8PlanTests(unittest.TestCase):
         reqs = stage_plan.load_matrix(REPO / "conformance" / "matrix.toml")
         stage8 = stage_plan.vocabulary(8)
         stage_ids = [r.id for r in reqs if r.stage == 8]
-        self.assertEqual(sorted(stage_ids), self.ROWS)
+        self.assertEqual(sorted(stage_ids), sorted(self.ROWS + self.ADDED))
         tests = {r.id: list(r.tests) for r in reqs if r.stage == 8}
         self.assertEqual(stage_plan.check_plan(rows, stage_ids, stage8, tests), [])
         plan = {r["id"]: r for r in rows}
-        self.assertEqual(sorted(plan), self.ROWS)
-        for rid, row in plan.items():
+        self.assertEqual(sorted(plan), sorted(self.ROWS + self.ADDED))
+        for rid in self.ADDED:
+            self.assertEqual((plan[rid]["form"], plan[rid]["level0"], plan[rid]["broad"]), ("sunit", True, True))
+        for rid in self.ROWS:
+            row = plan[rid]
             with self.subTest(row=rid):
                 self.assertIs(row.get("level0"), True)
                 self.assertIs(row.get("broad"), True)
@@ -480,7 +494,7 @@ class CommittedStage8PlanTests(unittest.TestCase):
                                                         "class": "admission"})
                     self.assertNotIn("deterministic", row)
         for row in (r for r in reqs if r.stage == 8):
-            self.assertIn(row.status, GATE_STATUSES, row.id)
+            self.assertIn(row.status, GATE_STATUSES + (("missing",) if row.id in self.ADDED else ()), row.id)
         prefix = "Conformance-LevelZero.LevelZeroPrefixTest>>"
         for rid in ("F-34.3-127", "F-34.3-128", "F-34.3-129", "F-34.3-130", "R-23.7.5-01"):
             self.assertEqual(plan[rid]["package"], "Conformance-LevelZero")
@@ -491,18 +505,19 @@ class CommittedStage8PlanTests(unittest.TestCase):
             "Conformance-Exhaustion.ConformanceLevel0ExhaustionTest>>testAnApplicationFailureAfterAPublishedEffectIsSignalledAfterIt"])
         self.assertTrue(all(t.startswith("Examples-ProgrammingModel.Example20Level0SuffixRecovery>>")
                             for t in tests["E-33.6-20"]))
-        # F.3: F-34.3-142's tests are the eight rows' tests, its Rust companion row 5's.
+        # F.3: F-34.3-142's tests are the tests of §27.6.10's rows — ten since the revision of
+        # 2026-12-24 —, its Rust companion row 5's.
         rows_of_27_6_10 = [r for r in reqs if r.id.startswith("X-27.6.10-")]
-        self.assertEqual(len(rows_of_27_6_10), 8)
+        self.assertEqual(len(rows_of_27_6_10), 10)
         self.assertEqual(sorted(tests["F-34.3-142"]), sorted({t for r in rows_of_27_6_10 for t in r.tests}))
         self.assertEqual(plan["F-34.3-142"]["companions"], ["mt-conformance::lease_rows::nested_return_allocates_nothing"])
         report = stage_plan.render_report(rows, stage8)
-        self.assertIn("8 stage-8 rows planned", report)
-        self.assertIn("Flagged broad: 8", report)
+        self.assertIn("9 stage-8 rows planned", report)
+        self.assertIn("Flagged broad: 9", report)
         self.assertIn("Flagged deterministic: 6", report)
         code, out, err = ToolCase.run_main(stage_plan.main, ["--stage", "8", "--check"])
         self.assertEqual(code, 0, err)
-        self.assertIn("8 plan entries match the 8 stage-8 rows", out)
+        self.assertIn("9 plan entries match the 9 stage-8 rows", out)
 
     def test_every_stage8_test_skips_until_the_slices_it_names(self):
         # ADR-028 N.2 (skeletons first; ADR-022 K.2's practice): every stage-8 test — the rows' and
@@ -528,7 +543,7 @@ class CommittedStage8PlanTests(unittest.TestCase):
                                                   "RuntimeDiagnostics levelZeroMode == #broad")),
                                 f"{name} checks the flag first: {first}")
         self.assertEqual(dict(skips), self.SKIPS)
-        self.assertEqual(len(tests), 40)
+        self.assertEqual(len(tests), 41)
 
     def test_the_stage8_vocabulary(self):
         # N.1: nine facilities; the Level 0 package, the exhaustion package (row 6 of §27.6.10),

@@ -19,9 +19,9 @@ BindingRulesTest >> analyse: aString policy: aPolicy [
 
 { #category : #helpers }
 BindingRulesTest >> verdicts: aString policy: aPolicy [
-	"{ name. verdict or rule } per declared temporary, in declaration order."
-	^ (self analyse: aString policy: aPolicy) reports collect: [ :each |
-		Array with: each name with: (each isViolation ifTrue: [ each violation rule ] ifFalse: [ each verdict ]) ]
+	"#(name verdictOrRule) per declared temporary, in declaration order, as an array literal."
+	^ ((self analyse: aString policy: aPolicy) reports collect: [ :each |
+		{ each name. each isViolation ifTrue: [ each violation rule ] ifFalse: [ each verdict ] } asLiteralArray ]) asLiteralArray
 ]
 
 { #category : #helpers }
@@ -189,6 +189,6 @@ BindingRulesTest >> testDoitsAreAnalysedLikeMethods [
 	stranger := (Parser parseDoIt: '                    | q | q := 1. q') temporaries first.
 	self assert: (analysis verdictOf: stranger) isNil.
 	analysis := BindingRules analyse: doit policy: #classic.
-	self assert: ((analysis reports collect: [ :each | each verdict ]) asArray) equals: #(#cell #cell).
+	self assert: ((analysis reports collect: [ :each | each verdict ]) asArray) equals: #(#cell #cell) asArray.
 	self deny: analysis hasBindings
 ]

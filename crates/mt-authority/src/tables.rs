@@ -62,8 +62,8 @@
 
 use std::collections::{BTreeMap, HashMap};
 use std::hash::{BuildHasherDefault, Hasher};
-use std::sync::Arc;
 use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
+use std::sync::{Arc, OnceLock};
 
 use mt_core::layout::IMAGE_SHARED_TAG;
 use mt_core::{ActorId, ErrorCategory, LeaseIdx, Oop, Tag};
@@ -73,6 +73,8 @@ pub use mt_ledger::LeaseKind;
 use crate::barrier::AccessFault;
 use crate::boundary::BoundaryKinds;
 use crate::context::{Access, AuthorityContext};
+use crate::grant_versions::GrantSubject;
+use crate::orecs::StripeTable;
 
 /// The ownership domain of a region (§4.2, ADR-002).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -274,6 +276,9 @@ pub struct Subdivision {
     /// retired default subdivision leaves its parent's list lazily, so retiring stays O(1)
     /// amortised).
     pub retired_children: u32,
+    /// Whether it is a subregion registered without a member (§4.13.2), an empty footprint, which
+    /// overlaps nothing (§4.13.4): membership is decided at the registration, so it stays one.
+    pub memberless: bool,
     /// Where on the global version clock authority over its storage last came back by an event of
     /// another execution (§3.4.1; ADR-019 C.2).
     pub returned: ReturnPositions,
@@ -411,6 +416,13 @@ pub struct Region {
     pub sealed: Option<UnitId>,
     /// The escrow endpoint holding the region, if any (§4.19).
     pub escrow: Option<EndpointId>,
+    /// How many live grants cover the whole region: borrows of its whole-region footprint, or of
+    /// a union with it (§4.12.2 "Allocation into a lent region"; ADR-018's amendment of the slice
+    /// regions). Kept by [`AuthorityTables::install_grants`] and
+    /// [`AuthorityTables::remove_grant`]. While it is not zero an ordinary allocation into the
+    /// region asks [`AuthorityTables::growth_verdict`]; at zero no grant can exclude one, so the
+    /// allocation's one look at this record decides.
+    pub lent_whole: u32,
 }
 
 /// What a registered footprint denotes (§4.11.2, §4.13). Descriptors grant nothing. The target
@@ -634,7 +646,8 @@ fn push_mask_runs(runs: &mut Vec<(u32, u32)>, word: u32, mut mask: u64) {
 /// destination (ADR-018 A9.1: one per fork child and one per collection or reduction, counted at
 /// acceptance and discounted when the child settles or the operation ends; atomic, so the read
 /// lock suffices). While it is positive the region neither retires, nor becomes a transfer
-/// unit, nor is lent whole.
+/// unit, nor is lent whole. Those of a transaction's own operations are counted apart, since their
+/// end is no event for the transaction ([`crate::grant_versions`]).
 ///
 /// A shared region of ordinary objects (§4.14.5; ADR-019 J.1) records its managing principal
 /// besides — the creating process, or its actor during a turn —, the one principal that holds
@@ -646,6 +659,7 @@ struct RegionEntry {
     region: Region,
     control: Oop,
     default_leases: AtomicU32,
+    local_default_leases: AtomicU32,
     manager: Option<Principal>,
 }
 
@@ -738,6 +752,10 @@ pub struct AuthorityTables {
     /// tables' lock so that a waiter's check and enqueueing and a return's wake exclude each
     /// other.
     pub(crate) access_queues: crate::grants::AccessQueues,
+    /// The session's token for a transaction that conflicts keep discarding (§16.8.2), which
+    /// [`crate::SharedTables`] holds too: its holder passes the accesses that began to wait after it
+    /// began ([`PendingRegistration::holds_back`](crate::PendingRegistration::holds_back)).
+    pub(crate) precedence: Arc<crate::precedence::Precedence>,
     next_unit: u32,
     /// The class table of the boundary engine (ADR-011 D.2), installed at start-up from the
     /// well-known classes; the barrier's shared branch (E.3) validates every region-0 store
@@ -747,6 +765,19 @@ pub struct AuthorityTables {
     /// shared with [`crate::SharedTables`], which answers `is_shared_tag` from it without the
     /// lock for every tag no shared region carries.
     pub(crate) shared_tags: Arc<SharedTagFilter>,
+    /// The session's striped orecs, whose table [`crate::SharedTables`] holds too, for the events of
+    /// the grants, which are versioned writes ([`crate::grant_versions`]). Empty until the session
+    /// installs its table, before anything runs, or someone reads a shared location first: before
+    /// that nobody has read a location an event could change.
+    pub(crate) stripes: Arc<OnceLock<StripeTable>>,
+    /// The room of a walk over the subdivisions of a shared region
+    /// ([`grants_change_beneath`](Self::grants_change_beneath)): empty between two walks, with
+    /// capacity for all of `shared_subdivisions` and a root, so that a grant's return allocates
+    /// nothing.
+    pub(crate) shared_walk: Vec<SubdivisionId>,
+    /// How many subdivisions were ever registered in shared regions of ordinary objects, which
+    /// never retire.
+    shared_subdivisions: usize,
 }
 
 /// The words of a [`SharedTagFilter`]: 256 × 64 bits.
@@ -823,9 +854,13 @@ impl AuthorityTables {
             grants: crate::grants::GrantTable::default(),
             fresh: crate::fresh::FreshTable::default(),
             access_queues: crate::grants::AccessQueues::default(),
+            precedence: Arc::default(),
             next_unit: 1,
             boundary_kinds: BoundaryKinds::default(),
             shared_tags: Arc::new(SharedTagFilter::new()),
+            stripes: Arc::new(OnceLock::new()),
+            shared_walk: Vec::new(),
+            shared_subdivisions: 0,
         };
         let shared = tables.create_region(Domain::Shared);
         debug_assert_eq!(tables.root_tag(shared), Tag(IMAGE_SHARED_TAG));
@@ -875,9 +910,11 @@ impl AuthorityTables {
                     root_sub: sub,
                     sealed: None,
                     escrow: None,
+                    lent_whole: 0,
                 },
                 control: Oop::NULL,
                 default_leases: AtomicU32::new(0),
+                local_default_leases: AtomicU32::new(0),
                 manager: None,
             },
         );
@@ -1072,6 +1109,7 @@ impl AuthorityTables {
                 range_grants: 0,
                 valid: true,
                 retired_children: 0,
+                memberless: false,
                 returned: ReturnPositions::default(),
             },
         );
@@ -1085,6 +1123,8 @@ impl AuthorityTables {
             // entry yet, which `try_create_shared_region` adds.
             if self.is_shared_region(region) {
                 self.shared_tags.insert(id.tag());
+                self.shared_subdivisions += 1;
+                self.shared_walk.reserve(self.shared_subdivisions + 1);
             }
         }
         id
@@ -1104,41 +1144,57 @@ impl AuthorityTables {
     }
 
     /// Counts `n` default allocation leases whose destination is `region` (ADR-018 A9.1), at
-    /// their acceptance; `false` for a region that does not live.
-    pub fn add_default_leases(&self, region: RegionId, n: u32) -> bool {
-        match self.regions.get(&region.0) {
-            Some(entry) => {
-                entry.default_leases.fetch_add(n, Ordering::AcqRel);
-                true
-            }
-            None => false,
+    /// their acceptance, `local` for those of a transaction's own operation; `false` for a region
+    /// that does not live. No event of the grants (§3.4.1): the region's owner accepts them, or an
+    /// execution whose lease into the region refuses a borrow of the whole of it already, so no
+    /// attempt rests on there being none.
+    pub fn add_default_leases(&self, region: RegionId, n: u32, local: bool) -> bool {
+        let Some(entry) = self.regions.get(&region.0) else {
+            return false;
+        };
+        match local {
+            true => &entry.local_default_leases,
+            false => &entry.default_leases,
         }
+        .fetch_add(n, Ordering::AcqRel);
+        true
     }
 
     /// Discounts one default allocation lease of `region` (ADR-018 A9.1; allocation-free), when
-    /// its child settles or its operation ends.
-    pub fn end_default_lease_of(&self, region: RegionId) {
-        if let Some(entry) = self.regions.get(&region.0) {
-            let mut n = entry.default_leases.load(Ordering::Acquire);
-            while n > 0 {
-                match entry.default_leases.compare_exchange_weak(
-                    n,
-                    n - 1,
-                    Ordering::AcqRel,
-                    Ordering::Acquire,
-                ) {
-                    Ok(_) => break,
-                    Err(actual) => n = actual,
-                }
+    /// its child settles or its operation ends, `local` as at its acceptance. The end of the last
+    /// ordinary one gives the region back to a borrow of the whole of it, an event of the grants
+    /// (§3.4.1, §4.14.2; [`GrantSubject::Growth`]); the end of a transaction's own is placed by the
+    /// transaction's order (ADR-020 D.3).
+    pub fn end_default_lease_of(&self, region: RegionId, local: bool) {
+        let Some(entry) = self.regions.get(&region.0) else {
+            return;
+        };
+        let count = match local {
+            true => &entry.local_default_leases,
+            false => &entry.default_leases,
+        };
+        let mut n = count.load(Ordering::Acquire);
+        while n > 0 {
+            let end = || count.compare_exchange(n, n - 1, Ordering::AcqRel, Ordering::Acquire);
+            let ended = if n == 1 && !local {
+                let root = entry.region.root_sub.tag();
+                self.grants_change_with(GrantSubject::Growth(root), end)
+            } else {
+                end()
+            };
+            match ended {
+                Ok(_) => return,
+                Err(actual) => n = actual,
             }
         }
     }
 
     /// How many default allocation leases live with `region` as their destination (A9.1).
     pub fn default_lease_count(&self, region: RegionId) -> u32 {
-        self.regions
-            .get(&region.0)
-            .map_or(0, |entry| entry.default_leases.load(Ordering::Acquire))
+        self.regions.get(&region.0).map_or(0, |entry| {
+            entry.default_leases.load(Ordering::Acquire)
+                + entry.local_default_leases.load(Ordering::Acquire)
+        })
     }
 
     /// Retires the subdivision `sub` with every subdivision beneath it (ADR-018 A9.1, G.3): their
@@ -1188,6 +1244,19 @@ impl AuthorityTables {
         self.regions.get(&id.0).map(|entry| &entry.region)
     }
 
+    /// One grant over the whole of `region` more, or one fewer ([`Region::lent_whole`]): the
+    /// grants' installation and removal alone call it.
+    pub(crate) fn count_lent_whole(&mut self, region: RegionId, installed: bool) {
+        if let Some(entry) = self.regions.get_mut(&region.0) {
+            let lent = &mut entry.region.lent_whole;
+            *lent = if installed {
+                lent.saturating_add(1)
+            } else {
+                lent.saturating_sub(1)
+            };
+        }
+    }
+
     /// Number of live regions, the shared region included (`ledgerCounts`' `regions`, ADR-018
     /// G.3: retired regions are not counted).
     pub fn region_count(&self) -> usize {
@@ -1226,11 +1295,29 @@ impl AuthorityTables {
 
     /// Records at `sub` that an event of the running execution gives back authority over its
     /// storage and everything beneath it ([`ReturnPositions::record`], which says when to call
-    /// it); nothing for a retired subdivision, whose storage nobody reaches.
-    pub(crate) fn record_return(&self, sub: SubdivisionId, writes_only: bool) {
+    /// it), for the attempts it admits from now on, and changes the state of the grants over it,
+    /// for those it refused before ([`grants_change`](Self::grants_change)); nothing for a retired
+    /// subdivision, whose storage nobody reaches. Under the tables' write lock.
+    pub(crate) fn record_return(&mut self, sub: SubdivisionId, writes_only: bool) {
         if let Some(record) = self.subdivision(sub.tag()) {
             record.returned.record(writes_only);
+            self.grants_change(GrantSubject::Subdivision(sub.tag()), writes_only);
         }
+    }
+
+    /// [`record_return`](Self::record_return) of reads and writes under the tables' read lock:
+    /// `effect` is the change of state that gives the storage back, made within the event
+    /// ([`grants_change_with`](Self::grants_change_with)).
+    pub(crate) fn record_return_with<T>(
+        &self,
+        sub: SubdivisionId,
+        effect: impl FnOnce() -> T,
+    ) -> T {
+        let Some(record) = self.subdivision(sub.tag()) else {
+            return effect();
+        };
+        record.returned.record(false);
+        self.grants_change_with(GrantSubject::Subdivision(sub.tag()), effect)
     }
 
     /// The newest position at which authority for `op` over storage tagged `tag` came back by an
@@ -2156,9 +2243,11 @@ impl AuthorityTables {
                         root_sub: SubdivisionId(0),
                         sealed: None,
                         escrow: None,
+                        lent_whole: 0,
                     },
                     control: Oop::NULL,
                     default_leases: AtomicU32::new(0),
+                    local_default_leases: AtomicU32::new(0),
                     manager: None,
                 },
             );
@@ -2347,9 +2436,26 @@ impl AuthorityTables {
         // failure before any effect (`ResourceExhausted` to the program).
         self.take_tag()
             .map_err(|_| ErrorCategory::ResourceFailure)?;
+        // §3.4.1, §4.14.2: the members of a shared region's subregion get its tag, so what an
+        // attempt read of the grants over them under the parent's stands for them no longer.
+        if self.is_shared_region(region) {
+            self.grants_change(GrantSubject::Subdivision(parent.tag()), false);
+        }
         let sub = self.new_subdivision(region, Some(parent), SubdivisionKind::Registered);
         let id = self.add_footprint(region, FootprintKind::Subregion(sub));
         Ok((sub, id))
+    }
+
+    /// Marks the subregion `sub`, just registered, as one without a member
+    /// ([`Subdivision::memberless`]): its caller, which moves the members, has none to move, and
+    /// a registered subregion never gains one (§4.13.2). Before anyone can lend it.
+    pub fn note_memberless(&mut self, sub: SubdivisionId) {
+        self.subdivision_mut(sub).memberless = true;
+    }
+
+    /// Whether `sub` is a subregion registered without a member ([`Subdivision::memberless`]).
+    pub fn is_memberless(&self, sub: SubdivisionId) -> bool {
+        self.subdivision(sub.tag()).is_some_and(|s| s.memberless)
     }
 
     /// Registers a range footprint over `len` logical slots from `first` (0-based) of a member
@@ -2394,13 +2500,13 @@ impl AuthorityTables {
     /// very object (the caller holds the descriptors; it finds one by its id in O(log n)): a
     /// confirmed overlap is the answer, a colliding object's range is skipped. The walk reads
     /// the two neighbours of `(object_hash, first)` and goes on only past collisions: among the
-    /// predecessors it stops at the first range of the same object that ends before `first`
-    /// (its earlier ranges, pairwise disjoint and sorted, end earlier still — a zero-length
-    /// predecessor at `first` decides nothing, since a positive range at `first` may follow
-    /// it); among the successors at the first range starting at or after the new range's end,
-    /// whatever its object. Overlap is `RegionControl >> registerRangeOf:from:length:`'s rule:
-    /// `a < b + lb && b < a + la`, under which a zero-length range strictly inside another
-    /// overlaps it and two zero-length ranges never do.
+    /// predecessors it stops at the first range of the same object that has a length and ends
+    /// before `first` (its earlier ranges, pairwise disjoint and sorted, end earlier still — a
+    /// zero-length predecessor decides nothing, since a range over its position may precede it);
+    /// among the successors at the first range starting at or after the new range's end, whatever
+    /// its object. Overlap is `RegionControl >> registerRangeOf:from:length:`'s rule: a common
+    /// slot. A zero-length range has none, so it overlaps nothing, whatever contains its position
+    /// (§4.13.4 "Empty footprints"), and any number of them may be registered at one position.
     pub fn range_conflict(
         &self,
         region: RegionId,
@@ -2409,10 +2515,13 @@ impl AuthorityTables {
         len: u32,
         same_object: &mut dyn FnMut(FootprintId) -> bool,
     ) -> Option<FootprintId> {
+        if len == 0 {
+            return None;
+        }
         let index = self.ranges.get(&region.0)?;
         let overlaps = |f: u32, l: u32| -> bool {
             let (a, la, b, lb) = (u64::from(first), u64::from(len), u64::from(f), u64::from(l));
-            a < b + lb && b < a + la
+            l > 0 && a < b + lb && b < a + la
         };
         for (&(hash, f, id), &l) in index.range(..(object_hash, first, 0)).rev() {
             if hash != object_hash {
@@ -3646,8 +3755,8 @@ mod range_index_tests {
         assert_eq!(conflict(&t, region, 30, 10), None);
         assert_eq!(
             conflict(&t, region, 5, 0),
-            Some(a),
-            "a zero-length range strictly inside"
+            None,
+            "a zero-length range strictly inside: no common slot (§4.13.4)"
         );
         assert_eq!(
             conflict(&t, region, 10, 0),
@@ -3689,6 +3798,25 @@ mod range_index_tests {
         assert_eq!(conflict(&t, region, 10, 5), Some(positive));
         assert_eq!(conflict(&t, region, 12, 1), Some(positive));
         assert_eq!(conflict(&t, region, 0, 10), None);
+    }
+
+    #[test]
+    fn a_registered_zero_length_range_overlaps_nothing_and_hides_nothing() {
+        // §4.13.4 "Empty footprints": [5, 5) registered inside [0, 10) conflicts with no range,
+        // whichever comes first, nor does a second one at its position; and the walk over the
+        // predecessors of a later slot goes on past them to the range that does overlap.
+        let (mut t, region) = region();
+        let empty = t.register_range(1, region, HASH, 100, 5, 0).unwrap();
+        assert_eq!(conflict(&t, region, 0, 10), None, "a range around it");
+        let around = t.register_range(1, region, HASH, 100, 0, 10).unwrap();
+        assert_eq!(conflict(&t, region, 5, 0), None);
+        let second = t.register_range(1, region, HASH, 100, 5, 0).unwrap();
+        assert_eq!(conflict(&t, region, 7, 1), Some(around));
+        assert_eq!(conflict(&t, region, 5, 1), Some(around));
+        assert_eq!(
+            t.ranges_of_object(region, HASH),
+            vec![(around, 0, 10), (empty, 5, 0), (second, 5, 0)]
+        );
     }
 
     #[test]
@@ -3835,6 +3963,7 @@ mod reissue_tests {
                 range_grants: 0,
                 valid: true,
                 retired_children: 0,
+                memberless: false,
                 returned: ReturnPositions::default(),
             }),
             "a fresh record"
@@ -4067,9 +4196,9 @@ mod reissue_tests {
         );
         // C.3 b: a structured child's default allocation lease names its destination — fresh
         // storage lent while the lease lives.
-        assert!(t.add_default_leases(other, 1));
+        assert!(t.add_default_leases(other, 1, false));
         assert_eq!(t.weak_treatment(ot, &mut none), Strong);
-        t.end_default_lease_of(other);
+        t.end_default_lease_of(other, false);
         assert_eq!(t.weak_treatment(ot, &mut none), Application);
         // A registered subregion's tag is its region's.
         let (sub, _) = t

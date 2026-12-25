@@ -42,6 +42,7 @@ use mt_ledger::{GrantClass, LeaseKind};
 
 use crate::barrier::AccessFault;
 use crate::context::AuthorityContext;
+use crate::grant_versions::GrantSubject;
 use crate::grants::{
     Consulted, Coverage, Delegation, Grant, GrantRequest, Locality, SlotProbe, Verdict,
 };
@@ -373,6 +374,28 @@ impl AuthorityTables {
             Some(FreshHolder::Lease(lease)) => Some(lease),
             _ => None,
         }
+    }
+
+    /// Whether objects tagged `tag` lie in the fresh storage of an explicit allocation lease that
+    /// the process of `ctx` held and has returned (§4.21.9): its own allocations under the lease,
+    /// and those of its settled descendants, consolidated into it (§4.22.6). A fresh subdivision
+    /// keeps the index of its lease, whose generation no later lease repeats, and the holder's
+    /// context keeps the index of a lease it returned; one that no lease record answers for has
+    /// ended. `false` once the destination region is the process's own, transferred to it since.
+    pub fn in_returned_lease(&self, ctx: &AuthorityContext, tag: Tag) -> bool {
+        let mut at = Some(SubdivisionId(tag.0));
+        while let Some(record) = at.and_then(|sub| self.subdivision(sub.tag())) {
+            if let SubdivisionKind::Fresh(lease) = record.kind
+                && ctx.leases.contains(&lease)
+                && !self.fresh.leases.contains_key(&lease)
+            {
+                return self
+                    .region(record.region)
+                    .is_none_or(|region| region.domain != Domain::Process(ctx.pid));
+            }
+            at = record.parent;
+        }
+        false
     }
 
     /// The live allocation lease that holds the fresh storage of objects tagged `tag`, with the
@@ -762,7 +785,8 @@ impl AuthorityTables {
     pub fn end_default_shared(&self, holder: Pid, sub: Option<SubdivisionId>) -> Option<bool> {
         if let Some(sub) = sub
             && let Some(slot) = self.batch_slot(sub.0)
-            && let Some(ended) = slot.end()
+            && let Some(ended) =
+                slot.end(|end| self.grants_change_with(GrantSubject::Subdivision(sub.tag()), end))
         {
             if ended {
                 self.fresh.live_defaults.fetch_sub(1, Ordering::AcqRel);
@@ -778,12 +802,14 @@ impl AuthorityTables {
         if !record.live.load(Ordering::Acquire) {
             return Some(false);
         }
-        // §3.4.1, ADR-019 C.2: as in `end_default`, the position stored before `live` is cleared,
-        // so that whoever finds the storage given back finds the position.
-        if record.class == GrantClass::Ordinary {
-            self.record_return(record.sub, false);
-        }
-        if !record.live.swap(false, Ordering::AcqRel) {
+        // §3.4.1, ADR-019 C.2: as in `end_default`; `live` is cleared within the event, since others
+        // take verdicts under the read lock.
+        let end = || record.live.swap(false, Ordering::AcqRel);
+        let ended = match record.class {
+            GrantClass::Ordinary => self.record_return_with(record.sub, end),
+            _ => end(),
+        };
+        if !ended {
             return Some(false);
         }
         self.fresh.live_defaults.fetch_sub(1, Ordering::AcqRel);
@@ -953,6 +979,29 @@ impl AuthorityTables {
         }
     }
 
+    /// Whether a live grant excludes `by` from allocating into `region` (§4.12.2, §4.21.6): a
+    /// whole-region grant that is read-only, which forbids the region's growth to everyone, or
+    /// exclusive to another holder. A narrower grant excludes nobody: a new object lies outside
+    /// every registered subregion. For the holder of a lease that is not yet accepted, of which
+    /// there is a pid alone; an execution's own allocation asks
+    /// [`growth_verdict`](Self::growth_verdict). That a pid cannot tell the innermost holder of a
+    /// delegated borrow decides nothing: whoever delegates the region and redelegates a lease into
+    /// it holds that lease still, so `compatible_with_live` refuses the delegated borrow by itself
+    /// (§4.21.6: a grant to another execution that conflicts with the holder's allocation).
+    fn growth_excluded(&self, region: RegionId, by: Pid) -> bool {
+        // A whole-region grant is in the region's list (ADR-022 J row 4).
+        self.grants.subtrees_of(region).iter().any(|&lease| {
+            self.grants.get(lease).is_some_and(|g| {
+                let excludes = match g.kind {
+                    LeaseKind::ReadOnly => true,
+                    LeaseKind::Exclusive => g.holder != by,
+                    LeaseKind::Allocation => false,
+                };
+                excludes && self.covers_whole_region(&g.coverage, region)
+            })
+        })
+    }
+
     /// Step 1 of B.3 for a plan's allocation requests (ADR-018 C.1), without effect, in order:
     /// for an owner-issued request the destination's eligibility and the issuer's authority over
     /// it — an existing region of a process or actor domain whose principal is the issuer
@@ -1064,18 +1113,12 @@ impl AuthorityTables {
                 LeaseKind::Exclusive => holder != designated,
                 LeaseKind::Allocation => false,
             };
-            // A whole-region grant is in the region's list (ADR-022 J row 4).
-            for &lease in self.grants.subtrees_of(region) {
-                if let Some(g) = self.grants.get(lease)
-                    && blocks(g.kind, g.holder)
-                    && self.covers_whole_region(&g.coverage, region)
-                {
-                    return Err(AllocationRefusal::category(
-                        ErrorCategory::BorrowConflict,
-                        i,
-                        "a live whole-region grant over the destination forbids its growth (§4.21.6)",
-                    ));
-                }
+            if self.growth_excluded(region, designated) {
+                return Err(AllocationRefusal::category(
+                    ErrorCategory::BorrowConflict,
+                    i,
+                    "a live whole-region grant over the destination forbids its growth (§4.21.6)",
+                ));
             }
             if borrows.iter().any(|b| {
                 b.region == Some(region)
@@ -1256,6 +1299,7 @@ impl AuthorityTables {
                 footprint: NO_FOOTPRINT,
                 saved_version: 0,
                 returned: crate::tables::ReturnPositions::default(),
+                storage_hash: None,
                 held_for: None,
             });
             request.fresh = Some(fresh);
@@ -1657,6 +1701,7 @@ mod tests {
             w.t.region_has_grants(w.region),
             "the region does not retire"
         );
+        assert!(!w.t.in_returned_lease(&child, fresh.tag()), "still live");
         let record = w.t.allocation_lease(l).unwrap().clone();
         assert_eq!(
             (
@@ -1675,6 +1720,10 @@ mod tests {
         assert_eq!(removed.kind, LeaseKind::Allocation);
         assert_eq!(w.t.allocation_lease(l), None);
         assert_eq!(w.t.live_fresh_lease(fresh), None);
+        // §4.21.9: only the former holder gave this storage back, and none beside it.
+        assert!(w.t.in_returned_lease(&child, fresh.tag()));
+        assert!(!w.t.in_returned_lease(&child, w.root.tag()));
+        assert!(!w.t.in_returned_lease(&owner, fresh.tag()));
         for op in [Access::Read, Access::Write] {
             assert_eq!(w.t.verdict(&owner, fresh.tag(), op), Ok(Verdict::Owner));
             assert_eq!(
@@ -1830,6 +1879,56 @@ mod tests {
             ..borrow(LeaseKind::Exclusive, 9)
         }];
         assert_eq!(w.t.validate_grants(&owner, &mut narrow).verdict, Ok(()));
+    }
+
+    #[test]
+    fn whole_region_grants_alone_exclude_from_growth() {
+        // §4.12.2, §4.21.6 (F-34.3-541): a read-only whole-region grant excludes everyone from
+        // allocating into the region, its holder too, an exclusive one everyone but its holder, a
+        // narrower one and an allocation lease nobody. The owner allocates again once it returned.
+        let mut w = world();
+        let owner = w.owner.clone();
+        let (region, root) = (w.region, w.root);
+        let whole = w.t.whole_region_footprint(1, region).unwrap();
+        let (sub, narrow) = w.t.register_subregion(1, root).unwrap();
+        let grant = |kind, footprint, covered| GrantRequest {
+            kind,
+            class: GrantClass::Ordinary,
+            delegation: Delegation::None,
+            footprint,
+            region: Some(region),
+            coverage: Coverage::Subtree(covered),
+            holder: Pid(9),
+            parent: None,
+            manager: false,
+        };
+        for (kind, footprint, covered, owner_out, holder_out) in [
+            (LeaseKind::ReadOnly, whole, root, true, true),
+            (LeaseKind::Exclusive, whole, root, true, false),
+            (LeaseKind::ReadOnly, narrow, sub, false, false),
+            (LeaseKind::Exclusive, narrow, sub, false, false),
+        ] {
+            assert!(!w.t.growth_excluded(region, Pid(1)));
+            let mut live = vec![grant(kind, footprint, covered)];
+            w.t.reserve_grants(&live);
+            w.t.install_grants(&owner, &mut live, &[lease(40)]).unwrap();
+            assert_eq!(
+                (
+                    w.t.growth_excluded(region, Pid(1)),
+                    w.t.growth_excluded(region, Pid(9))
+                ),
+                (owner_out, holder_out),
+                "{kind:?} over {covered:?}"
+            );
+            w.t.remove_grant(lease(40)).unwrap();
+        }
+        w.accept(
+            &owner,
+            vec![AllocationGrantRequest::into(Pid(7), region)],
+            0,
+        )
+        .unwrap();
+        assert!(!w.t.growth_excluded(region, Pid(1)), "an allocation lease");
     }
 
     #[test]
@@ -2661,8 +2760,10 @@ mod tests {
     #[test]
     fn an_ended_allocation_lease_records_the_clock_position_of_its_fresh_storage() {
         // §3.4.1, ADR-019 C.2: an explicit lease's return, a default lease's end under the read
-        // lock and under the write lock each give the fresh storage back at the clock plus one; a
-        // transaction-local default lease records nothing, and a live one has no position.
+        // lock and under the write lock each give the fresh storage back at the clock plus one, and
+        // move the state of the grants over it for the attempts it refused (§4.14.2); a
+        // transaction-local default lease does neither, so that the end of a closed child never
+        // discards its own transaction's attempt, and a live one has no position.
         use crate::shared::{GVC, clock_lock};
         use std::sync::atomic::Ordering;
         let _clock = clock_lock();
@@ -2691,6 +2792,17 @@ mod tests {
         for sub in [fresh, shared, exclusive, local] {
             assert_eq!(since(&w, sub), [0, 0]);
         }
+        use crate::grant_versions::{GrantSubject, versions};
+        assert!(
+            w.t.stripes
+                .set(crate::orecs::StripeTable::default())
+                .is_ok()
+        );
+        let state = |w: &World| {
+            [fresh, shared, exclusive, local]
+                .map(|sub| versions(&w.t, GrantSubject::Subdivision(sub.tag())))
+        };
+        let before = state(&w);
         w.t.remove_grant(explicit).unwrap();
         assert_eq!(since(&w, fresh), [position; 2]);
         assert_eq!(w.t.end_default_shared(Pid(7), None), Some(true));
@@ -2699,6 +2811,11 @@ mod tests {
         assert_eq!(since(&w, exclusive), [position; 2]);
         assert_eq!(w.t.end_default_shared(Pid(9), None), Some(true));
         assert_eq!(since(&w, local), [0, 0]);
+        let after = state(&w);
+        for i in 0..3 {
+            assert!((0..2).all(|op| after[i][op] > before[i][op]), "lease {i}");
+        }
+        assert_eq!(after[3], before[3], "the transaction's own");
         assert_eq!(
             since(&w, root),
             [0, 0],
@@ -2871,7 +2988,7 @@ mod tests {
                 "{kind:?} for {children:?}"
             );
         }
-        assert!(w.t.add_default_leases(w.region, 2));
+        assert!(w.t.add_default_leases(w.region, 2, false));
         assert_eq!(w.t.default_lease_count(w.region), 2);
         assert!(w.t.region_has_grants(w.region));
         let mut later = vec![borrow(LeaseKind::ReadOnly, 9)];
@@ -2883,9 +3000,9 @@ mod tests {
             ErrorCategory::BorrowConflict,
             "a whole-region borrow would cover the default leases' growth"
         );
-        w.t.end_default_lease_of(w.region);
-        w.t.end_default_lease_of(w.region);
-        w.t.end_default_lease_of(w.region);
+        w.t.end_default_lease_of(w.region, false);
+        w.t.end_default_lease_of(w.region, false);
+        w.t.end_default_lease_of(w.region, false);
         assert_eq!(w.t.default_lease_count(w.region), 0, "never below zero");
         assert!(!w.t.region_has_grants(w.region));
         let mut live = vec![borrow(LeaseKind::ReadOnly, 9)];

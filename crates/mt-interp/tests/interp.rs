@@ -7,7 +7,7 @@ use common::*;
 use mt_bytecode::SpecialSelector as S;
 use mt_core::layout::safe_callable;
 use mt_core::{Oop, Tag};
-use mt_interp::{Interpreter, PrimitiveRegistry, Step};
+use mt_interp::{Interpreter, PrimitiveRegistry, Step, VmError};
 use mt_process::{ProcessState, Termination};
 
 fn script(
@@ -2009,7 +2009,9 @@ fn unhandled_errors_terminate_the_process_after_its_cleanups_and_are_reported() 
         &[ps(), send(0, 0), ret()],
     );
     let run = w.run("Script", "boom");
-    let Step::Terminated(Termination::Unhandled(e)) = run.step else {
+    let Step::Terminated(Termination::Unhandled(mt_process::Failed { exception: e, .. })) =
+        run.step
+    else {
         panic!("{:?}", run.step)
     };
     assert_eq!(w.class_name(e), "Error");
@@ -2034,7 +2036,9 @@ fn unhandled_errors_terminate_the_process_after_its_cleanups_and_are_reported() 
         "ensure: ran before termination"
     );
     let run = w.run("Script", "dnuUnhandled");
-    let Step::Terminated(Termination::Unhandled(e)) = run.step else {
+    let Step::Terminated(Termination::Unhandled(mt_process::Failed { exception: e, .. })) =
+        run.step
+    else {
         panic!("{:?}", run.step)
     };
     assert_eq!(w.class_name(e), "MessageNotUnderstood");
@@ -2142,21 +2146,15 @@ fn method_installation_bumps_the_epoch_and_protects_value_semantics() {
             sym("addSelector:withMethod:"),
             sym("new"),
             int(1),
+            sym("log:"),
         ],
-        &[
-            pg(0),
-            pl(1),
-            pg(2),
-            pl(3),
-            send(4, 1),
-            send(5, 2),
-            pop(),
-            pg(0),
-            send(6, 0),
-            pl(7),
-            sp(S::Equal),
-            ret(),
-        ],
+        &cat(&[
+            vec![pg(0), pl(1), pg(2), pl(3), send(4, 1), send(5, 2), pop()],
+            logged(&[pg(0), send(6, 0), pl(7), sp(S::Equal)], 8),
+            logged(&[pg(0), send(6, 0), pl(7), sp(S::NotEqual)], 8),
+            logged(&[pl(7), pg(0), send(6, 0), sp(S::Equal)], 8),
+            vec![pg(0), send(6, 0), pg(0), send(6, 0), sp(S::Equal), ret()],
+        ]),
     );
     script(
         &mut w,
@@ -2216,7 +2214,9 @@ fn method_installation_bumps_the_epoch_and_protects_value_semantics() {
     assert!(w.interp().code_epoch() >= epoch_before + 2);
     let r = w.eval("Script", "protectedInstall");
     assert!(w.is_symbol(r, "protected"), "{r:?}");
-    let r = w.eval("Script", "identityInstall");
+    // §1.7.4 (F-34.3-347): the installed `=` runs between two identity objects alone.
+    let (r, log) = w.script("identityInstall");
+    assert_eq!(log, [w.false_oop(), w.true_oop(), w.false_oop()]);
     assert!(w.is_symbol(r, "altEq"), "{r:?}");
 }
 
@@ -3051,24 +3051,30 @@ fn processes_blocks_and_reflection_primitives() {
 
 /// The administrator's decision D190 (slice WS-K93): `==` and `~~` are the runtime's, answered
 /// before any lookup for every receiver — here a receiver whose lookup is its own dictionary
-/// alone (`Confined`, a second root, the analogue of a remote stand-in: its own `==` and `~~`
-/// installed by hand, as no compiler would, and a `doesNotUnderstand:` that "forwards" every
-/// miss). The special selector, a literal send of either and `perform:` answer identity; nil's fast
-/// path answers the pair false; neither method of the class is reached, nor is the forwarder,
-/// which a miss reaches.
+/// alone (`Confined`, a second root, the analogue of a remote stand-in: its own `==`, `~~`, `~=`
+/// and `identityHash` installed by hand, as no compiler and no installation would, and a
+/// `doesNotUnderstand:` that "forwards" every miss). The special selector, a literal send of either
+/// and `perform:` answer identity; nil's fast path answers the pair false. Since §1.7.4 of the
+/// Foundation 0.10.0 `~=`, `=` with a value and `identityHash` are the runtime's too (F-34.3-357).
+/// No method of the class is reached, nor is the forwarder, which a miss reaches.
 #[test]
 fn identity_is_answered_before_the_lookup_of_a_class_whose_lookup_is_its_own() {
     let mut w = World::new();
     w.global_instance("C1", "Confined");
     w.global_instance("C2", "Confined");
-    for selector in ["==", "~~"] {
+    for (selector, arguments) in [
+        ("==", &["o"][..]),
+        ("~~", &["o"][..]),
+        ("~=", &["o"][..]),
+        ("identityHash", &[][..]),
+    ] {
         w.install(
             "Confined",
             false,
             &method(
                 "Confined",
                 selector,
-                &["o"],
+                arguments,
                 &[],
                 vec![sym("reached")],
                 &[pl(0), ret()],
@@ -3100,6 +3106,10 @@ fn identity_is_answered_before_the_lookup_of_a_class_whose_lookup_is_its_own() {
             sym("~~"),
             sym("foo"),
             sym("perform:with:"),
+            sym("~="),
+            sym("="),
+            sym("identityHash"),
+            int(42),
         ],
         &cat(&[
             logged(&[pg(0), pg(0), sp(S::Identical)], 2),
@@ -3113,13 +3123,119 @@ fn identity_is_answered_before_the_lookup_of_a_class_whose_lookup_is_its_own() {
             logged(&[ps(), pl(3), pg(0), send(6, 2)], 2),
             logged(&[ps(), pl(4), ps(), send(6, 2)], 2),
             logged(&[pg(0), send(5, 0)], 2),
-            vec![pnil(), ret()],
+            logged(&[pg(0), pl(10), sp(S::Equal)], 2),
+            logged(&[pg(0), pl(10), sp(S::NotEqual)], 2),
+            logged(&[pl(10), pg(0), sp(S::Equal)], 2),
+            logged(&[pg(0), pl(10), send(7, 1)], 2),
+            logged(&[pg(0), pl(10), send(8, 1)], 2),
+            logged(&[pg(0), send(9, 0)], 2),
+            vec![pg(0), ret()],
         ]),
     );
-    let (_, log) = w.script("confined");
+    let (receiver, log) = w.script("confined");
     let (t, f) = (w.true_oop(), w.false_oop());
     assert_eq!(&log[..10], &[t, f, t, f, f, t, t, t, f, f]);
     assert!(w.is_symbol(log[10], "forwarded"), "a miss is forwarded");
+    assert_eq!(&log[11..16], &[f, t, f, t, f]);
+    assert_eq!(
+        int_of(log[16]),
+        i64::from(w.heap.ident_hash(receiver)),
+        "the hash of the header"
+    );
+}
+
+/// §1.7.4 (F-34.3-355): a `super` send of a protected selector is the send to `self`, in a class
+/// without a superclass too, where no lookup could start (`Interpreter::rootless_super`): the
+/// receiver's own `=` decides `super ~= x` between two identity objects. A `super` send of any other
+/// selector there stays an error, as it was.
+#[test]
+fn a_super_send_of_a_protected_selector_needs_no_superclass() {
+    let mut w = World::new();
+    w.global_instance("C1", "Confined");
+    w.global_instance("C2", "Confined");
+    w.install(
+        "Confined",
+        false,
+        &method("Confined", "=", &["o"], &[], vec![], &[ptrue(), ret()]),
+    );
+    for (selector, sent) in [
+        ("superSame:", "=="),
+        ("superNotSame:", "~~"),
+        ("superDiffers:", "~="),
+        ("superEquals:", "="),
+    ] {
+        w.install(
+            "Confined",
+            false,
+            &method(
+                "Confined",
+                selector,
+                &["o"],
+                &[],
+                vec![sym(sent)],
+                &[ps(), pt(0), ssend(0, 1), ret()],
+            ),
+        );
+    }
+    w.install(
+        "Confined",
+        false,
+        &method(
+            "Confined",
+            "superHash",
+            &[],
+            &[],
+            vec![sym("identityHash")],
+            &[ps(), ssend(0, 0), ret()],
+        ),
+    );
+    script(
+        &mut w,
+        "rootSuper",
+        &[],
+        &[],
+        vec![
+            glob("C1"),
+            glob("C2"),
+            sym("log:"),
+            sym("superSame:"),
+            sym("superNotSame:"),
+            sym("superDiffers:"),
+            sym("superHash"),
+            sym("superEquals:"),
+            int(42),
+        ],
+        &cat(&[
+            logged(&[pg(0), pg(0), send(3, 1)], 2),
+            logged(&[pg(0), pg(1), send(3, 1)], 2),
+            logged(&[pg(0), pg(1), send(4, 1)], 2),
+            logged(&[pg(0), pg(1), send(5, 1)], 2),
+            logged(&[pg(0), pl(8), send(5, 1)], 2),
+            logged(&[pg(0), send(6, 0)], 2),
+            vec![pg(0), ret()],
+        ]),
+    );
+    script(
+        &mut w,
+        "rootSuperEquals",
+        &[],
+        &[],
+        vec![glob("C1"), glob("C2"), sym("superEquals:")],
+        &[pg(0), pg(1), send(2, 1), ret()],
+    );
+    let (receiver, log) = w.script("rootSuper");
+    let (t, f) = (w.true_oop(), w.false_oop());
+    assert_eq!(&log[..5], &[t, f, t, f, t]);
+    assert_eq!(int_of(log[5]), i64::from(w.heap.ident_hash(receiver)));
+    let run = w.run("Script", "rootSuperEquals");
+    assert!(
+        matches!(
+            run.step,
+            Step::Error(VmError::Layout("super send from a root class"))
+        ),
+        "{:?}",
+        run.step
+    );
 }
 
 /// D190 (2), slice WS-K93: nil, true and false are the one instance of their class each — in the

@@ -38,6 +38,30 @@ hashed (image format 2, ADR-038, ADR-039), and a heap that runs low says so befo
 - **MCP:** `manytalk mcp`, `serve --mcp`, application projects and the Claude Code plugin
   `manytalk` with its guide ([ADR-035](adr/ADR-035-claude-code-mcp.md)).
 
+**On main since 0.9.3** (the CHANGELOG's `[Unreleased]` has each): the Foundation and the Companion of
+2026-12-24, as drafts (D227), and what 0.10.0 takes from them (D221):
+- **Restarts** (§5.5, §18.5; [ADR-040](adr/ADR-040-restarts-and-their-transfers.md)): code around a
+  signal offers recoveries, and a handler chooses one, also out of a transaction, which is then
+  abandoned.
+- **Restart offers** (§19.12, §11.9.8; [ADR-041](adr/ADR-041-restart-offers.md)): answer plans,
+  supervised children, transfer producers and collections that ask, and failures that tell what was
+  on offer.
+- **Leaving a transaction** through a handler that has entered it abandons it, whichever way it
+  leaves (§18.5); a `^` out of a cleanup saves neither a failing transaction nor a cancelled process
+  (§8.3, §18.4), and `signal` in a handler forwards nothing (§18.1, D229).
+- **The owner cancels its task scope and goes on** (§10.5).
+- **Array literals are values** (§1.11; [ADR-042](adr/ADR-042-array-literals-are-values.md)), an
+  identity object never equals a value (§1.7.4), and limits count what a value is (§1.4).
+- **Isolation and progress:** no transaction holds a refused access beside the same access made
+  (§3.4.1), and one that nobody disturbs completes (§16.8.2, D224).
+- **Stricter rules** for leases, lent and sealed regions, write-once bindings and empty footprints
+  (§§4.9, 4.12 to 4.21).
+
+Main has runtime layout 14 and image format 3, so images are rebuilt; the bytecode format stays 2. Of
+the matrix's 945 rows 706 have tests, 11 are withdrawn, 118 wait as known deviations (stage 10) and 110
+belong to optional facilities that are left out (stage 9). No row planned for 0.10.0 is open. Nothing
+of it has been timed yet (D211).
+
 **Released in 0.9.3** (the CHANGELOG's `[0.9.3]` has each), without an optimization (D211), each
 slice reviewed:
 - **A `^` in a nested block of a child signals `CannotReturn`** (ADR-011's amendment on the home of
@@ -83,11 +107,29 @@ The [README](../README.md) gives the status in short, a line per release.
 
 Each round starts on the administrator's word. Since D167 the JIT's slices run in D164's order.
 
-**0.10.0**, the changes to the Foundation that the administrator announced, and with them the
-next full §34.4 baseline (D207), about 5½ hours of a quiet machine. F-34.3-194's reference and the
-two sentences for §8.3 (both below) can be settled in the same revision.
+**0.10.0**, the changes to the Foundation (D221), which are on main but for a second, smaller delivery
+from the administrator's answers of 2026-12-25 on the wording:
+- an answer plan finds every offered restart, also those that the description leaves out (§19.12.3);
+- a plan is asked after `pass` where the exception was signalled in its block, and only there (§18.5,
+  §19.12.4);
+- a class that overrides `signal` and forwards there meets the same handlers with and without a
+  transaction (§18.5);
+- `isResumable` is asked once, at the signal, and recorded with it (§5.5.5, §19.12.2);
+- the handlers and restarts from before the failure that ends a process end with it (§8.5);
+- the sentences of the text that go with them.
 
-**After them** (D211), the readings and the optimizations that wait:
+Then the next full §34.4 baseline (D207), about 5½ hours of a quiet machine, and both release gates.
+
+**0.11** takes up what 0.10.0 leaves:
+- `TransactionFailure` for an exception that left a transaction and that nobody handles (D228);
+- the ten cases that D221 puts off, the known deviations of stage 10 among them;
+- the consolidation of the specification into its nine layers, with its one renumbering (D227);
+- a faster multiplication of large Integers, quadratic today, which also shortens the time in which one
+  product holds its worker;
+- for the readings: nested blocks whose answer plans do not apply walk the frames again for each plan,
+  and each offer walks again from the signal, so N nested blocks cost about N²/2 frames.
+
+**After 0.10.0** (D211), the readings and the optimizations that wait:
 - **A timed night on the administrator's Windows machine**: ADR-039 H's rows, a park and a wake, a
   yield, and the length of a stop under GC stress, where a test's 0.9.0 readings were 133 to 188 ms
   against 0.8.2's 108 to 131, not explained; the workers' sleep through a long stop (WS-PF7) is the
@@ -441,15 +483,15 @@ Each is recorded in the documents for the stream that next works there:
 
 ## Open questions for the administrator
 
-- **F-34.3-194:** its reference to "§3.1 item 3", which does not exist, waits for the
-  administrator's next revision of the Foundation (D35, D36). The row is tested unconditionally.
-- **Two sentences for §8.3**, proposed for the same revision; the runtime does both already (D209,
-  D212), by a reading of §8.3 to §8.5 that ADR-003 gives:
-  - "Cleanup that has begun executes to its end, however its protected block ended; cancellation
-    requested or accepted meanwhile does not interrupt it."
-  - "A handler established outside the cleanup may run for an exception raised in it, but cannot end
-    the transfer: where control would leave the cleanup, cancellation continues, unless a facility
-    establishes a failure (§8.7, §8.9)."
+Four on the Foundation, none of which 0.10.0 waits for; until they are decided, what is built stays:
+- **Which handlers an error inside a handler block reaches** (§5.5.5): in ManyTalk also those between the
+  handler and the signal, by the ANSI rule not.
+- **Subregions over objects that children built**, once the children's leases have been returned
+  (§4.13.2): refused today.
+- **Footprint descriptors of ranges, subregions and shared storage in an offer's summary** (§19.12.3):
+  withheld today; the cure changes a layout.
+- **Lending a part of a shared storage** (§4.14.2 speaks of it, and no protocol does it): it belongs with
+  the waiting accesses (§4.14.5).
 - **The decision queue:** no question in it is open. Its thirteen items are decided
   ([decisions.md](decisions.md), "The decision queue").
 

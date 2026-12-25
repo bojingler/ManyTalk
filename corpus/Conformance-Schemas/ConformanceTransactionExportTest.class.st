@@ -201,6 +201,57 @@ ConformanceTransactionExportTest >> testASurvivingReferenceIsValidatedAgainstThe
 ]
 
 { #category : #tests }
+ConformanceTransactionExportTest >> testOnlyAnArrayIsABoundedSequence [
+	"§19.11.4: a #boundedSequence is an array literal or a read-only Array. An Interval, a Point, an
+	Association and a Fraction hold references in their fields, and so do read-only objects of the
+	runtime, here the descriptor of a transfer unit and a FailureDescription, but none is a sequence:
+	the kind is violated, and the failure arrives as a description that lacks the field and says so
+	(§19.11.6). No export takes such an object apart into an Array of its slots. The same holds at a
+	transaction's abort boundary, at a future's result and in FailureDescription of:."
+	| sequences others |
+	sequences := { #(1 #two). { 1. #two } asReadOnlyCopy. #() }.
+	others := {
+		1 to: 5 by: 2. 3 @ 4. #key -> 7. 1 / 2.
+		TransferUnit define: OwnedRegion create.
+		FailureDescription of: (Error new messageText: 'inner'; yourself).
+		'text' }.
+	(self exportsOf: sequences) with: sequences do: [ :exports :given |
+		exports do: [ :description |
+			self assert: description isTyped.
+			self deny: description isOmitted.
+			self assert: (description fieldAt: #items ifAbsent: [ #absent ]) equals: given asArray.
+			self assert: (description fieldAt: #items ifAbsent: [ #absent ]) isReadOnly ] ].
+	(self exportsOf: others) with: others do: [ :exports :given |
+		exports do: [ :description |
+			self assert: description isDescriptive description: given printString.
+			self assert: description tag == #ConformancePayloadFailure description: given printString.
+			self assert: description isOmitted description: given printString.
+			self
+				assert: (description fieldAt: #items ifAbsent: [ #absent ]) == #absent
+				description: given printString ] ]
+]
+
+{ #category : #notes }
+ConformanceTransactionExportTest >> exportsOf: items [
+	"For each of items, as the #boundedSequence of a failure, the descriptions of that failure: at an
+	abort boundary, at a future's result, and in the process itself. A failure that arrives typed is
+	described again."
+	| described |
+	described := [ :aBlock |
+		aBlock
+			on: ConformancePayloadFailure, TransactionFailure, IndependentFailure
+			do: [ :e | e return: ((e isKindOf: ConformancePayloadFailure)
+				ifTrue: [ FailureDescription of: e ]
+				ifFalse: [ e description ]) ] ].
+	^ items collect: [ :item |
+		{ described value: [ Transaction atomic: [
+			(ConformancePayloadFailure new setPayload: nil reference: nil items: item; yourself) signal ] ].
+		described value: [ [
+			(ConformancePayloadFailure new setPayload: nil reference: nil items: item; yourself) signal ] future value ].
+		FailureDescription of: (ConformancePayloadFailure new setPayload: nil reference: nil items: item; yourself) } ]
+]
+
+{ #category : #tests }
 ConformanceTransactionExportTest >> testAParentAllocationSurvivesALayersAbort [
 	<conforms: 'F-34.3-181'>
 	| outcome |
@@ -303,7 +354,7 @@ ConformanceTransactionExportTest >> testARunTimeDeclaredSchemaIsValidatedBeforeT
 		self failureNamed: name superclass: #IdentityObject instVars: #(#messageText #code) schema: (self schema187) }
 			collect: [ :definition | ConformanceTransactionExportTest faultOf: [ Behavior primDefine: definition ] ].
 	self
-		assert: #(#InvalidDeclaration #InvalidDeclaration #InvalidDeclaration #InvalidDeclaration #InvalidDeclaration #InvalidDeclaration #InvalidDeclaration)
+		assert: #(#InvalidDeclaration #InvalidDeclaration #InvalidDeclaration #InvalidDeclaration #InvalidDeclaration #InvalidDeclaration #InvalidDeclaration) asArray
 		equals: refusals.
 	self assert: epoch equals: RuntimeDiagnostics codeModificationEpoch.
 	self assert: subclasses equals: Error subclasses size.
@@ -328,13 +379,13 @@ ConformanceTransactionExportTest >> testARunTimeDeclaredSchemaIsValidatedBeforeT
 	self assert: version equals: schema version.
 	self assert: #Conformance187 == schema tagName.
 	failure := class new.
-	failure instVarAt: 4 put: 42.
+	failure instVarAt: 5 put: 42.
 	caught := [ Transaction atomic: [ failure signal: 'declared at run time' ] ]
 		on: class
 		do: [ :e | e return: e ].
 	self assert: class equals: caught class.
 	self deny: caught == failure.
-	self assert: 42 equals: (caught instVarAt: 4).
+	self assert: 42 equals: (caught instVarAt: 5).
 	self assert: 'declared at run time' equals: caught messageText.
 	self assert: schema == (ExceptionEscapeSchema for: class)
 ]

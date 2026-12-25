@@ -150,7 +150,7 @@ impl Session {
     /// The class name of the unhandled exception `source` ends with.
     fn unhandled(&mut self, source: &str) -> (String, Oop) {
         match self.eval(source) {
-            Run::Terminated(Termination::Unhandled(exception)) => {
+            Run::Terminated(Termination::Unhandled(mt_process::Failed { exception, .. })) => {
                 (self.interp.class_name_of(&self.heap, exception), exception)
             }
             other => panic!("{source}: {other:?}"),
@@ -323,7 +323,7 @@ fn the_allocation_path_dispatches_on_the_current_selection() {
     let mut s = Session::open(6);
     let mut process = s.interp.new_process(&mut s.heap).expect("a process");
     let home = process.authority.home_tag();
-    assert_eq!(s.interp.alloc_tag(&mut process), Ok(home));
+    assert_eq!(s.interp.alloc_tag(&s.heap, &mut process), Ok(home));
     assert_eq!(s.interp.home_tag(&mut process), Ok(home));
     let region = s
         .interp
@@ -333,18 +333,18 @@ fn the_allocation_path_dispatches_on_the_current_selection() {
     process
         .authority
         .push_selection(Selection::region(region, sub));
-    assert_eq!(s.interp.alloc_tag(&mut process), Ok(sub.tag()));
+    assert_eq!(s.interp.alloc_tag(&s.heap, &mut process), Ok(sub.tag()));
     process.authority.push_selection(Selection {
         lease: Some(mt_core::LeaseIdx::new(0, 0)),
         ..Selection::region(region, sub)
     });
     assert_eq!(
-        s.interp.alloc_tag(&mut process),
+        s.interp.alloc_tag(&s.heap, &mut process),
         Ok(sub.tag()),
         "the lease branch answers the selection's tag until WS-A8"
     );
     process.authority.restore_selection_depth(0);
-    assert_eq!(s.interp.alloc_tag(&mut process), Ok(home));
+    assert_eq!(s.interp.alloc_tag(&s.heap, &mut process), Ok(home));
     assert_eq!(
         s.interp
             .return_all(mt_ledger::Holder::Child(mt_core::ChildIdx::new(0, 0))),
@@ -353,15 +353,18 @@ fn the_allocation_path_dispatches_on_the_current_selection() {
 }
 
 #[test]
-fn a_selected_region_admits_allocations_while_it_is_held_and_unsealed() {
+fn a_selected_region_admits_allocations_while_it_is_held_unsealed_and_not_lent() {
     // §4.12.2, §4.17.1 (slice WS-RG): the one place of decision, asked by the tag and by the
-    // target of an instance alike. A seal and a hand-over refuse, and not being held goes before
-    // being sealed. An exception, a value's construction storage and what reports an outcome go
-    // into the region while it accepts, and take the home region's tag where it refuses; the
-    // runtime's own objects always do.
-    use mt_authority::{Principal, Selection, SubdivisionId};
+    // target of an instance alike. A seal, a hand-over and a grant over the whole region refuse,
+    // and not being held goes before being sealed. A value's construction storage goes into the
+    // region while it accepts, and takes the home region's tag where it refuses; an exception and
+    // the runtime's own objects always take the home region's (§4.14.5).
+    use mt_authority::{
+        AccessFault, Coverage, Delegation, GrantRequest, Principal, Selection, SubdivisionId,
+    };
     use mt_core::layout::well_known_classes as w;
     use mt_interp::AllocFault;
+    use mt_ledger::{GrantClass, LeaseKind};
     let mut s = Session::open(6);
     let mut process = s.interp.new_process(&mut s.heap).expect("a process");
     let home = process.authority.home_tag();
@@ -376,17 +379,17 @@ fn a_selected_region_admits_allocations_while_it_is_held_and_unsealed() {
         s.interp.class_object(&s.heap, index).expect("its object")
     };
     let array = class(w::ARRAY);
-    let exempt = [class(w::OWNERSHIP_ERROR), class(w::FRACTION)];
+    let exception = class(w::OWNERSHIP_ERROR);
+    let value = class(w::FRACTION);
     let ask = |process: &mut mt_process::Process, want: Result<mt_core::Tag, AllocFault>| {
-        assert_eq!(s.interp.alloc_tag(process), want);
-        assert_eq!(s.interp.alloc_target(process).map(|t| t.tag), want);
+        assert_eq!(s.interp.alloc_tag(&s.heap, process), want);
+        assert_eq!(s.interp.alloc_target(&s.heap, process).map(|t| t.tag), want);
         let instance = s.interp.instance_target(&s.heap, process, array);
         assert_eq!(instance.map(|t| t.tag), want);
-        for class in exempt {
-            let instance = s.interp.instance_target(&s.heap, process, class);
-            assert_eq!(instance.map(|t| t.tag), Ok(want.unwrap_or(home)));
-        }
-        assert_eq!(s.interp.reporting_tag(process), Ok(want.unwrap_or(home)));
+        let instance = s.interp.instance_target(&s.heap, process, value);
+        assert_eq!(instance.map(|t| t.tag), Ok(want.unwrap_or(home)));
+        let instance = s.interp.instance_target(&s.heap, process, exception);
+        assert_eq!(instance.map(|t| t.tag), Ok(home));
         assert_eq!(s.interp.runtime_tag(process), Ok(home));
         assert_eq!(
             process.authority.alloc_stack,
@@ -401,6 +404,46 @@ fn a_selected_region_admits_allocations_while_it_is_held_and_unsealed() {
     ask(&mut process, Err(AllocFault::RegionSealed));
     tables.unseal(region, unit).expect("unsealed");
     ask(&mut process, Ok(sub.tag()));
+    // A grant over the whole region, exclusive or read-only, suspends the owner's allocations
+    // until its return; one over a subregion does not.
+    let owner = process.authority.clone();
+    let whole = tables
+        .write()
+        .whole_region_footprint(Principal::of(&owner), region)
+        .expect("the whole region's footprint");
+    let (part, part_footprint) = tables
+        .register_subregion(Principal::of(&owner), sub)
+        .expect("a subregion");
+    for (kind, footprint, lent, want) in [
+        (
+            LeaseKind::Exclusive,
+            whole,
+            sub,
+            Err(AccessFault::Suspended),
+        ),
+        (LeaseKind::ReadOnly, whole, sub, Err(AccessFault::Suspended)),
+        (LeaseKind::Exclusive, part_footprint, part, Ok(sub.tag())),
+    ] {
+        let lease = mt_core::LeaseIdx::new(0, 0);
+        let mut requests = [GrantRequest {
+            kind,
+            class: GrantClass::Ordinary,
+            delegation: Delegation::None,
+            footprint,
+            region: Some(region),
+            coverage: Coverage::Subtree(lent),
+            holder: mt_core::Pid(process.pid + 1000),
+            parent: None,
+            manager: false,
+        }];
+        tables
+            .write()
+            .install_grants(&owner, &mut requests, &[lease])
+            .expect("lent");
+        ask(&mut process, want.map_err(AllocFault::RegionLent));
+        tables.write().remove_grant(lease).expect("returned");
+        ask(&mut process, Ok(sub.tag()));
+    }
     let unit = tables
         .seal(Principal::of(&process.authority), region)
         .expect("sealed again");
@@ -503,12 +546,17 @@ fn recipient_termination_abandons_and_discards() {
     assert_eq!(s.discarded_regions(), before + 1);
     assert_eq!(s.escrowed_regions(), 0);
     assert_eq!(s.interp.ledger.counts().endpoints, 0);
-    // A pending endpoint of a terminated recipient keeps its record while the producer lives
-    // (§4.20.4: the late offer must find Abandoned), then the offer is discarded.
+    // The producer of a pending endpoint is cancelled with its recipient's termination, which does
+    // not wait for it (§4.20.4, §4.20.2): the endpoint keeps its record while the producer lives,
+    // here in its cleanup block, since a late offer would have to find `Abandoned`.
     assert_eq!(
         s.int(&format!(
-            "| h | h := [ | r | r := TransferReceiver new. \
-             [ Checkpoint await: #producerMayGo. {TRANSFER_BLOCK} value ] futureTransferTo: r. r ] future. \
+            "| h | h := [ | r started | r := TransferReceiver new. \
+             started := SharedStorage size: 1 initial: 0. \
+             [ [ started at: 1 put: 1. Checkpoint await: #neverArrives ] \
+                 ensure: [ Checkpoint await: #cleanupMayEnd ]. \
+               {TRANSFER_BLOCK} value ] futureTransferTo: r. \
+             [ (started at: 1) = 1 ] whileFalse: [ Processor yield ]. r ] future. \
              h value isAbandoned ifTrue: [ 1 ] ifFalse: [ 0 ]"
         )),
         1
@@ -516,20 +564,20 @@ fn recipient_termination_abandons_and_discards() {
     assert_eq!(
         s.interp.ledger.counts().endpoints,
         1,
-        "kept for the late offer"
+        "kept while the producer lives"
     );
-    // Releasing the producer: it publishes to the abandoned endpoint, its unit is discarded
-    // and the record freed once it has settled (the yields give it its quanta).
+    // Its cleanup block ends: the producer settles as cancelled, having built no unit, and the
+    // record is freed (the yields give it its quanta).
     assert_eq!(
         s.int(
-            "Checkpoint reach: #producerMayGo. \
+            "Checkpoint reach: #cleanupMayEnd. \
              [ (RuntimeDiagnostics ledgerCounts at: 3) > 0 ] whileTrue: [ Processor yield ]. \
              RuntimeDiagnostics ledgerCounts at: 3"
         ),
         0,
-        "the producer settled: its offer went to discard and the record is freed"
+        "the producer settled and the record is freed"
     );
-    assert_eq!(s.discarded_regions(), before + 2);
+    assert_eq!(s.discarded_regions(), before + 1, "no second unit");
 }
 
 #[test]
@@ -778,9 +826,9 @@ fn projections_are_bounded_by_the_exports_limits() {
     assert_eq!(s.truncation(children).as_deref(), Some("depth"));
     assert!(s.described_fields(children).is_empty());
 
-    // Nodes 4: the report (1), its source (2), its errors field (3) and the collection's
-    // description (4); no element fits, nor the tree field.
-    let encoded = s.encode_pinned(&mut owner, failure, &limited(&|l| l.projection_nodes = 4));
+    // Nodes 6: the exception's two fields (1, 2), the report (3), its source (4), its errors field
+    // (5) and the collection's description (6); no element fits, nor the tree field.
+    let encoded = s.encode_pinned(&mut owner, failure, &limited(&|l| l.payload_nodes = 6));
     let report = s.report_of(encoded);
     assert_eq!(s.truncation(report).as_deref(), Some("nodes"));
     assert_eq!(s.described_fields(report), ["source", "errors"]);
@@ -790,7 +838,7 @@ fn projections_are_bounded_by_the_exports_limits() {
     assert!(s.elements(errors).is_empty());
 
     // Bytes 3: the source text is cut to three bytes.
-    let encoded = s.encode_pinned(&mut owner, failure, &limited(&|l| l.projection_bytes = 3));
+    let encoded = s.encode_pinned(&mut owner, failure, &limited(&|l| l.payload_bytes = 3));
     let report = s.report_of(encoded);
     assert_eq!(s.text(s.described(report, "source")), "x :");
     assert_eq!(s.truncation(report).as_deref(), Some("bytes"));
@@ -803,6 +851,54 @@ fn projections_are_bounded_by_the_exports_limits() {
     assert_eq!(s.described(errors, "size").small_integer_value(), Some(2));
     assert_eq!(s.truncation(errors).as_deref(), Some("sequenceLength"));
     assert_eq!(s.marks(report), 0, "the report itself was not cut");
+}
+
+#[test]
+fn a_payload_counts_each_distinct_value_once_and_refuses_what_does_not_fit_whole() {
+    // §1.4 and §19.8: a pair of two equal pairs, built separately, in one field and a large integer
+    // in another. The payload's limits count the equal pairs once; what does not fit is omitted as a
+    // whole, and the description says so.
+    let mut s = Session::open(43);
+    let mut owner = s.interp.new_process(&mut s.heap).expect("a process");
+    let failure = s.build_in(
+        &mut owner,
+        // 2 to the power of 100, twice, and of 200.
+        "ConformanceMeasuredFailure new \
+             setPayload: ('shared' -> 1267650600228229401496703205376) \
+                 -> ('sha' , 'red' -> 1267650600228229401496703205376) \
+             code: 1606938044258990275541962092341162602522202993782792835301376 \
+             measured: nil; \
+             yourself",
+    );
+    // The two fields, the omission and truncation marks, and the delivery.
+    let mut delivered = |nodes: usize, bytes: usize| {
+        let limits = Limits {
+            payload_nodes: nodes,
+            payload_bytes: bytes,
+            ..Limits::default()
+        };
+        let encoded = s.encode_pinned(&mut owner, failure, &limits);
+        let Encoded::Description(description) = encoded else {
+            panic!("a minimal failure where a description was expected");
+        };
+        let marked = |slot| s.heap.slot(description, slot) == s.interp.true_object();
+        (
+            ["payload", "code"].map(|name| s.field_of_description(description, name)),
+            marked(fd::OMITTED) && marked(fd::TRUNCATED),
+            s.text(s.heap.slot(description, fd::DELIVERY)),
+        )
+    };
+    // Nodes: the message text's field, the first of the two, two of the pair and two of the pair in
+    // it, and the second field.
+    // Bytes: the text's six, the 101 bits of the one integer and the 201 bits of the other.
+    let (nodes, bytes) = (1 + 1 + 2 + 2 + 1, 6 + 13 + 26);
+    let ([payload, code], incomplete, delivery) = delivered(nodes, bytes);
+    assert!(payload.is_some() && code.is_some() && !incomplete);
+    assert_eq!(delivery, "typed");
+    let descriptive = |fields| (fields, true, "descriptive".to_string());
+    assert_eq!(delivered(nodes, bytes - 1), descriptive([payload, None]));
+    // What is omitted counts nothing, so the second field fits after it.
+    assert_eq!(delivered(nodes - 2, bytes), descriptive([None, code]));
 }
 
 #[test]
@@ -1069,7 +1165,7 @@ fn a_spinning_invocation_cannot_keep_a_later_one_from_starting() {
              results := (1 to: 3) parallelCollect: [ :i | \
                 i = 1 ifTrue: [ [ flag at: 1 ] whileFalse: [ Processor yield ] ]. \
                 i = 3 ifTrue: [ flag at: 1 put: true ]. i ]. \
-             results = #(1 2 3) ifTrue: [ 1 ] ifFalse: [ 0 ]"
+             results = #(1 2 3) asArray ifTrue: [ 1 ] ifFalse: [ 0 ]"
         ),
         1
     );

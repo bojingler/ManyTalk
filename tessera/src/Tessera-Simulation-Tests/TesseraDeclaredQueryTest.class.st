@@ -125,7 +125,7 @@ TesseraDeclaredQueryTest >> testADeclaredQueryReturnsItsResultAndLogsOneObservat
 	reads := self readsAt: second.
 	read := self askSecond: #keptLabelsAnd: with: { 'widget' } reading: { catalogue } testing: #().
 	self assert: (read notNil and: [ read kind = #read ]) description: 'not read: ' , read printString.
-	self assert: #(6 2) equals: read value.
+	self assert: #(6 2) asArray equals: read value.
 	self assert: reads + 1 equals: (self readsAt: second)
 ]
 
@@ -159,7 +159,7 @@ TesseraDeclaredQueryTest >> testWithItsSupplierSilentTheQueryIsUnavailable [
 	self fault: { #answerFetches. self leader. configuration home } asReadOnlyCopy.
 	read := self askSecond: #keptLabelsAnd: with: { 'widget' } reading: { catalogue } testing: #().
 	self assert: (read notNil and: [ read kind = #read ]) description: 'not read once the supplier answered: ' , read printString.
-	self assert: #(6 2) equals: read value
+	self assert: #(6 2) asArray equals: read value
 ]
 
 { #category : #tests }
@@ -168,12 +168,12 @@ TesseraDeclaredQueryTest >> testAChangeBetweenTwoInvocationsShowsInTheSecond [
 	| catalogue first stocked later at |
 	catalogue := self keepCatalogue.
 	first := self askSecond: #keptLabelsAnd: with: { 'widget' } reading: { catalogue } testing: #().
-	self assert: #(6 2) equals: first value.
+	self assert: #(6 2) asArray equals: first value.
 	stocked := self submit: #stock:count: with: { 'widget'. 3 } at: second target: secondTarget token: 'restock'.
 	at := stocked receiptRecord at: 4.
 	later := self askSecond: #keptLabelsAnd: with: { 'widget' } reading: { catalogue } testing: #().
 	self assert: (later notNil and: [ later kind = #read ]) description: 'not read: ' , later printString.
-	self assert: #(6 5) equals: later value.
+	self assert: #(6 5) asArray equals: later value.
 	self assert: first revision < at description: 'the first read was ordered after the transition'.
 	self assert: later revision > at description: 'the second read was ordered before the transition'
 ]

@@ -1,7 +1,8 @@
 "The effects row of §34.3 for observations (spec §16.6, §4.11.5, §9.8.5; ADR-019 G, H.1–H.2, Q.1):
 inside a transaction an observation of another execution's outcome is refused before effect
 even when the producer has already finished (F-34.3-111), while outside each observation behaves
-as at stage 2. Written by WS-D5 in its round 1; it runs since WS-T1.3 (the effect gate)."
+as at stage 2; so are task scopes: entering one, and a fork into, a join and a cancellation of one
+entered outside (F-34.3-582). Written by WS-D5 in its round 1; it runs since WS-T1.3 (the effect gate)."
 Class {
 	#name : #ConformanceTransactionEffectTest,
 	#superclass : #ConformanceTransactionCase,
@@ -50,4 +51,42 @@ ConformanceTransactionEffectTest >> testObservingTerminalProducersIsRefusedInsid
 	self assert: task observation isCompleted.
 	self assert: #unit111 equals: (receiver claim at: 1).
 	self assert: receiver isClaimed
+]
+
+{ #category : #tests }
+ConformanceTransactionEffectTest >> testTaskScopesAreRefusedInsideATransaction [
+	<conforms: 'F-34.3-582'>
+	| ran flag entered |
+	"§34.3 'entering a task scope inside a transaction, and a fork into, a join of, and a cancellation
+	of a scope that was entered outside it, each signaling TransactionEffectError before effect, with
+	no scope and no child established and the outer scope unchanged' (§10.6, §16.6): the outer scope
+	has a child at work. Each refusal names §10.6; no block runs, the runtime counts no scope and no
+	child more, and the transaction commits. The scope is open and not cancelled afterwards: it
+	accepts a fork, its join waits for both children, and each has its result."
+	ran := self newFlag.
+	flag := self newFlag.
+	entered := self newFlag.
+	TaskScope run: [ :scope |
+		| child later texts before |
+		child := scope fork: [ entered at: 1 put: 1. ConformanceTransactionCase waitForFlag: flag. #worked ].
+		self waitUntil: [ (entered at: 1) = 1 ].
+		before := RuntimeDiagnostics ledgerCounts.
+		texts := Transaction atomic: [
+			{ [ TaskScope run: [ :inner | ran at: 1 put: 1 ] ].
+			  [ scope fork: [ ran at: 1 put: 2 ] ].
+			  [ scope forkAll: { [ ran at: 1 put: 3 ] } ].
+			  [ scope join ].
+			  [ scope cancel ] }
+				collect: [ :each | [ each value. #accepted ] on: TransactionEffectError do: [ :e | e return: e messageText ] ] ].
+		texts do: [ :each | self assert: (each includesSubstring: '10.6') ].
+		self assert: (before at: 1) equals: (RuntimeDiagnostics ledgerCounts at: 1).
+		self assert: (before at: 13) equals: (RuntimeDiagnostics ledgerCounts at: 13).
+		self assert: #open equals: scope state.
+		self deny: scope isCancelled.
+		later := scope fork: [ #later ].
+		flag at: 1 put: 1.
+		scope join.
+		self assert: #worked equals: child value.
+		self assert: #later equals: later value ].
+	self assert: 0 equals: (ran at: 1)
 ]

@@ -85,6 +85,19 @@ TesseraShopFixture >> stock: aLabel count: anInteger [
 	^ (items at: aLabel) count
 ]
 
+{ #category : #requests }
+TesseraShopFixture >> price: anArray [
+	"Keep the price list as it came, an array literal or an Array, and answer whether it is a literal here."
+	priceList := anArray.
+	^ priceList class == LiteralArray
+]
+
+{ #category : #queries }
+TesseraShopFixture >> priceIs: anArray [
+	"Whether the price list kept is anArray, by = and as an object of the same class."
+	^ { priceList = anArray. priceList class == anArray class }
+]
+
 { #category : #refused }
 TesseraShopFixture >> storeBlock [
 	"A block in a field cannot be persisted."

@@ -38,12 +38,12 @@ Example03FailureKeepsInsertedNode >> testAFailedChildLeavesItsInsertedNode [
 		[ scope join. nil ] on: ScopeFailure do: [ :e | e return: e ] ].
 	"The join delivered the child's failure, after the child's cleanup ran."
 	self assert: (failure isKindOf: ScopeFailure).
-	self assert: #(1) equals: failure positions.
+	self assert: #(1) asArray equals: failure positions.
 	self assert: 'the child fails after its insertion' equals: failure failures first messageText.
-	self assert: #(#inserted #cleanedUp) equals: (ExampleFault cells: log).
+	self assert: #(#inserted #cleanedUp) asArray equals: (ExampleFault cells: log).
 	"Nothing was rolled back: the inserted node is in the owner's graph, the owner's to use."
-	self assert: #(#parent #inserted) equals: parent payloads.
+	self assert: #(#parent #inserted) asArray equals: parent payloads.
 	self assert: #inserted equals: (parent childAt: 1) payload.
 	parent childAt: 1 put: nil.
-	self assert: #(#parent) equals: parent payloads
+	self assert: #(#parent) asArray equals: parent payloads
 ]

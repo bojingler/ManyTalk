@@ -29,7 +29,7 @@ Two 64-bit header words precede every heap object.
 | H0 16–39 | CLASS_INDEX | 24-bit class-table index; the class record holds the optional value descriptor |
 | H0 40–63 | SIZE | slot count; larger objects store a length word |
 | H1 0–31 | IDENT_HASH | assigned at allocation from a per-worker, address-independent xorshift stream; for values replaced at completion by the cached semantic hash so `identityHash = hash` (§1.1) |
-| H1 32–63 | LEAF_SUBDIVISION | ownership tag: 0 runtime-protected, 1 immutable contents (completed values, and read-only identity objects such as literal arrays, descriptors and manifests — equality follows BRANCH), otherwise an index into the subdivision table (ADR-002) |
+| H1 32–63 | LEAF_SUBDIVISION | ownership tag: 0 runtime-protected, 1 immutable contents (completed values, and read-only identity objects such as the Arrays of `asReadOnlyCopy`, descriptors and manifests — equality follows BRANCH), otherwise an index into the subdivision table (ADR-002) |
 
 Immediates — SmallInteger, Character, SmallFloat — are tagged words in the value branch. One tag
 pattern is reserved for internal deferred references (§25) and is never produced before stage 7.
@@ -486,16 +486,16 @@ decision T10: "Root + stand-in bit") takes the first of ADR-006 hook 2's two res
   byte object of the stand-in's size —; nothing clears it. The collector copies H0 with the object
   clearing only `GC_BITS`, a sliding compaction moves the words as they are, and the image saves
   and restores them, so the bit, the hash and the tag survive every collection and every image;
-  the loader refuses the bit on any other shape (ADR-005's notes of runtime layout version 13).
+  the loader refuses the bit on any other shape (ADR-005's notes of runtime layout version 15).
 - **Read by** the send path (`mt_interp`'s `send_at`, on the word it reads the receiver's class
   from: a stand-in's selector is looked up in `RemoteStandIn`'s own method dictionary, a miss sent
-  to the class as `remoteForward:arguments:to:`), `identityEqual` (two stand-ins are identical when
+  to the class as `remoteForward:arguments:to:`), the runtime's `==` (two stand-ins are identical when
   their bodies are equal, whatever their words; `mt_values::stand_ins_identical`, inside
   `representation_identical` and `semantic_equal`'s identity components), the boundary engine (a
   stand-in passes and stops the walk, as an `ActorReference` does) and the stand-in's primitives.
-- **Runtime layout version 13** (ADR-005's notes; the branch's own 11 until it merged main's 0.9.0,
-  whose layouts 11 and 12 are the resized objects' and the hashed tables'): an image of layout 12
-  holds no stand-in. The
+- **Runtime layout version 15** (ADR-005's notes; the branch's own 11 and then 13 until it merged
+  main, whose layouts 11, 12 and 14 are the resized objects', the hashed tables' and the array
+  literals'): an image of layout 14 holds no stand-in. The
   object ID (§2.1) is untouched: a remote object's identity is its OID, which no side table holds.
 
 ## Note (ADR-026 B.5, slice WS-SC1: the method cache keys by the identity hash, 2026-11-27)
@@ -634,8 +634,8 @@ of shared levels, and a native stack as deep as the nesting, whose overflow ende
   before either.
 - **Failure.** Working storage is native memory, reserved before each growth. Where it cannot be
   had, the comparison has no answer: `mt_values::ComparisonExhausted`, of which the interpreter
-  makes `VmError::Allocation(OutOfMemory)`, at a send of `==` or `~~` that it answers itself (D190)
-  and in the primitives `identityEqual` and `semanticEqual`. So `=` and `==` can now end their
+  makes `VmError::Allocation(OutOfMemory)`, at a send of `==`, `~~`, `=` or `~=` that it answers itself
+  (D190; §1.7.4) and in the primitive `semanticEqual`. So `=` and `==` can now end their
   process out of memory, as an allocation can; before, the program ended.
 - **As before.** A comparison is one step of its process: no collection runs until it ends. A look
   at two numbers, in either form, still allocates its intermediate integers without a check, so that

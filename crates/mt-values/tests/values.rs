@@ -105,8 +105,12 @@ impl Fx {
             fraction: define(Format::Pointers, Branch::Value, 2),
             character: define(Format::Pointers, Branch::Value, 0),
             scaled_decimal: Some(define(Format::Pointers, Branch::Value, 3)),
+            literal_array: define(Format::Pointers, Branch::Value, 0),
+            undefined_object: define(Format::Pointers, Branch::Value, 0),
+            true_class: define(Format::Pointers, Branch::Value, 0),
+            false_class: define(Format::Pointers, Branch::Value, 0),
         };
-        let undefined = define(Format::Pointers, Branch::Value, 0);
+        let undefined = known.undefined_object;
         heap.classes_mut().set_immediates(ImmediateClasses {
             small_integer: Some(known.small_integer),
             character: Some(known.character),
@@ -1922,6 +1926,123 @@ fn representation_identity_follows_representations_not_allocations() {
     let one_over_one = fx.make(k.fraction, &[small(1), small(1)]).unwrap();
     assert!(fx.eq(one_over_one, small(1)) && !same(&fx, one_over_one, small(1)));
     assert!(same(&fx, small(7), small(7)) && !same(&fx, small(7), small(8)));
+}
+
+/// An array literal (§1.11; ADR-042) of `elements`, completed.
+fn literal(fx: &mut Fx, elements: &[Oop]) -> Result<Oop, CompletionError> {
+    let mark = fx.roots.len();
+    fx.roots.extend_from_slice(elements);
+    let class = fx.known.literal_array;
+    let storage = fx.indexed_storage(class, Format::Pointers, elements.len());
+    for i in 0..elements.len() {
+        let v = fx.roots[mark + i];
+        fx.heap.set_slot(storage, i, v);
+    }
+    fx.roots.truncate(mark);
+    fx.values.complete(&mut fx.heap, storage).map(|()| storage)
+}
+
+#[test]
+fn array_literals_are_values_of_a_domain_of_their_own() {
+    let mut fx = Fx::new(42);
+    let same =
+        |fx: &Fx, a: Oop, b: Oop| mt_values::representation_identical(&fx.heap, a, b).unwrap();
+    let small = |v: i64| Oop::small_integer(v).unwrap();
+    let nil = fx.heap.nil();
+    // #(1 (two 'three') nil) twice, from elements allocated apart.
+    let twice: Vec<Oop> = (0..2)
+        .map(|_| {
+            let (two, three) = (fx.symbol("two"), fx.string("three"));
+            let inner = literal(&mut fx, &[two, three]).unwrap();
+            literal(&mut fx, &[small(1), inner, nil]).unwrap()
+        })
+        .collect();
+    let (a, b) = (twice[0], twice[1]);
+    assert!(a != b && fx.eq(a, b) && same(&fx, a, b));
+    assert_eq!(fx.hash(a), fx.hash(b));
+    assert_eq!(fx.heap.tag(a), Tag::VALUE);
+    assert!(
+        fx.heap.is_reference_free(a),
+        "reference-free by its elements"
+    );
+
+    // `=` by `=` of the elements, `==` by `==` (§1.8.4).
+    let one = fx.float(1.0);
+    let (ones, floats) = (
+        literal(&mut fx, &[small(1)]).unwrap(),
+        literal(&mut fx, &[one]).unwrap(),
+    );
+    assert!(fx.eq(ones, floats) && fx.eq(floats, ones) && !same(&fx, ones, floats));
+    assert_eq!(fx.hash(ones), fx.hash(floats));
+
+    // Order, length and depth tell two literals apart.
+    let nested = literal(&mut fx, &[ones]).unwrap();
+    let pair = literal(&mut fx, &[small(1), small(2)]).unwrap();
+    let turned = literal(&mut fx, &[small(2), small(1)]).unwrap();
+    let empty = literal(&mut fx, &[]).unwrap();
+    let other_empty = literal(&mut fx, &[]).unwrap();
+    assert!(fx.eq(empty, other_empty) && same(&fx, empty, other_empty));
+    for (x, y) in [(ones, nested), (ones, pair), (pair, turned), (empty, ones)] {
+        assert!(!fx.eq(x, y) && !fx.eq(y, x) && !same(&fx, x, y));
+    }
+
+    // No member of the domain equals a member of another, nor an identity object (§1.1, §1.11).
+    let (text, bytes, cell) = (fx.string(""), fx.bytes(&[]), fx.identity());
+    let request = AllocRequest::pointers(fx.known.array, 0);
+    let array = fx.heap.alloc(W, &mut fx.roots, request).unwrap();
+    for other in [text, bytes, cell, array, nil, small(0)] {
+        assert!(!fx.eq(empty, other) && !fx.eq(other, empty));
+    }
+}
+
+#[test]
+fn completion_of_an_array_literal_checks_every_element() {
+    let mut fx = Fx::new(43);
+    let small = |v: i64| Oop::small_integer(v).unwrap();
+    let refused = |r: Result<Oop, CompletionError>, at: usize| {
+        assert!(
+            matches!(r, Err(CompletionError::NotALiteralElement { field }) if field == at),
+            "{r:?}"
+        );
+    };
+    // An identity object, an application's value, an instance of an application's subclass of a
+    // core value class (a domain of its own, §1.7.2) and an unfinished value.
+    let cell = fx.identity();
+    refused(literal(&mut fx, &[small(1), cell]), 1);
+    let point = fx.value_class(&["x"]);
+    let value = fx.make(point, &[small(1)]).unwrap();
+    refused(literal(&mut fx, &[value]), 0);
+    let fraction = fx.known.fraction;
+    let subclass = fx
+        .heap
+        .classes_mut()
+        .define(ClassRecord {
+            superclass: Some(fraction),
+            ..record(Format::Pointers, Branch::Value, 2)
+        })
+        .unwrap();
+    fx.declare(
+        subclass,
+        &["numerator", "denominator"],
+        None,
+        &[],
+        DeclaredDomain::Nominal,
+    )
+    .unwrap();
+    let third = fx.make(subclass, &[small(1), small(3)]).unwrap();
+    refused(literal(&mut fx, &[small(1), small(2), third]), 2);
+    let unfinished = fx.storage(fraction);
+    refused(literal(&mut fx, &[unfinished]), 0);
+    // Every kind a literal may hold.
+    let (float, half, text) = (fx.float(0.5), fx.fraction(1, 2), fx.string("s"));
+    let (name, bytes, scaled) = (fx.symbol("n"), fx.bytes(&[1]), fx.scaled(1, 2, 1));
+    let letter = Oop::character(97).unwrap();
+    let nil = fx.heap.nil();
+    literal(
+        &mut fx,
+        &[float, half, text, name, bytes, scaled, letter, nil],
+    )
+    .unwrap();
 }
 
 /// ADR-021 E.4 b (slice WS-A11.3): completion gives a String, Symbol or ByteArray whose bytes

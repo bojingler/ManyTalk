@@ -3,12 +3,12 @@ C.3, D.3–D.5, P, Q.1): cancellation during retry (F-34.3-009, orders cancelDur
 cancelBeforeConflict), internal conflict recovery that no other execution notices (F-34.3-090,
 order conflictRecoveryIsSilent), cancellation delivered at the retry point or in the retried
 body, with ensure: blocks (F-34.3-195, orders cancelAtRetryPoint and cancelInRetriedBody), and
-another process's write standing after an abort — over a shared cell (F-34.3-198, order
+another process's write standing after an abort — over a shared cell (R-17.2-02, order
 otherWriterBeforeAbort) and for a child's snapshot of a lexical cell. Each attempt a script
 holds runs in a task named after its role, whose body is a class-side method of this class; the
 scripts bind the runtime-internal checkpoints #atomicEntered, #atomicBeforeCommit,
 #atomicCommitted and #atomicRetrying by occurrence, since a retried attempt arrives at them
-again (ADR-018 I). Written by WS-D5 in round 1; the lexical leg of F-34.3-198 runs since
+again (ADR-018 I). Written by WS-D5 in round 1; the lexical leg of R-17.2-02 runs since
 WS-T1.1, every scripted order since WS-T1.2 (TL2 over SharedStorage cells inside attempts and
 the retry), which made the attempts that a commit must retry write the cell they read: a
 read-only attempt commits at its read version without validation (ADR-019 D.5). M6 adds
@@ -95,7 +95,7 @@ ConformanceRetryTest class >> retryInsideProtectedBlockReading: aCell log: aLog 
 
 { #category : #tasks }
 ConformanceRetryTest class >> writeCellThenAbort: aCell log: aLog [
-	"F-34.3-198's task (role attempt198): an attempt reads aCell, writes it, is held at #held198
+	"R-17.2-02's task (role attempt198): an attempt reads aCell, writes it, is held at #held198
 	and signals an Error carrying what it read; the task logs the handler's text and the cell."
 	| seen |
 	Processor activeProcess name: 'attempt198'.
@@ -260,7 +260,7 @@ ConformanceRetryTest >> testConflictRecoveryAcrossALocalGrantIsSilent [
 			on: Exception
 			do: [ :e | e return: #exception ].
 		self assert: #committed equals: second observation value ].
-	self assert: #(0) equals: answers.
+	self assert: #(0) asArray equals: answers.
 	self assert: 1 equals: (storage at: 1).
 	self assert: { #committed } equals: (self entriesOf: log).
 	self assert: 0 equals: (self arrivalsAt: #exception090)
@@ -345,15 +345,15 @@ ConformanceRetryTest >> testCancellationInTheRetriedBodyRunsItsEnsureOnce [
 
 { #category : #tests }
 ConformanceRetryTest >> testAnotherWritersValueStandsAfterAnAbort [
-	<conforms: 'F-34.3-198'>
+	<conforms: 'R-17.2-02'>
 	| cell log script var task |
-	"§34.3 'transactional captured cell written by another process between snapshot and abort
-	(§17.2's no-physical-snapshot rule)', order otherWriterBeforeAbort (§17.2: rollback 'must not
-	overwrite another process's valid changes by restoring an old physical snapshot'; ADR-019
-	C.3, D.4): a task's attempt reads a shared cell (1), writes it (101) and is held at #held198;
-	the test writes the cell (7) and releases it; the attempt signals an Error and aborts. An
-	attempt's shared writes wait in its redo buffer, so the abort writes nothing: the test's
-	value stands, and the task's handler got the value its attempt had read."
+	"§17.2's no-physical-snapshot rule over a shared cell (F-34.3-198 asks the same of a live
+	shared lexical binding, which ManyTalk does not provide), order otherWriterBeforeAbort (§17.2:
+	rollback 'must not overwrite another process's valid changes by restoring an old physical
+	snapshot'; ADR-019 C.3, D.4): a task's attempt reads a shared cell (1), writes it (101) and is
+	held at #held198; the test writes the cell (7) and releases it; the attempt signals an Error and
+	aborts. An attempt's shared writes wait in its redo buffer, so the abort writes nothing: the
+	test's value stands, and the task's handler got the value its attempt had read."
 	cell := SharedStorage size: 1 initial: 1.
 	log := self newLog.
 	script := ScheduleScript named: #otherWriterBeforeAbort.
@@ -373,9 +373,9 @@ ConformanceRetryTest >> testAnotherWritersValueStandsAfterAnAbort [
 
 { #category : #tests }
 ConformanceRetryTest >> testAChildsSnapshotIsUntouchedByTheParentsAbort [
-	<conforms: 'F-34.3-198'>
+	<conforms: 'R-17.2-02'>
 	| var count child seen |
-	"§34.3 the no-physical-snapshot rule for lexical state (§17.2, §6.8.5; ADR-019 C.3: a lexical
+	"The no-physical-snapshot rule for lexical state (§17.2, §6.8.5; ADR-019 C.3: a lexical
 	cell is never shared by two processes — captures are snapshots): a future snapshots this
 	method's var cell count (5); once the method's attempt has written count (100), the child
 	increments its own copy; then the attempt aborts. The abort restores the method's cell from
@@ -397,4 +397,143 @@ ConformanceRetryTest >> testAChildsSnapshotIsUntouchedByTheParentsAbort [
 	self assert: { '100'. 5 } equals: seen.
 	self assert: 5 equals: count.
 	self assert: 6 equals: child value
+]
+
+{ #category : #support }
+ConformanceRetryTest class >> writeSlot: aNumber of: anArray times: aCount noting: aFlag [
+	"A transaction that is older than whatever begins once aFlag is set, and that comes to its commit
+	after aCount writes to one slot."
+	aFlag at: 1 put: 1.
+	Transaction atomic: [ 1 to: aCount do: [ :i | anArray at: aNumber put: i ] ].
+	^ #ok
+]
+
+{ #category : #support }
+ConformanceRetryTest class >> manySlots [
+	"How many slots the large transactions write: so many that others meet the commit while it holds
+	them. Not more, because of the check's leg on the reference executor with --low-latency and the
+	verifier of the local spaces (MANYTALK_LOCAL_VERIFY, ADR-037 H): with a single worker the verifier
+	reads the whole shared space at each collection of a local space, and the longer the large
+	transaction runs, the more collections there are.
+
+	What so few slots do not show: a commit that searches the list of its locks for each write, together
+	with a wait for a hold that ends after some time, made others fail from some 250,000 slots on. Such
+	a bound on the wait alone (2^20 yields) goes unnoticed here, and did with 400,000 slots as well.
+	Tests of their own in mt-authority cover both: many_writes_over_few_stripes_lock_each_once... and
+	every_access_waits_for_a_commits_hold_however_long_it_lasts (ADR-019 D.5, D.6)."
+	^ 25000
+]
+
+{ #category : #support }
+ConformanceRetryTest class >> write: aNumber slotsOf: anArray [
+	"One transaction that writes the first aNumber slots, whose commit takes that long."
+	Transaction atomic: [ 1 to: aNumber do: [ :i | anArray at: i put: 0 ] ].
+	^ #ok
+]
+
+{ #category : #support }
+ConformanceRetryTest class >> accessForEver: aNumber of: anArray [
+	"Read the slot, write it, or write it in a transaction, by what aNumber leaves, until cancelled."
+	[ | kind |
+		kind := aNumber \\ 3.
+		kind = 0 ifTrue: [ anArray at: aNumber put: 0 ].
+		kind = 1 ifTrue: [ anArray at: aNumber ].
+		kind = 2 ifTrue: [ Transaction atomic: [ anArray at: aNumber put: 0 ] ].
+		Processor yield.
+		true ] whileTrue
+]
+
+{ #category : #tests }
+ConformanceRetryTest >> testOthersWaitForTheCommitOfALargeTransaction [
+	"§3.4, §16.3: what a transaction wrote becomes visible in one step, and with many writes the step is
+	long. Whoever meets it goes on afterwards: an ordinary read and an ordinary write of a slot that the
+	transaction wrote, small transactions that read one or write one, and older transactions that come
+	to their own commit meanwhile, which have to wait for a younger one's. None of them fails (ADR-019
+	D.6)."
+	| size slots done others |
+	size := ConformanceRetryTest manySlots.
+	slots := SharedRegion create allocateDuring: [ Array new: size withAll: 0 ].
+	done := self newFlag.
+	others := OrderedCollection new.
+	others
+		add: (Task execute: [ [ (done at: 1) = 0 ] whileTrue: [ slots at: 1. Processor yield ]. #ok ]);
+		add: (Task execute: [ [ (done at: 1) = 0 ] whileTrue: [ slots at: 2 put: 0. Processor yield ]. #ok ]);
+		add: (Task execute: [
+			[ (done at: 1) = 0 ] whileTrue: [
+				Transaction atomic: [ slots at: 3 ].
+				Processor yield ].
+			#ok ]);
+		add: (Task execute: [
+			[ (done at: 1) = 0 ] whileTrue: [
+				Transaction atomic: [ slots at: 4 put: 0 ].
+				Processor yield ].
+			#ok ]).
+	"The older ones write from an eighth to one and a half times as often as the large one, so that on a
+	machine of any speed some of them end while it commits."
+	11 to: 22 do: [ :k | | began |
+		began := self newFlag.
+		others add: (Task execute: [
+			ConformanceRetryTest writeSlot: k of: slots times: size // 8 * (k - 10) noting: began ]).
+		ConformanceTransactionCase waitForFlag: began ].
+	ConformanceRetryTest write: size slotsOf: slots.
+	done at: 1 put: 1.
+	others do: [ :each | self assert: #ok equals: each observation value ].
+	self assert: 0 equals: (slots at: size)
+]
+
+{ #category : #support }
+ConformanceRetryTest class >> writeSlot: aNumber of: anArray until: aFlag [
+	"Small transactions that write the slot without having read it. Answer the most attempts that one of
+	them lost."
+	| var most |
+	Processor activeProcess name: 'small' , aNumber printString.
+	most := 0.
+	[ (aFlag at: 1) = 0 ] whileTrue: [ | lost |
+		lost := Transaction atomic: [
+			anArray at: aNumber put: 0.
+			ConformanceProgressTest discards ].
+		most := most max: lost.
+		Processor yield ].
+	^ most
+]
+
+{ #category : #tests }
+ConformanceRetryTest >> testASmallTransactionLosesFewAttemptsToALargeCommit [
+	"§16.8.2: a small transaction writes one slot that a large one writes, too, over and over. Its commit
+	gives way to the large one, which is older, and is tried again when that one has ended. So one large
+	commit costs it one attempt. Tried again at once it lost 32 of them to a single commit of 300,000
+	slots, ran alone then, and all others stood still until the large one was over (ADR-019 B.9). This
+	test is a small one; `one_hold_costs_a_transaction_one_attempt_however_long_it_lasts` in
+	mt-authority keeps the hold for as long as it takes."
+	| size slots done small |
+	size := ConformanceRetryTest manySlots.
+	slots := SharedRegion create allocateDuring: [ Array new: size withAll: 0 ].
+	done := self newFlag.
+	small := (3 to: 4) collect: [ :k |
+		Task execute: [ ConformanceRetryTest writeSlot: k of: slots until: done ] ].
+	10 timesRepeat: [ ConformanceRetryTest write: size slotsOf: slots ].
+	done at: 1 put: 1.
+	small do: [ :each | self assert: each observation value < 16 ]
+]
+
+{ #category : #tests }
+ConformanceRetryTest >> testACancelledProcessThatWaitsForALargeCommitEnds [
+	"§8.2: a process that waits for a large commit is cancelled like any other. The request is delivered
+	at its next scheduling safe point, which comes after the access. Twenty processes read, write or
+	commit without an end, and are cancelled one by one while the large transaction runs. Writes to an
+	Array of the test's own fill the time between two of them, since the large commit holds up every
+	access to a shared one."
+	| size slots workers large own |
+	size := ConformanceRetryTest manySlots.
+	slots := SharedRegion create allocateDuring: [ Array new: size withAll: 0 ].
+	workers := (1 to: 20) collect: [ :k |
+		Task execute: [ ConformanceRetryTest accessForEver: k of: slots ] ].
+	large := Task execute: [ ConformanceRetryTest write: size slotsOf: slots ].
+	own := Array new: 1.
+	workers do: [ :each |
+		1 to: size // 4 do: [ :i | own at: 1 put: i ].
+		each cancel ].
+	self assert: #ok equals: large observation value.
+	workers do: [ :each | self assert: each awaitOutcome isCancelled ].
+	self assert: 0 equals: (slots at: size)
 ]

@@ -57,8 +57,8 @@ McpJournalTest >> testEveryEntryIsALineOfTheJournalsForm [
 	installed := self line: 4.
 	closed := self line: 5.
 	stop := self line: 6.
-	self assert: #(41 41 42 43 44 45) equals: ((1 to: 6) collect: [ :each | (self line: each) at: 'seq' ]) asArray.
-	self assert: #(3 3 3 3 3 4) equals: ((1 to: 6) collect: [ :each | (self line: each) at: 'unit' ]) asArray.
+	self assert: #(41 41 42 43 44 45) asArray equals: ((1 to: 6) collect: [ :each | (self line: each) at: 'seq' ]) asArray.
+	self assert: #(3 3 3 3 3 4) asArray equals: ((1 to: 6) collect: [ :each | (self line: each) at: 'unit' ]) asArray.
 	self assert: ((1 to: 6) allSatisfy: [ :each | ((self line: each) at: 'session') = '0123456789abcdef' ]).
 	self assert: { false. false. false. false. true. true } equals: syncs asArray.
 	self assert: 'codeChange' equals: (change at: 'kind').
@@ -75,9 +75,9 @@ McpJournalTest >> testEveryEntryIsALineOfTheJournalsForm [
 	self assert: 'succeeded' equals: (evaluation at: 'outcome').
 	self assert: 'isHuge ^ self > 1000' equals: ((installed at: 'change') at: 'source').
 	self assert: 'evaluation' equals: (installed at: 'writer').
-	self assert: #('checkpoint') equals: (closed at: 'intents').
+	self assert: #('checkpoint') asArray equals: (closed at: 'intents').
 	self assert: 'stop' equals: (stop at: 'kind').
-	self assert: #(46 4 false false) equals: ((journal status) copyFrom: 1 to: 4)
+	self assert: #(46 4 false false) asArray equals: ((journal status) copyFrom: 1 to: 4)
 ]
 
 { #category : #tests }
@@ -91,7 +91,7 @@ McpJournalTest >> testAPackagesRedefinitionIsALineThatSaysSo [
 	redefined := (self line: 2) at: 'change'.
 	self assert: 'packageDefinition' equals: (defined at: 'kind').
 	self deny: (defined includesKey: 'redefines').
-	self assert: { 'packageDefinition'. true. #(). nil } equals: { redefined at: 'kind'. redefined at: 'redefines'. (redefined at: 'requires') asArray. redefined at: 'comment' }.
+	self assert: { 'packageDefinition'. true. #() asArray. nil } equals: { redefined at: 'kind'. redefined at: 'redefines'. (redefined at: 'requires') asArray. redefined at: 'comment' }.
 	endpoint := McpEndpoint on: McpRecordingTransport new.
 	self assert: { 'code.definePackage'. true } equals: { (endpoint argumentsOfChange: redefined) at: 1. ((endpoint argumentsOfChange: redefined) at: 2) at: 'redefine' }.
 	self deny: (((endpoint argumentsOfChange: defined) at: 2) includesKey: 'redefine')
@@ -223,7 +223,7 @@ McpJournalTest >> testWithoutAJournalRecoverysToolsSaySo [
 		at: 'params' put: (Dictionary new at: 'name' put: 'checkpoint'; at: 'arguments' put: (Dictionary new at: 'backgroundTasks' put: #(); yourself); at: '_meta' put: self meta; yourself);
 		yourself)).
 	  answer := (transport responseTo: 1) at: 'result'.
-	  self assert: #() equals: (answer at: 'content').
+	  self assert: #() asArray equals: (answer at: 'content').
 	  self assert: false equals: ((answer at: 'structuredContent') at: 'recording').
 	  #('rewind_image' 'replay_entry') doWithIndex: [ :tool :index |
 		endpoint receive: (Json render: (Dictionary new

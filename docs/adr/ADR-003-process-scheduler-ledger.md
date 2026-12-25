@@ -541,6 +541,9 @@ interpreter pops, three instructions on AArch64, and an addition and a subtracti
 
 ## Amendment (no handler ends an accepted cancellation; slice WS-CX, 2026-12-23)
 
+*Replaced in part by the amendment of slice NF1 below: a handler outside the cleanup is no longer
+asked. The test names in this amendment are those of 0.9.2.*
+
 The unwinder keeps the transfer it runs a cleanup for in that cleanup's `UnwindContinue` frame. An
 error in the cleanup that a handler outside it handled made a second transfer, the handler's, whose
 target lies below that frame: the frame was dropped, and with it the transfer it held. For a
@@ -650,6 +653,168 @@ under its mask: a wait in it is no cancellation point, and one that never ends c
 as holds for the cleanup (`testAWaitInTheHandlerIsNoCancellationPoint`). A second request is of use
 only to a process that handled a facility's failure and goes on (§8.9: "A distinct pending
 cancellation request remains subject to the ordinary cancellation protocol").
+
+## Amendment (0.10.0: the extent of an initialization rule, 2026-12-24)
+
+`NativeKind::RuleExtent { facility, scope, outer }`, marked `RuntimeCleanup`, is the frame of an
+initialization rule's evaluation (§4.9.4, §4.9.5, §6.4; ADR-021 F.1's amendment). `scope` is
+`RuleScope::WriteOnce`, `Local` for a process-local binding's rule, which restricts nothing and is not
+handed to a child, or, for the block of an `afterCommit:` that a write-once rule runs at once,
+`Deferred`; `outer` is what the process's kind was, which the frame's drop hook restores on every
+exit. `ProcessKind` gains `Rule`: a logical process that evaluates a write-once rule, or a
+structured child of one. `Process.rules`, traced, emptied and re-armed with the record, holds the
+evaluations the process was created in. `NativeKind` stays 48 bytes.
+
+## Amendment (an exit's cleanup is a floor for handlers; slice NF1, 2026-12-24)
+
+This replaces the rule of the amendment above (D212), which the Foundation of 2026-12-24 no longer
+allows. That amendment let the handler outside a cancellation's cleanup run and then went on with the
+cancellation. §8.3 says now that a handler "established by the invoker outside the cleanup in which
+the exception is signaled is not asked", and §18.4 says the same of the handlers of a transaction's
+scope while the scope's failure unwinds it. What is written above about where the cancellation goes
+on holds; what it says a handler decides, does not.
+
+**Two marks on the stack.** The frame that goes on with a transfer once a cleanup has ended,
+`UnwindContinue`, carries
+
+- `Marker::CancellationCleanup` for a cleanup of the process's cancellation, as before, and for one
+  that a failure runs inside such a cleanup on its way out of it;
+- **`Marker::AbortCleanup`**, new and after the others, so that no tag byte moves, for a cleanup of a
+  transaction's or a closed child's abortive exit: `arm_cleanup` gives it where a failure is pending,
+  or the completion of a handler beyond the boundary (§18.5; ADR-019's amendment of the slice), and the
+  nearest boundary below is an open `AbortBoundary`, with no task scope's boundary and no cleanup of a
+  cancellation between. A cleanup of the scope's own exit between them changes nothing.
+
+**One walk.** `Process::live_frames_below(from)` answers the indices of the frames below `from`,
+innermost first, without those that have ended with such an exit. At a cancellation's mark it ends.
+At an abortive exit's it goes on at the boundary of the scope that is left, the innermost
+`AbortBoundary` below: what lies beyond is live, and a signal that reaches the boundary crosses it.
+`Process::frame_ended(index)` answers for one frame, and `Process::frames_below` tells the ended
+frames with the others, for what outlives an exit. Four readers, one rule: handler search, the search
+`outer` and `pass` begin, `enclosingHandlerSelectors` with `isNested`, and the lookup of the handler
+an exception is active in (`Process::find_handler`). The restarts of ADR-040 are to read the same walk
+(its section C).
+
+| In a cleanup of | What is not asked | Then |
+|---|---|---|
+| the process's cancellation | every handler outside the cleanup | the exception has its default action; a failure takes the *outcome's* place, not the transfer's: the cleanups that remain run once each, and the process ends as failed with the cancellation retained (§8.3, §8.5) |
+| a scope's abortive exit | the scope's handlers outside the cleanup | the exception crosses the boundary in the first failure's place (§18.4) |
+
+**A completion that finds no active handler.** `return:`, `retry`, `retryUsing:`, `resume:`, `pass`
+and `outer` of an exception whose handler has ended, or never ran, signal `CannotReturn` at the point
+of call (§8.3, §18.4; before, an `Error` with a text). It is an ordinary exception of the cleanup,
+which a handler in the cleanup can handle.
+
+**A non-local return out of the cleanup is not performed**, wherever its home lies, and nothing is
+signalled for it (§8.3, §18.4). `Interpreter::unwind` ends the cleanup at the innermost mark above
+the target's frame, as the cleanup's own return does. The completion of a handler beyond the
+scope's boundary is performed, since it abandons the scope in the exit's place (§18.4). A block whose home has returned is told by the
+home's frame generation (`blocks::home_generation`), kept where the home object still names it: a
+home entered while the cleanup ran signals `CannotReturn` as everywhere, one entered before makes a
+return that leaves the cleanup and is not performed. The text does not speak of a home that was
+entered in an earlier cleanup block of the same exit and has returned: here it counts as one entered
+before.
+
+**A transfer that leaves the cleanup** takes the exit's place: a failure, and in a scope's abortive
+exit the completion of a handler, or the choice of a restart, beyond the boundary. The cleanups that it
+runs on its way are cleanups of the exit too, those inside the cleanup that it leaves included, and
+carry the mark (`Process::exit_mark`). So the handlers and restarts that the left cleanup block had
+established have ended with it: "A cleanup block runs with those that it establishes itself" (§8.3,
+§18.4). A return executed in such a cleanup ends that one, and the transfer goes on; the return does
+not bring back what the transfer replaced. A cancellation that an operation delivers there ends that
+cleanup alone (§8.4), and a failure that has escaped is still the outcome (§8.5).
+
+*Corrected on 2026-12-24.* `arm_cleanup` had looked no further than the nearest marked cleanup and gave
+the inner one no mark. A handler of the left cleanup block was asked, and by completing it ended the
+transfer that had replaced the exit: the first failure crossed instead of the second, and a cancelled
+process whose cleanup had failed ended as cancelled.
+
+**The transfer lasts as long as the process** (§8.1, §8.3, §8.9). `Cancellation.under_way` is set
+where the transfer begins (`Process::begin_cancellation`): at the acceptance at a cancellation point,
+in a join, and where an operation delivers cancellation as its outcome (§8.8). It is a field of the
+process record, of no image and no compiled code. It says three things:
+
+- *A failure that a scope, an operation or a transaction delivers replaces the outcome, not the
+  transfer* (§8.9: "It does not undo the acceptance of cancellation"). `Interpreter::signal_failure`
+  signals it above a marked frame that holds it as the pending transfer
+  (`Process::continue_cancellation`), so that no handler is asked and the cleanups run. Where the
+  owner's own cancellation was not accepted it is signalled as before, and its handlers run.
+- *A request recorded meanwhile asks for what takes place already*: no join accepts it, and it is
+  delivered nowhere a second time (§8.4).
+- *The outcome retains the cancellation.* The encoder of a process's failure description gets the
+  answer as an argument and appends to `causes` the failures a structured failure contains of its
+  children and, last, a cause that stands for the cancellation; `FailureDescription >>
+  retainsCancellation` reads it. The layout is unchanged.
+
+**A joined outcome inside a cleanup.** A cancelled outcome that a join delivers inside a cleanup of
+the transfer ends that cleanup, whose own cleanups run, and the transfer goes on: nobody is cancelled
+twice (§8.4, `testAJoinOfACancelledScopeEndsItsCleanup`).
+
+**Inside a transaction.** `Attempt.cancelling` notes that the transfer began in the attempt, in the
+place of the three notes of ADR-020 E.5: whatever fails later, a conflict discards the attempt and
+the cancellation goes on below it (§17.3). It never comes to a request that is recorded again.
+
+**Transactions that a cleanup opens** are the cleanup's. One that `^` leaves commits, and then the
+cleanup ends there (`testATransactionOfTheCleanupCommitsWhatLeavesIt`); one that fails crosses its own
+boundary, and its failure is an error of the cleanup.
+
+**What it costs.** Nothing without a mask: `find_handler` looks at the frames only under one, which
+every marked frame holds. Handler search reads one marker for each frame it passes, as before.
+
+**What it means for a program.** A cleanup handles its own failures, or its process ends with them:
+`[ … ] ensure: [ [ self close ] on: Error do: [ :e | e return: nil ] ]`. A handler around the whole
+no longer sees an error of a cancellation's cleanup. Whoever waits for the process sees the failure
+as data (`awaitOutcome`), and `retainsCancellation` tells it from one that nobody asked for.
+
+**Tests.** `CleanupCancellationTest` has each case; `ConformanceAbortiveExitTest`,
+`ConformanceScopeTest` and `ConformanceCollectionTest` the rows of §34.3; `mt-process` the marks and
+the walk.
+
+## Amendment (the frame that negates an answer of `=`, 2026-12-24)
+
+`FaultCompletion`, what an `AfterFault` frame does with the value that reaches it, has a fourth
+variant: `Negate`. It completes a send of `~=` between two identity objects, which is the negation of
+the receiver's own `=` (§1.7.4; ADR-004's amendment of the same date). It is the one use of the frame
+without a fault: `Interpreter::negated_equality` pushes it before it sends `=`, the operands of `~=`
+moved above it. Its step pushes `false` for `true` and `true` for `false`; for any other value it
+signals an `Error` through an `AfterFault(Negate)` frame of its own, at the place of the `~=`.
+
+The variant holds nothing, so `NativeKind` keeps its 48 bytes and no frame record changes. The frame
+is no unwind boundary, no handler and no cleanup. It is copied into an attempt's checkpoint, discarded
+and restored as every `AfterFault` frame is, and holds no oop but its `nil` receiver.
+
+## Amendment (0.10.0: an exception of which no handler is running, 2026-12-24)
+
+The amendment of slice NF1 above lets the completions of an exception whose handler ended with an exit
+signal `CannotReturn`. The rule is that of every exception of which `Process::find_handler` finds no
+handler running (§5.5.6, §5.4): it was never signalled, its signal has ended, another process signalled
+it, or its `defaultAction` runs, which it does because no handler took it. `resignalAs:` and `isNested`
+follow the rule as `return:` and the others do. `resume:` of a non-resumable exception told of its
+resumability first; it now asks for the running handler before (`Exception >> resume:`). The primitives
+fail and the bodies in the corpus signal (`Exception >> signalNotActive:`); `exceptionOuter` signals
+itself, because its body is the default action.
+
+## Amendment (restarts and the frame of a signal; ADR-040, 2026-12-24)
+
+§5.5 adds restarts. ADR-040 decides them; this is what changes in the records of this one.
+
+- **`Marker`** gains `Restart`, the establishment of a restart, and `DefaultAction { pass }`, the
+  activation of `signal`, `outer` or `pass` whose search found no handler and which runs the default
+  action. Both come after the others, so no tag byte moves. The marker stays 2 bytes.
+- **`NativeKind::HandlerSearch` and `HandlerRun`** gain the flag `pass`: the search was begun by
+  `pass`, which signals nothing (§5.5.5). `NativeKind` stays 48 bytes. *Since 2026-12-25* the search
+  names what began it, `begun_by: SearchBy` (`Signal`, `Outer`, `Pass`), in the place of its flag: at an
+  abort boundary `outer` forwards and `signal` does not (§18.1; ADR-019 L.1). The size stays.
+- **`Pending::Resume`** names the frame of the signal (`signal`), a handler's or a default action's,
+  where it named the handler's (`run`). **`Pending::Restart { frame, arguments }`** is new: the
+  transfer to an establishing activation. `Pending` stays 32 bytes.
+- **`Process::signal_of`** and **`Process::restarts_below`** read the walk of live frames above, so
+  what an exit has ended is no signal and no restart either.
+- **`resume:`** asks for the signal and not for its handler, so it works while the `defaultAction`
+  runs, which the amendment before this one excludes. The other messages that it names need a handler
+  and signal `CannotReturn` there. `resignalAs:` is one of them, though it unwinds to the signal's
+  frame as `resume:` does: §5.5.5 defines re-signaling relative to the handler that performs it, so
+  `exceptionResumeEvaluating` asks `find_handler` before `signal_of`.
 
 ## Evidence
 

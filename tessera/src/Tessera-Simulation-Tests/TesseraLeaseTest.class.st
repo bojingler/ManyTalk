@@ -35,7 +35,7 @@ TesseraLeaseTest >> testEveryVoterIsLeasedBeforeItsFirstWrite [
 	self assert: (states allSatisfy: [ :each | each at: 2 ]) description: 'every voter holds a live lease'.
 	self assert: (self ask: #validationCount) > 0.
 	self assert: (self ask: #fenceViolations) isEmpty.
-	self assert: (authority request: #lineageMechanisms: with: 1) observation value asArray equals: #(2 3).
+	self assert: (authority request: #lineageMechanisms: with: 1) observation value asArray equals: #(2 3) asArray.
 	self assert: (self submit: (self attempt: #replenish: with: #(3) token: 'r1' session: alice attempt: 1) at: self leader) isCommitted
 ]
 
@@ -45,7 +45,7 @@ TesseraLeaseTest >> testLeasesAreRenewedAtTheMargin [
 	1 to: 7 do: [ :i |
 		self runFor: (self minutes: 10).
 		self assert: ((self ask: #leaseStates) allSatisfy: [ :each | each at: 2 ]) description: 'every voter is leased after ' , (i * 10) printString , ' minutes' ].
-	self assert: (self ask: #leaseTraffic) asArray equals: #(9 3 9).
+	self assert: (self ask: #leaseTraffic) asArray equals: #(9 3 9) asArray.
 	self assert: (self ask: #fenceViolations) isEmpty.
 	self assert: (self submit: (self attempt: #replenish: with: #(3) token: 'r1' session: alice attempt: 1) at: self leader) isCommitted
 ]
@@ -53,7 +53,7 @@ TesseraLeaseTest >> testLeasesAreRenewedAtTheMargin [
 { #category : #tests }
 TesseraLeaseTest >> testOneTransitionGrantsAllThreeAtBoot [
 	"§7.6 L2722, L3360: the three voters' first requests are granted by one transition of three grants, one per voter."
-	self assert: (self ask: #leaseTraffic) asArray equals: #(3 1 3)
+	self assert: (self ask: #leaseTraffic) asArray equals: #(3 1 3) asArray
 ]
 
 { #category : #running }

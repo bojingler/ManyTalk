@@ -351,7 +351,7 @@ HttpServer >> adoptMcpCancels: aQueueReferenceOrNil [
 { #category : #'mcp workspaces' }
 HttpServer >> addMcpWorkspace: aNumber control: aControl [
 	"A request of the MCP endpoint: a workspace it opened, its session number and its control cell, from whose third cell I read the pid of the evaluation it runs (as a tab's, ServerConnection >> evaluationPid). No connection of mine: the workspace is the endpoint's. Answers true."
-	((self isPlainInteger: aNumber) and: [ (self isPlainQueue: aControl) or: [ (SystemChange classOf: aControl) == Array and: [ SystemChange isPlainData: aControl ] ] ]) ifFalse: [ ^ false ].
+	((self isPlainInteger: aNumber) and: [ (self isPlainQueue: aControl) or: [ (SystemChange isArray: aControl) and: [ SystemChange isPlainData: aControl ] ] ]) ifFalse: [ ^ false ].
 	mcpWorkspaces := (mcpWorkspaces reject: [ :each | (each at: 1) = aNumber ]) addLast: { aNumber. aControl }; yourself.
 	self publishActivity: { #workspaceOpened. aNumber. #mcp. nil }.
 	^ true
@@ -390,7 +390,7 @@ HttpServer >> unsubscribeActivity: aQueueReference [
 HttpServer >> noteActivity: aRecord [
 	"A session's message (ToolSession >> noteActivity:): { kind. session number. role. name } — #evaluationStarted, #evaluationEnded or #evaluationCancelled —, published with the time I took it. Anything else is ignored."
 	"Since slice WS-MV6 an Array of plain values, told by class (SystemChange class >> isPlainData:), whose kind is a Symbol: it goes on to every tab's queue."
-	((SystemChange isPlainData: aRecord) and: [ (SystemChange classOf: aRecord) == Array and: [ aRecord size = 4 and: [ (SystemChange classOf: (aRecord at: 1)) == Symbol ] ] ]) ifFalse: [ ^ self ].
+	((SystemChange isPlainData: aRecord) and: [ (SystemChange isArray: aRecord) and: [ aRecord size = 4 and: [ (SystemChange classOf: (aRecord at: 1)) == Symbol ] ] ]) ifFalse: [ ^ self ].
 	self publishActivity: aRecord asArray asReadOnlyCopy
 ]
 

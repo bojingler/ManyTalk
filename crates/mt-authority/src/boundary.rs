@@ -3,32 +3,42 @@
 //! result that every observer may read, or along with a transfer unit.
 //!
 //! The engine is an explicit-stack depth-first walk over the object graph reachable from the
-//! validated root, bounded by [`MAX_DEPTH`] and [`MAX_NODES`] so that a hostile or merely deep
-//! value fails with [`Violation::TooDeep`] instead of exhausting the native stack. The rules,
-//! in the order they are applied to a reference (immediates always pass):
+//! validated root, which looks at each object once, however many paths reach it, and uses no native
+//! stack for the nesting (§1.4: "examines each component once"). A completed value is therefore
+//! judged whatever its size, depth and sharing; the cost is linear in its stored size. Only the
+//! identity objects a walk descends into — the objects of a transfer unit and read-only ones such
+//! as the Arrays of `asReadOnlyCopy` — are bounded, by [`MAX_OBJECTS`]: beyond them, and where the
+//! walk's native storage cannot be had, the answer is [`Violation::TooLarge`]. The rules, in the
+//! order they are applied to a reference (immediates always pass):
 //!
 //! 0. **A reference-free completed value** (FORMAT bit 14, written by completion: ADR-016 §2,
 //!    the ADR-001 amendment) holds no identity reference at any depth, so it passes at once for
-//!    every recipient and mode — as the root, in O(1) whatever its size and depth, and as a part,
-//!    without being visited, pushed or counted. The bounds therefore apply only to values that
-//!    embed identity references.
-//! 1. **Class rules that hold whatever the tag says** ([`BoundaryKinds`], the table of ADR-011
-//!    C.5) — and before them **a stand-in** of a remote object, an object with H0's `REMOTE`
-//!    (ADR-T01 D.1; the decision T10; slice tessera-hood-standin), which passes and stops the
-//!    walk as an `ActorReference` does, whatever its class: a protocol object (`Future`, `CancellationCapability`, `Process`,
-//!    `TransferReceiver`, `SharedReference`, `SafeCallable`, compiled code, descriptors,
-//!    manifests, metaclasses) passes and **stops the walk** — a protocol object is a boundary
-//!    of its own (§7.2) and the engine never looks behind it, so it never needs another
-//!    process's authority; an owner-bound object (`Task`, `TaskScope`, `ScopedResult`,
+//!    every recipient — as the root, in O(1) whatever its size and depth, and as a part, without
+//!    being visited or pushed. A failure summary alone looks into it, for a request (below).
+//! 1. **Class rules** ([`BoundaryKinds`], the table of ADR-011 C.5), and before them **a stand-in**
+//!    of a remote object, an object with H0's `REMOTE` (ADR-T01 D.1; the decision T10; slice
+//!    tessera-hood-standin), which passes and stops the walk as an `ActorReference` does, whatever
+//!    its class, and like one goes into no failure summary. A protocol object
+//!    (`Future`, `CancellationCapability`, `Process`, `TransferReceiver`, `SharedReference`,
+//!    `SafeCallable`, compiled code, metaclasses) that is runtime-protected, `Tag::RUNTIME`,
+//!    passes and **stops the walk** — a protocol object is a boundary of its own (§7.2) and the
+//!    engine never looks behind it, so it never needs another process's authority. The class
+//!    alone passes nothing: what a program makes itself with it, by `basicNew`, bears its owner's
+//!    tag and is judged by rule 5 (§28.2, §8.11.1), and a read-only descriptor, an
+//!    `Outcome` or a `FailureDescription` is judged by rule 2, with what it holds. The refusals
+//!    hold whatever the tag says: an owner-bound object (`Task`, `TaskScope`, `ScopedResult`,
 //!    `ChildAuthority`, `ActorControl`, `SharedStorageControl`, `RegionControl`, `OwnedRegion`,
-//!    `BorrowLease`, `AllocationLease`) fails with [`Violation::OwnerBound`]; an ordinary
+//!    `BorrowLease`, `AllocationLease`, `LiveOffer`) fails with [`Violation::OwnerBound`]; an ordinary
 //!    `BlockClosure` fails with [`Violation::OrdinaryClosure`] (F-34.3-143), a `Context` with
 //!    [`Violation::Context`]; a `TransferResult` fails with
 //!    [`Violation::TransferDescriptorOutsidePublication`] unless the mode is [`Mode::Transfer`]
-//!    (§7.5).
-//! 2. **`Tag::VALUE`** (completed values and read-only identity objects such as literal arrays):
-//!    the object passes and every pointer field is pushed — a value may embed restricted identity
-//!    references (§1.6, §6.8.4), which are judged by their own rules.
+//!    (§7.5), where its tag decides.
+//! 2. **`Tag::VALUE`** (completed values and read-only identity objects such as the Arrays of
+//!    `asReadOnlyCopy`): the object passes and every pointer field is pushed — a value may embed
+//!    restricted identity references (§1.6, §6.8.4), which are judged by their own rules. So an
+//!    `AnswerPlan` passes when each of its arguments does (§19.12.6; ADR-041 F), its selectors
+//!    being classes and schemas, and an `OfferDescription` everywhere, because the runtime puts
+//!    nothing else into it (§19.12.3; ADR-041 H.1).
 //! 3. **`Tag::RUNTIME`**: a class object (an instance of a metaclass) passes and stops the walk;
 //!    any other runtime-protected object of a class the table does not list fails with
 //!    [`Violation::Runtime`] — it is reached only through primitives and grants another process
@@ -40,7 +50,10 @@
 //!    [`Violation::ProcessOwned`] unless the mode is [`Mode::Transfer`] and the region is the
 //!    unit being published — an internal reference moves with the unit (§7.5) and the walk
 //!    **descends** into it, so every outgoing reference of the unit reachable from the root is
-//!    validated at publication (§4.17.2, §4.18.3); `Actor(_)` fails
+//!    validated at publication (§4.17.2, §4.18.3). An exception there fails with
+//!    [`Violation::Exception`]: inside the unit too it belongs to the execution that created it, as
+//!    a block and a `Context` do (§4.17.4). The class table's superclass chain tells it; no other
+//!    recipient asks, because an exception elsewhere is what its storage is. `Actor(_)` fails
 //!    with [`Violation::ActorOwned`] (F-34.3-146); `Escrow` and `Discarded` fail; `Shared`
 //!    passes. [`Recipient::Assessment`] answers [`Violation::Indeterminate`] for a reference
 //!    owned by another process and, in transfer mode, for the assessing process's own objects,
@@ -81,6 +94,17 @@
 //! walk descending and without marking an escape, since the reference stays with its owner.
 //! `SharedRegion` (well-known class 75) is a protocol object of the class table: it passes and
 //! stops the walk (§4.14.5).
+//!
+//! **A failure summary** (§19.12.3; ADR-041 H.2) is judged by [`Mode::Summary`], whoever receives
+//! it: what it holds may only describe. After rule 0's abort boundary, completed values, read-only
+//! objects and classes pass as above, and of the protocol objects a `Process`, which is an identity
+//! and nothing more; region, whole-region and transfer-unit descriptors are read-only objects that
+//! hold such parts only. Everything else fails: what gives access where repeated sharing admits it
+//! ([`Violation::GivesAccess`]) — a shared reference, an actor reference, a future, a safe callable,
+//! a cancellation capability, an object of the image's shared domain —, and what fails anyway. So
+//! does a request (§4.11.2, §4.18.2): it describes an operation somebody intended, not the failure.
+//! It is a completed value and may hold no reference at all, `AllocationRequest private`, or lie in
+//! the attempt's chunks, so it is asked for before rule 0, and in reference-free values as well.
 //!
 //! **The decider** (ADR-020 D.3, A.3; slices M6.0 and WS-A10.1): the boundary checks —
 //! [`validate`] (a shared store, a child's or an actor's arguments, an export's recipient checks),
@@ -130,8 +154,10 @@ fn boundary_decider(verdict: Result<(), Violation>) -> Decided<Result<(), Violat
             | Violation::Runtime(_)
             | Violation::OrdinaryClosure
             | Violation::Context
+            | Violation::Exception
             | Violation::TransferDescriptorOutsidePublication
-            | Violation::TooDeep
+            | Violation::GivesAccess
+            | Violation::TooLarge
             | Violation::PlanUnderLease,
         ) => Decider::None,
     };
@@ -144,12 +170,10 @@ const fn boundary_free() -> Decided<Result<(), Violation>> {
     Decided::new(Ok(()), Decider::None)
 }
 
-/// The deepest nesting of value representations the walk follows before answering
-/// [`Violation::TooDeep`].
-pub const MAX_DEPTH: u32 = 64;
-
-/// The most references one validation visits before answering [`Violation::TooDeep`].
-pub const MAX_NODES: usize = 1 << 16;
+/// The most identity objects one validation descends into before answering
+/// [`Violation::TooLarge`]. The values it meets are not counted: a value has no limit here, and
+/// neither has the nesting of either (§1.4).
+pub const MAX_OBJECTS: usize = 1 << 16;
 
 /// Who receives the validated reference (ADR-011 D.2).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -217,6 +241,9 @@ pub enum Mode {
     RepeatedSharing,
     /// The reference travels with a transfer unit: references into the unit's region pass.
     Transfer,
+    /// The reference becomes part of a failure summary, which any process may hold (§19.12.3): it
+    /// must only describe, and give nobody access to anything.
+    Summary,
 }
 
 /// Why a reference may not cross (ADR-011 D.2; the corpus signals `BoundaryViolation`).
@@ -231,7 +258,7 @@ pub enum Violation {
     ActorOwned,
     /// An owner-bound capability: an instance of a class of `OWNER_BOUND_WELL_KNOWN` — `Task`,
     /// `TaskScope`, `ScopedResult`, `ChildAuthority`, `ActorControl`, `SharedStorageControl`,
-    /// `OwnedRegion`, `BorrowLease`, `AllocationLease` — or of `RegionControl` (ADR-011 C.5).
+    /// `OwnedRegion`, `BorrowLease`, `AllocationLease`, `LiveOffer` — or of `RegionControl` (ADR-011 C.5).
     OwnerBound(ClassIndex),
     /// A runtime-protected object of a class the table does not list as a protocol object.
     Runtime(ClassIndex),
@@ -239,14 +266,19 @@ pub enum Violation {
     OrdinaryClosure,
     /// A `Context`.
     Context,
+    /// An exception in the unit being published (§4.17.4): it cannot change owner.
+    Exception,
     /// A `TransferResult` outside the publication of its unit (§7.5).
     TransferDescriptorOutsidePublication,
+    /// In a failure summary ([`Mode::Summary`]), a reference that does more than describe, or a
+    /// request (§19.12.3).
+    GivesAccess,
     /// A reference into a unit in escrow (§4.19).
     Escrowed,
     /// A reference into a discarded unit (§4.20.1).
     Discarded,
-    /// The walk exceeded [`MAX_DEPTH`] or [`MAX_NODES`].
-    TooDeep,
+    /// The walk exceeded [`MAX_OBJECTS`], or its native storage could not be had.
+    TooLarge,
     /// An assessment that would need another process's authority (`#requiresValidation`).
     Indeterminate,
     /// A store under a lease ([`Recipient::Owner`]) of a plan or one of its requests
@@ -276,19 +308,25 @@ impl Violation {
             // adds by name (slice WS-K39: the text named four, not `ActorControl` refused in a
             // capture; `owner_bound_text_names_every_owner_bound_class` keeps it whole).
             Violation::OwnerBound(_) => {
-                "an owner-bound capability (Task, TaskScope, ScopedResult, ChildAuthority, ActorControl, SharedStorageControl, RegionControl, OwnedRegion, BorrowLease, AllocationLease) cannot cross the boundary"
+                "an owner-bound capability (Task, TaskScope, ScopedResult, ChildAuthority, ActorControl, SharedStorageControl, RegionControl, OwnedRegion, BorrowLease, AllocationLease, LiveOffer) cannot cross the boundary"
             }
             Violation::Runtime(_) => "a runtime-protected object cannot cross the boundary",
             Violation::OrdinaryClosure => {
                 "an ordinary block cannot cross the boundary; convert it with asSafeCallable or asSafeCallableUnder:"
             }
             Violation::Context => "a Context cannot cross the boundary",
+            Violation::Exception => {
+                "an exception cannot change owner with its unit: it belongs to the execution that created it; FailureDescription of: answers a description that can cross"
+            }
             Violation::TransferDescriptorOutsidePublication => {
                 "a TransferResult crosses only as the result of a transfer-mode child"
             }
+            Violation::GivesAccess => {
+                "a failure summary cannot hold a reference that gives its holder access"
+            }
             Violation::Escrowed => "a reference into a unit in escrow cannot cross the boundary",
             Violation::Discarded => "a reference into a discarded unit cannot cross the boundary",
-            Violation::TooDeep => "the value is too deeply nested to validate",
+            Violation::TooLarge => "what the reference reaches is too large to validate",
             Violation::Indeterminate => "the assessment needs another process's authority",
             Violation::PlanUnderLease => {
                 "a plan's requests name the issuer's leases and storage, which a lease's destination may not hold: assemble the plan outside the lease selection — compose it with , or CapturePlan build:, which make it in the process's own region — instead of in a container allocated under the lease"
@@ -304,7 +342,7 @@ impl Violation {
 /// [`Violation::OwnerBound`]; `RegionControl` is not well known and is added by name
 /// ([`BoundaryKinds::add_owner_bound`]) — by the interpreter, `mt_interp::Interpreter::new`, the
 /// second of the runtime's two lists (slice WS-K41). [`Violation::describe`] names every one.
-const OWNER_BOUND_WELL_KNOWN: [usize; 9] = [
+const OWNER_BOUND_WELL_KNOWN: [usize; 10] = [
     w::TASK,
     w::SHARED_STORAGE_CONTROL,
     w::OWNED_REGION,
@@ -317,6 +355,8 @@ const OWNER_BOUND_WELL_KNOWN: [usize; 9] = [
     w::CHILD_AUTHORITY,
     w::BORROW_LEASE,
     w::ALLOCATION_LEASE,
+    // ADR-041 J.5 (§19.12.9): the right to answer an offer stays with the supervising process.
+    w::LIVE_OFFER,
 ];
 
 /// The class table of the engine (ADR-011 C.5), built from the well-known classes at start-up
@@ -335,14 +375,22 @@ pub struct BoundaryKinds {
     closure: Option<ClassIndex>,
     /// `Context`.
     context: Option<ClassIndex>,
+    /// `Exception`, for itself and its subclasses.
+    exception: Option<ClassIndex>,
     /// `TransferResult`.
     transfer_result: Option<ClassIndex>,
+    /// The classes whose instances the runtime makes and that are an identity and nothing more:
+    /// `Process` (§8.11.7) and those of `true` and `false`.
+    identities: Vec<ClassIndex>,
     /// `Metaclass`: the class of every class object's class, so that class objects are
     /// recognised structurally.
     metaclass: Option<ClassIndex>,
     /// The plan classes — `BorrowRequest`, `AllocationRequest`, and `CapturePlan` added by name:
     /// a store under a lease refused for one of them reports [`Violation::PlanUnderLease`].
     plan_elements: Vec<ClassIndex>,
+    /// `BorrowRequest` and `AllocationRequest` (§4.11.2): in no failure summary. A `CapturePlan`
+    /// counts by what it holds.
+    requests: Vec<ClassIndex>,
 }
 
 impl BoundaryKinds {
@@ -381,9 +429,12 @@ impl BoundaryKinds {
             reject: collect(&[w::SHARED_STORAGE, w::ACTOR_MESSAGE]),
             closure: lookup(w::BLOCK_CLOSURE),
             context: lookup(w::CONTEXT),
+            exception: lookup(w::EXCEPTION),
             transfer_result: lookup(w::TRANSFER_RESULT),
+            identities: collect(&[w::PROCESS, w::TRUE_CLASS, w::FALSE_CLASS]),
             metaclass: lookup(w::METACLASS),
             plan_elements: collect(&[w::BORROW_REQUEST, w::ALLOCATION_REQUEST]),
+            requests: collect(&[w::BORROW_REQUEST, w::ALLOCATION_REQUEST]),
         }
     }
 
@@ -422,6 +473,49 @@ impl BoundaryKinds {
             && heap
                 .class_index_of(oop)
                 .is_some_and(|class| self.plan_elements.contains(&class))
+    }
+
+    /// Whether `class` is `Exception` or inherits from it, by the class table (§1.11). At most 256
+    /// steps, as `Interpreter::is_exception_class` walks.
+    fn is_exception_class(&self, heap: &Heap, class: ClassIndex) -> bool {
+        self.exception.is_some()
+            && std::iter::successors(Some(class), |&at| heap.classes().get(at)?.superclass)
+                .take(256)
+                .any(|at| Some(at) == self.exception)
+    }
+
+    /// The verdict for an object of class `class` inside the unit being published: an internal
+    /// reference moves with the unit (§7.5), and its own fields are the unit's outgoing
+    /// references, which transfer acceptance validates (§4.17.2). An exception cannot change owner
+    /// (§4.17.4); a block and a `Context` have failed by their class before.
+    fn unit_member(&self, heap: &Heap, class: Option<ClassIndex>) -> Result<Next, Violation> {
+        if class.is_some_and(|class| self.is_exception_class(heap, class)) {
+            return Err(Violation::Exception);
+        }
+        Ok(Next::Descend)
+    }
+
+    /// The verdict for `oop` in a failure summary ([`Mode::Summary`]): completed values and
+    /// read-only identity objects by what they hold, classes, process identities, `nil` and the
+    /// booleans as they are.
+    fn described(&self, heap: &Heap, oop: Oop) -> Result<Next, Violation> {
+        let class = heap.class_index_of(oop);
+        let among = |classes: &[ClassIndex]| class.is_some_and(|class| classes.contains(&class));
+        let tag = heap.tag(oop);
+        let fixed = tag == Tag::RUNTIME || tag.0 == IMAGE_SHARED_TAG;
+        if oop == heap.nil()
+            || (fixed && among(&self.identities))
+            || self.is_class_object(heap, oop)
+        {
+            return Ok(Next::Stop);
+        }
+        let refused = among(&self.owner_bound)
+            || among(&self.reject)
+            || (class.is_some() && class == self.transfer_result);
+        if tag != Tag::VALUE || refused {
+            return Err(Violation::GivesAccess);
+        }
+        Ok(Next::Descend)
     }
 
     /// Whether `oop` is a class object: an instance of a metaclass.
@@ -540,6 +634,17 @@ fn classify(
     mode: Mode,
     extra: Extra<'_>,
 ) -> Result<Next, Violation> {
+    // A failure summary has no request, wherever it lies; any other value without references is
+    // looked into for one (§19.12.3).
+    if mode == Mode::Summary {
+        let class = heap.class_index_of(oop);
+        if class.is_some_and(|class| kinds.requests.contains(&class)) {
+            return Err(Violation::GivesAccess);
+        }
+        if heap.is_reference_free(oop) {
+            return Ok(Next::Descend);
+        }
+    }
     // 0. The abort boundary (ADR-019 L.3; §19.5): an object the aborted attempt allocated is
     // discarded with its chunks. An identity object fails whatever its class — a protocol object
     // included: a safe callable's shareable template does not save it (§6.9.10, F-34.3-156) —;
@@ -558,14 +663,23 @@ fn classify(
     let h0 = heap.header0(oop);
     // 1a. A stand-in of a remote object (ADR-T01 D.1; the decision T10): passes and stops the
     // walk wherever a protocol object such as an `ActorReference` does — its body is its OID and
-    // its timeline, immutable bytes that grant nothing (TESSERA §6.3: an OID is no capability).
+    // its timeline, immutable bytes that grant nothing (TESSERA §6.3: an OID is no capability). A
+    // summary holds neither: what is sent to a stand-in reaches its home (§19.12.3).
     if h0.remote() {
-        return Ok(Next::Stop);
+        return match mode {
+            Mode::Summary => Err(Violation::GivesAccess),
+            _ => Ok(Next::Stop),
+        };
+    }
+    if mode == Mode::Summary {
+        return kinds.described(heap, oop);
     }
     let class = Some(h0.class_index());
-    // 1. Class rules independent of the tag.
+    let tag = heap.tag(oop);
+    // 1. Class rules. Only the runtime makes a runtime-protected object, so the class says what it
+    // is; an instance a program made itself has its owner's tag and hides nothing (§28.2).
     if let Some(class) = class {
-        if kinds.pass.contains(&class) {
+        if tag == Tag::RUNTIME && kinds.pass.contains(&class) {
             return Ok(Next::Stop);
         }
         if kinds.owner_bound.contains(&class) {
@@ -580,14 +694,10 @@ fn classify(
         if Some(class) == kinds.context {
             return Err(Violation::Context);
         }
-        if Some(class) == kinds.transfer_result {
-            return match mode {
-                Mode::Transfer => Ok(Next::Descend),
-                Mode::RepeatedSharing => Err(Violation::TransferDescriptorOutsidePublication),
-            };
+        if Some(class) == kinds.transfer_result && mode == Mode::RepeatedSharing {
+            return Err(Violation::TransferDescriptorOutsidePublication);
         }
     }
-    let tag = heap.tag(oop);
     // 2. Completed values and read-only identity objects: look inside.
     if tag == Tag::VALUE {
         return Ok(Next::Descend);
@@ -639,9 +749,7 @@ fn classify(
                 && mode == Mode::Transfer
                 && region == Some(unit)
             {
-                // An internal reference moves with the unit (§7.5); its own fields are the
-                // unit's outgoing references, which transfer acceptance validates (§4.17.2).
-                return Ok(Next::Descend);
+                return kinds.unit_member(heap, class);
             }
             match recipient {
                 Recipient::Assessment { by } if owner != by.0 || mode == Mode::Transfer => {
@@ -657,7 +765,7 @@ fn classify(
                 && mode == Mode::Transfer
                 && region == Some(unit)
             {
-                return Ok(Next::Descend);
+                return kinds.unit_member(heap, class);
             }
             Err(Violation::ActorOwned)
         }
@@ -683,8 +791,9 @@ fn classify(
 
 /// Validates that `root` may cross to `recipient` in `mode` (§7; ADR-011 D.2) against the tables
 /// every worker shares (one read lock for the walk; the installed [`BoundaryKinds`] are the
-/// tables'). Allocates nothing on the heap; bounded by [`MAX_DEPTH`] and [`MAX_NODES`]. Answers
-/// the verdict with its decider (ADR-020 D.3; the module documentation).
+/// tables'). Allocates nothing on the heap; looks at each object once and descends into
+/// [`MAX_OBJECTS`] identity objects at most. Answers the verdict with its decider (ADR-020 D.3; the
+/// module documentation).
 pub fn validate(
     heap: &Heap,
     tables: &crate::shared_tables::SharedTables,
@@ -697,7 +806,7 @@ pub fn validate(
     // completion escapes nothing; the crossing does).
     heap.local_escape(root);
     // A reference-free value (ADR-016 §2) needs no table: admitted before the read lock.
-    if !root.is_reference() || heap.is_reference_free(root) {
+    if !root.is_reference() || passes_unseen(heap, root, mode) {
         return boundary_free();
     }
     let tables = tables.read();
@@ -785,9 +894,9 @@ fn walk(
         return Ok(());
     }
     // A reference-free completed value (ADR-016 §2, FORMAT bit 14) holds no identity reference
-    // at any depth: admissible at once for every recipient and mode, whatever its size and
-    // depth, without the walk and without allocating its stack.
-    if heap.is_reference_free(root) {
+    // at any depth: admissible at once for every recipient, whatever its size and depth, without
+    // the walk and without allocating its stack.
+    if passes_unseen(heap, root, mode) {
         return Ok(());
     }
     // The common cases — a shared object, a protocol object, an owned object — need no stack.
@@ -798,26 +907,21 @@ fn walk(
     if !heap.format(root).holds_oops() {
         return Ok(());
     }
-    let mut stack: Vec<(Oop, u32)> = Vec::new();
+    let mut stack: Vec<Oop> = Vec::new();
     let mut visited: HashSet<u64> = HashSet::new();
     visited.insert(root.raw());
-    let mut nodes = 1usize;
-    push_fields(heap, root, 1, &mut stack);
-    while let Some((oop, depth)) = stack.pop() {
-        if !oop.is_reference() || !visited.insert(oop.raw()) {
-            continue;
+    let mut objects = 0;
+    descend(heap, root, mode, &mut stack, &mut objects)?;
+    while let Some(oop) = stack.pop() {
+        if visited.try_reserve(1).is_err() {
+            return Err(Violation::TooLarge);
         }
-        nodes += 1;
-        if depth > MAX_DEPTH || nodes > MAX_NODES {
-            return Err(Violation::TooDeep);
+        if !visited.insert(oop.raw()) {
+            continue;
         }
         match classify(heap, tables, kinds, oop, recipient, mode, extra)? {
             Next::Stop => {}
-            Next::Descend => {
-                if heap.format(oop).holds_oops() {
-                    push_fields(heap, oop, depth + 1, &mut stack);
-                }
-            }
+            Next::Descend => descend(heap, oop, mode, &mut stack, &mut objects)?,
         }
     }
     Ok(())
@@ -904,16 +1008,40 @@ pub fn validate_structured(
     ))
 }
 
-/// Pushes the fields of `oop` that the walk must judge. A reference-free part is admissible as
-/// a whole and costs the bounds nothing: it is never pushed, visited or counted, so `MAX_DEPTH`
-/// and `MAX_NODES` bound only the values that embed identity references (ADR-016 §2).
-fn push_fields(heap: &Heap, oop: Oop, depth: u32, stack: &mut Vec<(Oop, u32)>) {
-    for i in 0..heap.len(oop) {
-        let field = heap.slot(oop, i);
-        if field.is_reference() && !heap.is_reference_free(field) {
-            stack.push((field, depth));
+/// Whether `value` is admissible as a whole without a look at it: a reference-free value (ADR-016
+/// §2), but not for a failure summary, which may hold no request.
+fn passes_unseen(heap: &Heap, value: Oop, mode: Mode) -> bool {
+    mode != Mode::Summary && heap.is_reference_free(value)
+}
+
+/// Pushes the fields of `oop` that the walk must judge, and counts it among `objects` unless it is
+/// a completed value. A part that [`passes_unseen`] is never pushed.
+fn descend(
+    heap: &Heap,
+    oop: Oop,
+    mode: Mode,
+    stack: &mut Vec<Oop>,
+    objects: &mut usize,
+) -> Result<(), Violation> {
+    if !heap.format(oop).holds_oops() {
+        return Ok(());
+    }
+    if heap.branch(oop) != Branch::Value || !heap.is_completed(oop) {
+        *objects += 1;
+        if *objects > MAX_OBJECTS {
+            return Err(Violation::TooLarge);
         }
     }
+    for i in 0..heap.len(oop) {
+        let field = heap.slot(oop, i);
+        if field.is_reference() && !passes_unseen(heap, field, mode) {
+            if stack.try_reserve(1).is_err() {
+                return Err(Violation::TooLarge);
+            }
+            stack.push(field);
+        }
+    }
+    Ok(())
 }
 
 #[cfg(test)]
@@ -935,6 +1063,11 @@ mod tests {
     const PROCESS: usize = 10;
     const ARRAY: usize = 11;
     const SHARED_STORAGE: usize = 12;
+    const EXCEPTION: usize = 13;
+    const ERROR: usize = 14;
+    const ANSWER_PLAN: usize = 15;
+    const LIVE_OFFER: usize = 16;
+    const REQUEST: usize = 17;
 
     struct World {
         heap: Heap,
@@ -964,14 +1097,14 @@ mod tests {
                 ..HeapConfig::default()
             });
             let mut roots = RootSet::new();
-            for i in 0..=SHARED_STORAGE {
+            for i in 0..=REQUEST {
                 let record = ClassRecord {
                     name_symbol: Oop::NULL,
                     class_object: Oop::NULL,
                     format: Format::Pointers,
                     branch: Branch::Identity,
                     instance_size: 0,
-                    superclass: None,
+                    superclass: (i == ERROR).then(|| class(EXCEPTION)),
                     descriptor: None,
                 };
                 let index = heap.classes_mut().define(record).unwrap();
@@ -979,7 +1112,7 @@ mod tests {
             }
             // Class objects: `Thing`'s class object is an instance of META_OF_THING, whose class
             // object is an instance of METACLASS.
-            let mut class_objects = vec![Oop::NULL; SHARED_STORAGE + 1];
+            let mut class_objects = vec![Oop::NULL; REQUEST + 1];
             for (i, meta) in [(THING, META_OF_THING), (META_OF_THING, METACLASS)] {
                 let req = AllocRequest::pointers(class(meta), 1).with_tag(Tag::RUNTIME);
                 let oop = heap.alloc(WorkerId(0), &mut roots, req).unwrap();
@@ -1005,10 +1138,13 @@ mod tests {
                     w::TASK => Some(class(TASK)),
                     w::BLOCK_CLOSURE => Some(class(CLOSURE)),
                     w::CONTEXT => Some(class(CONTEXT)),
+                    w::EXCEPTION => Some(class(EXCEPTION)),
                     w::TRANSFER_RESULT => Some(class(RESULT)),
                     w::PROCESS => Some(class(PROCESS)),
                     w::METACLASS => Some(class(METACLASS)),
                     w::SHARED_STORAGE => Some(class(SHARED_STORAGE)),
+                    w::ANSWER_PLAN => Some(class(ANSWER_PLAN)),
+                    w::LIVE_OFFER => Some(class(LIVE_OFFER)),
                     _ => None,
                 }
             };
@@ -1035,7 +1171,11 @@ mod tests {
         }
 
         fn value(&mut self, fields: &[Oop]) -> Oop {
-            let req = AllocRequest::pointers(class(ARRAY), fields.len())
+            self.value_of(ARRAY, fields)
+        }
+
+        fn value_of(&mut self, kind: usize, fields: &[Oop]) -> Oop {
+            let req = AllocRequest::pointers(class(kind), fields.len())
                 .in_branch(Branch::Value)
                 .in_class(AllocationClass::Application);
             let oop = self.heap.alloc(WorkerId(0), &mut self.roots, req).unwrap();
@@ -1077,7 +1217,7 @@ mod tests {
         assert_eq!(w.shared(value), Ok(()));
         let shared = w.object(THING, Tag(IMAGE_SHARED_TAG), &[]);
         assert_eq!(w.shared(shared), Ok(()));
-        // A read-only literal array of literals and nested values.
+        // A read-only Array of literals and nested values.
         let inner = w.value(&[one]);
         let literal = w.object(ARRAY, Tag::VALUE, &[one, inner, shared]);
         assert_eq!(w.shared(literal), Ok(()));
@@ -1165,8 +1305,8 @@ mod tests {
         assert_eq!(w.shared(future), Ok(()));
         let value = w.value(&[future]);
         assert_eq!(w.shared(value), Ok(()));
-        // A Process object is process-tagged yet passes (non-authorising reference).
-        let process = w.object(PROCESS, tag_a, &[owned]);
+        // A Process object is a non-authorising reference.
+        let process = w.object(PROCESS, Tag::RUNTIME, &[owned]);
         assert_eq!(w.shared(process), Ok(()));
         // Owner-bound: the class decides whatever the tag.
         let task = w.object(TASK, Tag::RUNTIME, &[]);
@@ -1237,6 +1377,11 @@ mod tests {
             w.shared(resident),
             Err(Violation::ProcessOwned { tag: tag_a })
         );
+        // A summary tells, and what is sent to a stand-in reaches its home.
+        assert_eq!(
+            w.check(stand_in, Recipient::Repeated, Mode::Summary),
+            Err(Violation::GivesAccess)
+        );
         // Inside a value and beside an owned object: the stand-in itself is never refused.
         let value = w.value(&[stand_in, stand_in]);
         assert_eq!(w.shared(value), Ok(()));
@@ -1254,6 +1399,72 @@ mod tests {
             Mode::RepeatedSharing,
         );
         assert_eq!((decided.verdict, decided.decider), (Ok(()), Decider::Own));
+    }
+
+    #[test]
+    fn a_summary_holds_what_gives_no_access() {
+        // §19.12.3; ADR-041 H.2. Whoever receives it, the owner of the storage too.
+        let mut w = World::new();
+        let summary = |w: &World, root| w.check(root, Recipient::Repeated, Mode::Summary);
+        let refused = Err(Violation::GivesAccess);
+        let tag_a = w.tag_a();
+        let owned = w.object(THING, tag_a, &[]);
+        let process = w.object(PROCESS, Tag::RUNTIME, &[owned]);
+        let nil = w.heap.nil();
+        let class_object = w.class_objects[THING];
+        let descriptor = w.object(ARRAY, Tag::VALUE, &[class_object, nil]);
+        let value = w.value(&[process, class_object, descriptor, nil]);
+        for described in [process, class_object, descriptor, value, nil] {
+            assert_eq!(summary(&w, described), Ok(()));
+        }
+        // What repeated sharing admits and what gives access: a capability, shared storage.
+        let future = w.object(FUTURE, Tag::RUNTIME, &[]);
+        let shared = w.object(THING, Tag(IMAGE_SHARED_TAG), &[]);
+        for capability in [future, shared] {
+            assert_eq!(w.shared(capability), Ok(()));
+            let held = w.value(&[capability]);
+            assert_eq!(summary(&w, capability), refused);
+            assert_eq!(summary(&w, held), refused);
+        }
+        // What no boundary admits, the read-only descriptor of a transfer's result among it.
+        let task = w.object(TASK, Tag::RUNTIME, &[]);
+        let closure = w.object(CLOSURE, tag_a, &[]);
+        let result = w.object(RESULT, Tag::VALUE, &[]);
+        for other in [owned, task, closure, result] {
+            assert_eq!(summary(&w, other), refused);
+        }
+        let own = Recipient::Owner(Domain::Process(1));
+        assert_eq!(w.check(owned, own, Mode::Summary), refused);
+    }
+
+    #[test]
+    fn a_summary_holds_no_request() {
+        // §19.12.3, §4.11.2; ADR-041 H.2: with a reference or without, by itself or in what holds it.
+        let mut w = World::new();
+        w.kinds.requests.push(class(REQUEST));
+        let summary = |w: &World, root| w.check(root, Recipient::Repeated, Mode::Summary);
+        let (one, nil) = (Oop::small_integer(1).unwrap(), w.heap.nil());
+        let descriptor = w.object(ARRAY, Tag::VALUE, &[nil]);
+        let private = w.value_of(REQUEST, &[one, nil]);
+        let into = w.value_of(REQUEST, &[descriptor, nil]);
+        assert!(w.heap.is_reference_free(private));
+        assert!(!w.heap.is_reference_free(into));
+        for request in [private, into] {
+            let held = w.value(&[one, request]);
+            let deep = w.value(&[held, held]);
+            let listed = w.object(ARRAY, Tag::VALUE, &[held]);
+            for root in [request, held, deep, listed] {
+                assert_eq!(w.shared(root), Ok(()));
+                assert_eq!(summary(&w, root), Err(Violation::GivesAccess));
+            }
+        }
+        // Any other value without references passes; each part is looked at once.
+        let mut shared = w.value(&[one]);
+        for _ in 0..64 {
+            shared = w.value(&[shared, shared]);
+        }
+        assert!(w.heap.is_reference_free(shared));
+        assert_eq!(summary(&w, shared), Ok(()));
     }
 
     #[test]
@@ -1305,6 +1516,39 @@ mod tests {
             w.check(inside, transfer, Mode::RepeatedSharing),
             Err(Violation::ProcessOwned { tag: tag_a })
         );
+    }
+
+    #[test]
+    fn what_belongs_to_an_execution_does_not_move_with_a_unit() {
+        let mut w = World::new();
+        let of_actor = w.tables.create_region(Domain::Actor(ActorId::new(2, 0)));
+        for unit in [w.a, of_actor] {
+            let tag = w.tables.root_tag(unit);
+            let transfer = Recipient::Transfer {
+                unit,
+                recipient: Domain::Process(2),
+            };
+            for (kind, violation) in [
+                (CLOSURE, Violation::OrdinaryClosure),
+                (CONTEXT, Violation::Context),
+                (EXCEPTION, Violation::Exception),
+                (ERROR, Violation::Exception),
+            ] {
+                // As the root, behind an object of the unit and in a value (§4.17.4).
+                let member = w.object(kind, tag, &[]);
+                let holder = w.object(THING, tag, &[member]);
+                let value = w.value(&[member]);
+                for root in [member, holder, value] {
+                    assert_eq!(w.check(root, transfer, Mode::Transfer), Err(violation));
+                }
+            }
+        }
+        // For another recipient an exception is what its storage is: the owner's.
+        let tag_a = w.tag_a();
+        let error = w.object(ERROR, tag_a, &[]);
+        assert_eq!(w.shared(error), Err(Violation::ProcessOwned { tag: tag_a }));
+        let owner = Recipient::Owner(Domain::Process(1));
+        assert_eq!(w.check(error, owner, Mode::RepeatedSharing), Ok(()));
     }
 
     #[test]
@@ -1364,41 +1608,61 @@ mod tests {
     }
 
     #[test]
-    fn deep_and_wide_values_with_identity_references_hit_the_limits() {
-        // Each chain embeds an identity reference (an object of the shared domain, admissible)
-        // at its bottom, so no value of it is reference-free and the walk bounds it (ADR-016 §2:
-        // `MAX_DEPTH` and `MAX_NODES` keep bounding values with identity references).
+    fn a_value_with_identity_references_has_no_limit() {
+        // §1.4: neither the nesting of a value nor the number of its parts refuses it, nor the
+        // paths that reach them; each part is looked at once (F-34.3-360). Every value here embeds
+        // an identity reference at its bottom, so that none is reference-free and the walk judges
+        // it.
         let mut w = World::with_words(1 << 22, 1 << 23);
         let shared = w.object(THING, Tag(IMAGE_SHARED_TAG), &[]);
-        let mut chain = w.value(&[shared]);
-        for _ in 0..(MAX_DEPTH + 2) {
-            chain = w.value(&[chain]);
+        let tag_a = w.tag_a();
+        let owned = w.object(THING, tag_a, &[]);
+        let refused = Err(Violation::ProcessOwned { tag: tag_a });
+        for (bottom, verdict) in [(shared, Ok(())), (owned, refused)] {
+            let mut chain = w.value(&[bottom]);
+            for _ in 0..100_000 {
+                chain = w.value(&[chain]);
+            }
+            assert!(!w.heap.is_reference_free(chain));
+            assert_eq!(w.shared(chain), verdict);
+            // 200 levels of eight parts each, every one the level below: 8^200 paths.
+            let mut level = vec![w.value(&[bottom]); 8];
+            for _ in 0..200 {
+                level = (0..8).map(|_| w.value(&level)).collect();
+            }
+            let root = w.value(&level);
+            assert_eq!(w.shared(root), verdict);
+            let wide: Vec<Oop> = (0..100)
+                .map(|_| {
+                    let row: Vec<Oop> = (0..1000).map(|_| w.value(&[bottom])).collect();
+                    w.value(&row)
+                })
+                .collect();
+            let root = w.value(&wide);
+            assert_eq!(w.shared(root), verdict);
         }
-        assert!(!w.heap.is_reference_free(chain));
-        assert_eq!(w.shared(chain), Err(Violation::TooDeep));
-        let mut shallow = w.value(&[shared]);
-        for _ in 0..(MAX_DEPTH / 2) {
-            shallow = w.value(&[shallow]);
+    }
+
+    #[test]
+    fn the_identity_objects_of_a_unit_are_bounded_not_their_nesting() {
+        let mut w = World::with_words(1 << 21, 1 << 22);
+        let tag_a = w.tag_a();
+        let transfer = Recipient::Transfer {
+            unit: w.a,
+            recipient: Domain::Process(2),
+        };
+        // A linked list of the unit's own objects, each holding the one before in a value.
+        let mut list = w.object(THING, tag_a, &[]);
+        for _ in 1..MAX_OBJECTS {
+            let link = w.value(&[list]);
+            list = w.object(THING, tag_a, &[link]);
         }
-        assert_eq!(w.shared(shallow), Ok(()));
-        // Sharing is visited once: a DAG of values is cheap and never TooDeep by node count.
-        let leaf = w.value(&[shared]);
-        let mut level = vec![leaf; 8];
-        for _ in 0..10 {
-            let next: Vec<Oop> = (0..8).map(|_| w.value(&level)).collect();
-            level = next;
-        }
-        let root = w.value(&level);
-        assert_eq!(w.shared(root), Ok(()));
-        // More distinct identity-bearing values than MAX_NODES: TooDeep by node count.
-        let wide: Vec<Oop> = (0..MAX_NODES / 1000 + 1)
-            .map(|_| {
-                let row: Vec<Oop> = (0..1000).map(|_| w.value(&[shared])).collect();
-                w.value(&row)
-            })
-            .collect();
-        let root = w.value(&wide);
-        assert_eq!(w.shared(root), Err(Violation::TooDeep));
+        assert_eq!(w.check(list, transfer, Mode::Transfer), Ok(()));
+        let longer = w.object(THING, tag_a, &[list]);
+        assert_eq!(
+            w.check(longer, transfer, Mode::Transfer),
+            Err(Violation::TooLarge)
+        );
     }
 
     #[test]
@@ -1409,7 +1673,7 @@ mod tests {
         let one = Oop::small_integer(1).unwrap();
         let nil = w.heap.nil();
         let mut deep = w.value(&[one, nil]);
-        for _ in 0..(MAX_DEPTH as usize * 100) {
+        for _ in 0..6400 {
             deep = w.value(&[deep, one]);
         }
         assert!(
@@ -1417,7 +1681,7 @@ mod tests {
             "completion marked every link"
         );
         let mut wide_parts = Vec::new();
-        for _ in 0..(MAX_NODES / 1000 + 1) {
+        for _ in 0..66 {
             let row: Vec<Oop> = (0..1000)
                 .map(|i| w.value(&[Oop::small_integer(i).unwrap()]))
                 .collect();
@@ -1446,7 +1710,7 @@ mod tests {
         }
         // As a part of a value with identity references, a reference-free value is neither
         // walked nor counted: the shallow identity-bearing root passes, its reference-free
-        // parts far beyond both bounds.
+        // parts, without being visited.
         let shared = w.object(THING, Tag(IMAGE_SHARED_TAG), &[]);
         let mixed = w.value(&[shared, deep, wide]);
         assert!(!w.heap.is_reference_free(mixed));
@@ -1931,6 +2195,136 @@ mod tests {
     }
 
     #[test]
+    fn a_protocol_class_passes_nothing_the_runtime_did_not_protect() {
+        // ADR-011 C.5, D.2 (§28.2, §8.11.1): an instance of a protocol class that a program made
+        // itself bears its owner's tag and crosses as any object of the owner's does; a read-only
+        // one is judged with what it holds.
+        let mut w = World::new();
+        let (tag_a, tag_b) = (w.tag_a(), w.tag_b());
+        let owned = w.object(THING, tag_a, &[]);
+        let refused = Err(Violation::ProcessOwned { tag: tag_a });
+        for protocol in [FUTURE, PROCESS] {
+            let imitation = w.object(protocol, tag_a, &[owned]);
+            let value = w.value(&[imitation]);
+            for recipient in [
+                Recipient::Child(Pid(9)),
+                Recipient::Actor(ActorId::new(2, 0)),
+                Recipient::Shared,
+                Recipient::Repeated,
+                Recipient::Owner(Domain::Process(2)),
+            ] {
+                assert_eq!(
+                    w.check(imitation, recipient, Mode::RepeatedSharing),
+                    refused
+                );
+                assert_eq!(w.check(value, recipient, Mode::RepeatedSharing), refused);
+            }
+            let own = Recipient::Owner(Domain::Process(1));
+            assert_eq!(w.check(imitation, own, Mode::RepeatedSharing), Ok(()));
+            let read_only = w.object(protocol, Tag::VALUE, &[owned]);
+            assert_eq!(w.shared(read_only), refused, "what it holds is judged");
+            let holds_nothing = w.object(protocol, Tag::VALUE, &[]);
+            assert_eq!(w.shared(holds_nothing), Ok(()));
+        }
+        // An envelope outside the unit stays behind with its owner; the runtime's own is read-only.
+        let publication = Recipient::Transfer {
+            unit: w.b,
+            recipient: Domain::Process(9),
+        };
+        let in_unit = w.object(THING, tag_b, &[]);
+        let envelope = w.object(RESULT, Tag::VALUE, &[in_unit]);
+        assert_eq!(w.check(envelope, publication, Mode::Transfer), Ok(()));
+        let imitation = w.object(RESULT, tag_a, &[in_unit]);
+        assert_eq!(w.check(imitation, publication, Mode::Transfer), refused);
+    }
+
+    #[test]
+    fn plans_and_offer_descriptions_pass_with_what_they_hold_and_live_offers_never() {
+        // ADR-041 F, H.1, J.5 (§19.12.6, §19.12.3, §19.12.9). The runtime makes a plan and a
+        // description read-only, so rule 2 judges each argument and lets the classes and schemas of
+        // the selectors pass; a program's own object of the class bears its owner's tag.
+        let mut w = World::new();
+        let (tag_a, tag_b) = (w.tag_a(), w.tag_b());
+        let one = Oop::small_integer(1).unwrap();
+        let owned = w.object(THING, tag_a, &[]);
+        let task = w.object(TASK, Tag::RUNTIME, &[]);
+        let future = w.object(FUTURE, Tag::RUNTIME, &[owned]);
+        let shared = w.object(THING, Tag(IMAGE_SHARED_TAG), &[]);
+        let class_object = w.class_objects[THING];
+        let schema = w.object(THING, Tag::VALUE, &[class_object, one]);
+        let plan = |w: &mut World, arguments: &[Oop]| {
+            let classes = w.object(ARRAY, Tag::VALUE, &[class_object, class_object]);
+            let arguments = w.object(ARRAY, Tag::VALUE, arguments);
+            let rows = [classes, class_object, schema, w.heap.nil()]
+                .map(|selector| w.object(ARRAY, Tag::VALUE, &[one, selector, one, arguments, one]));
+            let rows = w.object(ARRAY, Tag::VALUE, &rows);
+            w.object(ANSWER_PLAN, Tag::VALUE, &[rows])
+        };
+        let value = w.value(&[one, shared]);
+        let admissible = plan(&mut w, &[one, value, shared, future, class_object]);
+        let with_owned = plan(&mut w, &[one, owned]);
+        let with_task = plan(&mut w, &[task]);
+        let embedding = w.value(&[owned]);
+        let with_embedded = plan(&mut w, &[embedding]);
+        // Identity, summary, rows: read-only objects over values and class objects.
+        let identity = w.object(THING, Tag::VALUE, &[]);
+        let summary = w.object(THING, Tag::VALUE, &[class_object, one]);
+        let offered = w.object(ARRAY, Tag::VALUE, &[one, value]);
+        let description = w.object(THING, Tag::VALUE, &[identity, summary, offered]);
+        let live = w.object(LIVE_OFFER, Tag::RUNTIME, &[one, description]);
+        let live_in_value = w.value(&[live]);
+        let live_in_plan = plan(&mut w, &[live]);
+        let imitated_plan = w.object(ANSWER_PLAN, tag_a, &[one]);
+        let imitated_live = w.object(LIVE_OFFER, tag_a, &[one, description]);
+
+        let refused = Err(Violation::ProcessOwned { tag: tag_a });
+        let owner_bound = |i| Err(Violation::OwnerBound(class(i)));
+        let transfer = Recipient::Transfer {
+            unit: w.b,
+            recipient: Domain::Process(9),
+        };
+        for (recipient, mode) in [
+            (Recipient::Child(Pid(9)), Mode::RepeatedSharing),
+            (Recipient::Child(Pid(1)), Mode::RepeatedSharing),
+            (Recipient::Actor(ActorId::new(2, 0)), Mode::RepeatedSharing),
+            (Recipient::Shared, Mode::RepeatedSharing),
+            (Recipient::Repeated, Mode::RepeatedSharing),
+            (Recipient::Owner(Domain::Process(2)), Mode::RepeatedSharing),
+            (transfer, Mode::Transfer),
+        ] {
+            let check = |root| w.check(root, recipient, mode);
+            assert_eq!(check(admissible), Ok(()), "{recipient:?}");
+            assert_eq!(check(with_owned), refused, "{recipient:?}");
+            assert_eq!(check(with_embedded), refused, "{recipient:?}");
+            assert_eq!(check(with_task), owner_bound(TASK), "{recipient:?}");
+            assert_eq!(check(imitated_plan), refused, "{recipient:?}");
+            assert_eq!(check(description), Ok(()), "{recipient:?}");
+            for root in [live, live_in_value, live_in_plan, imitated_live] {
+                assert_eq!(check(root), owner_bound(LIVE_OFFER), "{recipient:?}");
+            }
+        }
+        // An argument of the unit moves with it, as from every read-only object.
+        let in_unit = w.object(THING, tag_b, &[]);
+        let moving = plan(&mut w, &[in_unit]);
+        assert_eq!(w.check(moving, transfer, Mode::Transfer), Ok(()));
+        // At an abort boundary the receiving domain keeps its own argument (§19.4); a plan that
+        // the attempt made is discarded with it (§19.5).
+        let attempt = AttemptId(7);
+        w.heap.begin_attempt(WorkerId(0), attempt);
+        let made_inside = plan(&mut w, &[one]);
+        w.heap.end_attempt(WorkerId(0), attempt).unwrap();
+        let abort = Recipient::AbortBoundary {
+            attempt,
+            receiving: Domain::Process(1),
+        };
+        let check = |root| w.check(root, abort, Mode::RepeatedSharing);
+        assert_eq!(check(with_owned), Ok(()));
+        assert_eq!(check(description), Ok(()));
+        assert_eq!(check(made_inside), Err(Violation::DiscardedAllocation));
+        assert_eq!(check(live), owner_bound(LIVE_OFFER));
+    }
+
+    #[test]
     fn an_abort_boundary_refuses_the_attempts_allocations_and_admits_the_receivers_own() {
         // ADR-019 L.3 (§19.4–19.5, §6.9.10): against the chunks of the aborted attempt, an
         // identity object it allocated fails whatever its class — a protocol object, a read-only
@@ -1944,14 +2338,14 @@ mod tests {
         let one = Oop::small_integer(1).unwrap();
         let before = w.object(THING, tag_a, &[Oop::NULL]);
         let theirs = w.object(THING, tag_b, &[]);
-        let future_before = w.object(FUTURE, tag_a, &[]);
+        let future_before = w.object(FUTURE, Tag::RUNTIME, &[]);
         let block_before = w.object(CLOSURE, tag_a, &[]);
         let context_before = w.object(CONTEXT, tag_a, &[]);
         let value_before = w.value(&[one, before]);
         let attempt = AttemptId(7);
         w.heap.begin_attempt(WorkerId(0), attempt);
         let inside = w.object(THING, tag_a, &[]);
-        let future_inside = w.object(FUTURE, tag_a, &[]);
+        let future_inside = w.object(FUTURE, Tag::RUNTIME, &[]);
         let read_only_inside = w.object(ARRAY, Tag::VALUE, &[one]);
         let value_inside = w.value(&[one, one]);
         let embedding_inside = w.value(&[one, inside]);

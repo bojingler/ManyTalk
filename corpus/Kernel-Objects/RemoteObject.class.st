@@ -9,7 +9,8 @@ remoteForward:arguments:to: (ADR-T01 D.1-D.3).
 
 I declare no #kind: my subclasses are identity objects, physically, while the hierarchy says that
 a remote object is neither a value nor an ordinary identity object. So I inherit Object's protocol
-alone and define isValue, isRemote (false: a resident is the object itself; a stand-in answers
+alone and define the defaults of = and hash, as IdentityObject does (§1.7.4: Object has neither),
+isValue, isRemote (false: a resident is the object itself; a stand-in answers
 true from RemoteStandIn's protocol), copy and deepCopy myself — a resident is copied and
 deep-copied as an identity object is (D174 (3) as D180 amends it), so deepCopyIn:, deepCopyInto:
 and deepCopySlotsIn: repeat IdentityObject's —, none of the rest of what IdentityObject adds
@@ -65,6 +66,24 @@ RemoteObject class >> remoteCopyOf: aStandIn mode: aSymbol in: copies [
 	^ RemoteRouteMissing signalFor: self selector: (aSymbol == #level1
 			ifTrue: [ #level1Copy ]
 			ifFalse: [ #deepCopy ])
+]
+
+{ #category : #comparing }
+RemoteObject >> = anObject [
+	"The default equality of two residents: identity, as IdentityObject's (§1.7.4; ADR-T01 B.4). A
+	subclass that overrides me overrides hash too. Sent only with an identity object: = with a value
+	is false, and ~= is the negation of my answer, both the runtime's. A stand-in has no = of its
+	own: it goes to the home."
+	<primitive: #semanticEqual>
+	self primitiveFailed
+]
+
+{ #category : #comparing }
+RemoteObject >> hash [
+	"The default hash: the definitive identity hash (§2.2), which a resident's OID gives (ADR-T01
+	B.4). Equal objects answer equal hashes, so a subclass that overrides = overrides me."
+	<primitive: #semanticHash>
+	self primitiveFailed
 ]
 
 { #category : #testing }

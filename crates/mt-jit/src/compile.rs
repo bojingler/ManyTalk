@@ -1325,7 +1325,8 @@ impl Cx {
                 // administrator's decision D190 nil is not identical to any other immediate or
                 // reference (no class answers `==` itself, no second `UndefinedObject` exists:
                 // ADR-036's notes of slice WS-K93). A deferred word, the null word, or a reference
-                // paired with anything but nil goes to the helper, which asks `identityEqual`.
+                // paired with anything but nil goes to the helper, which asks
+                // `Interpreter::identical`.
                 let same = a.label();
                 a.cmp(R(0), R(1));
                 a.b_cond(Cond::Eq, same);

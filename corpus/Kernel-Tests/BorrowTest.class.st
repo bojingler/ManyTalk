@@ -156,10 +156,10 @@ BorrowTest >> testGrantsAndLeaseDiagnosticsAnswerTheLiveOnes [
 	is lent —; the diagnostics list the live leases and the ledger counts them."
 	| region counts |
 	region := OwnedRegion create.
-	self assert: #() equals: region grants asArray.
+	self assert: #() asArray equals: region grants asArray.
 	self assert: (RuntimeDiagnostics leases isKindOf: Array).
 	counts := RuntimeDiagnostics ledgerCounts.
-	self assert: 15 equals: counts size.
+	self assert: 17 equals: counts size.
 	self assert: RuntimeDiagnostics leases size equals: (counts at: 11).
 	self assert: (counts at: 12) > 0
 ]
@@ -398,7 +398,7 @@ BorrowTest >> testAWaitingWriteOfAStorageLentOnWaitsForTheOuterReturn [
 				log at: 1 put: seen ]
 			under: (BorrowRequest exclusive: control footprint delegation: #partition) ].
 	[ (BorrowTest arrivalsAt: #waiterWrote) = 2 ] whileFalse: [ Processor yield ].
-	self assert: #(#inner #ok #ok) equals: ((1 to: 3) collect: [ :i | log at: i ]) asArray.
+	self assert: #(#inner #ok #ok) asArray equals: ((1 to: 3) collect: [ :i | log at: i ]) asArray.
 	self assert: #second equals: (storage at: 1)
 ]
 

@@ -52,7 +52,7 @@ TesseraObjectsTest >> testAGraphRoundTrips [
 	self deny: copiedStock == stock.
 	self assert: copiedStock count equals: 5.
 	self assert: copiedStock label equals: 'widgets'.
-	self assert: copiedStock history asArray equals: #(3 2).
+	self assert: copiedStock history asArray equals: #(3 2) asArray.
 	self assert: (copiedStock prices at: #chf) equals: 12.
 	self assert: (copiedStock tags includes: #new).
 	self assert: (copiedStock tags includes: 7).

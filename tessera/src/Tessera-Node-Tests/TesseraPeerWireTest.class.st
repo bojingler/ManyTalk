@@ -55,7 +55,7 @@ TesseraPeerWireTest >> testEveryMessageComesBackAsItWent [
 	copy := { #[1 2 3]. 5. #[9 9 9 9 9 9 9 9 9 9 9 9 9 9 9 9] }.
 	other := { #[1 2 4]. 7. #[8 8 8 8 8 8 8 8 8 8 8 8 8 8 8 8] }.
 	sum := #[7 7 7 7 7 7 7 7 7 7 7 7 7 7 7 7].
-	messages := { #(#requestVote 3 1 5 2). #(#vote 3 2 true). #(#vote 3 2 false). #(#preVote 4 1 5 2). #(#preVoted 3 2 4 true). { #append. 3. 1. 4. 2. { self entry: 5. self entry: 6 }. 4 }. #(#append 3 1 0 0 #() 0). { #appended. 3. 2. true. 6. { copy }. 4 }. { #appended. 3. 2. true. 6. { copy. other }. 6 }. #(#appended 3 2 false 0 #() 9). { #snapshot. 3. 1. 9. 2. { { #[1 2 3]. 9. sum. #[4 5 6 7] } } }. { #snapshot. 3. 1. 9. 2. { { #[1 2 3]. 9. sum. #[4 5 6 7] }. { #[1 2 4]. 11. sum. #[8] } } } }.
+	messages := { #(#requestVote 3 1 5 2). #(#vote 3 2 true). #(#vote 3 2 false). #(#preVote 4 1 5 2). #(#preVoted 3 2 4 true). { #append. 3. 1. 4. 2. { self entry: 5. self entry: 6 }. 4 }. { #append. 3. 1. 0. 0. Array new: 0. 0 }. { #appended. 3. 2. true. 6. { copy }. 4 }. { #appended. 3. 2. true. 6. { copy. other }. 6 }. { #appended. 3. 2. false. 0. Array new: 0. 9 }. { #snapshot. 3. 1. 9. 2. { { #[1 2 3]. 9. sum. #[4 5 6 7] } } }. { #snapshot. 3. 1. 9. 2. { { #[1 2 3]. 9. sum. #[4 5 6 7] }. { #[1 2 4]. 11. sum. #[8] } } } }.
 	messages do: [ :each | | back |
 		back := TesseraPeerWire messageOf: (TesseraPeerWire bytesOf: each).
 		self assert: back size equals: each size.

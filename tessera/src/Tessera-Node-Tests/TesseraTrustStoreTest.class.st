@@ -233,18 +233,18 @@ TesseraTrustStoreTest >> testTheAuthoritysCredentialsStandUntilTheFloorPassesThe
 	self live: store.
 	issuer := store trust issuer.
 	epochs := [ :its | (its trust authorities collect: [ :each | each epoch ]) asArray ].
-	self assert: (epochs value: store) equals: #(4).
+	self assert: (epochs value: store) equals: #(4) asArray.
 	self assert: (store trust takeAuthority: (self authorityOfEpoch: 5) issuer: issuer).
 	self deny: (store trust takeAuthority: (self authorityOfEpoch: 5) issuer: issuer).
-	self assert: (epochs value: store) equals: #(5 4).
+	self assert: (epochs value: store) equals: #(5 4) asArray.
 	disk powerLoss.
-	self assert: (epochs value: (self storeOn: disk)) equals: #(5 4).
+	self assert: (epochs value: (self storeOn: disk)) equals: #(5 4) asArray.
 	self should: [ store trust takeAuthority: (self credentialOfEpoch: 5) issuer: issuer ] raise: TesseraTrustRefused.
 	self should: [ store trust takeAuthority: (self authorityOfEpoch: 3) issuer: issuer ] raise: TesseraTrustRefused.
 	store trust meetFloor: (self floor: 9 epoch: 5 revoked: #()) issuer: issuer.
-	self assert: (epochs value: store) equals: #(5).
+	self assert: (epochs value: store) equals: #(5) asArray.
 	disk powerLoss.
-	self assert: (epochs value: (self storeOn: disk)) equals: #(5).
+	self assert: (epochs value: (self storeOn: disk)) equals: #(5) asArray.
 	store trust meetFloor: (self floor: 10 epoch: 5 revoked: { store trust authorities first identity }) issuer: issuer.
 	self assert: (epochs value: store) isEmpty.
 	self assert: (epochs value: (self storeOn: disk)) isEmpty
@@ -307,7 +307,7 @@ TesseraTrustStoreTest >> testARotationIsKeptWithItsOrder [
 	self deny: again isRotating.
 	self assert: again keyToEnroll equals: 'node-1.4'.
 	again := TesseraTrustStore on: journal suite: self suite.
-	self assert: { again isRotating. again isAnswered: order. again isAnswered: other } equals: #(false true true)
+	self assert: { again isRotating. again isAnswered: order. again isAnswered: other } equals: #(false true true) asArray
 ]
 
 { #category : #tests }

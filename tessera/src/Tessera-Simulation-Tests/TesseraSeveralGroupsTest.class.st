@@ -131,7 +131,7 @@ TesseraSeveralGroupsTest >> testAFetchALaggingSupplierDeclinesGoesToAnotherSuppl
 	self assert: lagging equals: (suppliers at: 2).
 	self deny: (suppliers at: 3) = lagging description: 'the lagging replica was asked again: ' , suppliers printString.
 	report := (((world request: #homeOf:home: with: (self leaderOfGroup: 2) with: second home) observation value) request: #requesterReport) observation value.
-	self assert: #(1 1 0) equals: report
+	self assert: #(1 1 0) asArray equals: report
 ]
 
 { #category : #tests }
@@ -280,7 +280,7 @@ TesseraSeveralGroupsTest >> testAnAnswerJustBeforeTheDeadlineIsKeptAndStagedAgai
 	self assert: (response notNil and: [ response isCommitted ]) description: 'not committed in the attempt: ' , response printString.
 	self assert: response result equals: 6.
 	holds := self askSecondGroupHome: second home selector: #placeHolds.
-	self assert: #(#answerKept #staged) equals: (holds collect: [ :each | each at: 6 ]) asArray.
+	self assert: #(#answerKept #staged) asArray equals: (holds collect: [ :each | each at: 6 ]) asArray.
 	suppliers := ((self ask: #fetchLog) select: [ :each | (each at: 2) = #fetch and: [ (each at: 5) = catalogue oid and: [ (each at: 6) > 0 ] ] ]) collect: [ :each | (each at: 4) first ].
 	self assert: { lagging. lagging. next. lagging. next } equals: suppliers asArray.
 	report := self askSecondGroupHome: second home selector: #requesterReport.

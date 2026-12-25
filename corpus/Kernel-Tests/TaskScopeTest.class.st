@@ -1,13 +1,14 @@
 "The kernel's tests of task scopes (spec §10, §8.6–8.10, §27.6.4–27.6.7; ADR-018 E, D.5; WS-F3):
 forks, the join and its delivery — the scope, a ScopeFailure by position, outcome-mediated
-cancellation —, scoped results before and after settlement, the exit protocol of §10.8 — the
+cancellation —, the exit protocol of §10.8 — the
 children settled before run: answers, a body's Error turned into a ScopeFailure with that cause
 below the boundary, a caught join failure not signalled again, repeated joins over the identical
-failures —, the cancellation linkage of E.4 (a failure cancels the unfinished siblings, the
-owner's cancellation reaches the children before the owner settles), the scope state after exit,
-the owner-bound handle, the inherited bindings of E.9 and the injection rows 1, 2 and 7 of
-§27.6.10 (skipped without the cargo feature fault-injection). The conformance rows these shapes
-serve live in Conformance-Structured and Conformance-Exhaustion."
+failures —, the owner's cancel beside a body failure and beside its own cancellation
+(§10.8), the scope's state, condition and recorded outcome before and after exit (§10.9), the
+owner-bound handle, the inherited bindings of E.9 and the injection rows 1, 2 and 7 of §27.6.10
+(skipped without the cargo feature fault-injection). The conformance rows these shapes serve live
+in Conformance-Structured and Conformance-Exhaustion; a result read before the join, and the owner's
+cancellation reaching the children first, are tested there alone (F-34.3-210, F-34.3-012)."
 Class {
 	#name : #TaskScopeTest,
 	#superclass : #TestCase,
@@ -84,32 +85,6 @@ TaskScopeTest >> testRunAnswersOnlyAfterItsChildrenSettled [
 ]
 
 { #category : #tests }
-TaskScopeTest >> testAResultIsObservedOnceItsForkHasSettled [
-	"§10.3 as revised on 2026-10-19, E.7 as amended: a result request waits for its fork, not for
-	the scope; state and isSettled tell without waiting; the scope stays open to further forks."
-	| flag |
-	flag := SharedStorage size: 1 initial: 0.
-	TaskScope run: [ :scope |
-		| waiting quick answer later |
-		waiting := scope fork: [ [ (flag at: 1) = 0 ] whileTrue: [ Processor yield ]. #waited ].
-		quick := scope fork: [ 1 ].
-		answer := quick value.
-		self assert: 1 equals: answer.
-		self assert: quick outcome isSucceeded.
-		self assert: quick isSettled.
-		self assert: #completed equals: quick state.
-		self deny: waiting isSettled.
-		self assert: #pending equals: waiting state.
-		later := scope fork: [ answer + 1 ].
-		self assert: 2 equals: later value.
-		flag at: 1 put: 1.
-		self assert: #waited equals: waiting value.
-		scope join.
-		self assert: 1 equals: quick value.
-		self assert: 1 equals: quick outcome result ]
-]
-
-{ #category : #tests }
 TaskScopeTest >> testAChildFailureIsDeliveredByTheJoinByPosition [
 	"§10.5, §10.7, D.5: a ScopeFailure carrying the child failures ordered by fork position,
 	1-based: the second fork is position 2."
@@ -121,7 +96,7 @@ TaskScopeTest >> testAChildFailureIsDeliveredByTheJoinByPosition [
 	self assert: failure class == ScopeFailure.
 	self assert: #scope equals: failure kind.
 	self assert: 1 equals: failure failures size.
-	self assert: #(2) equals: failure positions.
+	self assert: #(2) asArray equals: failure positions.
 	self assert: #ZeroDivide equals: failure failures first className.
 	self assert: failure cause isNil.
 	self assert: failure operationFailures isEmpty.
@@ -296,7 +271,7 @@ TaskScopeTest >> testForkAllAnswersTheResultsInOrder [
 		results := scope forkAll: { [ 1 ]. [ 2 ]. [ 3 ] }.
 		scope join.
 		results collect: [ :r | r value ] ].
-	self assert: #(1 2 3) equals: values
+	self assert: #(1 2 3) asArray equals: values
 ]
 
 { #category : #tests }
@@ -312,49 +287,76 @@ TaskScopeTest >> testAForkBlockMayTakeItsChildAuthority [
 ]
 
 { #category : #tests }
-TaskScopeTest >> testASiblingFailureCancelsTheUnfinishedChildren [
-	"§10.5, E.4: a child failure requests the cancellation of the unfinished children; their
-	cleanups run and they settle before the join delivers; the failure keeps the cancellation."
-	| log answer |
-	log := SharedStorage size: 2 initial: nil.
-	answer := TaskScope run: [ :scope |
-		| waiting failure |
-		waiting := scope fork: [
-			[ log at: 2 put: #waiting. Checkpoint await: #neverArrivesInTaskScopeTest ]
-				ensure: [ log at: 1 put: #cleanedUp ] ].
-		scope fork: [ [ (log at: 2) isNil ] whileTrue: [ Processor yield ]. 1 / 0 ].
-		failure := [ scope join. nil ] on: ScopeFailure do: [ :f | f return: f ].
-		{ failure. waiting outcome } ].
-	self assert: 1 equals: answer first failures size.
-	self assert: answer first cancellation notNil.
-	self assert: answer last isCancelled.
-	self assert: #cleanedUp equals: (log at: 1)
+TaskScopeTest >> testABodyFailureAfterTheOwnersCancelIsSignalled [
+	"§10.8's table, 'Failure B, any': the owner's cancellation of its scope hides no failure of
+	the body. The scope failure's cause is the body's error; it names no child, for the
+	cancelled one is no failure, and keeps the cancellation information (§8.9)."
+	| failure |
+	failure := [ TaskScope run: [ :scope |
+			scope fork: [ 1 ].
+			scope cancel.
+			1 / 0 ] ]
+		on: ScopeFailure
+		do: [ :f | f return: f ].
+	self assert: (failure cause isKindOf: ZeroDivide).
+	self assert: failure failures isEmpty.
+	self assert: failure cancellation notNil
 ]
 
 { #category : #tests }
-TaskScopeTest >> testTheOwnersCancellationReachesTheChildrenFirst [
-	"F-34.3-012's shape (§8.6, §10.7, E.5): the owner's task cancelled while its scope joins:
-	the join accepts the cancellation, the child is cancelled and its cleanup runs before the
-	owner's outcome is established."
-	| log task outcome |
+TaskScopeTest >> testAnOwnerCancelledInTheBodyEndsWhateverItsScopeRecorded [
+	"§10.8's table, 'Accepted cancellation, cancelled by its owner': the owner cancels its scope
+	and is then cancelled itself, in the body. The exit settles the child and delivers the
+	owner's own cancellation."
+	| log task |
 	log := SharedStorage size: 2 initial: nil.
 	task := Task execute: [
 		TaskScope run: [ :scope |
-			scope fork: [
-				[ log at: 2 put: #started. Checkpoint await: #neverArrivesForTheChild ]
-					ensure: [ log at: 1 put: #childCleanedUp ] ].
-			scope join ] ].
-	self waitFor: log at: 2.
+			scope fork: [ 1 ].
+			scope cancel.
+			log at: 1 put: #cancelledTheScope.
+			[ true ] whileTrue: [ Processor yield ] ].
+		log at: 2 put: #afterTheScope ].
+	self waitFor: log at: 1.
 	task cancel.
-	outcome := task observation awaitOutcome.
-	self assert: outcome isCancelled.
-	self assert: #childCleanedUp equals: (log at: 1)
+	self assert: task observation awaitOutcome isCancelled.
+	self assert: (log at: 2) isNil
+]
+
+{ #category : #tests }
+TaskScopeTest >> testTheOwnerInspectsTheConditionAndTheRecordedOutcome [
+	"§10.9: whether the scope carries the scope-cancellation condition, and its recorded outcome,
+	before the scope settles, after it and after its exit. Asking delivers nothing (§10.7): the
+	failure is still signalled by the exit."
+	| var theScope failure |
+	TaskScope run: [ :scope |
+		theScope := scope.
+		scope fork: [ 1 ].
+		self deny: scope isCancelled.
+		self assert: scope recordedOutcome isNil.
+		scope join.
+		self deny: scope isCancelled.
+		self assert: #successful equals: scope recordedOutcome ].
+	self deny: theScope isCancelled.
+	self assert: #successful equals: theScope recordedOutcome.
+	failure := [ TaskScope run: [ :scope |
+			theScope := scope.
+			(scope fork: [ 1 / 0 ]) outcome.
+			self assert: scope isCancelled.
+			self assert: scope recordedOutcome isNil ] ]
+		on: ScopeFailure
+		do: [ :f | f return: f ].
+	self assert: 1 equals: failure failures size.
+	self assert: theScope isCancelled.
+	self assert: #failed equals: theScope recordedOutcome
 ]
 
 { #category : #tests }
 TaskScopeTest >> testAJoinInsideACleanupLeavesTheRequestPending [
-	"E.5, §8.4: a join that began masked does not accept the owner's request; the scope's child
-	finishes, the join answers, and the request is delivered after the cleanup."
+	<conforms: 'F-34.3-682'>
+	"E.5, §8.4: a scope that a cleanup of the owner's cancellation opens has no request of its own;
+	the join, which began masked, accepts none. The scope's child finishes, the join answers, and
+	the owner ends as cancelled after the cleanup."
 	| log task outcome |
 	log := SharedStorage size: 2 initial: nil.
 	task := Task execute: [
@@ -362,9 +364,11 @@ TaskScopeTest >> testAJoinInsideACleanupLeavesTheRequestPending [
 			ensure: [
 				TaskScope run: [ :scope |
 					| child |
-					child := scope fork: [ 3 timesRepeat: [ Processor yield ]. #finished ].
-					scope join.
-					log at: 1 put: child value ] ] ].
+					child := scope fork: [
+						3 timesRepeat: [ Processor yield ].
+						Processor checkCancellation.
+						#finished ].
+					log at: 1 put: (scope join == scope ifTrue: [ child value ] ifFalse: [ #otherAnswer ]) ] ] ].
 	self waitFor: log at: 2.
 	task cancel.
 	outcome := task observation awaitOutcome.
@@ -386,7 +390,7 @@ TaskScopeTest >> testChildrenStartFromTheInheritableBindings [
 				scope fork: [ StructuredTestFixture binding value ] ].
 			scope join.
 			{ plain value. private value } ] ].
-	self assert: #(42 42) equals: answer.
+	self assert: #(42 42) asArray equals: answer.
 	answer := binding value: OrderedCollection new during: [
 		TaskScope run: [ :scope |
 			| result |

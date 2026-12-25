@@ -56,9 +56,12 @@ answers := Transaction atomic: [
                     storage at: 2 put: 99.
                     #updated ] ]
         under: disjointPlan ].
-answers = #(#denied #updated).       "true"
+answers = { #denied. #updated }.     "true"
 (storage at: 2) = 99.                "true"
 ```
+
+`answers` is a mutable Array, so it is compared with one: it equals no array literal, whatever it holds
+(§1.11; [what a program writes](array-literals.md)).
 
 Both grants are accepted at the collection's admission, before either callback begins, and a
 callback's grants return only at its establishment (ADR-020 H.2, I.6). C0 is established first, in

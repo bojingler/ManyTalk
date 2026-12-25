@@ -69,7 +69,7 @@ JsonTest >> testParsesArraysAndNesting [
 	parsed := Json parse: '[1, [2, 3], {"k": []}, "x"]'.
 	self assert: parsed size equals: 4.
 	self assert: (parsed at: 1) equals: 1.
-	self assert: (parsed at: 2) equals: #(2 3).
+	self assert: (parsed at: 2) equals: #(2 3) asArray.
 	self assert: ((parsed at: 3) at: 'k') size equals: 0.
 	self assert: (parsed at: 4) equals: 'x'.
 	self assert: (Json parse: '[]') size equals: 0.
@@ -120,9 +120,11 @@ JsonTest >> testRendersDictionaries [
 	dictionary at: 'id' put: 1.
 	self assert: (Json render: dictionary) equals: '{"id":1}'.
 	dictionary at: 'result' put: (Dictionary new at: 'printString' put: '7'; yourself).
-	dictionary at: 'list' put: #(1 2).
+	dictionary at: 'list' put: { 1. 2 }.
 	text := Json render: dictionary.
-	self assert: (Json parse: text) equals: dictionary
+	self assert: (Json parse: text) equals: dictionary.
+	"An array literal is rendered as the Array with its elements is; what is read back is an Array."
+	self assert: (Json render: #(1 (2 'x') nil)) equals: '[1,[2,"x"],null]'
 ]
 
 { #category : #tests }

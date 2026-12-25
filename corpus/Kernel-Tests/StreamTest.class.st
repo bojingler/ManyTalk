@@ -20,7 +20,7 @@ StreamTest >> testCollectIsLazy [
 	self assert: 0 equals: source position.
 	self assert: 10 equals: collected next.
 	self assert: 1 equals: source position.
-	self assert: #(20 30) equals: collected upToEnd.
+	self assert: #(20 30) asArray equals: collected upToEnd.
 	self assert: collected atEnd.
 	self assert: nil equals: collected next
 ]
@@ -35,7 +35,7 @@ StreamTest >> testSelectReadsAheadOnlyToTheNextMatch [
 	self assert: 2 equals: source position.
 	self assert: 2 equals: selected next.
 	self assert: 2 equals: source position.
-	self assert: #(4 6) equals: selected upToEnd.
+	self assert: #(4 6) asArray equals: selected upToEnd.
 	self assert: selected atEnd
 ]
 
@@ -44,23 +44,23 @@ StreamTest >> testPipelinesCompose [
 	| squares |
 	squares := ((ReadStream on: (1 to: 10)) select: [ :each | each even ]) collect: [ :each | each * each ].
 	self assert: squares isStream.
-	self assert: #(4 16 36 64 100) equals: squares upToEnd.
-	self assert: #(1 3) equals: ((ReadStream on: #(1 2 3 4)) reject: [ :each | each even ]) upToEnd
+	self assert: #(4 16 36 64 100) asArray equals: squares upToEnd.
+	self assert: #(1 3) asArray equals: ((ReadStream on: #(1 2 3 4)) reject: [ :each | each even ]) upToEnd
 ]
 
 { #category : #tests }
 StreamTest >> testReadProtocolOnTransformationStreams [
 	| stream |
 	stream := (ReadStream on: #(1 2 3 4 5 6 7)) collect: [ :each | each ].
-	self assert: #(1 2) equals: (stream next: 2).
+	self assert: #(1 2) asArray equals: (stream next: 2).
 	self assert: (stream peekFor: 3).
 	self deny: (stream peekFor: 3).
 	stream skip: 1.
-	self assert: #(5) equals: (stream upTo: 6).
-	self assert: #(7) equals: stream contents.
+	self assert: #(5) asArray equals: (stream upTo: 6).
+	self assert: #(7) asArray equals: stream contents.
 	self assert: stream atEnd.
-	self assert: #() equals: (stream next: 3).
-	self assert: #() equals: stream upToEnd
+	self assert: #() asArray equals: (stream next: 3).
+	self assert: #() asArray equals: stream upToEnd
 ]
 
 { #category : #tests }
@@ -70,7 +70,7 @@ StreamTest >> testContentsSpeciesFollowsTheSource [
 	self
 		assert: (Array with: $A with: $B)
 		equals: ((ReadStream on: 'ab') collect: [ :each | each asUppercase ]) upToEnd.
-	self assert: #(2 4) equals: ((ReadStream on: (1 to: 4)) select: [ :each | each even ]) upToEnd
+	self assert: #(2 4) asArray equals: ((ReadStream on: (1 to: 4)) select: [ :each | each even ]) upToEnd
 ]
 
 { #category : #tests }
@@ -78,10 +78,10 @@ StreamTest >> testDetectAndIncludesConsumeUpToTheMatch [
 	| var stream |
 	stream := ReadStream on: #(1 2 3 4 5).
 	self assert: 3 equals: (stream detect: [ :each | each > 2 ]).
-	self assert: #(4 5) equals: stream upToEnd.
+	self assert: #(4 5) asArray equals: stream upToEnd.
 	stream := ReadStream on: #(1 2 3).
 	self assert: (stream includes: 2).
-	self assert: #(3) equals: stream upToEnd.
+	self assert: #(3) asArray equals: stream upToEnd.
 	self assert: 0 equals: (stream count: [ :each | true ])
 ]
 
@@ -98,7 +98,7 @@ StreamTest >> testWriteStreamIsNotIterable [
 	self should: [ writer collect: [ :each | each ] ] raise: Error.
 	self should: [ writer select: [ :each | true ] ] raise: Error.
 	self should: [ writer reject: [ :each | true ] ] raise: Error.
-	self assert: #(1 2) equals: writer contents
+	self assert: #(1 2) asArray equals: writer contents
 ]
 
 { #category : #tests }
@@ -108,7 +108,7 @@ StreamTest >> testReadWriteStreamIsIterable [
 	stream nextPutAll: #(1 2 3); reset.
 	self assert: stream isIterable.
 	self assert: 2 equals: (stream detect: [ :each | each even ]).
-	self assert: #(3) equals: stream upToEnd
+	self assert: #(3) asArray equals: stream upToEnd
 ]
 
 { #category : #tests }

@@ -44,21 +44,21 @@ StructuredFailure >> kind [
 StructuredFailure >> failures [
 	"The retained child failures as FailureDescriptions (a minimal record as a #minimal one),
 	ordered by position (at most 16, §27.6.6)."
-	^ failures ifNil: [ #() ]
+	^ failures ifNil: [ Array new: 0 ]
 ]
 
 { #category : #accessing }
 StructuredFailure >> positions [
 	"The 1-based position of each retained child failure, parallel to failures: the n-th fork,
 	input n, the n-th tree node in left-to-right postorder."
-	^ positions ifNil: [ #() ]
+	^ positions ifNil: [ Array new: 0 ]
 ]
 
 { #category : #accessing }
 StructuredFailure >> operationFailures [
 	"The failures of the operation itself, apart from its children's (Companion §4.5), as
 	#minimal FailureDescriptions naming their reason (§27.6.4)."
-	^ operationFailures ifNil: [ #() ]
+	^ operationFailures ifNil: [ Array new: 0 ]
 ]
 
 { #category : #accessing }

@@ -1,6 +1,7 @@
 "Independent concurrency (spec §6.1, §8 incl. §8.11, §9; ADR-011): the observation handle
 Future, the owner-bound control handle Task, the bearer CancellationCapability, the read-only
-Outcome with its FailureDescription and CancellationDescription, IndependentFailure, and
+Outcome with its FailureDescription and CancellationDescription, LiveOffer, the handle of a pending
+restart offer, with the condition RestartOffered that delivers it (§19.12.9), IndependentFailure, and
 ProducerCancelled, the cancelled-producer condition value, join and claim signal (§9.3 as revised on
 2026-10-19). A block
 becomes an independent child through the childCreate primitive (BlockClosure >> future and its

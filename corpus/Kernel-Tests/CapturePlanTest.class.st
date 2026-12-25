@@ -75,7 +75,7 @@ CapturePlanTest >> testALiteralPlanIsBuiltOnce [
 	to it, hashing and printing alike, its names merged, a completed value in the literal frame —,
 	the same object at every evaluation, which the façades take as it is (asCapturePlan,
 	asIndependentPlan and asStructuredPlanFor: answer it), so no plan is built at the
-	establishment. A literal array anywhere else stays an Array, and so does one with an element
+	establishment. A literal array anywhere else stays a LiteralArray, and so does one with an element
 	that is not a Symbol, which the façade's conversion refuses as before."
 	| plans plan |
 	plans := (1 to: 2) collect: [ :each | self planUnder: #(counter total) ].
@@ -153,7 +153,7 @@ CapturePlanTest >> testEqualityIsOverTheSetOfNames [
 	self deny: #(a) asCapturePlan = #(a b) asCapturePlan.
 	self deny: #() asCapturePlan = self borrowingPlan.
 	self deny: self borrowingPlan = self allocatingPlan.
-	"A value is never equal to an identity object (§1.1): a plan is not its shorthand."
+	"Values of different classes are never equal (§1.1): a plan is not its shorthand."
 	self deny: #(a) asCapturePlan = #(a).
 	self deny: #(a) = #(a) asCapturePlan
 ]
@@ -172,8 +172,8 @@ CapturePlanTest >> testCompositionMergesNamesAndConcatenatesRequests [
 	requests := (CapturePlan snapshotting: #(a) borrowing: #(x) allocating: nil)
 		, (CapturePlan snapshotting: #(a b) borrowing: #(y) allocating: #(z)).
 	self assert: #(a b) equals: requests snapshotting.
-	self assert: #(x y) equals: requests borrowing.
-	self assert: #(z) equals: requests allocating.
+	self assert: #(x y) asArray equals: requests borrowing.
+	self assert: #(z) asArray equals: requests allocating.
 	self assert: requests hasRequests
 ]
 
@@ -260,15 +260,15 @@ CapturePlanTest >> testPlansComposedUnderASelectedLease [
 					answers := #(1 2)
 						parallelCollect: [ :i :each | (each allocationNamed: #growth) allocateDuring: [ buffer at: i * 2 put: i. i ] ]
 						under: composed.
-					log at: 3 put: answers = #(1 2).
+					log at: 3 put: answers = #(1 2) asArray.
 					log at: 4 put: ([ { AllocationRequest fromLease: growth named: #growth }. #assembled ]
 						on: BoundaryViolation
 						do: [ :e | e return: (e messageText includesSubstring: 'outside the lease selection') ]) ].
-				log at: 5 put: buffer = #(nil 1 nil 2).
+				log at: 5 put: buffer = #(nil 1 nil 2) asArray.
 				#done ]
 			under: (AllocationRequest into: region named: #growth).
 		scope join ].
-	self assert: #(true 1 true true true) equals: ((1 to: 5) collect: [ :i | log at: i ]) asArray
+	self assert: #(true 1 true true true) asArray equals: ((1 to: 5) collect: [ :i | log at: i ]) asArray
 ]
 
 { #category : #tests }
@@ -302,4 +302,31 @@ CapturePlanTest >> testIndependentOperationsTakeSnapshotEntriesOnly [
 	self assert: 2 equals: (Task execute: [ counter + 1 ] under: (CapturePlan build: [ :plan | plan snapshot: #counter ])) value.
 	self assert: 2 equals: ([ counter + 1 ] asSafeCallableUnder: #(counter) asCapturePlan) value.
 	self assert: 2 equals: ((Generator on: [ :yielder | yielder yield: counter + 1 ] under: #(counter)) inject: 0 into: [ :sum :each | sum + each ])
+]
+
+{ #category : #tests }
+CapturePlanTest >> testTheFacetsForRestartOffers [
+	"ADR-041 G: supervision is a facet like the others. It counts for equality and a composition keeps
+	it. An operation that creates a child takes it (§19.12.8), also where the child offers nothing; a
+	safe callable and a generator create none and refuse it before anything exists (§6.9.3)."
+	| supervised names |
+	names := #(total) asCapturePlan.
+	supervised := CapturePlan supervised.
+	self assert: supervised isSupervised.
+	self deny: supervised isEmpty.
+	self deny: supervised hasRequests.
+	self assert: supervised answering isNil.
+	self deny: names isSupervised.
+	self assert: supervised equals: CapturePlan supervised.
+	self deny: names , supervised = names.
+	self assert: names , supervised equals: supervised , names.
+	self assert: (names , supervised) printString equals: 'CapturePlan(#total supervised)'.
+	self assert: 1 equals: ([ 1 ] futureUnder: supervised) value.
+	self assert: 1 equals: (Task execute: [ 1 ] under: supervised) value.
+	self assert: { 1. 2 } equals: (#(1 2) parallelCollect: [ :each | each ] under: supervised).
+	self assert: 1 equals: (TaskScope run: [ :scope | (scope fork: [ 1 ] under: supervised) value ]).
+	self should: [ [ 1 ] asSafeCallableUnder: supervised ] raise: InvalidCapture.
+	self should: [ [ 1 ] privateSafeCallableUnder: supervised ] raise: InvalidCapture.
+	self should: [ Generator on: [ :yielder | yielder yield: 1 ] under: supervised ] raise: InvalidCapture.
+	self should: [ CapturePlan answering: #skip ] raise: InvalidArgument
 ]

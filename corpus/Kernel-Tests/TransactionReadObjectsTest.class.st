@@ -325,7 +325,7 @@ TransactionReadObjectsTest >> testFamiliesAreRefusedWhileRecording [
 				on: TransactionEffectError do: [ :e | e return: #refused ] }.
 		{ before. refusals } ].
 	self assert: 6 equals: (answer at: 1).
-	self assert: #(#refused #refused #refused #refused) equals: (answer at: 2).
+	self assert: #(#refused #refused #refused #refused) asArray equals: (answer at: 2).
 	self assert: 0 equals: (cell at: 1)
 ]
 
@@ -339,7 +339,7 @@ TransactionReadObjectsTest >> testInsideAMemberRecordReadsIsRefused [
 		#(1 2) parallelCollect: [ :x |
 			[ Transaction recordReads. x ]
 				on: TransactionEffectError do: [ :e | e return: #refused ] ] ].
-	self assert: #(#refused #refused) equals: answer
+	self assert: #(#refused #refused) asArray equals: answer
 ]
 
 { #category : #tests }

@@ -33,7 +33,7 @@ StackTest >> testDoGoesFromTheTopDown [
 	| stack |
 	stack := Stack new.
 	stack push: 1; push: 2; push: 3.
-	self assert: #(3 2 1) equals: stack asArray
+	self assert: #(3 2 1) asArray equals: stack asArray
 ]
 
 { #category : #tests }
@@ -43,7 +43,7 @@ StackTest >> testWithAllAndCollectKeepTheOrder [
 	self assert: 1 equals: stack top.
 	collected := stack collect: [ :each | each * 10 ].
 	self assert: Stack equals: collected class.
-	self assert: #(10 20 30) equals: collected asArray.
+	self assert: #(10 20 30) asArray equals: collected asArray.
 	self assert: 10 equals: collected pop
 ]
 
@@ -53,7 +53,7 @@ StackTest >> testRemoveAndCopy [
 	stack := Stack new.
 	stack push: 1; push: 2; push: 1.
 	stack remove: 1.
-	self assert: #(2 1) equals: stack asArray.
+	self assert: #(2 1) asArray equals: stack asArray.
 	copy := stack copy.
 	copy push: 9.
 	self assert: 2 equals: stack size.
@@ -69,5 +69,5 @@ StackTest >> testAnAbortedAttemptRollsBackThePushesAndPops [
 		stack pop.
 		stack push: 7; push: 8.
 		1 / 0 ] ] on: ZeroDivide do: [ :e | e return: nil ].
-	self assert: #(2 1) equals: stack asArray
+	self assert: #(2 1) asArray equals: stack asArray
 ]

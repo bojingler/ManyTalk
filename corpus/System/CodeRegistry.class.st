@@ -107,7 +107,7 @@ CodeRegistry >> registrationsOf: aDependentOrOwner [
 	"An owner's registrations counted by kind: a read-only Array of read-only { kind. count } pairs in CodeAspect kinds' order, the kinds it holds alone."
 	| named counts |
 	named := self entriesNamedBy: aDependentOrOwner.
-	named isEmpty ifTrue: [ ^ #() ].
+	named isEmpty ifTrue: [ ^ (Array new: 0) asReadOnlyCopy ].
 	counts := OrderedCollection new.
 	CodeAspect kinds do: [ :kind | | count |
 		count := named inject: 0 into: [ :sum :entry | sum + (entry aspects select: [ :each | each kind == kind ]) size ].

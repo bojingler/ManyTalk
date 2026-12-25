@@ -158,10 +158,11 @@ use mt_ledger::{
 use mt_process::attempt::{EntryCheckpoint, Labels};
 use mt_process::family::{Contribution, FrozenView, MemberOutcome, Slot, TxFamily, TxRoot};
 use mt_process::{
-    Attempt, ChildPhase, ExitTransfer, FrameKind, Marker, MemberLink, MemberMode, NativeKind,
-    Pending, Process, RetryWait, Termination, WaitReason,
+    Attempt, ChildPhase, ExitTransfer, Failed, FrameKind, Marker, MemberLink, MemberMode,
+    NativeKind, Pending, Process, RetryWait, Termination, WaitReason,
 };
 
+use crate::answer_plans::{self, ChildEntry};
 use crate::placeholders::global_names;
 use crate::primitives::{PrimCall, PrimResult};
 use crate::runtime::{rt_set_slot, rt_slot, small};
@@ -473,11 +474,11 @@ impl Interpreter {
         let Some(attempt) = process.attempt.as_deref_mut() else {
             return;
         };
-        let age = attempt.age;
+        let (age, discards) = (attempt.age, attempt.discards);
         let root = Arc::clone(
             attempt
                 .root
-                .get_or_insert_with(|| Arc::new(TxRoot::new(age))),
+                .get_or_insert_with(|| Arc::new(TxRoot::new(age).discarded(discards))),
         );
         let mut family = TxFamily::new(
             root,
@@ -596,7 +597,8 @@ impl Interpreter {
 
     /// Activates a member's corpus entry over the receiver and `nargs` arguments on top of its
     /// stack (`SafeCallable >> privateCallback:` and its siblings, `#callbackStarted` first; a
-    /// hand-built image without it enters the callable directly), above its `ChildBoundary`.
+    /// hand-built image without it enters the callable directly), above its `ChildBoundary`. With
+    /// an answer plan (§19.12.6) the first argument is the plan, and the entry carries it.
     fn activate_member_entry(
         &mut self,
         heap: &mut Heap,
@@ -604,6 +606,13 @@ impl Interpreter {
         nargs: usize,
     ) -> Result<(), VmError> {
         let callable = process.stack[process.stack.len() - nargs - 1];
+        let plan = process
+            .invocation
+            .and_then(|(scope, _)| self.operation(heap, scope))
+            .map_or(Oop::NULL, |op| op.view.plan);
+        if answer_plans::of_operation(self, heap, plan) != self.nil {
+            return self.activate_governed(heap, process, nargs, ChildEntry::Callback);
+        }
         let entry = match self.callback_entry_selector(heap, nargs) {
             Some(selector) => {
                 let class = self.class_of(heap, callable)?;
@@ -712,8 +721,8 @@ impl Interpreter {
         if process.frames[index].marker == Marker::AbortBoundary {
             let completed = match transfer {
                 ExitTransfer::Normal => self.complete_member_result(heap, process, index),
-                ExitTransfer::Pending(Pending::Terminate(Termination::Unhandled(exception))) => {
-                    self.complete_member_failure(heap, process, exception)
+                ExitTransfer::Pending(Pending::Terminate(Termination::Unhandled(failed))) => {
+                    self.complete_member_failure(heap, process, failed)
                 }
                 ExitTransfer::Pending(Pending::Terminate(Termination::Cancelled)) => {
                     Ok(Completed::Done(transfer))
@@ -780,7 +789,7 @@ impl Interpreter {
                 process.stack.truncate(operand_base);
                 let class = self.require_class(w::BOUNDARY_VIOLATION)?;
                 let exception = self.new_exception(heap, process, class, violation.describe())?;
-                self.complete_member_failure(heap, process, exception)
+                self.complete_member_failure(heap, process, exception.into())
             }
         }
     }
@@ -865,7 +874,7 @@ impl Interpreter {
         &mut self,
         heap: &mut Heap,
         process: &mut Process,
-        exception: Oop,
+        failed: Failed,
     ) -> Result<Completed, VmError> {
         let Some(hooks) = self.tx_hooks else {
             return Err(VmError::Layout(
@@ -882,7 +891,7 @@ impl Interpreter {
         if let Some(attempt) = process.attempt.as_deref_mut() {
             attempt.report = Some(report);
         }
-        let exported = (hooks.export)(self, heap, process, exception);
+        let exported = (hooks.export)(self, heap, process, failed);
         let _ = heap.end_attempt(worker, report);
         // A layout error ends the member fatally, and its rollback discards the report label.
         let exported = exported?;
@@ -895,10 +904,10 @@ impl Interpreter {
         }
         Ok(match exported {
             Export::Description { description, .. } => Completed::Done(ExitTransfer::Pending(
-                Pending::Terminate(Termination::Unhandled(description)),
+                Pending::Terminate(Termination::Unhandled(description.into())),
             )),
             Export::Minimal { minimal, .. } => Completed::Done(ExitTransfer::Pending(
-                Pending::Terminate(Termination::Unhandled(small(minimal.pack()))),
+                Pending::Terminate(Termination::Unhandled(small(minimal.pack()).into())),
             )),
             Export::Retry(conflict) => Completed::Step(self.member_conflict(
                 heap,
@@ -969,7 +978,8 @@ impl Interpreter {
                 process.stack.get(operand_base).copied().unwrap_or(self.nil),
                 None,
             ),
-            ExitTransfer::Pending(Pending::Terminate(Termination::Unhandled(held))) => {
+            ExitTransfer::Pending(Pending::Terminate(Termination::Unhandled(failed))) => {
+                let held = failed.exception;
                 match held.small_integer_value() {
                     Some(packed) => (
                         MemberOutcome::Failed,
@@ -1266,9 +1276,9 @@ impl Interpreter {
     /// Whether a member holding the acceptor's role may establish the contribution `c` at
     /// `position` itself (slice WS-A11.2), or must leave it to the owner: a success whose
     /// establishment touches nothing of the parent's record and no grant — no undo entries,
-    /// `afterCommit:` blocks, quota charges, deferred returns or temporary footprints, no open
-    /// layer, no report label, no lease its member holds —, which the owner's establishment would
-    /// append to the parent's record or return in the owner's name (D.4, I.6, H.7).
+    /// `afterCommit:` blocks, quota charges or temporary footprints, no open layer, no report
+    /// label, no lease its member holds —, which the owner's establishment would append to the
+    /// parent's record or return in the owner's name (D.4, I.6).
     fn member_may_establish(&self, family: &TxFamily, position: u32, c: &Contribution) -> bool {
         let r = &c.record;
         c.outcome == MemberOutcome::Succeeded
@@ -1276,7 +1286,6 @@ impl Interpreter {
             && r.undo.is_empty()
             && r.after_commit.is_empty()
             && r.quota.is_empty()
-            && r.deferred_returns.is_empty()
             && r.temporaries.is_empty()
             && r.local_grants.is_empty()
             && r.layers.is_empty()
@@ -1535,9 +1544,8 @@ impl Interpreter {
         process.attempt = Some(Box::new(record));
         process.txn = Some(id);
         process.authority.flush();
-        // ADR-020 E.1, H.3, H.7 (slice WS-A10.2): the position's leases again, as its
-        // materialisation gave them — a deferred return of the discarded execution dropped with
-        // it, the grants kept —, with empty caches.
+        // ADR-020 E.1, H.3 (slice WS-A10.2): the position's leases again, as its materialisation
+        // gave them — the grants kept —, with empty caches.
         process.authority.leases = self.member_leases(scope, position);
         process.authority.enter_transaction(family.root.age);
         self.attach_attempt(heap, process);
@@ -1636,7 +1644,9 @@ impl Interpreter {
     /// - **every other conflict** — a read of its own gone stale (E.1–E.2) — re-executes it: its
     ///   frames above its boundary dropped without their cleanups, its record rolled back
     ///   allocation-free (undo replayed, entry state and name restored, chunks discarded), then
-    ///   [`ChildPhase::Reexecute`].
+    ///   [`ChildPhase::Reexecute`] — unless conflicts have discarded so much of the transaction by
+    ///   now that it asks for the session's token, which it does at its retry point: then this one
+    ///   dooms it (§16.8.2; `Interpreter::member_discarded`).
     pub(crate) fn member_conflict(
         &mut self,
         heap: &mut Heap,
@@ -1657,10 +1667,22 @@ impl Interpreter {
         }) else {
             return Step::Error(VmError::Layout("a member's conflict without its record"));
         };
-        let doomed = root.as_deref().is_some_and(TxRoot::is_doomed)
+        let mut doomed = root.as_deref().is_some_and(TxRoot::is_doomed)
             || conflict == Some(Conflict::Doomed)
             || code_changed
             || wait != RetryWait::None;
+        // §16.8.2 (`crate::progress`): what discards the member's execution is named before its logs
+        // go, and discards the outermost attempt once its transaction has to ask for the token.
+        if doomed {
+            if wait == RetryWait::None {
+                self.blame_conflict(heap, process, conflict);
+            }
+        } else if conflict != Some(Conflict::Exhausted)
+            && let Some(root) = root.as_deref()
+            && let Some(attempt) = process.attempt.as_deref_mut()
+        {
+            doomed = self.member_discarded(heap, root, attempt, conflict);
+        }
         process.drop_frames_above(index);
         let operand_base = process.frames[index].operand_base();
         process.stack.truncate(operand_base);
@@ -2109,7 +2131,7 @@ impl Interpreter {
     /// registered as the scope's waiter before it looks at the slots once more, so that no
     /// hand-in's wake is lost. A doomed transaction abandons the operation (E.3). The join accepts
     /// its owner's cancellation as C when the owner was unmasked as it began (`accepts`), as M4's
-    /// does, and notes the acceptance in the attempt (E.5).
+    /// does; the owner's transfer begins there, noted in the attempt (E.5).
     pub fn run_acceptor(
         &mut self,
         heap: &mut Heap,
@@ -2128,13 +2150,14 @@ impl Interpreter {
                 "an acceptor's step without its family (ADR-020 D.1)",
             ));
         };
-        let mut c_now = false;
         if accepts && process.cancel.is_requested() && process.cancel.accept_in_join() {
-            if let Some(attempt) = process.attempt.as_deref_mut() {
-                attempt.accepted_request = true;
-            }
-            c_now = !self.cancel_structured(scope, CancelSource::OwnerAccepted);
+            process.begin_cancellation();
+            self.cancel_structured(scope, CancelSource::OwnerAccepted);
         }
+        // An acceptance is not undone (§8.9): a step that accepted may have ended at a hold, after
+        // the scope settled, and this one delivers what that one accepted. The transfer can only
+        // have begun in this join, which began unmasked: whatever a transfer runs is masked.
+        let c_now = accepts && process.cancel.is_under_way();
         // Slice WS-K29 (ADR-011 A.1, B.4): a step after a park at a checkpoint hold — at
         // `#scopeJoinParked` or one of the owner's arrivals — leaves the hold list first, since
         // the step may end the join without arriving there again: settled, or abandoned after a
@@ -2258,7 +2281,7 @@ impl Interpreter {
         scope: ScopeIdx,
         family: &Arc<TxFamily>,
         position: u32,
-        contribution: Box<Contribution>,
+        mut contribution: Box<Contribution>,
     ) -> Option<Step> {
         if contribution.outcome == MemberOutcome::Exhausted {
             return self.establish_exhaustion(heap, process, scope, family, position, contribution);
@@ -2281,6 +2304,8 @@ impl Interpreter {
                 |s, j| family.precedes(s, j, position),
             )
         };
+        let validation =
+            self.weigh_contribution(heap, &family.root, &mut contribution.record, validation);
         match validation {
             Validation::Valid => {
                 self.establish_member(heap, process, scope, family, position, *contribution)
@@ -2409,8 +2434,8 @@ impl Interpreter {
         };
         drop(record);
         // ADR-020 I.6, D.4 condition 5 (slice WS-A10.2): the member's grants return after the
-        // merge or the discard, before the outcome is recorded — a deferred return completing
-        // here (H.7) —, and its default allocation lease ends.
+        // merge or the discard, before the outcome is recorded, and its default allocation lease
+        // ends.
         self.return_member_grants(heap, process, scope, position);
         if let Some(pid) = member_pid {
             self.end_default_of(pid);

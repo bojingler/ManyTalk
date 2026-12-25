@@ -60,8 +60,8 @@ ClassDefinitionReaderTest >> testReadsAValueClassWithEveryHeaderKey [
 	self assert: definition superclassName equals: #ValueObject.
 	self assert: definition kind equals: #value.
 	self assert: definition type equals: #normal.
-	self assert: definition fields equals: #(#x #y).
-	self assert: definition equalityKey equals: #(#x).
+	self assert: definition fields equals: #(#x #y) asArray.
+	self assert: definition equalityKey equals: #(#x) asArray.
 	self assert: definition constraints equals: (Array with: #x -> #number with: #y -> #number).
 	self assert: (definition constraintFor: #y) equals: #number.
 	self assert: (definition constraintFor: #z) isNil.
@@ -71,7 +71,7 @@ ClassDefinitionReaderTest >> testReadsAValueClassWithEveryHeaderKey [
 	self assert: definition extra isEmpty.
 	self assert: definition isValueClass.
 	self deny: definition isExtension.
-	self assert: definition slotNames equals: #(#x #y).
+	self assert: definition slotNames equals: #(#x #y) asArray.
 	self assert: definition headerKind equals: #class.
 	self assert: definition isValue.
 	self assert: definition fields isReadOnly.
@@ -94,15 +94,15 @@ ClassDefinitionReaderTest >> testReadsAnIdentityClassWithVariablesAndShape [
 }'.
 	self assert: definition kind equals: #identity.
 	self assert: definition type equals: #variable.
-	self assert: definition instanceVariables equals: #(#entries #count).
-	self assert: definition classVariableNames equals: #(#Default).
+	self assert: definition instanceVariables equals: #(#entries #count) asArray.
+	self assert: definition classVariableNames equals: #(#Default) asArray.
 	self assert: definition classVariables first form equals: #constant.
 	self assert: definition classVariables first isConstant.
-	self assert: definition classInstanceVariableNames equals: #(#instanceCount).
+	self assert: definition classInstanceVariableNames equals: #(#instanceCount) asArray.
 	self assert: definition comment equals: 'Comment in the header.'.
 	self assert: definition fields isEmpty.
 	self assert: definition equalityKey isEmpty.
-	self assert: definition slotNames equals: #(#entries #count).
+	self assert: definition slotNames equals: #(#entries #count) asArray.
 	self assert: definition extra equals: (Array with: #package -> 'Kernel-Objects').
 	self assert: (definition extraAt: #package) equals: 'Kernel-Objects'.
 	self assert: (definition extraAt: #missing) isNil.
@@ -129,10 +129,10 @@ ClassDefinitionReaderTest >> testTheWeakShapesAreReadAndTheSubclassesOfTheWeakCl
 	ephemeron := self read: 'Class { #name : #E, #superclass : #IdentityObject, #type : #ephemeron, #instVars : [ ''key'', ''value'' ] }'.
 	self assert: ephemeron kind equals: #identity.
 	self assert: ephemeron type equals: #ephemeron.
-	self assert: ephemeron instanceVariables equals: #(#key #value).
+	self assert: ephemeron instanceVariables equals: #(#key #value) asArray.
 	named := self errorOf: 'Class { #name : #A, #superclass : #IdentityObject, #type : #weak, #instVars : [ ''strong'' ] }'.
 	self assert: named problem equals: ClassDefinitionReader weakInstanceVariablesMessage.
-	self assert: (Array with: named line with: named column) equals: #(1 7).
+	self assert: (Array with: named line with: named column) equals: #(1 7) asArray.
 	self assert: ClassDefinitionReader weakInstanceVariablesMessage
 		equals: '#type #weak takes no named instance variable, its own or inherited (ADR-023 A.6): every slot of a weak object is weak; keep strong state in a class that holds a WeakArray in an instance variable, as WeakIdentitySet does'.
 	self assertError: 'Class { #name : #A, #superclass : #ValueObject, #kind : #value, #type : #weak }'
@@ -165,15 +165,15 @@ ClassDefinitionReaderTest >> testReadsRootAbstractAndExceptionClasses [
 	self assert: root superclassName isNil.
 	self assert: root kind equals: #identity.
 	bytes := self read: 'Class { #name : #ByteArray, #superclass : #ValueSequence, #kind : #value, #domain : #bytes, #type : #variableByte }'.
-	self assert: (Array with: bytes kind with: bytes type with: bytes domain) equals: #(#value #variableByte #bytes).
+	self assert: (Array with: bytes kind with: bytes type with: bytes domain) equals: #(#value #variableByte #bytes) asArray.
 	self assert: bytes fields isEmpty.
 	self assert: bytes extra isEmpty.
 	self assertError: 'Class { #name : #A, #superclass : nil, #domain : #numeric }' mentions: '#domain is only allowed with #kind'.
 	abstract := self read: 'Class { #name : #ValueObject, #superclass : #Object, #kind : #abstract, #fields : [ #tag ] }'.
 	self assert: abstract kind equals: #abstract.
 	self assert: abstract isValueClass.
-	self assert: abstract fields equals: #(#tag).
-	self assert: abstract equalityKey equals: #(#tag).
+	self assert: abstract fields equals: #(#tag) asArray.
+	self assert: abstract equalityKey equals: #(#tag) asArray.
 	exception := self read: 'Class {
 	#name : #ValidationFailure,
 	#superclass : #Error,
@@ -184,6 +184,8 @@ ClassDefinitionReaderTest >> testReadsRootAbstractAndExceptionClasses [
 		#fields : { #code : #completedValue, #fieldName : #immutableText },
 		#omitting : { #workingObject : nil },
 		#causalLimit : 16,
+		#resumption : #scalar,
+		#summary : { #code : #typeTag },
 		#note : ''kept''
 	}
 }'.
@@ -191,10 +193,12 @@ ClassDefinitionReaderTest >> testReadsRootAbstractAndExceptionClasses [
 	self assert: schema tag equals: #ValidationFailure.
 	self assert: schema delivery equals: #typed.
 	self assert: schema fields equals: (Array with: #code -> #completedValue with: #fieldName -> #immutableText).
-	self assert: schema fieldNames equals: #(#code #fieldName).
+	self assert: schema fieldNames equals: #(#code #fieldName) asArray.
 	self assert: (schema kindOf: #code) equals: #completedValue.
 	self assert: schema omitting equals: (Array with: #workingObject -> nil).
 	self assert: schema causalLimit equals: 16.
+	self assert: schema resumption equals: #scalar.
+	self assert: schema summary equals: (Array with: #code -> #typeTag).
 	self assert: schema extra equals: (Array with: #note -> 'kept').
 	self assert: exception exportProjection isNil.
 	self assert: schema isValue.
@@ -226,11 +230,11 @@ ClassDefinitionReaderTest >> testReadsVarMarkersInClassSideDeclarations [
 	#classVars : [ ''Count'', ''var Armed'', #Plain, #''var  Quoted'', ''var'' ],
 	#classInstVars : [ ''var cache'', ''limit'' ]
 }'.
-	self assert: definition classVariableNames equals: #(#Count #Armed #Plain #Quoted #var).
-	self assert: definition classInstanceVariableNames equals: #(#cache #limit).
-	self assert: (definition classVariables collect: [ :each | each form ]) equals: #(#constant #var #constant #var #constant).
-	self assert: (definition classInstanceVariables collect: [ :each | each form ]) equals: #(#var #constant).
-	self assert: (definition classVariables collect: [ :each | each printString ]) equals: #('Count' 'var Armed' 'Plain' 'var Quoted' 'var').
+	self assert: definition classVariableNames equals: #(#Count #Armed #Plain #Quoted #var) asArray.
+	self assert: definition classInstanceVariableNames equals: #(#cache #limit) asArray.
+	self assert: (definition classVariables collect: [ :each | each form ]) equals: #(#constant #var #constant #var #constant) asArray.
+	self assert: (definition classInstanceVariables collect: [ :each | each form ]) equals: #(#var #constant) asArray.
+	self assert: (definition classVariables collect: [ :each | each printString ]) equals: #('Count' 'var Armed' 'Plain' 'var Quoted' 'var') asArray.
 	self assert: (definition declaresVar: #Armed).
 	self assert: (definition declaresVar: #cache).
 	self deny: (definition declaresVar: #Count).
@@ -265,6 +269,7 @@ ClassDefinitionReaderTest >> testReadsTheFormMarkersAndTheirRules [
 		''dynamic Current := nil'',
 		''once Default := [ self new ]'',
 		''local Count'',
+		''once Settings'',
 		''local Zero := 0'',
 		''dynamic Mode := #strict'',
 		''local Table := (Dictionary new: 4)'',
@@ -275,21 +280,21 @@ ClassDefinitionReaderTest >> testReadsTheFormMarkersAndTheirRules [
 		#''once  Lazy := [ "a ] comment" self name ]'' ],
 	#classInstVars : [ ''local tally := [ 0 ]'', ''dynamic mode'', ''var hits'', ''origin'' ]
 }'.
-	self assert: definition classVariableNames equals: #(#Cache #Current #Default #Count #Zero #Mode #Table #Negative #Shape #Bytes #Text #Lazy).
-	self assert: definition classInstanceVariableNames equals: #(#tally #mode #hits #origin).
-	self assert: (definition classVariables collect: [ :each | each form ]) equals: #(#local #dynamic #once #local #local #dynamic #local #local #local #local #local #once).
+	self assert: definition classVariableNames equals: #(#Cache #Current #Default #Count #Settings #Zero #Mode #Table #Negative #Shape #Bytes #Text #Lazy) asArray.
+	self assert: definition classInstanceVariableNames equals: #(#tally #mode #hits #origin) asArray.
+	self assert: (definition classVariables collect: [ :each | each form ]) equals: #(#local #dynamic #once #local #once #local #dynamic #local #local #local #local #local #once) asArray.
 	self assert: (definition classVariables collect: [ :each | each rule ])
-		equals: #('[ Dictionary new ]' 'nil' '[ self new ]' nil '0' '#strict' '(Dictionary new: 4)' '-1' '#(1 $] ''x'' (2 3))' '#[1 2 3]' '''a ] b''' '[ "a ] comment" self name ]').
-	self assert: (definition classInstanceVariables collect: [ :each | each form ]) equals: #(#local #dynamic #var #constant).
-	self assert: (definition classInstanceVariables collect: [ :each | each rule ]) equals: #('[ 0 ]' nil nil nil).
+		equals: #('[ Dictionary new ]' 'nil' '[ self new ]' nil nil '0' '#strict' '(Dictionary new: 4)' '-1' '#(1 $] ''x'' (2 3))' '#[1 2 3]' '''a ] b''' '[ "a ] comment" self name ]') asArray.
+	self assert: (definition classInstanceVariables collect: [ :each | each form ]) equals: #(#local #dynamic #var #constant) asArray.
+	self assert: (definition classInstanceVariables collect: [ :each | each rule ]) equals: #('[ 0 ]' nil nil nil) asArray.
 	self assert: definition classVariables first printString equals: 'local Cache := [ Dictionary new ]'.
 	self assert: (definition formOf: #tally) equals: #local.
 	self assert: (definition formOf: #origin) equals: #constant.
 	self assert: (definition formOf: #Missing) isNil.
 	self deny: (definition declaresVar: #Cache).
 	self assert: (definition declaresVar: #hits).
-	self assert: definition classSideForms first equals: #(#Cache #local).
-	self assert: (definition classSideForms collect: [ :each | each first ]) equals: #(#Cache #Current #Default #Count #Zero #Mode #Table #Negative #Shape #Bytes #Text #Lazy #tally #mode #hits)
+	self assert: definition classSideForms first equals: #(#Cache #local) asArray.
+	self assert: (definition classSideForms collect: [ :each | each first ]) equals: #(#Cache #Current #Default #Count #Settings #Zero #Mode #Table #Negative #Shape #Bytes #Text #Lazy #tally #mode #hits) asArray
 ]
 
 { #category : #tests }
@@ -301,7 +306,6 @@ ClassDefinitionReaderTest >> testRefusesWhatTheFormsCannotRead [
 	#(#('''Cache := [ 1 ]''' 'a rule needs a form')
 		#('''var Hits := 0''' 'a var cell takes no rule')
 		#('''dynamic Current := [ nil ]''' 'is its default value, not a block')
-		#('''once Default''' 'a once binding declares its rule')
 		#('''once Default := 3''' 'must be a block, evaluated in the reading process')
 		#('''local Cache := Transcript''' 'parenthesised expression, found "Transcript"')
 		#('''local Cache := Transcript foo''' 'write `(Transcript foo)`')
@@ -343,14 +347,14 @@ ClassDefinitionReaderTest >> testReadsTheClassicDeclarationString [
 	parse_class_side_entry) with the byte offsets of its name and rule."
 	| summary var entry |
 	summary := [ :text | (ClassDefinitionReader declarationsIn: text) collect: [ :each | each first printString ] ].
-	self assert: (summary value: 'Count var Armed') equals: #('Count' 'var Armed').
+	self assert: (summary value: 'Count var Armed') equals: #('Count' 'var Armed') asArray.
 	self assert: (summary value: '  var a
-	var  b c var') equals: #('var a' 'var b' 'c' 'var').
-	self assert: (summary value: 'var var') equals: #('var var').
-	self assert: (summary value: 'local once') equals: #('local once').
+	var  b c var') equals: #('var a' 'var b' 'c' 'var') asArray.
+	self assert: (summary value: 'var var') equals: #('var var') asArray.
+	self assert: (summary value: 'local once') equals: #('local once') asArray.
 	self
 		assert: (summary value: 'Count local Cache := [ Dictionary new ] var Armed dynamic Current := nil once Default := [ self new ] local Zero := 0')
-		equals: #('Count' 'local Cache := [ Dictionary new ]' 'var Armed' 'dynamic Current := nil' 'once Default := [ self new ]' 'local Zero := 0').
+		equals: #('Count' 'local Cache := [ Dictionary new ]' 'var Armed' 'dynamic Current := nil' 'once Default := [ self new ]' 'local Zero := 0') asArray.
 	self assert: (summary value: '') isEmpty.
 	self should: [ ClassDefinitionReader declarationsIn: 'a 2b' ] raise: ParseError.
 	self assert: ([ ClassDefinitionReader declarationsIn: 'a 2b' ] on: ParseError do: [ :e | e return: e problem ]) equals: '"2b" is not a variable name'.
@@ -418,14 +422,14 @@ Package { #name : #''Kernel-Values'', #requires : [ #''Kernel-Objects'', ''Kerne
 '.
 	self assert: record isReadOnly.
 	self assert: (record at: 1) equals: #'Kernel-Values'.
-	self assert: (record at: 2) equals: #(#'Kernel-Objects' #'Kernel-Numbers').
+	self assert: (record at: 2) equals: #(#'Kernel-Objects' #'Kernel-Numbers') asArray.
 	self assert: (record at: 2) isReadOnly.
 	self assert: (record at: 3) equals: 'Values of the kernel; "quoted" once.'.
 	self assert: (record at: 4) equals: #immutable.
 	self assert: (record at: 5) equals: #immutable.
-	self assert: ((record at: 6) collect: [ :each | each key ]) asArray equals: #(#globals #author).
+	self assert: ((record at: 6) collect: [ :each | each key ]) asArray equals: #(#globals #author) asArray.
 	record := ClassDefinitionReader readPackage: 'Package { #name : #P, #temporaries : #classic, #classVariables : ''classic'', #comment : ''c'' } "a trailing comment"'.
-	self assert: (record at: 2) equals: #().
+	self assert: (record at: 2) equals: #() asArray.
 	self assert: (record at: 3) equals: 'c'.
 	self assert: (record at: 4) equals: #classic.
 	self assert: (record at: 5) equals: #classic.
@@ -455,9 +459,9 @@ ClassDefinitionReaderTest >> testKeepsTheStonSubsetAsData [
 	definition := self read: 'Class { #name : #A, #superclass : nil, #a : [ 1, -2, ''it''''s'', #''q s'', #at:put:, nil, true, false, [ ], { } ], ''b'' : #c }'.
 	datum := definition extraAt: #a.
 	self assert: datum isReadOnly.
-	self assert: datum equals: { 1. -2. 'it''s'. #'q s'. #at:put:. nil. true. false. #(). #() }.
+	self assert: datum equals: { 1. -2. 'it''s'. #'q s'. #at:put:. nil. true. false. #() asArray. #() asArray }.
 	self assert: (definition extraAt: #b) equals: #c.
-	self assert: (definition extra collect: [ :each | each key ]) equals: #(#a #b).
+	self assert: (definition extra collect: [ :each | each key ]) equals: #(#a #b) asArray.
 	#('Class { #a : }' 'Class { #a }' 'Class { 1 : 2 }' 'Class { #a : [ 1 2 ] }' 'Class { #a : foo }' 'Class { #a : # }' 'Class { #a : 99999999999999999999 }' 'Class { #a : ''unterminated }' 'Class { #a : #''unterminated }' 'Class { #a : [ 1, ' 'Class { #a : 1' 'Class { #a : @ }' 'Class' 'Class 5' '') do: [ :bad |
 		self errorOf: bad ].
 	self assertError: 'Class { #a : foo }' mentions: 'STON value expected, found the word "foo" (symbols are written #foo)'.
@@ -506,7 +510,7 @@ ClassDefinitionReaderTest >> testHeaderErrorsNameLineAndColumn [
 		self assert: e column >= 1.
 		self assert: e isSyntax ].
 	error := self errorOf: (String withAll: { Character lf. Character lf }) , '  Trait { #name : #T }'.
-	self assert: (Array with: error line with: error column) equals: #(3 3).
+	self assert: (Array with: error line with: error column) equals: #(3 3) asArray.
 	self assert: error problem equals: '''Class'' or ''Extension'' expected, found "Trait"'.
 	self assert: error messageText equals: '3:3: ''Class'' or ''Extension'' expected, found "Trait"'.
 	self assertError: '"unterminated comment' mentions: 'unterminated comment'

@@ -29,14 +29,14 @@ TesseraUnresolvedDeliveryTest >> testAnAttemptANewLeaderDidNotMakeIsUnresolved [
 	id := (self effectIdsOf: sale) first.
 	self runFor: 12000.
 	self deny: (self isUp: old).
-	self assert: ((self statesAt: self leader) collect: [ :each | each at: 2 ]) asArray equals: #(#unresolvedDelivery).
+	self assert: ((self statesAt: self leader) collect: [ :each | each at: 2 ]) asArray equals: #(#unresolvedDelivery) asArray.
 	self assert: (self ordersOf: id) isEmpty.
 	self reconcile: id as: #another.
 	self fault: { #restart. old } asReadOnlyCopy.
 	self runFor: 7000.
-	self assert: self stateEverywhere asArray equals: #(nil nil nil).
+	self assert: self stateEverywhere asArray equals: #(nil nil nil) asArray.
 	self assert: (self ordersOf: id) size equals: 1.
-	self assert: self codesOfControls equals: #(1 2 4 2 3 5).
+	self assert: self codesOfControls equals: #(1 2 4 2 3 5) asArray.
 	self assert: self digests asSet size equals: 1
 ]
 
@@ -48,16 +48,16 @@ TesseraUnresolvedDeliveryTest >> testAnUnknownOutcomeIsUnresolvedUntilTheOperato
 	self assert: (self journalRecordOf: id) first equals: #unresolved.
 	self assert: (self ordersOf: id) size equals: 1.
 	self runFor: 12000.
-	self assert: self stateEverywhere asArray equals: #(#unresolvedDelivery #unresolvedDelivery #unresolvedDelivery).
+	self assert: self stateEverywhere asArray equals: #(#unresolvedDelivery #unresolvedDelivery #unresolvedDelivery) asArray.
 	self assert: ((self journalRecordOf: id) at: 2) = 1 description: 'no blind retry'.
 	self reconcile: id as: #resolve.
 	self runFor: 7000.
-	self assert: self stateEverywhere asArray equals: #(nil nil nil).
+	self assert: self stateEverywhere asArray equals: #(nil nil nil) asArray.
 	record := self journalRecordOf: id.
 	self assert: record first equals: #acknowledged.
 	self assert: record last first equals: #reconciled.
 	self assert: (self ordersOf: id) size equals: 1.
-	self assert: self codesOfControls equals: #(1 2 4 3 5).
+	self assert: self codesOfControls equals: #(1 2 4 3 5) asArray.
 	self assert: self digests asSet size equals: 1
 ]
 
@@ -70,7 +70,7 @@ TesseraUnresolvedDeliveryTest >> unresolvedSale [
 	sale := self sell: 's1'.
 	self assert: sale isCommitted.
 	self runFor: 3000.
-	self assert: self stateEverywhere asArray equals: #(#unresolvedDelivery #unresolvedDelivery #unresolvedDelivery).
+	self assert: self stateEverywhere asArray equals: #(#unresolvedDelivery #unresolvedDelivery #unresolvedDelivery) asArray.
 	^ (self effectIdsOf: sale) first
 ]
 
@@ -90,7 +90,7 @@ TesseraUnresolvedDeliveryTest >> testAnAmbiguousAnswerAcrossAChangeOfLeaderIsNot
 	self runFor: 6000.
 	self fault: { #restart. old } asReadOnlyCopy.
 	self runFor: 6000.
-	self assert: self stateEverywhere asArray equals: #(#unresolvedDelivery #unresolvedDelivery #unresolvedDelivery).
+	self assert: self stateEverywhere asArray equals: #(#unresolvedDelivery #unresolvedDelivery #unresolvedDelivery) asArray.
 	self assert: ((self journalRecordOf: id) at: 2) = 1 description: 'one attempt authorized, no blind retry across the change of leader'.
 	self assert: (self ordersOf: id) size equals: 1.
 	self assert: ((self ask: #log) count: [ :each | (each at: 2) = #dispatch and: [ (each at: 4) = #recipient ] ]) equals: 1
@@ -103,14 +103,14 @@ TesseraUnresolvedDeliveryTest >> testTheOperatorAuthorizesNoFurtherAttemptOverAn
 	id := self unresolvedSale.
 	self reconcile: id as: #another.
 	self runFor: 10.
-	self assert: (self notAuthorizedOf: id) asArray equals: #(#orderMade).
+	self assert: (self notAuthorizedOf: id) asArray equals: #(#orderMade) asArray.
 	self assert: (self journalRecordOf: id) first equals: #unresolved.
 	self assert: ((self journalRecordOf: id) at: 2) equals: 1.
 	self reconcile: id as: #resolve.
 	self runFor: 7000.
-	self assert: self stateEverywhere asArray equals: #(nil nil nil).
+	self assert: self stateEverywhere asArray equals: #(nil nil nil) asArray.
 	self assert: (self ordersOf: id) size equals: 1.
-	self assert: self codesOfControls equals: #(1 2 4 3 5).
+	self assert: self codesOfControls equals: #(1 2 4 3 5) asArray.
 	self assert: self digests asSet size equals: 1
 ]
 
@@ -130,20 +130,20 @@ TesseraUnresolvedDeliveryTest >> testAFurtherAttemptWaitsUntilNoneCanStillArrive
 	self runFor: 100.
 	self fault: { #crash. old } asReadOnlyCopy.
 	self runFor: 12000.
-	self assert: ((self statesAt: self leader) collect: [ :each | each at: 2 ]) asArray equals: #(#unresolvedDelivery).
+	self assert: ((self statesAt: self leader) collect: [ :each | each at: 2 ]) asArray equals: #(#unresolvedDelivery) asArray.
 	self assert: (self ordersOf: id) isEmpty.
 	self reconcile: id as: #another.
 	self runFor: 10.
-	self assert: (self notAuthorizedOf: id) asArray equals: #(#callInFlight).
+	self assert: (self notAuthorizedOf: id) asArray equals: #(#callInFlight) asArray.
 	self runFor: 10000.
 	self assert: (self ordersOf: id) size equals: 1.
 	self reconcile: id as: #another.
 	self runFor: 10.
-	self assert: (self notAuthorizedOf: id) asArray equals: #(#callInFlight #orderMade).
+	self assert: (self notAuthorizedOf: id) asArray equals: #(#callInFlight #orderMade) asArray.
 	self reconcile: id as: #resolve.
 	self fault: { #restart. old } asReadOnlyCopy.
 	self runFor: 12000.
-	self assert: self stateEverywhere asArray equals: #(nil nil nil).
+	self assert: self stateEverywhere asArray equals: #(nil nil nil) asArray.
 	self assert: (self ordersOf: id) size equals: 1.
 	self assert: self digests asSet size equals: 1
 ]
@@ -164,11 +164,11 @@ TesseraUnresolvedDeliveryTest >> testAResolutionAsNotOrderedWaitsUntilNoneCanSti
 	self runFor: 100.
 	self fault: { #crash. old } asReadOnlyCopy.
 	self runFor: 12000.
-	self assert: ((self statesAt: self leader) collect: [ :each | each at: 2 ]) asArray equals: #(#unresolvedDelivery).
+	self assert: ((self statesAt: self leader) collect: [ :each | each at: 2 ]) asArray equals: #(#unresolvedDelivery) asArray.
 	self assert: (self ordersOf: id) isEmpty.
 	self reconcile: id as: #resolve.
 	self runFor: 10.
-	self assert: (self notResolvedOf: id) asArray equals: #(#callInFlight).
+	self assert: (self notResolvedOf: id) asArray equals: #(#callInFlight) asArray.
 	self assert: (self journalRecordOf: id) first equals: #unresolved.
 	self runFor: 10000.
 	self assert: (self ordersOf: id) size equals: 1.
@@ -177,7 +177,7 @@ TesseraUnresolvedDeliveryTest >> testAResolutionAsNotOrderedWaitsUntilNoneCanSti
 	self runFor: 12000.
 	self assert: (self notResolvedOf: id) size equals: 1.
 	self assert: (self journalRecordOf: id) last last equals: 'reconciled by the test: ordered' utf8Encoded.
-	self assert: self stateEverywhere asArray equals: #(nil nil nil).
+	self assert: self stateEverywhere asArray equals: #(nil nil nil) asArray.
 	self assert: (self ordersOf: id) size equals: 1.
 	self assert: self digests asSet size equals: 1
 ]
@@ -194,14 +194,14 @@ TesseraUnresolvedDeliveryTest >> testAnAttemptNeverSentIsResolvedAsNotOrdered [
 	id := (self effectIdsOf: sale) first.
 	self runFor: 12000.
 	self deny: (self isUp: old).
-	self assert: ((self statesAt: self leader) collect: [ :each | each at: 2 ]) asArray equals: #(#unresolvedDelivery).
+	self assert: ((self statesAt: self leader) collect: [ :each | each at: 2 ]) asArray equals: #(#unresolvedDelivery) asArray.
 	self reconcile: id as: #resolve.
 	self fault: { #restart. old } asReadOnlyCopy.
 	self runFor: 12000.
 	self assert: (self notResolvedOf: id) isEmpty.
 	self assert: (self journalRecordOf: id) last last equals: 'reconciled by the test: notOrdered' utf8Encoded.
-	self assert: self stateEverywhere asArray equals: #(nil nil nil).
+	self assert: self stateEverywhere asArray equals: #(nil nil nil) asArray.
 	self assert: (self ordersOf: id) isEmpty.
-	self assert: self codesOfControls equals: #(1 2 4 3 5).
+	self assert: self codesOfControls equals: #(1 2 4 3 5) asArray.
 	self assert: self digests asSet size equals: 1
 ]

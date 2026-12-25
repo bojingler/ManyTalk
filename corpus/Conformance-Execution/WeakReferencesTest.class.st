@@ -20,6 +20,19 @@ collector's fixpoint clears since slice WS-W2.2.
   value part that reaches its own key not keeping it; a store into an ephemeron's key refuses a
   value (D47); after an attempt that stored its own allocations into one aborts or retries, it
   holds what it held before the attempt, never the discarded objects.
+- F-34.3-294: a transaction makes a weak array and reads it; what it stored is held afterwards.
+- F-34.3-810: once a collection has cleared an object's weak references, no weak structure yields it
+  again.
+
+And rows of §34.3, stage 1, of the Foundation's 0.10.0:
+
+- F-34.3-289: a referent that a read yielded into a temporary is cleared once that is rebound.
+- F-34.3-331: a field that a transaction publishes with what it read from a weak slot agrees with
+  the slot, wherever collections fall, one while the transaction is held before its commit
+  included (order collectionBeforeTheCommit).
+- F-34.3-335: a referent that a transaction read and did not deliver is cleared afterwards.
+- F-34.3-328: a shared object that only a safe callable's template or an answer plan's argument
+  reaches is kept with the callable or the plan, and cleared after it.
 
 The referents are made by class-side helpers whose frames have returned (C.5: a frame's
 temporaries hold their objects), the collections forced with RuntimeDiagnostics collectGarbage;
@@ -155,7 +168,7 @@ WeakReferencesTest >> testAnAbortedAttemptsAllocationIsNeverExposed [
 		on: Error
 		do: [ :e | e return: #aborted ].
 	self assert: outcome equals: #aborted.
-	self assert: (self notesBeginningWith: 'w01own:') equals: #(#'w01own:kept').
+	self assert: (self notesBeginningWith: 'w01own:') equals: #(#'w01own:kept') asArray.
 	self assert: (array at: 1) == pre.
 	self assert: (array at: 2) isNil.
 	RuntimeDiagnostics collectGarbage.
@@ -239,6 +252,7 @@ WeakReferencesTest >> testABorrowersReadsOfLentStorageAreExplainedByOneState [
 { #category : #tests }
 WeakReferencesTest >> testASlotIsClearedOnlyWhenNothingElseReachesItsReferent [
 	<conforms: 'R-28.4-03'>
+	<conforms: 'F-34.3-276'>
 	"A referent the test's temporaries reach, one a strong Array reaches and one a region-0 global
 	reaches are kept through collections; one that only weak slots reach — of one array, or of two
 	— is cleared from every slot; a referent the strong Array let go is cleared by the next
@@ -282,11 +296,11 @@ WeakReferencesTest >> testAStoreIntoAWeakSlotRefusesAValue [
 	at:put:, basicAt:put: and the constructors alike, decided by the value's branch (no value is
 	ever a weak referent, so none is ever cleared); nil and every identity object, a read-only one
 	included, are stored."
-	| held literal array values |
+	| held readOnly array values |
 	held := WeakReferencesTest fresh: 1.
-	literal := #(1 2).
+	readOnly := { 1. 2 } asReadOnlyCopy.
 	array := WeakArray with: held with: nil.
-	values := { 3. -7. $a. true. false. 'text'. #symbol. 3 / 4. 2.5. 100000000000000000000. 1 -> 2. #key -> (OrderedCollection new) }.
+	values := { 3. -7. $a. true. false. 'text'. #symbol. 3 / 4. 2.5. 100000000000000000000. 1 -> 2. #(1 2). #key -> (OrderedCollection new) }.
 	values do: [ :value |
 		self should: [ array at: 1 put: value ] raise: InvalidArgument.
 		self should: [ array basicAt: 2 put: value ] raise: InvalidArgument.
@@ -295,7 +309,7 @@ WeakReferencesTest >> testAStoreIntoAWeakSlotRefusesAValue [
 		self should: [ WeakIdentitySet new add: value ] raise: InvalidArgument.
 		self assert: (array at: 1) == held.
 		self assert: (array at: 2) isNil ].
-	self assert: (array at: 2 put: literal) == literal.
+	self assert: (array at: 2 put: readOnly) == readOnly.
 	self assert: (array basicAt: 2 put: nil) isNil.
 	self assert: (array at: 1 put: nil) isNil.
 	self assert: (array at: 1) isNil
@@ -393,11 +407,11 @@ WeakReferencesTest >> testAStoreIntoAnEphemeronsKeyRefusesAValue [
 	any change, decided by the value's branch, so no value is ever a key and none is ever cleared
 	—, while the value part takes any object; nil and identity objects, a read-only one included,
 	are stored as the key."
-	| key literal ephemeron values |
+	| key readOnly ephemeron values |
 	key := WeakReferencesTest fresh: 1.
-	literal := #(1 2).
+	readOnly := { 1. 2 } asReadOnlyCopy.
 	ephemeron := Ephemeron key: key value: nil.
-	values := { 3. -7. $a. true. false. 'text'. #symbol. 3 / 4. 2.5. 100000000000000000000. 1 -> 2. #key -> (OrderedCollection new) }.
+	values := { 3. -7. $a. true. false. 'text'. #symbol. 3 / 4. 2.5. 100000000000000000000. 1 -> 2. #(1 2). #key -> (OrderedCollection new) }.
 	values do: [ :value |
 		self should: [ Ephemeron key: value value: 1 ] raise: InvalidArgument.
 		self should: [ ephemeron instVarAt: 1 put: value ] raise: InvalidArgument.
@@ -405,7 +419,7 @@ WeakReferencesTest >> testAStoreIntoAnEphemeronsKeyRefusesAValue [
 		self assert: ephemeron key == key.
 		self assert: (ephemeron value: value) == value.
 		self assert: ephemeron value == value ].
-	self assert: (ephemeron instVarAt: 1 put: literal) == literal.
+	self assert: (ephemeron instVarAt: 1 put: readOnly) == readOnly.
 	self assert: (ephemeron instVarAt: 1 put: key) == key.
 	self deny: ephemeron isCleared
 ]
@@ -432,7 +446,7 @@ WeakReferencesTest >> testAnAbortedAttemptsAllocationIsNeverExposedThroughAnEphe
 		on: Error
 		do: [ :e | e return: #aborted ].
 	self assert: outcome equals: #aborted.
-	self assert: (self notesBeginningWith: 'w04own:') equals: #(#'w04own:kept').
+	self assert: (self notesBeginningWith: 'w04own:') equals: #(#'w04own:kept') asArray.
 	self assert: ephemeron key == key.
 	self assert: ephemeron value == previous.
 	self assert: (holder at: 1) isNil.
@@ -463,4 +477,299 @@ WeakReferencesTest >> testARetriedAttemptsAllocationIsNeverExposedThroughAnEphem
 	self assert: (notes count: [ :each | each == #'w04key:pre' ]) equals: 2 * attempts.
 	self assert: (notes count: [ :each | each == #'w04value:pre' ]) equals: 2 * attempts.
 	self assert: (notes noneSatisfy: [ :each | each endsWith: ':other' ])
+]
+
+{ #category : #support }
+WeakReferencesTest class >> storeShared: aNumber of: aSharedRegion at: index in: aWeakArray [
+	"Stores into slot index of aWeakArray a fresh object of aSharedRegion that nothing else reaches
+	once this frame has returned."
+	self withoutSpeculation: [ aWeakArray at: index put: (aSharedRegion allocateDuring: [ self fresh: aNumber ]) ]
+]
+
+{ #category : #support }
+WeakReferencesTest class >> callableOver: aSharedRegion weaklyIn: aWeakArray [
+	"A safe callable whose capture template alone reaches the fresh object of aSharedRegion that slot
+	1 of aWeakArray holds."
+	^ self withoutSpeculation: [
+		| held |
+		held := aSharedRegion allocateDuring: [ self fresh: 7 ].
+		aWeakArray at: 1 put: held.
+		[ held first ] asSafeCallable ]
+]
+
+{ #category : #support }
+WeakReferencesTest class >> planOver: aSharedRegion weaklyIn: aWeakArray [
+	"An answer plan whose argument alone reaches the fresh object of aSharedRegion that slot 2 of
+	aWeakArray holds."
+	^ self withoutSpeculation: [
+		| held |
+		held := aSharedRegion allocateDuring: [ self fresh: 8 ].
+		aWeakArray at: 2 put: held.
+		AnswerPlan on: ZeroDivide choose: #use with: { 1 -> held } ]
+]
+
+{ #category : #support }
+WeakReferencesTest class >> publish: aWeakArray in: aField and: anArray collecting: aSymbol [
+	"F-34.3-331's transaction: it reads both slots of aWeakArray and stores what it read into slot 1 of
+	the SharedStorage aField and of anArray, its owner's, with a forced collection where aSymbol
+	says."
+	self withoutSpeculation: [
+		Transaction atomic: [
+			| shared own |
+			aSymbol == #before ifTrue: [ RuntimeDiagnostics collectGarbage ].
+			shared := aWeakArray at: 1.
+			own := aWeakArray at: 2.
+			aSymbol == #between ifTrue: [ RuntimeDiagnostics collectGarbage ].
+			aField at: 1 put: shared.
+			anArray at: 1 put: own.
+			aSymbol == #after ifTrue: [ RuntimeDiagnostics collectGarbage ] ] ]
+]
+
+{ #category : #tasks }
+WeakReferencesTest class >> publishIn: aRole region: aSharedRegion field: aField [
+	"F-34.3-331's task for a collection by another process: a weak array of its own, published by one
+	transaction. Answers whether the field and the slot agree, before and after a last collection,
+	each with the owned pair."
+	| array holder answers |
+	Processor activeProcess name: aRole.
+	array := WeakArray new: 2.
+	holder := Array new: 1.
+	self storeShared: 1 of: aSharedRegion at: 1 in: array.
+	self store: 2 at: 2 in: array.
+	self publish: array in: aField and: holder collecting: #never.
+	answers := OrderedCollection new.
+	answers add: (aField at: 1) == (array at: 1); add: (holder at: 1) == (array at: 2).
+	RuntimeDiagnostics collectGarbage.
+	answers add: (aField at: 1) == (array at: 1); add: (holder at: 1) == (array at: 2).
+	^ answers allSatisfy: [ :each | each ]
+]
+
+{ #category : #support }
+WeakReferencesTest class >> readWithoutDelivering: aWeakArray writing: aField ending: aSymbol [
+	"F-34.3-335's attempt: it reads slot 1 of aWeakArray, keeps what it read through a forced
+	collection, notes that, and ends without delivering it: by publishing a write of aField, or by
+	an abort. A collection between the store and the attempt clears the slot; then there is nothing
+	to read, and it notes nothing."
+	self withoutSpeculation: [
+		[ Transaction atomic: [
+			| read |
+			read := aWeakArray at: 1.
+			RuntimeDiagnostics collectGarbage.
+			read isNil ifFalse: [
+				self note: ((aWeakArray at: 1) == read ifTrue: [ 'w35:kept' ] ifFalse: [ 'w35:lost' ]) ].
+			aField at: 1 put: aSymbol.
+			aSymbol == #abort ifTrue: [ Error signal: 'abort the attempt' ] ] ]
+			on: Error
+			do: [ :e | e return: nil ] ]
+]
+
+{ #category : #tests }
+WeakReferencesTest >> testAYieldedReferentIsClearedOnceItsTemporaryIsRebound [
+	<conforms: 'F-34.3-289'>
+	| array var temporary seen |
+	"§34.3 'a referent that a weak-reference read yielded into a temporary which has since been
+	rebound, and that nothing else reaches: a collection forced afterwards clearing the weak
+	reference, its observable counterpart permitting the weak reference to stay uncleared' (§4.12.4
+	'That it was yielded keeps nothing reachable'): while the temporary holds the referent a forced
+	collection keeps it. In the counterpart nothing forces one, and the slot answers the referent or
+	nil. A collection between the store and the read may clear the slot, so the test stores again until
+	the read has yielded something."
+	array := WeakArray new: 2.
+	[ WeakReferencesTest store: 1 at: 1 in: array.
+	temporary := array at: 1.
+	temporary isNil ] whileTrue.
+	RuntimeDiagnostics collectGarbage.
+	self assert: temporary first equals: 1.
+	self assert: (array at: 1) == temporary.
+	temporary := nil.
+	RuntimeDiagnostics collectGarbage.
+	self assert: (array at: 1) isNil.
+	WeakReferencesTest store: 2 at: 2 in: array.
+	temporary := array at: 2.
+	temporary := nil.
+	seen := array at: 2.
+	self assert: (seen isNil or: [ seen first = 2 ])
+]
+
+{ #category : #tests }
+WeakReferencesTest >> testACallableAndAPlanHoldWhatTheyCarry [
+	<conforms: 'F-34.3-328'>
+	| array var callable var plan |
+	"§34.3 'an object of a shared region that is reachable only through the capture template of a
+	reachable safe callable, or only through the argument values of a reachable answer plan: a weak
+	reference to it not being cleared by a forced collection, and reading as cleared after a collection
+	forced once the callable or the plan is unreachable' (§4.12.4, §6.9, §19.12.6)."
+	array := WeakArray new: 2.
+	callable := WeakReferencesTest callableOver: SharedRegion create weaklyIn: array.
+	plan := WeakReferencesTest planOver: SharedRegion create weaklyIn: array.
+	RuntimeDiagnostics collectGarbage.
+	self assert: 7 equals: callable value.
+	self assert: 8 equals: ((array at: 2) at: 1).
+	self assert: plan entries size > 0.
+	callable := nil.
+	RuntimeDiagnostics collectGarbage.
+	self assert: (array at: 1) isNil.
+	self assert: (array at: 2) notNil.
+	plan := nil.
+	RuntimeDiagnostics collectGarbage.
+	self assert: (array at: 2) isNil
+]
+
+{ #category : #tests }
+WeakReferencesTest >> testAPublishedReferentAgreesWithItsWeakSlot [
+	<conforms: 'F-34.3-331'>
+	| region |
+	"§34.3 'a transaction that reads a weak reference to an allocation that nothing else reaches and
+	stores what it read in a field that it publishes, whatever collections occur: the field
+	afterwards holding the allocation, with the weak reference still answering it, or holding what a
+	cleared weak reference answers; never the allocation beside a weak reference that reads as
+	cleared' (§28.4): a shared field with a shared object and an owned one with an owned object, a
+	collection before the transaction, at three points in it, or nowhere, and one afterwards."
+	region := SharedRegion create.
+	#(#earlier #before #between #after #never) do: [ :point |
+		| array field holder |
+		array := WeakArray new: 2.
+		field := SharedStorage size: 1 initial: #unwritten.
+		holder := Array with: #unwritten.
+		WeakReferencesTest storeShared: 1 of: region at: 1 in: array.
+		WeakReferencesTest store: 2 at: 2 in: array.
+		point == #earlier ifTrue: [ RuntimeDiagnostics collectGarbage ].
+		WeakReferencesTest publish: array in: field and: holder collecting: point.
+		self assert: (field at: 1) == (array at: 1).
+		self assert: (holder at: 1) == (array at: 2).
+		point == #earlier ifTrue: [
+			self assert: (field at: 1) isNil.
+			self assert: (holder at: 1) isNil ].
+		RuntimeDiagnostics collectGarbage.
+		self assert: (array at: 1) == (field at: 1).
+		self assert: (array at: 2) == (holder at: 1) ]
+]
+
+{ #category : #tests }
+WeakReferencesTest >> testAPublishedReferentAgreesAfterACollectionBeforeTheCommit [
+	<conforms: 'F-34.3-331'>
+	| region field script |
+	"F-34.3-331, order collectionBeforeTheCommit: the transaction has read its weak slots and written
+	the fields when the test forces a collection, and only then commits."
+	region := SharedRegion create.
+	field := SharedStorage size: 1 initial: #unwritten.
+	script := ScheduleScript named: #collectionBeforeTheCommit.
+	script checkpoint: #atomicBeforeCommit for: 'publisher331' occurrence: 1.
+	script checkpoint: #collected331.
+	script order: #collected331 before: #atomicBeforeCommit.
+	self runSchedule: script during: [
+		| task |
+		task := Task execute: [ WeakReferencesTest publishIn: 'publisher331' region: region field: field ].
+		Checkpoint await: #atomicBeforeCommit.
+		RuntimeDiagnostics collectGarbage.
+		self assert: #unwritten equals: (field at: 1).
+		Checkpoint reach: #collected331.
+		self assert: task observation value ].
+	self deny: (field at: 1) == #unwritten
+]
+
+{ #category : #tests }
+WeakReferencesTest >> testAReferentNoTransactionDeliveredIsCleared [
+	<conforms: 'F-34.3-335'>
+	"§34.3 'the same attempt' — 'whose weak-reference read yielded a referent that nothing else
+	reaches, with a collection forced while the attempt is live' — 'ending without delivering the
+	referent, by a publication or by an abort: a collection forced afterwards clearing the weak
+	reference, and a later transaction reading it as cleared' (§28.4; ADR-023 C.3 a)."
+	#(#publication #abort) doWithIndex: [ :ending :round |
+		| array field var tries |
+		array := WeakArray new: 1.
+		field := SharedStorage size: 1 initial: #unwritten.
+		tries := 0.
+		[ (self notesBeginningWith: 'w35:') size < round and: [ tries < 100 ] ] whileTrue: [
+			tries := tries + 1.
+			WeakReferencesTest store: 1 at: 1 in: array.
+			WeakReferencesTest readWithoutDelivering: array writing: field ending: ending ].
+		self assert: (ending == #abort ifTrue: [ #unwritten ] ifFalse: [ #publication ]) equals: (field at: 1).
+		RuntimeDiagnostics collectGarbage.
+		self assert: (Transaction atomic: [ (array at: 1) isNil ]) ].
+	self assert: #(#'w35:kept' #'w35:kept') asArray equals: (self notesBeginningWith: 'w35:')
+]
+
+{ #category : #support }
+WeakReferencesTest class >> weakArrayMadeInATransactionOver: aHolder [
+	"F-34.3-294's transaction: it makes a weak array over a fresh object and over the one that slot 1
+	of aHolder holds, and stores what it reads from both into slots 2 and 3 of aHolder. Its answer is
+	the weak array."
+	^ self withoutSpeculation: [
+		Transaction atomic: [
+			| array |
+			array := WeakArray new: 2.
+			array at: 1 put: (self fresh: 1).
+			array at: 2 put: (aHolder at: 1).
+			aHolder at: 2 put: (array at: 1).
+			aHolder at: 3 put: (array at: 2).
+			aHolder at: 1 put: nil.
+			array ] ]
+]
+
+{ #category : #tests }
+WeakReferencesTest >> testAWeakReferenceIsMadeAndReadInATransaction [
+	<conforms: 'F-34.3-294'>
+	| holder array |
+	"§34.3 'creation and reading of a weak reference inside a transaction being accepted without
+	TransactionEffectError, a referent that a read yields being held after the transaction publishes'
+	(§16.6, §28.4): the transaction makes the weak array and stores what it reads into fields that it
+	publishes. A collection afterwards finds both referents held by them, and once the fields let go
+	another clears the slots."
+	holder := Array new: 3.
+	holder at: 1 put: (WeakReferencesTest fresh: 2).
+	array := WeakReferencesTest weakArrayMadeInATransactionOver: holder.
+	RuntimeDiagnostics collectGarbage.
+	self assert: 1 equals: (holder at: 2) first.
+	self assert: 2 equals: (holder at: 3) first.
+	self assert: (array at: 1) == (holder at: 2).
+	self assert: (array at: 2) == (holder at: 3).
+	holder at: 2 put: nil; at: 3 put: nil.
+	RuntimeDiagnostics collectGarbage.
+	self assert: (array at: 1) isNil.
+	self assert: (array at: 2) isNil
+]
+
+{ #category : #support }
+WeakReferencesTest class >> store: aNumber into: anArray and: aSet and: aDictionary [
+	"One fresh object into slots 1 and 2 of the WeakArray anArray, into the WeakIdentitySet aSet and as
+	a key into the WeakIdentityKeyDictionary aDictionary; nothing else reaches it once this frame has
+	returned. Its identity hash."
+	^ self withoutSpeculation: [
+		| referent |
+		referent := self fresh: aNumber.
+		anArray at: 1 put: referent; at: 2 put: referent.
+		aSet add: referent.
+		aDictionary at: referent put: aNumber.
+		referent identityHash ]
+]
+
+{ #category : #tests }
+WeakReferencesTest >> testAClearedReferentIsYieldedByNoLaterRead [
+	<conforms: 'F-34.3-810'>
+	| array set dictionary yielded |
+	"§34.3 'an allocation whose weak references a collection has cleared being yielded by no later
+	weak-reference read or instance enumeration' (§28.4, §4.12.4; there is no instance enumeration):
+	four weak references to one object, in two slots, a set and a dictionary. The collection that
+	clears one has cleared all, and none yields the object later: not directly, not inside a
+	transaction, not after another collection and not once fresh objects have been made."
+	array := WeakArray new: 2.
+	set := WeakIdentitySet new.
+	dictionary := WeakIdentityKeyDictionary new.
+	WeakReferencesTest store: 1 into: array and: set and: dictionary.
+	RuntimeDiagnostics collectGarbage.
+	yielded := [
+		| seen |
+		seen := OrderedCollection new.
+		seen add: (array at: 1); add: (array at: 2).
+		set do: [ :each | seen add: each ].
+		dictionary keysAndValuesDo: [ :key :value | seen add: key ].
+		seen reject: [ :each | each isNil ] ].
+	self assert: yielded value isEmpty.
+	self assert: (Transaction atomic: [ yielded value size ]) equals: 0.
+	(1 to: 100) do: [ :i | WeakReferencesTest fresh: i ].
+	RuntimeDiagnostics collectGarbage.
+	self assert: yielded value isEmpty.
+	self assert: set isEmpty.
+	self assert: dictionary isEmpty
 ]

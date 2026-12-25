@@ -1294,7 +1294,7 @@ impl Cx {
                 // administrator's decision D190 nil is not identical to any other immediate or
                 // reference (`compile.rs`'s `special_fast`; ADR-036's notes of slice WS-K93). A
                 // deferred word, the null word, or a reference paired with anything but nil goes
-                // to the helper, which asks `identityEqual`.
+                // to the helper, which asks `Interpreter::identical`.
                 let same = a.label();
                 a.alu(Alu::Cmp, Size::Q, R8, R9);
                 a.jcc(Cond::E, same);

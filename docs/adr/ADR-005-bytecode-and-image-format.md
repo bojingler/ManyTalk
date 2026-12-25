@@ -778,22 +778,23 @@ ancestor of its class. The boot's and the load step's lowering give every method
 `CLASS`, so an image holds no other. **Bytecode version 2, image format 1 and runtime layout version
 10 are unchanged**; ADR-021 C.2's install records the refusal beside `ProtectedSemanticsError`.
 
-## Implementation notes (runtime layout version 13: the stand-in, branch TESSERA, slice tessera-hood-standin, 2026-11-24)
+## Implementation notes (runtime layout version 15: the stand-in, branch TESSERA, slice tessera-hood-standin, 2026-11-24)
 
 On the branch `TESSERA`, ADR-T01's item H1 (B.1, D.1–D.4; the administrator's decision T10):
-`mt_core::layout::RUNTIME_LAYOUT_VERSION` is **13** since the merge of main's 0.9.0 (2026-12-22),
-and was the branch's own 11 before it; main gave 11 to the resized objects (D205) and 12 to the
-hashed symbol table and method dictionaries. The bytecode version stays 2 and the image format is
-main's 2.
+`mt_core::layout::RUNTIME_LAYOUT_VERSION` is **15** since the merge of main's changes to the
+Foundation (2026-12-25). It was the branch's own 13 from the merge of main's 0.9.0 (2026-12-22) and
+its own 11 before that; main gave 11 to the resized objects (D205), 12 to the hashed symbol table and
+method dictionaries, and 14 to the array literals and the restart offers, and used no 13. The
+bytecode version stays 2 and the image format is main's 3.
 
 - **Why the version moves.** H0 bit 6 is `REMOTE` (ADR-001's amendment of the slice): a stand-in
   of a remote object, an identity object of a `RemoteObject` subclass's class whose body is not its
   class's shape but `mt_core::layout::stand_in`'s — `Bytes`, 24: the OID (16) and the timeline (8,
-  big-endian) — and whose tag is 1. A binary of layout 12 would load such an image — the loader
+  big-endian) — and whose tag is 1. A binary of layout 14 would load such an image — the loader
   compares the image format only — and treat the object as an ordinary instance of its class, a
   send to it running the class's methods over a byte body. And the well-known classes gain
-  positions 76 and 77, `RemoteObject` and `RemoteStandIn` (`manytalk inspect`: "78 of 78
-  present"), appended, so no other position moves. An image of layout 12 holds no stand-in and is
+  positions 80 and 81, `RemoteObject` and `RemoteStandIn` (`manytalk inspect`: "82 of 82
+  present"), appended, so no other position moves. An image of layout 14 holds no stand-in and is
   read correctly; `manytalk verify` refuses it (layout mismatch) and `manytalk build` rebuilds
   it, as at every layout change.
 - **The loader** (`mt_heap`'s image validation) refuses `REMOTE` on any other shape — an object
@@ -916,3 +917,31 @@ selector a completed Symbol, found by the probe from its home slot at its own sl
 in one slot only. A class object's dictionary is checked wherever a lookup would read one, whatever
 the object's length. Anything else is `corrupt image`, with the defect's name. The bytecode version (2) is
 unchanged; the runtime layout version is 12 (ADR-039's notes of the slice).
+
+## Note (runtime layout version 14 and image format 3: array literals are values; slice literals, 2026-12-24)
+
+ADR-042 B. `mt_core::layout::RUNTIME_LAYOUT_VERSION` is 14 (13 is another branch's): one well-known
+class more, `LiteralArray`, after the last position. Header, formats and object sizes are unchanged.
+`mt_heap::FORMAT_VERSION` is 3: the file's structure is that of format 2, but a literal frame's
+array literals, a capture plan's names and an array literal among a pragma's arguments are completed
+`LiteralArray`s, where format 2 has read-only `Array`s. The loader refuses format 2 with the remedy,
+`manytalk build`, as every format before; a binary that reads format 2 refuses format 3 by the same
+field. The bytecode version stays 2: no instruction, operand or kind of literal is new.
+`manytalk version` prints `(image format 3, bytecode 2, runtime layout 14)`.
+
+## Note (runtime layout version 14: what restart offers need; slice R4, 2026-12-24)
+
+ADR-041 M, under the same version, which no release has carried yet. Three well-known classes more,
+`OfferDescription`, `LiveOffer` and `AnswerPlan`, after `LiteralArray`. `Exception` has a fourth slot,
+`lapsedOffer`, so that the slots of its subclasses move by one (`structured_failure`,
+`transaction_failure`, `IndependentFailure`). `FailureDescription` has three slots after `origin`, an
+`ExceptionEscapeSchema` two after `causalLimit` (`resumption`, a kind or `nil`; `summary`, read-only
+pairs), which the lowering fills from the header's `#resumption` and `#summary`, and a `CapturePlan`
+two fields after `requestKey`, `nil` and `false` in a capture-plan literal. A `Future` handle has a
+sixth slot, `future_object::SUPERVISOR`, and so has a `TransferReceiver` handle,
+`transfer_receiver::SUPERVISOR` after `ORIGIN` (slice R7): the process that supervises the producer, `nil`
+where nobody does. Header, formats, image
+format (3) and bytecode (2) are unchanged by this. A header key of a schema is checked before it is
+lowered, as the others are (`mt_boot::escape_schema_problems`): the resumption kind is one of
+`exception_escape_schema::ANSWER_KINDS`, and `#summary` gives declared fields one of
+`SUMMARY_ALTERNATIVES`.

@@ -338,8 +338,8 @@ String >> asInteger [
 String >> asNumber [
 	"The number written at my start in the syntax of a numeric literal — 42, -1.5, 16rFF, 1.0e10 —,
 	read by Number class >> readFrom:, separators before it skipped and what follows it ignored;
-	nil when no number is there. It read only an Integer's digits until slice WS-L1c ('3.14'
-	asNumber answered 3)."
+	nil when no number is there, or one that no literal may denote (1e10001, §1.11). It read only an
+	Integer's digits until slice WS-L1c ('3.14' asNumber answered 3)."
 	^ [ Number readFrom: self ] on: InvalidArgument do: [ :e | e return: nil ]
 ]
 

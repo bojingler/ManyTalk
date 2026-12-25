@@ -68,7 +68,7 @@ StructuredTurnTest >> testATurnLendsARegionOfItsActor [
 	reply := (actor request: #lendActorRegion) value.
 	self assert: #fromTheChild equals: reply key.
 	self assert: #BoundaryViolation equals: reply value.
-	self assert: #(#BoundaryViolation) equals: (self entriesOf: log) asArray
+	self assert: #(#BoundaryViolation) asArray equals: (self entriesOf: log) asArray
 ]
 
 { #category : #tests }
@@ -105,5 +105,5 @@ StructuredTurnTest >> testClosingAnActorWhoseTurnJoinsSettlesTheChildFirst [
 	self waitUntil: [ (flag at: 1) = 1 and: [ self isProcessNamed: 'joiningTurn' waitingOn: #scope ] ].
 	control close.
 	self waitUntil: [ actor isTerminated ].
-	self assert: #(#joining #childCleanup) equals: (self entriesOf: log) asArray
+	self assert: #(#joining #childCleanup) asArray equals: (self entriesOf: log) asArray
 ]

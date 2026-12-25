@@ -35,7 +35,7 @@ DynamicBindingTest >> testABindingWithinABindingGivesTheOuterOneBack [
 		log at: 4 put: binding value.
 		[ binding value: #inner during: nil ] on: MessageNotUnderstood do: [ :e | e return: nil ].
 		log at: 5 put: binding value ].
-	self assert: #(#inner #outer #inner #outer #outer) equals: log.
+	self assert: #(#inner #outer #inner #outer #outer) asArray equals: log.
 	self deny: binding isBound
 ]
 

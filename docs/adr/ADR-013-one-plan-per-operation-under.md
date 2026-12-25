@@ -190,6 +190,8 @@ Step 1 of the sequence, for M2. Everything the record left open, and what the im
 - **The plan value** (`corpus/Kernel-Closures/CapturePlan.class.st`). The name and the three Array
   fields `snapshotting`, `borrowing`, `allocating` stay; `allocating` is an Array like the others,
   and every empty facet holds one shared empty literal Array (`CapturePlan class >> noEntries`).
+  *Since ADR-042* `snapshotting` is a `LiteralArray` however the plan was made, so two plans of the
+  same names and no request are `=` and `==`.
   **Deviation: a fourth field, `snapshotKey`.** A value's equality is the runtime's (§1.7.3–1.7.4:
   `=` and `hash` cannot be overridden), and an Array is an identity object, which contributes its
   identity to a value's key (§1.4), so two plans over equal but distinct name Arrays would be
@@ -516,6 +518,15 @@ value as before — equal to the standard form's, hashing and printing alike, a 
 façades' behaviour is unchanged; a method of the program's own that takes an `under:` argument
 receives the plan, not the Array, for a literal there (ADR-013 §1: `under:` is the plan's keyword).
 The bootstrap fixpoint compares the two compilers' plans field by field (`Recompiler`).
+
+*Restart offers (ADR-041 G, 2026-12-24).* The plan stays the one argument of an operation: it has two
+more facets, `answering`, an `AnswerPlan` or `nil`, and `supervised`, a Boolean. They compose with `,`
+as the others do and count for equality, through the chain in `requestKey`; `hasRequests` asks for
+borrow and allocation requests alone. Futures, tasks, forks, parallel collections and reductions take
+`answering`, whose arguments the boundary setup judges with the captures. A safe callable refuses it,
+and with it a generator: `InvalidCapture` (`CapturePlan >> asCallablePlan`, and `PlanError::Answering` in
+the runtime). `supervised` is refused so by every operation until its stage is built
+(`withoutSupervision`, `PlanError::Supervised`).
 
 ## Open questions
 

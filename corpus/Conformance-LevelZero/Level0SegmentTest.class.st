@@ -488,7 +488,7 @@ Level0SegmentTest >> testAByteObjectsUnitIsUndoneByARecovery [
 	"C.1, C.3: a byte of a ByteBuffer written in the segment is restored with its 64-bit unit by the
 	recovery — the byte 1 after the re-execution, its neighbour's 7 untouched by the replay."
 	self requireBroadLevelZero.
-	self assertRecoveredByDrop: (self deltasOf: #byteUnitAs: as: 'seg05' answering: #(1 7 125251)) in: 'seg05'
+	self assertRecoveredByDrop: (self deltasOf: #byteUnitAs: as: 'seg05' answering: #(1 7 125251) asArray) in: 'seg05'
 ]
 
 { #category : #tests }
@@ -504,7 +504,7 @@ Level0SegmentTest >> testASharedReadAndWriteAreRecordedAndReleased [
 	before := RuntimeDiagnostics levelZero.
 	records := (Task execute: [ Level0SegmentTest sharedAccess: cell as: 'seg06' ]) observation value.
 	after := RuntimeDiagnostics levelZero.
-	self assert: #(1 1) equals: records asArray.
+	self assert: #(1 1) asArray equals: records asArray.
 	self assert: 1 equals: (cell at: 1).
 	#(#sharedReads #sharedWrites #writesReleased #released) do: [ :field |
 		self assert: (self delta: field from: before to: after) >= 1 description: field printString ]
@@ -568,7 +568,7 @@ Level0SegmentTest >> testASegmentPublishesNoException [
 	before := RuntimeDiagnostics levelZero.
 	answer := (Task execute: [ Level0SegmentTest exceptionOn: cell as: 'seg09' ]) observation value.
 	after := RuntimeDiagnostics levelZero.
-	self assert: #(5 5) equals: answer asArray.
+	self assert: #(5 5) asArray equals: answer asArray.
 	self assert: ((self passesOf: 'seg09') includes: #level0Published).
 	self deny: ((self passesOf: 'seg09') includes: #level0Recovered).
 	self assert: (self delta: #released from: before to: after) >= 1
@@ -668,7 +668,7 @@ Level0SegmentTest >> testAStoreIntoAMaterialisedFramesTemporaryResolvesTheChainF
 	region's end, the segment released) and the frame's Context holds the stored value afterwards, as
 	the block reads it — the Context as it was plus the ordinary store, never a recovered state."
 	self requireBroadLevelZero.
-	records := self deltasOf: #materialisedTemporaryAs: as: 'seg13' answering: #(2 2).
+	records := self deltasOf: #materialisedTemporaryAs: as: 'seg13' answering: #(2 2) asArray.
 	passes := self passesOf: 'seg13'.
 	self assert: #level0Issued before: #level0Resolving in: passes.
 	self assert: (self delta: #released from: (records at: 1) to: (records at: 2)) >= 1

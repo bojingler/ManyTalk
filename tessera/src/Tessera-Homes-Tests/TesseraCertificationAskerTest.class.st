@@ -57,11 +57,11 @@ TesseraCertificationAskerTest >> testPagesAndPendingCertifications [
 	self assert: (asker answered: page).
 	asker addPending: #(#[1] 1001 1002).
 	asker addPending: #(#[2] 1004 1004).
-	self assert: (asker takePending collect: [ :each | each at: 2 ]) asArray equals: #(1001 1004).
+	self assert: (asker takePending collect: [ :each | each at: 2 ]) asArray equals: #(1001 1004) asArray.
 	self deny: asker hasPending.
 	asker addPending: #(#[3] 1007 1009).
 	asker putBack: { #(#[2] 1004 1004) }.
-	self assert: (asker takePending collect: [ :each | each at: 2 ]) asArray equals: #(1004 1007)
+	self assert: (asker takePending collect: [ :each | each at: 2 ]) asArray equals: #(1004 1007) asArray
 ]
 
 { #category : #tests }

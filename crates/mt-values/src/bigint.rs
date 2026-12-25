@@ -195,6 +195,28 @@ fn negate_twos(v: &mut [u32]) {
     }
 }
 
+/// The number of bits of the magnitude of the integer whose little-endian two's complement is
+/// `bytes`: [`Integer::bit_length`] of it, without making the [`Integer`]. Zero for zero.
+pub(crate) fn magnitude_bits(bytes: &[u8]) -> u64 {
+    // Up to the highest bit that differs from the sign: the bits of `x`, or of `!x = |x| - 1`.
+    let sign = match bytes.last() {
+        Some(top) if top & 0x80 != 0 => 0xFF,
+        _ => 0,
+    };
+    let below = bytes.iter().rposition(|&byte| byte != sign).map_or(0, |i| {
+        i as u64 * 8 + u64::from(8 - (bytes[i] ^ sign).leading_zeros())
+    });
+    if sign == 0 {
+        return below;
+    }
+    // `|x|` has one bit more than `|x| - 1` exactly when it is a power of two: when `x` has no bit
+    // set below.
+    let (whole, rest) = ((below / 8) as usize, below % 8);
+    let power = bytes[..whole].iter().all(|&byte| byte == 0)
+        && (rest == 0 || bytes[whole] & ((1 << rest) - 1) == 0);
+    below + u64::from(power)
+}
+
 impl Integer {
     /// Zero.
     pub fn zero() -> Integer {

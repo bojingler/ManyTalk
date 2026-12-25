@@ -8,8 +8,11 @@
 
 mod common;
 
+use std::io::{BufRead, BufReader, Read};
+use std::net::{Ipv4Addr, TcpStream};
 use std::path::{Path, PathBuf};
-use std::process::Output;
+use std::process::{Output, Stdio};
+use std::time::Duration;
 
 fn manytalk(args: &[&str]) -> Output {
     common::manytalk_command()
@@ -356,6 +359,67 @@ fn an_exhaustion_after_a_release_keeps_the_prefix_and_ends_its_suppression_with_
         let segments: u64 = fields[4].parse().unwrap();
         assert!(segments <= 3, "no segment re-issued {flags:?}: {answer}");
         assert_eq!(fields[5], "1", "recoveredByExhaustion {flags:?}: {answer}");
+    }
+}
+
+/// Five writes of four bytes, each from the handler of a send that signals while a later send of
+/// the same expression, now abandoned, still multiplies on another worker.
+const WRITES: &str = "| listener socket large live | listener := NetListener on: 0. \
+     Transcript show: 'port '; show: listener port printString; cr. \
+     socket := listener acceptTimeout: 60000. large := (1 bitShift: 2000000) - 1. \
+     live := (1 to: 5) collect: [ :i | | bytes | \
+         bytes := ByteArray with: i with: 0 with: 255 with: i. \
+         RuntimeDiagnostics resetLevelZeroPredictor. \
+         Level0WaitTest write: bytes to: socket beside: large ]. \
+     socket close. listener close. live asArray";
+
+#[test]
+fn a_host_call_beside_an_attempt_that_nobody_wants_is_made_once() {
+    // ADR-022 H.3 as amended (the slice's second review): the write waits for the host
+    // behind a barrier. Taken for a wait beside a live attempt it would be issued again, and the
+    // bytes sent again, until the worker has given the abandoned attempt back.
+    let Some(image) = kernel("host-call") else {
+        return;
+    };
+    for form in ["--level0", "--level0=broad"] {
+        let mut child = common::manytalk_command()
+            .args(["run", "--parallel", "--workers", "4", form, "--image"])
+            .arg(&image)
+            .args(["--eval", WRITES])
+            .stdout(Stdio::piped())
+            .spawn()
+            .expect("the manytalk binary runs");
+        let mut out = BufReader::new(child.stdout.take().expect("piped"));
+        let mut line = String::new();
+        out.read_line(&mut line).expect("the port's line");
+        let port = line
+            .trim()
+            .strip_prefix("port ")
+            .and_then(|port| port.parse::<u16>().ok())
+            .unwrap_or_else(|| panic!("{form}: no port in {line:?}"));
+        let stream = TcpStream::connect((Ipv4Addr::LOCALHOST, port)).expect("it listens");
+        stream
+            .set_read_timeout(Some(Duration::from_secs(120)))
+            .expect("a timeout");
+        let expected: Vec<u8> = (1..=5).flat_map(|i| [i, 0, 255, i]).collect();
+        // One byte more than there may be: a write that is made over and over ends the test.
+        let mut bytes = Vec::new();
+        let read = stream
+            .take(expected.len() as u64 + 1)
+            .read_to_end(&mut bytes);
+        if read.is_err() || bytes != expected {
+            let _ = child.kill();
+        }
+        read.expect("the writes' bytes");
+        assert_eq!(bytes, expected, "{form}");
+        let mut answer = String::new();
+        out.read_to_string(&mut answer).expect("the answer");
+        assert!(child.wait().expect("it ends").success(), "{form}: {answer}");
+        // After at least one of the writes a worker still ran the multiplication.
+        assert!(
+            answer.contains(|c: char| ('1'..='9').contains(&c)),
+            "{form}: {answer}"
+        );
     }
 }
 

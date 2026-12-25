@@ -486,7 +486,9 @@ transfer_unit            REGION (RegionDescriptor), UNIT (SmallInteger UnitId)  
 transfer_result          UNIT (transfer_unit), ROOT                                 -- tag VALUE, descriptor
 transfer_receiver        ENDPOINT (SmallInteger EndpointIdx or nil once terminal), RECIPIENT (SmallInteger pid),
                          STATE (#pending #ready #claimed #abandoned #failed #cancelled), RESULT (root oop after
-                         claim, FailureDescription, CancellationDescription or nil)
+                         claim, FailureDescription, CancellationDescription or nil), ORIGIN (ADR-018 A.1),
+                         SUPERVISOR (0.10.0, ADR-041 K: SmallInteger pid of the process that supervises the
+                         producer, or nil; written once, when the producer is accepted)
 process_object           PID, NAME (unchanged); M2 adds BAND (SmallInteger) for the own-process accessors
 ```
 
@@ -660,6 +662,8 @@ frames and answer `Pushed` exactly as `exceptionSignal` does.
 | `SharedReference` | — | `at:` (`at:put:` if read-write) | — | — | **Pass** (bearer, keeps its mode) |
 | `SharedStorageControl`, `RegionControl`, `OwnedRegion` | — | — | — | — | **Reject** (owner-bound) |
 | `Outcome`, `FailureDescription`, `CancellationDescription`, descriptors (`RegionDescriptor`, `FootprintDescriptor`, `TransferUnit`), `ExceptionEscapeSchema`, `ValueDescriptor`, `CaptureManifest`, classes, compiled code, `SafeCallable` | — | — | — | — | **Pass** (read-only or protocol objects; descriptors grant nothing) |
+| `OfferDescription`, `AnswerPlan` (0.10.0; ADR-041 F, H.1) | — | — | — | — | **Pass** (read-only, judged with what they hold): the runtime puts into a description only what everyone may have; each argument of a plan must be admissible for the recipient (§19.12.6) |
+| `LiveOffer` (0.10.0; ADR-041 J.5) | — | — | — | — | **Reject** (owner-bound to the supervising process, §19.12.9) |
 | `TransferResult` | — | — | — | — | **Reject** except as the result of a transfer-mode child (§7.5) |
 | `BlockClosure`, `Context` | — | — | — | — | **Reject** (ordinary closure, unrestricted activation; F-34.3-143) |
 
@@ -719,12 +723,21 @@ pub struct BoundaryKinds { pass: Vec<ClassIndex>, owner_bound: Vec<ClassIndex>, 
 ```
 
 The walk is an explicit-stack DFS (no Rust recursion) bounded by a depth and node limit
-(`TooDeep` is a boundary failure, never a stack overflow):
+(`TooDeep` is a boundary failure, never a stack overflow). *Amended 2026-12-24 (§1.4; ADR-016's
+amendment of that date): it looks at each object once, values have no limit of depth or number, and
+`MAX_OBJECTS` bounds the identity objects it descends into (`TooLarge`).*
 
 - an immediate: pass;
 - `Tag::VALUE` (completed values, read-only identity objects): pass the object, push every
   pointer field — a value may embed restricted identity references (§1.6, §6.8.4), a read-only
   literal array only literals;
+- *Amended 2026-12-24 (§28.2, §8.11.1).* The class alone passes nothing. Until 0.9.2 the engine
+  asked for the class before the tag, against the two rules around this note, so that what a program
+  makes itself with a protocol class, by `basicNew`, crossed with whatever it held, and so did a
+  read-only `Outcome` or `FailureDescription` that holds an object of its reader's. C.5's
+  **Pass** means: a runtime-protected object of the class passes and stops the walk, a read-only one
+  is judged with what it holds, and an instance of a program's own is its owner's storage. The
+  refusals of C.5 hold for the class, whatever the tag;
 - `Tag::RUNTIME`: decide by class through `BoundaryKinds` (table C.5); `Pass` stops the walk
   (a protocol object is a boundary, §7.2 — the engine never traverses *through* a `Future` or a
   `SharedReference`), `OwnerBound`/`Reject` fail;
@@ -735,6 +748,13 @@ The walk is an explicit-stack DFS (no Rust recursion) bounded by a depth and nod
   `mode == Transfer` and the tag's region is `unit` (an internal reference moves with the unit,
   §7.5); `Actor(_)` fails (`ActorOwned`, F-34.3-146); `Escrow`/`Discarded` fail; `Runtime` is
   unreachable here.
+- *Amended 2026-12-24 (§4.17.4, "Members that cannot change owner").* An exception in the unit fails
+  with `Violation::Exception`, as a block and a `Context` do by their class: a settled child leaves
+  them there under its default allocation lease. `Exception` and what inherits from it is told by the
+  class table (`ClassRecord::superclass`), asked for the unit's own objects only: no other recipient
+  admits an exception for its class, and the one it belongs to keeps it. The walk meets what the root
+  reaches. A member that an alias alone reaches (F-34.3-267) asks for the validation of the whole
+  unit.
 
 A process-owned reference is rejected even when the recipient process owns it: a future result
 must be admissible for *repeated* sharing (§9.4), and a child's capture of an object owned by
@@ -856,7 +876,7 @@ equality or hash method runs (§19.11.5; F-34.3-175) — and checks the declared
 | `#completedValue` | a completed value whose embedded identity references each pass `boundary::validate(recipient)` | the value itself (complete representation, non-key fields included, §19.3; F-34.3-179) |
 | `#survivingReference` | an identity reference passing `boundary::validate(recipient)` | the reference |
 | `#optional` | `nil` or the inner kind | as such |
-| `#boundedSequence` | a read-only `Array` of at most `sequence_len` elements under the element kind (after 0.9.2: an `Array` alone; any other object with pointer slots violates the kind) | a fresh read-only Array of encoded elements |
+| `#boundedSequence` | an array literal or a read-only `Array` (`asReadOnlyCopy`) of at most `sequence_len` elements under the element kind; any other object is a violation, whatever its slots hold (ADR-016's last amendment) | a fresh read-only Array of encoded elements |
 
 An omitted field is not read (`OMITTED := true`; F-34.3-178). A field violating its kind makes
 the export fall back to **descriptive delivery** of the same tag with the offending field
@@ -884,6 +904,11 @@ variable `cause` (`mt_core::layout::exception_object::CAUSE = 2`; `Exception >> 
 validator exempts it, and the encoder encodes the chain into `CAUSES` under the schema's
 `causalLimit` (depth; each cause through its own schema or descriptively), cutting cycles by
 identity and setting `TRUNCATED`. M5's abort boundaries produce the same chains.
+
+*Amended for restart offers (ADR-041 H and M, 2026-12-24):* `Exception` has a third such field,
+`lapsedOffer`, set by reconstruction alone (`exception_object::RUNTIME_HANDLED` names all three); a
+`FailureDescription` has the slots `LAPSED_OFFER`, `EXCEPTION_CLASS` and `WITHHELD`, and an escape
+schema `RESUMPTION` and `SUMMARY`.
 
 **Schema-changing edits** (F-34.3-186). M2 has no redefinition protocol for identity classes
 (M7's §28.3 code-modification and §28.6.1 classification); the testable legs now are: the
@@ -1749,10 +1774,10 @@ cancelled outcome, escrow publication with managed discard (C.3), the transfer-r
   handle's `STATE` (and `RESULT`), so `transferState` is a plain read and a terminal handle needs
   no record; a stale `ENDPOINT` means "read the handle". Lock order where both slabs are needed is
   endpoints then children, and never inside `settle_child`'s publish closure.
-- **Recipient termination does not cancel the producer** (§4.20.4 says the producer "remains
-  subject to its own cleanup, settlement and service guarantees"); explicit `abandon` of a
-  pending endpoint does (§4.20.2). A producer whose receiver abandoned or died discards its unit
-  at publication and settles `Succeeded(nil)`.
+- **Recipient termination cancels the producer** as the explicit `abandon` of a pending endpoint does
+  (§4.20.4, §4.20.2); until 0.10.0 it did not (the amendment on the end of a receiving process, at
+  the end of this record). A producer whose receiver abandoned or died, and which publishes all the
+  same, discards its unit at publication and settles `Succeeded(nil)`.
 - **`Future >> cancel` and `cancellation` exist and refuse** with `OwnershipError` before
   inspecting anything (§8.11.8; F-34.3-131 asked for a failure, not `MessageNotUnderstood`).
   `transferResultCreate` fails into the body for a non-owner, a dissolved unit and a
@@ -2203,6 +2228,9 @@ it. Filtering by affected principal is not done.
   disk, and the synchronous net calls, which may wait for a thread of the service pool — they
   allocate through the heap in the same call —, and the executor's four reports of an internal
   error (an invocation, a reduction step or a turn's end that could not run).
+  What is queued behind the calling process runs on other workers meanwhile, in both groups (0.10.0;
+  the amendment "A host call and the queue behind its caller"), and a transaction that runs alone does
+  not wait for either (`Interpreter::in_operating_system`, which all of them go through).
 - *Migration and parking.* Migration is the `Box<Process>` move through the slot; any worker may
   run any process of its pool. `park()` releases the worker. A worker without work idles in
   `Heap::idle` (roots lent, slot `IDLE`) on the scheduler's condition variable, in 2 ms slices
@@ -2284,6 +2312,18 @@ it. Filtering by affected principal is not done.
   once in several hundred seeds on exactly this (`futureValue` failing with "A primitive failed").
   Lazily materialised descriptions are published once (`publish_slot_once_trusted`, a CAS), so
   two observers on different workers agree on one identity (§9.8.4).
+  A `TransferReceiver` handle follows the same rule since the change that added the offers of its
+  producers (ADR-041 K). A settlement writes `RESULT` and `ORIGIN`, then `STATE`, then `nil` into
+  `ENDPOINT`, the last two each behind a release fence (`publish_receiver_slot`). `state` reads
+  `STATE`, and the recipient's `claim`, `abandon` and offer wait read `ENDPOINT`, with an acquire fence.
+  So whoever finds the endpoint's record gone, and therefore takes no lock, finds the terminal state with
+  its result. Before, the recipient could have read an old `STATE` there on another worker, and `claim`
+  then answered `OwnershipError` to it. A test with two threads over the handle alone
+  (`whoever_finds_the_endpoint_cleared_finds_the_settled_state`) finds old states as soon as either fence
+  is missing. No program has been seen to meet one: 900,000 claims in 0.9.2, each about the time its
+  producer failed, met none. Who finds an index reads the record under the endpoints' lock,
+  which orders everything else. The recipient's own stores, a claim's and an abandonment's, and those of
+  its termination use the same function for the sake of the other holders of the handle.
 - *Lost wakes.* A wake that found its target neither waiting nor running cleared the target's
   `wake_pending` flag after the check. Under several workers the clear could land after the
   target was picked and erase the wake of its next park. Parallel mode leaves the flag, so the
@@ -2606,6 +2646,8 @@ computation at every allocation. The chunk table's lock at every idle wait came 
 - *Injection queues.* One per pool. A worker takes one process and a share of the rest (length
   over the pool's workers), and every eighth pick looks at the injection queue before its own
   deque, so a worker whose deque never empties still serves it (§27.2 across queues).
+  Since 0.10.0 the same pick looks at the deques of the workers that wait in a host call (the
+  amendment "A host call and the queue behind its caller").
 - *Idle protocol.* An idle worker sets its bit and polls for up to 512 rounds, yielding every
   64. At most four workers of a pool poll at once. Then it parks on its own thread for the 2 ms
   slice in which timers fire. A push claims one idle worker and unparks it if it sleeps — one
@@ -4196,11 +4238,12 @@ and the runner's step budget were fixed, and every test of a run shared one sess
   does. The test knob `MANYTALK_TEST_STEP_BUDGET` sets a smaller budget at scale 1 for the runner's
   own tests (`a_tests_step_budget_counts_none_of_an_earlier_tests_steps`).
 - **Limits in proportion to the image.** The step budget, A.1's 10 s and the grace are multiplied by
-  the image's scale, its methods over 12 000 or its classes over 1 000, whichever is larger, at
-  least 1 (`test::Limits`); an explicit `--timeout` is not scaled. A deviation from the approved
-  plan's methods over 10 000, accepted by the integrator: today's image holds exactly 10 000 methods
-  (and 667 classes), so that over 10 000 the next method added would scale it by 1.1. Today's image
-  keeps the unscaled limits. A scaled run states its scale and lists the tests that passed only
+  the image's scale, its methods over 16 000 or its classes over 1 000, whichever is larger, at
+  least 1 (`test::Limits`); an explicit `--timeout` is not scaled. Until 0.9 it was 12 000 methods, a
+  deviation from the approved plan's 10 000, accepted by the integrator: the image then held exactly
+  10 000 methods (and 667 classes), so that over 10 000 the next method added would have scaled it by
+  1.1. The image of 0.10 passed 12 000 (12 071, and 805 classes). Today's image keeps the unscaled
+  limits. A scaled run states its scale and lists the tests that passed only
   within the scaled limits (`slow at size`), a report, so that a walk whose cost grows faster than
   the image still shows.
 
@@ -4702,6 +4745,66 @@ with `--level0`. The soak list at 100 seeds, in all three modes, has one failure
 tool session's test took `inTransaction` from a row whose process was out of its slot at that look.
 It and two that look the same way now repeat the look until the row shows it.
 
+## Amendment (slice R7a, 0.10.0): the end of a receiving process cancels its producers (2026-12-24)
+
+**The defect.** The termination's sweep (`Ledger::abandon_endpoints_of`) abandoned every unclaimed
+endpoint of the process and asked nothing of the producers. §4.20.4 gives the termination "the effects
+of explicit abandonment", and §4.20.2 counts the request for the producer's cancellation among them.
+The sentence of §4.20.4 that the producer "remains subject to its own cleanup, settlement, and service
+guarantees" had been read as an exception from it. It says how the producer ends, not that nobody asks
+it. In 0.9.2 a producer nobody could claim from ran to its end, and one that waited for something that
+never came stayed for good.
+
+**The change** (ADR-041 K, whose offers R7 adds at the same place). The sweep's second pass already
+takes the terminal records whose producer has not made its endpoint step in batches of sixteen, and
+looks at the producers with no ledger lock held (D.1's order: a child shard before the endpoints). For
+each producer whose endpoint was abandoned before a publication it now calls `Ledger::request_cancel`,
+which sets the word, and hands the pid to the caller's `wake`, the scheduler's. `abandon_endpoints_of`
+has a fourth parameter for that. No record changes its layout, and nothing allocates.
+
+- **Which producers.** A record that is `Abandoned` and names no region was never published. One that
+  names a region was: its producer is past its offer, its unit is discarded in the first pass, and it is
+  not asked. The producer of a claimed, failed or cancelled endpoint is not asked either.
+- **Asked twice.** The producer of an endpoint that the process had abandoned itself, and which still
+  runs, is asked again. That changes nothing (§8.4).
+- **Nothing waits.** The endpoint is abandoned before its producer can notice the request. The outcome
+  of the receiving process is published while a producer may still run a cleanup block, which runs once
+  and to its end. A producer inside its publication is masked, as for an explicit abandonment: it
+  publishes, and its unit is discarded.
+- **Actors.** A receiver that a turn creates names the process of the turn, so it ends with the turn. A
+  request in transfer mode has a turn as its producer. One that has not started is asked too: its turn
+  starts, takes the request at its first safepoint and does nothing. It is not withdrawn from the
+  queue, as `Task >> cancel` would withdraw it, since that allocates; §15.6 leaves it open.
+- **The private endpoints of a transfer collection** are disposed of by their operation, which settles
+  before its owner does. They are not concerned.
+
+**The offers of a supervised producer** (slice R7, ADR-041 K; §19.12.12). `EndpointRecord` has one field
+more, `channel`, the producer's offer channel, which `bind_producer` sets. An explicit abandonment and
+the sweep's first pass close it, under the endpoints' lock, in the event that makes a `Pending` endpoint
+`Abandoned`. The word and the wake follow as before. The handle has the slot `SUPERVISOR` (C.2): after
+the endpoint has settled its record is gone, and only the handle can say whether its producer was
+supervised, and by whom.
+
+**Tests.** Three had expected the producer to go on and deliver late, and are turned round: F-34.3-031's
+first order, F-34.3-197 (an actor closed while its turn waits for a transfer) and `mt-facilities`'
+`recipient_termination_abandons_and_discards`. In each the producer's cleanup block is held, and the
+termination is over before it ends.
+`ReceiverTerminationTest`: a producer that is parked, yields, computes or joins a child; a receiving
+process that returns, fails or is cancelled; forty producers; a claimed result's producer.
+`ActorMailboxTest`: a turn's receiver, and requests in transfer mode, one running and one queued. In
+`mt-ledger`, `a_termination_asks_every_producer_that_has_not_published_to_cancel`: the order of the word
+and the wake, no lock held, and who is not asked. All but the tests of who is not asked fail without
+the change.
+
+## Amendment (a failure description with the offer that lapsed, 2026-12-24)
+
+Foundation 0.10.0, §19.12; [ADR-041](ADR-041-restart-offers.md) H. The encoder of F.2 receives a `Failed`: the
+exception, and the record of the restarts that its process or transaction offered. Where there is one it
+makes an `OfferDescription` with a second description of the exception, the summary, in the same payload
+(`mt_facilities::offers`). `FailureDescription` has three slots more: `lapsedOffer`, and in a summary
+`exceptionClass` and `withheld`. `IndependentFailure` and the typed reconstruction answer `lapsedOffer`
+too. A process that offers nothing pays a walk over its frames when an exception ends it.
+
 ## Amendment (2026-12-24): the body of a child has no home
 
 **The defect.** D.1's entry activation, `activate_safe_callable`, is a block's frame without a
@@ -4723,7 +4826,9 @@ parallel collections and reductions, and a safe callable invoked in its own proc
 a scope or a commit action — is a closure and has its maker's home; an actor's turn, its initializer
 and a doit are methods. Compiled code has no rule of its own: a `^` leaves to the interpreter.
 
-**What a program sees.** `CannotReturn` in the child at such a `^`; `Context >> home` answers `nil` for
+**What a program sees.** `CannotReturn` in the child at such a `^`, but for one that leaves a cleanup of
+a cancellation or of an abortive exit, which is not performed (§8.3, §18.4: `invalid_return` reads a
+home of `nil` as one that was not entered while the cleanup ran). `Context >> home` answers `nil` for
 the body and its blocks, `isBlockContext` true.
 
 **Images.** The format is unchanged. No image holds a block with a `^` made in a child: the build
@@ -4733,3 +4838,148 @@ since its process has ended.
 
 **Tests.** `ChildReturnTest`, and F-34.3-042's test for a nested block; each test of a `^` in a child
 fails without the change.
+
+## Amendment (0.10.0): a host call and the queue behind its caller (2026-12-24)
+
+**The defect.** A worker that waits in the operating system with a process in hand keeps its deque.
+The others steal only when their own deque and the injection queue are empty (A.2). While each of them
+had a process that never parks, what was queued behind the caller did not run for as long as the call
+lasted: with a full pipe, until somebody read it. §27.2 promises runnable work service, whatever
+another process waits for. 0.9.2 and before have the same.
+
+**The mark.** A worker is marked as stalled while it is in a host call that may wait:
+`Scheduler::mark_stalled` answers a guard, `Stalled`, whose end clears the mark — at the return, on an
+early return, while a panic unwinds. One bit per worker, 64 to a word. It says that the worker waits
+inside a step with a process in hand, not for what: another wait of that kind can take the same guard,
+and those who look need to know nothing of it. On every eighth pick, where a worker looks at the
+injection queue before its own deque, it now looks at the marked workers of its pool too. It takes one
+process, the front one of the highest band in the first marked deque that has any, and runs it at once.
+The two looks take turns at being first, since either of them can find work every time. The round over
+the marked workers starts one further each time, so that a worker found in one short call after the
+other does not hide one that stands in a long call; a start at the pick count, as an ordinary steal has
+it, would be the same worker at every look in a pool of four or eight. Queues, counts, priorities and
+`queue_at` are what they were; the caller's deque stays its own, and what nobody took when the call
+returns runs there.
+
+**One process, not half the deque.** An ordinary steal takes half, for a worker whose own deque is empty:
+whoever moves gets nearer to the front. A worker that looks at the marked ones has work of its own.
+What it took beside the process it runs would go behind that work, and where many processes make short
+calls, every look finds a marked worker, so the oldest processes would go to the back again and again. The
+first version did so. Driven step by step, two workers that take turns, with 24 processes each that all
+end their turns in a call, left 14 of the 48 without another turn in 20,000 rounds. In 4,400 such
+arrangements — 2 to 12 workers, 1 to 40 processes each, five orders of the workers, every process or every
+second one making calls — a process had at most two turns in 1,000 rounds in 9 with half a deque, in 3 with
+eight processes at most, and in none with one. A process now leaves its place in a deque only to run.
+
+The price is a slower drain behind a long call: beside one busy worker the last of 40 processes runs at
+that worker's 313th pick, with half a deque at the 41st. The wait has a bound: eight picks for each process
+in front, more where several marked deques or the injection queue share the looks. A worker that runs out
+of work takes half as before.
+
+**Which calls.** All that go through `Interpreter::in_host` — output, its flush, the reports — and all
+of `host_operation`: `fileAppend`, the `sources…` and `journal…` calls, the synchronous net calls, which
+listen, close and shut down, and the clock and the entropy too, since each of them waits for a free thread
+of the service pool. `netAccept`, `netRead`, `netWrite`, `fileRead` and `fileWrite` park their process and
+keep no worker, but for a `fileWrite` under a sources root, which takes this path as well. And the
+executor's four reports of an internal error. One function takes the guard for all of them,
+`Interpreter::in_operating_system`, which also tells a transaction that runs alone that the worker is
+away (the amendment on the wait kind `#precedence`). The mark ends with the call, also where the worker
+stays away because such a transaction runs by then. Not the
+compiler and the class definitions: they compute, as a long primitive does. No host call is made within
+another (`in_host` leaves the interpreter without a host, and a host has no interpreter); if one were,
+the inner guard would leave the mark to the outer.
+
+**A push during the call.** The worker's own thread makes none, and completions come from the pool's
+threads and go to the injection queue. But `spawn_parallel` claims a polling worker first and pushes
+into its deque afterwards, and by then that worker can have found other work and be in a call with it.
+The next look finds the process there. That push wakes nobody, because it counts on the worker it
+claimed; so the pusher reads the mark after it and wakes a sleeping worker when it is set
+(`wake_beside`), and a worker that enters a call with something in its deque wakes one as well. While
+nobody sleeps, that wake is two loads: whether a worker of the pool polls, and the idle bits.
+
+**Memory order.** The wake rests on one pair of accesses, all four sequentially consistent:
+
+| | first | then |
+|---|---|---|
+| the caller, `mark_stalled` | sets its mark (`StalledWorkers::mark`) | reads the length of its deque |
+| the pusher, `spawn_parallel` | publishes the length (`RunQueueGuard`'s drop) | reads the mark (`is_marked` in `wake_beside`) |
+
+Of a call and a push at the same time at least one side sees what the other wrote. Weakened to
+release and acquire, or in the other order, both could miss, and the process would wait for the end of
+a sleeper's idle slice. The look on the pick path is not part of the pair, and a relaxed load: it
+publishes nothing and reads nothing but the mark, and what follows from it is a steal, which takes the
+deque's lock.
+
+- *A mark seen after the call* leads to a process taken from a worker that is back at work. That is
+  allowed at any time: every worker without work does it.
+- *A mark not yet seen*, or a deque whose lock is taken at that moment, costs time and nothing else. The
+  mark stays for as long as the call lasts, a store becomes visible to the other threads in finite time,
+  and each of them looks again on its next eighth pick. A process that computes without a yield runs on
+  for up to 64 quanta between two picks, so a look can be 512 quanta away.
+
+**A stop of the world.** In `in_host` the worker is idle for a stop, in `host_operation` it is not, and
+the stop waits for the call as before ("What remains"). The mark is set before the roots are lent and
+cleared after they are back; in between the worker touches no queue.
+
+**The reference executor** has one worker and no deques: nothing is marked, nothing drawn, no order
+changed.
+
+**Not chosen: handing the deque to the injection queue before the call.** It moves the whole queue, two
+locks and a look-up of the slot for each process, at every call that finds one, and the worker's next
+pick takes a share back: with many processes that each read the clock, work in proportion to the queue
+at every pick. And it misses the push during the call without a check like the one above.
+
+**What remains.** What is queued behind any of these still waits while no other worker of the pool is
+out of work:
+
+- a primitive that computes for long, the product of two very large integers for example, or a
+  compilation. A look into other deques whether marked or not would cure it; its price has to be
+  measured first;
+- a call in a pool of one worker, or one whose workers are all in such calls;
+- the host's own work on worker 0's thread between two slices of `serve` and `mcp`.
+
+And a collection waits for every call of `host_operation`. From the next collection on all processes stand
+still until such a call returns, those behind the caller among them, whatever the mark says. The calls of
+`in_host` lend their roots and have no such limit.
+
+**Cost, not measured:** two atomic read-modify-writes and a load per host call, one load per 64 workers
+on every eighth pick, one load at a spawn into a polling worker's deque. Where many processes read the
+clock, workers are marked often, and a look then takes a process whose own worker is back at once.
+With many processes that make short calls all the time the turns also get less even: a look does not
+care which deque is short, and whoever sits in a short one comes round more often. Of 400 tasks on 8
+workers that each read the clock and yield, 500 turns each being even, the fewest turns were 140 to 235
+and the most 2,901 to 7,003 in four runs, against 337 to 394 and 927 to 1,297 without the mark. Nobody
+was left out.
+
+**Tests.** `mt-sched`: a worker that always has work empties the deque of a marked one, and does not
+without the mark; of two workers whose processes all make short calls every process goes on running; the
+two looks take turns, and so do the marked workers; a sleeping worker is woken by a push during the call
+and by a call after the push; pools, and more than 64 workers; the guard. `mt-interp`,
+`a_process_queued_behind_a_host_call_runs_during_the_call`: a host that lets the call return only once
+the process behind the caller has ended. `manytalk`,
+`output_nobody_reads_holds_up_no_process_queued_behind_it`: a pipe that is read only after every task
+had turns beside the writer.
+
+## Amendment (a transaction that runs alone: the wait kind `#precedence`, a worker that is away, 2026-12-24)
+
+ADR-019's amendment "A bound on the discards of a transaction" (§16.8.2) needs three things of the
+scheduler.
+
+- **`WaitReason::Precedence`**, kind `#precedence`: a process that such a transaction holds back, or a
+  transaction that waits for the session's token. It is a cancellation point and counts for the
+  deadlock report as any wait. `WaitReason::is_for_own_family` classifies every reason.
+- **A worker's published word** (`WorkerRun::turn`): it runs something, or nothing, or it is *away*,
+  in a call of the host that may wait in the operating system. The pick sets it before it asks whether
+  a transaction runs alone, and the transaction asks for the words after it has changed the state, so
+  one of the two sees the other. A worker whose call returns beside a transaction that runs alone
+  stays away until its run ends, but counts as running for what goes on in that run: the settlement of
+  a process that ended fatally, and a driver's look before its next position (`Scheduler::run_on`). It
+  is not the word of the diagnostics and is never answered to a program.
+- **Entries set aside** (`Scheduler::put_aside`, `take_back`): while a transaction runs alone, a pick
+  that is not of its family leaves the queues and stays `#runnable`. The end of the pause queues all
+  of them again, in the order they were picked.
+
+A primitive that blocks its worker remains a bug (above). The calls that do it all the same are away:
+output to the command's reader in `Interpreter::in_host`, which also lets a stop of the world pass,
+and the host's synchronous services in `Interpreter::in_operating_system`. A transaction that wants
+to run alone does not wait for them.

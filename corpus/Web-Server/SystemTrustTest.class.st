@@ -119,7 +119,7 @@ SystemTrustTest >> testANameIsTakenOnceAndFreeAgainWhenDestroyed [
 		self should: [ SystemTrust generateKey: 'taken' scheme: #root ] raise: SystemTrustError.
 		self assert: (SystemTrust publicKeyOf: 'taken') equals: first.
 		SystemTrust generateKey: 'taken.b' scheme: #composite.
-		self assert: (SystemTrust keyNames select: [ :each | each startsWith: 'taken' ]) asArray equals: #('taken' 'taken.b').
+		self assert: (SystemTrust keyNames select: [ :each | each startsWith: 'taken' ]) asArray equals: #('taken' 'taken.b') asArray.
 		SystemTrust destroyKey: 'taken'.
 		SystemTrust destroyKey: 'taken'.
 		self assert: (SystemTrust publicKeyOf: 'taken') isNil.

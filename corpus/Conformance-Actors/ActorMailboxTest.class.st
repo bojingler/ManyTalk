@@ -15,6 +15,7 @@ the unit with the sender, acceptance moves it into the actor.
   back, no record is left. Acceptance first: the script holds the sender at #actorAccepted,
   after the acceptance established the request and moved the unit, while it is cancelled — the
   cancellation is delivered to the sender afterwards, and the accepted message still runs.
+- F-34.3-556: the same two events with neither order scripted end the send in one of the two ways.
 - C-6-009 ('actor closing while senders await capacity'): one sender holds a handed slot,
   held by the script right before acceptance until the closing has passed #actorClosed (the
   runtime's checkpoint after the transition, ADR-018 I), another is parked on the full mailbox,
@@ -22,6 +23,14 @@ the unit with the sender, acceptance moves it into the actor.
   request fails with ActorTerminated, the queued one-way message is reported #discarded, the
   active turn is cancelled and the actor terminates. A companion closes from the actor's own
   turn while both senders are parked.
+
+- §4.20.4: the receiver that a turn created ends with that turn, and requests in transfer mode end
+  cancelled when the process that sent them ends without a claim.
+
+- F-34.3-570 ('a request that carries an accepted transfer being cancelled before its turn
+  starts'; §15.6, §15.11.5): the queued request is withdrawn, but its unit stays the actor's. The
+  unit is one the actor handed out before, keeping an alias to its root: the alias faults while
+  the sender owns the unit, and serves the actor's turns again after the withdrawal.
 
 A mailbox spawned without a capacity declaration is bounded by the published default capacity
 (Actor defaultMailboxCapacity) and admits by rejecting; #unbounded declares a mailbox bounded by
@@ -109,12 +118,13 @@ ActorMailboxTest >> testFullRejectingMailboxRefusesAnEnvelopeWithoutTransfer [
 	flag at: 1 put: 1.
 	self waitUntil: [ (self entriesOf: log) includes: #queued ].
 	self settle: actor.
-	self assert: #(#holdStarted #holdEnded #queued) equals: (self entriesOf: log)
+	self assert: #(#holdStarted #holdEnded #queued) asArray equals: (self entriesOf: log)
 ]
 
 { #category : #tests }
 ActorMailboxTest >> testCancellationBeforeAcceptanceLeavesTheWaitingSendUnaccepted [
 	<conforms: 'C-6-008'>
+	<conforms: 'F-34.3-554'>
 	| log flag kept actor base script row |
 	"Companion §3.3–3.4, order 'cancellation first': the sender waits on the full waiting
 	mailbox; the busy turn ends, the queued message starts and its slot is handed to the sender,
@@ -154,13 +164,14 @@ ActorMailboxTest >> testCancellationBeforeAcceptanceLeavesTheWaitingSendUnaccept
 	self assert: 0 equals: (row at: 4).
 	actor send: #note: with: #admitted.
 	self settle: actor.
-	self assert: #(#holdStarted #holdEnded #queued #admitted) equals: (self entriesOf: log).
+	self assert: #(#holdStarted #holdEnded #queued #admitted) asArray equals: (self entriesOf: log).
 	self waitUntil: [ self childCount = base ]
 ]
 
 { #category : #tests }
 ActorMailboxTest >> testAcceptanceBeforeCancellationKeepsTheAcceptedMessage [
 	<conforms: 'C-6-008'>
+	<conforms: 'F-34.3-555'>
 	| log flag kept actor base script |
 	"Companion §3.4, order 'acceptance first': the woken sender's acceptance completes — the
 	request is established with its reply handle and the envelope's unit moves into the actor —
@@ -198,8 +209,104 @@ ActorMailboxTest >> testAcceptanceBeforeCancellationKeepsTheAcceptedMessage [
 	self assert: #movedToTheActor equals: (kept at: 1).
 	self waitUntil: [ (self entriesOf: log) includes: #changedByTheActor ].
 	self settle: actor.
-	self assert: #(#holdStarted #holdEnded #queued #keptBySender #changedByTheActor) equals: (self entriesOf: log).
+	self assert: #(#holdStarted #holdEnded #queued #keptBySender #changedByTheActor) asArray equals: (self entriesOf: log).
 	self waitUntil: [ self childCount = base ]
+]
+
+{ #category : #support }
+ActorMailboxTest >> assertNoAccessTo: aRoot of: aUnit [
+	"The running process neither reads nor writes aRoot, and can neither dissolve aUnit nor offer
+	it again."
+	self should: [ aRoot at: 1 ] raise: OwnershipError.
+	self should: [ aRoot at: 1 put: #changedByTheSender ] raise: OwnershipError.
+	self should: [ aUnit unseal ] raise: OwnershipError.
+	self should: [ TransferResult root: aRoot unit: aUnit ] raise: OwnershipError
+]
+
+{ #category : #tests }
+ActorMailboxTest >> testAReceiverEndsWithTheTurnThatCreatedIt [
+	"§4.20.4, §4.18.1: a receiver that a turn creates belongs to the process of that turn. The turn
+	ends without a claim: the endpoint is abandoned and its producer cancelled, and the actor goes
+	on with its next message."
+	| log actor cells |
+	log := self newLog.
+	cells := SharedStorage size: 2 initial: nil.
+	actor := self spawn: 'receiving' log: log.
+	actor send: #startProducerInto: with: cells.
+	self settle: actor.
+	self assert: #abandoned equals: (cells at: 1) state.
+	self assert: (cells at: 2) awaitOutcome isCancelled.
+	self assert: #(#turnEnds) asArray equals: (self entriesOf: log)
+]
+
+{ #category : #tests }
+ActorMailboxTest >> testARequestInTransferModeIsCancelledWithItsReceivingProcess [
+	"§4.20.4, §15.6: a process has sent two requests in transfer mode and ends without a claim. Both
+	endpoints are abandoned. The turn that runs is cancelled at its wait. Its cleanup block goes on
+	until the test lets it end, long after the process has ended, so the second request is asked to
+	cancel before its turn could start: it ends cancelled and does nothing. The actor goes on."
+	| log flag actor cells sender |
+	log := self newLog.
+	flag := self newFlag.
+	cells := SharedStorage size: 4 initial: nil.
+	actor := self spawn: 'producing' log: log.
+	sender := [
+		| running queued |
+		running := TransferReceiver new.
+		queued := TransferReceiver new.
+		cells at: 1 put: running.
+		cells at: 2 put: (actor request: #handOutWithCleanupUntil: withArguments: { flag } transferTo: running) observation.
+		cells at: 3 put: queued.
+		cells at: 4 put: (actor request: #handOutNotingItsUnit withArguments: #() transferTo: queued) observation.
+		[ (log at: 1) = 0 ] whileTrue: [ Processor yield ].
+		#gone ] future.
+	self assert: #gone equals: sender value.
+	self assert: #abandoned equals: (cells at: 1) state.
+	self assert: #abandoned equals: (cells at: 3) state.
+	self assert: (cells at: 2) isPending.
+	flag at: 1 put: 1.
+	self assert: (cells at: 2) awaitOutcome isCancelled.
+	self assert: (cells at: 4) awaitOutcome isCancelled.
+	self settle: actor.
+	self assert: #(#handOutStarted #handOutCleanedUp) asArray equals: (self entriesOf: log)
+]
+
+{ #category : #tests }
+ActorMailboxTest >> testCancellingAQueuedRequestLeavesItsUnitWithTheActor [
+	<conforms: 'F-34.3-570'>
+	| log flag actor receiver task root unit withdrawn |
+	"§15.6, §15.11.5: the test claims a unit the actor built, and offers it back in a request that
+	is accepted behind a running turn: from the acceptance on the sender has no access. Cancelled
+	before its turn starts, the request is withdrawn — the queue is empty, no turn receives the
+	envelope — and the transfer stands: the sender is still without access, and later turns of the
+	actor read the root through the alias they kept, dissolve the unit and change it."
+	log := self newLog.
+	flag := self newFlag.
+	actor := self spawn: 'withdrawn570' log: log.
+	receiver := TransferReceiver new.
+	task := actor request: #handOutNotingItsUnit withArguments: #() transferTo: receiver.
+	root := receiver claim.
+	task value.
+	unit := (self entriesOf: log) first.
+	self assert: #builtByTheActor equals: (root at: 1).
+	self assert: #ownershipError equals: (actor request: #touchRetained) value.
+	actor send: #holdUntil: with: flag.
+	self waitUntil: [ (self entriesOf: log) includes: #holdStarted ].
+	withdrawn := actor request: #receive: with: (TransferResult root: root unit: unit).
+	self assert: 1 equals: ((self rowOf: actor) at: 4).
+	self assertNoAccessTo: root of: unit.
+	withdrawn cancel.
+	self assert: withdrawn awaitOutcome isCancelled.
+	self assert: 0 equals: ((self rowOf: actor) at: 4).
+	self assertNoAccessTo: root of: unit.
+	flag at: 1 put: 1.
+	self settle: actor.
+	self assert: { unit. #holdStarted. #holdEnded } equals: (self entriesOf: log).
+	self assert: unit isSealed.
+	self assert: #readable equals: (actor request: #touchRetained) value.
+	self assert: #changedByTheActor equals: (actor request: #dissolveRetained: with: unit) value.
+	self deny: unit isSealed.
+	self should: [ root at: 1 ] raise: OwnershipError
 ]
 
 { #category : #tests }
@@ -250,8 +357,8 @@ ActorMailboxTest >> testClosingWhileSendersAwaitCapacity [
 		its loop, so that closing cancels a running turn, as the scenario says."
 		self waitUntil: [ (self entriesOf: log) size = 3 ].
 		self waitUntil: [ row := self rowOf: actor. (row at: 6) = 2 ].
-		self assert: #(#accepting) equals: (row copyFrom: 2 to: 2).
-		self assert: #(2 3 2) equals: (row copyFrom: 4 to: 6).
+		self assert: #(#accepting) asArray equals: (row copyFrom: 2 to: 2).
+		self assert: #(2 3 2) asArray equals: (row copyFrom: 4 to: 6).
 		control close.
 		self deny: actor isAccepting ].
 	self assert: #keptByFirst equals: firstWaiter observation value.
@@ -260,8 +367,8 @@ ActorMailboxTest >> testClosingWhileSendersAwaitCapacity [
 	self assert: #ActorTerminated equals: request awaitOutcome failureDescription tag.
 	self waitUntil: [ actor isTerminated ].
 	self settle: collector.
-	self assert: #(#discarded #note:) equals: (self entriesOf: reports).
-	self assert: #(#holdStarted #holdEnded #holdStarted) equals: (self entriesOf: log).
+	self assert: #(#discarded #note:) asArray equals: (self entriesOf: reports).
+	self assert: #(#holdStarted #holdEnded #holdStarted) asArray equals: (self entriesOf: log).
 	self should: [ actor send: #note: with: #late ] raise: ActorUnavailable.
 	control close.
 	self assert: #terminated equals: control state.
@@ -299,8 +406,52 @@ ActorMailboxTest >> testActorClosingItselfAnswersEveryWaitingSender [
 	self should: [ request value ] raise: ActorTerminated.
 	self waitUntil: [ actor isTerminated ].
 	self settle: collector.
-	self assert: #(#discarded #note:) equals: (self entriesOf: reports).
-	self assert: #(#holdStarted #holdEnded) equals: (self entriesOf: log).
+	self assert: #(#discarded #note:) asArray equals: (self entriesOf: reports).
+	self assert: #(#holdStarted #holdEnded) asArray equals: (self entriesOf: log).
 	self should: [ actor send: #note: with: #late ] raise: ActorUnavailable.
 	self waitUntil: [ self childCount = base ]
+]
+
+{ #category : #scenarios }
+ActorMailboxTest >> raceAnAcceptanceWithACancellationAt: aSymbol [
+	"One round of F-34.3-556: a sender waits for capacity with an envelope. The turn that keeps it
+	waiting is let go, and the sender is cancelled once the log holds aSymbol: #holdEnded, before the
+	slot falls free, or #queued, after it has been handed to the sender."
+	| log flag kept actor accepted envelopeEntry sender |
+	log := self newLog.
+	flag := self newFlag.
+	kept := SharedStorage size: 1 initial: nil.
+	actor := (self spawn: 'race556' log: log capacity: 1 admission: #wait reporter: nil) reference.
+	self settle: actor.
+	actor send: #holdUntil: with: flag.
+	self waitUntil: [ (self entriesOf: log) includes: #holdStarted ].
+	actor send: #note: with: #queued.
+	sender := Task execute: [ | envelope |
+		Processor activeProcess name: 'sender556'.
+		envelope := TransferResult build: [ Array with: #keptBySender ].
+		[ actor request: #receive: with: envelope. [ true ] whileTrue: [ Processor yield ] ]
+			ensure: [ kept at: 1 put: ([ envelope root at: 1 ] on: OwnershipError do: [ :e | e return: #movedToTheActor ]) ] ].
+	self waitUntil: [ self isProcessNamed: 'sender556' waitingOn: #mailbox ].
+	flag at: 1 put: 1.
+	self waitUntil: [ (self entriesOf: log) includes: aSymbol ].
+	sender cancel.
+	self assert: sender awaitOutcome isCancelled.
+	self waitUntil: [ (self entriesOf: log) includes: #queued ].
+	self settle: actor.
+	accepted := (kept at: 1) == #movedToTheActor.
+	accepted ifFalse: [ self assert: #keptBySender equals: (kept at: 1) ].
+	envelopeEntry := accepted ifTrue: [ #(#keptBySender #changedByTheActor) ] ifFalse: [ #() ].
+	self assert: #(#holdStarted #holdEnded #queued) , envelopeEntry equals: (self entriesOf: log).
+	self assert: 0 equals: ((self rowOf: actor) at: 8)
+]
+
+{ #category : #tests }
+ActorMailboxTest >> testAcceptanceAndCancellationRace [
+	<conforms: 'F-34.3-556'>
+	"§34.3 'cancellation racing that acceptance ending the send in exactly one of those two ways':
+	C-6-008's sender, with neither order scripted. It is cancelled as the slot that it waits for
+	falls free, and the executor and its seed decide which comes first. Either the send was not
+	accepted: the unit is the sender's and the message never runs. Or it was: the unit has gone, and
+	the message runs once, with it. The sender ends as cancelled in both."
+	#(#holdEnded #queued) do: [ :mark | self raceAnAcceptanceWithACancellationAt: mark ]
 ]

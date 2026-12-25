@@ -492,11 +492,8 @@ fn callables(w: &mut World) {
 
 fn object(w: &mut World) {
     let c = "Object";
-    w.install(
-        c,
-        false,
-        &fails(c, "==", &["o"], "identityEqual", "identityEqualFailed"),
-    );
+    // `==`, `~~`, `~=` and `identityHash` are the runtime's and no class defines them (§1.7.4). The
+    // mini image has no `IdentityObject`: `Object` holds the identity branch's two defaults.
     w.install(
         c,
         false,
@@ -506,11 +503,6 @@ fn object(w: &mut World) {
         c,
         false,
         &fails(c, "hash", &[], "semanticHash", "hashFailed"),
-    );
-    w.install(
-        c,
-        false,
-        &fails(c, "identityHash", &[], "identityHash", "hashFailed"),
     );
     w.install(
         c,
@@ -583,30 +575,6 @@ fn object(w: &mut World) {
             &["s", "a"],
             "performWithArguments",
             "performFailed",
-        ),
-    );
-    w.install(
-        c,
-        false,
-        &method(
-            c,
-            "~=",
-            &["o"],
-            &[],
-            vec![sym("not")],
-            &[ps(), pt(0), sp(S::Equal), send(0, 0), ret()],
-        ),
-    );
-    w.install(
-        c,
-        false,
-        &method(
-            c,
-            "~~",
-            &["o"],
-            &[],
-            vec![sym("not")],
-            &[ps(), pt(0), sp(S::Identical), send(0, 0), ret()],
         ),
     );
     w.install(
@@ -1611,33 +1579,32 @@ fn exceptions(w: &mut World) {
             &[ps(), pnil(), send(0, 1), ret()],
         ),
     );
-    // pass ^ self isResumable ifTrue: [self resume: self outer] ifFalse: [self outer]
+    // pass <exceptionPass> ^ self primAnswer: self defaultAction
     w.install(
         c,
         false,
-        &method(
+        &prim_method(
             c,
             "pass",
             &[],
             &[],
-            vec![sym("isResumable"), sym("outer"), sym("resume:")],
-            &[
-                ps(),
-                send(0, 0),
-                jf("no"),
-                ps(),
-                ps(),
-                send(1, 0),
-                send(2, 1),
-                ret(),
-                label("no"),
-                ps(),
-                send(1, 0),
-                ret(),
-            ],
+            vec![sym("defaultAction"), sym("primAnswer:")],
+            &[ps(), ps(), send(0, 0), send(1, 1), ret()],
+            "exceptionPass",
         ),
     );
-    // outer <exceptionOuter> ^ self defaultAction
+    w.install(
+        c,
+        false,
+        &fails(
+            c,
+            "primAnswer:",
+            &["v"],
+            "exceptionAnswer",
+            "noActiveHandler",
+        ),
+    );
+    // outer <exceptionOuter> ^ self primAnswer: self defaultAction
     w.install(
         c,
         false,
@@ -1646,8 +1613,8 @@ fn exceptions(w: &mut World) {
             "outer",
             &[],
             &[],
-            vec![sym("defaultAction")],
-            &[ps(), send(0, 0), ret()],
+            vec![sym("defaultAction"), sym("primAnswer:")],
+            &[ps(), ps(), send(0, 0), send(1, 1), ret()],
             "exceptionOuter",
         ),
     );
@@ -2303,42 +2270,45 @@ fn values(w: &mut World) {
             &[ps(), send(0, 0), ret()],
         ),
     );
-    // Array >> do: aBlock | i | i := 1. [i <= self basicSize] whileTrue: [aBlock value: (self basicAt: i). i := i + 1]
-    w.install(
-        "Array",
-        false,
-        &method(
-            "Array",
-            "do:",
-            &["aBlock"],
-            &["i"],
-            vec![int(1), sym("basicSize"), sym("basicAt:"), sym("value:")],
-            &[
-                pl(0),
-                pst(1),
-                label("loop"),
-                pt(1),
-                ps(),
-                send(1, 0),
-                sp(S::LessOrEqual),
-                jf("end"),
-                pt(0),
-                ps(),
-                pt(1),
-                send(2, 1),
-                send(3, 1),
-                pop(),
-                pt(1),
-                pl(0),
-                sp(S::Plus),
-                pst(1),
-                jb("loop"),
-                label("end"),
-                ps(),
-                ret(),
-            ],
-        ),
-    );
+    // Array >> do: aBlock, and the same for an array literal
+    // | i | i := 1. [i <= self basicSize] whileTrue: [aBlock value: (self basicAt: i). i := i + 1]
+    for class in ["Array", "LiteralArray"] {
+        w.install(
+            class,
+            false,
+            &method(
+                class,
+                "do:",
+                &["aBlock"],
+                &["i"],
+                vec![int(1), sym("basicSize"), sym("basicAt:"), sym("value:")],
+                &[
+                    pl(0),
+                    pst(1),
+                    label("loop"),
+                    pt(1),
+                    ps(),
+                    send(1, 0),
+                    sp(S::LessOrEqual),
+                    jf("end"),
+                    pt(0),
+                    ps(),
+                    pt(1),
+                    send(2, 1),
+                    send(3, 1),
+                    pop(),
+                    pt(1),
+                    pl(0),
+                    sp(S::Plus),
+                    pst(1),
+                    jb("loop"),
+                    label("end"),
+                    ps(),
+                    ret(),
+                ],
+            ),
+        );
+    }
 }
 
 fn scripts(w: &mut World) {

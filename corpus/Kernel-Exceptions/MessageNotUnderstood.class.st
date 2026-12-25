@@ -56,5 +56,7 @@ MessageNotUnderstood >> description [
 
 { #category : #testing }
 MessageNotUnderstood >> isResumable [
+	"See Exception >> isResumable."
+	<primitive: #exceptionIsResumable>
 	^ true
 ]

@@ -14,9 +14,10 @@ allocation request into the owner's region, composed into the fork's one under: 
 (the specification writes fork:snapshotting:borrowing:allocating:; with ADR-012 parent is an
 immutable binding and needs no snapshot clause). The child, its borrow and its lease are
 accepted together or not at all (§4.21.3). Inside allocateDuring: the lease is the default
-allocation domain of the child's process (§4.21.4): every object allocated there — by the
+allocation domain of the child's process (§4.21.4): every object the code allocates there — by the
 constructor too — is fresh storage that belongs to the owner's region from allocation onward
-(§4.21.5), reached only by the child while the lease lives. So the store passes the barrier's
+(§4.21.5), reached only by the child while the lease lives; the child's blocks and exceptions stay
+its own. So the store passes the barrier's
 store validation — the node is an object of the slot's own domain (ADR-018 B.4 step 5) — and the
 owner's graph grows by an ordinary assignment.
 
@@ -59,13 +60,13 @@ Example02AllocationLeaseGrowth >> testAnAllocationLeasePermitsGraphGrowth [
 			under: (BorrowRequest exclusive: slot) , (AllocationRequest into: region named: #growth) , AllocationRequest private.
 		scope join.
 		child value ].
-	self assert: #(#ok #BoundaryViolation nil) equals: (ExampleFault cells: log).
+	self assert: #(#ok #BoundaryViolation nil) asArray equals: (ExampleFault cells: log).
 	"The owner reads the node the child allocated and answered: the same object, in its graph."
 	self assert: installed == (parent childAt: 1).
-	self assert: #(#parent #child) equals: parent payloads.
+	self assert: #(#parent #child) asArray equals: parent payloads.
 	"It is a member of the owner's region: a range of it registers, as of any member."
 	self assert: (region registerRangeOf: installed from: 1 length: 1) isValid.
 	"And the owner writes it under ordinary ownership."
 	installed childAt: 1 put: (ExampleGraphNode payload: #grandchild slots: 0).
-	self assert: #(#parent #child #grandchild) equals: parent payloads
+	self assert: #(#parent #child #grandchild) asArray equals: parent payloads
 ]

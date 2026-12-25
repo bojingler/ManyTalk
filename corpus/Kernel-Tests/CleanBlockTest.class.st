@@ -68,10 +68,10 @@ CleanBlockTest >> testTheCopiedValuesFollowTheManifestsOrder [
 	| block parts nothing |
 	block := CleanBlockFixture new blockOverTemporaries.
 	parts := block cleanParts.
-	self assert: #(3 12) equals: (parts at: 3) asArray.
-	self assert: #(#a #b) equals: block captureManifest immutableBindingNames.
+	self assert: #(3 12) asArray equals: (parts at: 3) asArray.
+	self assert: #(#a #b) asArray equals: block captureManifest immutableBindingNames.
 	nothing := CleanBlockFixture new blockOverNothing cleanParts.
-	self assert: #() equals: (nothing at: 3) asArray
+	self assert: #() asArray equals: (nothing at: 3) asArray
 ]
 
 { #category : #tests }
@@ -110,7 +110,7 @@ CleanBlockTest >> testNestedBlocksRebuildWithTheirOuterValues [
 	self assert: 123 equals: (inner value: 3).
 	parts := inner cleanParts.
 	self assert: 2 equals: (parts at: 2).
-	self assert: #(20 100) equals: (parts at: 3) asArray.
+	self assert: #(20 100) asArray equals: (parts at: 3) asArray.
 	rebuilt := (parts at: 1) cleanBlockAt: 2 copying: #(1 1000).
 	self assert: 1004 equals: (rebuilt value: 3).
 	"Block 12 keeps its own var cell, which its nested block 13 writes: it is clean."
@@ -215,7 +215,7 @@ CleanBlockTest >> testBlocksAreCountedDepthFirstInLiteralOrder [
 	self assert: 13 equals: method blockCount.
 	self assert: 13 equals: blocks size.
 	self
-		assert: #(true true false false false false false false false false false true false)
+		assert: #(true true false false false false false false false false false true false) asArray
 		equals: ((1 to: 13) collect: [ :i | method isCleanBlockAt: i ]) asArray.
 	self deny: (method isCleanBlockAt: 0).
 	self deny: (method isCleanBlockAt: 14).

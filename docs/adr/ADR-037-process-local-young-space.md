@@ -134,7 +134,11 @@ by slice WS-Y3b*: a frame's `Context` under the runtime tag goes local whatever 
 runtime flag (`materialise` asks without it, and WS-Y3's route kept the suite's 67 M words of
 materialised Contexts global, so each store of a local object into a captured temporary escaped
 it); the route's other conditions stay — a materialisation for a process other than the one
-attached on the worker, inside an attempt or as an `outside_attempt` request goes global.
+attached on the worker, inside an attempt or as an `outside_attempt` request goes global. *Amended
+in 0.10.0*: a default lease that descends from a lease with a quota (`DefaultLease.quota`) goes
+global too. The global path charges the quota (ADR-018 A9.3, C.6) and the local one never did, so
+that a child allocated past its ancestor's quota (§27.6.3). A local object needs no charge later: an
+escape marks it in place and a collection moves it, neither allocates it again.
 
 **B.2 The sites.** ADR-030 D.1's list — `basicNew`, `basicNew:`, a `BlockClosure`, the `Context`
 of a frame, the number boxes, `PushConsArray` and the value constructors — and the primitives the
@@ -228,7 +232,10 @@ the dynamic bindings' bind and unbind, `objectIsReadOnly`, the behaviours' and c
 diagnostics' snapshots, the host's `clockWallMillis`, `entropyBytes`, `transcriptFlush`,
 `stdioWriteLine`, `fileAppend` and the journal's and sources' comparisons, `processAwaitEvent` and
 others, each in `corpus/PRIMITIVES.md` with its reason): 125 safe, 2 escapeArgs, 6 handover (126
-safe since slice WS-RG's `allocationDomainAdmits`, which only reads); and
+safe since slice WS-RG's `allocationDomainAdmits`, which only reads; 124 without `identityEqual`
+and `identityHash`, operations of the runtime since §1.7.4 of the Foundation 0.10.0; 125 with
+`exceptionIsResumable`, which only reads; 126 with `numberAsFloat`, whose answer is a fresh box
+of words); and
 **the native frames read per kind**: a handler's search and return, an unwind's continuation, a
 fault's completion, `allocateDuring:`'s return, a parked send reissued (whose primitive `send_at`
 routes by its own row), the fault scope's answer and a parked access re-executed move their own
@@ -238,7 +245,7 @@ scope's exit, a structured join, the transactions' boundaries and the Level 0 fr
 `READ_OF`): the table against the registry, every other row `Freeze`, D.1's sites safe, no safe row
 of the authority, reflective-modification or creation categories; each safe row's probe — its
 function reached through a send (`==`, which the runtime answers before any lookup, through a method
-compiled to name `identityEqual`), a hundred times, twice, on fresh objects under the reference
+compiled to name `identityEqual`, until that row went), a hundred times, twice, on fresh objects under the reference
 executor — leaving no live word after a requested collection (a control that keeps its objects reads
 620 words); `stdioReadLine`, which only the MCP endpoint's serving process may run, also reached a
 hundred times through `manytalk mcp`'s line channel; each escapeArgs row's argument reaching the
@@ -338,7 +345,8 @@ collection reach the budget. Never at a store: the slow path walks or freezes, i
    WS-Y1 (its review's item 2)*: also the interpreter's `pinned` — the embedder's handles and the
    facilities' `Pins`, which hold oops across an allocation inside a primitive — and `parked`, the
    processes a host steps outside the scheduler: a local collection runs at an allocation (D.1),
-   inside a primitive too, and every oop a runtime path holds there must be a root it reads.
+   inside a primitive too, and every oop a runtime path holds there must be a root it reads. *Since
+   2026-12-24* the values of a failure export (`Interpreter::exported`; ADR-016's amendment) too.
 2. *Mark*: from each root reference into this domain's L and LX chunks, a plain object is marked
    and scanned; escaped, foreign and global objects are not entered (their referents are escaped
    or global by I1). No weak object is local (B.3), so no weak pass.
@@ -539,7 +547,7 @@ prototype's `test` arm, the predicate with nothing local, reads 1.028 a compiled
   functions are mode-generic and store references on hot loops — `basicAt:put:` (every
   `at:put:`), `instVarAt:put:`, the string builder's `nextPut:` and `nextPutAll:` — and those
   beside them (`contextTempAt:put:`, `signal`'s `signalContext`) store in their mode's form
-  (`write_slot_as`, `write_slot_resolving_as`, `rt_set_owned_slot_as` with `M::Store`): their
+  (`write_slot_as`, `write_slot_resolving_as`, `rt_set_owned_slot` with `M::Store`): their
   `fun`, `::<Plain>`, tests nothing. The registry holds a second table of the same length, the
   on twin's (`PrimitiveRegistry::entry_low_latency`): each row the first's but where
   `LOW_LATENCY_FUNS` gives the function `::<PlainLowLatency>`, whose stores test the predicate.
@@ -587,7 +595,7 @@ prototype's `test` arm, the predicate with nothing local, reads 1.028 a compiled
   `string_builder_next_put_all::<Plain>` (221), with `context_temp_at_put::<Plain>` (185) and
   `exception_signal::<Plain>` (359). Of the 94 functions these eight call directly, 86 are main's,
   among them the off forms the slice gave names of their own (`write_slot_as::<Plain,
-  Unengaged>`, `write_slot_resolving_as`, `write_binding_as`, `rt_set_owned_slot_as`'s and the
+  Unengaged>`, `write_slot_resolving_as`, `write_binding_as`, `rt_set_owned_slot`'s and the
   trusted stores' `Unengaged` instantiations, `materialise_unengaged`, `create_block_unengaged`,
   `write_temp_unengaged`: the off forms of the last three are functions of their own, public, so
   that their calling convention stays the old functions' — as generic instantiations local to the

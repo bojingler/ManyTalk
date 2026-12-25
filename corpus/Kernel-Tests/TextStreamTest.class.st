@@ -125,10 +125,10 @@ TextStreamTest >> testWithOnAnIdentitySequenceWritesAfterItsElements [
 	self assert: WriteStream equals: stream class.
 	self assert: 2 equals: stream position.
 	stream nextPut: 3.
-	self assert: #(1 2 3) equals: stream contents.
+	self assert: #(1 2 3) asArray equals: stream contents.
 	stream := ReadWriteStream with: (Array with: 1 with: 2).
 	stream nextPut: 3; reset.
-	self assert: #(1 2 3) equals: stream upToEnd
+	self assert: #(1 2 3) asArray equals: stream upToEnd
 ]
 
 { #category : #tests }
@@ -179,7 +179,7 @@ TextStreamTest >> testUpToAll [
 	stream := ReadStream on: 'aab'.
 	self assert: 'a' equals: (stream upToAll: 'ab').
 	self assert: '' equals: ((ReadStream on: 'abc') upToAll: '').
-	self assert: #(1 2) equals: ((ReadStream on: #(1 2 3 4)) upToAll: #(3 4))
+	self assert: #(1 2) asArray equals: ((ReadStream on: #(1 2 3 4)) upToAll: #(3 4))
 ]
 
 { #category : #tests }

@@ -149,6 +149,20 @@ Unhandled MessageNotUnderstood
   UndefinedObject>>DoIt
 ```
 
+A handler can do more than answer a value for the whole `on:do:` expression. Code near the error
+can offer a named recovery, a **restart** (§5.5), and the handler, which knows what the program
+wants, chooses it. The rest goes on from there:
+
+```sh
+$ target/release/manytalk run --eval '[ #(1 0 4) collect: [ :each |
+    [ 12 / each ] withRestart: #useValue do: [ :value | value ] ] ]
+  on: ZeroDivide do: [ :e | e invokeRestart: #useValue with: 0 ]'
+#(12 0 3)
+```
+
+`e restarts` lists what can be chosen, and `hasRestart:` asks for one name. A restart serves only the
+process that established it.
+
 Compile errors (syntax, undeclared variables, the ManyTalk policy rules such as a statement after
 `^`) are reported with line and column before anything runs. `run`, `test` and `serve` find their
 image in this order: `--image`, else `$MANYTALK_IMAGE` (a value naming no file is an error), else
@@ -227,8 +241,8 @@ adds the markers to classic code.
 
 A capture plan is one value passed with the operation's one `under:` keyword (ADR-013): every
 operation that crosses a process boundary has a plain form and an `under:` form, `CapturePlan
-snapshotting: #(total)` is the plan that snapshots `total`, and a literal Array of Symbols is the
-snapshot shorthand. Both compilers build the plan of a literal Array in the `under:` position
+snapshotting: #(total)` is the plan that snapshots `total`, and an array literal of Symbols is the
+snapshot shorthand. Both compilers build the plan of a literal in the `under:` position
 once, when the method is compiled (ADR-022 J row 3), so the shorthand builds no plan when it runs.
 
 ```smalltalk
@@ -302,6 +316,7 @@ as derived:
 | Form | Standard Smalltalk: bound in the class-side `initialize` | The shortcut: declared in the header, the plain name in methods |
 |---|---|---|
 | once | `Version := WriteOnce rule: [ StagedConformance current version ] asSafeCallable`; read `Version value` | `#classVars : [ 'once Version := [ StagedConformance current version ]' ]`; read `Version` |
+| once, no rule | `Settings := WriteOnce new`; a program's start `Settings value: aValue` | `'once Settings'`; `Settings := aValue` |
 | local | `Cache := ProcessLocal fresh: [ Dictionary new ] asSafeCallable`; `Cache value at: #answer put: 42` | `'local Cache := [ Dictionary new ]'`; `Cache at: #answer put: 42` |
 | dynamic | `Current := DynamicBinding default: nil`; read `Current value` | `'dynamic Current := nil'`; read `Current` |
 | var | the classic class variable, a mutable cell (every plain one under a package's `#classVariables : #classic`) | `'var Hits'`; `Hits := Hits + 1` |
@@ -313,12 +328,19 @@ as derived:
   suits no class: an identity class's new instance is refused, and a value class answers `new`
   with `shouldNotImplement`; a value class's rule calls its factory (`[ self x: 0 y: 0 ]` for a
   factory `x:y:`, or `[ self new ]` where its class side defines `new` as one).
+- The rule of a `once` binding computes and nothing else: it may do what a transaction may do, and a
+  file, a socket, the clock, an actor send or a new process in it signals `TransactionEffectError`,
+  since two processes that read at the same time may both evaluate it. A value that needs such an
+  effect is declared without a rule, `once Settings`, and stored where the program starts:
+  `Settings := self readSettings`. A read before that signals `UnboundBinding`;
+  `self classVarIsBound: 'Settings'` asks without reading.
 - `var Hits` is a shared cell with a named writer (name it in the class comment); its stores accept
   shareable values only, and a compound update such as `Hits := Hits + 1` is atomic only inside
   `Transaction atomic:`.
 - `local Cache := [ Dictionary new ]` keeps one value per process (`ProcessLocal fresh:`): each
   process that reads it first gets a Dictionary of its own; `local Count` without a rule starts at
-  `nil`.
+  `nil`. This rule is ordinary code of the reading process, so outside a transaction it may perform
+  any effect. A rule of either form that reads its own binding signals `RecursiveInitialization`.
 - `dynamic Current := nil` passes context to the work a process starts: `Current value: x during:
   [ … ]` binds it for the extent of the block, children included, and a store `Current := x` is a
   compile error.
@@ -691,6 +713,21 @@ So the owner may use one child's result while the others still run, and fork mor
 with it — `second value` before the join above would wait for the second child only.
 `isSettled` tells without waiting.
 
+`scope cancel` stops the children whose results are no longer needed, and the owner goes on: the
+join returns once they have settled, their `ensure:` blocks run.
+
+```smalltalk
+TaskScope run: [ :scope |
+    | quick answer |
+    quick := scope fork: [ 6 * 7 ].
+    scope fork: [ [ true ] whileTrue: [ Processor yield ] ].
+    answer := quick value.
+    scope cancel.
+    scope join.
+    answer ]
+"42"
+```
+
 A failing child cancels its unfinished siblings, and the join signals a `ScopeFailure` whose
 `failures` describe the children's failures by fork position — safe descriptions, never the
 child's exception object. The child's own unhandled-exception report goes to stderr:
@@ -724,9 +761,15 @@ footprint := region control wholeRegionFootprint.
 
 Without the plan the same collection is refused before any callback runs, with `BoundaryViolation:
 the callback cannot be invoked: it captures rates (an Array): a process-owned object cannot cross
-the boundary …`, which names the capture and the fix. Values, read-only literals, safe callables and
+the boundary …`, which names the capture and the fix. An empty collection is refused alike, though
+it runs no callback: whether a program fails does not depend on its data happening to be empty
+(§11.2). Values, read-only literals, safe callables and
 shared storage cross without a plan: `#(3 1 2) parallelSort` sorts read-only slices in parallel
 callbacks under the sort block converted to a safe callable (ADR-018 F.7).
+
+While a region is lent as a whole it does not grow: an allocation under its `allocateDuring:`
+signals `AccessSuspended` until the borrow has returned (§4.12.2). Lend a range or a subregion where
+the owner goes on allocating.
 
 **Growing the owner's graph.** A borrow authorizes access to existing storage. What a child
 allocates belongs to the allocation domain its invoker had selected when the child was accepted —
@@ -781,6 +824,24 @@ facets (`fork:snapshotting:borrowing:allocating:`, `parallelCollect:allocatingFr
 default and explicit leases, a recursive builder without an allocation plan and partitioned
 initialization with temporary footprints; `Kernel-Tests/TaskScopeTest` and
 `ParallelCollectionTest` cover the protocol.
+
+**Results that change hands.** `parallelCollectTransfer:` answers objects its callbacks built in
+regions of their own and handed over, each the invoker's alone from then on (§11.9). The Array that
+holds them is allocated in the selected allocation domain, which must be able to hold them. Under a
+selected shared region or an explicit allocation lease the operation is refused with
+`BoundaryViolation` before any callback runs (§11.9.9); select a region of your own around it:
+
+```smalltalk
+| shared workspace widgets |
+shared := SharedRegion create.
+workspace := OwnedRegion create.
+widgets := shared allocateDuring: [
+    workspace allocateDuring: [
+        #(1 2) parallelCollectTransfer: [ :i | TransferResult build: [ Array with: i ] ] ] ].
+(widgets at: 1) at: 1 put: #mine.
+widgets
+"#(#(#mine) #(2))"
+```
 
 ## 10. Transactions
 
@@ -889,7 +950,9 @@ workers do: [ :each | each value ].
 ```
 
 The class comment of `SharedRegion` lists who may do what; `Kernel-Tests/SharedRegionTest` covers
-it.
+it. Blocks and exceptions made under `allocateDuring:` stay the process's own, in a shared region and
+in an owned one (§4.14.5): publish what a failure says, its `messageText` or a description, in place
+of the exception.
 
 **Closed children: `atomicNested:`.** Inside a transaction a nested `Transaction atomic:` is
 flattened: its block runs in place, its writes are the enclosing attempt's, and an exception
@@ -923,6 +986,31 @@ Transaction atomic: [
 
 The layer's `#recorded` is gone and the handler's recovery committed; the flattened block's write
 stayed. Outside a transaction `atomicNested:` behaves as `atomic:`.
+
+**A handler that enters a transaction.** `return:`, `retry` and `resume:` of the exception it handles
+abandon a transaction they leave: what the block wrote is gone, and no error says so (§18.5). To keep
+the work, let the transaction complete and return after it:
+
+```smalltalk
+| lost kept answers |
+lost := SharedStorage size: 1 initial: #entry.
+kept := SharedStorage size: 1 initial: #entry.
+answers := {
+    [ Error signal: 'busy' ] on: Error do: [ :e |
+        Transaction atomic: [ lost at: 1 put: #written. e return: 7 ] ].
+    [ Error signal: 'busy' ] on: Error do: [ :e |
+        e return: (Transaction atomic: [ kept at: 1 put: #written. 7 ]) ] }.
+{ answers. lost at: 1. kept at: 1 }
+"#(#(7 7) #entry #written)"
+```
+
+What such an operation carries must be able to leave the transaction: an object that is older, a completed
+value, or a block over such things, as in `e retryUsing: [ self fallback: mode ]`. The block keeps what a
+temporary of the `atomic:` block held at the send; a variable of the handler block has what it held before
+the transaction. For anything else the send signals `TransactionBoundaryError`, and nothing has been
+undone.
+
+A `^` out of the block commits, as reaching its end does.
 
 **Parallel collections inside a transaction.** `parallelCollect:`, `parallelDo:` and the
 reductions run inside `Transaction atomic:` too: every callback is a closed child transaction,
@@ -1235,13 +1323,16 @@ D109); two cases call for the option, each an advice from the readings below, no
 ManyTalk 0.9 is the reference language — stages 1 to 6 of the specification's sequence under both
 executors, Level 0 disabled (§21.1) — in every execution without `--level0`, restricted Level 0
 (stage 7) with `--level0` (section 11) and broader Level 0 (stage 8) with `--level0=broad` (section
-12). The staged-conformance statement in
-[conformance.md](conformance.md#the-staged-conformance-statement-of-manytalk-09) lists what it
+12). It does not claim full conformance. The staged-conformance statement in
+[conformance.md](conformance.md#the-staged-conformance-statement-of-manytalk-09) lists what the
+specification requires since its revision of 2026-12-24 and ManyTalk does not meet yet, finalizers and
+transfer arguments of messages among them. It also lists what ManyTalk
 leaves out, each refused before it has any effect and each refusal tested: replay, public
 `become:`, unrestricted native integration, describers, persisted non-quiescent images, parcels
 (`manytalk pack` answers "not implemented yet"), a debugger, platforms other than macOS on Apple
 Silicon and Windows on x86_64, and remote access. The image carries its own copy of the statement,
-whose Level 0 field is the session's, `#disabled`, `#restricted` or `#broad`:
+whose Level 0 field is the session's, `#disabled`, `#restricted` or `#broad`, and which answers the two
+lists as `leftOut` and `deviations`:
 
 ```sh
 $ target/release/manytalk run --eval 'StagedConformance current levelZero'

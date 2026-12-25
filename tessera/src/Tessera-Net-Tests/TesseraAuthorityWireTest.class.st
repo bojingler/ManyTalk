@@ -7,7 +7,7 @@ Class {
 
 { #category : #helpers }
 TesseraAuthorityWireTest >> facts [
-	^ { 'tessera-tm3' utf8Encoded. 1. 1. #(1 4096). #(1 1024). #[1 2 3]. #[4 5]. 1. 1. { 'node-1' utf8Encoded. 'node-2' utf8Encoded. 'node-3' utf8Encoded }. 20000 }
+	^ { 'tessera-tm3' utf8Encoded. 1. 1. { 1. 4096 }. { 1. 1024 }. #[1 2 3]. #[4 5]. 1. 1. { 'node-1' utf8Encoded. 'node-2' utf8Encoded. 'node-3' utf8Encoded }. 20000 }
 ]
 
 { #category : #helpers }
@@ -90,7 +90,7 @@ TesseraAuthorityWireTest >> testAFurtherRangeCrossesTheWire [
 	self assert: (request at: 2) first equals: { 1. 1. #effectIds. 2 }.
 	self assert: (self isDeeplyReadOnly: request).
 	answer := TesseraAuthorityWire answerFrom: (TesseraAuthorityWire rangeBytes: #oids number: 2 range: #(1048577 2097152)).
-	self assert: answer equals: { #range. #oids. 2. #(1048577 2097152) }.
+	self assert: answer equals: { #range. #oids. 2. #(1048577 2097152) asArray }.
 	self assert: (self isDeeplyReadOnly: answer).
 	self should: [ TesseraAuthorityWire requestFrom: (TesseraTce encode: #(8 1 1 3 2)) ] raise: TesseraFrameError.
 	self should: [ TesseraAuthorityWire answerFrom: (TesseraTce encode: #(8 1 2 9 3)) ] raise: TesseraFrameError
@@ -127,10 +127,10 @@ TesseraAuthorityWireTest >> testACloseAndTheClosedRunsCrossTheWire [
 	self assert: (self isDeeplyReadOnly: request).
 	request := TesseraAuthorityWire requestFrom: (TesseraAuthorityWire runsRequest: 1001 limit: 64).
 	self assert: request first equals: #runs:.
-	self assert: (request at: 2) first equals: #(1001 64).
+	self assert: (request at: 2) first equals: #(1001 64) asArray.
 	self assert: (self isDeeplyReadOnly: request).
 	request := TesseraAuthorityWire requestFrom: (TesseraAuthorityWire runsRequest: 1001 limit: 64 home: 2 token: 7).
-	self assert: (request at: 2) first equals: #(1001 64 2 7).
+	self assert: (request at: 2) first equals: #(1001 64 2 7) asArray.
 	answer := TesseraAuthorityWire answerFrom: (TesseraAuthorityWire closedBytes: #[3 3]).
 	self assert: answer equals: { #closed. #[3 3] }.
 	answer := TesseraAuthorityWire answerFrom: (TesseraAuthorityWire runsBytes: { #[1]. #[2] } more: true).

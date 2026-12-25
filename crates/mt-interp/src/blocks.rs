@@ -520,10 +520,12 @@ impl Interpreter {
 
     /// Pushes the activation of `closure` over its receiver slot and `nargs` arguments already
     /// on the stack (`WrongArity` when the block takes another number). A block another process
-    /// created is activated only when its environment holds no mutable lexical cell
-    /// ([`VmError::ForeignEnvironment`] otherwise; §6.8.1, §6.8.11; ADR-018 A9.1): a captured
+    /// created is activated only when it lies in no storage the process gave back with an
+    /// allocation lease, its environment holds no mutable lexical cell and its code no non-local
+    /// return (`Interpreter::admit_foreign`; §6.8.1, §6.8.11, §4.21.9; ADR-018 A9.1): a captured
     /// cell is managed storage of its creator's activation, which a closure's representation
-    /// grants no authority over, while immutable bindings read as values. Since slice WS-K34 a
+    /// grants no authority over, while immutable bindings read as values. A block of the process's
+    /// own is asked for its creator alone. Since slice WS-K34 a
     /// closure over a block or an outer context the runtime did not make is refused the same way,
     /// before anything is read through them ([`VmError::ForgedClosure`]; what
     /// [`Interpreter::is_runtime_closure`] asks, checked here on the slots the activation loads
@@ -551,9 +553,7 @@ impl Interpreter {
                 actual: nargs as u16,
             });
         }
-        if self.foreign_cells(heap, process, closure, cb)? {
-            return Err(VmError::ForeignEnvironment);
-        }
+        self.admit_foreign(heap, process, closure, cb)?;
         let num_temps = rt_int(heap, cb, block::NUM_TEMPS)? as u16;
         let bytecodes = rt_slot(heap, cb, block::BYTECODES)?;
         let outer = rt_slot(heap, closure, block_closure::OUTER_CONTEXT).map_err(forged)?;
@@ -580,34 +580,59 @@ impl Interpreter {
         Ok(())
     }
 
-    /// Whether `closure` (compiled block `cb`) was created by another process than `process` and
-    /// its environment holds a mutable lexical cell: one the block or a block nested in it
-    /// captures from a scope outside the block itself (an entry of a manifest at nesting depth
-    /// `d` whose level exceeds `d`).
-    fn foreign_cells(
+    /// The checks of §6.8.11 on `closure` (compiled block `cb`) when another process than
+    /// `process` created it, before its body begins; a block of the process's own passes at the
+    /// comparison of the two processes, and one without an outer context captures nothing.
+    ///
+    /// 1. [`VmError::ReturnedStorage`]: the block lies in the fresh storage of an allocation lease
+    ///    the process has returned (§4.21.9: a settled descendant's, whose storage had consolidated
+    ///    into the lease). A block outside the process's authority is not refused for that alone: a
+    ///    borrower evaluates one it reads in its footprint, which lies in its creator's domain.
+    /// 2. [`VmError::ForeignEnvironment`]: its environment holds a mutable lexical cell, one the
+    ///    block or a block nested in it captures from a scope outside the block itself (an entry
+    ///    of a manifest at nesting depth `d` whose level exceeds `d`).
+    /// 3. [`VmError::ForeignReturn`]: it or a block nested in it contains a non-local return,
+    ///    wherever that lies; its home is another process's activation (§5.4).
+    fn admit_foreign(
         &self,
         heap: &Heap,
         process: &Process,
         closure: Oop,
         cb: Oop,
-    ) -> Result<bool, VmError> {
+    ) -> Result<(), VmError> {
         let outer = rt_slot(heap, closure, block_closure::OUTER_CONTEXT)
             .map_err(|_| VmError::ForgedClosure)?;
         if outer.is_null() || outer == self.nil {
-            return Ok(false);
+            return Ok(());
         }
         // Slice WS-K34: an outer context the runtime made, before anything is read through it.
         if !self.is_runtime_context(heap, outer) {
             return Err(VmError::ForgedClosure);
         }
         if process.object.is_null() {
-            return Ok(false);
+            return Ok(());
         }
         if rt_slot(heap, outer, context::PROCESS)? == process.object {
-            return Ok(false);
+            return Ok(());
+        }
+        // The leases first: a process that holds and held none takes no lock.
+        if !process.authority.leases.is_empty()
+            && self
+                .authority
+                .read()
+                .in_returned_lease(&process.authority, heap.tag(closure))
+        {
+            return Err(VmError::ReturnedStorage);
         }
         let manifest = rt_slot(heap, cb, block::MANIFEST)?;
-        self.manifest_reaches_out(heap, manifest, 0)
+        if self.manifest_reaches_out(heap, manifest, 0)? {
+            return Err(VmError::ForeignEnvironment);
+        }
+        // The block's own flag counts the blocks nested in it (`contains_lexical_nlr`).
+        if rt_slot(heap, cb, block::CONTAINS_NLR)? == self.true_object {
+            return Err(VmError::ForeignReturn);
+        }
+        Ok(())
     }
 
     /// Whether the capture manifest `manifest`, at nesting depth `depth` below the activated
@@ -649,8 +674,8 @@ impl Interpreter {
 
     /// Native code "calls" a block: pushes `block` and `args`, then activates it directly when it
     /// is a `BlockClosure` of that arity, or sends `value` / `value:` otherwise (which reaches
-    /// `blockValue` and its `numArgsError:` fallback, or signals `OwnershipError` for a block
-    /// whose creator's mutable cells it would reach).
+    /// `blockValue` and its `numArgsError:` fallback, or signals `OwnershipError` or
+    /// `CannotReturn` for a block of another process, `Interpreter::admit_foreign`).
     pub fn invoke_block(
         &mut self,
         heap: &mut Heap,
@@ -668,6 +693,8 @@ impl Interpreter {
                 Err(
                     VmError::WrongArity { .. }
                     | VmError::ForeignEnvironment
+                    | VmError::ForeignReturn
+                    | VmError::ReturnedStorage
                     | VmError::ForgedClosure,
                 ) => {}
                 Err(e) => return Step::Error(e),
@@ -701,6 +728,23 @@ impl Interpreter {
             Some(index) => HomeStatus::Live(process.frame_ref(index)),
             None => HomeStatus::Dead,
         })
+    }
+
+    /// The generation at which `process` entered the activation `home`, live or returned; `None`
+    /// for another process's.
+    pub(crate) fn home_generation(
+        &self,
+        heap: &Heap,
+        process: &Process,
+        home: Oop,
+    ) -> Result<Option<u64>, VmError> {
+        if home.is_null()
+            || home == self.nil
+            || rt_slot(heap, home, context::PROCESS)? != process.object
+        {
+            return Ok(None);
+        }
+        Ok(Some(rt_int(heap, home, context::GENERATION)? as u64))
     }
 
     /// The index of the live frame `ctx` denotes in `process`, if its stamp still matches.

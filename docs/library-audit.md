@@ -210,16 +210,16 @@ that defines the selector and its package.
 
 | Selector | Answer | Where, or how it differs | Slice |
 |---|---|---|---|
-| `=` | present | `Object` (Kernel-Objects); `SequenceableCollection` (Kernel-Collections); a value compares by its fields, an identity object by identity (§1.7.4) | — |
-| `==` | present | `Object` (Kernel-Objects) | — |
-| `~=` | present | `Object` (Kernel-Objects) | — |
-| `~~` | present | `Object` (Kernel-Objects) | — |
+| `=` | present | `IdentityObject` (Kernel-Objects); `SequenceableCollection` (Kernel-Collections); a value compares by its fields, an identity object by identity (§1.7.4) | — |
+| `==` | present | the runtime; no class defines it (§1.7.4) | — |
+| `~=` | present | the runtime; no class defines it (§1.7.4) | — |
+| `~~` | present | the runtime; no class defines it (§1.7.4) | — |
 | `class` | present | `Object` (Kernel-Objects) | — |
-| `copy` | different | `Object`, `ValueObject`, `IdentityObject` (Kernel-Objects); a value answers itself, as ANSI's identity objects do; a read-only literal array answers itself too, still read-only (row 2); a region-0 or shared region's object is copied inside `Transaction atomic:`, one consistent state (slice WS-K72, D178), and the `Kernel-Shared` facilities answer a snapshot (`SharedDictionary`, a `Dictionary`) or refuse (compatibility row 51) | — |
+| `copy` | different | `Object`, `ValueObject`, `IdentityObject` (Kernel-Objects); a value answers itself, as ANSI's identity objects do; an array literal, a value (ADR-042), and a read-only Array answer themselves too (row 2); a region-0 or shared region's object is copied inside `Transaction atomic:`, one consistent state (slice WS-K72, D178), and the `Kernel-Shared` facilities answer a snapshot (`SharedDictionary`, a `Dictionary`) or refuse (compatibility row 51) | — |
 | `doesNotUnderstand:` | present | `Object` (Kernel-Objects) | — |
 | `error:` | present | `Object` (Kernel-Objects) | — |
-| `hash` | present | `Object` (Kernel-Objects); `SequenceableCollection` (Kernel-Collections); a value compares by its fields, an identity object by identity (§1.7.4) | — |
-| `identityHash` | present | `Object` (Kernel-Objects); for a value, a protected operation answered from its descriptor (§1.7.4) | — |
+| `hash` | present | `IdentityObject` (Kernel-Objects); `SequenceableCollection` (Kernel-Collections); a value compares by its fields, an identity object by identity (§1.7.4) | — |
+| `identityHash` | present | the runtime; no class defines it (§1.7.4) | — |
 | `isKindOf:` | present | `Object` (Kernel-Objects) | — |
 | `isMemberOf:` | present | `Object` (Kernel-Objects) | — |
 | `isNil` | present | `Object` (Kernel-Objects) | — |
@@ -261,7 +261,7 @@ that defines the selector and its package.
 
 | Selector | Answer | Where, or how it differs | Slice |
 |---|---|---|---|
-| `=` | present | `Object` (Kernel-Objects); a value: equal code points | — |
+| `=` | present | the runtime, for a value: equal code points | — |
 | `asLowercase` | present | `Character` (Kernel-Values); ANSI's ASCII tables; other code points unchanged or false, which ANSI allows; Unicode's properties are M10's (D168) | — |
 | `asString` | present | `Character` (Kernel-Values) | — |
 | `asUppercase` | present | `Character` (Kernel-Values); ANSI's ASCII tables; other code points unchanged or false, which ANSI allows; Unicode's properties are M10's (D168) | — |
@@ -550,7 +550,7 @@ on `MessageNotUnderstood class`.
 | `/` | present | `Integer`, `Float`, `Fraction` (Kernel-Numbers); a `Float` receiver or argument divided by zero answers an infinity or NaN (`1 / 0.0` is `Infinity`), the continuation value ANSI allows (implementation-defined); integers and fractions signal `ZeroDivide`; Pharo and VisualWorks signal it for floats too | — |
 | `//` | present (L1a) | `Integer`, `Number` (Kernel-Numbers); a `Float` receiver or argument and a zero divisor raise a plain `Error` (`cannot truncate Infinity`), neither the `ZeroDivide` nor the continuation value ANSI allows (§5.6.2.5, §5.6.2.9, §5.6.2.26, §5.6.2.30); integers and fractions signal `ZeroDivide`: L1a signals it, no row | L1a |
 | `<` | present | `Integer`, `Float`, `Fraction` (Kernel-Numbers) | — |
-| `=` | present | `Object` (Kernel-Objects); by value across the classes: `1 = 1.0`, `(1/2) = 0.5` | — |
+| `=` | present | the runtime, by value across the classes: `1 = 1.0`, `(1/2) = 0.5` | — |
 | `>` | present | `Integer`, `Float`, `Fraction` (Kernel-Numbers) | — |
 | `\\` | present (L1a) | `Integer`, `Number` (Kernel-Numbers); a `Float` receiver or argument and a zero divisor raise a plain `Error` (`cannot truncate Infinity`), neither the `ZeroDivide` nor the continuation value ANSI allows (§5.6.2.5, §5.6.2.9, §5.6.2.26, §5.6.2.30); integers and fractions signal `ZeroDivide`: L1a signals it, no row | L1a |
 | `abs` | present | `Number`, `Float` (Kernel-Numbers) | — |
@@ -638,7 +638,7 @@ on `MessageNotUnderstood class`.
 
 | Selector | Answer | Where, or how it differs | Slice |
 |---|---|---|---|
-| `=` | present | `Object` (Kernel-Objects); IEEE equality: NaN equals nothing | — |
+| `=` | present | the runtime, by exact value (§1.8.4): every NaN equals every NaN; `ieeeEquals:` is IEEE's | — |
 | `arcCos` | present (L1a) | — | L1a |
 | `arcSin` | present (L1a) | — | L1a |
 | `arcTan` | present | `Float` (Kernel-Numbers) | — |
@@ -778,7 +778,7 @@ Checked on `Array`, `OrderedCollection`, `String`, `Interval`, `ByteArray`.
 | Selector | Answer | Where, or how it differs | Slice |
 |---|---|---|---|
 | `,` | present | `SequenceableCollection`, `OrderedCollection`, `ValueSequence` (Kernel-Collections) | — |
-| `=` | present | `SequenceableCollection` (Kernel-Collections); `Object` (Kernel-Objects); same class and equal elements; `(1 to: 3) = #(1 2 3)` is false | — |
+| `=` | present | `SequenceableCollection` (Kernel-Collections); same class and equal elements; `(1 to: 3) = #(1 2 3)` is false | — |
 | `after:` | present (L1c) | — | L1c |
 | `at:` | present | `Array`, `OrderedCollection`, `Interval` (Kernel-Collections); `String`, `ByteArray` (Kernel-Text) | — |
 | `at:ifAbsent:` | present (L1c) | — | L1c |

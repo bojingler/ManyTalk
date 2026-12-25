@@ -131,7 +131,7 @@ TesseraHomeTest >> testAnApplicationFailureIsRecordedAndStaysRejected [
 	rejected := self submit: #reserve:of: with: { 2. 'widget' } token: 't2'.
 	self assert: rejected isRejected.
 	self assert: rejected reason equals: 1.
-	self assert: rejected detail equals: #(#signal #Error 'not enough widget').
+	self assert: rejected detail equals: #(#signal #Error 'not enough widget') asArray.
 	self submit: #stock:count: with: { 'widget'. 5 } token: 't3'.
 	again := self submit: #reserve:of: with: { 2. 'widget' } token: 't2'.
 	self assert: again isRejected.
@@ -184,7 +184,7 @@ TesseraHomeTest >> testResultsAreValuesOrLiveReferences [
 	self assert: item timeline equals: 1.
 	self assert: (TesseraOids homeOf: item oid) equals: configuration home.
 	self deny: item oid = rootRef oid.
-	self assert: (self query: #labels with: #()) result equals: #('gadget' 'widget').
+	self assert: (self query: #labels with: #()) result equals: #('gadget' 'widget') asArray.
 	refused := self submit: #itemsCollection with: #() token: 't4'.
 	self assert: refused isRejected.
 	self assert: refused detail first equals: #resultNotAValue
@@ -247,6 +247,21 @@ TesseraHomeTest >> testWhatCannotBePersistedIsRejected [
 ]
 
 { #category : #tests }
+TesseraHomeTest >> testAnArrayLiteralStaysOneInAField [
+	"T74 (tessera/docs/edition.md, section 7): an array literal arrives as itself, a field holds it as the value it is, and a replica rebuilt from the log holds the same; an Array with the same elements arrives as a tuple and equals neither."
+	| replica query |
+	self assert: (self submit: #price: with: { #('gadget' 5 #(1.5 nil)) } token: 't1') result equals: true.
+	self assert: (self query: #priceIs: with: { #('gadget' 5 #(1.5 nil)) }) result asArray equals: { true. true }.
+	self assert: (self query: #priceIs: with: { { 'gadget'. 5. { 1.5. nil } } }) result asArray equals: { false. false }.
+	replica := TesseraHome spawnWith: configuration log: log.
+	self assert: (self ask: replica to: #recover) equals: (self ask: home to: #revision).
+	self assert: (self ask: replica to: #stateDigest) equals: (self ask: home to: #stateDigest).
+	query := TesseraTce encode: (TesseraRecords queryReceiver: rootRef operation: (TesseraRecords sendOperation: #priceIs:) arguments: { #('gadget' 5 #(1.5 nil)) } declared: #()).
+	self assert: (self ask: replica to: #query: with: query) result asArray equals: { true. true }.
+	self assert: (self submit: #price: with: { { 'gadget'. 5 } } token: 't2') result equals: false
+]
+
+{ #category : #tests }
 TesseraHomeTest >> testEffectsBecomeSelfContainedOutboxItems [
 	| shipped effectId items item obx again |
 	self submit: #stock:count: with: { 'widget'. 5 } token: 't1'.
@@ -267,7 +282,7 @@ TesseraHomeTest >> testEffectsBecomeSelfContainedOutboxItems [
 	self assert: (obx at: 2) equals: (TesseraTce decode: (self attempt: #ship:of: with: { 2. 'widget' } token: 't2') key).
 	self assert: (obx at: 4) = (TesseraRecords digestOf: shipped receiptRecord) description: 'the item names its receipt by its digest (R8)'.
 	self assert: (obx at: 6) equals: { 1. 1. effectId }.
-	self assert: (TesseraValues valueOf: (obx at: 7)) equals: #(#ship 'widget' 2).
+	self assert: (TesseraValues valueOf: (obx at: 7)) equals: #(#ship 'widget' 2) asArray.
 	again := self submit: #ship:of: with: { 2. 'widget' } token: 't2'.
 	self assert: again receipt equals: shipped receipt.
 	self assert: (self ask: home to: #outboxItems) size = 1 description: 'a retry enqueues nothing'.
@@ -471,7 +486,7 @@ TesseraHomeTest >> testAListLargerThanATransitionIsPublishedOverThreeTurns [
 	| answers |
 	answers := ((1 to: 3) collect: [ :i | self submit: #publishPriceListPart:of: with: { #(667 667 666) at: i. 1024 } token: 'part-' , i printString ]) asArray.
 	self assert: (answers allSatisfy: [ :each | each isCommitted ]).
-	self assert: (answers collect: [ :each | each result ]) asArray equals: #(667 1334 2000).
+	self assert: (answers collect: [ :each | each result ]) asArray equals: #(667 1334 2000) asArray.
 	self assert: (self query: #isPriceListImmutable with: #()) result.
 	self assert: (self query: #priceListEntries with: #()) result equals: 2000
 ]
@@ -482,7 +497,7 @@ TesseraHomeTest >> testAPriceListRejectedAfterItsPublicationIsChargedNoObject [
 	| rejected transition lookup |
 	rejected := self submit: #publishPriceListThenFail:of: with: #(2000 1024) token: 't1'.
 	self assert: rejected isRejected.
-	self assert: rejected detail equals: #(#signal #Error 'price list withdrawn').
+	self assert: rejected detail equals: #(#signal #Error 'price list withdrawn') asArray.
 	transition := self lastTransition.
 	self assert: (transition at: 5) isEmpty description: 'no object is recorded or charged'.
 	self assert: (transition at: 6) isEmpty description: 'nor any effect'.
@@ -599,7 +614,7 @@ TesseraHomeTest >> testANewTermCommitsItsBlockBeforeItAllocates [
 	committed := self ask: replica to: #submit: with: (self attempt: #stock:count: with: { 'widget'. 1 } token: 't1').
 	self assert: committed isCommitted.
 	blocks := self loggedBlocks.
-	self assert: (blocks collect: [ :each | each at: 3 ]) asArray equals: #(1 2).
+	self assert: (blocks collect: [ :each | each at: 3 ]) asArray equals: #(1 2) asArray.
 	self assert: ((blocks at: 2) at: 4) > ((blocks at: 1) at: 5) description: 'the next unused part of the reservation'.
 	serials := self serialsOfLastTransition select: [ :each | each > ((blocks at: 1) at: 5) ].
 	self assert: serials notEmpty description: 'the new item'.
@@ -869,7 +884,7 @@ TesseraHomeTest >> testAHomeWhoseClassDefinesWhatTheWalkSendsDoesNotOpen [
 		manifest: (TesseraSha384 digestOf: 'tessera-homes-test' utf8Encoded)
 		credential: (self ask: authority to: #credentialBytes)
 		floor: (self ask: authority to: #floorBytes).
-	self assert: (TesseraObjectCodec overridesOf: TesseraOverridingFixture) equals: #(#instVarAt:).
+	self assert: (TesseraObjectCodec overridesOf: TesseraOverridingFixture) equals: #(#instVarAt:) asArray.
 	self assert: (TesseraObjectCodec overridesOf: TesseraShopFixture) isEmpty.
 	replica := TesseraHome spawnWith: configuration log: (Actor spawn: TesseraLocalLog with: (ActorSpec build: [ :spec | spec name: 'tessera log'; arguments: 'group-2' utf8Encoded ])) reference.
 	refused := [ self ask: replica to: #open. nil ] on: TesseraEncodingError do: [ :e | e return: e messageText ].

@@ -39,7 +39,7 @@ ActorIsolationTest >> testIndependentWorkCannotCaptureActorOwnedState [
 	actor := self spawn: 'isolated116' log: log.
 	(actor request: #noteCaptureVerdicts) value.
 	self
-		assert: #(#boundaryViolation #boundaryViolation #boundaryViolation #boundaryViolation #boundaryViolation #invalidCapture 2)
+		assert: #(#boundaryViolation #boundaryViolation #boundaryViolation #boundaryViolation #boundaryViolation #invalidCapture 2) asArray
 		equals: (self entriesOf: log).
 	self assert: #accepting equals: actor state
 ]
@@ -61,10 +61,10 @@ ActorIsolationTest >> testCoordinatorCompletesThroughALaterMessage [
 	actor send: #coordinateWith:until: with: served with: flag.
 	self waitUntil: [ (self entriesOf: log) includes: #coordinationTurnEnded ].
 	self waitUntil: [ (self rowOfProcessNamed: 'coordinating116') isNil ].
-	self assert: #(#coordinationStarted #coordinationTurnEnded) equals: (self entriesOf: log).
+	self assert: #(#coordinationStarted #coordinationTurnEnded) asArray equals: (self entriesOf: log).
 	flag at: 1 put: 1.
 	self waitUntil: [ (self entriesOf: log) size = 5 ].
-	self assert: #(#coordinationStarted #coordinationTurnEnded #coordinated #succeeded #Error) equals: (self entriesOf: log)
+	self assert: #(#coordinationStarted #coordinationTurnEnded #coordinated #succeeded #Error) asArray equals: (self entriesOf: log)
 ]
 
 { #category : #tests }
@@ -80,7 +80,7 @@ ActorIsolationTest >> testTransferOutOfTheActorRevokesItsAuthority [
 	actor := self spawn: 'handingOut116' log: log.
 	actor send: #coordinateHandOut.
 	self waitUntil: [ (self entriesOf: log) size = 3 ].
-	self assert: #(#handOutCoordinated #coordinated #changedByTheCoordinator) equals: (self entriesOf: log).
+	self assert: #(#handOutCoordinated #coordinated #changedByTheCoordinator) asArray equals: (self entriesOf: log).
 	self assert: #ownershipError equals: (actor request: #touchRetained) value
 ]
 
@@ -99,8 +99,8 @@ ActorIsolationTest >> testCoordinatorKeepsNoAuthorityOverWhatItSent [
 	home send: #coordinateTransferTo: with: receiving.
 	self waitUntil: [ (self entriesOf: log) size = 2 ].
 	self settle: receiving.
-	self assert: #(#coordinated #ownershipError) equals: (self entriesOf: log).
-	self assert: #(#fromTheCoordinator #changedByTheActor) equals: (self entriesOf: received)
+	self assert: #(#coordinated #ownershipError) asArray equals: (self entriesOf: log).
+	self assert: #(#fromTheCoordinator #changedByTheActor) asArray equals: (self entriesOf: received)
 ]
 
 { #category : #tests }
@@ -115,5 +115,5 @@ ActorIsolationTest >> testSafeCallablesCannotCaptureActorExclusiveStorage [
 	log := self newLog.
 	actor := self spawn: 'safeCallables146' log: log.
 	(actor request: #noteSafeCallableVerdicts) value.
-	self assert: #(#invalidCapture #invalidCapture #invalidCapture 7) equals: (self entriesOf: log)
+	self assert: #(#invalidCapture #invalidCapture #invalidCapture 7) asArray equals: (self entriesOf: log)
 ]

@@ -19,11 +19,12 @@
 //! WS-J1b, as amended for TESSERA).
 
 use mt_bytecode::layout::method;
-use mt_core::Oop;
 use mt_core::layout::{class_object, well_known_classes};
+use mt_core::{Branch, Oop};
 use mt_heap::Heap;
 use mt_process::{
-    FaultCompletion, Frame, FrameKind, Marker, NativeKind, Process, RetryWait, WaitReason,
+    FaultCompletion, Frame, FrameKind, Marker, NativeKind, Process, ProcessKind, RetryWait,
+    WaitReason,
 };
 use mt_values::ComparisonExhausted;
 
@@ -31,7 +32,7 @@ use mt_authority::Plain;
 
 use crate::placeholders::{global_names, message_object, primitive_declaration};
 use crate::primitives::{PrimCall, PrimResult, PrimitiveEntry, TxClass};
-use crate::runtime::{require, rt_bytes, rt_int, rt_set_slot_as, rt_slot};
+use crate::runtime::{require, rt_bytes, rt_int, rt_set_slot_as, rt_slot, small, symbol_is};
 use crate::transactions::{InAttempt, Level0, Level0Chain, Mode, PlainLowLatency, Speculative};
 use crate::{Interpreter, Step, VmError};
 
@@ -78,6 +79,23 @@ pub enum Resolved {
     Primitive(u16),
     /// A primitive name the table does not know: behaves as an always-failing primitive.
     Unknown,
+    /// No method: `identityHash`, or `hash` of a value, which the runtime answers itself and no
+    /// class defines (§1.7.4; `Interpreter::protected_hash`). The entry's method is the null
+    /// word.
+    ProtectedHash,
+}
+
+/// The branch of `oop` (§1): an immediate's is the value branch, a reference's the bit of its
+/// header, never its ownership tag — read-only identity objects carry the tag of completed values
+/// too. `None` for the null word and a deferred reference of Level 0, which is no object
+/// (ADR-022 D.1).
+#[inline(always)]
+fn branch_of(heap: &Heap, oop: Oop) -> Option<Branch> {
+    if oop.is_reference() {
+        Some(heap.branch(oop))
+    } else {
+        oop.is_immediate().then_some(Branch::Value)
+    }
 }
 
 /// One way of a set, 32 bytes. An entry answers a lookup only while its [`stamp`](Self::stamp) is
@@ -641,12 +659,13 @@ pub(crate) fn activate_method(
     Ok(())
 }
 
-/// The rows of `TaskScope run:`, `fork:`, `forkAll:`, `join` and the scoped results (ADR-020 H.7):
-/// refused inside a transaction by the effect gate with §10.6's reason.
-const TASK_SCOPE_PRIMITIVES: [&str; 7] = [
+/// The rows of `TaskScope run:`, `fork:`, `forkAll:`, `join`, `cancel` and the scoped results
+/// (ADR-020 H.7): refused inside a transaction by the effect gate with §10.6's reason.
+const TASK_SCOPE_PRIMITIVES: [&str; 8] = [
     "scopeRun",
     "scopeFork",
     "scopeJoin",
+    "scopeCancel",
     "scopeState",
     "scopedResultValue",
     "scopedResultOutcome",
@@ -762,7 +781,7 @@ impl Interpreter {
         Ok((self.class_object(heap, h0.class_index())?, false))
     }
 
-    /// The class object of the stand-ins' protocol, `RemoteStandIn` (well-known class 77; ADR-T01
+    /// The class object of the stand-ins' protocol, `RemoteStandIn` (well-known class 81; ADR-T01
     /// D.2), found as `MessageNotUnderstood` is, by its position among the well-known classes.
     #[cold]
     fn stand_in_protocol(&self, heap: &Heap) -> Result<Oop, VmError> {
@@ -817,12 +836,45 @@ impl Interpreter {
         // The measuring build `interp-stats` (slice WS-J0A): a miss.
         #[cfg(feature = "interp-stats")]
         crate::interp_stats::count(crate::interp_stats::Counter::CacheMisses);
-        let Some(method) = self.lookup_for_fill(heap, class, key, selector)? else {
-            return Ok(None);
+        let (method, resolved) = if self.hash_is_protected(heap, class, selector)? {
+            (Oop::NULL, Resolved::ProtectedHash)
+        } else {
+            let Some(method) = self.lookup_for_fill(heap, class, key, selector)? else {
+                return Ok(None);
+            };
+            (method, self.resolve_primitive(heap, method)?)
         };
-        let resolved = self.resolve_primitive(heap, method)?;
         let slot = self.cache.put(key, selector, k, method, resolved, epoch);
         Ok(Some((method, resolved, slot)))
+    }
+
+    /// Whether a send of `selector` looked up in `class` is `identityHash`, or `hash` where the
+    /// lookup starts in the value branch or at `Object`, above both (a `super hash` in a method of
+    /// `ValueObject`): the runtime's own answer, whatever a method dictionary holds (§1.7.4,
+    /// §28.3). Asked on a miss of the method cache alone, which then holds the answer.
+    fn hash_is_protected(&self, heap: &Heap, class: Oop, selector: Oop) -> Result<bool, VmError> {
+        if symbol_is(heap, selector, b"identityHash") {
+            return Ok(true);
+        }
+        Ok(symbol_is(heap, selector, b"hash")
+            && (self.is_value_branch(heap, class)?
+                || self.lookup_method(heap, class, selector)?.is_none()))
+    }
+
+    /// Whether the class object `class` lies in the value branch: `ValueObject` or a class below
+    /// it, abstract ones included. A metaclass never does: a class is an identity object, whichever
+    /// branch its instances belong to (§1.11).
+    pub(crate) fn is_value_branch(&self, heap: &Heap, class: Oop) -> Result<bool, VmError> {
+        let mut c = class;
+        while !c.is_null() && c != self.nil {
+            if rt_int(heap, c, class_object::KIND)? == class_object::KIND_VALUE
+                || symbol_is(heap, rt_slot(heap, c, class_object::NAME)?, b"ValueObject")
+            {
+                return Ok(true);
+            }
+            c = rt_slot(heap, c, class_object::SUPERCLASS)?;
+        }
+        Ok(false)
     }
 
     /// Resolves the `PRIMITIVE` header of `method` against the primitive table.
@@ -836,6 +888,9 @@ impl Interpreter {
         Ok(match bytes {
             b"unwindMarker" => Resolved::Marker(Marker::Unwind { done: false }),
             b"handlerMarker" => Resolved::Marker(Marker::Handler { active: false }),
+            b"restartMarker" => Resolved::Marker(Marker::Restart),
+            b"planMarker" => Resolved::Marker(Marker::Governed { body: false }),
+            b"deliveryMarker" => Resolved::Marker(Marker::Delivery),
             _ => match self.registry.lookup(bytes) {
                 Some(id) => Resolved::Primitive(id),
                 None => Resolved::Unknown,
@@ -860,8 +915,8 @@ impl Interpreter {
         // ADR-022 C.4 (slice WS-L1.1): `run_for`'s order. A shell's re-dispatched send — a
         // signal's `signal`, `perform:` — runs under the guards, and a continuation's under the
         // `Level0` gate, so that no primitive is reached past them.
-        if process.kind.is_shell() {
-            self.send_in::<Speculative>(heap, process, selector, arity, lookup_class)
+        if process.kind != ProcessKind::Logical {
+            self.send_unusual(heap, process, selector, arity, lookup_class)
         } else if process.txn.is_some() {
             self.send_in::<InAttempt>(heap, process, selector, arity, lookup_class)
         } else if self.world.level0() {
@@ -882,6 +937,29 @@ impl Interpreter {
             self.send_in::<PlainLowLatency>(heap, process, selector, arity, lookup_class)
         } else {
             self.send_in::<Plain>(heap, process, selector, arity, lookup_class)
+        }
+    }
+
+    /// [`send`](Self::send) of a shell or of a write-once rule's evaluation (§4.9.5), out of
+    /// line: `run_unusual`'s modes.
+    #[inline(never)]
+    fn send_unusual(
+        &mut self,
+        heap: &mut Heap,
+        process: &mut Process,
+        selector: Oop,
+        arity: usize,
+        lookup_class: Option<Oop>,
+    ) -> Step {
+        use crate::rules::InRule;
+        if process.kind.is_shell() {
+            self.send_in::<Speculative>(heap, process, selector, arity, lookup_class)
+        } else if process.txn.is_some() {
+            self.send_in::<InAttempt>(heap, process, selector, arity, lookup_class)
+        } else if heap.low_latency() {
+            self.send_in::<InRule<PlainLowLatency>>(heap, process, selector, arity, lookup_class)
+        } else {
+            self.send_in::<InRule<Plain>>(heap, process, selector, arity, lookup_class)
         }
     }
 
@@ -947,6 +1025,10 @@ impl Interpreter {
         }
         // D190: `==` and `~~` are the runtime's, answered before the prelude and any lookup.
         if let Some(step) = self.identity_send(heap, process, selector, arity) {
+            return step;
+        }
+        // §1.7.4: so is `=` unless both operands are identity objects, and `~=` always.
+        if let Some(step) = self.equality_send::<M>(heap, process, selector, arity) {
             return step;
         }
         let base = process.stack.len() - arity;
@@ -1016,8 +1098,8 @@ impl Interpreter {
     /// The runtime's identity (the administrator's decision D190): whether `a == b` — the same
     /// word, or two completed values whose representations are identical
     /// (`mt_values::representation_identical`: the same class with identical fields, §1.1–1.2).
-    /// What the `identityEqual` primitive answers, and since D190 what every send of `==` answers,
-    /// whatever the receiver's class: no method decides it. An error when the native working
+    /// What every send of `==` answers since D190, whatever the receiver's class: no method
+    /// decides it. An error when the native working
     /// storage of a comparison of large values cannot be reserved ([`VmError::comparison`]).
     #[inline]
     pub(crate) fn identical(
@@ -1055,15 +1137,13 @@ impl Interpreter {
     /// argument — the special selector's slow path, a `send` or `superSend` of either, every
     /// `perform:` form, a native frame's send, the JIT's send helper — is answered here, before
     /// the prelude and any lookup, by [`identical`](Self::identical), for every receiver:
-    /// a class whose lookup is its own (a stand-in) or that understands neither selector included,
-    /// and whatever `Object`'s two methods have become. No class but `Object` may define either
-    /// (the policy of both compilers and of `behaviorInstallMethod`), so for every other receiver
-    /// this is what the lookup would have found: `Object >> ==`'s primitive, `identityEqual`, and
-    /// `Object >> ~~`'s negation of it, each pure (no barrier of Level 0's, admitted in an attempt
-    /// of any mode). `Some(Step::Continue)` with the Boolean in place of the receiver and the
-    /// argument, as a primitive's return leaves them; `None` for every other send, and for a pair
-    /// [`identity_answer`](Self::identity_answer) leaves to the send; `Some(Step::Error(_))`, the
-    /// existing out-of-memory, for a comparison whose working storage cannot be reserved.
+    /// a class whose lookup is its own (a stand-in) included. No class defines either (§1.7.4: the
+    /// policy of both compilers and of `behaviorInstallMethod`). The answer is pure (no barrier of
+    /// Level 0's, admitted in an attempt of any mode). `Some(Step::Continue)` with the Boolean in
+    /// place of the receiver and the argument, as a primitive's return leaves them; `None` for
+    /// every other send, and for a pair [`identity_answer`](Self::identity_answer) leaves to the
+    /// send; `Some(Step::Error(_))`, the existing out-of-memory, for a comparison whose working
+    /// storage cannot be reserved.
     #[inline(always)]
     pub(crate) fn identity_send(
         &self,
@@ -1091,6 +1171,200 @@ impl Interpreter {
         process.stack.truncate(n - 2);
         process.stack.push(self.boolean(answer));
         Some(Step::Continue)
+    }
+
+    /// `a = b` where no method decides it (§1.7.4): value equality for a value receiver (§1.7.3,
+    /// §1.8), and `false` for an identity object and a value, whatever the receiver's class
+    /// defines. `None` for two identity objects, whose `=` method decides, and for a pair with a
+    /// deferred reference of Level 0, which never reaches here from a send (ADR-022 D.3).
+    #[inline(always)]
+    fn equality_answer(
+        &self,
+        heap: &Heap,
+        a: Oop,
+        b: Oop,
+    ) -> Result<Option<bool>, ComparisonExhausted> {
+        match branch_of(heap, a) {
+            Some(Branch::Value) if !b.is_deferred() => {
+                let equal = a == b
+                    || ((a.is_immediate() || heap.is_completed(a))
+                        && self.values.semantic_equal(heap, a, b)?);
+                Ok(Some(equal))
+            }
+            Some(Branch::Identity) if branch_of(heap, b) == Some(Branch::Value) => Ok(Some(false)),
+            _ => Ok(None),
+        }
+    }
+
+    /// A send of `=` or `~=` with one argument (§1.7.4), beside [`identity_send`]: the special
+    /// selector's case without a fast path, a `send` or `superSend`, every `perform:` form, a
+    /// native frame's send, the JIT's send helper. Where the branches or the value's descriptor
+    /// decide ([`equality_answer`](Self::equality_answer)), it is answered here, before the prelude
+    /// and any lookup, so that no `=` method of an identity class is ever activated with a value,
+    /// and a value's `=` needs none. `None` for `=` between two identity objects, which goes on to
+    /// the lookup, and for every other selector; `~=` between two identity objects sends `=`
+    /// ([`negated_equality`](Self::negated_equality)). The fast paths of `sendSpecial =` and `~=`
+    /// in the interpreter and in both of the JIT's compilers answer two SmallIntegers alone, which
+    /// are values.
+    ///
+    /// [`identity_send`]: Self::identity_send
+    #[inline(always)]
+    fn equality_send<M: Mode>(
+        &mut self,
+        heap: &mut Heap,
+        process: &mut Process,
+        selector: Oop,
+        arity: usize,
+    ) -> Option<Step> {
+        if arity != 1 {
+            return None;
+        }
+        let negated = if selector == self.selectors.equal {
+            false
+        } else if selector == self.selectors.not_equal {
+            true
+        } else {
+            return None;
+        };
+        let n = process.stack.len();
+        match self.equality_answer(heap, process.stack[n - 2], process.stack[n - 1]) {
+            Ok(Some(equal)) => {
+                process.stack.truncate(n - 2);
+                process.stack.push(self.boolean(equal != negated));
+                Some(Step::Continue)
+            }
+            Ok(None) if negated => Some(self.negated_equality::<M>(heap, process)),
+            Ok(None) => None,
+            // ADR-022 C.4: inside a speculative attempt the exhaustion ends the attempt, as a
+            // primitive's error does; the inline send meets it again at its position.
+            Err(_) if M::SPECULATIVE => {
+                Some(self.level0_drop(heap, process, mt_process::DropCause::Pressure))
+            }
+            Err(e) => Some(Step::Error(VmError::comparison(heap, e))),
+        }
+    }
+
+    /// `a ~= b` between two identity objects (§1.7.4): the send of `=` to `a`, looked up in `a`'s
+    /// class whatever the lookup class of the `~=` was — a `super` send of `~=` negates the
+    /// receiver's own `=` —, above a frame that negates its answer ([`FaultCompletion::Negate`]).
+    /// The frame belongs to the send of `~=` and not to an activation of `=`: it stays while the
+    /// send of `=` waits and is issued again, takes the answer whatever gives it, and goes with the
+    /// sender's frames when an attempt is discarded.
+    #[inline(never)]
+    fn negated_equality<M: Mode>(&mut self, heap: &mut Heap, process: &mut Process) -> Step {
+        let base = process.stack.len() - 2;
+        let (receiver, argument) = (process.stack[base], process.stack[base + 1]);
+        process.stack.truncate(base);
+        process.push_native_fresh(
+            NativeKind::AfterFault(FaultCompletion::Negate),
+            Marker::None,
+            self.nil,
+        );
+        process.stack.push(receiver);
+        process.stack.push(argument);
+        self.send_in::<M>(heap, process, self.selectors.equal, 1, None)
+    }
+
+    /// The answer `value` of the `=` below a [`FaultCompletion::Negate`] frame, the frame popped:
+    /// its negation in place of the send of `~=`. The runtime negates; no `not` is sent. Neither
+    /// `true` nor `false`: an `Error` in the sender of `~=`, which then answers nothing — an
+    /// `Error` is not resumable, and what a resumption gave would be an answer of `=` again.
+    pub(crate) fn negate_answer(
+        &mut self,
+        heap: &mut Heap,
+        process: &mut Process,
+        value: Oop,
+    ) -> Step {
+        if value == self.true_object || value == self.false_object {
+            process.stack.push(self.boolean(value == self.false_object));
+            return Step::Continue;
+        }
+        self.signal_named(
+            heap,
+            process,
+            global_names::ERROR,
+            "~= needs a Boolean: the = method of the receiver's class answered neither true nor \
+             false (§1.7.4)",
+            FaultCompletion::Negate,
+        )
+        .unwrap_or(Step::Error(VmError::Layout("no class Error")))
+    }
+
+    /// `identityHash`, or `hash` of a value ([`Resolved::ProtectedHash`]; §1.1, §1.7.4): the
+    /// definitive identity hash (§2.2), a value's its semantic hash. `hash` of an identity object
+    /// comes here only where its lookup found no method, and is not understood. Construction
+    /// storage has no hash yet (§1.3): its `hash` signals an `Error`.
+    fn protected_hash<M: Mode>(
+        &mut self,
+        heap: &mut Heap,
+        process: &mut Process,
+        selector: Oop,
+        arity: usize,
+    ) -> Step {
+        if arity != 0 {
+            return Step::Error(VmError::WrongArity {
+                expected: 0,
+                actual: arity as u16,
+            });
+        }
+        let Some(&receiver) = process.stack.last() else {
+            return Step::Error(VmError::StackUnderflow);
+        };
+        if !symbol_is(heap, selector, b"identityHash") {
+            if branch_of(heap, receiver) == Some(Branch::Identity) {
+                return self.does_not_understand::<M>(heap, process, selector, arity);
+            }
+            if receiver.is_reference() && !heap.is_completed(receiver) {
+                process.stack.pop();
+                return self
+                    .signal_named(
+                        heap,
+                        process,
+                        global_names::ERROR,
+                        "an unfinished value has no hash (§1.3, §1.7.5)",
+                        FaultCompletion::PushValue,
+                    )
+                    .unwrap_or(Step::Error(VmError::Layout("no class Error")));
+            }
+        }
+        let hash = self.identity_hash(heap, receiver);
+        process.stack.pop();
+        process.stack.push(small(i64::from(hash)));
+        Step::Continue
+    }
+
+    /// The definitive identity hash (§2.2): the header hash of a heap object, a completed value's
+    /// semantic hash among them, and the value hash of an immediate.
+    pub(crate) fn identity_hash(&self, heap: &Heap, oop: Oop) -> u32 {
+        if oop.is_reference() {
+            heap.ident_hash(oop)
+        } else {
+            self.values.semantic_hash(heap, oop)
+        }
+    }
+
+    /// Where a `super` send from a class without a superclass is decided (§1.7.4): `None`, the
+    /// receiver's own class, for a protected selector of the receiver — the same operation as the
+    /// send to `self` —, and an error for any other, which has no class to be looked up in.
+    #[cold]
+    pub(crate) fn rootless_super(
+        &self,
+        heap: &Heap,
+        process: &Process,
+        selector: Oop,
+        arity: usize,
+    ) -> Result<Option<Oop>, VmError> {
+        let below = process.stack.len().checked_sub(arity + 1);
+        let receiver = below.map(|k| process.stack[k]);
+        let of_value = receiver.is_some_and(|r| branch_of(heap, r) == Some(Branch::Value));
+        let is = |name: &[u8]| symbol_is(heap, selector, name);
+        if is(b"==") || is(b"~~") || is(b"~=") || is(b"identityHash") {
+            return Ok(None);
+        }
+        if of_value && (is(b"=") || is(b"hash")) {
+            return Ok(None);
+        }
+        Err(VmError::Layout("super send from a root class"))
     }
 
     /// What a send does before its lookup (ADR-036's note "For slice J1b"; slice WS-J1b): the
@@ -1161,6 +1435,10 @@ impl Interpreter {
         if let Some(step) = self.identity_send(heap, process, selector, arity) {
             return (step, false);
         }
+        // §1.7.4, as `send_at` answers.
+        if let Some(step) = self.equality_send::<M>(heap, process, selector, arity) {
+            return (step, false);
+        }
         let base = process.stack.len() - arity;
         let target = match self.send_prelude(heap, process, arity, lookup_class) {
             Ok(target) => target,
@@ -1174,7 +1452,7 @@ impl Interpreter {
             // ADR-T01 D.2: a stand-in's miss forwards, as the interpreter's send does.
             if target.remote {
                 return (
-                    self.remote_forward::<Plain>(heap, process, selector, arity),
+                    self.remote_forward::<M>(heap, process, selector, arity),
                     false,
                 );
             }
@@ -1183,7 +1461,12 @@ impl Interpreter {
                 false,
             );
         };
-        let cacheable = target.cacheable && resolved == Resolved::Body;
+        // §1.7.4: no inline cache holds an `=` method. A hit enters the method whatever the
+        // argument — a `super` send's under one key for every receiver (`mt_jit::SUPER_KEY`) —,
+        // and a later value argument would pass the check above by.
+        let cacheable = target.cacheable
+            && resolved == Resolved::Body
+            && !(arity == 1 && selector == self.selectors.equal);
         let step = self.send_found::<M>(
             heap,
             process,
@@ -1216,6 +1499,9 @@ impl Interpreter {
         let marker = match resolved {
             Resolved::Body | Resolved::Unknown => Marker::None,
             Resolved::Marker(m) => m,
+            Resolved::ProtectedHash => {
+                return self.protected_hash::<M>(heap, process, selector, arity);
+            }
             Resolved::Primitive(id) => {
                 // ADR-037 F.3 (main's ruling on RV-Y2's finding 1; slice WS-Y2): `Plain`'s on
                 // twin reads the on twin's table, whose store primitives test the predicate; a
@@ -1291,6 +1577,10 @@ impl Interpreter {
                 {
                     return self.refuse_effect(heap, process, selector, base, entry);
                 }
+                // §4.9.5: and to a write-once rule outside a transaction.
+                if M::IN_RULE && self.rule_refuses(process, entry) {
+                    return self.refuse_effect(heap, process, selector, base, entry);
+                }
                 // The primitive may allocate: the method and selector stay reachable (and
                 // current) in the scratch holder, which every collection traces, and so does a
                 // super send's class, which a park below writes into its `Resend` frame.
@@ -1314,6 +1604,8 @@ impl Interpreter {
                     // ADR-028 B.5: the chain's stores reach its access through the mode-generic
                     // `InAttempt` instantiations (ADR-019 C.4).
                     entry.fun_in_attempt.unwrap_or(entry.fun)
+                } else if M::IN_RULE {
+                    self.rule_function(entry)
                 } else {
                     entry.fun
                 };
@@ -1392,20 +1684,28 @@ impl Interpreter {
                 let result = match result {
                     Ok(r) => r,
                     Err(e) => {
-                        self.scratch.truncate(mark);
                         // ADR-022 C.4: inside a speculative attempt a primitive's error (an
                         // allocation the chunks could not serve, a broken layout) ends the attempt;
                         // the inline send meets it again at its position.
                         if M::SPECULATIVE {
+                            self.scratch.truncate(mark);
                             return self.level0_drop(
                                 heap,
                                 process,
                                 mt_process::DropCause::Pressure,
                             );
                         }
-                        // An exhaustion under a lease or a refused fill of fresh storage is an
-                        // exception of this process, not a fatal error (ADR-018 C.3, C.6).
-                        return self.primitive_error(heap, process, base, frames, e);
+                        // An allocation that only another transaction's grant excludes waits for
+                        // the grant as an access does (§4.12.2, §4.16.6).
+                        match self.allocation_waits(heap, process, frames, e) {
+                            Some(waits) => waits,
+                            // An exhaustion under a lease or a refused fill of fresh storage is an
+                            // exception of this process, not a fatal error (ADR-018 C.3, C.6).
+                            None => {
+                                self.scratch.truncate(mark);
+                                return self.primitive_error(heap, process, base, frames, e);
+                            }
+                        }
                     }
                 };
                 if !matches!(result, PrimResult::Park(_)) {
@@ -1520,19 +1820,30 @@ impl Interpreter {
         let selector = rt_bytes(heap, selector)
             .map(|bytes| String::from_utf8_lossy(bytes).into_owned())
             .unwrap_or_default();
+        let place = if process.attempt.is_some() {
+            "inside a transaction"
+        } else {
+            "inside the initialization rule of a write-once binding, which is held to a transaction's effect rules (§4.9.5)"
+        };
         let message = match entry.tx {
             TxClass::Staged => format!(
-                "#{selector} (primitive {}) inside a transaction: a structured transaction-compatible operation, available inside a transaction only through closed child transactions, which arrive with stage 6 (ADR-019 G, H.1; §4.11.5)",
+                "#{selector} (primitive {}) {place}: a structured transaction-compatible operation, available inside a transaction only through closed child transactions, which arrive with stage 6 (ADR-019 G, H.1; §4.11.5)",
                 entry.name
             ),
             // ADR-020 H.7 (§10.6; slice WS-F4.1): the task scopes' rows name why no general task
             // scope is transaction-compatible, beside the forms that are.
             _ if TASK_SCOPE_PRIMITIVES.contains(&entry.name) => format!(
-                "#{selector} (primitive {}) inside a transaction: no general task scope inside a transaction (§10.6) — an extension would have to define its ordering, joins, cycles, rollback scopes and visibility —; parallelCollect:, parallelDo: and the reductions are transaction-compatible (ADR-020 H.7)",
+                "#{selector} (primitive {}) {place}: no general task scope inside a transaction (§10.6) — an extension would have to define its ordering, joins, cycles, rollback scopes and visibility —; parallelCollect:, parallelDo: and the reductions are transaction-compatible (ADR-020 H.7)",
+                entry.name
+            ),
+            // §4.16.1, §4.16.5: whatever the lease — ordinary, transaction-local or returned —, and
+            // whoever asks: the message names what returns it.
+            _ if entry.name == "leaseReturn" => format!(
+                "#{selector} (primitive {}) inside a transaction: no lease is returned there, refused before effect and its grant in force (§4.16.1) — an ordinary lease is returned outside the transaction or by its holder's settlement, a transaction-local one by its child's (§4.16.5)",
                 entry.name
             ),
             _ => format!(
-                "#{selector} (primitive {}) inside a transaction: an effect without a transactional variant, refused before effect (ADR-019 H.1; §16.6, §4.11.5)",
+                "#{selector} (primitive {}) {place}: an effect without a transactional variant, refused before effect (ADR-019 H.1; §16.6, §4.11.5)",
                 entry.name
             ),
         };

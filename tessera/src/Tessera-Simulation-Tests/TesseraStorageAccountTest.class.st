@@ -50,7 +50,7 @@ TesseraStorageAccountTest >> testATruncatedSuffixIsCountedAgain [
 	self assert: (account report first at: 2) equals: 300.
 	store truncateFrom: 2 by: 1.
 	self append: #mutationCompletion home: 2 size: 50 term: 2.
-	self assert: (account report collect: [ :each | { each first. each at: 2 } ]) asArray equals: #(#(1 100) #(2 50))
+	self assert: (account report collect: [ :each | { each first. each at: 2 } ]) asArray equals: { #(1 100) asArray. #(2 50) asArray }
 ]
 
 { #category : #tests }
@@ -77,15 +77,15 @@ TesseraStorageAccountTest >> testWhichHomesARequestForRoomCheckpoints [
 	"Every home whose copy was cut before the last entry that is work, of whichever home; no other round before the first is due; none once every copy is as new, though checkpoints and ticks follow, until there is work again."
 	self append: #mutationCompletion home: 1 size: 10 term: 1.
 	self append: #mutationCompletion home: 2 size: 10 term: 1.
-	self assert: (account homesBehindAt: 0 after: 100) asArray equals: #(1 2).
+	self assert: (account homesBehindAt: 0 after: 100) asArray equals: #(1 2) asArray.
 	self assert: (account homesBehindAt: 99 after: 100) isEmpty.
 	store putCheckpoint: #[1] home: 1 cut: 1 by: 1.
 	store putCheckpoint: #[1] home: 2 cut: 2 by: 1.
 	self append: #checkpointControl home: 2 size: 4 term: 1.
 	self append: #tick home: 1 size: 9 term: 1.
-	self assert: (account homesBehindAt: 100 after: 100) asArray equals: #(1).
+	self assert: (account homesBehindAt: 100 after: 100) asArray equals: #(1) asArray.
 	store putCheckpoint: #[1] home: 1 cut: 4 by: 1.
 	self assert: (account homesBehindAt: 200 after: 100) isEmpty.
 	self append: #strictObservation home: 1 size: 10 term: 1.
-	self assert: (account homesBehindAt: 200 after: 100) asArray equals: #(1 2)
+	self assert: (account homesBehindAt: 200 after: 100) asArray equals: #(1 2) asArray
 ]

@@ -10142,11 +10142,11 @@ waits for the settlement therefore waited for ever beside a cleanup that never e
 `inspect` past their limits, a client's cancel (its call stayed in flight, so that no quiet point
 came), `run_tests` past a test's limit and past the cap, and a browser tab's evaluation and test
 run. For a cleanup after an error, `^` or the cancellation itself this was so in every release. A
-cancelled turn may also go on outside a cleanup: where an error in its cleanup makes a task scope, a
-parallel collection or a transaction fail, that failure takes the cancellation's place (§8.7, §8.9),
-and the turn may handle it. (Until slice WS-CX, ADR-003's amendment, any handler outside the cleanup
-had this effect.) The session cannot tell the two apart, so its answers say that the turn was asked
-to stop and is still running as process *n*, perhaps in a cleanup, and claim no more.
+cancelled turn could also go on outside a cleanup, until slice NF1 (2026-12-24, ADR-003's
+amendment): where an error in its cleanup made a task scope, a parallel collection or a transaction
+fail, the turn could handle that failure. The session cannot tell a turn in a cleanup from one that
+has not reached its next cancellation point, so its answers say that the turn was asked to stop and is
+still running as process *n*, perhaps in a cleanup, and claim no more.
 
 **One grace, in one place.** `ToolSession`, the front process of a workspace or a tab, holds the
 evaluator's requests, so it alone counts: `EvaluatorRequest` keeps when it was cancelled first
@@ -10179,9 +10179,8 @@ process answers by itself goes on. When the turn ends, the session forgets it �
 dropped, since the request has its reply — and evaluates again; the journal's entry is the turn's
 own (`#cancelled`, J.9), written once, at the turn's end. A turn found ended is answered as it
 ended, however long ago the grace passed, because the slice looks at the end first; so exactly one
-reply is sent whichever comes first. A cancel of a turn already given up is passed on to it again:
-it ends one that went on after a facility's failure, a new request under §8.9, and has no effect on
-one in a cleanup.
+reply is sent whichever comes first. A cancel of a turn already given up is passed on to it again; it
+has no effect on one in a cleanup.
 
 **What a cancel's answer says.** `cancel_evaluation` of a turn its session has given up answers
 `cancelled: false` with `stillRunning`: it was asked again and still ran. `close_workspace` names
@@ -10196,11 +10195,13 @@ harmed: it runs to its end, its effects are the evaluation's and are journaled, 
 free by itself afterwards. Only the word that it ended reaches nobody; `diagnostics`, or the next
 evaluation, tells.
 
-**A cleanup that fails after the cancel.** The error reaches the session's own handler
-(`evaluate:id:`), which stands outside the cleanup, so the cancellation goes on after it (ADR-003's
-amendment of slice WS-CX). The handler used to write the journal's entry, `#failed`, while the
-caller was told of a cancel. It keeps the error now, and the entry is written once it is known how
-the evaluation ended: `#cancelled`, with the error's text as what it printed. A cancel that comes
+**A cleanup that fails after the cancel.** The turn ends as that failure, which retains the
+cancellation; the session's own handler (`evaluate:id:`) stands outside the cleanup and is not asked
+(slice NF1, ADR-003's amendment; the handler kept the error until then). The front process reads the
+turn's outcome (`ToolSession >> wasCancelled:`) and answers as for a cancelled turn, with the failure's
+text as `failure`, a browser tab's session as well; the journal's entry, which a cleanup of the turn
+writes, says `#cancelled` and has no text. `TestRunner` records a test that ends so as one cancelled at
+its limit. A cancel that comes
 while a cleanup runs which had begun by itself waits for that cleanup's end; when the cleanup then
 failed, the cancel was accepted between the note that the entry was written and its writing, and the
 journal had none. The evaluation has an explicit cancellation point at its end now

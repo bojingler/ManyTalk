@@ -164,7 +164,7 @@ WeakIdentitySetTest >> testDerivedCollectionsAreStrongSnapshots [
 	b := WeakElementFixture number: 5.
 	set := WeakIdentitySet with: a with: b.
 	self assert: (set collect: [ :each | each number ]) class == IdentitySet.
-	self assert: (set collect: [ :each | each number ]) asArray sorted equals: #(1 5).
+	self assert: (set collect: [ :each | each number ]) asArray sorted equals: #(1 5) asArray.
 	self assert: (set select: [ :each | each number > 3 ]) class == IdentitySet.
 	self assert: (set select: [ :each | each number > 3 ]) asArray equals: { b }.
 	self assert: (set reject: [ :each | each number > 3 ]) asArray equals: { a }.
@@ -270,7 +270,7 @@ WeakIdentitySetTest >> testSimulatedClearsThroughTheWholeTable [
 	self deny: set isEmpty.
 	self assert: (self elementsOf: set) sorted equals: kept.
 	self assert: set asArray sorted equals: kept.
-	self assert: (set collect: [ :each | each number ]) asArray sorted equals: #(2 4 6 8 10 12).
+	self assert: (set collect: [ :each | each number ]) asArray sorted equals: #(2 4 6 8 10 12) asArray.
 	self assert: (set detect: [ :each | each number = 4 ]) == (kept at: 2).
 	copy := set copy.
 	self assert: copy size equals: 6.
@@ -422,7 +422,7 @@ WeakIdentitySetTest >> testEveryPathRunsAfterRealClearsThroughTheWholeTable [
 	self assert: (kept allSatisfy: [ :each | set includes: each ]).
 	self assert: set size equals: 6.
 	self deny: set isEmpty.
-	self assert: (set collect: [ :each | each number ]) asArray sorted equals: #(2 4 6 8 10 12).
+	self assert: (set collect: [ :each | each number ]) asArray sorted equals: #(2 4 6 8 10 12) asArray.
 	self assert: (set detect: [ :each | each number = 4 ]) == (kept at: 2).
 	copy := set copy.
 	self assert: copy size equals: 6.

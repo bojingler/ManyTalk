@@ -142,7 +142,7 @@ impl Session {
 
     fn unhandled(&mut self, source: &str) -> String {
         match self.eval(source) {
-            Run::Terminated(Termination::Unhandled(exception)) => {
+            Run::Terminated(Termination::Unhandled(mt_process::Failed { exception, .. })) => {
                 self.interp.class_name_of(&self.heap, exception)
             }
             other => panic!("{source}: {other:?}"),

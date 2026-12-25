@@ -3,7 +3,7 @@ mt_bytecode::model::CompiledBlock, field by field: numArgs (the arguments occupy
 0..numArgs - 1), numTemps (every slot, arguments included: temps size), maxStack (the operand
 stack's deepest point), temps (TempDecls, one per slot, a read-only Array), literals (the literal
 frame: values — Integers, Floats, Characters, Strings, Symbols, ByteArrays, true, false, nil,
-read-only literal Arrays —, BindingReferences and nested BlockModels, a read-only Array), bytecodes
+LiteralArrays —, BindingReferences and nested BlockModels, a read-only Array), bytecodes
 (a ByteArray of bytecode version 2), manifest (my ManifestModel), hasNonLocalReturn (a ^ occurs
 lexically in me or a nested block: contains_lexical_nlr, §6.9.6), homeDepth (1 for a block written
 directly in the method) and sourceStart/sourceEnd (my byte range in the method's source, a Rust

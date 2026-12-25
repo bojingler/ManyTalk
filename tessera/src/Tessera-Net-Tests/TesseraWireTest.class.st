@@ -41,7 +41,7 @@ TesseraWireTest >> testEveryDeliveryCrossesTheWire [
 	self assert: (TesseraWire deliveryFrom: (TesseraWire lookUp: self attempt)) first equals: #lookUp:.
 	delivery := TesseraWire deliveryFrom: (TesseraWire query: #[1 2] references: #()).
 	self assert: delivery first equals: #query:references:.
-	self assert: (delivery at: 2) equals: { #[1 2]. #() }.
+	self assert: (delivery at: 2) equals: { #[1 2]. #() asArray }.
 	self assert: (TesseraWire deliveryFrom: TesseraWire hello) first equals: #hello
 ]
 
@@ -52,7 +52,7 @@ TesseraWireTest >> testEveryKindOfAnswerCrossesTheWire [
 		TesseraResponse kind: #committed outcome: #[1] receipt: #[2] revision: 3 text: nil references: { { #[9]. #TesseraStock } asReadOnlyCopy } asReadOnlyCopy.
 		TesseraResponse notAdmitted: #QueueFull.
 		TesseraResponse malformed: 'a binding that is not one'.
-		TesseraResponse kind: #stale outcome: #[5] receipt: nil revision: 7 text: #(1 1) references: #().
+		TesseraResponse kind: #stale outcome: #[5] receipt: nil revision: 7 text: #(1 1) asArray references: #().
 		TesseraResponse unrecorded: 4 }.
 	responses do: [ :each | | crossed |
 		crossed := TesseraWire answerFrom: (TesseraWire responseBytes: each).
@@ -83,7 +83,7 @@ TesseraWireTest >> fieldsOf: aValue [
 TesseraWireTest >> testTheCommittedLogCrossesVerified [
 	"A harness's question (T27): the delivery entries names a log index from 1; its answer carries each entry as its seven fields, rebuilt and verified on the other side, and an entry that is not intact makes the answer a TesseraFrameError."
 	| deployment entries crossed damaged |
-	self assert: (TesseraWire deliveryFrom: (TesseraWire entriesFrom: 3)) equals: { #entriesFrom:. #(3) }.
+	self assert: (TesseraWire deliveryFrom: (TesseraWire entriesFrom: 3)) equals: { #entriesFrom:. #(3) asArray }.
 	self should: [ TesseraWire deliveryFrom: (TesseraTce encode: { 1. 6. 0 }) ] raise: TesseraFrameError.
 	deployment := TesseraExampleDeployment withStock: 1.
 	entries := deployment entries.
@@ -103,10 +103,10 @@ TesseraWireTest >> testADeliveryNamesItsHome [
 	| plain named |
 	plain := TesseraWire deliveryFrom: (TesseraWire entriesFrom: 3).
 	named := TesseraWire deliveryFrom: (TesseraWire delivery: (TesseraWire entriesFrom: 3) toHome: 2).
-	self assert: { #entriesFrom:. #(3) } equals: plain.
-	self assert: { #entriesFrom:. #(3). 2 } equals: named.
+	self assert: { #entriesFrom:. #(3) asArray } equals: plain.
+	self assert: { #entriesFrom:. #(3) asArray. 2 } equals: named.
 	self assert: #hello equals: (TesseraWire deliveryFrom: (TesseraWire delivery: TesseraWire hello toHome: 7)) first.
 	self assert: 7 equals: (TesseraWire deliveryFrom: (TesseraWire delivery: (TesseraWire delivery: TesseraWire hello toHome: 5) toHome: 7)) last.
 	self should: [ TesseraWire deliveryFrom: (TesseraTce encode: { 1. 4. nil. #[1] }) ] raise: TesseraFrameError.
-	self assert: { #range. #oids. 2. #(5 9). 2 } equals: (TesseraAuthorityWire answerFrom: (TesseraAuthorityWire rangeBytes: #oids number: 2 range: #(5 9) home: 2))
+	self assert: { #range. #oids. 2. #(5 9) asArray. 2 } equals: (TesseraAuthorityWire answerFrom: (TesseraAuthorityWire rangeBytes: #oids number: 2 range: #(5 9) home: 2))
 ]

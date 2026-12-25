@@ -5,8 +5,8 @@ owner's included; or read-only, no alias writing (§4.15.4–4.15.6) — and the
 to it is suspended.
 
 return gives the authority back, after every lease issued beneath me has returned (a managed
-wait the child's cancellation cannot abandon, §4.16.1); a second return is a no-op. Return is
-also mandatory: when my holder settles, whatever its end, every lease it still holds returns
+wait the child's cancellation cannot abandon, §4.16.1); a second return is a no-op, and inside a
+transaction no lease is returned explicitly (TransactionEffectError). Return is also mandatory: when my holder settles, whatever its end, every lease it still holds returns
 before its outcome becomes visible (§4.16.2, §10.3). isReturned answers whether I have, footprint
 what I cover. A plan admitted inside a transaction grants transaction-locally (ADR-020 H.2): my
 exclusion is then real for everyone else — another execution of the transaction meets
@@ -31,12 +31,11 @@ BorrowLease class >> new [
 { #category : #returning }
 BorrowLease >> return [
 	"Return the borrowed authority once every lease issued beneath it has returned (§4.16.1);
-	the holder only. A second return is a no-op. Inside a transaction the holder's return of a
-	transaction-local lease — a member's, granted by a plan admitted there — is deferred (ADR-020
-	H.7; D35, question 9): it begins at once, the lease leaving the member's authority and reading
-	as returned, and completes at the member's establishment, the exclusion standing until then;
-	a re-execution undoes it. An ordinary lease's return inside a transaction is
-	TransactionEffectError before effect (ADR-019 H.3)."
+	the holder only. A second return is a no-op. Inside a transaction every return is refused with
+	TransactionEffectError before effect, the grant staying in force: of an ordinary lease, of a
+	transaction-local one — a member's, granted by a plan admitted there, which returns at the
+	member's establishment (§4.16.5) — and of a lease returned before the transaction (§4.16.1).
+	Return an ordinary lease before the transaction or after it."
 	<primitive: #leaseReturn>
 	^ OwnershipError signal: 'a lease is returned by its holder only'
 ]

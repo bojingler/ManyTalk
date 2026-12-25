@@ -167,3 +167,16 @@ broad = true
 deterministic = true
 assertion = "LevelZeroPrefixTest (1): normativeTransition, under both executors — D.7's six steps on the checkpoint trace in order with input 4 and anotherInput 10: (1) #level0Validated, nothing published; (2) slot 1 accepted and segment 1 released, x := 4 (#level0Accepted, #level0Published), A held there; (3) B writes anotherInput := 20 (#anotherInputWritten), before A's unestablished second read; (4) slot 2 accepted (the second #level0Accepted), its segment's release failing; (5) #level0Recovered (interference), r still 4, neither the first read nor the write of x repeated (one #level0Published); (6) the suffix re-executed with no live slot, y := 420. Values: x 4, y 420, answer 3; released, writesReleased and recoveredByInterference grew. The reference order of §23.7.5 on the trace recorder's log is the trace check's (K.2)."
 ambiguity = "The stance (ADR-028 D.7; open question 8, the owner's decision D74 item 8): ManyTalk's segments end at its candidate sends, so the test realizes §23.7.5's 'internal candidate' as two segments with a candidate send between x := r and s := read anotherInput (Level0Fixture slowPure: 2), the row testing the transition sequence and its outcome, not where an implementation draws its boundaries (§21.2's last line: implementation segment boundaries create no application atomic regions). Should the example be read as one segment, D.9's per-write checkpoints are the remedy."
+
+# --- §16.8 transaction progress under Level 0 (the Foundation revision of 2026-12-24) --------------
+
+[[row]]
+id = "F-34.3-432"
+facility = "level0-tracking"
+form = "sunit"
+package = "Conformance-LevelZero"
+blocked_by = ["the bound on the discards of a transaction (ADR-019, §16.8.2), which is not Level 0's"]
+streams = ["WS-L", "WS-D9"]
+level0 = true
+broad = true
+assertion = "Two processes read and write the cell of a quiescent transaction in segments whose callee signals ZeroDivide, so every one of them is dropped and the program itself never touches the cell. Each attempt of the transaction waits until two more segments were dropped; it publishes within the bound that the runtime states, and no speculative value is seen."

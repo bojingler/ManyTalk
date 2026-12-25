@@ -1,8 +1,7 @@
 "Transaction atomicNested: inside a transaction (spec §20.14, §18.1, §16.7.9; ADR-020 B.2, G, F.5,
 R.4; slice WS-T3.1): a layer of the attempt, entered with a fresh label, the marks of its logs,
 its entry checkpoint and its own reservation; merged into the enclosing transaction on its
-block's return and on every transfer whose target lies below it — a non-local return, a
-handler's return: or retry —; discarded on a crossing exception, which reaches the enclosing
+block's return and on a non-local return; discarded on a crossing exception, which reaches the enclosing
 transaction's handlers as a fresh reconstruction that cannot be resumed, and on a cancellation,
 which goes on outward. Outside a transaction it is atomic:.
 
@@ -25,9 +24,8 @@ reservation, an exhausted export at a layer, the outer reservation after a retry
 cargo feature fault-injection. A value the layer allocated crosses its boundary as a copy, the
 export's recipient being the layer's own label. Since WS-X2.1 (ADR-020 F.5, G.4) the layer's
 reservation, export and reconstruction lie in the enclosing label's chunks (ChildFailureExportTest
-shows them refused by the enclosing transaction's abort), and outer and pass of an exception whose
-handler lies below the layer's boundary are refused inside the layer, as ADR-019 L.1 refuses them
-below a transaction's. Members of transaction-compatible collections, whose discard, re-execution
+shows them refused by the enclosing transaction's abort). What a handler of the enclosing transaction
+does inside a layer it has entered, ConformanceHandlerTransferTest shows (§18.5). Members of transaction-compatible collections, whose discard, re-execution
 and doom drop open layers too, are WS-F4.1's (TransactionalCollectionTest)."
 Class {
 	#name : #NestedTransactionTest,
@@ -159,7 +157,7 @@ NestedTransactionTest >> testAMergedLayersWritesCommitWithTheEnclosingTransactio
 	self assert: 2 equals: (cell at: 1).
 	self assert: 2 equals: lexical.
 	RuntimeDiagnostics collectGarbage.
-	self assert: #(#allocatedInTheLayer) equals: (older at: 2)
+	self assert: #(#allocatedInTheLayer) asArray equals: (older at: 2)
 ]
 
 { #category : #'tests - discard' }
@@ -198,7 +196,7 @@ NestedTransactionTest >> testADiscardedLayerLeavesTheStateAtItsEntry [
 			at: 4 put: (cell at: 1); at: 5 put: lexical; at: 6 put: local value;
 			at: 7 put: binding isBound; at: 8 put: Processor activeProcess name = name;
 			yourself ].
-	self assert: #(#outer #before #outer 1 1 #outer false true) equals: report.
+	self assert: #(#outer #before #outer 1 1 #outer false true) asArray equals: report.
 	self assert: Error equals: received class.
 	self assert: 'discarded' equals: received messageText.
 	self assert: #outer equals: (older at: 1).
@@ -274,22 +272,14 @@ NestedTransactionTest >> testAFailureNoEnclosingHandlerAcceptsAbortsTheTransacti
 ]
 
 { #category : #'tests - merge' }
-NestedTransactionTest >> testTransfersOutOfALayerMergeIt [
-	"ADR-020 G.3 (§18.4): a non-local return to an activation below the layer, an exception's
-	return: and retry whose handler lies below it — the layer entered in a handler block — merge
-	the layer before the transfer goes on; the transaction commits the merged writes."
-	| older var count |
-	older := Array new: 3.
+NestedTransactionTest >> testAReturnOutOfALayerMergesIt [
+	"ADR-020 G.3 (§18.4): a non-local return to an activation below the layer merges the layer before
+	the transfer goes on; the transaction commits the merged writes. The completion of a handler below
+	discards it (ConformanceHandlerTransferTest)."
+	| older |
+	older := Array new: 1.
 	self assert: #returned equals: (Transaction atomic: [ self returnFromALayerWriting: older ]).
-	self assert: #handled equals: (Transaction atomic: [
-		[ ZeroDivide new signal ] on: ZeroDivide do: [ :e |
-			Transaction atomicNested: [ older at: 2 put: #handler. e return: #handled ] ] ]).
-	count := 0.
-	self assert: 2 equals: (Transaction atomic: [
-		[ count := count + 1. count < 2 ifTrue: [ ZeroDivide new signal ]. count ]
-			on: ZeroDivide
-			do: [ :e | Transaction atomicNested: [ older at: 3 put: #retried. e retry ] ] ]).
-	self assert: #(#returned #handler #retried) equals: older
+	self assert: #(#returned) asArray equals: older
 ]
 
 { #category : #'tests - merge' }
@@ -310,7 +300,7 @@ NestedTransactionTest >> testNestedLayersMergeAndDiscardEachInTurn [
 				cell at: 1 put: 3.
 				Transaction atomicNested: [ owned at: 4 put: 4. cell at: 1 put: 4 ].
 				1 / 0 ] ] on: ZeroDivide do: [ :e | owned at: 3 put: (cell at: 1) ] ] ].
-	self assert: #(1 2 2 nil) equals: owned.
+	self assert: #(1 2 2 nil) asArray equals: owned.
 	self assert: 2 equals: (cell at: 1)
 ]
 
@@ -326,7 +316,7 @@ NestedTransactionTest >> testRegistrationsOfADiscardedLayerAreDropped [
 		[ Transaction atomicNested: [ Transaction afterCommit: [ log add: #discarded ]. 1 / 0 ] ]
 			on: ZeroDivide do: [ :e | nil ].
 		Transaction atomicNested: [ Transaction afterCommit: [ log add: #merged ] ] ].
-	self assert: #(#outer #merged) equals: log asArray
+	self assert: #(#outer #merged) asArray equals: log asArray
 ]
 
 { #category : #'tests - discard' }
@@ -359,11 +349,12 @@ NestedTransactionTest >> testAnExceptionForwardedInALayerCrossesTheTransactionTo
 	Notification it forwards that no further handler there accepts crosses that transaction's
 	boundary as well, whatever the number of layers: nothing is committed and the handler outside
 	receives it, or the default action runs outside. The discard of the layer used to end the
-	forwarding, and the transaction committed without the layer's part."
+	forwarding, and the transaction committed without the layer's part. signal forwards nothing: the
+	signal in a layer has its default action there, and all the layers' writes are committed."
 	| cell |
 	cell := SharedStorage size: 2 initial: 0.
 	{ Warning. Notification } do: [ :class |
-		{ [ :e | e pass ]. [ :e | e outer ]. [ :e | e signal ] } do: [ :forward |
+		{ [ :e | e pass ]. [ :e | e outer ] } do: [ :forward |
 			0 to: 3 do: [ :layers | | answer |
 				answer := [ Transaction atomic: [
 					cell at: 1 put: 1.
@@ -373,14 +364,24 @@ NestedTransactionTest >> testAnExceptionForwardedInALayerCrossesTheTransactionTo
 		cell at: 1 put: 1.
 		self forward: [ :e | e pass ] class: Notification layers: 1 in: cell.
 		#committed ]) isNil.
-	self assert: 0 equals: (cell at: 1)
+	self assert: 0 equals: (cell at: 1).
+	0 to: 3 do: [ :layers | | answer |
+		cell at: 2 put: 0.
+		answer := [ Transaction atomic: [
+			cell at: 1 put: 1.
+			self forward: [ :e | { e signal. #goesOn } ] class: Notification layers: layers in: cell ] ]
+				on: Notification
+				do: [ :e | e return: #outside ].
+		self assert: { nil. #goesOn } equals: answer.
+		self assert: { 1. 2 } equals: { cell at: 1. cell at: 2 } ]
 ]
 
 { #category : #'tests - discard' }
 NestedTransactionTest >> testAForwardedExceptionTakenBetweenKeepsTheTransaction [
 	"The enclosing transaction's own handler takes what a layer forwards, and the transaction
-	commits without the layer's part. The same exception signalled again by the program is
-	forwarded by nobody: its default action runs inside, and the transaction commits."
+	commits without the layer's part. The same exception signalled again by the program, in that
+	handler or after it, is forwarded by nobody: its default action runs inside, and the transaction
+	commits."
 	| cell answer |
 	cell := SharedStorage size: 2 initial: 0.
 	answer := Transaction atomic: [ | var kept |
@@ -388,7 +389,7 @@ NestedTransactionTest >> testAForwardedExceptionTakenBetweenKeepsTheTransaction 
 		cell at: 1 put: 1.
 		[ self forward: [ :e | e pass ] class: Notification layers: 2 in: cell ]
 			on: Notification
-			do: [ :e | kept := e. e return: nil ].
+			do: [ :e | kept := e. e signal. e return: nil ].
 		{ kept class. kept signal } ].
 	self assert: { Notification. nil } equals: answer.
 	self assert: { 1. 0 } equals: { cell at: 1. cell at: 2 }
@@ -460,37 +461,6 @@ NestedTransactionTest >> testHoldsAtTheLayersCheckpointsResumeAfterWhatItDid [
 	self assert: 110 equals: answer
 ]
 
-{ #category : #'tests - handlers' }
-NestedTransactionTest >> testOuterAndPassBelowALayerAreRefusedInsideIt [
-	"ADR-019 L.1's rule at a layer's boundary (ADR-020 G.4; T3.1's open item 7, decided by WS-X2.1;
-	§20.14: 'handlers outside it are across the child's abort boundary', §18.2, D33): a layer entered
-	in a handler block of the enclosing transaction may not forward that handler's exception with
-	outer or pass — the search would run the enclosing transaction's handlers, across the layer's
-	boundary, on the layer's tentative state —, so both are refused before effect with
-	TransactionEffectError inside the layer, where a handler may recover and the layer merges; an
-	unhandled refusal crosses the layer's boundary as its failure, reconstructed in the enclosing
-	transaction. The forwarding nowhere reached the outer handler, and the transaction commits."
-	| owned outcome |
-	owned := Array with: #entry with: #entry.
-	outcome := Transaction atomic: [
-		[ [ ZeroDivide new signal: 'handled below the layer' ]
-			on: ZeroDivide
-			do: [ :e |
-				| refused crossed |
-				refused := Transaction atomicNested: [
-					owned at: 1 put: #merged.
-					{ [ e outer. #forwarded ] on: TransactionEffectError do: [ :r | r return: #refused ].
-					  [ e pass. #forwarded ] on: TransactionEffectError do: [ :r | r return: #refused ] } ].
-				crossed := [ Transaction atomicNested: [ owned at: 2 put: #discarded. e pass. #forwarded ] ]
-					on: TransactionEffectError
-					do: [ :r | r return: #crossed ].
-				e return: refused , { crossed } ] ]
-			on: ZeroDivide
-			do: [ :e | e return: #outerHandlerRan ] ].
-	self assert: #(#refused #refused #crossed) equals: outcome.
-	self assert: #(#merged #entry) equals: owned
-]
-
 { #category : #'tests - reservation' }
 NestedTransactionTest >> testAnEntryWithoutItsReservationIsRefusedBeforeEffect [
 	"ADR-020 F.5, G.2 (the fault (#beforeCompoundAcceptance, #reporting, #nestedEntry)): a layer
@@ -507,7 +477,7 @@ NestedTransactionTest >> testAnEntryWithoutItsReservationIsRefusedBeforeEffect [
 				on: ResourceExhausted do: [ :e | e return: #exhausted ].
 			Array with: refused with: (owned at: 1) with: (Transaction atomicNested: [ #reservedAnew ]) ] ].
 	self assert: fired.
-	self assert: #(#exhausted #outer #reservedAnew) equals: outcome.
+	self assert: #(#exhausted #outer #reservedAnew) asArray equals: outcome.
 	self assert: 0 equals: (self arrivalsAt: #ranWithoutReservation).
 	self assert: 1 equals: (self arrivalsAt: #nestedEntered).
 	self assert: #outer equals: (owned at: 1)
@@ -582,8 +552,8 @@ NestedTransactionTest >> testAUnitTheEnclosingTransactionLoggedComesBackToItsVal
 			older at: 1 put: #layer.
 			older at: 2 put: #layer.
 			1 / 0 ] ] on: ZeroDivide do: [ :e | Array with: (older at: 1) with: (older at: 2) ] ].
-	self assert: #(#outer #merged) equals: seen.
-	self assert: #(#outer #merged) equals: older
+	self assert: #(#outer #merged) asArray equals: seen.
+	self assert: #(#outer #merged) asArray equals: older
 ]
 
 { #category : #'tests - filter and redo' }
@@ -683,7 +653,7 @@ NestedTransactionTest >> testAContextReifiedInsideALayerOutlivesItsDiscard [
 			depth := 0.
 			[ context isNil ] whileFalse: [ depth := depth + 1. context := context sender ].
 			depth ] ].
-	self assert: #(#discarded #frame) equals: outcome
+	self assert: #(#discarded #frame) asArray equals: outcome
 ]
 
 { #category : #'tests - ownership' }
@@ -701,7 +671,7 @@ NestedTransactionTest >> testConstructionStorageOfTheEnclosingTransactionIsNotCo
 		built := Transaction atomicNested: [ ReferenceFreeLinkFixture payload: #layer next: nil ].
 		storage complete.
 		Array with: refused with: completedInside with: storage isCompleted with: built isCompleted with: built payload ].
-	self assert: #(#refused false true true #layer) equals: outcome
+	self assert: #(#refused false true true #layer) asArray equals: outcome
 ]
 
 { #category : #'tests - witness' }

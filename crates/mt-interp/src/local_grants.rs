@@ -209,6 +209,55 @@ pub fn view_of(
     )
 }
 
+impl Interpreter {
+    /// A refusal is about to reach the program (§4.14.2, §16.3; ADR-019's amendment "Refusals and
+    /// grants in an attempt's view"): the attempt `process` runs records what it rests on, `ground`,
+    /// taken with the verdict under one lock of the tables. `None` to signal it; otherwise the
+    /// attempt's retry, when no view holds the refusal beside what the attempt has read. Nothing
+    /// outside a transaction, whose refusals stand by themselves.
+    pub fn place_refusal(
+        &mut self,
+        heap: &mut Heap,
+        process: &mut Process,
+        ground: &mt_authority::Ground,
+    ) -> Option<crate::PrimResult> {
+        place(self, heap, process, ground)
+            .err()
+            .map(|conflict| self.retry_for(heap, process, conflict))
+    }
+
+    /// The retry of the attempt `process` runs, for `conflict`, as a primitive's answer.
+    pub(crate) fn retry_for(
+        &mut self,
+        heap: &mut Heap,
+        process: &mut Process,
+        conflict: mt_authority::tm::Conflict,
+    ) -> crate::PrimResult {
+        crate::PrimResult::Control(self.retry_attempt_for(
+            heap,
+            process,
+            mt_process::RetryWait::None,
+            Some(conflict),
+        ))
+    }
+}
+
+/// [`Interpreter::place_refusal`] answering the conflict, for a caller that makes no answer of a
+/// primitive itself.
+pub(crate) fn place(
+    interp: &Interpreter,
+    heap: &Heap,
+    process: &mut Process,
+    ground: &mt_authority::Ground,
+) -> Result<(), mt_authority::tm::Conflict> {
+    mt_authority::AccessMode::refused_on(
+        &mut <crate::transactions::InAttempt as Mode>::access(&mut process.attempt),
+        &interp.authority,
+        heap,
+        ground,
+    )
+}
+
 /// Why [`Interpreter::establish_local_grant`] established nothing (ADR-019 F.3).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum LocalGrantRefusal {
@@ -483,8 +532,7 @@ impl Interpreter {
     /// "child failure or cancellation returns its grants after discarding its contribution";
     /// §4.21.10; slice WS-A10.2): every lease position `position` of the transactional operation
     /// `scope` holds — its borrows, its allocation leases with their temporary footprints, a
-    /// sequential lending's grant, a lease it returned explicitly, whose deferred return completes
-    /// here —, each with the leases delegated beneath it, descendant-first, returned by the
+    /// sequential lending's grant; the member itself cannot return one (§4.16.5) —, each with the leases delegated beneath it, descendant-first, returned by the
     /// owner `owner` after the merge of a success or the discard of a failure or a cancellation
     /// and before the outcome is recorded, through `return_lease`: the grant removed and a
     /// storage's marks restored in the step, the processes waiting for it woken under the lock
@@ -688,9 +736,8 @@ impl Interpreter {
     /// The leases a member at `position` of the transactional operation `scope` holds in its
     /// `AuthorityContext` from its start (ADR-020 H.3, E.1; slice WS-A10.2): its position's by the
     /// plan's stride, a sequential lending's grant while it holds it, and the operation's own —
-    /// what its materialisation gave it, and what a re-execution gives it again, a deferred return
-    /// of the discarded execution undone with it (H.7): `EntryCheckpoint` does not hold the
-    /// context's leases.
+    /// what its materialisation gave it, and what a re-execution gives it again: `EntryCheckpoint`
+    /// does not hold the context's leases.
     pub(crate) fn member_leases(&self, scope: mt_core::ScopeIdx, position: u32) -> Vec<LeaseIdx> {
         let mut leases = Vec::new();
         let operation = self.ledger.with_scope(scope, |r| {
@@ -919,7 +966,10 @@ impl Interpreter {
             return Step::Error(VmError::NotRunnable);
         }
         process.stack.truncate(frame.receiver_slot());
-        if process.pending.is_none() {
+        // §16.8.2: a write that a transaction's pause held back passes now, so it executes in this
+        // step too.
+        let pass = Self::pass_once(process);
+        if process.pending.is_none() && pass.is_none() {
             return Step::Continue;
         }
         self.pending_renewed = false;
@@ -942,6 +992,7 @@ impl Interpreter {
             process.push_native_fresh(kind, frame.marker, self.nil);
             return step;
         }
+        drop(pass);
         self.after_reissue(process);
         step
     }
@@ -995,22 +1046,25 @@ impl Interpreter {
     /// while it still holds the transaction back —, under the write lock the end of the wait
     /// takes, so no wake is lost; `None` when there is nothing left to wait for and the next
     /// attempt begins. A cancellation request wakes the parked process too: the retry point
-    /// delivers it, and the frame's drop hook leaves the registration.
+    /// delivers it, and the frame's drop hook leaves the registration. An `urgent` transaction asks
+    /// for the token next (§16.8.2) and waits only for whom it does not pass with it.
     pub(crate) fn retry_wait_local(
         &mut self,
         heap: &Heap,
         process: &mut Process,
         wait: RetryWait,
         age: AttemptId,
+        urgent: bool,
     ) -> Option<WaitReason> {
         let pid = Pid(process.pid);
         let queue = match wait {
             RetryWait::Lease { lease } => {
                 self.register_local_wait(heap, process, lease, PendingWaiter::Transaction { age })
             }
-            RetryWait::Pending { key } => {
-                self.authority.write().register_pending_wait(key, pid, age)
-            }
+            RetryWait::Pending { key } => self
+                .authority
+                .write()
+                .register_pending_wait(key, pid, age, urgent),
             RetryWait::None | RetryWait::Grants { .. } => None,
         }?;
         SessionQueues::install(self, heap, process);

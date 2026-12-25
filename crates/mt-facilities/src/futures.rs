@@ -34,8 +34,8 @@
 use std::sync::atomic::{Ordering, fence};
 
 use mt_core::layout::{
-    cancellation_description as cd, failure_description as fd, future_object as fo, outcome_object,
-    well_known_classes as w,
+    cancellation_description as cd, exception_object, failure_description as fd,
+    future_object as fo, outcome_object, well_known_classes as w,
 };
 use mt_core::{AllocationClass, ChildIdx, Oop, Pid, Tag};
 use mt_heap::{AllocRequest, Heap};
@@ -50,11 +50,11 @@ use crate::support::{
 };
 
 /// The runtime-internal checkpoint a future's observer arrives at before it parks (ADR-011 B.2).
-const AWAIT_PARKED: Option<&str> = Some("awaitOutcomeParked");
+pub(crate) const AWAIT_PARKED: Option<&str> = Some("awaitOutcomeParked");
 
 /// Whether `oop` is a `Future` the runtime made (runtime-protected since slice WS-K34: a
 /// `Future basicNew` named any child to wait on).
-fn is_future(interp: &Interpreter, heap: &Heap, oop: Oop) -> bool {
+pub(crate) fn is_future(interp: &Interpreter, heap: &Heap, oop: Oop) -> bool {
     is_well_known(interp, heap, oop, w::FUTURE)
         && heap.len(oop) >= fo::SLOT_COUNT
         && heap.tag(oop) == Tag::RUNTIME
@@ -65,7 +65,8 @@ fn is_future(interp: &Interpreter, heap: &Heap, oop: Oop) -> bool {
 /// must park (or fail: a process outside the scheduler cannot wait), `None` when the handle is
 /// terminal and the caller reads it. A child that settled between the state read and the
 /// registration is terminal too. `checkpoint` names the runtime-internal checkpoint the
-/// observer arrives at before it parks, if any.
+/// observer arrives at before it parks, if any. `again` says that the observer may be registered
+/// already: a supervising process that an offer has woken waits once more for the same producer.
 pub(crate) fn park_while_pending(
     interp: &mut Interpreter,
     heap: &mut Heap,
@@ -73,6 +74,7 @@ pub(crate) fn park_while_pending(
     call: &PrimCall,
     future: Oop,
     checkpoint: Option<&str>,
+    again: bool,
 ) -> Result<Option<PrimResult>, VmError> {
     let symbols = interp.outcome_symbols();
     let state = handle_state(heap, future)?;
@@ -102,11 +104,35 @@ pub(crate) fn park_while_pending(
     {
         return out.map(Some);
     }
-    if interp.ledger.push_waiter(idx, Pid(process.pid)) {
+    let pid = Pid(process.pid);
+    let registered = if again {
+        interp.ledger.push_waiter_once(idx, pid)
+    } else {
+        interp.ledger.push_waiter(idx, pid)
+    };
+    if registered {
         Ok(Some(PrimResult::Park(WaitReason::Future(idx))))
     } else {
         Ok(None)
     }
+}
+
+/// The wait of an observation of `future` that delivers its producer's offers to the supervising
+/// process (§19.12.12): that process fails into the method body where it would wait, which delivers
+/// them ([`crate::offer_wait`]); every other one parks ([`park_while_pending`]).
+fn observe_while_pending(
+    interp: &mut Interpreter,
+    heap: &mut Heap,
+    process: &mut Process,
+    call: &PrimCall,
+    future: Oop,
+) -> Result<Option<PrimResult>, VmError> {
+    if crate::offer_wait::supervises(heap, process, future)
+        && handle_state(heap, future)? == interp.outcome_symbols().pending
+    {
+        return Ok(Some(PrimResult::Fail));
+    }
+    park_while_pending(interp, heap, process, call, future, AWAIT_PARKED, false)
 }
 
 /// The handle's `STATE`, read with acquire ordering: settlement stores it last, behind a
@@ -121,7 +147,8 @@ pub(crate) fn handle_state(heap: &Heap, future: Oop) -> Result<Oop, VmError> {
 
 /// Materialises the `#minimal` `FailureDescription` of a packed record (§27.6.4) in the
 /// observer's context: `TAG` and `REASON` are the reason Symbol, `DELIVERY` `#minimal`, the
-/// payload slots `nil`, `OMITTED` whether detail was omitted, `ORIGIN` the record's origin.
+/// payload slots `nil`, `OMITTED` whether detail was omitted, `ORIGIN` the record's origin,
+/// `LAPSED_OFFER` the mark `true` when an offer was.
 fn materialize_minimal(
     interp: &mut Interpreter,
     heap: &mut Heap,
@@ -135,9 +162,10 @@ fn materialize_minimal(
     let reason_h = pins.hold(interp, reason_symbol);
     let delivery = sym(interp, heap, process, "minimal")?;
     let delivery_h = pins.hold(interp, delivery);
-    let tag = interp.reporting_tag(process)?;
+    let tag = interp.runtime_tag(process)?;
     let request = AllocRequest::pointers(class, fd::SLOT_COUNT)
         .with_tag(tag)
+        .for_runtime()
         .in_class(AllocationClass::Reporting);
     let allocated = interp.alloc(heap, process, request);
     let reason_symbol = pins.get(interp, reason_h);
@@ -147,6 +175,11 @@ fn materialize_minimal(
     let nil = interp.nil();
     let omitted = interp.boolean(minimal.flags & flags::DETAIL_OMITTED != 0);
     let truncated = interp.boolean(false);
+    let lapsed = if minimal.flags & flags::OFFER_OMITTED != 0 {
+        interp.true_object()
+    } else {
+        nil
+    };
     for (slot, value) in [
         (fd::TAG, reason_symbol),
         (fd::SCHEMA, nil),
@@ -159,6 +192,7 @@ fn materialize_minimal(
         (fd::TRUNCATED, truncated),
         (fd::REASON, reason_symbol),
         (fd::ORIGIN, small(Pid(minimal.origin).as_small())),
+        (fd::LAPSED_OFFER, lapsed),
     ] {
         rt_set_slot(heap, description, slot, value)?;
     }
@@ -234,9 +268,10 @@ pub(crate) fn cancellation_payload(
     let class = interp.require_class(w::CANCELLATION_DESCRIPTION)?;
     let pins = Pins::open(interp);
     let handle_h = pins.hold(interp, handle);
-    let tag = interp.reporting_tag(process)?;
+    let tag = interp.runtime_tag(process)?;
     let request = AllocRequest::pointers(class, cd::SLOT_COUNT)
         .with_tag(tag)
+        .for_runtime()
         .in_class(AllocationClass::Reporting);
     let allocated = interp.alloc(heap, process, request);
     let handle = pins.get(interp, handle_h);
@@ -256,7 +291,8 @@ pub(crate) fn cancellation_payload(
 
 /// `IndependentFailure on: description`, built by the runtime: a fresh instance in the
 /// observer's region whose `failureDescription` slot (found by name, so the corpus header is
-/// the source of truth) holds `description` and whose `messageText` names the tag.
+/// the source of truth) holds `description` and whose `messageText` names the tag. What the producer
+/// offered is its lapsed offer, too.
 fn independent_failure_on(
     interp: &mut Interpreter,
     heap: &mut Heap,
@@ -291,6 +327,12 @@ fn independent_failure_on(
         && slot < heap.len(exception)
     {
         rt_set_slot(heap, exception, slot, description)?;
+    }
+    if is_well_known(interp, heap, description, w::FAILURE_DESCRIPTION)
+        && heap.len(exception) > exception_object::LAPSED_OFFER
+    {
+        let lapsed = rt_slot(heap, description, fd::LAPSED_OFFER)?;
+        rt_set_slot(heap, exception, exception_object::LAPSED_OFFER, lapsed)?;
     }
     Ok(exception)
 }
@@ -469,7 +511,7 @@ pub fn future_value(
     if !is_future(interp, heap, future) {
         return fail();
     }
-    if let Some(out) = park_while_pending(interp, heap, process, call, future, AWAIT_PARKED)? {
+    if let Some(out) = observe_while_pending(interp, heap, process, call, future)? {
         return Ok(out);
     }
     let symbols = interp.outcome_symbols();
@@ -508,7 +550,7 @@ pub fn future_exception(
     if !is_future(interp, heap, future) {
         return fail();
     }
-    if let Some(out) = park_while_pending(interp, heap, process, call, future, AWAIT_PARKED)? {
+    if let Some(out) = observe_while_pending(interp, heap, process, call, future)? {
         return Ok(out);
     }
     let symbols = interp.outcome_symbols();
@@ -552,7 +594,7 @@ pub fn future_await_outcome(
     if !is_future(interp, heap, future) || process.txn.is_some() {
         return fail();
     }
-    if let Some(out) = park_while_pending(interp, heap, process, call, future, AWAIT_PARKED)? {
+    if let Some(out) = observe_while_pending(interp, heap, process, call, future)? {
         return Ok(out);
     }
     match outcome_of_receiver(interp, heap, process, call)? {
@@ -601,11 +643,13 @@ pub(crate) fn outcome_of_receiver(
     let pins = Pins::open(interp);
     let variant_h = pins.hold(interp, variant);
     let payload_h = pins.hold(interp, payload);
-    let tag = interp.reporting_tag(process)?;
+    let tag = interp.runtime_tag(process)?;
     let allocated = interp.alloc(
         heap,
         process,
-        AllocRequest::pointers(class, outcome_object::SLOT_COUNT).with_tag(tag),
+        AllocRequest::pointers(class, outcome_object::SLOT_COUNT)
+            .with_tag(tag)
+            .for_runtime(),
     );
     let variant = pins.get(interp, variant_h);
     let payload = pins.get(interp, payload_h);

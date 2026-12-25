@@ -163,18 +163,20 @@ compiler's output byte for byte.
 
 [Standard Smalltalk first][7.1] · [Immutable temporaries][7.2] ·
 [Capture and authority plans][7.3] · [Sealed class-side state][7.4] · [The class-side forms][7.5] ·
-[Shared facilities][7.6] · [Packages, declarations and the image format][7.7] ·
-[The one writer][7.8] · [The in-image compiler][7.9]
+[Initialization rules][7.6] · [Shared facilities][7.7] ·
+[Packages, declarations and the image format][7.8] · [The one writer][7.9] ·
+[The in-image compiler][7.10]
 
 [7.1]: architecture/syntax-sources-image.md#standard-smalltalk-first
 [7.2]: architecture/syntax-sources-image.md#immutable-temporaries
 [7.3]: architecture/syntax-sources-image.md#capture-and-authority-plans
 [7.4]: architecture/syntax-sources-image.md#sealed-class-side-state
 [7.5]: architecture/syntax-sources-image.md#the-class-side-forms
-[7.6]: architecture/syntax-sources-image.md#shared-facilities
-[7.7]: architecture/syntax-sources-image.md#packages-declarations-and-the-image-format
-[7.8]: architecture/syntax-sources-image.md#the-one-writer
-[7.9]: architecture/syntax-sources-image.md#the-in-image-compiler
+[7.6]: architecture/syntax-sources-image.md#initialization-rules
+[7.7]: architecture/syntax-sources-image.md#shared-facilities
+[7.8]: architecture/syntax-sources-image.md#packages-declarations-and-the-image-format
+[7.9]: architecture/syntax-sources-image.md#the-one-writer
+[7.10]: architecture/syntax-sources-image.md#the-in-image-compiler
 
 ### 8. [Level 0](architecture/level0.md)
 

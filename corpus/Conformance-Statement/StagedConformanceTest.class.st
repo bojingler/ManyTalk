@@ -36,7 +36,11 @@ current:
   notReadable with OwnershipError and never its contents, inspect.elements' pages too since
   WS-E9.2 (cut from 0.1) —, and server.cancelConnection, a control of the listener since WS-E8.4,
   answers unavailable without one and #notFound for a pid it does not hold, reaching no other
-  process's context.
+  process's context;
+- R-21.1-09, condition waits: Transaction atomicWaiting: signals CapabilityUnavailable, inside a
+  transaction and outside one, its block not evaluated;
+- R-21.1-10, the paths and variants of §34.3 that ManyTalk uses, what it leaves out and what it does
+  not meet yet, as three Arrays of Symbols that name nothing twice.
 
 Every test runs under both executors, without the flag, with manytalk --level0 and with
 --level0=broad, and in the stage-6 gate's soak."
@@ -100,6 +104,32 @@ StagedConformanceTest >> testTheImageCarriesTheStatement [
 		self assert: (statement printString includesSubstring: 'Level 0 disabled').
 		self deny: (statement printString includesSubstring: 'restricted Level 0').
 		self deny: (statement printString includesSubstring: 'broader Level 0') ]
+]
+
+{ #category : #tests }
+StagedConformanceTest >> testTheStatementNamesItsPathsWhatItLeavesOutAndItsDeviations [
+	"R-21.1-10 (Conformance; §34.3 'An implementation states which of these paths and which of their
+	variants it uses'): the record names them, the facilities left out and, apart from them, the
+	requirements not met yet; no name stands in two lists or twice in one, a used variant's path is
+	used, and an unused variant is named as left out and not as a path. That the lists are the
+	matrix's is tools/tests/test_spec_matrix.py's."
+	<conforms: 'R-21.1-10'>
+	| statement all |
+	statement := StagedConformance current.
+	#(#'internal retry' #'provisional execution' #'Level 0' #'inlining and helping'
+		#'collection timing' #'resource-failure injection')
+		do: [ :each | self assert: (statement paths includes: each) ].
+	self assert: (statement paths includes: #'collection timing: transactional retention').
+	self deny: (statement paths includes: #'collection timing: transactional clearing').
+	self assert: (statement leftOut includes: #'transactional clearing').
+	self assert: (statement leftOut includes: #'provisional execution: nested operations in a candidate').
+	self assert: (statement leftOut includes: #'condition waits').
+	self assert: (statement leftOut includes: #'replay').
+	self assert: statement deviations notEmpty.
+	all := OrderedCollection new.
+	all addAll: statement paths; addAll: statement leftOut; addAll: statement deviations.
+	self assert: all size equals: all asSet size.
+	self assert: (all allSatisfy: [ :each | each isSymbol ])
 ]
 
 { #category : #tests }
@@ -188,11 +218,40 @@ StagedConformanceTest >> testBecomeRefusesBeforeEffect [
 	self assert: (signalled messageText includesSubstring: 'not appropriate').
 	self assert: receiver class == OrderedCollection.
 	self assert: argument class == Array.
-	self assert: #(#kept) equals: receiver asArray.
+	self assert: #(#kept) asArray equals: receiver asArray.
 	self assert: 2 equals: argument size.
 	self should: [ 3 become: 4 ] raise: Error.
 	self assert: 3 + 4 equals: 7.
 	self assert: #refused equals: StagedConformance current become
+]
+
+{ #category : #tests }
+StagedConformanceTest >> testAWaitingTransactionIsRefusedBeforeEffect [
+	"R-21.1-09 (§16.9.1): condition waits are a capability the statement leaves out, and
+	Transaction atomicWaiting: signals CapabilityUnavailable — an Error of its own, neither
+	MessageNotUnderstood nor TransactionEffectError — without evaluating its block: outside a
+	transaction, inside one, where the attempt goes on and commits after handling it, and unhandled
+	in one, which aborts and delivers the same class outside."
+	<conforms: 'R-21.1-09'>
+	| ran cell var answer |
+	ran := OrderedCollection new.
+	cell := SharedStorage size: 1 initial: #before.
+	answer := [ Transaction atomicWaiting: [ ran add: #outside ] ] on: Error do: [ :e | e return: e class ].
+	self assert: answer == CapabilityUnavailable.
+	self deny: Transaction isActive.
+	answer := Transaction atomic: [ | refused |
+		refused := [ Transaction atomicWaiting: [ ran add: #inside ] ] on: Error do: [ :e | e return: e class ].
+		cell at: 1 put: #committed.
+		refused ].
+	self assert: answer == CapabilityUnavailable.
+	self assert: #committed equals: (cell at: 1).
+	answer := [ Transaction atomic: [
+		cell at: 1 put: #discarded.
+		Transaction atomicWaiting: [ ran add: #unhandled ] ] ] on: Error do: [ :e | e return: e class ].
+	self assert: answer == CapabilityUnavailable.
+	self assert: #committed equals: (cell at: 1).
+	self assert: ran isEmpty.
+	self assert: (StagedConformance current leftOut includes: #'condition waits')
 ]
 
 { #category : #tests }

@@ -52,9 +52,9 @@ TesseraLocalLogTest >> testEveryEntryCarriesItsChecksum [
 TesseraLocalLogTest >> testProposalsCommitInOrder [
 	| log entries |
 	log := self newLog.
-	self assert: (self propose: #[1] to: log) equals: #(1 1).
-	self assert: (self propose: #[2] to: log) equals: #(2 1).
-	self assert: (self propose: #[3] to: log) equals: #(3 1).
+	self assert: (self propose: #[1] to: log) equals: #(1 1) asArray.
+	self assert: (self propose: #[2] to: log) equals: #(2 1) asArray.
+	self assert: (self propose: #[3] to: log) equals: #(3 1) asArray.
 	self assert: (self ask: log to: #committedIndex with: #()) equals: 3.
 	entries := self ask: log to: #entriesFrom: with: #(2).
 	self assert: (entries collect: [ :entry | entry payload ]) asArray equals: { #[2]. #[3] }.
@@ -66,8 +66,8 @@ TesseraLocalLogTest >> testEachEntryCarriesTheTermItWasProposedIn [
 	"§2.1: a new term begins with each new leader, a restart of one included; an entry carries the term it was proposed in, and the terms only grow."
 	| log |
 	log := self newLog.
-	self assert: (self propose: #[1] to: log) equals: #(1 1).
+	self assert: (self propose: #[1] to: log) equals: #(1 1) asArray.
 	self assert: (self ask: log to: #beginTerm with: #()) equals: 2.
-	self assert: (self propose: #[2] to: log) equals: #(2 2).
-	self assert: ((self ask: log to: #entriesFrom: with: #(1)) collect: [ :entry | entry term ]) asArray equals: #(1 2)
+	self assert: (self propose: #[2] to: log) equals: #(2 2) asArray.
+	self assert: ((self ask: log to: #entriesFrom: with: #(1)) collect: [ :entry | entry term ]) asArray equals: #(1 2) asArray
 ]

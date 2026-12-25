@@ -63,7 +63,8 @@ corpus/Kernel-Values/Point.class.st
 
 Exception classes add `#escapeSchema : { #tag : #ValidationFailure, #delivery : #typed,
 #fields : { #code : #completedValue, #fieldName : #immutableText }, #omitting : { #workingObject
-: nil }, #causalLimit : 16 }` (§19.11.1). `ValueClass named:fields:equalityKey:` exists only as a
+: nil }, #causalLimit : 16 }` (§19.11.1); for restart offers also `#resumption : #scalar` and
+`#summary : { #ledger : #absent }` (§19.11.2, §19.12.3; ADR-041 H.2). `ValueClass named:fields:equalityKey:` exists only as a
 workspace façade over the same privileged primitive. Extension methods live in
 `*.extension.st`. Parcels (later) are packages plus precompiled bytecode plus sources.
 
@@ -72,8 +73,9 @@ workspace façade over the same privileged primitive. Extension methods live in
 - `'text'`, `#symbol` and `#[1 2 3]` literals are **values** (`String`, `Symbol`, `ByteArray`
   have immutable representation and protected value equality; mutable text uses `StringBuilder`
   and `ByteBuffer`, which are identity objects).
-- `#(1 2 3)` literal arrays are **read-only identity `Array`s** (immutable-content identity
-  objects, §19.11.4). Reason: §1.1 makes `=` false across branches, and the specification's own
+- `#(1 2 3)` array literals are **values of the class `LiteralArray`** since 0.10.0 (§1.11;
+  ADR-042, which replaces the rest of this item). *Until 0.9.2:* read-only identity `Array`s
+  (immutable-content identity objects, §19.11.4). Reason then: §1.1 makes `=` false across branches, and the specification's own
   normative assertion `answers = #(#denied #updated)` (§20.13.2) compares a `parallelCollect:`
   result — allocated in the invoking execution's allocation domain, hence an identity collection
   (§11.4) — with a literal; the literal must therefore be an identity object. Read-only
@@ -180,6 +182,8 @@ Both closed at the acceptance review (2026-10-18):
 
 - ~~Whether nested literal arrays inside `#(...)` are also read-only identity arrays (default
   yes).~~ *Closed:* yes, as built: a store into `#(#(1 2)) first` raises `ImmutableError`.
+  *Since ADR-042* a nested literal is a `LiteralArray` as the outer one is; the store is rejected
+  as before.
 - ~~Selector flavour where the specification leaves a corpus choice (decision queue item 9).~~
   *Closed:* the specification's illustrative selectors, VisualWorks flavour for packaging and
   parcels; compatibility aliases belong to the compatibility parcel (decision D9,
@@ -390,7 +394,8 @@ no barrier of Level 0 in either form, so Level 0 is as sound as before. A pair w
 reference and two different words takes the old path (`Interpreter::identity_answer` answers
 `None`). D.3 resolves every operand of a send first, so none reaches it from a send.
 
-**`Object`'s two methods stay as they are.** `==` keeps `<primitive: #identityEqual>` with
+**`Object`'s two methods stay as they are** (until the Foundation 0.10.0: the amendment at the end
+of this ADR). `==` keeps `<primitive: #identityEqual>` with
 `primitiveFailed`, and `~~` stays `(self == anObject) not`. No send reaches them now. They remain
 what the browsers, `respondsTo:` and Implementors show. The primitive `identityEqual` itself still
 runs for a method of another selector that names it.
@@ -586,3 +591,92 @@ the same conditions:
 The one-argument rows are within 2 %, with ranges overlapping main's, and so is the `loop` row,
 which sends nothing: the compares are below what an untimed run resolves. The identity rows repeat
 the first run's. No row is slower by 5 % or more, so no timed hold was booked.
+
+## Amendment (the protected selectors of the Foundation 0.10.0: `=`, `~=` and the hashes, 2026-12-24)
+
+Spec: §1.7.4, §28.3; F-34.3-347 to F-34.3-357. It extends point (1) of the amendment of slice
+WS-K93 from `==` and `~~` to all six selectors, and replaces that amendment where it says that
+`Object` defines `==` and `~~` and that the primitive `identityEqual` stays.
+
+**What a program sees.** `=` with a value on either side is decided by the runtime. The `=` method of
+an identity class runs between two identity objects alone, so `wrapper = 42`, `wrapper = nil` and
+`42 = wrapper` are false whatever the class of `wrapper` defines. `~=` negates the answer of `=`, for
+every receiver. `==`, `~~`, `~=` and `identityHash` are methods of no class; nor are `=` and `hash` of
+a class of the value branch. `IdentityObject` holds the defaults of `=` and `hash`, which `Object`
+held.
+
+**Where `=` and `~=` are decided.** In `Interpreter::equality_send`, beside `identity_send` and
+called with it from both send paths, `send_at` and `send_for_jit`: after an attempt's code-epoch test
+and before the send prelude and the lookup. So it decides for `sendSpecial`'s slow path, a `send`, a
+`superSend`, every `perform:` form, a send the runtime makes (an actor's message, a parked send
+issued again) and the JIT's helper alike. The pair decides:
+
+| Receiver | Argument | Answer of `=` |
+|---|---|---|
+| a value | any | value equality (`ValueSemantics::semantic_equal`), no lookup |
+| an identity object | a value | false |
+| an identity object | an identity object | the lookup, and the method it finds |
+
+The branch is the header's branch bit, or the tag bits of an immediate; never the ownership tag,
+which read-only identity objects share with completed values. The fast paths of `sendSpecial =` and
+`~=` — the interpreter's `special_fast_path` and both compilers' templates — answer two SmallIntegers
+alone, which are values: they are unchanged.
+
+**The negation belongs to the send of `~=`.** Between two identity objects the runtime pushes the
+native frame `AfterFault(FaultCompletion::Negate)` (ADR-003's amendment) and sends `=` to the receiver
+above it, looked up in the receiver's own class, so that `super ~= x` is `self ~= x`. The frame takes
+whatever answers the `=`: a method's return, a primitive, the value a handler resumes a signal in `=`
+with, a send parked and issued again. It is dropped with the sender's operands by what leaves the
+`~=`: a handler's `return:`, a non-local return, a discarded attempt, a dropped attempt of Level 0.
+An answer that is neither `true` nor `false` signals an `Error` from that frame, in the sender of
+`~=`, after the `=` has ended with its cleanups (F-34.3-353). An `Error` is not resumable, so nothing
+is answered in its place. Before, `Object >> ~=` sent `not` to the answer, and a program got `Message
+not understood: not` or whatever a `not` of its own answered.
+
+**`hash` and `identityHash`** cost the send path nothing. They are recognised where the method cache
+misses (`lookup_fill`), and the cache then holds `Resolved::ProtectedHash` in place of a method:
+`identityHash` for every class, `hash` for a class of the value branch, and for a lookup that begins
+at `Object` (a `super hash` in a method of `ValueObject`). `Interpreter::protected_hash` answers from
+the header by the branch, never by the tag.
+
+**The refusals.**
+
+- `mt-compiler` (`PROTECTED_SELECTORS`) and `Kernel-Compiler`'s `CodeGenerator` refuse a method `==`,
+  `~~`, `~=` or `identityHash` in every class, `Object` and the metaclasses included, as
+  `PolicyRule::IdentityDefinition` (`#identityDefinition`) with one text.
+- `behaviorInstallMethod` refuses the same four for a method compiled under another selector, and
+  `=` and `hash` in `Object` and in a class of the value branch, abstract ones included, with
+  `ProtectedSemanticsError`, before any effect.
+- The boot planner refuses `=` and `hash` in the same classes (`BootErrorKind::ProtectedSemantics`),
+  where no install primitive runs.
+
+**Reflection.** `canUnderstand:` and `respondsTo:` ask `Behavior class >> protects:in:` before the
+lookup. `includesSelector:`, `selectors`, `lookupSelector:` and `compiledMethodAt:` read the method
+dictionaries, which hold no protected selector. The browser's and MCP's list of implementors is empty
+for the four, with a note that says why.
+
+**Two primitives are gone**, `identityEqual` and `identityHash`: no method can hold their selectors,
+and the runtime's sends do not go through a primitive. A method of another selector that names one
+runs its fallback code, as for every unknown name. `semanticEqual` and `semanticHash` stay for the two
+defaults of `IdentityObject`; `semanticHash` is what a `hash` of an identity class names, a stand-in's
+too, whose header hash it answers by the branch.
+
+**What it costs**, not timed (D211):
+
+- Every send of one argument on the slow send path makes two more comparisons of a word, the
+  selector with `=` and with `~=`, beside the two of D190. A hit in a compiled site's inline cache
+  does not come there.
+- Compiled code no longer fills an inline cache with an `=` method, so `=` between two identity
+  objects goes through the send helper every time. A hit enters the method without looking at the
+  argument — a `super` send's under one key for every receiver —, and a value would pass the branch
+  test by (ADR-036's notes of the same date). The remedy, not built: compiled code tests the branch
+  bit of the argument first, and uses the cache when both operands are identity objects.
+- `=` of a value and `hash` of a value do less than before: no method is activated for them, and for
+  `=` none is looked up.
+
+Tests: `Conformance-Values`' `IdentityEqualityTest`; `MethodCompilerTest >>
+testNoClassDefinesAProtectedSelector`; `mt-interp`'s `tests/interp.rs`
+(`a_super_send_of_a_protected_selector_needs_no_superclass` for a class without a superclass),
+`tests/jit.rs`' differential and `tests/level0.rs`
+(`a_negated_equality_is_decided_once_whatever_becomes_of_its_attempt`); `mt-compiler`'s
+`tests/policy.rs`.

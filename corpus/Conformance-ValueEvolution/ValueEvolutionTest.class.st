@@ -30,8 +30,8 @@ ValueEvolutionTest >> testDescriptorChangingEditsRejectedOrRoutedToNewVersion [
 	self should: [ descriptor fieldNames at: 1 put: #z ] raise: ImmutableError.
 	self should: [ descriptor equalityKey at: 2 put: #a ] raise: ImmutableError.
 	self assert: ConformanceVersioned valueDescriptor == descriptor.
-	self assert: descriptor fieldNames = #(a b).
-	self assert: descriptor equalityKeyNames = #(a b).
+	self assert: descriptor fieldNames = #(a b) asArray.
+	self assert: descriptor equalityKeyNames = #(a b) asArray.
 	"An invalid new-version declaration establishes nothing and leaves no partial change."
 	self should: [ ValueClass named: #ConformanceVersioned fields: #(a a c) equalityKey: #(a) ] raise: InvalidDeclaration.
 	self should: [ ValueClass named: #ConformanceVersioned fields: #(a b) equalityKey: #(c) ] raise: InvalidDeclaration.
@@ -43,7 +43,7 @@ ValueEvolutionTest >> testDescriptorChangingEditsRejectedOrRoutedToNewVersion [
 	self deny: replacement == ConformanceVersioned.
 	self deny: replacement valueDescriptor == descriptor.
 	self deny: replacement valueDescriptor domain == descriptor domain.
-	self assert: replacement valueDescriptor fieldNames = #(a b c).
+	self assert: replacement valueDescriptor fieldNames = #(a b c) asArray.
 	self assert: (Smalltalk at: #ConformanceVersioned) == ConformanceVersioned.
 	self assert: existing class == ConformanceVersioned.
 	self assert: ConformanceVersioned valueDescriptor == descriptor.
@@ -95,7 +95,7 @@ ValueEvolutionTest >> testClassNameRebindingDoesNotRewriteExistingValues [
 	  self assert: (Compiler evaluate: 'ConformanceVersioned fromFields: #(7 8 nil)') class == newVersion.
 	  self assert: old class == original.
 	  self deny: old class == (Smalltalk at: #ConformanceVersioned).
-	  self assert: old class valueDescriptor fieldNames = #(a b).
+	  self assert: old class valueDescriptor fieldNames = #(a b) asArray.
 	  self assert: (old instVarAt: 1) = 7.
 	  self assert: old = (original a: 7 b: 8).
 	  self deny: old = (newVersion fromFields: #(7 8 nil)) ]
@@ -151,7 +151,7 @@ ValueEvolutionTest >> testOrdinaryMigrationFailureAllowsPartialProgress [
 			each balance: (strict fromFields: { each balance a. each balance b }).
 			migrated add: each holder ] ]
 		raise: ValueConstructionError.
-	self assert: migrated asArray = #('first' 'second').
+	self assert: migrated asArray = #('first' 'second') asArray.
 	self assert: (accounts at: 1) balance class == strict.
 	self assert: (accounts at: 2) balance class == strict.
 	self assert: (accounts at: 3) balance class == ConformanceVersioned.
@@ -224,8 +224,8 @@ ValueEvolutionTest >> testOldDescriptorsRemainAvailableForReflectionAndReconstru
 	  on an old value reaches it and tells it apart from the new one."
 	  self assert: old class valueDescriptor == descriptor.
 	  self assert: descriptor valueClass == original.
-	  self assert: descriptor fieldNames = #(a b).
-	  self assert: descriptor equalityKeyNames = #(a b).
+	  self assert: descriptor fieldNames = #(a b) asArray.
+	  self assert: descriptor equalityKeyNames = #(a b) asArray.
 	  self assert: (descriptor isKeyField: #b).
 	  self deny: descriptor == newVersion valueDescriptor.
 	  self deny: descriptor domain == newVersion valueDescriptor domain.
@@ -310,14 +310,14 @@ ValueEvolutionTest >> testAnEqualityRevisionThroughThePackageManagerIsANewVersio
 	  self deny: newClass == oldClass.
 	  self deny: newClass valueDescriptor == descriptor.
 	  self deny: newClass valueDescriptor domain == domain.
-	  self assert: #(#a) equals: newClass valueDescriptor equalityKeyNames asArray.
+	  self assert: #(#a) asArray equals: newClass valueDescriptor equalityKeyNames asArray.
 	  revised := newClass fromFields: #(1 2).
 	  self assert: revised = (newClass fromFields: #(1 3)).
 	  self assert: revised hash equals: (newClass fromFields: #(1 3)) hash.
 	  self assert: old class == oldClass.
 	  self assert: oldClass valueDescriptor == descriptor.
 	  self assert: descriptor domain == domain.
-	  self assert: #(#a #b) equals: descriptor equalityKeyNames asArray.
+	  self assert: #(#a #b) asArray equals: descriptor equalityKeyNames asArray.
 	  self assert: hash equals: old hash.
 	  self deny: old = twin.
 	  self deny: old = revised.

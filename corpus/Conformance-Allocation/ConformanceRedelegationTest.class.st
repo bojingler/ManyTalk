@@ -325,7 +325,7 @@ ConformanceRedelegationTest class >> consumeAfterSettlementFrom: growth flag: aF
 		nodes := (1 to: 3)
 			parallelCollect: [ :i :authority | (authority allocationNamed: #growth) allocateDuring: [ ConformanceGraphNode payload: i ] ]
 			under: (AllocationRequest fromLease: growth named: #growth).
-		ConformanceAllocationCase logEntry: (nodes collect: [ :each | each payload ]) asArray = #(1 2 3) in: aLog.
+		ConformanceAllocationCase logEntry: (nodes collect: [ :each | each payload ]) asArray = #(1 2 3) asArray in: aLog.
 		scope join.
 		#consumed ]
 ]
@@ -518,7 +518,7 @@ ConformanceRedelegationTest >> testCopiedSourceLeasesStayUnusableByDescendants [
 			under: (AllocationRequest into: region named: #growth).
 		scope join ].
 	self
-		assert: #(#BoundaryViolation #BoundaryViolation #BoundaryViolation #BoundaryViolation true true)
+		assert: #(#BoundaryViolation #BoundaryViolation #BoundaryViolation #BoundaryViolation true true) asArray
 		equals: (self entriesOf: log)
 ]
 
@@ -543,7 +543,7 @@ ConformanceRedelegationTest >> testFailedCompoundAcceptanceEstablishesNoDescenda
 			under: (AllocationRequest into: region named: #growth).
 		scope join ].
 	self
-		assert: #(#OwnershipError true #ok #InvalidArgument true 2 #lent)
+		assert: #(#OwnershipError true #ok #InvalidArgument true 2 #lent) asArray
 		equals: (self entriesOf: log)
 ]
 
@@ -576,7 +576,7 @@ ConformanceRedelegationTest >> testDescendantsReachNoAncestorStorageWithoutAGran
 				allocating: { AllocationRequest into: region named: #growth }).
 		scope join ].
 	self
-		assert: #(#OwnershipError #OwnershipError #OwnershipError #OwnershipError #OwnershipError #ok #ok #OwnershipError #granted)
+		assert: #(#OwnershipError #OwnershipError #OwnershipError #OwnershipError #OwnershipError #ok #ok #OwnershipError #granted) asArray
 		equals: (self entriesOf: log)
 ]
 
@@ -608,7 +608,7 @@ ConformanceRedelegationTest >> testSiblingReadsDescendantFreshNode [
 				fork: [ :authority | ConformanceRedelegationTest lendInstalledNodeFrom: (authority allocationNamed: #growth) log: log ]
 				under: (AllocationRequest into: region named: #growth).
 			scope join ] ].
-	self assert: #(true #OwnershipError #OwnershipError #ok #ok #first) equals: (self entriesOf: log)
+	self assert: #(true #OwnershipError #OwnershipError #ok #ok #first) asArray equals: (self entriesOf: log)
 ]
 
 { #category : #tests }
@@ -687,7 +687,7 @@ ConformanceRedelegationTest >> testOwnerExcludedUntilOutermostReturn [
 		self log: (existing at: 1) payload in: log.
 		(existing at: 1) payload: #owner.
 		self log: (existing at: 1) payload in: log ].
-	self assert: #(#AccessSuspended #AccessSuspended #descendant #owner) equals: (self entriesOf: log)
+	self assert: #(#AccessSuspended #AccessSuspended #descendant #owner) asArray equals: (self entriesOf: log)
 ]
 
 { #category : #tests }
@@ -712,7 +712,7 @@ ConformanceRedelegationTest >> testParentConsumesResultsOnlyAfterSettlement [
 			under: (AllocationRequest into: region named: #growth).
 		scope join ].
 	trace := RuntimeDiagnostics checkpointTrace.
-	self assert: #(false #ok true true) equals: (self entriesOf: log).
+	self assert: #(false #ok true true) asArray equals: (self entriesOf: log).
 	self assert: (trace includes: #leaseReturned).
 	self assert: (trace includes: #parentConsumes).
 	self assert: (trace indexOf: #leaseReturned) < (trace indexOf: #parentConsumes)
@@ -739,7 +739,7 @@ ConformanceRedelegationTest >> testDescendantFailurePreservesItsInstalledNode [
 			under: (AllocationRequest into: region named: #growth).
 		scope join.
 		builder value ].
-	self assert: #(1 true #installedBeforeFailure) equals: (self entriesOf: log).
+	self assert: #(1 true #installedBeforeFailure) asArray equals: (self entriesOf: log).
 	self assert: #reachedByTheBuilder equals: result payload
 ]
 
@@ -808,7 +808,7 @@ ConformanceRedelegationTest >> testCancelTreeWhileDescendantsHold [
 		self log: (existing at: 1) payload in: log.
 		self log: (existing at: 1) link payload in: log.
 		self log: (existing at: 1) link link payload in: log ].
-	self assert: #(#AccessSuspended true true true #root #child #grandchild) equals: (self entriesOf: log)
+	self assert: #(#AccessSuspended true true true #root #child #grandchild) asArray equals: (self entriesOf: log)
 ]
 
 { #category : #tests }
@@ -830,7 +830,7 @@ ConformanceRedelegationTest >> testQuotaIsSharedByTheWholeLeaseTree [
 			fork: [ :authority | ConformanceRedelegationTest shareQuotaFrom: (authority allocationNamed: #growth) log: log ]
 			under: ((AllocationRequest into: region named: #growth) withQuota: 1000).
 		scope join ].
-	self assert: #(#ok #ResourceExhausted #ResourceExhausted #ok) equals: (self entriesOf: log)
+	self assert: #(#ok #ResourceExhausted #ResourceExhausted #ok) asArray equals: (self entriesOf: log)
 ]
 
 { #category : #tests }
@@ -869,19 +869,20 @@ ConformanceRedelegationTest >> testWholeRegionGrantsExcludeLeasesAtEveryLevel [
 	TaskScope run: [ :scope |
 		scope fork: [ ConformanceAllocationCase logEntry: #readAfterwards in: log ] under: (BorrowRequest readOnly: whole).
 		scope join ].
-	self assert: #(#BorrowConflict #treeHolding #BorrowConflict #BorrowConflict #readAfterwards) equals: (self entriesOf: log)
+	self assert: #(#BorrowConflict #treeHolding #BorrowConflict #BorrowConflict #readAfterwards) asArray equals: (self entriesOf: log)
 ]
 
 { #category : #tests }
 ConformanceRedelegationTest >> testSealingAndLeasesExcludeEachOther [
 	<conforms: 'F-34.3-172'>
+	<conforms: 'F-34.3-269'>
 	| region sealed unit log flag |
 	"§34.3 'whole-region grants and sealing restrictions remaining effective'; §4.22.10: no
 	redelegation allocates into a sealed region or defines a transfer unit; §4.21.2: the
 	destination must be unsealed; §4.17.1 (ADR-018 C.1, C.8: TransferUnit define: fails with
 	BorrowConflict while an allocation lease covers the storage). An allocation request into a
 	region sealed by a transfer unit is refused at acceptance (RegionSealed) and no child runs, and
-	the owner's own allocation into it is refused at selection. While a lease tree holds
+	the owner's own allocation into it is refused under the binding. While a lease tree holds
 	the other region, sealing it is refused with BorrowConflict; once the tree has returned the
 	region seals."
 	region := OwnedRegion create.
@@ -903,7 +904,7 @@ ConformanceRedelegationTest >> testSealingAndLeasesExcludeEachOther [
 		flag at: 1 put: 2.
 		scope join ].
 	self log: (self class faultOf: [ TransferUnit define: region ]) in: log.
-	self assert: #(#RegionSealed #RegionSealed #treeHolding #BorrowConflict #ok) equals: (self entriesOf: log).
+	self assert: #(#RegionSealed #RegionSealed #treeHolding #BorrowConflict #ok) asArray equals: (self entriesOf: log).
 	self assert: region isSealed.
 	unit unseal.
 	self deny: sealed isSealed
@@ -944,13 +945,15 @@ ConformanceRedelegationTest class >> refuseRedelegationFrom: growth log: aLog [
 ConformanceRedelegationTest class >> forkWhileSelecting: growth log: aLog [
 	"F-34.3-209 and F-34.3-206's holder: one child forked while growth is selected, one outside it,
 	each answering a fresh node with a children Array; the first logs whether it has a default
-	lease. Answers the two nodes, or the tag of the first failure when a child cannot hand its
+	lease (#ok, or #OwnershipError where it allocates privately, §4.21.4). Answers the two nodes, or the tag of the first failure when a child cannot hand its
 	node over."
 	^ TaskScope run: [ :scope |
 		| inside outside |
 		inside := growth allocateDuring: [
 			scope fork: [
-				ConformanceAllocationCase logEntry: AllocationDomain defaultLease notNil in: aLog.
+				ConformanceAllocationCase
+					logEntry: (ConformanceAllocationCase faultOf: [ AllocationDomain defaultLease ])
+					in: aLog.
 				ConformanceGraphNode payload: #inside children: 1 ] ].
 		outside := scope fork: [ ConformanceGraphNode payload: #outside children: 1 ].
 		[ scope join. { inside value. outside value } ]
@@ -994,7 +997,7 @@ ConformanceRedelegationTest >> testNondelegableLeaseRejectsDescendantRequests [
 			under: (AllocationRequest into: region named: #growth) nondelegable.
 		scope join ].
 	self
-		assert: #(false #OwnershipError #OwnershipError true #earlier false #allocated)
+		assert: #(false #OwnershipError #OwnershipError true #earlier false #allocated) asArray
 		equals: (self entriesOf: log)
 ]
 
@@ -1019,8 +1022,8 @@ ConformanceRedelegationTest >> testChildrenForkedUnderALeaseReceiveDefaultLeases
 			under: (AllocationRequest into: region named: #growth).
 		scope join.
 		holder value ].
-	self assert: #(true) equals: (self entriesOf: log).
-	self assert: #(#inside #outside) equals: (nodes collect: [ :each | each payload ]) asArray.
+	self assert: #(#ok) asArray equals: (self entriesOf: log).
+	self assert: #(#inside #outside) asArray equals: (nodes collect: [ :each | each payload ]) asArray.
 	self shouldnt: [ region registerRangeOf: nodes first children from: 1 length: 1 ] raise: InvalidFootprint.
 	self should: [ region registerRangeOf: nodes last children from: 1 length: 1 ] raise: InvalidFootprint
 ]
@@ -1040,7 +1043,7 @@ ConformanceRedelegationTest >> testAReturnWaitsForTheDefaultLeasesBeneathIt [
 			fork: [ :authority | ConformanceRedelegationTest returnWhileDescendantsLive: (authority allocationNamed: #growth) log: log ]
 			under: (AllocationRequest into: region named: #growth).
 		scope join ].
-	self assert: #(#childDone #returned true) equals: (self entriesOf: log)
+	self assert: #(#childDone #returned true) asArray equals: (self entriesOf: log)
 ]
 
 { #category : #tests }
@@ -1051,7 +1054,7 @@ ConformanceRedelegationTest >> testChildrenForkedUnderANondelegableLeaseAllocate
 	§4.21.2 ('When the invoking execution's selected allocation domain is a nondelegable allocation
 	lease, its children receive private allocation'), §4.22.2; ADR-018 A9.1, A9.3. The holder of
 	F-34.3-209 under a nondelegable lease: the child it forks while the lease is selected has no
-	default lease, so the node it answers is child-private, and handing it over fails the child
+	default lease (AllocationDomain defaultLease is OwnershipError there, F-34.3-550), so the node it answers is child-private, and handing it over fails the child
 	with BoundaryViolation, which the holder's join reports."
 	region := OwnedRegion create.
 	log := self newLog.
@@ -1062,6 +1065,6 @@ ConformanceRedelegationTest >> testChildrenForkedUnderANondelegableLeaseAllocate
 			under: (AllocationRequest into: region named: #growth) nondelegable.
 		scope join.
 		holder value ].
-	self assert: #(false) equals: (self entriesOf: log).
+	self assert: #(#OwnershipError) asArray equals: (self entriesOf: log).
 	self assert: #BoundaryViolation equals: answer
 ]

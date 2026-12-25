@@ -352,7 +352,7 @@ TesseraConnectionsTest >> testAPeerThatDoesNotReadHoldsNobodyUp [
 	self assert: slow isOpen.
 	one stepAt: one reading + TesseraChannelLink stallMicros.
 	self assert: slow isClosed.
-	self assert: reports asArray equals: #('NetError: the peer took nothing for 10000 ms').
+	self assert: reports asArray equals: #('NetError: the peer took nothing for 10000 ms') asArray.
 	self assert: quick isOpen.
 	all addLast: two
 ]
@@ -485,7 +485,7 @@ TesseraConnectionsTest >> testALinkWhosePeerIsSilentEndsAlone [
 	self assert: reports isEmpty.
 	23 to: 40 do: [ :count | second value: count value: true ].
 	self assert: links last isClosed.
-	self assert: reports asArray equals: #('NetError: the peer was silent for 10000 ms').
+	self assert: reports asArray equals: #('NetError: the peer was silent for 10000 ms') asArray.
 	self assert: links first isOpen.
 	self assert: (links at: 2) isOpen
 ]
@@ -510,7 +510,7 @@ TesseraConnectionsTest >> testAnAcceptedChannelIdleForLongEnds [
 			{ one. three } with: links do: [ :each :link | each read: { link } do: [ :its :payload | self assert: payload equals: #[2] ] ].
 			SystemClock sleepMillis: 1 ].
 		second = 50 ifTrue: [ self assert: two accepted size equals: 2 ] ].
-	self assert: reports asArray equals: #('idle' 'NetError: the connection ended').
+	self assert: reports asArray equals: #('idle' 'NetError: the connection ended') asArray.
 	self assert: links first isClosed.
 	self assert: two accepted size equals: 1.
 	self assert: two accepted first channel peer machineId equals: 'node-3' utf8Encoded.

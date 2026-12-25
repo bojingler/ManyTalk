@@ -199,7 +199,7 @@ Example24FailureAwaitsPredecessor >> testTheLaterFailureWaitsForTheEarlierInvoca
 		self assert: #observed equals: watcher observation value ].
 	"1. Provisional detection: C1, run ahead as a candidate, had handed in its failure — complete,
 	#failed — while C0 still ran and the family had established nothing."
-	self assert: #(#candidate #complete #failed #running 0 0) equals: (ExampleFault cells: observed).
+	self assert: #(#candidate #complete #failed #running 0 0) asArray equals: (ExampleFault cells: observed).
 	self assertPassOf: #example24C1Fails before: #example24C0Done.
 	"2. Outcome establishment: C0 was not cancelled; it finished and was established first."
 	self assert: 1 equals: (self arrivalsAt: #example24C0Done).
@@ -208,7 +208,7 @@ Example24FailureAwaitsPredecessor >> testTheLaterFailureWaitsForTheEarlierInvoca
 	delivered after that, the cancellation retained."
 	self assertPassOf: #childEstablished occurrence: 1 before: #example24C2Cancelled occurrence: 1.
 	self assertPassOf: #example24C2Cancelled before: #example24FailureDelivered.
-	self assert: { #(2). #('invocation 2 rejects its input'). true } equals: outcome.
+	self assert: { #(2) asArray. #('invocation 2 rejects its input') asArray. true } equals: outcome.
 	"The handler recovered: the commit published C0's sum, and nothing of C1 or C2."
 	self assert: { 2001000. nil. nil } equals: (ExampleFault cells: results)
 ]
@@ -239,12 +239,12 @@ Example24FailureAwaitsPredecessor >> testOutsideATransactionTheFailureRespondsAt
 				failure return: (self summaryOf: failure) ] ].
 	"C1's failure was answered at once: C0 was cancelled halfway and C2 in its work, before the
 	failure was delivered with the cancellation retained."
-	self assert: { #(2). #('invocation 2 rejects its input'). true } equals: outcome.
+	self assert: { #(2) asArray. #('invocation 2 rejects its input') asArray. true } equals: outcome.
 	self assert: 1 equals: (self arrivalsAt: #example24C0Cancelled).
 	self assert: 0 equals: (self arrivalsAt: #example24C0Done).
 	self assert: 1 equals: (self arrivalsAt: #example24C2Cancelled).
 	self assertPassOf: #example24C1Fails before: #example24C0Cancelled.
 	self assertPassOf: #example24C0Cancelled before: #example24FailureDelivered.
 	"Nothing was recorded: C0 and C2 were cancelled before they got there."
-	self assert: #(nil nil nil) equals: (ExampleFault cells: results)
+	self assert: #(nil nil nil) asArray equals: (ExampleFault cells: results)
 ]

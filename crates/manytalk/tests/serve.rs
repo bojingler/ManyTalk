@@ -1438,7 +1438,8 @@ fn the_region_inspector_shows_regions_and_structured_diagnostics() {
 /// The provisional-attempts view (ADR-019 N; Foundation §31, §4.16.7): while one tab's evaluation
 /// holds a transaction at a checkpoint inside its body — a `ScheduleScript` orders a second
 /// checkpoint before it —, `diag.attempts` from a second tab lists the attempt parked there, with
-/// its read and its buffered write, `diag.processes` marks its process `inTransaction` and
+/// two reads (the cell, and the state of the grants over the storage it wrote: ADR-019) and its
+/// buffered write, `diag.processes` marks its process `inTransaction` and
 /// `lifecycle.self` shows nothing of it; the second tab releases the hold by arriving at the
 /// second checkpoint, the evaluation answers once the transaction has committed, and the attempt
 /// is gone.
@@ -1485,7 +1486,7 @@ fn the_provisional_attempts_view_lists_a_held_attempt_from_another_tab() {
         "\"state\":\"parked\"",
         "\"waitKind\":\"checkpoint\"",
         "\"retries\":0",
-        "\"reads\":1",
+        "\"reads\":2",
         "\"redo\":1",
         "\"undo\":0",
         "\"byState\":{\"parked\":1}",

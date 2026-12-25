@@ -11,8 +11,8 @@ and one whose methods count their invocations.
 
 The tests cover the descriptor, typed and descriptive delivery through a future, inheritance,
 undeclared fields and classes without a projection, explicit truncation by bytes, sequence
-length, depth and nodes, cycles and the absence of aliasing, the absence of any message to the
-described object (as F-34.3-175 for schemas) or of any constructor at reconstruction (as
+length, depth and nodes, cycles and the absence of aliasing, a shared value described once, the
+absence of any message to the described object (as F-34.3-175 for schemas) or of any constructor at reconstruction (as
 F-34.3-176), descriptions crossing further boundaries as values, and the minimal failure on
 exhaustion in the fault-injection build. Slice WS-X1.2 (ADR-019 L.3) adds projections of shared
 storage — a region-0 object (the fixture ProjectionRegionZeroFixture) and an object of a shared
@@ -123,8 +123,8 @@ ExportProjectionTest >> testEstablishedProjectionsAreDescriptors [
 	projection := ExportProjection for: ProjectionReportFixture.
 	self assert: projection notNil.
 	self assert: projection projectedClass == ProjectionReportFixture.
-	self assert: projection fieldNames equals: #(#source #errors #tree).
-	self assert: (projection fields collect: [ :pair | pair at: 2 ]) equals: #(#immutableText #projection #projection).
+	self assert: projection fieldNames equals: #(#source #errors #tree) asArray.
+	self assert: (projection fields collect: [ :pair | pair at: 2 ]) equals: #(#immutableText #projection #projection) asArray.
 	self assert: projection limits equals: { #depth -> 32. #nodes -> 20000. #bytes -> 1048576 }.
 	self assert: projection version equals: 1.
 	self assert: projection tagIdentity == projection.
@@ -150,7 +150,7 @@ ExportProjectionTest >> testRunTimeValueClassEstablishesItsProjection [
 		exportProjection: { #fields -> { #label -> #immutableText. #items -> #projection }. #limits -> { #depth -> 4 } }.
 	projection := ExportProjection for: class.
 	self assert: projection projectedClass == class.
-	self assert: projection fieldNames equals: #(#label #items).
+	self assert: projection fieldNames equals: #(#label #items) asArray.
 	self assert: projection limits equals: { #depth -> 4 }.
 	self assert: projection tagIdentity == projection.
 	value := class fromFields: { 'run time'. OrderedCollection new add: 1; yourself }.
@@ -158,7 +158,7 @@ ExportProjectionTest >> testRunTimeValueClassEstablishesItsProjection [
 	self assert: d className == #ProjectionRunTimeValue.
 	self assert: d projection == projection.
 	self assert: (d fieldAt: #label) equals: 'run time'.
-	self assert: ((d fieldAt: #items) fieldAt: #elements) equals: #(1).
+	self assert: ((d fieldAt: #items) fieldAt: #elements) equals: #(1) asArray.
 	"A projection that is not complete and sound creates nothing."
 	self should: [ ValueClass named: #ProjectionRunTimeRefused fields: #(a) equalityKey: #(a) constraints: nil
 		exportProjection: { #fields -> { #b -> #projection } } ] raise: InvalidDeclaration.
@@ -204,14 +204,14 @@ ExportProjectionTest >> testParseReportGraphCrossesTyped [
 	self assert: report class == ProjectedDescription.
 	self assert: report className == #ProjectionReportFixture.
 	self assert: report projection == (ExportProjection for: ProjectionReportFixture).
-	self assert: report fieldNames equals: #(#source #errors #tree).
+	self assert: report fieldNames equals: #(#source #errors #tree) asArray.
 	self assert: report marks isEmpty.
 	self assert: (report fieldAt: #source) equals: 'x := 1 +'.
 	errors := report fieldAt: #errors.
 	self assert: errors className == #OrderedCollection.
 	self assert: errors projection == (ExportProjection for: OrderedCollection).
 	self assert: (errors fieldAt: #size) equals: 2.
-	self assert: (errors fieldAt: #elements) equals: #('missing argument' #expectedExpression).
+	self assert: (errors fieldAt: #elements) equals: #('missing argument' #expectedExpression) asArray.
 	tree := report fieldAt: #tree.
 	self assert: (tree fieldAt: #label) equals: 'n1'.
 	self assert: (tree fieldAt: #parent) isNil.
@@ -249,7 +249,7 @@ ExportProjectionTest >> testInheritedProjectionReadsNoSubclassField [
 	self assert: d isInherited.
 	self assert: d className == #ProjectionSpecialReportFixture.
 	self assert: d projection == (ExportProjection for: ProjectionReportFixture).
-	self assert: d fieldNames equals: #(#source #errors #tree).
+	self assert: d fieldNames equals: #(#source #errors #tree) asArray.
 	self assert: (d fieldAt: #secret ifAbsent: [ #absent ]) == #absent.
 	self assert: (d fieldAt: #source) equals: 'special'
 ]
@@ -265,7 +265,7 @@ ExportProjectionTest >> testUndeclaredFieldsAndClassesWithoutProjection [
 	self assert: (d fieldAt: #scratch ifAbsent: [ #absent ]) == #absent.
 	opaque := d fieldAt: #errors.
 	self assert: opaque hasNoProjection.
-	self assert: opaque marks equals: #(#noProjection).
+	self assert: opaque marks equals: #(#noProjection) asArray.
 	self assert: opaque className == #ProjectionOpaqueFixture.
 	self assert: opaque fieldNames isEmpty.
 	self assert: opaque projection isNil.
@@ -275,19 +275,20 @@ ExportProjectionTest >> testUndeclaredFieldsAndClassesWithoutProjection [
 
 { #category : #tests }
 ExportProjectionTest >> testTruncationIsExplicit [
-	"ProjectionBoundedFixture declares #depth 2, #bytes 8 and #sequenceLength 3."
+	"ProjectionBoundedFixture declares #depth 2, #bytes 11 and #sequenceLength 3."
 	| inner outer d items nested |
 	inner := ProjectionBoundedFixture text: nil items: nil next: (ProjectionBoundedFixture text: nil items: nil next: nil).
 	outer := ProjectionBoundedFixture text: 'abcdefghij' items: (OrderedCollection new add: 1; add: 2; add: 3; add: 4; add: 5; yourself) next: inner.
 	d := self describe: outer.
-	"#bytes: the text is cut and the description says so."
+	"#bytes: the three elements take a byte each (§1.4), the text is cut to the eight left, and the
+	description says so."
 	self assert: (d fieldAt: #text) equals: 'abcdefgh'.
 	self assert: d isTruncated.
 	self assert: d truncationReason == #bytes.
 	"#sequenceLength: the first three elements and the whole size."
 	items := d fieldAt: #items.
 	self assert: (items fieldAt: #size) equals: 5.
-	self assert: (items fieldAt: #elements) equals: #(1 2 3).
+	self assert: (items fieldAt: #elements) equals: #(1 2 3) asArray.
 	self assert: items truncationReason == #sequenceLength.
 	"#depth: the fixture's object is level 1 and its next level 2; level 3 is its class name."
 	nested := d fieldAt: #next.
@@ -299,6 +300,49 @@ ExportProjectionTest >> testTruncationIsExplicit [
 ]
 
 { #category : #tests }
+ExportProjectionTest >> testOnlyAnArrayIsABoundedSequence [
+	"§19.11.4: an array literal or a read-only Array crosses as a fresh read-only Array. Any other
+	object is not of the kind and is described as an undeclared one is: a value as itself, a
+	read-only object of the runtime by its class name, never as an Array of its slots."
+	| exported unit |
+	exported := [ :given | (self describe: (ProjectionSequenceFixture items: given)) fieldAt: #items ].
+	{ #(1 #two). { 1. #two } asReadOnlyCopy } do: [ :sequence |
+		self assert: (exported value: sequence) equals: { 1. #two }.
+		self assert: (exported value: sequence) isReadOnly ].
+	{ 1 to: 5 by: 2. 3 @ 4. #key -> 7 } do: [ :value |
+		self assert: (exported value: value) class == value class description: value printString.
+		self assert: (exported value: value) equals: value ].
+	unit := exported value: (TransferUnit define: OwnedRegion create).
+	self assert: unit className == #TransferUnit.
+	self assert: unit hasNoProjection.
+	self assert: unit fieldNames isEmpty
+]
+
+{ #category : #tests }
+ExportProjectionTest >> testOnlyAnArrayHoldsTheElementsOfACollection [
+	"ADR-016: a kernel layout that the encoder does not recognise lists no fields. Reflection can put
+	any object where a collection has its array; an Interval there is no storage of elements, and its
+	fields are not described as such."
+	| ordered set dictionary |
+	ordered := OrderedCollection withAll: #(1 2 3).
+	set := Set withAll: #(1 2 3).
+	dictionary := Dictionary new.
+	dictionary at: 1 put: 2.
+	self assert: ((self describe: ordered) fieldAt: #elements) equals: { 1. 2. 3 }.
+	self assert: ((self describe: set) fieldAt: #size) equals: 3.
+	self assert: ((self describe: dictionary) fieldAt: #size) equals: 1.
+	ordered instVarNamed: 'firstIndex' put: 1.
+	ordered instVarNamed: 'lastIndex' put: 3.
+	{ ordered. set. dictionary } do: [ :collection | | described |
+		collection instVarNamed: 'array' put: (1 to: 5 by: 2).
+		described := self describe: collection.
+		self assert: described className == collection class name.
+		self assert: described fieldNames isEmpty ].
+	ordered instVarNamed: 'array' put: #(4 5 6).
+	self assert: ((self describe: ordered) fieldAt: #elements) equals: { 4. 5. 6 }
+]
+
+{ #category : #tests }
 ExportProjectionTest >> testABoundedSequenceFieldTakesAnArrayAlone [
 	"A projection's #boundedSequence field lists a read-only Array element by element; any other
 	object is described by the projection's own rule, as itself where it may cross and otherwise
@@ -307,7 +351,7 @@ ExportProjectionTest >> testABoundedSequenceFieldTakesAnArrayAlone [
 	class := ValueClass named: #ProjectionSequenceValue fields: #(held items) equalityKey: #(items) constraints: nil
 		exportProjection: { #fields -> { #items -> #boundedSequence } }.
 	items := [ :anObject | (self describe: (class fromFields: { OrderedCollection new. anObject })) fieldAt: #items ].
-	self assert: (items value: #(1 2 3)) equals: #(1 2 3).
+	self assert: (items value: #(1 2 3)) equals: { 1. 2. 3 }.
 	{ 1 to: 5 by: 2. 3 @ 4. 1 / 2. #key -> 7 } do: [ :each |
 		self assert: (items value: each) class == each class description: each printString.
 		self assert: (items value: each) equals: each ].
@@ -326,9 +370,28 @@ ExportProjectionTest >> testNodeBudgetTruncates [
 	self deny: d isTruncated.
 	items := d fieldAt: #items.
 	self assert: (items fieldAt: #size) equals: 10.
-	self assert: (items fieldAt: #elements) equals: #(1 2 3).
+	self assert: (items fieldAt: #elements) equals: #(1 2 3) asArray.
 	self assert: items isTruncated.
 	self assert: items truncationReason == #nodes
+]
+
+{ #category : #tests }
+ExportProjectionTest >> testASharedValueIsDescribedOnce [
+	"A value of 24 levels, each of which holds the one below twice, does not cross as itself: at its
+	bottom is a collection. A value has no identity, so both occurrences share one description and it
+	counts once (§1.4); for each path there would be 16 million, far beyond the payload's nodes."
+	| class var value var d |
+	class := ValueClass named: #ProjectionSharingValue fields: #(left right) equalityKey: #(left right) constraints: nil
+		exportProjection: { #fields -> { #left -> #projection. #right -> #projection } }.
+	value := OrderedCollection new add: 1; yourself.
+	24 timesRepeat: [ value := class fromFields: { value. value } ].
+	d := self describe: value.
+	23 timesRepeat: [
+		self deny: d isTruncated.
+		self assert: (d fieldAt: #left) == (d fieldAt: #right).
+		d := d fieldAt: #right ].
+	d := d fieldAt: #right.
+	self assert: (d fieldAt: #elements) equals: #(1) asArray
 ]
 
 { #category : #tests }
@@ -409,7 +472,7 @@ ExportProjectionTest >> testAProjectionOfARegionZeroObjectReadsInTheExportersVie
 	a projection reads the committed value, never another transaction's tentative one."
 	ProjectionRegionZeroFixture reset.
 	[ self
-		assert: #('aborted' 'committed' 'inside' 'inside' 'later')
+		assert: #('aborted' 'committed' 'inside' 'inside' 'later') asArray
 		equals: (self sourcesProjecting: ProjectionRegionZeroFixture report) ]
 		ensure: [ ProjectionRegionZeroFixture reset ]
 ]
@@ -424,7 +487,7 @@ ExportProjectionTest >> testAProjectionOfASharedRegionsObjectReadsInTheExporters
 	region := SharedRegion create.
 	report := region allocateDuring: [ ProjectionReportFixture source: 'committed' errors: nil tree: nil ].
 	self
-		assert: #('aborted' 'committed' 'inside' 'inside' 'later')
+		assert: #('aborted' 'committed' 'inside' 'inside' 'later') asArray
 		equals: (self sourcesProjecting: report)
 ]
 
@@ -456,4 +519,16 @@ ExportProjectionTest >> testASharedRegionProjectionReadACommitInvalidatedRetries
 	self assert: 1 equals: (self arrivalsAt: #atomicRetrying).
 	self assert: 1 equals: (self arrivalsAt: #delivered).
 	self assert: 'concurrent' equals: report source
+]
+
+{ #category : #tests }
+ExportProjectionTest >> testARawDescriptionPrintsAsAnyObject [
+	"§28.2: basicNew answers an object with nil in every field, for a class that the runtime alone fills
+	as for any other. printString answers its class then."
+	{ FailureDescription -> 'a FailureDescription'.
+		ProjectedDescription -> 'a ProjectedDescription'.
+		AnswerPlanEntry -> 'an AnswerPlanEntry'.
+		CancellationDescription -> 'a CancellationDescription' } do: [ :each |
+			self assert: each value equals: each key basicNew printString ].
+	self assert: ((FailureDescription of: ZeroDivide new) printString beginsWith: 'a FailureDescription(typed #ZeroDivide')
 ]

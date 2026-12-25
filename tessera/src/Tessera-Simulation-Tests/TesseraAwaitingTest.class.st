@@ -93,7 +93,7 @@ TesseraAwaitingTest >> testAnAnswerServesOnlyTheStagingsThatBeganBeforeItsReques
 	self assert: 2 equals: revisions size.
 	self assert: firstResponse isRecordedAs: (self unpublished: #NotYetPublished oid: unused home: configuration home position: revisions first).
 	self assert: secondResponse isRecordedAs: (self unpublished: #NotYetPublished oid: unused home: configuration home position: revisions last).
-	self assert: #(2 2 0) equals: (self at: stager ask: #requesterReport)
+	self assert: #(2 2 0) asArray equals: (self at: stager ask: #requesterReport)
 ]
 
 { #category : #tests }
@@ -106,7 +106,7 @@ TesseraAwaitingTest >> testAnOidNeverGivenOutIsNotYetPublishedAtAnObservation [
 	revisions := self publicationRevisionsOf: configuration home.
 	self assert: 1 equals: revisions size.
 	self assert: response isRecordedAs: (self unpublished: #NotYetPublished oid: unused home: configuration home position: revisions first).
-	self assert: #(1 1 0) equals: (self at: stager ask: #requesterReport).
+	self assert: #(1 1 0) asArray equals: (self at: stager ask: #requesterReport).
 	retry := self submit: #labelOf: with: { standIn } reading: { standIn } testing: #() token: 'n1' attempt: 2.
 	self assert: retry isRecordedAs: (self unpublished: #NotYetPublished oid: unused home: configuration home position: revisions first)
 ]

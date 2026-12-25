@@ -119,18 +119,35 @@ use crate::Format;
 /// every image of a layout below 12 — is refused with the remedy and none is misread; it is
 /// rebuilt from its sources. The bytecode version stays 2.
 ///
-/// 13 since main's 0.9.0 was merged into the branch `TESSERA`: the stand-in of a remote object
+/// 14 since array literals are values (ADR-042; spec §1.11), with **image format 3**; 13 is not used
+/// on this line of versions. `LiteralArray` is appended to the well-known classes
+/// ([`well_known_classes::LITERAL_ARRAY`]), and the literal of an array in a literal frame is a
+/// completed value of that class where it was a read-only `Array`. The loader compares the format, so
+/// that an image of format 2, whose literals would keep their old meaning, is refused with the
+/// remedy. No header bit and no format kind changed; the bytecode version stays 2.
+///
+/// The same version carries what restart offers need (ADR-041 M; spec §19.12), which no image of
+/// layout 14 was released without: three more well-known classes
+/// ([`well_known_classes::OFFER_DESCRIPTION`] and the two after it) with their objects
+/// ([`offer_description`], [`live_offer`], [`answer_plan`]); the runtime's slot
+/// [`exception_object::LAPSED_OFFER`], by which the slots of `Exception`'s subclasses move
+/// ([`structured_failure`], [`transaction_failure`]); three slots after
+/// [`failure_description::ORIGIN`], two after [`exception_escape_schema::CAUSAL_LIMIT`], and two
+/// fields of the value class `CapturePlan`.
+///
+/// 15 since main's nextF was merged into the branch `TESSERA`: the stand-in of a remote object
 /// (slice tessera-hood-standin; ADR-T01 B.1, D.1–D.4, F row H1; the decision T10; ADR-001's and
-/// ADR-005's notes "runtime layout version 13"; the branch's own version 11 until that merge, a
-/// number main then gave the resized objects): H0 bit 6 is `REMOTE` (`crate::Header0::REMOTE`) —
-/// an object of a `RemoteObject` subclass's class, identity branch, `Bytes` of the [`stand_in`]
-/// layout, tag 1 —, which a binary of layout 12 would read as a reserved bit set and send to as
-/// an ordinary object of that class, reading a byte body as the class's slots; and the well-known
-/// classes 76–77 are `RemoteObject` and `RemoteStandIn` (appended, so no other moves). An image
-/// of layout 12 holds no stand-in and is read correctly, but `manytalk verify` refuses it (layout
-/// mismatch) and `manytalk build` rebuilds it, as for every layout change. No slot index or
-/// object size changed; the image format (2) and bytecode (2) versions are unchanged.
-pub const RUNTIME_LAYOUT_VERSION: u16 = 13;
+/// ADR-005's notes "runtime layout version 15"; the branch's own versions 11 and 13 until then,
+/// the first a number that main gave the resized objects, the second not used by main): H0 bit 6
+/// is `REMOTE` (`crate::Header0::REMOTE`) — an object of a `RemoteObject` subclass's class,
+/// identity branch, `Bytes` of the [`stand_in`] layout, tag 1 —, which a binary of layout 14 would
+/// read as a reserved bit set and send to as an ordinary object of that class, reading a byte body
+/// as the class's slots; and the well-known classes 80–81 are `RemoteObject` and `RemoteStandIn`
+/// (appended, so no other moves). An image of layout 14 holds no stand-in and is read correctly,
+/// but `manytalk verify` refuses it (layout mismatch) and `manytalk build` rebuilds it, as for every
+/// layout change. No slot index or object size changed; the image format (3) and bytecode (2)
+/// versions are unchanged.
+pub const RUNTIME_LAYOUT_VERSION: u16 = 15;
 
 /// Ownership tags (H1 LEAF_SUBDIVISION, ADR-002) of the objects an image contains. `0` is
 /// runtime-protected and `1` a completed value (`crate::Tag`); this is the first ordinary
@@ -338,16 +355,28 @@ pub mod well_known_classes {
     /// `SharedRegion` (ADR-019 J.1; §4.14.5): the boundary-shareable capability to allocate into a
     /// shared region of ordinary objects ([`super::shared_region`]).
     pub const SHARED_REGION: usize = 75;
-    /// `RemoteObject` (ADR-T01 B.1, the decision T10; positions 76–77 are the branch TESSERA's,
-    /// layout version 13): the third root under `Object`, abstract — `basicNew` refuses it — and
+    /// `LiteralArray` (ADR-042 B; §1.11): the value class of array literals, the privileged
+    /// `#literalArray` domain's one member; layout version 14. Named only through this constant.
+    pub const LITERAL_ARRAY: usize = 76;
+    /// `OfferDescription` (ADR-041 H.1; §19.12.3; positions 77–79 are the restart offers', layout
+    /// version 14): what a boundary tells of the restarts on offer ([`super::offer_description`]).
+    /// Named only through this constant, as the next two are.
+    pub const OFFER_DESCRIPTION: usize = 77;
+    /// `LiveOffer` (ADR-041 J.5; §19.12.9): the supervising process's handle of a pending offer
+    /// ([`super::live_offer`]).
+    pub const LIVE_OFFER: usize = 78;
+    /// `AnswerPlan` (ADR-041 F; §19.12.6): answers decided in advance ([`super::answer_plan`]).
+    pub const ANSWER_PLAN: usize = 79;
+    /// `RemoteObject` (ADR-T01 B.1, the decision T10; positions 80–81 are the branch TESSERA's,
+    /// layout version 15): the third root under `Object`, abstract — `basicNew` refuses it — and
     /// the class a stand-in's class must inherit from (`standInNew`).
-    pub const REMOTE_OBJECT: usize = 76;
+    pub const REMOTE_OBJECT: usize = 80;
     /// `RemoteStandIn` (ADR-T01 D.2–D.3): the stand-ins' protocol, whose own method dictionary a
     /// send to a receiver with H0's `REMOTE` bit looks its selector up in, without a superclass
     /// walk (`mt_interp`'s `send_at`). Abstract and never instantiated.
-    pub const REMOTE_STAND_IN: usize = 77;
+    pub const REMOTE_STAND_IN: usize = 81;
     /// Number of well-known classes.
-    pub const COUNT: usize = 78;
+    pub const COUNT: usize = 82;
 
     /// Corpus class name at each position.
     pub const NAMES: [&str; COUNT] = [
@@ -427,6 +456,10 @@ pub mod well_known_classes {
         "TransactionFailure",
         "AccessSuspended",
         "SharedRegion",
+        "LiteralArray",
+        "OfferDescription",
+        "LiveOffer",
+        "AnswerPlan",
         "RemoteObject",
         "RemoteStandIn",
     ];
@@ -715,11 +748,12 @@ pub mod safe_callable {
     pub const SLOT_COUNT: usize = 6;
 }
 
-/// `Exception` instances: the corpus `#instVars : [ 'messageText', 'signalContext', 'cause' ]`
-/// (`corpus/Kernel-Exceptions/Exception.class.st`); the runtime reads them when it reports an
-/// unhandled exception, records the signal context and encodes the cause chain (ADR-011 F.2).
-/// `signalContext` and `cause` are runtime-handled exception-control fields (§19.11.1): escape
-/// schemas do not declare them as payload and need not list them among their omissions.
+/// `Exception` instances: the corpus `#instVars : [ 'messageText', 'signalContext', 'cause',
+/// 'lapsedOffer' ]` (`corpus/Kernel-Exceptions/Exception.class.st`); the runtime reads them when it
+/// reports an unhandled exception, records the signal context and encodes the cause chain
+/// (ADR-011 F.2). All but the first are runtime-handled exception-control fields
+/// ([`RUNTIME_HANDLED`](exception_object::RUNTIME_HANDLED), §19.11.1): escape schemas do not declare
+/// them as payload and need not list them among their omissions.
 pub mod exception_object {
     /// `messageText`: a String or `nil`.
     pub const MESSAGE_TEXT: usize = 0;
@@ -729,12 +763,20 @@ pub mod exception_object {
     /// `nil`; the trusted encoder encodes the chain into [`super::failure_description::CAUSES`]
     /// under the schema's `causalLimit`.
     pub const CAUSE: usize = 2;
+    /// `lapsedOffer`: in a reconstruction, what its description holds in
+    /// [`super::failure_description::LAPSED_OFFER`] (§19.12.11); `nil` in every other exception. Set
+    /// by reconstruction alone (ADR-041 H.3).
+    pub const LAPSED_OFFER: usize = 3;
+    /// Number of slots of `Exception` itself; those of a subclass follow.
+    pub const SLOT_COUNT: usize = 4;
+    /// The names of the runtime-handled fields.
+    pub const RUNTIME_HANDLED: [&str; 3] = ["signalContext", "cause", "lapsedOffer"];
 }
 
 /// `ExceptionEscapeSchema` instances (§19.11.2; `corpus/Kernel-Exceptions/ExceptionEscapeSchema.class.st`):
 /// the corpus `#instVars : [ 'exceptionClass', 'tagName', 'version', 'delivery', 'fields',
-/// 'omissions', 'causalLimit' ]`, lowered from a class header's `#escapeSchema` by the image
-/// builder (`mt_boot::ESCAPE_SCHEMA_SLOTS` names the same slots) into a read-only identity object
+/// 'omissions', 'causalLimit', 'resumption', 'summary' ]`, lowered from a class header's
+/// `#escapeSchema` by the image builder (`mt_boot::ESCAPE_SCHEMA_SLOTS` names the same slots) into a read-only identity object
 /// (tag [`crate::Tag::VALUE`]) held in [`class_object::DESCRIPTOR`]. The trusted encoder
 /// (ADR-011 F.2) reads it by position.
 pub mod exception_escape_schema {
@@ -754,8 +796,29 @@ pub mod exception_escape_schema {
     pub const OMISSIONS: usize = 5;
     /// SmallInteger: the causal limit, or `nil` (the encoder's default applies).
     pub const CAUSAL_LIMIT: usize = 6;
+    /// Symbol: the representation kind of the value that the standard restart `#resume` takes when
+    /// it is offered beyond the process (§19.11.2, §19.12.2), or `nil`: it is not offered.
+    pub const RESUMPTION: usize = 7;
+    /// Read-only Array of 2-slot read-only Arrays `[field Symbol, alternative Symbol]` in header
+    /// order: what the summary of an offer carries for a field that it may not ([`SUMMARY_ALTERNATIVES`];
+    /// §19.12.3).
+    pub const SUMMARY: usize = 8;
     /// Number of slots.
-    pub const SLOT_COUNT: usize = 7;
+    pub const SLOT_COUNT: usize = 9;
+    /// The alternatives a schema may declare for a field in a failure summary (ADR-041 H.2): `nil`
+    /// in place of the value, or the type tag of the object, its class's name.
+    pub const SUMMARY_ALTERNATIVES: [&str; 2] = ["absent", "typeTag"];
+    /// The kinds a parameter of an offerable restart and the resumption value may have
+    /// (§19.12.2; ADR-041 D): the vocabulary read in the answering direction.
+    pub const ANSWER_KINDS: [&str; 7] = [
+        "scalar",
+        "immutableText",
+        "immutableBytes",
+        "completedValue",
+        "admissibleReference",
+        "optional",
+        "boundedSequence",
+    ];
     /// The representation kinds a schema field or a projection field may declare: the
     /// vocabulary of §19.11.4 and ADR-011 F.2, then `projection` (describe the object through
     /// its class's export projection) and `described` (an application describer when describers
@@ -850,12 +913,12 @@ pub mod projected_description {
     pub const MARK_INHERITED: i64 = 16;
 }
 
-/// The body of a **stand-in** (ADR-T01 D.1; the decision T10; runtime layout version 13): an
+/// The body of a **stand-in** (ADR-T01 D.1; the decision T10; runtime layout version 15): an
 /// object whose H0 has `REMOTE` (`crate::Header0::REMOTE`), its CLASS_INDEX the remote object's
 /// own class, identity branch, format `Bytes` of [`stand_in::SIZE`] bytes and tag 1 (immutable
 /// contents).
 /// Byte offsets into the body; written once by the `standInNew` primitive, read by
-/// `standInOid`, `standInTimeline` and `identityEqual` (two stand-ins are identical when their
+/// `standInOid`, `standInTimeline` and the runtime's `==` (two stand-ins are identical when their
 /// bodies are equal, D.4).
 pub mod stand_in {
     /// The OID's first byte (TESSERA §1.1.1: 128 bits, the home's key in its first bytes).
@@ -1072,8 +1135,13 @@ pub mod future_object {
     /// Symbol: `#future` or `#task`, the handle kind the child was created with (slot 3 before
     /// layout version 5).
     pub const KIND: usize = 4;
+    /// SmallInteger: the pid of the process that supervises the producer (§19.12.8; ADR-041 I;
+    /// layout version 14), or `nil` for an unsupervised one. Written at creation and never changed:
+    /// waiting for an offer is refused to every other caller before observation (§19.12.9), also
+    /// when the producer has settled and its record is gone.
+    pub const SUPERVISOR: usize = 5;
     /// Number of slots.
-    pub const SLOT_COUNT: usize = 5;
+    pub const SLOT_COUNT: usize = 6;
 }
 
 /// A `TaskScope` (ADR-018 A.2, E; §10, §8.11.2): the owner-bound handle of one task scope.
@@ -1089,8 +1157,8 @@ pub mod task_scope {
     pub const OWNER: usize = 1;
     /// Symbol: `#open`, `#settling`, `#settled` or `#exited`.
     pub const STATE: usize = 2;
-    /// Symbol: the recorded child settlement outcome `#successful`, `#failed` or `#cancelled`,
-    /// or `nil` before the scope has settled.
+    /// Symbol: the recorded child settlement outcome `#successful`, `#failed`, `#cancelled` or
+    /// `#cancelledByOwner` (§10.5), written at the scope's exit; `nil` until then.
     pub const RECORDED: usize = 3;
     /// The recorded failure Array, kept for repeated joins (F-34.3-074), or `nil`.
     pub const FAILURES: usize = 4;
@@ -1231,25 +1299,27 @@ pub mod structured_failure {
     pub const SIGNAL_CONTEXT: usize = super::exception_object::SIGNAL_CONTEXT;
     /// `cause`: the body's error of a scope failure at exit (§10.8), or `nil`.
     pub const CAUSE: usize = super::exception_object::CAUSE;
+    /// `lapsedOffer`.
+    pub const LAPSED_OFFER: usize = super::exception_object::LAPSED_OFFER;
     /// Symbol: the operation kind (`#scope`, `#collect`, `#do`, `#collectTransfer`,
     /// `#fixedTree`, `#associative`).
-    pub const KIND: usize = 3;
+    pub const KIND: usize = 4;
     /// Array of the retained child failures (`FailureDescription`s or packed minimal records),
     /// ordered by position, at most K = 16 (§27.6.6), or `nil`.
-    pub const FAILURES: usize = 4;
+    pub const FAILURES: usize = 5;
     /// Array of SmallIntegers parallel to [`FAILURES`]: each failure's position, or `nil`.
-    pub const POSITIONS: usize = 5;
+    pub const POSITIONS: usize = 6;
     /// Array of the operation-level failures, kept apart from child failures (Companion §4.5),
     /// or `nil`.
-    pub const OPERATION_FAILURES: usize = 6;
+    pub const OPERATION_FAILURES: usize = 7;
     /// SmallInteger: the child failures beyond K that were not retained.
-    pub const OMITTED: usize = 7;
+    pub const OMITTED: usize = 8;
     /// Boolean: the aggregate is explicitly truncated (row 7's fallback, §27.6.10).
-    pub const TRUNCATED: usize = 8;
+    pub const TRUNCATED: usize = 9;
     /// The incorporated cancellation information (a `CancellationDescription`), or `nil`.
-    pub const CANCELLATION: usize = 9;
+    pub const CANCELLATION: usize = 10;
     /// Number of slots.
-    pub const SLOT_COUNT: usize = 10;
+    pub const SLOT_COUNT: usize = 11;
 }
 
 /// `TransactionFailure` instances (ADR-019 A.2, L.6–L.7; §19.8, §19.11.11; layout version 7):
@@ -1265,21 +1335,24 @@ pub mod transaction_failure {
     pub const SIGNAL_CONTEXT: usize = super::exception_object::SIGNAL_CONTEXT;
     /// `cause`.
     pub const CAUSE: usize = super::exception_object::CAUSE;
+    /// `lapsedOffer`: what the [`DESCRIPTION`] has; under exhaustion `true` where an offer was omitted
+    /// (§27.6.4), else `nil`.
+    pub const LAPSED_OFFER: usize = super::exception_object::LAPSED_OFFER;
     /// The `FailureDescription` the export produced (the tag, the explicitly converted payloads,
     /// `isOmitted`, `isTruncated`, the bounded causes), or `nil` under exhaustion.
-    pub const DESCRIPTION: usize = 3;
+    pub const DESCRIPTION: usize = 4;
     /// The tag Symbol (the schema's tag, or the original class name), or `nil`.
-    pub const TAG: usize = 4;
+    pub const TAG: usize = 5;
     /// Symbol: `#descriptive`, `#unsupported`, `#encodingExhaustion` or
     /// `#reconstructionExhaustion` (L.6).
-    pub const REASON: usize = 5;
+    pub const REASON: usize = 6;
     /// The packed `MinimalFailure` (a SmallInteger, §27.6.4) under exhaustion, or `nil`.
-    pub const MINIMAL: usize = 6;
+    pub const MINIMAL: usize = 7;
     /// Symbol: `#error` when the exception that crossed was an `Error`, `#nonError` otherwise —
     /// decided by a class test, since extraction runs no application method (L.6).
-    pub const ORIGIN: usize = 7;
+    pub const ORIGIN: usize = 8;
     /// Number of slots.
-    pub const SLOT_COUNT: usize = 8;
+    pub const SLOT_COUNT: usize = 9;
 }
 
 /// A `SharedRegion` (ADR-019 A.2, J.1; §4.14.5; layout version 7): the boundary-shareable
@@ -1361,9 +1434,10 @@ pub mod outcome_object {
 
 /// `FailureDescription` instances (ADR-011 C.2, F.2; §19.11): the corpus `#instVars : [ 'tag',
 /// 'schema', 'className', 'delivery', 'messageText', 'fields', 'causes', 'omitted', 'truncated',
-/// 'reason', 'origin' ]`. The safe failure description the trusted encoder produces at
-/// settlement with `AllocationClass::Reporting`; read-only (tag [`crate::Tag::VALUE`]) so that
-/// every observer may read it (§19.11.10).
+/// 'reason', 'origin', 'lapsedOffer', 'exceptionClass', 'withheld' ]`. The safe failure description
+/// the trusted encoder produces at settlement with `AllocationClass::Reporting`; read-only (tag
+/// [`crate::Tag::VALUE`]) so that every observer may read it (§19.11.10). The summary of an offer is
+/// one too, made for every holder (§19.12.3; ADR-041 H.2).
 pub mod failure_description {
     /// Symbol: the schema's tag name, or the class name when delivered descriptively.
     pub const TAG: usize = 0;
@@ -1371,25 +1445,126 @@ pub mod failure_description {
     pub const SCHEMA: usize = 1;
     /// Symbol: the name of the exception class.
     pub const CLASS_NAME: usize = 2;
-    /// Symbol: `#typed`, `#descriptive` or `#minimal`.
+    /// Symbol: `#typed`, `#descriptive` or `#minimal`; in the summary of an offer `#descriptive` or
+    /// `#fallback`.
     pub const DELIVERY: usize = 3;
     /// String: the encoded `messageText`, or `nil`.
     pub const MESSAGE_TEXT: usize = 4;
     /// Array of `(field Symbol, encoded value)` pairs in schema order, or `nil`.
     pub const FIELDS: usize = 5;
     /// Array of `FailureDescription`s: the encoded `cause` chain, bounded by the schema's
-    /// `causalLimit` (F-34.3-183).
+    /// `causalLimit` (F-34.3-183); in the outcome of a process and at a transaction's abort
+    /// boundary beside that limit the child failures of a structured failure (§19.11.9), and last,
+    /// in an outcome, the cancellation that was under way (§8.9): a descriptive one, tag and class
+    /// name `#CancellationDescription`.
     pub const CAUSES: usize = 6;
     /// Boolean: a declared field was omitted (not read, or found inadmissible; §19.11.6).
     pub const OMITTED: usize = 7;
-    /// Boolean: text, a sequence or the cause chain was cut.
+    /// Boolean: text, a sequence or the causes were cut, or a value did not fit.
     pub const TRUNCATED: usize = 8;
-    /// Symbol: the §27.6.4 reason when the description stands for a minimal failure, else `nil`.
+    /// Symbol: the §27.6.4 reason when the description stands for a minimal failure, in the fallback
+    /// summary of an offer why it has no field (`#noSchema`, `#withheldField`, `#tooLarge`), else
+    /// `nil`.
     pub const REASON: usize = 9;
     /// SmallInteger: the origin code of the failure.
     pub const ORIGIN: usize = 10;
+    /// The [`super::offer_description`] of the offer that lapsed when the failure left its process
+    /// or transaction (§19.12.11), `nil` where there was none, or `true` where there was one that
+    /// could not be described (§27.6.4): the omission needs no allocation.
+    pub const LAPSED_OFFER: usize = 11;
+    /// In the summary of an offer the exact class of the signalled exception (§19.12.3); else `nil`.
+    pub const EXCEPTION_CLASS: usize = 12;
+    /// In the summary of an offer a read-only Array of the names of the fields that carry an
+    /// alternative instead of their value (§19.12.3); else `nil`.
+    pub const WITHHELD: usize = 13;
     /// Number of slots.
-    pub const SLOT_COUNT: usize = 11;
+    pub const SLOT_COUNT: usize = 14;
+}
+
+/// `OfferDescription` instances (ADR-041 H.1; §19.12.3, §19.12.11; layout version 14): the corpus
+/// `#instVars : [ 'identity', 'summary', 'rows', 'origin', 'position', 'disposition',
+/// 'atAbortBoundary', 'truncated' ]`. Made by the runtime alone; read-only (tag
+/// [`crate::Tag::VALUE`]), and with everything it holds admissible for every process, so that it
+/// passes every boundary. It permits nothing (§19.12.14).
+pub mod offer_description {
+    /// The identity of the offer: a fresh read-only object that nothing but the descriptions of this
+    /// offer holds. The pending offer and the lapsed one are two descriptions with one identity.
+    pub const IDENTITY: usize = 0;
+    /// The [`super::failure_description`] of the exception, made for every holder.
+    pub const SUMMARY: usize = 1;
+    /// Read-only Array of the offered restarts, innermost first, each an [`super::offered_restart`].
+    pub const ROWS: usize = 2;
+    /// SmallInteger: the pid of the offering process.
+    pub const ORIGIN: usize = 3;
+    /// SmallInteger: the logical position of the offering invocation in its operation, or `nil`.
+    pub const POSITION: usize = 4;
+    /// Symbol: `#unanswered`, `#declined` or `#abandoned` (§19.12.11); `nil` while the offer is
+    /// pending.
+    pub const DISPOSITION: usize = 5;
+    /// Boolean: the offer lapsed at the abort boundary of a transaction (§19.12.11).
+    pub const AT_ABORT_BOUNDARY: usize = 6;
+    /// Boolean: restarts beyond the limit were left out, or a report text was cut.
+    pub const TRUNCATED: usize = 7;
+    /// Number of slots.
+    pub const SLOT_COUNT: usize = 8;
+}
+
+/// One restart of an [`offer_description`] (ADR-041 H.1; §19.12.3): a read-only Array.
+pub mod offered_restart {
+    /// Symbol: the name.
+    pub const NAME: usize = 0;
+    /// String: the report text, or `nil`.
+    pub const REPORT: usize = 1;
+    /// The declaration (ADR-041 D): a `LiteralArray` of pairs, each a `LiteralArray` of the
+    /// parameter's name and its kind.
+    pub const DECLARATION: usize = 2;
+    /// Boolean: the standard restart of the signal, `#resume` (§5.5.5).
+    pub const STANDARD: usize = 3;
+    /// Number of elements.
+    pub const LENGTH: usize = 4;
+}
+
+/// `LiveOffer` instances (ADR-041 J.5; §19.12.9; layout version 14): the corpus `#instVars : [
+/// 'record', 'description', 'owner' ]`. The handle by which the supervising process answers a pending offer;
+/// every use checks that process, and every boundary refuses the handle.
+pub mod live_offer {
+    /// SmallInteger: the packed index of the offer's record in the ledger, whose generation makes a
+    /// stale handle harmless.
+    pub const RECORD: usize = 0;
+    /// The [`super::offer_description`].
+    pub const DESCRIPTION: usize = 1;
+    /// SmallInteger: the pid of the supervising process. The caller is checked before the state, and
+    /// an offer that has ended has no record to ask.
+    pub const OWNER: usize = 2;
+    /// Number of slots.
+    pub const SLOT_COUNT: usize = 3;
+}
+
+/// `AnswerPlan` instances (ADR-041 F; §19.12.6; layout version 14): the corpus `#instVars : [
+/// 'rows' ]`. Made by the primitive `answerPlanMake` alone; read-only (tag [`crate::Tag::VALUE`]).
+pub mod answer_plan {
+    /// Read-only Array of the entries in order, each an [`super::answer_plan_row`].
+    pub const ROWS: usize = 0;
+    /// Number of slots.
+    pub const SLOT_COUNT: usize = 1;
+}
+
+/// One entry of an [`answer_plan`]: a read-only Array.
+pub mod answer_plan_row {
+    /// Symbol: how [`SELECTOR`] selects: `#kindOf`, `#exactly`, `#tag` or `#every`.
+    pub const SELECTOR_KIND: usize = 0;
+    /// `#kindOf`: a read-only Array of exception classes; `#exactly`: the class; `#tag`: the
+    /// [`super::exception_escape_schema`] whose identity is the tag; `#every`: `nil`.
+    pub const SELECTOR: usize = 1;
+    /// Symbol: the name of the restart.
+    pub const RESTART: usize = 2;
+    /// Read-only Array of the arguments.
+    pub const ARGUMENTS: usize = 3;
+    /// A positive Integer of any size: how often the entry applies at most in one evaluation of the
+    /// governed block.
+    pub const BOUND: usize = 4;
+    /// Number of elements.
+    pub const LENGTH: usize = 5;
 }
 
 /// `CancellationDescription` instances (ADR-011 C.2; §8.5, §8.8): the corpus `#instVars : [
@@ -1538,8 +1713,12 @@ pub mod transfer_receiver {
     /// SmallInteger: the origin pid of a packed minimal record in [`RESULT`], or `nil` (layout
     /// version 5, ADR-018 A.1; see [`super::future_object::ORIGIN`]).
     pub const ORIGIN: usize = 4;
+    /// SmallInteger: the pid of the process that supervises the bound producer (§19.12.12; ADR-041
+    /// K; layout version 14), or `nil` without a producer or for an unsupervised one. Written once,
+    /// when the producer is accepted: after the endpoint has settled nothing else tells.
+    pub const SUPERVISOR: usize = 5;
     /// Number of slots.
-    pub const SLOT_COUNT: usize = 5;
+    pub const SLOT_COUNT: usize = 6;
 }
 
 /// An `ActorReference` (ADR-017 A.1; §13, §15.8): the shareable identity of one actor. Every
@@ -1765,12 +1944,17 @@ mod tests {
         assert_eq!(NAMES[TRANSACTION_FAILURE], "TransactionFailure");
         assert_eq!(NAMES[ACCESS_SUSPENDED], "AccessSuspended");
         assert_eq!(NAMES[SHARED_REGION], "SharedRegion");
-        // Layout version 11 (branch TESSERA; ADR-T01 F row H1) appended the third root and the
+        // Layout version 14 appended the class of array literals (ADR-042 B).
+        assert_eq!(NAMES[LITERAL_ARRAY], "LiteralArray");
+        assert_eq!(NAMES[OFFER_DESCRIPTION], "OfferDescription");
+        assert_eq!(NAMES[LIVE_OFFER], "LiveOffer");
+        assert_eq!(NAMES[ANSWER_PLAN], "AnswerPlan");
+        // Layout version 15 (branch TESSERA; ADR-T01 F row H1) appended the third root and the
         // stand-ins' protocol.
-        assert_eq!(REMOTE_OBJECT, 76);
+        assert_eq!(REMOTE_OBJECT, ANSWER_PLAN + 1);
         assert_eq!(NAMES[REMOTE_OBJECT], "RemoteObject");
         assert_eq!(NAMES[REMOTE_STAND_IN], "RemoteStandIn");
-        assert_eq!(COUNT, 78);
+        assert_eq!(COUNT, REMOTE_STAND_IN + 1);
         let mut sorted = NAMES.to_vec();
         sorted.sort_unstable();
         sorted.dedup();
@@ -1861,6 +2045,7 @@ mod tests {
                 future_object::OUTCOME,
                 future_object::ORIGIN,
                 future_object::KIND,
+                future_object::SUPERVISOR,
             ],
             future_object::SLOT_COUNT,
         );
@@ -1900,6 +2085,9 @@ mod tests {
                 failure_description::TRUNCATED,
                 failure_description::REASON,
                 failure_description::ORIGIN,
+                failure_description::LAPSED_OFFER,
+                failure_description::EXCEPTION_CLASS,
+                failure_description::WITHHELD,
             ],
             failure_description::SLOT_COUNT,
         );
@@ -1944,6 +2132,7 @@ mod tests {
                 transfer_receiver::STATE,
                 transfer_receiver::RESULT,
                 transfer_receiver::ORIGIN,
+                transfer_receiver::SUPERVISOR,
             ],
             transfer_receiver::SLOT_COUNT,
         );
@@ -2087,7 +2276,6 @@ mod tests {
         // prefix, then its five fields; a SharedRegion is four runtime-protected slots; the
         // well-known classes 73-75 follow ScopeStateError.
         const { assert!(RUNTIME_LAYOUT_VERSION >= 7) };
-        assert_eq!(well_known_classes::SHARED_REGION + 1, 76);
         assert_eq!(
             well_known_classes::TRANSACTION_FAILURE,
             well_known_classes::SCOPE_STATE_ERROR + 1
@@ -2112,6 +2300,7 @@ mod tests {
                 tf::MESSAGE_TEXT,
                 tf::SIGNAL_CONTEXT,
                 tf::CAUSE,
+                tf::LAPSED_OFFER,
                 tf::DESCRIPTION,
                 tf::TAG,
                 tf::REASON,
@@ -2121,14 +2310,21 @@ mod tests {
             tf::SLOT_COUNT,
         );
         assert_eq!(
-            [tf::MESSAGE_TEXT, tf::SIGNAL_CONTEXT, tf::CAUSE],
+            [
+                tf::MESSAGE_TEXT,
+                tf::SIGNAL_CONTEXT,
+                tf::CAUSE,
+                tf::LAPSED_OFFER
+            ],
             [
                 exception_object::MESSAGE_TEXT,
                 exception_object::SIGNAL_CONTEXT,
-                exception_object::CAUSE
+                exception_object::CAUSE,
+                exception_object::LAPSED_OFFER
             ],
             "the exception prefix"
         );
+        assert_eq!(tf::DESCRIPTION, exception_object::SLOT_COUNT);
         distinct(
             &[
                 shared_region::REGION,
@@ -2144,14 +2340,13 @@ mod tests {
     fn layout_version_8_pairs_the_declarations_record() {
         // ADR-021 F.1 (slice M7.0): the metaclass's declarations record holds `{ name. form }`
         // pairs in the slot the `var` Symbols occupied; nothing else moved — the class object
-        // keeps its sixteen slots and the well-known classes their 76 positions (78 since layout 13).
+        // keeps its sixteen slots and the well-known classes their 76 positions (more since layout 14).
         const { assert!(RUNTIME_LAYOUT_VERSION >= 8) };
         assert_eq!(
             class_object::CLASS_SIDE_DECLARATIONS,
             class_object::CLASS_VARIABLES
         );
         assert_eq!(class_object::SLOT_COUNT, 16);
-        assert_eq!(well_known_classes::SHARED_REGION + 1, 76);
     }
 
     #[test]
@@ -2173,14 +2368,13 @@ mod tests {
             Some((Format::Ephemeron, 2))
         );
         assert_eq!(class_object::SLOT_COUNT, 16);
-        assert_eq!(well_known_classes::SHARED_REGION + 1, 76);
     }
 
     #[test]
-    fn layout_version_13_adds_the_stand_in_and_the_third_root() {
+    fn layout_version_15_adds_the_stand_in_and_the_third_root() {
         // ADR-T01 D.1 (T10; slice tessera-hood-standin): H0 bit 6 marks a stand-in, whose body is
-        // the OID then the big-endian timeline; the well-known classes 76-77 are appended.
-        assert_eq!(RUNTIME_LAYOUT_VERSION, 13);
+        // the OID then the big-endian timeline; the well-known classes 80-81 are appended.
+        assert_eq!(RUNTIME_LAYOUT_VERSION, 15);
         assert_eq!(crate::Header0::REMOTE, 1 << 6);
         assert_eq!(
             (stand_in::OID, stand_in::TIMELINE, stand_in::SIZE),
@@ -2197,7 +2391,7 @@ mod tests {
                 well_known_classes::REMOTE_STAND_IN,
                 well_known_classes::COUNT
             ),
-            (76, 77, 78)
+            (80, 81, 82)
         );
         assert_eq!(
             well_known_classes::NAMES[well_known_classes::REMOTE_OBJECT],
@@ -2222,7 +2416,99 @@ mod tests {
         const { assert!(RUNTIME_LAYOUT_VERSION >= 11) };
         assert_eq!(crate::Header0::RESIZED, 1 << 7);
         assert_eq!(class_object::SLOT_COUNT, 16);
-        assert_eq!(well_known_classes::SHARED_REGION + 1, 76);
+    }
+
+    #[test]
+    fn layout_version_14_appends_the_class_of_array_literals_and_moves_nothing() {
+        // ADR-042 B: one position after the others; no format kind.
+        assert_eq!(
+            well_known_classes::LITERAL_ARRAY,
+            well_known_classes::SHARED_REGION + 1
+        );
+        assert_eq!(class_object::SLOT_COUNT, 16);
+    }
+
+    #[test]
+    fn layout_version_14_appends_what_restart_offers_need() {
+        // ADR-041 M: three positions; slots only at the end of what is there, but for `Exception`,
+        // whose new slot moves those of its subclasses.
+        assert_eq!(
+            [
+                well_known_classes::OFFER_DESCRIPTION,
+                well_known_classes::LIVE_OFFER,
+                well_known_classes::ANSWER_PLAN
+            ],
+            [77, 78, 79]
+        );
+        assert_eq!(
+            exception_object::LAPSED_OFFER,
+            exception_object::CAUSE + 1,
+            "after the cause"
+        );
+        assert_eq!(
+            exception_object::SLOT_COUNT,
+            exception_object::LAPSED_OFFER + 1
+        );
+        assert_eq!(
+            failure_description::LAPSED_OFFER,
+            failure_description::ORIGIN + 1
+        );
+        assert_eq!(
+            exception_escape_schema::RESUMPTION,
+            exception_escape_schema::CAUSAL_LIMIT + 1
+        );
+        // The answering direction takes the encoder's kinds but for the projections, and names the
+        // reference for what it must be there (§19.12.2).
+        for kind in exception_escape_schema::ANSWER_KINDS {
+            assert_eq!(
+                exception_escape_schema::REPRESENTATION_KINDS.contains(&kind),
+                kind != "admissibleReference",
+                "{kind}"
+            );
+        }
+    }
+
+    #[test]
+    fn restart_offer_layouts_are_dense() {
+        use answer_plan_row as row;
+        use offer_description as od;
+        use offered_restart as or;
+        distinct(
+            &[
+                od::IDENTITY,
+                od::SUMMARY,
+                od::ROWS,
+                od::ORIGIN,
+                od::POSITION,
+                od::DISPOSITION,
+                od::AT_ABORT_BOUNDARY,
+                od::TRUNCATED,
+            ],
+            od::SLOT_COUNT,
+        );
+        distinct(
+            &[or::NAME, or::REPORT, or::DECLARATION, or::STANDARD],
+            or::LENGTH,
+        );
+        distinct(
+            &[
+                live_offer::RECORD,
+                live_offer::DESCRIPTION,
+                live_offer::OWNER,
+            ],
+            live_offer::SLOT_COUNT,
+        );
+        distinct(&[answer_plan::ROWS], answer_plan::SLOT_COUNT);
+        distinct(
+            &[
+                row::SELECTOR_KIND,
+                row::SELECTOR,
+                row::RESTART,
+                row::ARGUMENTS,
+                row::BOUND,
+            ],
+            row::LENGTH,
+        );
     }
 
     #[test]
@@ -2243,7 +2529,6 @@ mod tests {
         );
         assert_eq!(symbol_table::TOMBSTONE, 0);
         assert_eq!(class_object::SLOT_COUNT, 16);
-        assert_eq!(well_known_classes::SHARED_REGION + 1, 76);
     }
 
     #[test]
@@ -2257,7 +2542,6 @@ mod tests {
             Some(Format::Bytes)
         );
         assert_eq!(class_object::SLOT_COUNT, 16);
-        assert_eq!(well_known_classes::SHARED_REGION + 1, 76);
     }
 
     #[test]
@@ -2298,15 +2582,18 @@ mod tests {
             [
                 structured_failure::MESSAGE_TEXT,
                 structured_failure::SIGNAL_CONTEXT,
-                structured_failure::CAUSE
+                structured_failure::CAUSE,
+                structured_failure::LAPSED_OFFER
             ],
             [
                 exception_object::MESSAGE_TEXT,
                 exception_object::SIGNAL_CONTEXT,
-                exception_object::CAUSE
+                exception_object::CAUSE,
+                exception_object::LAPSED_OFFER
             ],
             "the exception prefix"
         );
+        assert_eq!(structured_failure::KIND, exception_object::SLOT_COUNT);
     }
 
     #[test]
@@ -2390,6 +2677,7 @@ mod tests {
                 sf::MESSAGE_TEXT,
                 sf::SIGNAL_CONTEXT,
                 sf::CAUSE,
+                sf::LAPSED_OFFER,
                 sf::KIND,
                 sf::FAILURES,
                 sf::POSITIONS,
@@ -2428,6 +2716,8 @@ mod tests {
                 FIELDS,
                 OMISSIONS,
                 CAUSAL_LIMIT,
+                RESUMPTION,
+                SUMMARY,
             ],
             SLOT_COUNT,
         );

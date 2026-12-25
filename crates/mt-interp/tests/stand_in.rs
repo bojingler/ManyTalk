@@ -408,7 +408,23 @@ fn a_send_to_a_stand_in_hits_the_protocol_or_forwards_in_every_mode() {
             format!("({STAND_IN} perform: #class) name"),
             "#RemoteStandInFixture",
         ),
-        (format!("({STAND_IN} = 3) first"), "#'='"),
+        // `=` with a value is the runtime's and sends nothing, on either side (§1.7.4); with an
+        // identity object it goes to the home, and `~=` sends that `=` and negates its answer.
+        (format!("{STAND_IN} = 3"), "false"),
+        (format!("3 = {STAND_IN}"), "false"),
+        (format!("{STAND_IN} ~= #(3)"), "true"),
+        (format!("({STAND_IN} = IdentityObject new) first"), "#'='"),
+        (
+            format!(
+                "[ {STAND_IN} ~= IdentityObject new ] on: Error do: [ :e | e messageText size > 0 ]"
+            ),
+            "true",
+        ),
+        (
+            format!("({STAND_IN} perform: #= with: {STAND_IN}) first"),
+            "#'='",
+        ),
+        (format!("{STAND_IN} hash = {STAND_IN} identityHash"), "true"),
         // Inside a transaction's attempt.
         (
             format!("Transaction atomic: [ ({STAND_IN} deposit: 5) first ]"),

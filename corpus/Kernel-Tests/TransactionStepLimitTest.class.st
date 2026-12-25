@@ -138,7 +138,7 @@ TransactionStepLimitTest >> testAFinishedLimitNoLongerApplies [
 		sum := 0.
 		1 to: 5000 do: [ :i | sum := sum + 1 ].
 		{ first. second. sum } ].
-	self assert: #(1 2 5000) equals: answer
+	self assert: #(1 2 5000) asArray equals: answer
 ]
 
 { #category : #tests }
@@ -285,11 +285,12 @@ TransactionStepLimitTest >> testACancellationWhoseCleanupFailedWinsToo [
 ]
 
 { #category : #tests }
-TransactionStepLimitTest >> testACancellationALayersFailureReplacedComesAfterTheLimit [
-	"A layer's failure takes the place of a cancellation accepted in it, and the transaction handles
-	that failure; then the limit ends the transaction, the failure with it. The rollback re-arms the
-	request (ADR-020 E.5, as at a retry), and it is delivered after the transaction's failure."
-	| parked never report task |
+TransactionStepLimitTest >> testAFailureInACancellationsCleanupPassesTheLimit [
+	"The handlers of a process end when its cancellation is accepted (§8.3; D219), those around a
+	layer among them: the error that escapes the cleanup in the layer asks none of them. It leaves
+	the transaction and its limit, whose steps nothing takes any more, and the task fails, its
+	failure retaining the cancellation (§8.5, §8.9)."
+	| parked never report task outcome |
 	parked := self freshName: 'h3Parked'.
 	never := self freshName: 'h3Never'.
 	report := SharedStorage size: 2 initial: nil.
@@ -306,7 +307,10 @@ TransactionStepLimitTest >> testACancellationALayersFailureReplacedComesAfterThe
 		report at: 2 put: #late ].
 	Checkpoint await: parked.
 	task cancel.
-	self assert: task observation awaitOutcome isCancelled.
+	outcome := task observation awaitOutcome.
+	self deny: outcome isCancelled.
+	self assert: outcome failureDescription retainsCancellation.
+	self assert: nil equals: (report at: 1).
 	self assert: nil equals: (report at: 2)
 ]
 
@@ -361,7 +365,7 @@ TransactionStepLimitTest >> testFamiliesAreRefusedInsideALimit [
 				on: TransactionEffectError do: [ :e | e return: #refused ] } ].
 		outside := #(1 2 3) parallelReduce: [ :a :b | a + b ] initial: 0.
 		{ refusals. outside } ].
-	self assert: #(#refused #refused #refused #refused) equals: (answer at: 1).
+	self assert: #(#refused #refused #refused #refused) asArray equals: (answer at: 1).
 	self assert: 6 equals: (answer at: 2).
 	self assert: 0 equals: (cell at: 1)
 ]
@@ -375,7 +379,7 @@ TransactionStepLimitTest >> testInsideAMemberItIsRefused [
 		#(1 2) parallelCollect: [ :x |
 			[ Transaction stepLimit: 10 during: [ x ] ]
 				on: TransactionEffectError do: [ :e | e return: #refused ] ] ].
-	self assert: #(#refused #refused) equals: answer
+	self assert: #(#refused #refused) asArray equals: answer
 ]
 
 { #category : #tests }

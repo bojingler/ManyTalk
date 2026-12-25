@@ -55,7 +55,7 @@ ClassDefinitionReader class >> classKeys [
 
 { #category : #constants }
 ClassDefinitionReader class >> schemaKeys [
-	^ #(#tag #delivery #fields #omitting #causalLimit)
+	^ #(#tag #delivery #fields #omitting #causalLimit #resumption #summary)
 ]
 
 { #category : #constants }
@@ -639,7 +639,7 @@ ClassDefinitionReader class >> declarationsIn: aString [
 	The refusals are the Rust reader's: a word that is not a variable name, a rule that is not a
 	block, a literal or a parenthesised expression (a bare variable, a message), an unclosed or
 	malformed rule, a rule that is several expressions or a return, a rule without a form, a rule on
-	var, a block rule on dynamic, a once without a block rule; the first is signalled as a ParseError
+	var, a block rule on dynamic, a once rule that is no block; the first is signalled as a ParseError
 	over aString at the offset the Rust reader reports, with its message."
 	| tokens declarations var index |
 	tokens := [ Scanner tokensOf: aString ] on: ParseError do: [ :error |
@@ -744,7 +744,7 @@ ClassDefinitionReader class >> matching: tokens from: anIndex opens: openKinds c
 { #category : #declarations }
 ClassDefinitionReader class >> checkForm: aForm rule: aRuleOrNil name: aName at: aNameOffset in: aString [
 	"The forms read their rules differently (ADR-021 F.1): refuse what has no reading, at the rule
-	or, for a once without one, at the name (scan_declarations)."
+	(scan_declarations). A once without a rule is read only after a first store (§4.9.4)."
 	| at |
 	at := aRuleOrNil isNil ifTrue: [ aNameOffset ] ifFalse: [ aRuleOrNil at: 2 ].
 	(aForm == #constant and: [ aRuleOrNil notNil ]) ifTrue: [
@@ -753,9 +753,7 @@ ClassDefinitionReader class >> checkForm: aForm rule: aRuleOrNil name: aName at:
 		^ self declarationError: 'a var cell takes no rule: bind ' , aName , ' in the class-side initialize (ADR-014 §2; ADR-012 refuses `| var x := 1 |` alike)' at: at in: aString ].
 	(aForm == #dynamic and: [ aRuleOrNil notNil and: [ aRuleOrNil at: 3 ] ]) ifTrue: [
 		^ self declarationError: 'the rule of the dynamic binding ' , aName , ' is its default value, not a block: write a literal or a parenthesised expression (ADR-021 F.1)' at: at in: aString ].
-	(aForm == #once and: [ aRuleOrNil isNil ]) ifTrue: [
-		^ self declarationError: 'a once binding declares its rule: `once ' , aName , ' := [ ... ]` (ADR-021 F.1)' at: at in: aString ].
-	(aForm == #once and: [ (aRuleOrNil at: 3) not ]) ifTrue: [
+	(aForm == #once and: [ aRuleOrNil notNil and: [ (aRuleOrNil at: 3) not ] ]) ifTrue: [
 		^ self declarationError: 'the rule of the once binding ' , aName , ' must be a block, evaluated in the reading process (ADR-021 F.1)' at: at in: aString ]
 ]
 
@@ -956,6 +954,8 @@ ClassDefinitionReader >> escapeSchemaFrom: pairs [
 		fields: (self pairs: schemaPairs namePairs: #fields)
 		omitting: ((self pairs: schemaPairs pairList: #omitting) collect: [ :each | each key -> (self datumOf: each value) ])
 		causalLimit: causalLimit
+		resumption: (self pairs: schemaPairs optionalName: #resumption)
+		summary: (self pairs: schemaPairs namePairs: #summary)
 		extra: (self pairs: schemaPairs unknownKeysBut: self class schemaKeys)
 ]
 

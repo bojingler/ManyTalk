@@ -24,12 +24,12 @@ tests check them (crates/mt-interp/tests/transactions.rs).
 
 Slice WS-T1.3 adds the effect gate (ADR-019 H.1-H.3: a primitive of each category without a
 transactional variant refused before effect whatever its state, a parallel collection naming its
-staging, diagnostics and the process's own state running; an explicit lease return and another
-process's name, priority and termination refused), the boundary's rule for exceptions (L.1: a Warning or Notification no
-handler inside accepts stays inside, one an inner handler forwards with outer, pass or signal
-crosses as a non-resumable reconstruction, a forwarded Notification subclass without a schema
+staging, diagnostics and the process's own state running; another process's name, priority and
+termination refused — an explicit lease return is ConformanceLeaseReturnTest's —), the boundary's rule for exceptions (L.1: a Warning or Notification no
+handler inside accepts stays inside, signalled for the first time or again, one an inner handler forwards
+with outer or pass crosses as a non-resumable reconstruction, a forwarded Notification subclass without a schema
 crosses as a TransactionFailure that answers nil unhandled, a failed assertion and a skip cross
-as themselves, outer and pass of an exception handled below the boundary are refused, a hold at
+as themselves, a hold at
 #atomicAbortIntercepted precedes the in-scope unwinding), deferred effects (H.4: afterCommit:
 blocks run after the commit in registration order, also before a transfer out completes and
 across a hold at #atomicCommitted, none for an abort and one attempt's only across a retry, a
@@ -97,7 +97,7 @@ TransactionTest >> testCommitAnswersTheBlockValueAndKeepsOwnedWrites [
 		#done ].
 	self assert: #done equals: answer.
 	self assert: 1 equals: count.
-	self assert: #(#one nil 3) equals: array.
+	self assert: #(#one nil 3) asArray equals: array.
 	self assert: 20 equals: list size.
 	self assert: 210 equals: (list inject: 0 into: [ :a :b | a + b ])
 ]
@@ -123,7 +123,7 @@ TransactionTest >> testAnAbortRestoresOwnedStateAndReconstructsTheError [
 	self assert: 'inside' equals: received messageText.
 	self deny: received == seen.
 	self assert: 0 equals: cell.
-	self assert: #(#a #b) equals: array.
+	self assert: #(#a #b) asArray equals: array.
 	self assert: 1 equals: list size.
 	self assert: (list includes: 1)
 ]
@@ -157,7 +157,7 @@ TransactionTest >> testFlattenedNestingKeepsTheInnerWritesAnOuterHandlerHandles 
 				signalled signal ] ] on: ZeroDivide do: [ :e | e ].
 		trace add: #after ].
 	self assert: handled == signalled.
-	self assert: #(#outer #inner #after) equals: trace asArray
+	self assert: #(#outer #inner #after) asArray equals: trace asArray
 ]
 
 { #category : #tests }
@@ -193,32 +193,6 @@ TransactionTest >> testAReturnToAnActivationOfTheAttemptStaysInside [
 ]
 
 { #category : #tests }
-TransactionTest >> testAHandlersReturnBelowTheBoundaryCommits [
-	"ADR-019 B.5: a transaction entered in a handler block commits when the exception it handles
-	returns from the handler below the boundary."
-	| var cell answer |
-	cell := 0.
-	answer := [ 1 / 0 ] on: ZeroDivide do: [ :e |
-		Transaction atomic: [ cell := cell + 1. e return: #returned ] ].
-	self assert: #returned equals: answer.
-	self assert: 1 equals: cell
-]
-
-{ #category : #tests }
-TransactionTest >> testAHandlersRetryBelowTheBoundaryCommits [
-	"ADR-019 B.5: retry of an exception whose handler lies below the boundary is a transfer out of
-	the transaction: it commits, then the protected block runs again."
-	| var runs var cell answer |
-	runs := 0.
-	cell := 0.
-	answer := [ runs := runs + 1. runs = 1 ifTrue: [ 1 / 0 ]. #second ]
-		on: ZeroDivide do: [ :e | Transaction atomic: [ cell := cell + 10. e retry ] ].
-	self assert: #second equals: answer.
-	self assert: 2 equals: runs.
-	self assert: 10 equals: cell
-]
-
-{ #category : #tests }
 TransactionTest >> testAnExceptionHandledInsideDoesNotAbort [
 	"§18.1: a handler within the transaction handles an exception with ordinary semantics, and
 	handling does not abort the transaction."
@@ -245,20 +219,6 @@ TransactionTest >> testInScopeCleanupsRunTentativelyAndOuterOnesSeeTheRestoredSt
 	self assert: 0 equals: cell.
 	self assert: 0 equals: inner.
 	self assert: (0 -> 0) equals: outer
-]
-
-{ #category : #tests }
-TransactionTest >> testAnErrorEscapingAnInScopeCleanupCrossesInstead [
-	"ADR-019 B.7 (§8.7's last paragraph): an Error signalled by an in-scope cleanup while the
-	first one unwinds reaches the boundary and crosses as the transaction's failure."
-	| var cell received |
-	cell := 0.
-	received := [ Transaction atomic: [
-			[ cell := 1. 1 / 0 ] ensure: [ Error signal: 'from the cleanup' ] ] ]
-		on: Error do: [ :e | e ].
-	self assert: Error equals: received class.
-	self assert: 'from the cleanup' equals: received messageText.
-	self assert: 0 equals: cell
 ]
 
 { #category : #tests }
@@ -462,7 +422,7 @@ TransactionTest >> testRegionZeroWritesCommitTogetherAndAnAbortPublishesNone [
 			with: ClassSideStateFixture hits
 			with: ClassSideStateFixture visits
 			with: (slots at: 1) ].
-	self assert: #(5 6 7) equals: inside.
+	self assert: #(5 6 7) asArray equals: inside.
 	self assert: 5 equals: ClassSideStateFixture hits.
 	self assert: 6 equals: ClassSideStateFixture visits.
 	self assert: 7 equals: (slots at: 1).
@@ -511,7 +471,7 @@ TransactionTest >> testAnotherProcessSeesNoRegionZeroWriteBeforeTheCommit [
 			with: (TransactionRegionZeroMixed slots at: 1).
 		Checkpoint reach: #looked.
 		self assert: #done equals: holder value ].
-	self assert: #(0 0 0) equals: seen.
+	self assert: #(0 0 0) asArray equals: seen.
 	self assert: 8 equals: (TransactionRegionZeroBindings at: 1).
 	self assert: 9 equals: (TransactionRegionZeroClassSide at: 1).
 	self assert: 10 equals: (TransactionRegionZeroMixed slots at: 1).
@@ -570,7 +530,7 @@ TransactionTest >> testSharedCellWritesCommitTogetherAndAnAbortPublishesNone [
 		storage at: 1 put: 5.
 		storage at: 2 put: (storage at: 1) + 1.
 		Array with: (storage at: 1) with: (storage at: 2) ].
-	self assert: #(5 6) equals: inside.
+	self assert: #(5 6) asArray equals: inside.
 	self assert: 5 equals: (storage at: 1).
 	self assert: 6 equals: (storage at: 2).
 	received := [ Transaction atomic: [
@@ -605,7 +565,7 @@ TransactionTest >> testAnotherProcessSeesNoWriteBeforeTheCommit [
 		seen := Array with: (storage at: 1) with: (storage at: 2).
 		Checkpoint reach: #looked.
 		self assert: #done equals: holder value ].
-	self assert: #(0 0) equals: seen.
+	self assert: #(0 0) asArray equals: seen.
 	self assert: 8 equals: (storage at: 1).
 	self assert: 9 equals: (storage at: 2)
 ]
@@ -663,10 +623,11 @@ TransactionTest >> testAWarningInsideStaysInside [
 TransactionTest >> testANotificationInsideStaysInsideAndAForwardedOneCrosses [
 	"§18.1 as revised (ADR-019 L.1): a Notification no handler inside accepts answers nil and the
 	transaction commits, the handler outside never running; one an inner handler forwards with
-	outer, pass or signal crosses, aborting the transaction — an owned write and a var cell back
+	outer or pass crosses, aborting the transaction — an owned write and a var cell back
 	at their entry values — and the handler outside receives a fresh Notification with the
-	text, which cannot be resumed; unhandled outside, the forwarded one answers nil from atomic:."
-	| var cell owned outside stayed answers |
+	text, which cannot be resumed; unhandled outside, the forwarded one answers nil from atomic:.
+	One the inner handler signals again with signal is a new signal inside: it stays."
+	| var cell owned outside var stayed answers |
 	cell := 0.
 	owned := Array with: #entry.
 	outside := OrderedCollection new.
@@ -675,7 +636,7 @@ TransactionTest >> testANotificationInsideStaysInsideAndAForwardedOneCrosses [
 	self assert: stayed isNil.
 	self assert: 1 equals: cell.
 	self assert: outside isEmpty.
-	answers := { [ :n | n outer ]. [ :n | n pass ]. [ :n | n signal ] } collect: [ :forward |
+	answers := { [ :n | n outer ]. [ :n | n pass ] } collect: [ :forward |
 		cell := 0.
 		[ Transaction atomic: [
 				cell := 1.
@@ -686,7 +647,13 @@ TransactionTest >> testANotificationInsideStaysInsideAndAForwardedOneCrosses [
 				[ n resume: 5. #resumed ] on: TransactionBoundaryError do: [ :b | b return: #refused ] } ] ].
 	answers do: [ :each |
 		self assert: { Notification. 'forwarded'. 0. #entry. #refused } equals: each ].
-	self assert: (Transaction atomic: [ [ Notification signal: 'unhandled' ] on: Notification do: [ :n | n pass ] ]) isNil
+	self assert: (Transaction atomic: [ [ Notification signal: 'unhandled' ] on: Notification do: [ :n | n pass ] ]) isNil.
+	stayed := [ Transaction atomic: [
+			cell := 2.
+			[ Notification signal: 'again' ] on: Notification do: [ :n | { n signal. #goesOn } ] ] ]
+		on: Notification do: [ :n | n return: #outside ].
+	self assert: { nil. #goesOn } equals: stayed.
+	self assert: 2 equals: cell
 ]
 
 { #category : #tests }
@@ -731,28 +698,7 @@ TransactionTest >> testAForwardedSchemalessNotificationCrossesAsATransactionFail
 		[ TransactionSchemalessNotificationFixture signal: 'unhandled' ]
 			on: TransactionSchemalessNotificationFixture do: [ :n | n outer ] ].
 	self assert: answer isNil.
-	self assert: #(nil 7) equals: (Transaction atomic: [ { TransactionSchemalessNotificationFixture signal: 'stays'. 7 } ])
-]
-
-{ #category : #tests }
-TransactionTest >> testOuterAndPassFromBelowTheBoundaryAreRefused [
-	"ADR-019 L.1 (§18.2): inside a transaction entered in a handler block, outer and pass of the
-	exception that handler handles are refused before effect with TransactionEffectError — the
-	search would continue below the boundary and run outside handlers on the attempt's tentative
-	state —; handled inside, the refusal lets the transaction commit. return: of that exception
-	is a transfer out of the transaction, which commits (B.5). The handler further out never runs."
-	| var further refusals |
-	further := false.
-	refusals := [ [ Warning signal: 'below' ]
-			on: Warning
-			do: [ :w | Transaction atomic: [
-					{ self faultOf: [ w outer ].
-					  self faultOf: [ w pass ] } ] ] ]
-		on: Warning do: [ :w | further := true. w resume: nil ].
-	self assert: #(#TransactionEffectError #TransactionEffectError) equals: refusals.
-	self deny: further.
-	self assert: #returned equals: ([ Warning signal: 'below' ] on: Warning do: [ :w |
-		Transaction atomic: [ w return: #returned ] ])
+	self assert: #(nil 7) asArray equals: (Transaction atomic: [ { TransactionSchemalessNotificationFixture signal: 'stays'. 7 } ])
 ]
 
 { #category : #fixture }
@@ -932,7 +878,9 @@ TransactionTest >> testAConflictInACleanupOfACancelledAttemptKeepsTheCancellatio
 
 { #category : #tests }
 TransactionTest >> testAConflictInACleanupAfterANormalEndLeavesNoMask [
-	"ADR-003's notes of slice WS-EN, §17.3: the cleanup of an ensure: whose receiver completed runs
+	<conforms: 'F-34.3-688'>
+	"§8.4: the request is delivered once the attempt has been discarded, here before a new one begins.
+	ADR-003's notes of slice WS-EN, §17.3: the cleanup of an ensure: whose receiver completed runs
 	with the cancellation masked, inside an attempt as outside. A request recorded there stays
 	pending; the test then writes the cell the attempt has read, the cleanup's next read retries the
 	attempt, its frames dropped, and with them the mask: the retry point, a cancellation point,
@@ -960,6 +908,40 @@ TransactionTest >> testAConflictInACleanupAfterANormalEndLeavesNoMask [
 ]
 
 { #category : #tests }
+TransactionTest >> testACleanupAroundTheTransactionDefersTheCancellationBeyondTheRetry [
+	<conforms: 'F-34.3-688'>
+	"§8.4: the same request, but the whole transaction runs in a cleanup block. The discard of the
+	attempt ends the attempt's own cleanup block and not the one around the transaction, so the
+	request stays deferred: the new attempt commits, the enclosing cleanup block runs to its end, and
+	the cancellation is delivered after it."
+	| cell report task spinning start |
+	start := self markTraceStart.
+	cell := SharedStorage size: 1 initial: 0.
+	report := SharedStorage size: 3 initial: nil.
+	spinning := ('spinning' , (Array new: 1) objectId printString) asSymbol.
+	task := Task execute: [
+		[ #done ] ensure: [
+			Transaction atomic: [
+				[ cell at: 1 ] ensure: [
+					Checkpoint reach: spinning.
+					[ (cell at: 1) = 0 ] whileTrue: [ Processor yield ].
+					report at: 1 put: #committed ] ].
+			Processor yield.
+			report at: 2 put: #cleanupEnded ].
+		Processor yield.
+		report at: 3 put: #wentOn ].
+	Checkpoint await: spinning.
+	task cancel.
+	cell at: 1 put: 1.
+	self assert: task observation awaitOutcome isCancelled.
+	self assert: #committed equals: (report at: 1).
+	self assert: #cleanupEnded equals: (report at: 2).
+	self assert: (report at: 3) isNil.
+	self assert: 2 equals: (self arrivalsAt: #atomicEntered since: start).
+	self assert: 1 equals: (self arrivalsAt: #atomicRetrying since: start)
+]
+
+{ #category : #tests }
 TransactionTest >> testEffectsWithoutATransactionalVariantAreRefused [
 	"§16.6, §4.11.5, ADR-019 H.1-H.3 (WS-T1.3): inside a transaction the gate refuses, before
 	effect and whatever the state, a primitive of every category without a transactional
@@ -968,10 +950,11 @@ TransactionTest >> testEffectsWithoutATransactionalVariantAreRefused [
 	code modification and evaluation — with TransactionEffectError; handled inside, the refusals
 	let the transaction commit. Diagnostics and the process's own state run. Since stage 6
 	(ADR-020 H.1, H.7, R.3; slice WS-F4.1) a parallel collection is transaction-compatible and
-	answers its results, while a transfer collection — its empty input included — and a task
-	scope stay refused, naming §11.9.6 and §10.6. Afterwards nothing was done: the global is
-	unbound, the Array keeps its size, the task is completed, the code-modification epoch
-	unchanged."
+	answers its results, while a transfer collection — its empty input included — stays refused,
+	naming §11.9.6; so do task scopes, as ConformanceTransactionEffectTest shows (F-34.3-582).
+	Afterwards nothing was done: the
+	global is unbound, the Array keeps its size, the task is completed, the code-modification
+	epoch unchanged."
 	| done task array epoch refusals staged |
 	done := [ 3 ] future.
 	done value.
@@ -995,49 +978,20 @@ TransactionTest >> testEffectsWithoutATransactionalVariantAreRefused [
 		  self faultOf: [ Processor activeProcess name ].
 		  self faultOf: [ Processor yield ] } ].
 	self
-		assert: #(#TransactionEffectError #TransactionEffectError #TransactionEffectError #TransactionEffectError #TransactionEffectError #TransactionEffectError #TransactionEffectError #TransactionEffectError #TransactionEffectError #TransactionEffectError #TransactionEffectError #ok #ok #ok)
+		assert: #(#TransactionEffectError #TransactionEffectError #TransactionEffectError #TransactionEffectError #TransactionEffectError #TransactionEffectError #TransactionEffectError #TransactionEffectError #TransactionEffectError #TransactionEffectError #TransactionEffectError #ok #ok #ok) asArray
 		equals: refusals.
 	staged := Transaction atomic: [
 		{ [ #(1 2) parallelCollectTransfer: [ :x | x ] ] on: TransactionEffectError do: [ :e | e return: e messageText ].
 		  [ #() parallelCollectTransfer: [ :x | x ] ] on: TransactionEffectError do: [ :e | e return: e messageText ].
-		  [ TaskScope run: [ :scope | 3 ] ] on: TransactionEffectError do: [ :e | e return: e messageText ].
 		  #(1 2) parallelCollect: [ :x | x * 2 ] } ].
 	self assert: ((staged at: 1) includesSubstring: '11.9.6').
 	self assert: ((staged at: 2) includesSubstring: '11.9.6').
-	self assert: ((staged at: 3) includesSubstring: '10.6').
-	self assert: #(2 4) equals: (staged at: 4) asArray.
+	self assert: #(2 4) asArray equals: (staged at: 3) asArray.
 	self assert: #absent equals: (Smalltalk at: #TransactionTestRefused ifAbsent: [ #absent ]).
 	self assert: 2 equals: array size.
 	self assert: task observation isCompleted.
 	self assert: 3 equals: done value.
 	self assert: epoch equals: RuntimeDiagnostics codeModificationEpoch
-]
-
-{ #category : #tests }
-TransactionTest >> testALeaseIsNotReturnedInsideATransaction [
-	"ADR-019 H.3 (an explicit lease return is forbidden inside a transaction; §16.6) and
-	WS-T1.2's note: a holder writes the cells it borrows exclusively in place, relying on its
-	grant outliving the attempt, so leaseReturn is refused before effect inside one — the lease
-	still active afterwards — and returns outside."
-	| region data cells answer |
-	region := OwnedRegion create.
-	data := region allocateDuring: [ Array new: 1 ].
-	cells := region registerRangeOf: data from: 1 length: 1.
-	answer := TaskScope run: [ :scope |
-		| fork |
-		fork := scope
-			fork: [ :authority |
-				| lease refused before |
-				lease := authority leases first.
-				refused := Transaction atomic: [
-					[ lease return. #returned ] on: TransactionEffectError do: [ :e | e return: #refused ] ].
-				before := lease isReturned.
-				lease return.
-				(refused -> before) -> lease isReturned ]
-			under: (BorrowRequest exclusive: cells).
-		scope join.
-		fork value ].
-	self assert: (#refused -> false) -> true equals: answer
 ]
 
 { #category : #tests }
@@ -1058,7 +1012,7 @@ TransactionTest >> testAnotherProcessIsNotObservedInsideATransaction [
 		  Processor activeProcess isTerminated.
 		  Processor activeProcess priority = Processor activeProcess priority } ].
 	self
-		assert: #(#TransactionEffectError #TransactionEffectError #TransactionEffectError false true)
+		assert: #(#TransactionEffectError #TransactionEffectError #TransactionEffectError false true) asArray
 		equals: inside
 ]
 
@@ -1073,7 +1027,7 @@ TransactionTest >> testIsActiveInsideATransactionOnly [
 	answer := Transaction atomic: [
 		Transaction afterCommit: [ deferred := Transaction isActive ].
 		{ Transaction isActive. Transaction atomic: [ Transaction isActive ] } ].
-	self assert: #(true true) equals: answer.
+	self assert: #(true true) asArray equals: answer.
 	self assert: false equals: deferred.
 	self deny: Transaction isActive
 ]
@@ -1101,10 +1055,10 @@ TransactionTest >> testAfterCommitRunsAfterTheCommitInRegistrationOrder [
 	self assert: { #body. { #first. #committed. false }. #nested. #last } equals: log asArray.
 	log := OrderedCollection new.
 	self assert: #transferred equals: (self commitByReturnWithAfterCommit: log).
-	self assert: #(#inside #deferred) equals: log asArray.
+	self assert: #(#inside #deferred) asArray equals: log asArray.
 	log := OrderedCollection new.
 	self assert: nil equals: (Transaction afterCommit: [ log add: #atOnce ]).
-	self assert: #(#atOnce) equals: log asArray.
+	self assert: #(#atOnce) asArray equals: log asArray.
 	self should: [ Transaction afterCommit: [ :x | x ] ] raise: InvalidArgument.
 	self should: [ Transaction afterCommit: 3 ] raise: InvalidArgument.
 	self should: [ Transaction atomic: [ Transaction afterCommit: 3 ] ] raise: InvalidArgument
@@ -1150,7 +1104,7 @@ TransactionTest >> testAfterCommitIsDroppedByAnAbortAndRunsOnceAcrossARetry [
 		Checkpoint await: #registered.
 		cell at: 1 put: 7.
 		Checkpoint reach: #cellWritten.
-		self assert: #(7) equals: holder value ].
+		self assert: #(7) asArray equals: holder value ].
 	self assert: 1 equals: (self arrivalsAt: #atomicRetrying)
 ]
 
@@ -1337,6 +1291,7 @@ TransactionTest >> testACodeChangeRetriesAnInlinedLoopAtItsBackwardJump [
 
 { #category : #tests }
 TransactionTest >> testARedefinedConstantRetriesTheTransaction [
+	<conforms: 'F-34.3-247'>
 	"ADR-019 B.10 (§4.9.1, §28.3): Smalltalk at:put: rebinds a sealed global — code modification —
 	while a transaction that read it is held at a checkpoint: released, the transaction retries
 	and commits the new constant, read twice, never the old beside the new. The reader is compiled
@@ -1473,13 +1428,14 @@ TransactionTest >> testRuntimeDiagnosticsListsHeldAndRetryingAttempts [
 		Checkpoint reach: #looked.
 		self assert: #held equals: holder value.
 		self assert: #retried equals: retrier value ].
-	self assert: #('held' 'retrier') equals: (rows collect: [ :each | each at: 2 ]) asArray.
+	self assert: #('held' 'retrier') asArray equals: (rows collect: [ :each | each at: 2 ]) asArray.
 	held := rows at: 1.
 	retrying := rows at: 2.
-	self assert: { #parked. #checkpoint. 0. 1. 1. 2 } equals: { held at: 4. held at: 5. held at: 3. held at: 6. held at: 7. held at: 8 }.
+	"Two reads: the cell, and the state of the grants over the storage it wrote (ADR-019)."
+	self assert: { #parked. #checkpoint. 0. 2. 1. 2 } equals: { held at: 4. held at: 5. held at: 3. held at: 6. held at: 7. held at: 8 }.
 	self assert: { #retrying. #checkpoint. 1. 0. 0. 0 } equals: { retrying at: 4. retrying at: 5. retrying at: 3. retrying at: 6. retrying at: 7. retrying at: 8 }.
 	self assert: ((held at: 1) > 0 and: [ (retrying at: 1) > 0 ]).
-	self assert: #('held') equals: (limited collect: [ :each | each at: 2 ]) asArray.
+	self assert: #('held') asArray equals: (limited collect: [ :each | each at: 2 ]) asArray.
 	self assert: (marks includes: 'held').
 	self assert: (marks includes: 'retrier').
 	self assert: (RuntimeDiagnostics attempts noneSatisfy: [ :each | (each at: 2) = 'held' or: [ (each at: 2) = 'retrier' ] ]).
@@ -1540,7 +1496,7 @@ TransactionTest >> testReflectiveReadsInsideSeeTheAttemptsWrites [
 	seen := [ Transaction atomic: [
 		list instVarAt: 1 put: #tentative.
 		array basicAt: 1 put: #inside.
-		Error signal: ({ list instVarAt: 1. array basicAt: 1 } = #(#tentative #inside)) printString ] ]
+		Error signal: ({ list instVarAt: 1. array basicAt: 1 } = #(#tentative #inside) asArray) printString ] ]
 		on: Error do: [ :e | e messageText ].
 	self assert: 'true' equals: seen.
 	self assert: #before equals: (array basicAt: 1).

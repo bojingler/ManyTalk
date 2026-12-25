@@ -87,16 +87,21 @@ TranscriptStream >> nextPutAll: aString [
 	"Append aString (a String or Symbol) to the transcript: every listener is invoked
 	synchronously with the String, then the text goes to the service as a one-way write: (or
 	to the device, see isDirect). Inside a transaction all of it is deferred to the commit
-	(ADR-019 H.4). Answers the receiver."
+	(ADR-019 H.4), and in the initialization rule of a write-once binding it is no effect of the
+	rule's (§4.9.5): afterCommit: evaluates the block at once where no transaction runs. Answers
+	the receiver."
 	| text |
 	text := self class plainText: aString asString.
-	Transaction isActive ifTrue: [
-		Transaction afterCommit: [ self nextPutAll: text ].
-		^ self ].
-	listeners do: [ :each | each value: text ].
-	text isEmpty ifTrue: [ ^ self ].
-	self isDirect ifTrue: [ ^ self primWrite: text ].
-	Service send: #write: with: text
+	Transaction afterCommit: [ self deliver: text ]
+]
+
+{ #category : #private }
+TranscriptStream >> deliver: aString [
+	"Hand aString to the listeners, then to the service or the device (nextPutAll:)."
+	listeners do: [ :each | each value: aString ].
+	aString isEmpty ifTrue: [ ^ self ].
+	self isDirect ifTrue: [ ^ self primWrite: aString ].
+	Service send: #write: with: aString
 ]
 
 { #category : #writing }
@@ -105,11 +110,9 @@ TranscriptStream >> flush [
 	device — a request the service answers after every message accepted before it (§15.3) —
 	and make the device's output visible to the hosting tool. Inside a transaction, deferred to
 	the commit with the writes it follows (ADR-019 H.4)."
-	Transaction isActive ifTrue: [
-		Transaction afterCommit: [ self flush ].
-		^ self ].
-	self isDirect ifFalse: [ (Service request: #flush) value ].
-	self primFlush
+	Transaction afterCommit: [
+		self isDirect ifFalse: [ (Service request: #flush) value ].
+		self primFlush ]
 ]
 
 { #category : #writing }

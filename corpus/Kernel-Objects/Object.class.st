@@ -3,20 +3,22 @@ ValueObject and IdentityObject and, on the branch TESSERA, the third root Remote
 B.1, the decision T10; §1's wording for it is the administrator's); every application-visible
 object belongs to exactly one branch and ordinary subclass creation cannot create another one.
 
-The four entry points ==, =, hash and identityHash are primitives. For a value receiver they
-are protected operations (§1.7.4): the runtime answers from the value descriptor and never
-dispatches to a replaceable method, so an ordinary override of = or hash in a value class is
-rejected before effect (§28.3). For values, == is representation identity and implies =; equal
-values of different classes or representations are not == (§1.1). Identity classes may define additional equality within the
-identity branch by overriding = and hash; == and identityHash stay protected everywhere. Since the
-administrator's decision D190 (slice WS-K93) identity is the VM's: the runtime answers == and ~~
-before any lookup for every receiver, so no class but me defines either — both compilers refuse
+Every object understands ==, ~~, =, ~=, hash and identityHash, and I define none of them (§1.7.4).
+==, ~~, ~= and identityHash are operations of the runtime for every receiver: a send of one, through
+super or perform: too, is answered before any lookup, no class defines one — both compilers refuse
 such a method (#identityDefinition) and addSelector:withMethod: refuses to install one
-(ProtectedSemanticsError) —, and my own two are what the browsers show, never what a send runs.
+(ProtectedSemanticsError) —, and canUnderstand: answers true where includesSelector: and
+lookupSelector: find nothing. == is identity: the same object, or for two values the same class with
+identical completed representations, which implies = (§1.1, §1.2); ~~ negates it, and ~= negates the
+answer of =. = and hash are the runtime's for a value too: the descriptor or the privileged domain
+decides (§1.7.3, §1.8), and no class of the value branch, nor I, may define them. An identity class
+may define both to add an equality within the identity branch; IdentityObject holds the defaults,
+identity and the identity hash. Such an = is activated only for two identity objects: = between an
+identity object and a value, on either side, is false.
 
 Reflective access (instVarAt:, instVarAt:put:, basicAt:, basicAt:put:) goes through the access
-barrier like every other access (ADR-002): a completed value and a read-only literal array
-reject writes with ImmutableError, a runtime-protected object rejects access with
+barrier like every other access (ADR-002): a completed value, an array literal
+among them, and a read-only Array reject writes with ImmutableError, a runtime-protected object rejects access with
 OwnershipError. basicResize: is the one structural mutation of an indexed object's own storage
 (§4.13.4) and passes the same barrier.
 
@@ -44,54 +46,6 @@ Class {
 	#superclass : nil,
 	#category : 'Kernel-Objects'
 }
-
-{ #category : #comparing }
-Object >> == anObject [
-	"Answer whether the receiver and the argument are the same object (spec §1.1). For a value
-	receiver the primitive answers representation identity: the same class with identical
-	completed representations, so 1 == 1.0 and 0.0 == -0.0 are false while two separately built
-	(1/2)s are identical (§1.2). Across the two branches it answers false. Since the administrator's
-	decision D190 the runtime answers every send of == itself, before any lookup, with this
-	primitive's computation; no class but Object defines == (ADR-004's amendment of slice WS-K93)."
-	<primitive: #identityEqual>
-	self primitiveFailed
-]
-
-{ #category : #comparing }
-Object >> = anObject [
-	"Semantic equality. For identity receivers the primitive answers identity equality unless
-	the receiver's class overrides this method; for value receivers the primitive answers the
-	descriptor-driven equality of §1.7.3 regardless of the method dictionary."
-	<primitive: #semanticEqual>
-	self primitiveFailed
-]
-
-{ #category : #comparing }
-Object >> ~= anObject [
-	^ (self = anObject) not
-]
-
-{ #category : #comparing }
-Object >> ~~ anObject [
-	"The negation of ==, which the runtime answers itself before any lookup since the
-	administrator's decision D190, as it answers a send of me (ADR-004's amendment of slice WS-K93)."
-	^ (self == anObject) not
-]
-
-{ #category : #comparing }
-Object >> hash [
-	"The semantic hash (§1.7.5). Equal objects answer equal hashes. For a value this is the
-	definitive hash cached at completion and equal to identityHash (§1.1)."
-	<primitive: #semanticHash>
-	self primitiveFailed
-]
-
-{ #category : #comparing }
-Object >> identityHash [
-	"The definitive identity hash (§2.2), stable across relocation and image save."
-	<primitive: #identityHash>
-	self primitiveFailed
-]
 
 { #category : #accessing }
 Object >> class [
@@ -248,8 +202,8 @@ Object >> respondsTo: aSymbol [
 
 { #category : #testing }
 Object >> isReadOnly [
-	"Answer whether writes to the receiver are rejected: completed values, literal arrays and
-	other immutable-content identity objects (ADR-004)."
+	"Answer whether writes to the receiver are rejected: completed values, array literals
+	among them, and immutable-content identity objects (ADR-004, ADR-042)."
 	<primitive: #objectIsReadOnly>
 	self primitiveFailed
 ]
@@ -377,7 +331,7 @@ Object >> basicIsInRegion [
 	(§4.14.5), or a region a process or an actor owns, any of its subdivisions (§4.2, §4.3, §14.1)
 	—, whose slots an execution reads and writes under that region's rules: the objects deepCopy
 	copies when it reaches them (D180; slice WS-K75). False for an immediate, a value, a read-only
-	identity object (a literal Array, a descriptor) and runtime-protected storage (a class, a
+	identity object (an Array asReadOnlyCopy answers, a descriptor) and runtime-protected storage (a class, a
 	method, a context, a process, a future, a task scope, a SharedReference), which a deep copy
 	answers as themselves. Whether the caller may read the receiver is not asked: a deep copy's
 	read meets the barrier as any read does. Reads the header only, never the receiver's contents
@@ -434,7 +388,7 @@ Object >> basicResize: anInteger [
 	receiver's layout version advances, a registered range that the operation cannot preserve
 	(one reaching beyond the new size) is invalidated atomically, every other registration of
 	the receiver is preserved or invalidated atomically, and the operation is rejected while a
-	borrow covers the receiver. Read-only receivers (literal arrays, values) signal
+	borrow covers the receiver. Read-only receivers (values, read-only Arrays) signal
 	ImmutableError, protected receivers OwnershipError — among them an object of region 0, which
 	every process may write, a shared region's object and a block closure, whose slots only the
 	runtime writes —; forbidden inside a transaction. A growth back within the size the receiver

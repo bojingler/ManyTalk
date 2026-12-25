@@ -105,8 +105,9 @@
 //! a default (`ProcessLocal default:`, as is `local Count` with `nil`); `dynamic Current := nil`
 //! is the default of the dynamic binding (`DynamicBinding default:`), so a block rule is refused
 //! there (a block would be the default itself, not evaluated); `once Default := [ self new ]` is
-//! the rule a `WriteOnce` evaluates in the reading process, so `once` requires a block rule. A
-//! rule without a form, a rule on `var` (bind a cell in the class-side `initialize`, as ADR-012
+//! the rule a `WriteOnce` evaluates in the reading process, so a `once` rule is a block; `once
+//! Settings` declares no rule, and a read before the first store signals `UnboundBinding`
+//! (§4.9.4). A rule without a form, a rule on `var` (bind a cell in the class-side `initialize`, as ADR-012
 //! refuses `| var x := 1 |`), a form or a rule on an instance variable (`#instVars`), a name
 //! declared twice and a malformed rule (one that is not one expression) are errors with the
 //! entry's file position. Conservative refusals, recorded in ADR-021's notes of slice WS-B7.1.
@@ -659,14 +660,6 @@ fn scan_declarations(text: &str) -> std::result::Result<Vec<ParsedDeclaration>, 
                     ),
                 );
             }
-            (ClassSideForm::Once, None) => {
-                return fail(
-                    name_token.span.start,
-                    format!(
-                        "a once binding declares its rule: `once {name} := [ ... ]` (ADR-021 F.1)"
-                    ),
-                );
-            }
             (ClassSideForm::Once, Some(rule)) if !rule.is_block => {
                 return fail(
                     rule_offset.unwrap_or(name_token.span.start),
@@ -908,6 +901,12 @@ pub struct EscapeSchema {
     pub omitting: Vec<(String, StonValue)>,
     /// `#causalLimit`.
     pub causal_limit: Option<u32>,
+    /// `#resumption`: the representation kind of the resumption value (§19.11.2, §19.12.2), which
+    /// lets the standard restart `#resume` be offered beyond the process.
+    pub resumption: Option<String>,
+    /// `#summary`: payload field → what the failure summary of an offer carries instead of a value
+    /// that it may not (§19.12.3).
+    pub summary: Vec<(String, String)>,
     /// Keys this reader does not interpret.
     pub extra: Vec<(String, StonValue)>,
 }
@@ -2081,7 +2080,15 @@ fn check_distinct(header: &Header<'_>, key: &str, names: &[String]) -> Result<()
     Ok(())
 }
 
-const SCHEMA_KEYS: [&str; 5] = ["tag", "delivery", "fields", "omitting", "causalLimit"];
+const SCHEMA_KEYS: [&str; 7] = [
+    "tag",
+    "delivery",
+    "fields",
+    "omitting",
+    "causalLimit",
+    "resumption",
+    "summary",
+];
 
 fn escape_schema(outer: &Header<'_>, value: &StonValue) -> Result<EscapeSchema> {
     let schema = Header::new(outer.path, outer.text, outer.pos, value.clone())
@@ -2100,6 +2107,8 @@ fn escape_schema(outer: &Header<'_>, value: &StonValue) -> Result<EscapeSchema> 
         fields: schema.name_pairs("fields")?,
         omitting: schema.pair_list("omitting")?,
         causal_limit,
+        resumption: schema.optional_name("resumption")?,
+        summary: schema.name_pairs("summary")?,
         extra: schema.unknown(&SCHEMA_KEYS),
     })
 }
@@ -3119,6 +3128,8 @@ Registry >> count [ ^ count ]
 		#fields : { #code : #completedValue, #fieldName : #immutableText },
 		#omitting : { #workingObject : nil },
 		#causalLimit : 16,
+		#resumption : #scalar,
+		#summary : { #code : #typeTag },
 		#note : 'kept'
 	}
 }"#,
@@ -3138,6 +3149,11 @@ Registry >> count [ ^ count ]
             [("workingObject".to_string(), StonValue::Nil)]
         );
         assert_eq!(schema.causal_limit, Some(16));
+        assert_eq!(schema.resumption.as_deref(), Some("scalar"));
+        assert_eq!(
+            schema.summary,
+            [("code".to_string(), "typeTag".to_string())]
+        );
         assert_eq!(
             schema.extra,
             [("note".to_string(), StonValue::String("kept".into()))]
@@ -3347,6 +3363,7 @@ Registry >> count [ ^ count ]
 		'dynamic Current := nil',
 		'once Default := [ self new ]',
 		'local Count',
+		'once Settings',
 		'local Zero := 0',
 		'dynamic Mode := #strict',
 		'local Table := (Dictionary new: 4)',
@@ -3362,8 +3379,8 @@ Registry >> count [ ^ count ]
         assert_eq!(
             class.class_vars,
             [
-                "Cache", "Current", "Default", "Count", "Zero", "Mode", "Table", "Negative",
-                "Shape", "Bytes", "Text", "Lazy"
+                "Cache", "Current", "Default", "Count", "Settings", "Zero", "Mode", "Table",
+                "Negative", "Shape", "Bytes", "Text", "Lazy"
             ]
         );
         assert_eq!(class.class_inst_vars, ["tally", "mode", "hits", "origin"]);
@@ -3388,6 +3405,7 @@ Registry >> count [ ^ count ]
                 ("Current", Dynamic, Some(("nil", false))),
                 ("Default", Once, Some(("[ self new ]", true))),
                 ("Count", Local, None),
+                ("Settings", Once, None),
                 ("Zero", Local, Some(("0", false))),
                 ("Mode", Dynamic, Some(("#strict", false))),
                 ("Table", Local, Some(("(Dictionary new: 4)", false))),
@@ -3411,7 +3429,7 @@ Registry >> count [ ^ count ]
             cache.content.slice(text),
             "local Cache := [ Dictionary new ]"
         );
-        let lazy = &class.class_side[11];
+        let lazy = &class.class_side[12];
         assert_eq!(lazy.marker_span().unwrap().slice(text), "once  ");
         assert_eq!(
             lazy.rule_span.unwrap().slice(text),
@@ -3438,7 +3456,6 @@ Registry >> count [ ^ count ]
                 "'dynamic Current := [ nil ]'",
                 "is its default value, not a block",
             ),
-            ("'once Default'", "a once binding declares its rule"),
             (
                 "'once Default := 3'",
                 "must be a block, evaluated in the reading process",
@@ -3822,7 +3839,7 @@ Registry >> count [ ^ count ]
 
     #[test]
     fn header_errors_name_file_line_and_column() {
-        let cases: [(&str, &str); 27] = [
+        let cases: [(&str, &str); 29] = [
             ("Class { #superclass : nil }", "missing header key #name"),
             ("Class { #name : #A }", "missing header key #superclass"),
             (
@@ -3904,6 +3921,14 @@ Registry >> count [ ^ count ]
             (
                 "Class { #name : #A, #superclass : nil, #escapeSchema : { #tag : #T, #causalLimit : #x } }",
                 "#causalLimit must be an integer",
+            ),
+            (
+                "Class { #name : #A, #superclass : nil, #escapeSchema : { #tag : #T, #resumption : 3 } }",
+                "#resumption must be a symbol or string",
+            ),
+            (
+                "Class { #name : #A, #superclass : nil, #escapeSchema : { #tag : #T, #summary : { #code : 3 } } }",
+                "#summary values must be symbols",
             ),
             (
                 "Class { #name : #A, #superclass : nil, #exportProjection : 3 }",

@@ -82,6 +82,10 @@ was established, before the operation delivered the failure (ADR-020 D.4). The c
 the siblings' nodes. Of the failed callback nothing is left, though its cleanup ran — the trace
 holds its `#example04CleanedUp` note, a checkpoint arrival, which no rollback removes.
 
+The `on:do:` stands inside the transaction, and that is what keeps the siblings' nodes: its `return:`
+ends in the transaction, which goes on. A `return:` whose handler stands outside the transaction, sent
+from inside it, abandons it (§18.5).
+
 ## The contrast with example 3
 
 | | Example 3, ordinary | Example 4, transactional |

@@ -47,15 +47,16 @@ process with the invoker's authority (§6.9.5). A safe callable passes every bou
 protected protocol (§7.5), so the child invokes it. Conversion is explicit and happens once; it is
 never implied by wrapping.
 
-The callable's admissibility does not make its arguments or results independently shareable
-(§7.5): a child that answers `Array with: (callable value: 3)` still fails at settlement, because
-the Array is process-owned (§9.4).
+The callable's admissibility does not make its arguments or results independently shareable (§7.5):
+a child that answers `Array with: (callable value: 3)` still fails at settlement, because the Array
+is process-owned (§9.4). `(Array with: (callable value: 3)) asLiteralArray` passes: an array literal
+is a value ([what a program writes](array-literals.md)).
 
 ## In the kernel
 
 Every higher-order kernel method states whether it takes ordinary local block input or a safe
 callable (§6.9.11): `Collection >> do:` and friends take blocks and invoke them in the enumerating
 process; `Generator on:` converts its producer block to a safe callable before any process exists
-(ADR-011 H.7); the parallel protocols of M4 take safe callables. The compatibility parcel may
-later wrap blocks that capture nothing owned (`docs/compatibility-plan.md`); the kernel never does
-it silently.
+(ADR-011 H.7); the parallel collections take a block at the call and validate its captures (§11.2).
+The compatibility parcel may later wrap blocks that capture nothing owned
+(`docs/compatibility-plan.md`); the kernel never does it silently.

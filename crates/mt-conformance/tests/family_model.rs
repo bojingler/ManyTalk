@@ -208,9 +208,8 @@
 //! (`tx_grants.rs`); and nested families (H.6). Further, beside C.8's list: read-only grants (a
 //! grant here excludes reads and writes alike); the code epoch (D.2 item 4), which dooms as a
 //! stale R_P does; derived cancellation and cancellation requests (E.4–E.5), failure export and
-//! report labels (F.2, F.5–F.6), whose effect on the views is a member's outcome and its reads;
-//! and a member's deferred return (H.7), which completes at its establishment as every grant
-//! here does.
+//! report labels (F.2, F.5–F.6), whose effect on the views is a member's outcome and its reads. A
+//! member returns no grant itself (§4.16.1): every grant here ends at the establishment.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
 use std::fmt;

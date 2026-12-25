@@ -69,10 +69,10 @@
 //!   slots, bindings and units since WS-T2.2), and the shared primitives of `mt-facilities` retry
 //!   on it (their `mode_failed`'s conflict arm); the boundary frame retries on a failed commit.
 //!   [`Conflict`] says which kind it was.
-//! - `ModeFault::Cell(e)` — the cell protocol refused, as in ordinary execution: `Bounds` (no such
-//!   cell, or a location this slice's TM does not cover yet), `Corrupt` (an orec that is not a
-//!   state word) or `Locked` (a hold that outlasted the wait budget: only a corrupt image). The
-//!   shared primitive fails into its method body, as `Plain`'s does; nothing was published.
+//! - `ModeFault::Cell(e)` — the cell protocol refused, as in ordinary execution: `Bounds` (no
+//!   such cell, or a location this slice's TM does not cover yet), `Corrupt` (an orec that is not a
+//!   state word, or that is held by nobody, D.6). The shared primitive fails into its method body,
+//!   as `Plain`'s does; nothing was published.
 //!
 //! # Memory ordering (D.2–D.3), and where it rests on the spike
 //!
@@ -244,8 +244,11 @@ use mt_core::layout::{global_binding, shared_storage_object as so};
 use mt_core::{AttemptId, Oop, ScopeIdx};
 use mt_heap::SharedHeap;
 
+use crate::context::Access;
+use crate::grant_versions::{self, GrantSubject, Ground};
 use crate::mode::ModeFault;
 use crate::orecs::{StripeTable, mix};
+use crate::precedence::Mark;
 use crate::shared::{self, CellError, GVC, Orec};
 use crate::shared_tables::SharedTables;
 
@@ -2099,6 +2102,42 @@ impl<'a> Tx<'a> {
         Ok(())
     }
 
+    /// Records what an admitted access of the attempt depends on beside its location: that no
+    /// ordinary grant over `subject` suspends `op` at the point where the attempt is placed (§3.4.1,
+    /// §4.14.2; [`crate::grant_versions`]). The state of the grants is read like a shared location
+    /// (D.3): a version past `rv` extends the view, and one that no longer fits the reads retries the
+    /// attempt. One load of an orec and one lookup in the read set.
+    pub fn admitted_under(
+        &mut self,
+        tables: &SharedTables,
+        heap: &SharedHeap,
+        subject: GrantSubject,
+        op: Access,
+    ) -> Result<(), ModeFault> {
+        let entry = grant_versions::current(tables.stripes(), heap, subject, op)
+            .map_err(ModeFault::Cell)?;
+        self.accept(tables, heap, entry, |_| {})
+    }
+
+    /// Records what a refusal rests on (§4.14.2; [`Ground`]), before the program learns of it: from
+    /// then on the attempt keeps the refusal only as long as it stands. A later view that no longer
+    /// has it, and a commit after the grant's return, begin the attempt again.
+    pub fn refused_on(
+        &mut self,
+        tables: &SharedTables,
+        heap: &SharedHeap,
+        ground: &Ground,
+    ) -> Result<(), Conflict> {
+        for &entry in ground.entries()? {
+            match self.accept(tables, heap, entry, |_| {}) {
+                Ok(()) => {}
+                Err(ModeFault::Conflict(conflict)) => return Err(conflict),
+                Err(_) => return Err(Conflict::ReadInvalidated),
+            }
+        }
+        Ok(())
+    }
+
     /// C.3 steps 2–4 (ADR-020; H.6): the value and unit the family view holds for `location`, if
     /// any part of it does — for the head its family's D first, then P, then, outward, each
     /// enclosing family's D and P, the parent members having run as heads. `None` for an outer
@@ -2198,7 +2237,8 @@ impl<'a> Tx<'a> {
     ///    storage whose `STATE` records a grant fails the commit, and so does a cell's `Granted`
     ///    orec — authority changed under the attempt (§4.15.6). An orec another holder has is
     ///    settled by age (B.9): an ordinary writer (`TxLocked(0)`) and a younger commit are waited
-    ///    for, an older commit wins and this one gives way;
+    ///    for, an older commit wins and this one gives way, and then waits with no location in its
+    ///    hands until that hold has ended (`Tx::outwait`);
     /// 2. **clock**: under [`Tick`] `wv := GVC.fetch_add(1) + 1`; under [`NoTick`] nothing;
     /// 3. **validate**: every read-set entry's orec still `Unlocked` at its version, or
     ///    `TxLocked(age)` by this commit with the version its lock remembered;
@@ -2206,34 +2246,135 @@ impl<'a> Tx<'a> {
     ///    under [`NoTick`] then `wv := GVC + 1`, the clock read after the last store;
     /// 5. **release** every orec once as `Unlocked(max(wv, v + 1))` ([`Committed::Written`]).
     ///
-    /// A failure in steps 1–3 releases what it locked as `Unlocked(v)` — nothing was written —
-    /// and answers `ModeFault::Conflict` (`OlderHolder`, `AuthorityChanged` or
-    /// `ValidationFailed`: the attempt retries, B.6) or, for a corrupt orec or a hold beyond the
-    /// wait budget, `ModeFault::Cell`. The linearization point of a writing commit is the end of
-    /// step 3 under either clock: every orec it writes is held and every read is current. B.10's
-    /// code-epoch comparison is the caller's, in the same step before this call.
+    /// A failure in steps 1–3 releases what it locked as `Unlocked(v)` — nothing was written — and
+    /// answers `ModeFault::Conflict` (`OlderHolder`, `AuthorityChanged` or `ValidationFailed`: the
+    /// attempt retries, B.6) or, for a corrupt orec, `ModeFault::Cell`. The linearization point of
+    /// a writing commit is the end of step 3 under either clock: every orec it writes is held and
+    /// every read is current. B.10's code-epoch comparison is the caller's, in the same step before
+    /// this call.
     pub fn commit_with<C: CommitClock>(
         &mut self,
         tables: &SharedTables,
         heap: &SharedHeap,
     ) -> Result<Committed, ModeFault> {
-        let outcome = if self.redo.is_empty() {
+        let mut outcome = if self.redo.is_empty() {
             Ok(Committed::ReadOnly { rv: *self.rv })
         } else {
             self.commit_writes::<C>(tables, heap)
         };
+        if let Err(ModeFault::Conflict(conflict)) = outcome {
+            self.blame(tables, heap, conflict);
+            if conflict == Conflict::OlderHolder
+                && let Err(corrupt) = self.outwait(tables, heap)
+            {
+                outcome = Err(ModeFault::Cell(corrupt));
+            }
+        }
         self.discard();
         outcome
     }
 
+    /// Waits until the older commit to which this one gave way has let go (B.9), with no location in
+    /// its hands. The attempt is lost by then, and the next one would lose against the same hold: so a
+    /// hold costs a transaction one attempt, however long it lasts (§16.8.2).
+    ///
+    /// It waits for one hold, that of the first location in the order of the writes which an older
+    /// commit holds, and it is over when the word names anybody else or nobody: whoever comes after
+    /// is not waited for here. Without a hold there is no wait, and none on a heap with one worker,
+    /// where nobody could end it. The attempt still has its transaction-local grants, and whoever waits
+    /// for one of them waits on; but a commit in its step waits for no grant, and the older one never
+    /// waits for this one. So no cycle forms. Allocates nothing. `Err` for a word that nobody's commit
+    /// stands behind.
+    fn outwait(&self, tables: &SharedTables, heap: &SharedHeap) -> Result<(), CellError> {
+        if heap.worker_count() <= 1 {
+            return Ok(());
+        }
+        let hold = self.redo.entries().iter().find_map(|entry| {
+            let orec = match entry.location {
+                Location::Slot { object, slot } => {
+                    shared::stripe_of(tables.stripes(), heap, object, slot)
+                }
+                at => shared::inline_orec(heap, at)?,
+            };
+            match orec.load() {
+                Some(Orec::TxLocked(holder)) if holder != 0 && holder < self.age.0 => {
+                    Some((orec, holder))
+                }
+                _ => None,
+            }
+        });
+        let Some((orec, holder)) = hold else {
+            return Ok(());
+        };
+        let mut waits = 0;
+        while orec.load() == Some(Orec::TxLocked(holder)) {
+            shared::wait_for_hold(heap, &mut waits, || orec.load())?;
+        }
+        Ok(())
+    }
+
+    /// Names what discards the attempt by `conflict` to the session's token (§16.8.2;
+    /// [`crate::precedence`]), if the transaction has it: every read that no longer holds, a
+    /// member's retained ones among them, the locations it writes that somebody else holds or has
+    /// changed since `rv` when the commit could not lock, and the code. Before the logs are dropped;
+    /// nothing to do once they are. A comparison for every other transaction. Allocates nothing.
+    pub fn blame(&self, tables: &SharedTables, heap: &SharedHeap, conflict: Conflict) {
+        let precedence = tables.precedence();
+        if !precedence.has(self.age) {
+            return;
+        }
+        if conflict == Conflict::CodeChanged {
+            precedence.blame(self.age, Some(Mark::CODE));
+            return;
+        }
+        if self.reads.is_empty() && self.redo.is_empty() && self.view.is_none() {
+            return;
+        }
+        let mut found = false;
+        let mut blame = |entry: ReadEntry| {
+            if !entry.holds(tables, heap) {
+                found = true;
+                precedence.blame(self.age, Some(Mark::of_entry(tables, heap, entry)));
+            }
+        };
+        self.reads.entries().iter().copied().for_each(&mut blame);
+        if let Some(view) = self.view {
+            for_retained(view.family, view.head, &mut |entry| {
+                blame(entry);
+                true
+            });
+        }
+        if matches!(conflict, Conflict::OlderHolder | Conflict::AuthorityChanged) {
+            for entry in self.redo.entries() {
+                let orec = match entry.location {
+                    Location::Slot { object, slot } => {
+                        shared::stripe_of(tables.stripes(), heap, object, slot).load()
+                    }
+                    at => shared::inline_orec(heap, at).and_then(|orec| orec.load()),
+                };
+                if !matches!(orec, Some(Orec::Unlocked(version)) if version <= *self.rv) {
+                    found = true;
+                    precedence.blame(
+                        self.age,
+                        Some(Mark::of_location(tables, heap, entry.location)),
+                    );
+                }
+            }
+        }
+        if !found {
+            precedence.blame(self.age, None);
+        }
+    }
+
     /// Prepares [`Tx::commit`]'s allocation-free step (D.6): reaches the session's stripe table —
-    /// installed when the session was wired, or allocated now at its first use — and reserves the
-    /// commit's scratch of the stripes it will lock, one per redo entry at most. Answers the
-    /// table. A caller that enters an allocation-free zone of its own around the commit (the
-    /// interpreter's boundary frame) calls it before; `commit` calls it again, which then
-    /// allocates nothing.
+    /// installed when the session was wired, or allocated now at its first use —, gives the thread
+    /// the note that says whose its holds are (D.6), and reserves the commit's scratch of the
+    /// stripes it will lock, one per redo entry at most. Answers the table. A caller that enters an
+    /// allocation-free zone of its own around the commit (the interpreter's boundary frame) calls
+    /// it before; `commit` calls it again, which then allocates nothing.
     pub fn prepare_commit<'t>(&mut self, tables: &'t SharedTables) -> &'t StripeTable {
         let stripes = tables.stripes();
+        shared::holders::prepare();
         self.redo.locks.clear();
         self.redo.locks.reserve(self.redo.entries.len());
         stripes
@@ -2261,7 +2402,25 @@ impl<'a> Tx<'a> {
         // scratch of the stripes it locks are therefore reached and reserved first
         // ([`Tx::prepare_commit`], which a caller inside a zone of its own has called before).
         let stripes = self.prepare_commit(tables);
+        let committed = shared::holding(heap, || self.commit_held::<C>(tables, heap, stripes))?;
+        // Slice WS-K89: every cell announced after every release, so that a watcher the
+        // announcement wakes reads the committed value.
+        announce(heap, &self.redo.entries);
+        Ok(committed)
+    }
+
+    /// The allocation-free step of [`Tx::commit_writes`], from its first lock to its last release:
+    /// others wait for it without a bound, so a panic in it ends the process ([`shared::holding`]).
+    /// It takes no lock of `tables`, only their stripes: who waits for it may have that lock. Debug
+    /// builds check it ([`shared::holders::no_commit_here`]).
+    fn commit_held<C: CommitClock>(
+        &mut self,
+        tables: &SharedTables,
+        heap: &SharedHeap,
+        stripes: &StripeTable,
+    ) -> Result<Committed, ModeFault> {
         let n = self.redo.entries.len();
+        let _committing = shared::holders::committing(self.age.0);
         #[cfg(debug_assertions)]
         let _zone = mt_core::no_alloc::NoAllocZone::enter();
         for k in 0..n {
@@ -2270,6 +2429,8 @@ impl<'a> Tx<'a> {
                 return Err(fault);
             }
         }
+        #[cfg(test)]
+        shared::waiting::pause();
         // Step 2 (D.8): `Tick` ticks the clock here, after every lock; `NoTick` does nothing.
         let ticked = C::tick();
         // In place, allocation-free: the validation looks a held stripe's version up by index.
@@ -2295,9 +2456,6 @@ impl<'a> Tx<'a> {
                 .orec(index as usize)
                 .store(released.to_word(), Ordering::SeqCst);
         }
-        // Slice WS-K89: every cell announced after every release, so that a watcher the
-        // announcement wakes reads the committed value.
-        announce(heap, &self.redo.entries);
         Ok(Committed::Written { wv })
     }
 
@@ -2338,7 +2496,8 @@ impl<'a> Tx<'a> {
                     }
                     // Another writer claimed it between the load and the CAS: contention.
                 }
-                // B.9: an older commit wins; this one releases what it locked and retries.
+                // B.9: an older commit wins; this one releases what it locked and retries once that
+                // hold has ended (`outwait`).
                 Some(Orec::TxLocked(holder)) if holder != 0 && holder < self.age.0 => {
                     return Err(ModeFault::Conflict(Conflict::OlderHolder));
                 }
@@ -2362,7 +2521,7 @@ impl<'a> Tx<'a> {
                 }
                 Some(Orec::Granted(_)) | None => return Err(ModeFault::Cell(CellError::Corrupt)),
             }
-            shared::wait_for_hold(heap, &mut waits).map_err(ModeFault::Cell)?;
+            shared::wait_for_hold(heap, &mut waits, || orec.load()).map_err(ModeFault::Cell)?;
         }
     }
 
@@ -2402,7 +2561,7 @@ impl Tx<'_> {
     ///    `TxLocked(age)` with the chain's age — a stripe several entries share once —, as a
     ///    commit's step 1 locks (a storage whose state records a grant and a `Granted` cell orec
     ///    fail it, authority having changed, §4.15.6; an older holder makes it give way, B.9;
-    ///    an ordinary writer or a younger commit is waited for within the TM's wait budget);
+    ///    an ordinary writer or a younger commit is waited for, D.6);
     /// 2. **validate** every entry of `reads`: its orec `Unlocked` at its version, or held by
     ///    this release at the version its lock remembered — also when the range wrote nothing:
     ///    the reads follow, in program order, writes an earlier release published after `rv`
@@ -2419,10 +2578,10 @@ impl Tx<'_> {
     /// first check. Answers the number of entries written back. A failure in steps 1–2 releases
     /// what it locked at the versions it carried — nothing was written — and answers
     /// `ModeFault::Conflict` (`OlderHolder`, `AuthorityChanged`, `ValidationFailed`: the caller
-    /// recovers the segment, D.4) or `ModeFault::Cell` for a corrupt orec or a hold beyond the
-    /// wait budget. The logs are left as they are — the caller keeps the released entries below
-    /// the later segments' marks and clears the logs when the chain closes — and the code-epoch
-    /// comparison is the caller's, in the same step.
+    /// recovers the segment, D.4) or `ModeFault::Cell` for a corrupt orec. The logs are left as
+    /// they are — the caller keeps the released entries below the later segments' marks and clears
+    /// the logs when the chain closes — and the code-epoch comparison is the caller's, in the same
+    /// step.
     pub fn release_level0(
         &mut self,
         tables: &SharedTables,
@@ -2443,10 +2602,41 @@ impl Tx<'_> {
         let reads = reads.start.min(end)..end;
         // D.6: the stripe table reached and the scratch reserved before the allocation-free step.
         let stripes = tables.stripes();
+        shared::holders::prepare();
         self.redo.locks.clear();
         self.redo.locks.reserve(redo.len());
+        let written = redo.clone();
+        let count = shared::holding(heap, || {
+            self.release_held(tables, heap, stripes, redo, reads)
+        })?;
+        // Slice WS-K89: announced after every release, as a commit's are.
+        announce(heap, &self.redo.entries[written]);
+        Ok(count)
+    }
+
+    /// The allocation-free step of [`Tx::release_level0`], from its first lock to its last release,
+    /// as [`Tx::commit_held`] is a commit's.
+    fn release_held(
+        &mut self,
+        tables: &SharedTables,
+        heap: &SharedHeap,
+        stripes: &StripeTable,
+        redo: std::ops::Range<usize>,
+        reads: std::ops::Range<usize>,
+    ) -> Result<usize, ModeFault> {
+        let _committing = shared::holders::committing(self.age.0);
         #[cfg(debug_assertions)]
         let _zone = mt_core::no_alloc::NoAllocZone::enter();
+        // §16.8.2 ([`crate::precedence`]): a release cannot wait. Recovered, its writes run as
+        // ordinary code, which waits at the one that is held back.
+        let precedence = tables.precedence();
+        if precedence.pauses().holds()
+            && self.redo.entries[redo.clone()]
+                .iter()
+                .any(|entry| precedence.held_back(tables, heap, entry.location).is_some())
+        {
+            return Err(ModeFault::Conflict(Conflict::OlderHolder));
+        }
         for k in redo.clone() {
             if let Err(fault) = self.lock(stripes, heap, k) {
                 self.release_range_unchanged(heap, stripes, redo.start..k);
@@ -2476,8 +2666,6 @@ impl Tx<'_> {
                 .store(released.to_word(), Ordering::SeqCst);
         }
         self.redo.locks.clear();
-        // Slice WS-K89: announced after every release, as a commit's are.
-        announce(heap, &self.redo.entries[redo.clone()]);
         Ok(redo.len())
     }
 
@@ -2554,8 +2742,10 @@ impl Tx<'_> {
 
 /// Announces every cell of `entries` a write-back stored (slice WS-K89; [`crate::watch`]): after
 /// the commit's or the release's last orec release, so that a watcher the announcement signals
-/// reads the new value. Allocation-free.
+/// reads the new value, and so with nothing held ([`shared::holding`] has ended). Allocation-free.
 fn announce(heap: &SharedHeap, entries: &[RedoEntry]) {
+    #[cfg(debug_assertions)]
+    let _zone = mt_core::no_alloc::NoAllocZone::enter();
     for entry in entries {
         if let Location::Cell { storage, index } = entry.location {
             crate::watch::published(heap, storage, index);
@@ -2703,7 +2893,7 @@ pub enum VerdictOutcome {
 /// One authority verdict a member's evaluation depended on (ADR-020 D.3; D35, question 10),
 /// recorded in its witness where the check was made — the barrier's slow path on a miss, at a
 /// refill and for every verdict it never caches; every `SharedStorage` verdict; a nested
-/// admission's plan checks and establishments; a deferred return; the boundary checks — and
+/// admission's plan checks and establishments; the boundary checks — and
 /// checked once, at the member's establishment (D.2 item 3). Recorded from WS-A10.1.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct VerdictEntry {
@@ -3348,7 +3538,12 @@ impl FrozenReads {
     /// Whether every frozen entry still holds its recorded version (C.4–C.5's revalidation of
     /// R_P: one SeqCst load per entry, as [`revalidate`]'s).
     pub fn holds(&self, tables: &SharedTables, heap: &SharedHeap) -> bool {
-        (0..self.entries.len()).all(|k| self.entry(k).holds(tables, heap))
+        self.all(&mut |entry| entry.holds(tables, heap))
+    }
+
+    /// Whether `each` answers `true` for every frozen entry, asked until it does not.
+    fn all(&self, each: &mut dyn FnMut(ReadEntry) -> bool) -> bool {
+        (0..self.entries.len()).all(|k| each(self.entry(k)))
     }
 
     /// Relocates the frozen oops in place (ADR-020 M; the world is stopped).
@@ -3615,9 +3810,19 @@ fn retained_hold(
     family: &dyn FamilyTm,
     with_delta: bool,
 ) -> bool {
+    for_retained(family, with_delta, &mut |entry| entry.holds(tables, heap))
+}
+
+/// Calls `each` with the retained reads of `family`'s view, as [`retained_hold`] says which, until
+/// it answers `false`; whether it never did.
+fn for_retained(
+    family: &dyn FamilyTm,
+    with_delta: bool,
+    each: &mut dyn FnMut(ReadEntry) -> bool,
+) -> bool {
     let (mut family, mut with_delta) = (family, with_delta);
     loop {
-        if !family.frozen_reads().holds(tables, heap) {
+        if !family.frozen_reads().all(each) {
             return false;
         }
         if with_delta {
@@ -3625,7 +3830,7 @@ fn retained_hold(
                 .delta()
                 .lock()
                 .unwrap_or_else(PoisonError::into_inner);
-            if !revalidate(tables, heap, [delta.reads.entries()]) {
+            if !delta.reads.entries().iter().all(|&entry| each(entry)) {
                 return false;
             }
         }
@@ -4655,7 +4860,8 @@ mod tests {
         // a stale read (validation), a Granted orec or a grant in the storage's STATE
         // (authority changed, §4.15.6), an older commit's hold (B.9), a corrupt orec.
         let _clock = shared::clock_lock();
-        let mut heap = heap_with(2);
+        // One worker, whose commit waits for no hold: the older one is set by hand.
+        let mut heap = heap_with(1);
         let mut roots = RootSet::new();
         let tables = SharedTables::new();
         let s = storage(&mut heap, &mut roots, 3);
@@ -4759,6 +4965,7 @@ mod tests {
         let s = storage(&mut heap, &mut roots, 1);
         // A younger transaction (age 90) holds the cell, as its commit would between its lock and
         // its release.
+        let _holder = shared::holders::committing(90);
         set_orec(&heap, s, 0, Orec::TxLocked(90));
         let done = Arc::new(std::sync::atomic::AtomicBool::new(false));
         let older = {
@@ -4788,16 +4995,94 @@ mod tests {
             "{outcome:?}"
         );
         assert_eq!(value(&heap, s, 0), int(7));
-        // The younger meeting the older's hold gives way at once (no wait, no lock left).
+    }
+
+    #[test]
+    fn one_hold_costs_a_transaction_one_attempt_however_long_it_lasts() {
+        // §16.8.2: an older commit holds a cell until the younger transaction has waited long, or
+        // has lost as many attempts as let it run alone. It writes the cell without having read it.
+        let _clock = shared::clock_lock();
+        let (mut heap, mut handles) = workers(1);
+        let worker = handles.pop().unwrap();
+        let mut roots = RootSet::new();
+        let tables = Arc::new(SharedTables::new());
+        let s = storage(&mut heap, &mut roots, 1);
+        let _holder = shared::holders::committing(5);
         set_orec(&heap, s, 0, Orec::TxLocked(5));
-        let mut young = Record::new(90);
-        let mut tx = young.tx();
-        tx.write(&heap, cell(s, 0), int(8)).unwrap();
-        assert_eq!(
-            tx.commit(&tables, &heap),
-            Err(ModeFault::Conflict(Conflict::OlderHolder))
+        let count = || Arc::new(std::sync::atomic::AtomicU32::new(0));
+        let (waits, lost) = (count(), count());
+        let younger = {
+            let (waits, lost, tables) =
+                (Arc::clone(&waits), Arc::clone(&lost), Arc::clone(&tables));
+            std::thread::spawn(move || {
+                shared::waiting::count_in(&waits);
+                loop {
+                    let mut a = Record::new(90);
+                    let mut tx = a.tx();
+                    tx.write(&worker, cell(s, 0), int(7)).unwrap();
+                    match tx.commit(&tables, &worker) {
+                        Err(ModeFault::Conflict(Conflict::OlderHolder)) => {
+                            lost.fetch_add(1, Ordering::SeqCst);
+                        }
+                        other => return other,
+                    }
+                }
+            })
+        };
+        while waits.load(Ordering::SeqCst) < 10_000
+            && lost.load(Ordering::SeqCst) < crate::precedence::ALONE_AFTER
+        {
+            std::thread::yield_now();
+        }
+        set_orec(&heap, s, 0, Orec::Unlocked(0));
+        let outcome = heap.idle(&mut [&mut roots], || younger.join().unwrap());
+        assert!(
+            matches!(outcome, Ok(Committed::Written { .. })),
+            "{outcome:?}"
         );
-        assert_eq!(orec(&heap, s, 0), Orec::TxLocked(5));
+        assert_eq!(lost.load(Ordering::SeqCst), 1);
+        assert_eq!(value(&heap, s, 0), int(7));
+    }
+
+    #[test]
+    fn a_commit_that_gives_way_waits_with_nothing_held_until_that_hold_has_ended() {
+        // B.9, §16.8.2: the younger commit locks cell 0, meets the older one's hold of cell 1 and
+        // gives cell 0 back. It waits then, for this hold alone: an older commit that has the cell
+        // next is not waited for. The conflict is answered once.
+        let _clock = shared::clock_lock();
+        let (mut heap, mut handles) = workers(1);
+        let worker = handles.pop().unwrap();
+        let mut roots = RootSet::new();
+        let tables = Arc::new(SharedTables::new());
+        let s = storage(&mut heap, &mut roots, 2);
+        let _holder = shared::holders::committing(5);
+        set_orec(&heap, s, 1, Orec::TxLocked(5));
+        let waits = Arc::new(std::sync::atomic::AtomicU32::new(0));
+        let younger = {
+            let (waits, tables) = (Arc::clone(&waits), Arc::clone(&tables));
+            std::thread::spawn(move || {
+                shared::waiting::count_in(&waits);
+                let mut a = Record::new(90);
+                let mut tx = a.tx();
+                tx.write(&worker, cell(s, 0), int(7)).unwrap();
+                tx.write(&worker, cell(s, 1), int(7)).unwrap();
+                tx.commit(&tables, &worker)
+            })
+        };
+        while waits.load(Ordering::SeqCst) < 1_000 {
+            assert!(!younger.is_finished(), "it answered during the hold");
+            std::thread::yield_now();
+        }
+        assert_eq!(orec(&heap, s, 0), Orec::Unlocked(0), "given back");
+        assert!(!younger.is_finished());
+        set_orec(&heap, s, 1, Orec::TxLocked(3));
+        let outcome = heap.idle(&mut [&mut roots], || younger.join().unwrap());
+        assert_eq!(outcome, Err(ModeFault::Conflict(Conflict::OlderHolder)));
+        for i in 0..2 {
+            assert_eq!(value(&heap, s, i), int(0), "cell {i} unwritten");
+        }
+        assert_eq!(orec(&heap, s, 0), Orec::Unlocked(0));
+        assert_eq!(orec(&heap, s, 1), Orec::TxLocked(3));
     }
 
     #[test]
@@ -4810,6 +5095,7 @@ mod tests {
         let tables = Arc::new(SharedTables::new());
         let s = storage(&mut heap, &mut roots, 2);
         // A commit of age 9 holds both cells: locked, ticked, not yet written back.
+        let _holder = shared::holders::committing(9);
         set_orec(&heap, s, 0, Orec::TxLocked(9));
         set_orec(&heap, s, 1, Orec::TxLocked(9));
         let done = Arc::new(std::sync::atomic::AtomicU32::new(0));
@@ -4867,6 +5153,209 @@ mod tests {
             "the writer wrote after the release"
         );
         assert!(orec(&heap, s, 0).version().unwrap() > 3);
+    }
+
+    /// What the commit of the next test holds: the cells 0 to 2 of `storage`, the slots 0 and 1 of
+    /// `object` and the first unit of `bytes`.
+    #[derive(Clone, Copy)]
+    struct Held {
+        storage: Oop,
+        object: Oop,
+        bytes: Oop,
+    }
+
+    #[test]
+    fn every_access_waits_for_a_commits_hold_however_long_it_lasts() {
+        // D.6, §3.3–3.4: a commit's hold grows with its writes, so no number of waits says that it
+        // will not end. Here a commit stops with all its locations held until each of eight others
+        // has waited more often than the bound that 0.9.2 had, after which an ordinary access
+        // failed as if the location were none and a commit ended its process. All of them go on
+        // when the commit has released, and see it whole.
+        const THE_FORMER_BOUND: u32 = (1 << 12) + (1 << 20);
+        type Access = fn(&Heap, &SharedTables, Held) -> bool;
+        let slot = |object, slot| Location::Slot { object, slot };
+        let accesses: [(&str, Access); 8] = [
+            ("an ordinary read of a cell", |heap, _, held| {
+                shared::read_cell(heap, held.storage, 0) == Ok(int(1))
+            }),
+            ("an ordinary read of a slot", |heap, tables, held| {
+                let at = Location::Slot {
+                    object: held.object,
+                    slot: 0,
+                };
+                shared::plain_read(tables, heap, at) == Ok(int(1))
+            }),
+            ("an ordinary read of a unit", |heap, tables, held| {
+                let at = Location::byte_unit(held.bytes, 0);
+                shared::plain_read_unit(tables, heap, at) == Ok(0x42)
+            }),
+            ("an ordinary write of a cell", |heap, _, held| {
+                shared::write_cell(heap, held.storage, 1, int(2)).is_ok()
+            }),
+            ("an ordinary write of a slot", |heap, tables, held| {
+                let at = Location::Slot {
+                    object: held.object,
+                    slot: 1,
+                };
+                shared::plain_write(tables, heap, at, int(2)) == Ok(())
+            }),
+            ("an attempt's read of a cell", |heap, tables, held| {
+                let mut a = Record::new(95);
+                a.tx().read(tables, heap, cell(held.storage, 0)) == Ok(int(1))
+            }),
+            ("an attempt's read of a slot", |heap, tables, held| {
+                let at = Location::Slot {
+                    object: held.object,
+                    slot: 0,
+                };
+                let mut a = Record::new(96);
+                a.tx().read(tables, heap, at) == Ok(int(1))
+            }),
+            (
+                "the commit of an older transaction",
+                |heap, tables, held| {
+                    let mut a = Record::new(5);
+                    let mut tx = a.tx();
+                    tx.write(heap, cell(held.storage, 2), int(5)).unwrap();
+                    matches!(tx.commit(tables, heap), Ok(Committed::Written { .. }))
+                },
+            ),
+        ];
+        let _clock = shared::clock_lock();
+        let (mut heap, mut handles) = workers(accesses.len() as u32);
+        let mut roots = RootSet::new();
+        let tables = Arc::new(SharedTables::new());
+        let held = Held {
+            storage: storage(&mut heap, &mut roots, 3),
+            object: shared_object(&mut heap, &mut roots, Format::Pointers, 2),
+            bytes: shared_object(&mut heap, &mut roots, Format::Bytes, 8),
+        };
+        let locked = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let ended = Arc::new(std::sync::atomic::AtomicU32::new(0));
+        let mut waits = Vec::new();
+        let mut waiters = Vec::new();
+        for (name, access) in accesses {
+            let count = Arc::new(std::sync::atomic::AtomicU32::new(0));
+            waits.push(Arc::clone(&count));
+            let worker = handles.pop().unwrap();
+            let tables = Arc::clone(&tables);
+            let (locked, ended) = (Arc::clone(&locked), Arc::clone(&ended));
+            let thread = std::thread::spawn(move || {
+                while !locked.load(Ordering::SeqCst) {
+                    std::thread::yield_now();
+                }
+                shared::waiting::count_in(&count);
+                let sound = access(&worker, &tables, held);
+                ended.fetch_add(1, Ordering::SeqCst);
+                sound
+            });
+            waiters.push((name, thread));
+        }
+        let mut a = Record::new(90);
+        let mut tx = a.tx();
+        for i in 0..3 {
+            tx.write(&heap, cell(held.storage, i), int(1)).unwrap();
+        }
+        for i in 0..2 {
+            tx.write(&heap, slot(held.object, i), int(1)).unwrap();
+        }
+        tx.write_unit(
+            &tables,
+            &heap,
+            Location::byte_unit(held.bytes, 0),
+            u64::MAX,
+            0x42,
+        )
+        .unwrap();
+        let went_through = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let early = Arc::clone(&went_through);
+        let all_ended = Arc::clone(&ended);
+        shared::waiting::in_next_commit(move || {
+            locked.store(true, Ordering::SeqCst);
+            while waits
+                .iter()
+                .any(|count| count.load(Ordering::SeqCst) <= THE_FORMER_BOUND)
+            {
+                if all_ended.load(Ordering::SeqCst) > 0 {
+                    early.store(true, Ordering::SeqCst);
+                    break;
+                }
+                std::thread::yield_now();
+            }
+        });
+        let committed = tx.commit(&tables, &heap);
+        let seen = heap.idle(&mut [&mut roots], || {
+            waiters
+                .into_iter()
+                .map(|(name, thread)| (name, thread.join().unwrap()))
+                .collect::<Vec<_>>()
+        });
+        assert!(
+            matches!(committed, Ok(Committed::Written { .. })),
+            "{committed:?}"
+        );
+        assert!(
+            !went_through.load(Ordering::SeqCst),
+            "an access ended during the hold: {seen:?}"
+        );
+        assert!(seen.iter().all(|(_, sound)| *sound), "{seen:?}");
+        assert_eq!(value(&heap, held.storage, 1), int(2), "after the commit");
+        assert_eq!(value(&heap, held.storage, 2), int(5), "after the commit");
+        assert_eq!(heap.slot(held.object, 1), int(2), "after the commit");
+    }
+
+    /// Set in the child process of the next test.
+    const COMMIT_PANIC_PROBE: &str = "MT_AUTHORITY_COMMIT_PANIC_PROBE";
+
+    /// A commit that panics with its location held, on a heap of `workers` workers.
+    fn panic_in_a_commit(workers: u32) {
+        let mut heap = heap_with(workers);
+        let mut roots = RootSet::new();
+        let tables = SharedTables::new();
+        let s = storage(&mut heap, &mut roots, 1);
+        let mut a = Record::new(1);
+        let mut tx = a.tx();
+        tx.write(&heap, cell(s, 0), int(1)).unwrap();
+        shared::waiting::in_next_commit(|| {
+            // The panic allocates, which the commit's zone would report instead.
+            mt_core::no_alloc::disarm();
+            panic!("seeded: a panic in a commit");
+        });
+        let _ = tx.commit(&tables, &heap);
+    }
+
+    #[test]
+    fn a_panic_in_a_commit_others_may_wait_for_ends_the_process() {
+        // D.6: a waiter has no bound, so a thread that will never release may not go on as one that
+        // ended. The process aborts with a line on standard error; a child process shows it. With
+        // one worker nobody waits, and the panic unwinds.
+        if std::env::var_os(COMMIT_PANIC_PROBE).is_some() {
+            panic_in_a_commit(2);
+            return;
+        }
+        assert!(std::panic::catch_unwind(|| panic_in_a_commit(1)).is_err());
+        let child = std::process::Command::new(std::env::current_exe().unwrap())
+            .args([
+                "tm::tests::a_panic_in_a_commit_others_may_wait_for_ends_the_process",
+                "--exact",
+                "--nocapture",
+                "--test-threads=1",
+            ])
+            .env(COMMIT_PANIC_PROBE, "1")
+            .output()
+            .unwrap();
+        let said = String::from_utf8_lossy(&child.stderr);
+        assert!(!child.status.success(), "{said}");
+        #[cfg(unix)]
+        assert!(
+            std::os::unix::process::ExitStatusExt::signal(&child.status).is_some(),
+            "an abort, not a failed test: {said}"
+        );
+        assert!(said.contains("seeded: a panic in a commit"), "{said}");
+        assert!(
+            said.contains("a thread panicked while it held shared locations"),
+            "{said}"
+        );
     }
 
     #[cfg(debug_assertions)]
@@ -4953,6 +5442,390 @@ mod tests {
         assert_eq!(tx.read(&tables, &heap, cell(s, 0)), Ok(int(4)));
         assert!(tx.reads.is_empty(), "owner-only: no read-set entry");
         shared::return_exclusive(&heap, s, saved);
+    }
+
+    #[test]
+    fn the_state_of_the_grants_is_read_with_an_access_and_moves_with_an_event() {
+        // §3.4.1, §4.14.2, ADR-019's amendment "Refusals and grants in an attempt's view": an
+        // attempt that wrote a cell while no grant suspended it cannot commit once a grant came or
+        // went; one that only read ends at its read version, where what it recorded still holds.
+        use crate::grant_versions::{GrantSubject, change};
+        let _clock = shared::clock_lock();
+        let mut heap = heap_with(1);
+        let mut roots = RootSet::new();
+        let tables = SharedTables::new();
+        let s = storage(&mut heap, &mut roots, 2);
+        let lent = GrantSubject::Storage(heap.ident_hash(s));
+        let mut a = Record::new(1);
+        let mut tx = a.tx();
+        tx.write(&heap, cell(s, 0), int(1)).unwrap();
+        tx.admitted_under(&tables, &heap, lent, Access::Write)
+            .unwrap();
+        tx.admitted_under(&tables, &heap, lent, Access::Write)
+            .unwrap();
+        assert_eq!(tx.reads.len(), 1, "once, however often it writes");
+        change(tables.stripes(), lent, true);
+        assert_eq!(
+            tx.commit(&tables, &heap),
+            Err(ModeFault::Conflict(Conflict::ValidationFailed))
+        );
+        assert_eq!(value(&heap, s, 0), int(0), "nothing was published");
+
+        // A read-only grant's event leaves the read location alone: only the exclusive one's moves
+        // both.
+        let mut b = Record::new(2);
+        let mut tx = b.tx();
+        tx.admitted_under(&tables, &heap, lent, Access::Read)
+            .unwrap();
+        change(tables.stripes(), lent, true);
+        tx.admitted_under(&tables, &heap, lent, Access::Read)
+            .unwrap();
+        change(tables.stripes(), lent, false);
+        // The state after the event does not fit the state before it in one view.
+        assert_eq!(
+            tx.admitted_under(&tables, &heap, lent, Access::Read),
+            Err(ModeFault::Conflict(Conflict::ReadInvalidated))
+        );
+        // An attempt that has read nothing yet extends its view past an event, which does not tick
+        // the clock, and keeps the new state.
+        tx.begin();
+        change(tables.stripes(), lent, false);
+        let before = *tx.rv;
+        tx.admitted_under(&tables, &heap, lent, Access::Read)
+            .unwrap();
+        assert!(*tx.rv > before, "the view was extended");
+        let rv = *tx.rv;
+        change(tables.stripes(), lent, false);
+        assert_eq!(
+            tx.commit(&tables, &heap),
+            Ok(Committed::ReadOnly { rv }),
+            "placed before the last event"
+        );
+
+        // The same for a subdivision, whose locations are not the storage's.
+        let tag = Tag(77);
+        let mut c = Record::new(3);
+        let mut tx = c.tx();
+        tx.admitted_under(&tables, &heap, GrantSubject::Subdivision(tag), Access::Read)
+            .unwrap();
+        change(tables.stripes(), lent, false);
+        change(tables.stripes(), GrantSubject::Subdivision(tag), true);
+        tx.write(&heap, cell(s, 1), int(2)).unwrap();
+        assert!(tx.commit(&tables, &heap).is_ok());
+        assert_eq!(value(&heap, s, 1), int(2));
+    }
+
+    #[test]
+    fn two_subjects_on_one_stripe_cost_a_retry_and_nothing_else() {
+        // §16.7.1, ADR-019 D.1: in a table of 16 stripes two of 17 tags share the stripe of their
+        // state. The other tag's event makes the attempt run again; the second run keeps its access.
+        use crate::grant_versions::{GrantSubject, change, current};
+        let _clock = shared::clock_lock();
+        let heap = heap_with(1);
+        let tables = SharedTables::new();
+        assert!(tables.set_stripes(StripeTable::new(16).unwrap()).is_ok());
+        let stripe = |tag: u32| {
+            let subject = GrantSubject::Subdivision(Tag(tag));
+            match current(tables.stripes(), &heap, subject, Access::Write) {
+                Ok(ReadEntry::Stripe { stripe, .. }) => stripe,
+                other => panic!("{other:?}"),
+            }
+        };
+        let (mine, other) = (100..117)
+            .flat_map(|a| (a + 1..117).map(move |b| (a, b)))
+            .find(|&(a, b)| stripe(a) == stripe(b))
+            .expect("17 tags on 16 stripes");
+        let subject = GrantSubject::Subdivision(Tag(mine));
+        let mut a = Record::new(1);
+        let mut tx = a.tx();
+        tx.admitted_under(&tables, &heap, subject, Access::Write)
+            .unwrap();
+        change(
+            tables.stripes(),
+            GrantSubject::Subdivision(Tag(other)),
+            true,
+        );
+        assert_eq!(
+            tx.admitted_under(&tables, &heap, subject, Access::Write),
+            Err(ModeFault::Conflict(Conflict::ReadInvalidated))
+        );
+        tx.begin();
+        tx.admitted_under(&tables, &heap, subject, Access::Write)
+            .unwrap();
+        tx.admitted_under(&tables, &heap, subject, Access::Write)
+            .unwrap();
+    }
+
+    /// The tables with a region of process 1, that process's context, and a default allocation
+    /// lease of process 7 in the region, of the tables' maps or of a worker's batch.
+    fn region_with_a_default_lease(
+        stripes: usize,
+        batched: bool,
+    ) -> (
+        std::sync::Arc<SharedTables>,
+        crate::AuthorityContext,
+        crate::RegionId,
+        crate::SubdivisionId,
+    ) {
+        let tables = std::sync::Arc::new(SharedTables::new());
+        assert!(
+            tables
+                .set_stripes(StripeTable::new(stripes).unwrap())
+                .is_ok()
+        );
+        let region = tables.create_region(crate::Domain::Process(1));
+        let root = crate::SubdivisionId(tables.root_tag(region).0);
+        let owner = crate::AuthorityContext::new(1, region, root);
+        tables.reserve_tag_credits(1).unwrap();
+        let sub = if batched {
+            let batch = tables.open_batch(None, 4).unwrap();
+            batch.take(mt_core::Pid(7), region, root, true).unwrap()
+        } else {
+            tables
+                .write()
+                .create_default_from_credit(mt_core::Pid(7), region, root)
+        };
+        assert!(tables.read().add_default_leases(region, 1, false));
+        (tables, owner, region, sub)
+    }
+
+    /// A slot of a shared object that shares the stripe `stripe` of `stripes`.
+    fn neighbour(
+        heap: &mut Heap,
+        roots: &mut RootSet,
+        stripes: &StripeTable,
+        stripe: usize,
+    ) -> (Oop, usize) {
+        let object = shared_object(heap, roots, Format::Pointers, 64);
+        let hash = heap.ident_hash(object);
+        let slot = (0..64).find(|&slot| stripes.index_of(hash, slot) == stripe);
+        (
+            object,
+            slot.expect("the table has no more stripes than the object slots"),
+        )
+    }
+
+    /// Whether the location of the grants over `subject` for `op` is held.
+    fn is_held(
+        tables: &SharedTables,
+        subject: crate::grant_versions::GrantSubject,
+        op: Access,
+    ) -> bool {
+        let at = crate::grant_versions::location(tables.stripes(), subject, op);
+        matches!(at.load(), Some(Orec::TxLocked(_)))
+    }
+
+    #[test]
+    fn a_default_lease_ends_in_one_step_with_its_event() {
+        // §3.4.1, §4.14.2, ADR-019's amendment "Refusals and grants in an attempt's view": a child
+        // ends its default allocation lease under the tables' read lock, where others take verdicts.
+        // As long as a verdict finds it live, the locations are held or carry the old versions.
+        use crate::grant_versions::{GrantSubject, pauses};
+        use std::{cell::Cell, rc::Rc, sync::Arc};
+        let _clock = shared::clock_lock();
+        for batched in [false, true] {
+            let (tables, owner, region, sub) = region_with_a_default_lease(1 << 10, batched);
+            let fresh = GrantSubject::Subdivision(sub.tag());
+            let seen = Rc::new(Cell::new(None));
+            let (inside, saw) = (Arc::clone(&tables), Rc::clone(&seen));
+            pauses::next_at(pauses::Place::Held, move || {
+                saw.set(Some((
+                    inside
+                        .verdict_at(&owner, sub.tag(), Access::Read, || None)
+                        .verdict,
+                    is_held(&inside, fresh, Access::Read),
+                    is_held(&inside, fresh, Access::Write),
+                )));
+            });
+            let ended = tables.read().end_default_shared(mt_core::Pid(7), Some(sub));
+            assert_eq!(ended, Some(true), "batched {batched}");
+            assert_eq!(
+                seen.take(),
+                Some((Err(crate::AccessFault::Suspended), true, true)),
+                "batched {batched}: live, and both locations held"
+            );
+            assert!(!is_held(&tables, fresh, Access::Read));
+
+            // The same for the count that refuses a borrow of the whole region.
+            let growth = GrantSubject::Growth(tables.root_tag(region));
+            let (inside, saw) = (Arc::clone(&tables), Rc::new(Cell::new(None)));
+            let seen = Rc::clone(&saw);
+            pauses::next_at(pauses::Place::Held, move || {
+                let count = inside.read().default_lease_count(region);
+                saw.set(Some((count, is_held(&inside, growth, Access::Write))));
+            });
+            tables.read().end_default_lease_of(region, false);
+            assert_eq!(seen.take(), Some((1, true)), "batched {batched}");
+            assert_eq!(tables.read().default_lease_count(region), 0);
+        }
+    }
+
+    #[test]
+    fn an_event_gives_its_stripe_back_before_it_waits_for_a_commit() {
+        // ADR-019 D.5, D.6 and the amendment "Refusals and grants in an attempt's view". A commit
+        // takes its stripes in the order of its writes and holds them while it waits for the next.
+        // Here it has the higher stripe of a lease's subdivision for a neighbour and comes to the
+        // lower one when the event of the lease's end has met that hold. An event that kept the
+        // lower stripe would wait for the commit, and the commit for the event, whose hold it takes
+        // for one step.
+        use crate::grant_versions::{GrantSubject, location, pauses};
+        use std::sync::mpsc::channel;
+        let _clock = shared::clock_lock();
+        let (mut heap, _handles) = workers(1);
+        let mut roots = RootSet::new();
+        for batched in [false, true] {
+            let (tables, owner, _, sub) = region_with_a_default_lease(16, batched);
+            let at = |op| location(tables.stripes(), GrantSubject::Subdivision(sub.tag()), op);
+            let (reads, writes) = (at(Access::Read), at(Access::Write));
+            let (lower, upper) = match reads.stripe() < writes.stripe() {
+                true => (reads, writes),
+                false => (writes, reads),
+            };
+            let mut a = Record::new(5);
+            let mut tx = a.tx();
+            for (k, orec) in [upper, lower].into_iter().enumerate() {
+                let stripe = orec.stripe().unwrap() as usize;
+                let (object, slot) = neighbour(&mut heap, &mut roots, tables.stripes(), stripe);
+                let written = Location::Slot { object, slot };
+                tx.write(&heap, written, int(k as i64)).unwrap();
+            }
+            tx.prepare_commit(&tables);
+            tx.lock(tables.stripes(), &heap, 0).unwrap();
+            let (met, commit_goes_on) = channel();
+            let event = {
+                let tables = std::sync::Arc::clone(&tables);
+                std::thread::spawn(move || {
+                    pauses::next_at(pauses::Place::PutBack, move || met.send(()).unwrap());
+                    tables.read().end_default_shared(mt_core::Pid(7), Some(sub))
+                })
+            };
+            commit_goes_on.recv().unwrap();
+            assert_eq!(
+                tx.lock(tables.stripes(), &heap, 1),
+                Ok(()),
+                "batched {batched}: the commit goes on"
+            );
+            let held = |&&(index, _): &&(u32, u64)| Some(index) == lower.stripe();
+            assert_eq!(
+                tx.redo.locks.iter().find(held).map(|&(_, version)| version),
+                Some(0),
+                "the version is the old one: nothing has changed yet"
+            );
+            let lent = tables.verdict_at(&owner, sub.tag(), Access::Read, || None);
+            assert_eq!(lent.verdict, Err(crate::AccessFault::Suspended));
+            tx.redo.release_unchanged(&heap, tables.stripes(), 2);
+            tx.discard();
+            assert_eq!(event.join().unwrap(), Some(true), "batched {batched}");
+            for orec in [lower, upper] {
+                assert!(matches!(orec.load(), Some(Orec::Unlocked(v)) if v > 0));
+            }
+        }
+    }
+
+    #[test]
+    fn an_event_does_not_wait_for_its_own_hold() {
+        // ADR-019 D.1: in a table of 16 stripes the ends of a lease and of its region's count meet
+        // on one stripe for some tag, and the count's two locations are one for every tag. Each
+        // event ends, changes its state once and leaves its locations free, with a new version.
+        use crate::grant_versions::{GrantSubject, change, change_with, location};
+        let _clock = shared::clock_lock();
+        let stripes = StripeTable::new(StripeTable::MIN_STRIPES).unwrap();
+        let version = |subject, op| match location(&stripes, subject, op).load() {
+            Some(Orec::Unlocked(version)) => version,
+            other => panic!("{subject:?} is free, not {other:?}"),
+        };
+        let mut shared_ones = 0;
+        for tag in (100..164).map(Tag) {
+            let (lease, count) = (GrantSubject::Subdivision(tag), GrantSubject::Growth(tag));
+            let stripe = |subject, op| location(&stripes, subject, op).stripe();
+            assert_eq!(stripe(count, Access::Read), stripe(count, Access::Write));
+            for op in [Access::Read, Access::Write] {
+                shared_ones += u32::from(stripe(lease, op) == stripe(count, op));
+            }
+            for subject in [lease, count] {
+                let before = [Access::Read, Access::Write].map(|op| version(subject, op));
+                let mut effects = 0;
+                change_with(&stripes, subject, || effects += 1);
+                assert_eq!(effects, 1);
+                let between = [Access::Read, Access::Write].map(|op| version(subject, op));
+                assert!(before[0] < between[0] && before[1] < between[1]);
+                change(&stripes, subject, false);
+                let after = [Access::Read, Access::Write].map(|op| version(subject, op));
+                assert!(between[0] < after[0] && between[1] < after[1]);
+            }
+        }
+        assert!(shared_ones > 0, "a lease and a count share a stripe");
+    }
+
+    #[test]
+    fn a_refusal_that_ends_before_its_versions_are_taken_is_not_kept() {
+        // The other half: the lease ends between an attempt's verdict and the versions of what it
+        // rests on. The attempt would hold the refusal for good and the repeated access succeeding
+        // beside it, so the verdict is taken again: the access is admitted.
+        use crate::grant_versions::pauses;
+        use std::sync::Arc;
+        let _clock = shared::clock_lock();
+        let heap = heap_with(1);
+        for batched in [false, true] {
+            let (tables, owner, region, sub) = region_with_a_default_lease(1 << 10, batched);
+            let (decided, ground) =
+                tables.verdict_with_ground(&heap, &owner, sub.tag(), Access::Read, || None);
+            assert_eq!(decided.verdict, Err(crate::AccessFault::Suspended));
+            assert!(
+                !ground.entries().unwrap().is_empty(),
+                "a refusal that stands"
+            );
+            let inside = Arc::clone(&tables);
+            pauses::next_at(pauses::Place::Decided, move || {
+                let ended = inside.read().end_default_shared(mt_core::Pid(7), Some(sub));
+                assert_eq!(ended, Some(true));
+            });
+            let (decided, ground) =
+                tables.verdict_with_ground(&heap, &owner, sub.tag(), Access::Read, || None);
+            assert!(!pauses::waits(), "the lease ended after the first verdict");
+            assert!(decided.verdict.is_ok(), "batched {batched}: {decided:?}");
+            assert!(ground.entries().unwrap().is_empty());
+
+            // A plan for the whole region, refused by the count of the leases.
+            let whole = tables.write().whole_region_footprint(1, region).unwrap();
+            let mut plan = vec![crate::GrantRequest {
+                kind: mt_ledger::LeaseKind::Exclusive,
+                class: mt_ledger::GrantClass::Ordinary,
+                delegation: crate::Delegation::None,
+                footprint: whole,
+                region: Some(region),
+                coverage: crate::Coverage::Subtree(crate::SubdivisionId(tables.root_tag(region).0)),
+                holder: mt_core::Pid(9),
+                parent: None,
+                manager: false,
+            }];
+            let stripes = tables.stripes();
+            let on = |plan: &mut Vec<_>| {
+                tables
+                    .read()
+                    .validate_grants_on(stripes, &heap, &owner, plan)
+            };
+            let (decided, ground) = on(&mut plan);
+            assert_eq!(
+                decided.verdict.unwrap_err().category,
+                mt_core::ErrorCategory::BorrowConflict
+            );
+            let mut a = Record::new(1);
+            let mut tx = a.tx();
+            tx.refused_on(&tables, &heap, &ground).unwrap();
+            let inside = Arc::clone(&tables);
+            pauses::next_at(pauses::Place::Decided, move || {
+                inside.read().end_default_lease_of(region, false);
+            });
+            let (decided, ground) = on(&mut plan);
+            assert!(!pauses::waits(), "the lease ended after the first verdict");
+            assert!(decided.verdict.is_ok(), "batched {batched}: {decided:?}");
+            assert_eq!(
+                tx.refused_on(&tables, &heap, &ground),
+                Err(Conflict::ReadInvalidated),
+                "no view holds the refusal of the first plan and the second one admitted"
+            );
+        }
     }
 
     /// The read set and the redo buffer as collector roots.
@@ -5562,7 +6435,8 @@ mod tests {
         // a stripe or a binding's orec with a `Granted` state is a corrupt word (neither has
         // one), released likewise; and once nothing spoils it the same commit succeeds.
         let _clock = shared::clock_lock();
-        let mut heap = heap_with(2);
+        // One worker, whose commit waits for no hold: the older one is set by hand.
+        let mut heap = heap_with(1);
         let mut roots = RootSet::new();
         let tables = SharedTables::new();
         let b = binding(&mut heap, &mut roots, int(1));

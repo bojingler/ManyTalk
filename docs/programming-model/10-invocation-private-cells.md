@@ -8,7 +8,7 @@ Run it with `manytalk test --filter Example10`.
 
 A safe callable is an immutable template. It carries no live binding to its creator's activation,
 which is what makes it safe to hand to another process, a parallel collection or an actor
-(examples 8, 9 and 11, later stages): there is nothing to race on.
+(examples 8, 9 and 11): there is nothing to race on.
 
 A block that references a mutable lexical cell of its creator, a temporary that is assigned
 somewhere, cannot become a safe callable unless the creator states a capture policy for that
@@ -56,6 +56,6 @@ mutable data uses the ownership-transfer protocol, not the lexical binding.
 
 ## The other policies
 
-A *live shared binding* goes through an explicit shared-cell protocol (example 11, stage 2); a
-*borrowed binding* is reachable only under an accepted scoped lease covering it (stage 4). Both are
+A *live shared binding* goes through an explicit shared-cell protocol (example 11); a
+*borrowed binding* is reachable only under an accepted scoped lease covering it. Both are
 explicit; the minimum model never relocates a lexical cell out of a live activation implicitly.

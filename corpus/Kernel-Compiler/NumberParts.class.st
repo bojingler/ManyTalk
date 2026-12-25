@@ -2,9 +2,9 @@
 the literal's text, whether it is negative (a leading - or a - after r), its radix (2 to 36, 10
 unless written with r), the integer digits, the digits after the point when there are any, the
 exponent when written (a power of the radix applied to the mantissa, 2r1.1e2 = 6.0, read after e, d
-or q) and the scale when an s suffix is present (its explicit digits, or the number of fraction
-digits when omitted: 1.5s2, 1.25s, 3s). end is the byte offset after the literal in the source the
-parts were scanned from.
+or q; in an Integer 10000 at most, maxIntegerExponent) and the scale when an s suffix is present (its
+explicit digits, or the number of fraction digits when omitted: 1.5s2, 1.25s, 3s). end is the byte
+offset after the literal in the source the parts were scanned from.
 
 kind classifies the literal as NumberParts::kind does: #scaledDecimal when a scale is present,
 #float with a fraction or with a negative exponent that leaves a non-integral value (1e-3), and
@@ -19,8 +19,8 @@ ScaledDecimal maxScale, 1000). No literal has both a scale and an exponent: an s
 is not scanned, so 1.5e2s2 is the Float 1.5e2 followed by the identifier s2, as in ANSI's grammar
 and Pharo. The Scanner scans
 numbers through scanBytes:from:ifInvalid: with the lexer's errors ('digit expected', 'invalid radix
-'1' (2 to 36 allowed)', 'digit in base 16 expected after 'r'', 'exponent too large', 'scale too
-large'); parse: reads a whole text, as NumberParts::parse does, answering nil when the text is not
+'1' (2 to 36 allowed)', 'digit in base 16 expected after 'r'', 'exponent too large', 'exponent too
+large (at most 10000 in an Integer)', 'scale too large'); parse: reads a whole text, as NumberParts::parse does, answering nil when the text is not
 exactly one literal. 3sqrt is 3 sqrt: an s followed by a letter is no scale. I am a value; the
 digit strings are Strings of ASCII digits and letters."
 Class {
@@ -48,7 +48,7 @@ NumberParts class >> scanBytes: aByteArray from: anOffset ifInvalid: aBlock [
 	optional - followed by a digit) as NumberParts::scan does, and answer the parts with the end
 	offset; on a malformed literal answer the value of aBlock with the lexer's message and the
 	error's start and end offsets."
-	| intStart var pos var negative var radix var integerDigits var fractionDigits var exponent var scale |
+	| intStart var pos var negative var radix var integerDigits var fractionDigits var exponent var scale parts |
 	pos := anOffset.
 	negative := (self byte: pos of: aByteArray) = 45.
 	negative ifTrue: [ pos := pos + 1 ].
@@ -101,7 +101,7 @@ NumberParts class >> scanBytes: aByteArray from: anOffset ifInvalid: aBlock [
 				(Scanner isLetterAt: digitsStart inBytes: aByteArray) ifFalse: [
 					scale := fractionDigits isNil ifTrue: [ 0 ] ifFalse: [ fractionDigits size ].
 					pos := digitsStart ] ] ].
-	^ self basicNew
+	parts := self basicNew
 		setText: (aByteArray decodeUtf8From: anOffset + 1 to: pos)
 			negative: negative
 			radix: radix
@@ -110,7 +110,22 @@ NumberParts class >> scanBytes: aByteArray from: anOffset ifInvalid: aBlock [
 			exponent: exponent
 			scale: scale
 			end: pos;
-		complete
+		complete.
+	(exponent notNil and: [ exponent abs > self maxIntegerExponent and: [ parts kind == #integer ] ]) ifTrue: [
+		^ aBlock
+			value: 'exponent too large (at most ' , self maxIntegerExponent printString , ' in an Integer)'
+			value: anOffset
+			value: pos ].
+	^ parts
+]
+
+{ #category : #scanning }
+NumberParts class >> maxIntegerExponent [
+	"The greatest magnitude of an integer literal's exponent (§1.11, which asks for 1000 at least;
+	mt_syntax::lexer::MAX_INTEGER_EXPONENT). The value is exact, so a short text could name a number
+	of two billion digits. The exponent counts in the literal's radix: 2r1e4096 is 2 raisedTo: 4096.
+	A computed Integer has no such limit."
+	^ 10000
 ]
 
 { #category : #scanning }

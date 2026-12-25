@@ -207,7 +207,7 @@ SequentialRegrantTest >> pass: aReference footprint: whole by: aSelector under: 
 	answer := SequentialRegrantTest party: [
 		Transaction atomic: [
 			SequentialRegrantTest lend: whole mode: aMode delegation: aDelegation for: #('stranger') ] ].
-	self assert: #(#(1 2)) equals: answer.
+	self assert: { #(1 2) asArray } equals: answer.
 	self assert: #ok equals: stranger value.
 	self assertPassedBy: 'stranger'.
 	self assert: #stranger equals: (aReference at: 1)
@@ -258,7 +258,7 @@ SequentialRegrantTest >> passInARegionUnder: aPlan by: aBlock [
 			#(1 2)
 				parallelCollect: [ :i | SequentialRegrantTest member: i holdingFor: #('stranger') ]
 				under: aPlan ] ].
-	self assert: #(1 2) equals: answer.
+	self assert: #(1 2) asArray equals: answer.
 	self assert: #ok equals: stranger value.
 	self assertPassedBy: 'stranger'
 ]
@@ -317,7 +317,7 @@ SequentialRegrantTest >> testAWriterPassedByInANestedTransaction [
 					Transaction atomicNested: [
 						SequentialRegrantTest lend: whole mode: #exclusive delegation: #partition for: #('stranger') ] ]
 				under: (BorrowRequest mode: #exclusive footprint: { whole } delegation: #partition assignment: #each) ] ].
-	self assert: #(#(#(1 2))) equals: answer.
+	self assert: { { #(1 2) asArray } } equals: answer.
 	self assert: #ok equals: stranger value.
 	self assertPassedBy: 'stranger'.
 	self assert: #stranger equals: (shared at: 1)
@@ -415,7 +415,7 @@ SequentialRegrantTest >> besideTransaction: isOlder [
 	answer := SequentialRegrantTest party: [
 		Transaction atomic: [
 			SequentialRegrantTest lend: whole mode: #exclusive delegation: #partition for: #('other') ] ].
-	self assert: #(#(1 2)) equals: answer.
+	self assert: { #(1 2) asArray } equals: answer.
 	self assert: #committed equals: other value.
 	self assert: #one notedBefore: #otherWaits1.
 	self assert: #other equals: (shared at: 1)
@@ -629,7 +629,7 @@ SequentialRegrantTest >> testAStrangerPassedByIsWaitedForAsSoonAsItCanGoOn [
 	answer := self whileKeptUntil: #'member 3' lend: [ :builder :footprint |
 		Transaction atomic: [
 			SequentialRegrantTest lendInOrder: builder footprint: footprint to: #(1 2 3 4 5 6) whileHolding: 3 ] ].
-	self assert: #(0 0 0 1 1 1) equals: answer.
+	self assert: #(0 0 0 1 1 1) asArray equals: answer.
 	self assert: #strangerWaits3 notedBefore: #strangerDone.
 	self assert: 0 equals: (self arrivalsAt: #familyDoomed)
 ]
@@ -645,7 +645,7 @@ SequentialRegrantTest >> testAStrangerPassedByGoesBeforeTheNextTransactionsLendi
 			SequentialRegrantTest lendInOrder: builder footprint: footprint to: #(1 2) whileHolding: 2 ].
 		#(1 2 3) collect: [ :round |
 			Transaction atomic: [ SequentialRegrantTest lendAgain: builder footprint: footprint ] ] ].
-	self assert: #(#(1 1) #(1 1) #(1 1)) equals: answers.
+	self assert: ((1 to: 3) collect: [ :round | #(1 1) asArray ]) asArray equals: answers asArray.
 	self assert: 0 equals: (self arrivalsAt: #'again 0')
 ]
 
@@ -659,7 +659,7 @@ SequentialRegrantTest >> lendTwiceInOneTransactionWhileKeptUntil: aSymbol whileH
 		Transaction atomic: [
 			SequentialRegrantTest lendInOrder: builder footprint: footprint to: #(1 2) whileHolding: aNumber.
 			SequentialRegrantTest lendAgain: builder footprint: footprint ] ].
-	self assert: #(1 1) equals: answer.
+	self assert: #(1 1) asArray equals: answer.
 	self assert: 0 equals: (self arrivalsAt: #'again 0')
 ]
 
@@ -688,7 +688,7 @@ SequentialRegrantTest >> testAStrangerPassedByHoldsBackTheNextLendingWhileItWait
 		Transaction atomic: [
 			SequentialRegrantTest lendInOrder: builder footprint: footprint to: #(1 2) whileHolding: 3 ].
 		Transaction atomic: [ SequentialRegrantTest lendAgain: builder footprint: footprint ] ].
-	self assert: #(1 1) equals: answer.
+	self assert: #(1 1) asArray equals: answer.
 	self assert: 0 equals: (self arrivalsAt: #'again 0')
 ]
 
@@ -770,7 +770,7 @@ SequentialRegrantTest >> testTheTransactionRunsAgainAfterItsMemberWaited [
 	self whileAMemberWaitsForAStranger: [ :lender :stranger |
 		Checkpoint reach: #letGo.
 		self assert: #ok equals: stranger value.
-		self assert: #(#stranger #stranger) equals: lender value ].
+		self assert: #(#stranger #stranger) asArray equals: lender value ].
 	self assert: (self arrivalsAt: #atomicRetrying) > 0
 ]
 
@@ -781,7 +781,7 @@ SequentialRegrantTest >> testAStrangerCancelledWhileTheMemberWaitsForIt [
 	shared := self whileAMemberWaitsForAStranger: [ :lender :stranger |
 		stranger cancel.
 		self assert: stranger awaitOutcome isCancelled.
-		self assert: #(0 0) equals: lender value.
+		self assert: #(0 0) asArray equals: lender value.
 		Checkpoint reach: #letGo ].
 	self assert: 1 equals: (self arrivalsAt: #two).
 	self assert: 0 equals: (self arrivalsAt: #strangerDone).
@@ -802,7 +802,7 @@ SequentialRegrantTest >> testAStrangerInTheCleanupOfACancelledTask [
 	stranger cancel.
 	answer := SequentialRegrantTest party: [
 		SequentialRegrantTest readInOrder: 1 from: array under: (BorrowRequest sequential: whole) ].
-	self assert: #(1 1 1) equals: answer.
+	self assert: #(1 1 1) asArray equals: answer.
 	self assert: 1 equals: (self arrivalsAt: #read0).
 	self assert: #strangerWaits1 notedBefore: #strangerDone.
 	self assert: stranger awaitOutcome isCancelled
@@ -836,7 +836,7 @@ SequentialRegrantTest >> testAStrangerWokenWhileTheGrantItWaitsForStands [
 		1 to: 20 do: [ :k | stranger cancel ].
 		SequentialRegrantTest isNoted: #strangerDone ].
 	answer := lender value.
-	self assert: #(10 10 10) equals: answer asArray.
+	self assert: #(10 10 10) asArray equals: answer asArray.
 	self assert: 1 equals: (self arrivalsAt: #read0).
 	1 to: 9 do: [ :k | | readers |
 		readers := self arrivalsAt: (#read , k printString) asSymbol.
@@ -899,7 +899,7 @@ SequentialRegrantTest >> testAStrangerCancelledWhileTheEnclosingGrantKeepsItWait
 	stranger cancel.
 	self assert: stranger awaitOutcome isCancelled.
 	Checkpoint reach: #cancelled.
-	self assert: #(0 0) equals: lender value.
+	self assert: #(0 0) asArray equals: lender value.
 	self assert: 2 equals: (self arrivalsAt: #two).
 	self assert: 0 equals: (self arrivalsAt: #strangerDone).
 	self assert: 0 equals: (self arrivalsAt: #familyDoomed)

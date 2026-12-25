@@ -259,7 +259,7 @@ TesseraNodeLoopTest >> testEachEventIsToldAsItHappens [
 	loop telling: [ :each | told add: each ].
 	loop note: #(#leader 2).
 	self assert: told size equals: 1.
-	self assert: (told first copyFrom: 2 to: 3) equals: #(#leader 2).
+	self assert: (told first copyFrom: 2 to: 3) equals: #(#leader 2) asArray.
 	self assert: ((self nodeMain: 2) lineOf: { 512. #ended. 'node-3' utf8Encoded. 'no answer' }) equals: 'tessera node 2 at 512 ms: ended node-3 no answer'.
 	self assert: ((self nodeMain: 2) lineOf: { 9. #trust. 5. 2 }) equals: 'tessera node 2 at 9 ms: trust 5 2'
 ]

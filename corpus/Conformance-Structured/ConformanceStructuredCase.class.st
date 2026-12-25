@@ -38,11 +38,14 @@ ConformanceStructuredCase class >> logEntry: anObject in: aLog [
 
 { #category : #logs }
 ConformanceStructuredCase class >> faultOf: aBlock [
-	"Evaluate aBlock and answer #ok, or the name of the class of the authority, boundary or
-	scope error it signalled as a Symbol (#OwnershipError, #BoundaryViolation, #InvalidCapture,
-	#ScopeStateError, #NoResult, #TransactionEffectError)."
+	"Evaluate aBlock and answer #ok, or the name of the class of the authority, boundary, plan or
+	scope error it signalled as a Symbol (#OwnershipError, #AccessSuspended, #BoundaryViolation,
+	#InvalidCapture, #InvalidArgument, #InvalidFootprint, #BorrowConflict, #RegionSealed,
+	#ScopeStateError, #NoResult, #TransactionEffectError, #InvalidAnswer, #OfferStateError)."
 	^ [ aBlock value. #ok ]
-		on: OwnershipError, BoundaryViolation, InvalidCapture, ScopeStateError, NoResult, TransactionEffectError
+		on: OwnershipError, BoundaryViolation, InvalidCapture, InvalidArgument, InvalidFootprint,
+			BorrowConflict, RegionSealed, ScopeStateError, NoResult, TransactionEffectError,
+			InvalidAnswer, OfferStateError
 		do: [ :e | e return: e class name asSymbol ]
 ]
 
@@ -102,10 +105,10 @@ ConformanceStructuredCase class >> emptyOperationKinds [
 
 { #category : #operations }
 ConformanceStructuredCase class >> describeEmptyResult: anObject [
-	"anObject as a log can hold it: #emptyArray or #nonEmptyArray for an Array — the empty Array
+	"anObject as a log can hold it: #emptyArray or #nonEmptyArray for an array — the empty Array
 	an operation answers may be a fresh, process-owned one, which no shared cell takes —, the
 	object itself otherwise."
-	(anObject isKindOf: Array) ifFalse: [ ^ anObject ].
+	anObject isArray ifFalse: [ ^ anObject ].
 	^ anObject isEmpty ifTrue: [ #emptyArray ] ifFalse: [ #nonEmptyArray ]
 ]
 

@@ -77,7 +77,7 @@ ConformanceTemporaryFootprintTest class >> buildAndLendWith: growth log: aLog [
 		Checkpoint reach: #secondProbeDone.
 		scope join.
 		ConformanceAllocationCase logEntry: (self valueOrFault: [ holder children at: 2 ]) in: aLog.
-		ConformanceAllocationCase logEntry: buffer = #(#a #a #a #b #b #b #builder #builder) in: aLog.
+		ConformanceAllocationCase logEntry: buffer = #(#a #a #a #b #b #b #builder #builder) asArray in: aLog.
 		#built ]
 ]
 
@@ -169,7 +169,7 @@ ConformanceTemporaryFootprintTest >> testRejectedBatchesEstablishNoTemporaryFoot
 			under: (AllocationRequest into: region named: #growth).
 		scope join ].
 	self
-		assert: #(#InvalidFootprint #InvalidFootprint true #InvalidFootprint 0 4 true 4)
+		assert: #(#InvalidFootprint #InvalidFootprint true #InvalidFootprint 0 4 true 4) asArray
 		equals: (self entriesOf: log).
 	self assert: footprints equals: self temporaryFootprints
 ]
@@ -212,7 +212,7 @@ ConformanceTemporaryFootprintTest >> testBuilderAliasDuringRangeBorrow [
 				under: (AllocationRequest into: region named: #growth).
 			scope join ] ].
 	self
-		assert: #(#AccessSuspended #AccessSuspended #AccessSuspended #builder #AccessSuspended #b #AccessSuspended #builder #OwnershipError #OwnershipError #a true)
+		assert: #(#AccessSuspended #AccessSuspended #AccessSuspended #builder #AccessSuspended #b #AccessSuspended #builder #OwnershipError #OwnershipError #a true) asArray
 		equals: (self entriesOf: log)
 ]
 
@@ -239,6 +239,6 @@ ConformanceTemporaryFootprintTest >> testDescendantTemporaryDescriptorsDieWithTh
 			under: (AllocationRequest into: region named: #growth).
 		scope join ].
 	self
-		assert: #(true #consolidated true #InvalidFootprint true #worked)
+		assert: #(true #consolidated true #InvalidFootprint true #worked) asArray
 		equals: (self entriesOf: log)
 ]

@@ -124,8 +124,8 @@ use mt_core::layout::{
     transfer_receiver, well_known_classes,
 };
 use mt_core::{
-    AllocationClass, CheckpointId, ChildIdx, EndpointIdx, ErrorCategory, FaultOperation,
-    InjectionPoint, Oop, Pid, PoolId, Tag, WorkerId,
+    AllocationClass, AttemptId, CheckpointId, ChildIdx, EndpointIdx, ErrorCategory, FaultOperation,
+    InjectionPoint, Oop, Pid, PoolId, ScopeIdx, Tag, WorkerId,
 };
 use mt_heap::{AllocError, AllocRequest, Heap, Roots};
 use mt_ledger::{
@@ -133,12 +133,12 @@ use mt_ledger::{
     Recipient as EndpointRecipient, ResultMode, Settled, WaitList, flags as failure_flags,
 };
 use mt_process::{
-    DropCause, FrameKind, Level0Phase, Level0Ref, Level0State, Level0Table, NativeKind, Process,
-    Termination, WaitReason,
+    DropCause, Failed, FrameKind, Level0Phase, Level0Ref, Level0State, Level0Table, NativeKind,
+    Process, Termination, WaitReason,
 };
 use mt_sched::{IdleKind, IdleOutcome, IdleSetting, Reach, Scheduler, SlotState};
 
-use crate::runtime::{rt_bytes, rt_set_slot, rt_slot, small};
+use crate::runtime::{publish_receiver_slot, rt_bytes, rt_set_slot, rt_slot, small};
 use crate::structured::ResultRule;
 use crate::{Interpreter, Step, VmError};
 
@@ -150,11 +150,21 @@ pub const DRIVER_CHUNK: usize = 16;
 /// `mt_facilities::install` (the encoder lives above this crate): answers `Some(description)`,
 /// a read-only `FailureDescription` allocated with `AllocationClass::Reporting` in the
 /// terminated producer's context, or `None` when only the minimal record can be published
-/// (§27.6.4). `Err` is a broken layout and is treated like `None`. The description names the
+/// (§27.6.4). `Err` is a broken layout and is treated like `None`. What the producer offered at the
+/// signal comes with the exception and becomes the description's lapsed offer (§19.12.11; ADR-041
+/// H.3). The description names the
 /// encoding process as its origin, or the pid given (slice WS-K96: a description made at an
-/// observation, [`Interpreter::exhaustion_description`], names the process that failed).
-pub type FailureEncoder =
-    fn(&mut Interpreter, &mut Heap, &mut Process, Oop, Option<u64>) -> Result<Option<Oop>, VmError>;
+/// observation, [`Interpreter::exhaustion_description`], names the process that failed). With
+/// `true` the exception ended a process whose cancellation was under way, and the description
+/// retains that cancellation (§8.9; slice NF1).
+pub type FailureEncoder = fn(
+    &mut Interpreter,
+    &mut Heap,
+    &mut Process,
+    Failed,
+    Option<u64>,
+    bool,
+) -> Result<Option<Oop>, VmError>;
 
 /// Where a parked settlement resumes (ADR-011 C.3 "Settlement is a resumable native state
 /// machine").
@@ -185,10 +195,7 @@ pub struct PendingSettlement {
 impl PendingSettlement {
     /// Visits the oops the stashed settlement holds.
     pub(crate) fn trace(&mut self, visitor: &mut dyn FnMut(&mut Oop)) {
-        match &mut self.raw {
-            Step::Done(v) | Step::Terminated(Termination::Unhandled(v)) => visitor(v),
-            _ => {}
-        }
+        trace_raw(&mut self.raw, visitor);
         if let SettlePhase::Record(settled) = &mut self.phase {
             let mut payload = settled.payload();
             if payload.is_reference() {
@@ -243,6 +250,14 @@ fn is_family_member(process: &Process) -> bool {
             FrameKind::Native(NativeKind::ChildBoundary { .. })
         )
     })
+}
+
+/// What names the transaction whose family `process` is in: in an attempt its age, else, for a
+/// member between two of its attempts, the scope of its operation.
+fn family_link(process: &Process) -> (Option<AttemptId>, Option<ScopeIdx>) {
+    let member = is_family_member(process).then_some(process.invocation);
+    let scope = member.flatten().map(|(scope, _)| scope);
+    (process.authority.family, scope)
 }
 
 /// How a run ended for the process a host waits on.
@@ -842,8 +857,128 @@ impl<'vm> Executor<'vm> {
         }
     }
 
-    /// One scheduling decision of the loop of ADR-011 A.1.
+    /// One scheduling decision of the loop of ADR-011 A.1. After it the worker runs nothing, which
+    /// it publishes for a transaction that waits to run alone (§16.8.2; `Scheduler::others_rest`).
     fn run_one(&mut self) -> Progress {
+        let progress = self.decide_and_run();
+        self.sched.rest(self.worker);
+        progress
+    }
+
+    /// The transaction whose family `process` is in.
+    fn family_of(&self, process: &Process) -> Option<AttemptId> {
+        self.family_at(family_link(process))
+    }
+
+    /// The transaction [`family_link`] names.
+    fn family_at(&self, (age, scope): (Option<AttemptId>, Option<ScopeIdx>)) -> Option<AttemptId> {
+        age.or_else(|| Some(self.interp.world.family(scope?)?.root.age))
+    }
+
+    /// A transaction runs alone (§16.8.2, stage 2; [`crate::progress`]) and this worker has picked
+    /// `id`: whether it sets it aside until that is over, which it does with everything but the
+    /// transaction's own processes and the drivers of its operations.
+    #[cold]
+    #[inline(never)]
+    fn set_aside(&self, id: Pid) -> bool {
+        let precedence = self.interp.authority.precedence();
+        let family = if Scheduler::is_helper(id) {
+            None
+        } else if Scheduler::is_driver(id) {
+            self.family_at((None, self.sched.driver_scope(id)))
+        } else {
+            self.sched
+                .with_process(id, |process| family_link(process))
+                .and_then(|link| self.family_at(link))
+        };
+        !precedence.is_family(id, family)
+            && self
+                .sched
+                .put_aside(id, || precedence.pauses_ordered().alone())
+    }
+
+    /// Whether the driver `id` of `scope` starts another position after the run of one. That process
+    /// may have ended fatally and have been reported while a transaction began to run alone
+    /// (§16.8.2), so the worker looks as at a pick; the transaction's own drivers go on.
+    fn starts_another(&self, id: Pid, scope: ScopeIdx) -> bool {
+        self.sched.run_on(self.worker);
+        let precedence = self.interp.authority.precedence();
+        !precedence.pauses_ordered().alone()
+            || precedence.is_family(id, self.family_at((None, Some(scope))))
+    }
+
+    /// Nothing was left to pick while a pause or a debt stands (§16.8.2): with no other worker
+    /// running anything either, the transaction that has the token waits for somebody, or the
+    /// processes that are owed steps cannot run; whether that changed anything. Before a deadlock is
+    /// suspected and before the virtual clock jumps: whom it wakes can run.
+    ///
+    /// The look finds a moment in which nothing could run (`Scheduler::nothing_can_run`), and the
+    /// pause or the debt that ends is the one that stood before the look.
+    #[cold]
+    #[inline(never)]
+    fn nothing_runs(&mut self) -> bool {
+        let stands = self.interp.authority.precedence().turn();
+        if !self.sched.nothing_can_run(self.worker) {
+            return false;
+        }
+        let Some(ended) = self.interp.authority.precedence().nothing_runs(stands) else {
+            return false;
+        };
+        self.interp.pause_ended(ended);
+        true
+    }
+
+    /// `process` has run `steps` while a pause or a debt stands (§16.8.2): a process of the
+    /// transaction that has the token spends them of its pause, after the pause they pay the debt.
+    /// Whether the process's run ends here, since a transaction runs alone and it is none of its
+    /// family.
+    #[cold]
+    #[inline(never)]
+    fn account(&self, process: &Process, steps: u64) -> bool {
+        let precedence = self.interp.authority.precedence();
+        if precedence.is_family(Pid(process.pid), self.family_of(process)) {
+            if let Some(ended) = precedence.spend(steps) {
+                self.interp.pause_ended(ended);
+            }
+            return false;
+        }
+        if let Some(next) = precedence.pay(steps) {
+            self.sched.wake(next);
+        }
+        precedence.pauses().alone()
+    }
+
+    /// Parks `process` on `reason` (`Scheduler::park`), the one way to every wait. A process of the
+    /// transaction that has the token gives it back first, unless it waits for its own family: whom
+    /// it waits for may be held back (§16.8.2). A transaction that asked for the token and now
+    /// waits for anything else, a borrow say that was lent once more, gives its place up, so that
+    /// nobody waits behind it for as long as that lasts; it asks again when it comes that far.
+    fn park(&self, pid: Pid, process: Box<Process>, reason: WaitReason) {
+        let precedence = self.interp.authority.precedence();
+        if !precedence.pauses().none() && !reason.is_for_own_family() {
+            if reason != WaitReason::Precedence
+                && let Some(next) = precedence.forget(pid)
+            {
+                self.sched.wake(next);
+            }
+            self.end_pause_of(pid, &process);
+        }
+        let _ = self.sched.park(pid, process, reason);
+    }
+
+    /// `process` is about to wait for somebody outside its family: the pause ends if its transaction
+    /// has the token.
+    fn end_pause_of(&self, pid: Pid, process: &Process) {
+        let precedence = self.interp.authority.precedence();
+        if !precedence.pauses().none()
+            && let Some(ended) = precedence.end_of(pid, self.family_of(process))
+        {
+            self.interp.pause_ended(ended);
+        }
+    }
+
+    /// [`run_one`](Self::run_one)'s decision and the run it leads to.
+    fn decide_and_run(&mut self) -> Progress {
         // Slice WS-K89 (`mt_authority::watch`, "The choke point"): every store of a cell's value
         // that the runs before this one made was announced once the value was visible.
         debug_assert_eq!(
@@ -866,6 +1001,9 @@ impl<'vm> Executor<'vm> {
         // work — one relaxed load unless its state changed, nothing with the trigger off.
         self.sched.note_pick(self.worker, picked.is_some());
         let Some(pid) = picked else {
+            if !self.interp.authority.precedence().pauses().none() && self.nothing_runs() {
+                return Progress::Ran(0);
+            }
             if self.pool_worker {
                 self.idle_wait();
                 return Progress::Idle;
@@ -900,6 +1038,12 @@ impl<'vm> Executor<'vm> {
             self.idle_wait();
             return Progress::Idle;
         };
+        // §16.8.2: the run is published before the look at the pause, so that a transaction that
+        // begins to run alone sees this worker or is seen by it.
+        self.sched.begin_run(self.worker);
+        if self.interp.authority.precedence().pauses_ordered().alone() && self.set_aside(pid) {
+            return Progress::Ran(0);
+        }
         // ADR-022 C.3, C.4 (slice WS-L1.1): a helper entry's id lies beyond the drivers' too, so
         // it is told first.
         if Scheduler::is_helper(pid) {
@@ -925,7 +1069,7 @@ impl<'vm> Executor<'vm> {
                 && self.sched.holds_at_checkpoint(pid, id)
             {
                 self.interp.world.stash_settlement(pid.0, pending);
-                let _ = self.sched.park(pid, process, WaitReason::Checkpoint(id));
+                self.park(pid, process, WaitReason::Checkpoint(id));
                 return Progress::Ran(0);
             }
             // A settlement released from a checkpoint hold, or one parked for another reason
@@ -940,12 +1084,23 @@ impl<'vm> Executor<'vm> {
         if let Some(WaitReason::Checkpoint(_) | WaitReason::Turn(_)) = process.last_wait
             && let Some(reason) = self.waits_on(pid, &mut process)
         {
-            let _ = self.sched.park(pid, process, reason);
+            self.park(pid, process, reason);
             return Progress::Ran(0);
         }
         if let Some(idx) = process.child
             && !process.marked_running
         {
+            // The start of a task-scope child's body is a cancellation point (§8.2, §10.5): a fork
+            // whose scope carries the scope-cancellation condition by now settles cancelled, its
+            // body not begun. Only a fork is a child with a shared word; an independent child's
+            // first cancellation point stays its first send.
+            if process.cancel.is_sticky()
+                && let Some(step) = crate::exec::safepoint(self.interp, self.heap, &mut process)
+            {
+                self.end_run(pid, process, step);
+                self.ran = Some(pid);
+                return Progress::Ran(0);
+            }
             self.interp.ledger.mark_running(idx);
             process.marked_running = true;
         }
@@ -980,8 +1135,8 @@ impl<'vm> Executor<'vm> {
     /// or not — the step delivers it; a masked one's step runs too, and where it does not come
     /// back to the checkpoint the hold ends there, as before —, its transaction's doom and its own
     /// turn (`Interpreter::family_calls`). The look is made once for each wake: `last_wait` is
-    /// consumed by a look that lets the step run, but for a join's step, which reads it itself
-    /// (`resume_join_hold`, `run_acceptor`).
+    /// consumed by a look that lets the step run, but for the step of a join or of an offer's wait,
+    /// which reads it itself (`resume_join_hold`, `run_acceptor`, `step_offer_wait`).
     #[cold]
     #[inline(never)]
     fn waits_on(&self, pid: Pid, process: &mut Process) -> Option<WaitReason> {
@@ -999,7 +1154,11 @@ impl<'vm> Executor<'vm> {
         let joins = process.frames.last().is_some_and(|frame| {
             matches!(
                 frame.kind,
-                FrameKind::Native(NativeKind::StructuredJoin { .. } | NativeKind::ScopeExit { .. })
+                FrameKind::Native(
+                    NativeKind::StructuredJoin { .. }
+                        | NativeKind::ScopeExit { .. }
+                        | NativeKind::OfferWait { .. }
+                )
             )
         });
         if !joins {
@@ -1091,7 +1250,10 @@ impl<'vm> Executor<'vm> {
             // addition per quantum — counted where the heap's clock is steps, the reference
             // executor's (`HeapConfig::clock`); nothing otherwise.
             self.heap.add_steps(process.steps.saturating_sub(start));
-            if step == Step::Yield && self.heap.attention() == 0 {
+            // §16.8.2: one relaxed load for each quantum while no pause and no debt stand.
+            let stops = !self.interp.authority.precedence().pauses().none()
+                && self.account(process, process.steps.saturating_sub(start));
+            if step == Step::Yield && !stops && self.heap.attention() == 0 {
                 // Slice WS-J6b: the scaled quantum's next sub-quantum, without the scheduler,
                 // where this one spent its budget — a `processYield` spends fewer steps and goes
                 // to the run-on test below, as does the scaled quantum's end; a yield on or after
@@ -1152,7 +1314,7 @@ impl<'vm> Executor<'vm> {
                 {
                     self.sched.prefer(producer);
                 }
-                let _ = self.sched.park(pid, process, reason);
+                self.park(pid, process, reason);
             }
             raw @ (Step::Done(_) | Step::Terminated(_) | Step::Error(_)) => {
                 self.settle(pid, process, raw);
@@ -1564,7 +1726,7 @@ impl<'vm> Executor<'vm> {
         let takes_authority = self.interp.takes_authority(self.heap, scope);
         let mut anchor = Process::new(0, Oop::NULL, mt_authority::AuthorityContext::unbound(0));
         let started = if parallel {
-            self.run_claimed(&mut anchor, scope, &claimed[..n], takes_authority)
+            self.run_claimed(id, &mut anchor, scope, &claimed[..n], takes_authority)
         } else {
             self.interp
                 .materialise_claimed(
@@ -1579,9 +1741,10 @@ impl<'vm> Executor<'vm> {
         let ran = match started {
             Ok(ran) => ran,
             Err(error) => {
-                self.interp.host_mut().report_unhandled(&format!(
-                    "an invocation of a structured operation could not start: {error}"
-                ));
+                let report =
+                    format!("an invocation of a structured operation could not start: {error}");
+                self.interp
+                    .in_operating_system(|interp| interp.host_mut().report_unhandled(&report));
                 n as u64
             }
         };
@@ -1630,9 +1793,10 @@ impl<'vm> Executor<'vm> {
                 Ok(Some(child)) => child,
                 Ok(None) => continue,
                 Err(error) => {
-                    self.interp.host_mut().report_unhandled(&format!(
-                        "an invocation of a structured operation could not start: {error}"
-                    ));
+                    let report =
+                        format!("an invocation of a structured operation could not start: {error}");
+                    self.interp
+                        .in_operating_system(|interp| interp.host_mut().report_unhandled(&report));
                     break;
                 }
             };
@@ -1650,7 +1814,7 @@ impl<'vm> Executor<'vm> {
                 Step::Parked(_) | Step::Done(_) | Step::Terminated(_) | Step::Error(_)
             );
             self.end_run(pid, process, step);
-            if !goes_on {
+            if !goes_on || !self.starts_another(id, scope) {
                 break;
             }
         }
@@ -1667,10 +1831,12 @@ impl<'vm> Executor<'vm> {
     /// scheduled process — requeued, or parked in its slot — and the positions still claimed
     /// are materialised at once as processes runnable on this worker, where thieves may take
     /// them (G.1): no claimed position waits behind an invocation that waits or spins (§27.4).
+    /// So are they when a transaction runs alone by now ([`starts_another`](Self::starts_another)).
     /// Answers the steps run; a fault settles the rest of the claim cancelled
     /// (`Interpreter::materialise_claimed`).
     fn run_claimed(
         &mut self,
+        id: Pid,
         anchor: &mut Process,
         scope: mt_core::ScopeIdx,
         claimed: &[u32],
@@ -1705,7 +1871,7 @@ impl<'vm> Executor<'vm> {
             ran += process.steps.saturating_sub(before);
             let settled = matches!(step, Step::Done(_) | Step::Terminated(_) | Step::Error(_));
             self.end_run(pid, process, step);
-            if !settled {
+            if !settled || !self.starts_another(id, scope) {
                 self.interp.materialise_claimed(
                     self.heap,
                     anchor,
@@ -1737,13 +1903,30 @@ impl<'vm> Executor<'vm> {
         if let Step::Error(error) = raw
             && !process.hosted
         {
+            // §16.8.2: the report waits for its reader, who may be held back.
+            self.end_pause_of(pid, &process);
             let report = self.fatal_report(&process, &error);
             self.interp.in_host(self.heap, &mut process, |host| {
                 host.report_unhandled(&report);
             });
         }
+        // §16.8.2: a transaction may have begun to run alone during the report. The settlement is not
+        // set aside: the process's creator and its siblings learn of its end now (§10.5). It can
+        // discard one attempt of the transaction, whose next one waits for this run. After a second
+        // report, those further down, the worker may count as away again: no version may change
+        // from there on.
+        self.sched.run_on(self.worker);
+        let precedence = self.interp.authority.precedence();
+        if matches!(raw, Step::Error(_))
+            && precedence.pauses_ordered().alone()
+            && !precedence.is_family(pid, self.family_of(&process))
+        {
+            precedence.fatal_end();
+        }
         self.interp
             .end_attempt_at_settlement(self.heap, &mut process);
+        // §16.8.2: a token the process still has, or waits for, goes back.
+        self.interp.settle_precedence(pid);
         // ADR-022 C.8 (slice WS-L1.1): a process that ends with live speculative attempts drops
         // them; its table goes with it after the last helper's hand-back.
         self.interp.level0_end(self.heap, &mut process);
@@ -1758,6 +1941,7 @@ impl<'vm> Executor<'vm> {
         // (ADR-019 I.2): settlement does not unwind it, so its access frames' hooks run here and
         // the turn passes to the next one. Nothing while no access of the process ever queued.
         process.leave_access_waits();
+        self.interp.discard_offer_wait(&process);
         self.settle_from(pid, process, raw, SettlePhase::Assemble);
     }
 
@@ -1846,9 +2030,8 @@ impl<'vm> Executor<'vm> {
         if !self.heap.low_latency() {
             return;
         }
-        if let Step::Done(v) | Step::Terminated(Termination::Unhandled(v)) = raw {
-            self.heap.local_escape(v);
-        }
+        let mut raw = raw;
+        trace_raw(&mut raw, &mut |oop| self.heap.local_escape(*oop));
         self.interp.local_end_of(self.heap, process);
     }
 
@@ -1869,7 +2052,7 @@ impl<'vm> Executor<'vm> {
                             hold: None,
                         },
                     );
-                    let _ = self.sched.park(pid, process, reason);
+                    self.park(pid, process, reason);
                     return;
                 }
                 SettlePhase::Assemble
@@ -1909,7 +2092,7 @@ impl<'vm> Executor<'vm> {
                         hold: None,
                     },
                 );
-                let _ = self.sched.park(pid, process, reason);
+                self.park(pid, process, reason);
                 return;
             }
             process.child = None;
@@ -1919,33 +2102,21 @@ impl<'vm> Executor<'vm> {
             self.sched.forget_settled(pid);
             return;
         }
-        // The raw outcome's oop is rooted across the allocations of result assembly.
+        // The raw outcome's oops are rooted across the allocations of result assembly.
+        let mut raw = raw;
         let mark = self.interp.scratch.len();
-        let rooted = match raw {
-            Step::Done(v) | Step::Terminated(Termination::Unhandled(v)) => {
-                self.interp.scratch.push(v);
-                true
-            }
-            _ => false,
-        };
+        trace_raw(&mut raw, &mut |oop| self.interp.scratch.push(*oop));
         let assembled = match phase {
             SettlePhase::Record(settled) => Assembled::Settled(settled),
             SettlePhase::Assemble | SettlePhase::Structured => {
                 self.assemble(pid, &mut process, &raw)
             }
         };
-        let raw = if rooted {
-            let v = self.interp.scratch[mark];
-            match raw {
-                Step::Done(_) => Step::Done(v),
-                Step::Terminated(Termination::Unhandled(_)) => {
-                    Step::Terminated(Termination::Unhandled(v))
-                }
-                other => other,
-            }
-        } else {
-            raw
-        };
+        let mut rooted = mark;
+        trace_raw(&mut raw, &mut |oop| {
+            *oop = self.interp.scratch[rooted];
+            rooted += 1;
+        });
         self.interp.scratch.truncate(mark);
         let settled = match assembled {
             Assembled::Settled(settled) => settled,
@@ -1961,7 +2132,7 @@ impl<'vm> Executor<'vm> {
                 // A wake that arrived meanwhile makes the process runnable again at once; the
                 // loop then resumes the settlement from the stash — or, while the hold is not
                 // released, parks it again there (`run_one`; slice WS-K28).
-                let _ = self.sched.park(pid, process, WaitReason::Checkpoint(id));
+                self.park(pid, process, WaitReason::Checkpoint(id));
                 return;
             }
         };
@@ -1991,6 +2162,8 @@ impl<'vm> Executor<'vm> {
         let settled = with_payload(settled, self.interp.scratch[mark]);
         let raw = with_raw_oop(raw, self.interp.scratch[mark + 1]);
         self.interp.scratch.truncate(mark);
+        // §19.12.10: nobody will answer the offers of the children this process supervises.
+        self.interp.close_channels_of(pid);
         let turn = process.turn.zip(process.child);
         let mut ready = None;
         if let Some(idx) = process.child {
@@ -2001,7 +2174,8 @@ impl<'vm> Executor<'vm> {
             // invoker reaches what survives once the outcome is visible.
             self.interp.end_default_lease(&process);
             if let Some(default) = process.authority.default {
-                self.interp.end_default_group(default.region, default.lease);
+                self.interp
+                    .end_default_group(default.region, default.lease, false);
             }
             self.pass_lease_returned(pid, &lease_pass);
             self.return_unspent_credit(&mut process);
@@ -2014,6 +2188,16 @@ impl<'vm> Executor<'vm> {
             let interp: &Interpreter = self.interp;
             let heap: &mut Heap = self.heap;
             let sched = &self.sched;
+            if let Some((scope, position)) = fork
+                && !matches!(settled, Settled::Succeeded(_))
+            {
+                // §10.5: the scope carries the scope-cancellation condition before the outcome
+                // that establishes it becomes visible. An owner on another worker that has read
+                // the outcome forks into a cancelled scope.
+                ledger.cancel_for_member(scope, position, |pid| {
+                    sched.wake(pid);
+                });
+            }
             ledger.settle_child(
                 idx,
                 settled,
@@ -2058,9 +2242,9 @@ impl<'vm> Executor<'vm> {
                 self.interp
                     .materialise_ready(self.heap, &mut process, scope, takes_authority)
             {
+                let report = format!("a reduction step could not start: {error}");
                 self.interp
-                    .host_mut()
-                    .report_unhandled(&format!("a reduction step could not start: {error}"));
+                    .in_operating_system(|interp| interp.host_mut().report_unhandled(&report));
             }
         }
         process.child = None;
@@ -2111,9 +2295,9 @@ impl<'vm> Executor<'vm> {
                     self.interp
                         .finish_turn(self.heap, &mut process, turn, idx, failure)
                 {
+                    let report = format!("actor turn end failed: {error}");
                     self.interp
-                        .host_mut()
-                        .report_unhandled(&format!("actor turn end failed: {error}"));
+                        .in_operating_system(|interp| interp.host_mut().report_unhandled(&report));
                 }
             }
             let raw = with_raw_oop(raw, self.interp.scratch[mark]);
@@ -2197,10 +2381,18 @@ impl<'vm> Executor<'vm> {
                 },
                 ResultMode::Transfer(ep) => self.assemble_transfer(pid, process, v, ep),
             },
-            Step::Terminated(Termination::Unhandled(exception)) => {
-                let minimal = MinimalFailure::new(Reason::EncodingExhaustion, origin)
+            Step::Terminated(Termination::Unhandled(failed)) => {
+                let mut minimal = MinimalFailure::new(Reason::EncodingExhaustion, origin)
                     .with_flag(failure_flags::DETAIL_OMITTED);
-                Assembled::Settled(self.encode_failure(process, exception, minimal))
+                // §8.9: the failure took the place of the process's cancellation and retains it.
+                if process.cancel.is_under_way() {
+                    minimal = minimal.with_flag(failure_flags::CANCEL_INCORPORATED);
+                }
+                // §27.6.4: a record without a description says that an offer is missing.
+                if !failed.offer.is_null() {
+                    minimal = minimal.with_flag(failure_flags::OFFER_OMITTED);
+                }
+                Assembled::Settled(self.encode_failure(process, failed, minimal))
             }
             Step::Terminated(Termination::Cancelled) => {
                 Assembled::Settled(self.cancellation_description(process))
@@ -2223,23 +2415,26 @@ impl<'vm> Executor<'vm> {
         }
     }
 
-    /// Encodes `exception` through the installed encoder (F.2) into `Failed(description)`;
+    /// Encodes `failed` through the installed encoder (F.2) into `Failed(description)`;
     /// `Failed(NULL, minimal)` when it cannot allocate; the exception's class object without an
     /// encoder (the slice-1 stand-in).
     fn encode_failure(
         &mut self,
         process: &mut Process,
-        exception: Oop,
+        failed: Failed,
         minimal: MinimalFailure,
     ) -> Settled {
+        let cancelled = process.cancel.is_under_way();
         match self.interp.failure_encoder {
-            Some(encode) => match encode(self.interp, self.heap, process, exception, None) {
-                Ok(Some(description)) => Settled::Failed(description, minimal),
-                Ok(None) | Err(_) => Settled::Failed(Oop::NULL, minimal),
-            },
+            Some(encode) => {
+                match encode(self.interp, self.heap, process, failed, None, cancelled) {
+                    Ok(Some(description)) => Settled::Failed(description, minimal),
+                    Ok(None) | Err(_) => Settled::Failed(Oop::NULL, minimal),
+                }
+            }
             None => Settled::Failed(
                 self.interp
-                    .class_of(self.heap, exception)
+                    .class_of(self.heap, failed.exception)
                     .unwrap_or(Oop::NULL),
                 minimal,
             ),
@@ -2268,7 +2463,7 @@ impl<'vm> Executor<'vm> {
             .interp
             .new_exception(self.heap, process, class, message)
         {
-            Ok(exception) => self.encode_failure(process, exception, minimal),
+            Ok(exception) => self.encode_failure(process, exception.into(), minimal),
             Err(_) => Settled::Failed(self.class_object_of_well_known(position), minimal),
         }
     }
@@ -2309,11 +2504,12 @@ impl<'vm> Executor<'vm> {
         else {
             return Settled::Cancelled(fallback);
         };
-        let Ok(tag) = self.interp.reporting_tag(process) else {
+        let Ok(tag) = self.interp.runtime_tag(process) else {
             return Settled::Cancelled(fallback);
         };
         let request = AllocRequest::pointers(class, cancellation_description::SLOT_COUNT)
             .with_tag(tag)
+            .for_runtime()
             .in_class(AllocationClass::Reporting);
         let mut roots: [&mut dyn Roots; 1] = [process];
         match self.interp.alloc_rooted(self.heap, &mut roots, request) {
@@ -2508,7 +2704,7 @@ impl<'vm> Executor<'vm> {
                 } else {
                     symbols.ready
                 };
-                let _ = rt_set_slot(heap, r.handle, transfer_receiver::STATE, state);
+                publish_receiver_slot(heap, r.handle, transfer_receiver::STATE, state);
             }
             let waiters = std::mem::take(&mut r.waiters);
             let reach =
@@ -2612,9 +2808,12 @@ impl<'vm> Executor<'vm> {
     /// endpoint bound to `pid` is abandoned; a `Ready` unit goes to managed discard (§4.20.1:
     /// authority revoked forever, counted in `ledgerCounts`); records whose producer has taken
     /// its endpoint step or settled are freed, the others stay for the late offer and the
-    /// producer's endpoint step frees them (`settle_endpoint`; slice WS-K11).
+    /// producer's endpoint step frees them (`settle_endpoint`; slice WS-K11). A producer that has
+    /// not published is asked to cancel and woken, as an explicit `abandon` does (§4.20.2; ADR-041
+    /// K); this settlement does not wait for it.
     fn abandon_endpoints_of(&mut self, pid: Pid, process: &mut Process) {
         let ledger = Arc::clone(&self.interp.ledger);
+        let sched = Arc::clone(&self.sched);
         let symbols = self.interp.outcome_symbols;
         let nil = self.interp.nil;
         let heap: &mut Heap = self.heap;
@@ -2630,8 +2829,8 @@ impl<'vm> Executor<'vm> {
                     } else {
                         symbols.abandoned
                     };
-                    let _ = rt_set_slot(heap, record.handle, transfer_receiver::STATE, state);
-                    let _ = rt_set_slot(heap, record.handle, transfer_receiver::ENDPOINT, nil);
+                    publish_receiver_slot(heap, record.handle, transfer_receiver::STATE, state);
+                    publish_receiver_slot(heap, record.handle, transfer_receiver::ENDPOINT, nil);
                 }
                 if was_ready
                     && let (Some(region), Some(unit)) = (record.region, record.unit)
@@ -2641,6 +2840,9 @@ impl<'vm> Executor<'vm> {
                     discarded = true;
                 }
                 record.root = Oop::NULL;
+            },
+            |producer| {
+                sched.wake(producer);
             },
         );
         if discarded {
@@ -2666,20 +2868,32 @@ pub(crate) fn out_of_memory(origin: u64) -> MinimalFailure {
         .with_flag(failure_flags::OUT_OF_MEMORY)
 }
 
-/// The oop a raw outcome carries (`Oop::NULL` when none).
+/// Visits the oops a raw outcome carries, the same ones in the same order each time: the value, or
+/// the exception and what was offered at its signal.
+pub(crate) fn trace_raw(raw: &mut Step, visitor: &mut dyn FnMut(&mut Oop)) {
+    match raw {
+        Step::Done(value) => visitor(value),
+        Step::Terminated(Termination::Unhandled(failed)) => failed.trace(visitor),
+        _ => {}
+    }
+}
+
+/// The value or the exception a raw outcome carries (`Oop::NULL` when none).
 fn raw_oop(raw: &Step) -> Oop {
     match raw {
-        Step::Done(v) | Step::Terminated(Termination::Unhandled(v)) => *v,
+        Step::Done(v) => *v,
+        Step::Terminated(Termination::Unhandled(failed)) => failed.exception,
         _ => Oop::NULL,
     }
 }
 
-/// `raw` with its oop replaced by `oop` (after a GC point relocated it).
+/// `raw` with its oop replaced by `oop` (after a GC point relocated it). An offer goes with it: the
+/// settled outcome's description has it.
 fn with_raw_oop(raw: Step, oop: Oop) -> Step {
     match raw {
         Step::Done(_) => Step::Done(oop),
         Step::Terminated(Termination::Unhandled(_)) => {
-            Step::Terminated(Termination::Unhandled(oop))
+            Step::Terminated(Termination::Unhandled(oop.into()))
         }
         other => other,
     }
@@ -2739,7 +2953,7 @@ impl Interpreter {
         };
         // The description names the process that ran out, not this one.
         let origin = (minimal.origin != 0).then_some(minimal.origin);
-        let description = match encode(self, heap, process, exception, origin) {
+        let description = match encode(self, heap, process, exception.into(), origin, false) {
             Ok(Some(description)) => description,
             Ok(None) | Err(VmError::Allocation(_)) => return Ok(None),
             Err(error) => return Err(error),
@@ -2777,6 +2991,7 @@ impl Interpreter {
             symbols.future
         };
         rt_set_slot(heap, handle, future_object::KIND, or_nil(kind))?;
+        rt_set_slot(heap, handle, future_object::SUPERVISOR, nil)?;
         Ok(handle)
     }
 
@@ -2857,10 +3072,12 @@ impl Interpreter {
     /// endpoint `ep` to `Failed` or `Cancelled` with the description as its `RESULT` — and, for a
     /// packed minimal record, its origin as `ORIGIN` (ADR-018 A.1; `producer` is the origin of a
     /// packed cancellation) — and answers the claimers it took off the record, for the caller to
-    /// wake (§4.19.3); a terminal endpoint's handle loses its `ENDPOINT`. The executor's
+    /// wake (§4.19.3); a terminal endpoint's handle loses its `ENDPOINT`, last of all
+    /// ([`publish_receiver_slot`]). The executor's
     /// settlement takes it, and since slice WS-K12 (ADR-028 O.4 item 4) so does the refusal of a
     /// transfer-mode child's materialisation (`childCreate`'s `AfterChildAcceptance` check), which
-    /// left the endpoint `Pending` until its recipient terminated.
+    /// left the endpoint `Pending` until its recipient terminated. A request that settles without a
+    /// turn takes it through `end_endpoint`.
     pub(crate) fn take_endpoint_step(
         &self,
         heap: &mut Heap,
@@ -2887,14 +3104,14 @@ impl Interpreter {
                     if r.handle.is_reference() {
                         let state = symbols.endpoint_state(state);
                         let state = if state.is_null() { nil } else { state };
-                        let _ = rt_set_slot(heap, r.handle, transfer_receiver::STATE, state);
                         let _ = rt_set_slot(heap, r.handle, transfer_receiver::RESULT, payload);
                         let _ = rt_set_slot(heap, r.handle, transfer_receiver::ORIGIN, origin);
+                        publish_receiver_slot(heap, r.handle, transfer_receiver::STATE, state);
                     }
                     waiters = Some(std::mem::take(&mut r.waiters));
                 }
                 if r.state().is_terminal() && r.handle.is_reference() {
-                    let _ = rt_set_slot(heap, r.handle, transfer_receiver::ENDPOINT, nil);
+                    publish_receiver_slot(heap, r.handle, transfer_receiver::ENDPOINT, nil);
                 }
                 waiters
             })

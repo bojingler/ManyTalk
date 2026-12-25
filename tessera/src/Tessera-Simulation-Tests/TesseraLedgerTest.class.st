@@ -86,7 +86,7 @@ TesseraLedgerTest >> testTicksDoubleFromWhenWaitingBegins [
 	self assert: ticks size equals: 8.
 	self assert: (ticks collect: [ :each | each at: 2 ]) asSet size equals: 1.
 	gaps := (2 to: ticks size) collect: [ :i | ((ticks at: i) at: 4) - ((ticks at: i - 1) at: 4) ].
-	self assert: gaps asArray equals: #(100000 100000 200000 400000 800000 1600000 3200000).
+	self assert: gaps asArray equals: #(100000 100000 200000 400000 800000 1600000 3200000) asArray.
 	self assert: (ticks allSatisfy: [ :each | (each at: 3) < (each at: 1) ])
 ]
 

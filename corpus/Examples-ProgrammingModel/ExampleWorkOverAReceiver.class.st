@@ -52,7 +52,7 @@ ExampleWorkOverAReceiver >> testBindTheValuesFirst [
 	| savings |
 	savings := ExampleSavings balance: 1000 rate: 5.
 	self assert: 100 equals: (savings interestInBackgroundFor: 2) value.
-	self assert: #() equals: (Compiler warningsFor: '| amount | amount := balance. [ amount * 2 ] future' for: savings)
+	self assert: #() asArray equals: (Compiler warningsFor: '| amount | amount := balance. [ amount * 2 ] future' for: savings)
 ]
 
 { #category : #examples }
@@ -74,6 +74,6 @@ ExampleWorkOverAReceiver >> testLendTheStateToStructuredWork [
 	region := OwnedRegion create.
 	savings := region allocateDuring: [ ExampleSavings balance: 1000 rate: 5 ].
 	self
-		assert: #(50 100 150)
+		assert: #(50 100 150) asArray
 		equals: (savings interestsFor: #(1 2 3) under: (BorrowRequest readOnly: region control wholeRegionFootprint))
 ]

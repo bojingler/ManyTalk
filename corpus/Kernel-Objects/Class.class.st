@@ -42,7 +42,10 @@ in the class-side initialize, beside each):
   computed once at initialisation — the default; reading it costs nothing;
 - once ('once Default := [ self new ]'; Default := WriteOnce rule: [ self new ]): a value computed
   lazily, the first time it is read, and never changed; the rule runs in the reading process
-  (ADR-019 K.1), the first store wins;
+  (ADR-019 K.1), does no more than a transaction may (§4.9.5), and the first store wins;
+- once without a rule ('once Settings'; Settings := WriteOnce new): a value the program stores once,
+  because computing it has an external effect; a read before that signals UnboundBinding, and
+  classVarIsBound: asks without one;
 - var ('var Hits'): a shared cell with a named writer — a counter, a setting several processes
   read —, each access one shared access, a compound update atomic only inside a transaction;
 - local ('local Cache := [ Dictionary new ]'; Cache := ProcessLocal fresh: [ Dictionary new ]): a

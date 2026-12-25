@@ -1,11 +1,11 @@
 "I am the contract test of ADR-010: the assertions every Iterable of both roots (Iterable in the
 identity branch, ValueSequence in the value branch) must pass, written once against fixture
 hooks. The hooks are newIterable (a fresh receiver holding exactly elements), elements (the
-expected elements as a literal Array), isOrdered (whether do: must supply them in that order),
+expected elements as a LiteralArray), isOrdered (whether do: must supply them in that order),
 fixtureKind (#collection for the two repeatable tiers, #stream for the consuming one, #generator
 for the consuming Generator that is not a Stream), absentElement, collectBlock and selectBlock
 (domain-appropriate blocks: numbers by default, Characters for the text fixtures). I am concrete:
-my own fixture is the read-only literal Array, the reference collection, so the runner never
+my own fixture is an array literal, the reference collection, so the runner never
 meets an abstract test without a fixture; OrderedCollectionIterableTest, SetIterableTest,
 DictionaryIterableTest, IntervalIterableTest, StringIterableTest, SymbolIterableTest,
 ByteArrayIterableTest, ReadStreamIterableTest, ReadWriteStreamIterableTest,
@@ -26,13 +26,13 @@ Class {
 { #category : #fixture }
 IterableContractTest >> newIterable [
 	"A fresh receiver under test holding exactly my elements, in that order when isOrdered.
-	Here the read-only literal Array itself, which is repeatable by construction."
+	Here the array literal itself, which is repeatable by construction."
 	^ self elements
 ]
 
 { #category : #fixture }
 IterableContractTest >> elements [
-	"The expected elements as a read-only literal Array; distinct, so the hashed fixtures hold
+	"The expected elements as an array literal; distinct, so the hashed fixtures hold
 	them all."
 	^ #(3 1 4 5 9)
 ]
@@ -95,8 +95,8 @@ IterableContractTest >> assertElementsOf: anIterable are: anArray [
 	"do: on anIterable supplies exactly anArray: in order for an ordered fixture, as a
 	multiset otherwise."
 	self isOrdered
-		ifTrue: [ self assert: anArray equals: (self elementsOf: anIterable) ]
-		ifFalse: [ self assert: anArray sorted equals: (self elementsOf: anIterable) sorted ]
+		ifTrue: [ self assert: anArray asArray equals: (self elementsOf: anIterable) ]
+		ifFalse: [ self assert: anArray asArray sorted equals: (self elementsOf: anIterable) sorted ]
 ]
 
 { #category : #private }
@@ -234,7 +234,7 @@ IterableContractTest >> testRepeatability [
 	second := self elementsOf: iterable.
 	self isConsuming
 		ifTrue: [
-			self assert: #() equals: second.
+			self assert: #() asArray equals: second.
 			self assert: iterable atEnd ]
 		ifFalse: [ self assert: first equals: second ]
 ]

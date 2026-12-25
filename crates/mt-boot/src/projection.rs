@@ -29,9 +29,10 @@ use mt_syntax::tonel::ExportProjectionDecl;
 pub use mt_core::layout::exception_escape_schema::REPRESENTATION_KINDS;
 
 /// The limits a projection may declare, with their inclusive ranges: `#depth` (levels of nested
-/// descriptions; the encoder recurses natively and a description re-crossing a boundary is
-/// walked within `MAX_DEPTH` 64), `#nodes` (descriptions and encoded values), `#bytes` (text
-/// and bytes copied into descriptions), `#sequenceLength` (elements of one sequence).
+/// descriptions; the encoder recurses natively), `#nodes` (descriptions, encoded fields and
+/// elements, and the fields of the distinct values among them), `#bytes` (the contents of the
+/// distinct texts, byte sequences, characters and numbers, a number's bits eight to a byte; §1.4),
+/// `#sequenceLength` (elements of one sequence).
 pub const PROJECTION_LIMITS: [(&str, i64, i64); 4] = [
     ("depth", 1, 64),
     ("nodes", 1, 1 << 20),

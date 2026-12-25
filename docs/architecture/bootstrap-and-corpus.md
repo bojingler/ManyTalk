@@ -6,7 +6,7 @@
 `crates/mt-interp/src/subclasses.rs` · `corpus/Kernel-Objects` · `corpus/Kernel-Collections` ·
 `corpus/Kernel-Numbers` · `corpus/Kernel-Text` · `corpus/Kernel-Exceptions` ·
 `corpus/Kernel-Closures` · `corpus/Kernel-Values` · `corpus/System` · `corpus/SUnit` ·
-`tools/baseline_check.py`
+`tools/baseline_check.py` · `tools/literal_arrays.py`
 
 The image is built from the corpus's Tonel sources in three phases: Rust lowering, an in-image boot
 that runs the corpus's own initialisation, and self-hosting, reached as the in-image compiler and
@@ -70,12 +70,28 @@ The corpus is ManyTalk-native rather than an import of a standard library:
 - classic behaviour the kernel deliberately lacks is logged in `docs/compatibility-plan.md` for a
   deferred compatibility parcel rather than built into the kernel.
 
+## Array literals and Arrays
+
+`#( … )` is a `LiteralArray` (Kernel-Collections), a value below `ValueSequence`; `Array` stays the
+mutable identity collection (§1.11; ADR-042). The two share the reading protocol, since both roots
+have it (ADR-010), and never compare equal.
+
+- **Between them:** `asArray` answers a new mutable Array, `asLiteralArray` the literal with the same
+  elements or `ValueConstructionError`. Derived sequences (`collect:`, `,`, `copyFrom:to:`) are Arrays.
+- **`isArray`** is the question for "an array of either kind", in the corpus as in the primitives that
+  take an Array of arguments, names or specifications (`Interpreter::is_array`). Primitives that write
+  into their argument ask for `Array`.
+- **A method answers one kind** where its answer is compared: the package manager's classification
+  compares a header's lists with a class's, so each of them is an `Array`, the empty one too.
+- **`tools/literal_arrays.py`** finds the comparisons a literal takes part in and converts the
+  assertions from what the tests saw (ADR-042 G).
+
 ## The library's everyday protocol
 
 Three primitives serve selectors the corpus cannot write alone (WS-L1a; D174;
-`docs/library-audit.md`, L1a), and a fourth is `copy`'s test for a shared receiver (WS-K72; D178;
-"Copies" under the shared regions). They are appended at the end of the table, so that no row's
-index moves.
+`docs/library-audit.md`, L1a), a fourth is `copy`'s test for a shared receiver (WS-K72; D178;
+"Copies" under the shared regions), and a fifth rounds an exact number. They are appended at the
+end of the table, so that no row's index moves.
 
 - **`objectIsInRegion`** (WS-K75; D180), `Object >> basicIsInRegion`, answers whether an object
   is an identity object whose tag names a region's subdivision — the caller's, another
@@ -97,6 +113,14 @@ index moves.
   are dropped and their cleanups run; the `HandlerRun` frame is popped without a value, its
   handler armed again by `prune_handlers`; the replacement's signal block is invoked over the
   waiting `signal`, whose value becomes the block's.
+- **`numberAsFloat`**, `Fraction >> asFloat` and `ScaledDecimal >> asFloat`, answers the nearest
+  Float to the exact value (`mt_values::Number::to_f64`). The quotient of the two parts' Floats, the
+  method before it, is rounded three times, and is no number when both parts are out of range. The
+  runtime's conversion rounds once: it divides to 55 bits, or to a quarter of the least subnormal,
+  and keeps a remainder in the last bit.
+- **An exception that no handler is handling** (`Process::find_handler`) has no signal to act on:
+  the completions, `outer`, `pass` and `isNested` signal `CannotReturn` where they are sent (§5.5.6;
+  `Exception >> signalNotActive:`).
 
 `Random` (xoshiro128**, SmallInteger arithmetic only) binds `entropyBytes` itself;
 `schedulerSeed` answers a LargeInteger past the SmallIntegers.
@@ -242,8 +266,8 @@ connections' seven (H7, H8) join `Web-Server`'s, whose `trustVerify` alone is pu
 column
 ([part 4](processes-and-scheduler.md#system-services-and-the-web-listener-as-actors)).
 `CleanBlockError`, `DeepCopyRefused` and `RemoteRouteMissing` have typed escape schemas, so each
-crosses a transaction's boundary as itself. Runtime layout version 13 is the stand-in's; the image
-format and bytecode versions stay 1 and 2.
+crosses a transaction's boundary as itself. Runtime layout version 15 is the stand-in's; the image
+format and the bytecode version are `main`'s, 3 and 2.
 
 ## Defining classes at run time
 

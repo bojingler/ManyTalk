@@ -16,6 +16,20 @@ ValueSequence >> parallelCollect: aBlock under: aPlan [
 ]
 
 { #category : #'*Kernel-Structured' }
+ValueSequence >> parallelCollect: aBlock answering: anAnswerPlan [
+	"As Collection >> parallelCollect:answering:."
+	<boundaryBlock: 1 kind: #structured>
+	^ self parallelCollect: aBlock under: (CapturePlan answering: anAnswerPlan)
+]
+
+{ #category : #'*Kernel-Structured' }
+ValueSequence >> parallelCollectSupervised: aBlock [
+	"As Collection >> parallelCollectSupervised:."
+	<boundaryBlock: 1 kind: #structured>
+	^ self parallelCollect: aBlock under: CapturePlan supervised
+]
+
+{ #category : #'*Kernel-Structured' }
 ValueSequence >> parallelDo: aBlock [
 	"As Collection >> parallelDo:."
 	<boundaryBlock: 1 kind: #structured>
@@ -27,6 +41,13 @@ ValueSequence >> parallelDo: aBlock under: aPlan [
 	"As Collection >> parallelDo:under:."
 	<boundaryBlock: 1 kind: #structured>
 	^ self privateParallel: aBlock kind: #do plan: (TaskScope plan: aPlan for: #collection)
+]
+
+{ #category : #'*Kernel-Structured' }
+ValueSequence >> parallelDo: aBlock answering: anAnswerPlan [
+	"As Collection >> parallelDo:answering:."
+	<boundaryBlock: 1 kind: #structured>
+	^ self parallelDo: aBlock under: (CapturePlan answering: anAnswerPlan)
 ]
 
 { #category : #'*Kernel-Structured' }
@@ -44,6 +65,13 @@ ValueSequence >> parallelCollectTransfer: aBlock under: aPlan [
 ]
 
 { #category : #'*Kernel-Structured' }
+ValueSequence >> parallelCollectTransfer: aBlock answering: anAnswerPlan [
+	"As Collection >> parallelCollectTransfer:answering:."
+	<boundaryBlock: 1 kind: #structured>
+	^ self parallelCollectTransfer: aBlock under: (CapturePlan answering: anAnswerPlan)
+]
+
+{ #category : #'*Kernel-Structured' }
 ValueSequence >> parallelReduceFixed: aBlock initial: anObject [
 	"As Collection >> parallelReduceFixed:initial:."
 	<boundaryBlock: 1 kind: #structured>
@@ -58,6 +86,13 @@ ValueSequence >> parallelReduceFixed: aBlock initial: anObject under: aPlan [
 ]
 
 { #category : #'*Kernel-Structured' }
+ValueSequence >> parallelReduceFixed: aBlock initial: anObject answering: anAnswerPlan [
+	"As Collection >> parallelReduceFixed:initial:answering:."
+	<boundaryBlock: 1 kind: #structured>
+	^ self parallelReduceFixed: aBlock initial: anObject under: (CapturePlan answering: anAnswerPlan)
+]
+
+{ #category : #'*Kernel-Structured' }
 ValueSequence >> parallelReduce: aBlock initial: anObject [
 	"As Collection >> parallelReduce:initial:."
 	<boundaryBlock: 1 kind: #structured>
@@ -69,6 +104,13 @@ ValueSequence >> parallelReduce: aBlock initial: anObject under: aPlan [
 	"As Collection >> parallelReduce:initial:under:."
 	<boundaryBlock: 1 kind: #structured>
 	^ self privateReduce: aBlock initial: anObject structure: #associative plan: (TaskScope plan: aPlan for: #collection)
+]
+
+{ #category : #'*Kernel-Structured' }
+ValueSequence >> parallelReduce: aBlock initial: anObject answering: anAnswerPlan [
+	"As Collection >> parallelReduce:initial:answering:."
+	<boundaryBlock: 1 kind: #structured>
+	^ self parallelReduce: aBlock initial: anObject under: (CapturePlan answering: anAnswerPlan)
 ]
 
 { #category : #'*Kernel-Structured' }

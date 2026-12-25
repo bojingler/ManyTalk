@@ -81,7 +81,7 @@ Context >> tempNames [
 	position (tempAt:). Pure: a read of compiled code."
 	| code |
 	code := self method.
-	(code isKindOf: CompiledBlock) ifFalse: [ ^ #() ].
+	(code isKindOf: CompiledBlock) ifFalse: [ ^ Array new: 0 ].
 	^ code captureManifest allBindingNames
 ]
 

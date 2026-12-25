@@ -17,11 +17,11 @@ pub mod exception_object {
 }
 
 /// `IndependentFailure` instances (`corpus/Kernel-Concurrency/IndependentFailure.class.st`:
-/// `Exception`'s three slots then `failureDescription`). **Interface request.**
+/// `Exception`'s slots then `failureDescription`). **Interface request.**
 pub mod independent_failure {
     /// `failureDescription`: the `FailureDescription` (or the slice-1 stand-in, the failing
     /// exception's class object).
-    pub const PLACEHOLDER_FAILURE_DESCRIPTION: usize = super::layout::exception_object::CAUSE + 1;
+    pub const PLACEHOLDER_FAILURE_DESCRIPTION: usize = super::layout::exception_object::SLOT_COUNT;
 }
 
 /// `Message` instances (`corpus/Kernel-Objects/Message.class.st`).
@@ -195,6 +195,8 @@ pub mod global_names {
     pub const REGION_CONTROL: &str = "RegionControl";
     /// Class of `OwnedRegion descriptor`.
     pub const REGION_DESCRIPTOR: &str = "RegionDescriptor";
+    /// The class whose class side selects allocation domains (`select:during:`; §4.12.2).
+    pub const ALLOCATION_DOMAIN: &str = "AllocationDomain";
     /// Class of the registration descriptors (§4.13).
     pub const FOOTPRINT_DESCRIPTOR: &str = "FootprintDescriptor";
     /// Value class used by `methodPragmas`.
@@ -205,6 +207,8 @@ pub mod global_names {
     pub const VALUE_OBJECT: &str = "ValueObject";
     /// Signalled by `behaviorInstallMethod` for protected selectors of value classes.
     pub const PROTECTED_SEMANTICS_ERROR: &str = "ProtectedSemanticsError";
+    /// What a send that has no answer signals: `~=` where `=` answered no Boolean (§1.7.4).
+    pub const ERROR: &str = "Error";
     /// Signalled before effect by primitives forbidden in a transaction (ADR-006 hook 9).
     pub const TRANSACTION_EFFECT_ERROR: &str = "TransactionEffectError";
     /// The class whose class side runs `atomic:` (ADR-019 A.2, B.1; never instantiated).
@@ -224,4 +228,7 @@ pub mod global_names {
     /// Signalled by `classDefine` and `classUpdate` for a definition refused before effect
     /// (ADR-021 C.3; §1.7.1's `InvalidDeclaration`, which `valueClassDeclare`'s body signals).
     pub const INVALID_DECLARATION: &str = "InvalidDeclaration";
+    /// Signalled by `offerAnswer` for a restart that the offer does not list, or arguments that do
+    /// not satisfy its declaration (§19.12.9).
+    pub const INVALID_ANSWER: &str = "InvalidAnswer";
 }

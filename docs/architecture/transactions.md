@@ -5,7 +5,8 @@
 `crates/mt-process/src/attempt.rs` · `crates/mt-process/src/family.rs` ·
 `crates/mt-authority/src/tm.rs` · `crates/mt-authority/src/orecs.rs` ·
 `crates/mt-authority/src/shared.rs` · `crates/mt-authority/src/grants/access_queues.rs` ·
-`crates/mt-facilities/src/failure.rs` · `crates/mt-facilities/src/projection.rs` ·
+`crates/mt-facilities/src/failure.rs` · `crates/mt-facilities/src/offers.rs` ·
+`crates/mt-facilities/src/projection.rs` ·
 `crates/mt-facilities/src/shared.rs` · `crates/mt-boot/src/projection.rs` ·
 `corpus/Kernel-Transactions` · `corpus/Kernel-Shared` · `corpus/System/RuntimeDiagnostics.class.st`
 
@@ -40,8 +41,27 @@ version, bulk primitives through `resolve_object_in`, and the failure export thr
 `local_grants::view_of`. A transaction-local grant's return records nothing, since the family's
 order places it. The return of a sub-lease of a `SharedStorage` to its exclusive holder leaves its
 position in the holder's grant, since the holder's cells carry no version (ADR-018's amendment on
-sub-leases of a storage). Two cases are not covered: an attempt that handles `AccessSuspended` and
-then repeats the access, and a value another execution completes in place.
+sub-leases of a storage). One case is not covered: a value another execution completes in place while
+the attempt holds a reference to its construction storage, a known deviation from §1.3.
+
+**Refusals and grants in the view** (ADR-019's amendment of that name; `mt_authority::grant_versions`)
+place what a grant decides about an attempt. The state of the ordinary grants over a `SharedStorage` or
+a subdivision is a versioned location like a shared slot, two stripes of the orec table: one for
+reads, one for writes. The establishment and the return of a grant are versioned writes of it. An
+attempt records it as a read:
+
+- with the write of a cell and with an access to a shared region's object;
+- with an allocation into a selected shared region, for the whole region;
+- with a plan of `under:` or of a borrow, for its footprints and for the regions that its allocation
+  requests grow, admitted or refused;
+- with every refusal, which is decided again after its versions were taken and kept only if it stands:
+  a child that settles ends its default allocation lease under the read lock that both are under.
+
+So the read set holds what the grants decided about the attempt, and an extension or the commit fails
+once that no longer holds: a refusal and the same access made are never one attempt, and no
+transaction is established while a borrow suspends what it did. An allocation into an owned region
+needs no entry; it extends the view past the region's last return, as an access does. Grants of the
+family's own are no events, so a transaction never discards itself.
 
 There is one TM in both executors (ADR-019). Mode-specialised dispatch (`Plain` and `InAttempt`;
 [part 3](ownership-and-authority.md#attempt-modes)) decides how a store or a conflict is treated;
@@ -210,7 +230,8 @@ commits through `Tx::commit` in its own step.
 
 **The commit:**
 
-1. locks with the transaction's age (older wins), each distinct orec once — two locations of one
+1. locks with the transaction's age (older wins; the younger gives everything back and waits for the
+   end of the hold it met before it retries), each distinct orec once — two locations of one
    stripe are one lock, the commit's sorted scratch of held stripes answering a read-set entry's
    validation;
 2. ticks the clock;
@@ -225,7 +246,9 @@ and a region-0 exception's `signalContext` is written through the shared write.
 
 **`afterCommit:`** registrations live in the record. At the commit they move onto the boundary
 frame's operand stack, where the frame's `Committed` phase runs them one at a time as ordinary code
-after the commit point; no native frame waits across them. The `Transcript` defers through it.
+after the commit point; no native frame waits across them. The `Transcript` defers through it. In a
+write-once rule outside a transaction the block runs at once, free of the rule's restriction
+([Initialization rules](syntax-sources-image.md#initialization-rules)).
 
 ### Trusted accessors
 
@@ -264,7 +287,7 @@ instantiation, so ordinary execution pays nothing (ADR-019 H, L.1, B.10, N; WS-T
 - `send_in::<InAttempt>` compares the attempt's code epoch before the lookup and refuses a
   `Forbidden` or `Staged` primitive (`PrimitiveEntry::tx`) before its function runs.
 - The rows whose answer depends on the receiver refuse in their `fun_in_attempt`: another
-  process's name, priority, termination; `outer` of an exception handled below the boundary.
+  process's name, priority, termination.
 - The code epoch is also compared where code metadata is read without a send — `InAttempt`'s
   backward jump, its reads of sealed bindings and class-side slots — and at the commit and at the
   export, each a retry.
@@ -287,9 +310,44 @@ and retry count, the record being gone. The frame's later steps then:
 3. back off with yields;
 4. begin the next attempt.
 
-A conflict met while a delivered cancellation unwinds the attempt's cleanups ends the attempt as a
-cancellation instead, which a retry would erase. `RetryWait::Grants`'s wait is a hook the
-in-attempt waiting forms install (`RetryWaitHook`).
+A conflict met once the process's cancellation has begun inside the attempt (`Attempt::cancelling`)
+ends the attempt as a cancellation instead, which a retry would erase. `RetryWait::Grants`'s wait is
+a hook the in-attempt waiting forms install (`RetryWaitHook`).
+
+### The bound on discards
+
+See: §16.8; ADR-019's amendment "A bound on the discards of a transaction"; `mt_authority::precedence`,
+`mt_interp::progress`.
+
+ManyTalk may discard an attempt for causes that lie in the runtime: a neighbour in the same 64-bit
+unit of a byte object, two locations on one stripe, any change of code, an orec held for a moment, an
+access of another process that waits for a storage the transaction lends more than once.
+**The published bound** (§16.8.2): when nothing that §16.8.1 lists happens to a transaction, at most 32
+of its attempts are discarded; one more for each doubling from 2^16 steps up to the length of its body
+with its closed children; one more for each time it waited for another process during a pause, or a
+child of its own ended fatally then (in every attempt, if the memory it needs is not there: §16.8.2
+presupposes that it is); and one more for each process that ended fatally beside it while it ran
+alone, out of memory say, which is at most one for every other worker until the others go on.
+
+1. **From 16 discards on** the transaction has the session's one token. Each cause of a further discard
+   is marked, 8 at most. Whoever is about to change something marked waits before any effect
+   (`#precedence`), passes when it is issued again, and so waits for one pause at most. An access that
+   waits for a storage the transaction has lent goes before its next lending only if it began to
+   wait before the transaction's first attempt began, whatever holds it back in between. Everybody
+   else goes on.
+2. **From 32 on**, or when a cause has no mark or no place, workers run its processes alone. The
+   attempt begins when no other run is left. It has all the steps of its pause, however long that
+   took; a pause that ends before is no attempt, and the next one is twice as long. A worker in a call
+   of the operating system counts as at rest. Its process is set aside when the call returns, before
+   its next instruction. A process that ends fatally settles at once.
+
+A pause ends with the transaction, with its steps (2^16, doubled with each further discard), or when a
+process of the family waits for anything but the family. Then as many steps must run, everybody's,
+before the next pause. A transaction asks for the token at its retry point, in no attempt, and the oldest one
+has it next. One that waits there for anything else, a borrow say, keeps nobody from it.
+
+While no pause stands, an ordinary write to shared storage, a commit that writes, a quantum's end and
+a park pay one relaxed load and a branch each.
 
 **A step limit** (branch TESSERA; ADR-T01 F row H3, G item 3; ADR-019 B.12 as amended twice, the
 branch's decision T47) ends an attempt without a retry. `Transaction stepLimit: aCount during:
@@ -321,6 +379,10 @@ and classifies a refusal of the grant table:
 - `AccessFault::Ownership` otherwise.
 
 Every refusal of a `SharedStorage`'s grants is a suspension, the reference being the authority.
+
+Inside an attempt either refusal is an entry of the read set (["What needs conflict
+detection"](#what-needs-conflict-detection)): a program that handles it and tries again after the
+return runs its transaction again from the start.
 
 ### The waiting forms
 
@@ -519,11 +581,11 @@ allocation. A reservation is armed only when it is delivered.
 
 ### Crossing the abort boundary
 
-**Which exceptions cross** (Foundation §18.1 as revised by D33). The handler search decides at the
-boundary marker by class tests and the handler bookkeeping alone: a `Warning` or `Notification`
-with no handler activation above the boundary stays inside, unless the abort of an `atomicNested:`
-block just signalled it, which its handler had forwarded; anything else crosses through
-`#atomicAbortIntercepted`.
+**Which exceptions cross** (Foundation §18.1). The handler search decides at the
+boundary marker by class tests and by what began the search (`SearchBy`): a `Warning` or
+`Notification` that `signal` signals, for the first time or again, stays inside, unless that `signal`
+is the one by which the abort of an `atomicNested:` block delivers what its handler had forwarded;
+anything else crosses through `#atomicAbortIntercepted`, what `pass` or `outer` forwards included.
 
 The export is three pieces (ADR-019 L.3–L.7; WS-X1.1):
 
@@ -534,22 +596,66 @@ The export is three pieces (ADR-019 L.3–L.7; WS-X1.1):
   marking an escape.
 - **The trusted encoder** (`mt_facilities::failure`) runs with a `Placement`: outside the
   attempt's chunks with the runtime tag, never charged to a lease. It copies out every value of the
-  attempt it would hold (`Encoder::out`: the value's class, slots copied recursively, completed
-  again; bounded by the payload budget and `MAX_DEPTH`). A description names the encoding process
+  attempt it would hold, each distinct one once (`Encoder::carry`, below). A description names the
+  encoding process
   as its origin unless `Limits::origin` names another (slice WS-K96: the typed `ResourceExhausted`
   a creator's observation makes for a process that ran out of memory, D199).
+- **What was on offer** (§19.12.3; [ADR-041](../adr/ADR-041-restart-offers.md) H). An exception that has
+  left restarts with a declaration behind comes with a record of them (`mt_process::Failed`). The
+  encoder (`mt_facilities::offers`) makes the `OfferDescription` that the failure's description holds as
+  `lapsedOffer`: a row for each restart, and the *summary*, a second description of the exception for
+  every reader. For it the engine runs in `Mode::Summary`, which admits values, classes, process
+  identities and the descriptors that hold only such, but no request and nothing that gives access. A
+  field that is not admitted carries the alternative its schema declares and is listed in `withheld`,
+  or the summary has no fields. All of it counts in the description's one payload.
 - **`mt_tx::export`** holds the hooks: the entry's reservation, reused per receiving domain; the
   export, which first arms the reservation with the tag and the origin, so that a delivery under
   exhaustion only adds the reason and the packed record, inside a `NoAllocZone`, whatever phase
   failed; the reconstruction, typed through `failure::reconstruct_in` or a fresh
-  `TransactionFailure`.
+  `TransactionFailure`. A `TransactionFailure` that crosses a further boundary stays what it is: the
+  encoder makes the description it carries again for the new recipient (`children::carried_description`),
+  and the arming takes the tag and the origin from it.
 
 **Non-resumable records.** The non-resumable record keeps two weak tables, one per `NonResumable`
 kind. A typed reconstruction at a boundary takes an entry of the boundary kind, while a
 `TransactionFailure` is of that kind by its class, so the reservations take none and the delivery
 under exhaustion allocates nothing. `exceptionResume` dispatches on the kind
 (`TransactionBoundaryError` or `ProtectedSemanticsError`) and, by arity, serves
-`Exception >> resume:`'s check before `isResumable`.
+`Exception >> resume:`'s check before `isResumable`. `isResumable` of the kernel's classes answers
+false for such an exception, by the primitive `exceptionIsResumable`.
+
+### A handler that leaves a transaction
+
+A handler inside a transaction may choose a restart that was established outside it. A handler may
+also enter a transaction, and code inside it may complete or forward the exception the handler
+handles. Such an operation abandons every attempt and layer it leaves (§18.5; ADR-019's amendment of
+slice NF1, ADR-040 F); only the block's value and a non-local return commit.
+
+- **At the send.** `Interpreter::extract_operand` makes the value or the replacement block fit to
+  leave, for all the scopes at once: the hook `TxHooks::extract` (`mt_tx::transfer`) copies a completed
+  value that one of them allocated, into the chunks of the scope that goes on or outside the attempt,
+  rebuilds a block that one of them made, and refuses any other object of theirs with
+  `TransactionBoundaryError`. Nothing has unwound then. It makes the final objects, so nothing is
+  allocated after the rollback, where a shortage could no longer be reported at the send.
+  `Interpreter::extract_arguments` does so for the arguments of a restart, all in one call, so that
+  what they share arrives once, and makes the Array that carries them in the same place.
+- **A rebuilt block** (ADR-040 F.2) has its old code. A `Context` it closes over that lies outside the
+  scopes stays, and with it the bindings, as the rollback leaves them, and the home of a `^`. One that
+  lies inside is replaced by a context with the slots that the capture manifests name, carried as an
+  operand is, and `nil` elsewhere; it denotes an activation that has ended, so a `^` to it signals
+  `CannotReturn`. One plan covers all operands: what two blocks shared they share again.
+- **At each boundary**, innermost first and after the scope's cleanups, the frame finds a pending
+  transfer that abandons (`Pending::abandons`). A layer is discarded and its reads stay in the read
+  set. An attempt compares its code epoch and its read set as a commit does; an invalid one retries,
+  which drops the transfer, and a valid one is rolled back. Then the unwind goes on below.
+- **`pass` and `outer`** cross as a failure that names the forwarding handler's frame
+  (`Pending::Forward`). `NativeKind::Forwarded` below the reconstruction's signal makes its search go
+  on below that handler, so handlers it established around the transaction are not asked. Where
+  nobody takes the reconstruction, the value of its default action comes back to this frame: it is the
+  value of the transaction's expression, or after `pass` of the signal that was passed (§5.5.5).
+- **During an exit.** A cleanup that such an unwind runs is one of the scope's abortive exit
+  (`Marker::AbortCleanup`), and a completion, a forwarding or the choice of a restart outside takes
+  the pending exit's place inside such a cleanup (§18.4).
 
 ### Reading what the failing execution sees
 
@@ -566,8 +672,8 @@ The failure export reads what the execution that fails sees (§19.2; ADR-019 L.3
   view: its own redo first, every other read a read-set entry, an extension past `rv` revalidating
   the rest. A settlement exports after B.7 rolled the attempt back, and ordinary execution has no
   record, so both read `Plain`'s committed values.
-- **Retry.** A read that cannot be made consistent — a failed extension, or inside an attempt a
-  hold that outlasted the wait budget (D.6) — marks the export a retry (`failure::refused`), and so
+- **Retry.** A read that cannot be made consistent — a failed extension — marks the export a
+  retry (`failure::refused`; a commit's hold is waited for, D.6), and so
   does owner-only storage that came back during the attempt and that no consistent view can take.
   The encoder reads and builds nothing more, `encode` answers `Encoded::Retry` and `mt_tx::export`
   `Export::Retry`, each with the conflict met; the boundary retries for it, and the next attempt's
@@ -599,6 +705,19 @@ encoder never runs application code.
   trees and reports can cross as data.
 - **Describers.** Application describers are an optional, off-by-default extension outside
   conformance that runs in the failing execution, contained, before the encoder.
+
+**The size of a payload** (§1.4, §19.8; ADR-016's amendment of 2026-12-24). `Encoder::carry`
+(`mt_facilities`' module `carry`) is the one way for a value into a description. It adds the value to the
+distinct representations that the description holds (`mt_values::Representations`), which counts nodes,
+the fields, and bytes, the contents of texts, byte sequences and numbers, once for each distinct
+representation and not for each path or each copy: values that are `==` meet a limit alike. A number
+counts its bits and is never shortened. What does not fit is refused as a whole, and the description
+says so. The limits are `Limits::payload_nodes` and `payload_bytes` for the payload; a projection's
+`#nodes` and `#bytes` nest within them. The walk finds a component before its container and uses no
+native stack for the nesting, and the copies out of an attempt follow the same order. The set's
+references are roots of every collection beside the pins (`Interpreter::exported`). The boundary engine
+visits each object once too, and its bound counts only the identity objects it descends into
+(`boundary::MAX_OBJECTS`).
 
 **Projections in the runtime.** `#exportProjection : { #fields : { … }, #limits : { … } }` is
 validated completely when the class is established — by the boot plan, or at run time by
@@ -663,7 +782,8 @@ the invoking process's own attempt record (ADR-020 B.2, G, F.5; §20.14; WS-T3.1
   object is logged in its log range ([glossary](../glossary.md), *Log range*).
 - **Bookkeeping.** The undo filter is cleared at every layer's entry and exit, the layer's shared
   writes shadow the enclosing ones in the redo buffer (`put_layered`), and quota charges coalesce
-  above its mark only.
+  above its mark only. A primitive that is refused after it allocated takes its charge back from
+  the innermost layer's entry (`QuotaCharges::take_back`), so that no discard credits it again.
 - **Merge** relabels the layer's chunks into the enclosing label and folds its redo layer.
 - **Discard** replays and truncates its log ranges allocation-free, keeps its reads as its failure
   witness, and reconstructs its failure in the enclosing attempt.
@@ -791,15 +911,12 @@ from each re-execution. Its grants return by the owner at its establishment
 lending's member installs its grant at its start, doomed by an older transaction's pending
 registration or waiting out an ordinary waiter's.
 
-**Returns and temporaries inside an attempt.** `leaseReturn` and `leaseTemporaryFootprints` are
-transactional, with attempt functions:
-
-- a member's return of its own transaction-local lease is deferred (`Attempt::deferred_returns`,
-  its handle written under the undo log), completed at the establishment, undone by a
-  re-execution or a discarded layer;
-- temporary footprints over a lease of the transaction are recorded in the attempt
-  (`Attempt::temporaries`) and die with the execution or layer that made them;
-- over an ordinary lease both refuse with `TransactionEffectError`.
+**Returns and temporaries inside an attempt.** `leaseReturn` is forbidden: the effect gate refuses
+every explicit return, of an ordinary lease, a transaction-local one or a returned one, before the
+primitive runs (§4.16.1). `leaseTemporaryFootprints` is transactional, with an attempt function:
+temporary footprints over a lease of the transaction are recorded in the attempt
+(`Attempt::temporaries`) and die with the execution or layer that made them; over an ordinary lease it
+refuses with `TransactionEffectError`.
 
 `RuntimeDiagnostics leases` answers the class `#transactionLocal` and the transaction's age as a
 seventh field.
@@ -819,13 +936,17 @@ F.2, F.5, F.6, G.4; §19.9: "after a child abort, they belong to the parent tran
   hand-in, then in its contribution). The establishment of the failure relabels it into the
   parent's label, and an invalidation or abandonment discards it. A member has no reservation of
   its own, its aggregate entry falling back to the minimal record.
+- **What the failure contains.** The failures that the child's own structured operation retained are
+  among the causes of its description (§19.11.9), at the outer boundary too. They are descriptions in
+  the discarded label, so `mt_facilities`' module `children` makes them again beside the new one, all
+  within one payload, level by level; what does not fit is marked truncated. The same module judges
+  what a process's outcome takes over from its children.
 - **Arming.** The reservation is armed only when it is delivered: the export answers the tag and
   the origin in its `Export`, the boundary frame keeps them across a hold, and `deliver_reserved`
   writes them with the reason and the record, so an export that retries leaves the reservation
   unarmed.
-- **Forwarding.** `outer` and `pass` of an exception whose handler lies below a layer's boundary
-  are refused inside the layer, as below a transaction's (ADR-019 L.1, D33), and an export's read
-  that cannot join the read set takes F.6's path at every boundary.
+- **Exhausted witnesses.** An export's read that cannot join the read set takes F.6's path at every
+  boundary.
 
 ## The corpus's transactions
 
@@ -896,9 +1017,10 @@ ADR-008; WS-E6.1, WS-E7.1):
   live attempts, `RuntimeDiagnostics transactions` (primitive `transactionStats`) answers what ended
   since the session began: the commits, the retries — those that wait for nothing beyond the
   backoff, the conflicts, and those that wait for a grant or a pending state —, and the aborts by a
-  crossing exception, a cancellation (inside the attempt or delivered at its retry point) and a
+  crossing exception or the completion of a handler outside, a cancellation (inside the attempt or
+  delivered at its retry point) and a
   witness exhaustion. The boundary frame counts them where it ends an outer attempt (`commit_exit`'s
-  success, `retry_attempt_for`'s step 3, `abort_crossing`, `abort_cancelled`, `step_retry_point`'s
+  success, `retry_attempt_for`'s step 3, `abort_crossing`, `abort_transfer`, `abort_cancelled`, `step_retry_point`'s
   delivery, `abort_exhausted`), never per read, store or send, one relaxed increment in the worker's
   own `TxCounters` on a cache line of its own (`TxSessionCounters`, the `World`'s last field and one
   without a niche, so that the fields the step and the send read keep their offsets); the retries

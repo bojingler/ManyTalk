@@ -23,9 +23,9 @@ TesseraJournalWireTest >> testACallCrossesTheWireTagged [
 	self assert: (self isDeeplyReadOnly: request).
 	request := TesseraJournalWire requestFrom: (TesseraJournalWire callRequest: { 7. #recipient. #deliver:. { #[7]. #[1 2]. #(7 1 0) }. 10 }).
 	self assert: ((request at: 2) at: 2) equals: #recipient.
-	self assert: ((request at: 2) at: 4) equals: { #[7]. #[1 2]. #(7 1 0) }.
+	self assert: ((request at: 2) at: 4) equals: { #[7]. #[1 2]. #(7 1 0) asArray }.
 	request := TesseraJournalWire requestFrom: (TesseraJournalWire notesRequest: 3).
-	self assert: request equals: #(#notes 3)
+	self assert: request equals: #(#notes 3) asArray
 ]
 
 { #category : #tests }
@@ -37,7 +37,7 @@ TesseraJournalWireTest >> testAnAnswerAndTheNotesCrossTheWire [
 	notes := TesseraJournalWire answerFrom: (TesseraJournalWire notesBytes: { { 123. 7. #recipient. #deliver:. { #[7]. #[1 2]. #(7 1 0) }. { #created. #[9] } } } more: true).
 	self assert: notes first equals: #notes.
 	self assert: (notes at: 2) size equals: 1.
-	self assert: (notes at: 2) first equals: { 123. 7. #recipient. #deliver:. { #[7]. #[1 2]. #(7 1 0) }. { #created. #[9] } }.
+	self assert: (notes at: 2) first equals: { 123. 7. #recipient. #deliver:. { #[7]. #[1 2]. #(7 1 0) asArray }. { #created. #[9] } }.
 	self assert: (notes at: 3).
 	self assert: (self isDeeplyReadOnly: notes)
 ]

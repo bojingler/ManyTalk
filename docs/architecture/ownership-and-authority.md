@@ -35,14 +35,21 @@ parented under the issuing lease's subdivision at creation, so a return consolid
 (ADR-018 C.4). A `Default` subdivision is a structured child's default allocation lease, created
 at its first allocation (ADR-018 A9.1).
 
+**Another process's block.** A block reached through storage is checked at its activation, and only
+where the process of its outer context is another (`Interpreter::admit_foreign`, §6.8.11): refused
+with `OwnershipError` when it lies in the storage of an allocation lease the process has returned or
+its environment holds a mutable cell, with `CannotReturn` when its code contains a `^`; otherwise it
+runs with the evaluating process's authority.
+
 **Regions.** A region is a logical ownership domain, never a root set (ADR-002 amendment):
 
 - membership is the subdivision tag each object carries from allocation;
 - region state is one table entry, so transfer and discard touch no object;
 - liveness is ordinary reachability, so the collector reclaims unreachable members of a region
   or a sealed unit at any time;
-- escrow publication validates only what the root reaches, and explicit registrations are the
-  one structure that keeps members alive.
+- escrow publication validates only what the root reaches — its outgoing references, and that no
+  block, `Context` or exception which a settled child left there moves (§4.17.4) —, and explicit
+  registrations are the one structure that keeps members alive.
 
 ## The authority tables and the tag budget
 
@@ -102,6 +109,18 @@ clock, which is what everybody else meets. The cells of an exclusive holder are 
 no version. So the return of what that holder lent on records its position in the holder's grant
 (`Grant::returned`; ADR-018's amendment on sub-leases of a storage), and the access mode is asked
 there as well (`AccessMode::takes_cells_back`).
+
+**The state of the grants has versions** (`grant_versions`; ADR-019's amendment "Refusals and grants in
+an attempt's view"). A `SharedStorage` and each subdivision have two locations in the session's
+stripe table, one for reads and one for writes. Whoever changes which ordinary grants suspend an
+access changes them: `install_grants` for storage that carries versions, `remove_grant` and
+`end_default_shared` for all storage, the registration of a subregion in a shared region; a
+transaction-local grant never. Over a shared region the event covers every subdivision beneath the
+footprint. An attempt's shared accessors record the location with an admitted access
+(`tm::Tx::admitted_under`). A refusal comes with the versions it rests on, taken under one lock with
+the verdict (`verdict_with_ground`), and the barrier hands both to the access mode
+(`AccessMode::refused_on`; [part 6](transactions.md#what-needs-conflict-detection)). Ordinary
+execution takes neither.
 
 **The caches** (ADR-021 E.4 a, c; WS-P1.2):
 
@@ -175,24 +194,41 @@ What counts as positive identity:
 
 `allocateDuring:` selects a region's control for the process (`AllocationDomain`; §4.12.2;
 [ADR-018](../adr/ADR-018-m4-structured-execution-runtime-interfaces.md) A.7, C.2). A selection is a
-binding, not an authority that lasts: the block may seal the region and hand it over.
+binding, not an authority that lasts: the block may seal the region, hand it over or lend it, and a
+region already sealed may be selected.
 
 - **One place decides** (`Interpreter::selected_target`, `mt-interp`'s `allocation.rs`): every
   allocation the program makes asks it, with one look at the authority tables, and it refuses
   before the allocation — `RegionSealed` while a transfer unit seals the region, `OwnershipError`
-  once the region is not the process's (in escrow, transferred, retired). The selection stays in
-  force. With nothing selected nothing is asked.
+  once the region is not the process's (in escrow, transferred, retired), `AccessSuspended` while a
+  borrow of the whole region excludes the process. The selection stays in force. With nothing
+  selected nothing is asked.
+- **A lent region.** The region's record counts the live grants over the whole region
+  (`Region::lent_whole`), kept where a grant is installed and removed, so the one look tells whether
+  there is a grant to ask about. Only then `AuthorityTables::growth_verdict` decides, as for a write
+  of the region as a whole: an exclusive borrow excludes everybody but its innermost holder, a
+  read-only one everybody. That holds for a shared region too, whoever lent it. Another
+  transaction's grant alone makes the allocation wait like an access (§4.16.6; `allocation_waits`).
+  Inside an attempt the answer is placed in the view, refused or not, so that no transaction is
+  established whose objects joined a region that is lent.
+  Borrows of ranges and subregions exclude no allocation.
 - **Who asks.** `basicNew` and `basicNew:` (`instance_target`), `shallowCopy` (`copy_target`), the
   Arrays primitives answer (`new_array`, `new_array_to_fill`), the string builder's growth
   (`alloc_tag`) and a structured operation for its children's default domain (`children_default`),
   before one is accepted. Compiled code has no allocation of its own, and `--low-latency`'s local
   route and Level 0 leave an allocation under a selection to these primitives.
-- **Who is not refused.** What the runtime makes for the execution never enters the region
-  (`runtime_tag`). An exception, a value's construction storage and what reports a future's outcome
-  (`reporting_tag`) go into the region while it accepts, and to the process's default domain while
-  it refuses. The class is looked at on the refusing path alone.
+- **What never enters a selected region, shared region or lease** (§4.14.5 "Execution-bound
+  objects"): blocks with their variables, contexts, what reports a future's outcome or a failure,
+  and exceptions, whoever makes or copies them. They go to the working domain (`runtime_tag`), the
+  domain the process has with nothing selected. Under a selection `basicNew` therefore asks first
+  whether the class is an exception's (`instance_target`). A value's construction storage goes into
+  an owned region while it accepts, and to the working domain otherwise.
 - **The refusal is signalled at the send** (`Interpreter::primitive_error`), not by the primitive's
   method body: a body that builds its message allocates under the same selection.
+- **Before an operation is accepted** the same question is asked twice more: for the destination of
+  a plan's allocation request, whose holder is not running yet (`growth_excluded`,
+  `BorrowConflict`, §4.21.6), and by a transfer collection for the place of its result
+  ([part 4](processes-and-scheduler.md#parallel-collections-and-reductions)).
 - **The restore** (`privateRestore:`) takes a region back without asking for its state, since each
   allocation asks.
 - **Handlers run under the selection.** A handler runs on the signaller's stack before the selection
@@ -202,6 +238,28 @@ binding, not an authority that lasts: the block may seal the region and hand it 
   while that admits allocations (`allocationDomainAdmits`, which asks `selected_target`), since the
   program's own `printOn:` and `messageText` run in it, and in the default domain only where the
   selection refuses them.
+
+## Returning a lease
+
+A lease ends at its holder's settlement, or before by the holder's explicit `return` (`leaseReturn`;
+§4.16.1; ADR-018 B.6). The return waits for the leases issued beneath it, then ends the grant and
+frees the record; a second one is a no-op. Three explicit returns are refused before effect:
+
+- **any inside a transaction** (`TransactionEffectError`), by the effect gate, before the primitive
+  looks at the handle: the holder's transaction relies on its ordinary grant, and a transaction-local
+  one ends at its member's establishment
+  ([ADR-020](../adr/ADR-020-m6-closed-child-transactions-runtime-interfaces.md) H.7);
+- **a default allocation lease's** (`OwnershipError`): its fresh storage is the holder's working heap
+  (§4.21.9). `AllocationDomain defaultLease` answers a handle of it, or signals `OwnershipError` for a
+  process that has none;
+- **an explicit allocation lease's while its holder runs on it** (`OwnershipError`; §4.21.9):
+  `allocation_lease_in_use` reads the holder's activations, at such a return alone, for an
+  `allocateDuring:` of the lease that has not ended, a block in its fresh storage being evaluated, and
+  an exception in it being signalled or handled. The holder's own blocks lie in its default domain, so
+  the last two are a settled descendant's.
+
+Signalling an exception that lies in storage the process writes under a lease leaves the signalling
+`Context` out of it (`signalContext` is nil), since no context enters another owner's graph.
 
 ## Closures and method installation
 
@@ -273,9 +331,8 @@ grants with the same compound acceptance, but its borrows and allocation leases 
   it refuses waits for its return and revalidates (§4.16.6).
 - **Return.** The family's owner returns the grants: a member's at its establishment, after the
   merge or the discard; the operation's at its end; an abandoned operation's once every member
-  has stopped. They never return at a re-execution. A member's explicit return of one is deferred
-  to its establishment, and an explicit return of an ordinary lease stays refused inside an
-  attempt.
+  has stopped. They never return at a re-execution, and no lease, theirs or an ordinary one, is
+  returned explicitly inside a transaction (§4.16.1).
 - **Inspection.** Ordinary inspection never shows them; `RuntimeDiagnostics leases` answers
   `#transactionLocal` with the transaction.
 
@@ -313,6 +370,7 @@ instantiation — is compiled once per mode.
 | `Speculative` | a helper running a speculative attempt (M8.0) |
 | `Level0Chain` | a process with an open chain under `--level0=broad` (M9.0; ADR-028 B.5; WS-L2.1) |
 | `PlainLowLatency` | ordinary execution under `--low-latency`, `Plain`'s on twin (ADR-037 F.3; D195; WS-Y2) |
+| `InRule` of either | the rule of a write-once binding outside a transaction: that mode with the effect gate's refusals (§4.9.5; [part 7](syntax-sources-image.md#initialization-rules)) |
 
 - **Guarded access.** The barrier's `dispatch` tests the access mode's constant
   `AccessMode::GUARDED` first. It is false for `Plain` and `InAttempt`, whose instantiations the

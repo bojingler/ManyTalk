@@ -393,7 +393,7 @@ pub fn method_clean_block_at_copying(
         return Ok(PrimResult::Fail);
     }
     let array = call.arg(process, 1);
-    if !interp.is_instance_of_well_known(heap, array, well_known_classes::ARRAY) {
+    if !interp.is_array(heap, array) {
         return Ok(PrimResult::Fail);
     }
     let slots = binding_slots(interp, heap, cb)?;

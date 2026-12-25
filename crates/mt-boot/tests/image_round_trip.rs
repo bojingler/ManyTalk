@@ -96,6 +96,10 @@ fn write_kernel(dir: &Path, extra_classes: &[(&str, &str)], globals: &str) {
             "Class { #name : #ByteArray, #superclass : #ValueSequence, #kind : #value, #domain : #bytes, #type : #variableByte }",
         ),
         (
+            "LiteralArray",
+            "Class { #name : #LiteralArray, #superclass : #ValueSequence, #kind : #value, #domain : #literalArray, #type : #variable }",
+        ),
+        (
             "Array",
             "Class { #name : #Array, #superclass : #IdentityObject, #type : #variable }",
         ),
@@ -735,10 +739,14 @@ fn builds_and_reloads_a_small_kernel() {
     // Literals of every kind.
     let literals_method = view.method_at(literals_class, "literals").unwrap();
     let array = view.slot(literals_method, method::LITERALS_START).unwrap();
-    assert_eq!(heap.tag(array), Tag::VALUE, "literal arrays are read-only");
-    assert!(!heap.is_completed(array), "but not completed values");
-    assert_eq!(heap.branch(array), Branch::Identity);
-    assert_eq!(class_of(&view, array), view.class_named("Array").unwrap());
+    let literal_array = view.class_named("LiteralArray").unwrap();
+    assert_eq!(heap.tag(array), Tag::VALUE);
+    assert!(
+        heap.is_completed(array),
+        "an array literal is a completed value (§1.11, ADR-042)"
+    );
+    assert_eq!(heap.branch(array), Branch::Value);
+    assert_eq!(class_of(&view, array), literal_array);
     let items = view.slots(array);
     assert_eq!(items.len(), 13);
     assert_eq!(items[0].small_integer_value(), Some(1));
@@ -749,7 +757,8 @@ fn builds_and_reloads_a_small_kernel() {
     assert_eq!(class_of(&view, items[2]), string);
     assert_eq!(Some(items[3]), view.find_symbol("sym"));
     assert_eq!(heap.tag(items[4]), Tag::VALUE);
-    assert_eq!(heap.branch(items[4]), Branch::Identity);
+    assert_eq!(heap.branch(items[4]), Branch::Value);
+    assert_eq!(class_of(&view, items[4]), literal_array);
     let nested = view.slots(items[4]);
     assert_eq!(Some(nested[0]), view.find_symbol("nested"));
     assert_eq!(nested[1].small_integer_value(), Some(2));
@@ -908,7 +917,7 @@ fn builds_and_reloads_a_small_kernel() {
     assert_eq!(
         heap.tag(pragma[1]),
         Tag::VALUE,
-        "pragma arguments are a read-only literal array the corpus can read"
+        "pragma arguments are a read-only Array the corpus can read"
     );
     let arithmetic = view.method_at(literals_class, "arithmetic:").unwrap();
     let decoded = Instruction::decode_all(view.bytecodes(arithmetic).unwrap()).unwrap();
@@ -1014,6 +1023,80 @@ fn an_image_carrying_a_second_nil_true_or_false_is_refused() {
                 "{special:?}"
             ),
         }
+    }
+}
+
+#[test]
+fn an_image_carrying_a_held_cell_is_refused() {
+    // ADR-019 D.6 (§3.4): a hold lasts one step, so a save finds none, and an access that meets one
+    // waits until it ends. The loader refuses an image in which a cell of a shared storage is held,
+    // whichever cell; one whose cells are unlocked at any version loads.
+    use mt_core::layout::{shared_storage_object as so, well_known_classes};
+    let plan = plan_kernel(
+        "held-cell",
+        &[(
+            "SharedStorage",
+            "Class { #name : #SharedStorage, #superclass : #IdentityObject }",
+        )],
+        GLOBALS,
+    );
+    assert!(plan.is_ok(), "{:#?}", plan.errors);
+    let (bytes, _) = build_image_bytes(
+        &plan,
+        &BootOptions::default(),
+        Box::new(ValuesCompleter::new()),
+    )
+    .unwrap();
+    for held in [None, Some(0), Some(2)] {
+        let loaded = Heap::load(&bytes, 0x4000_0000).unwrap();
+        let mut heap = loaded.heap;
+        let mut roots = mt_heap::RootSet {
+            oops: loaded.roots.clone(),
+        };
+        let class = {
+            let classes = ImageView::new(&heap)
+                .unwrap()
+                .special(special_objects::WELL_KNOWN_CLASSES);
+            let class = heap.slot(classes, well_known_classes::SHARED_STORAGE);
+            heap.classes()
+                .iter()
+                .find(|(_, record)| record.class_object == class)
+                .expect("the kernel has the class")
+                .0
+        };
+        let worker = heap.worker();
+        let storage = heap
+            .alloc(
+                worker,
+                &mut roots,
+                mt_heap::AllocRequest::new(class, Format::Pointers, so::slot_count(3)),
+            )
+            .unwrap();
+        let int = |n| Oop::small_integer(n).unwrap();
+        heap.set_slot(storage, so::STATE, int(0));
+        heap.set_slot(storage, so::SIZE, int(3));
+        for i in 0..3 {
+            let state = if held == Some(i) {
+                so::OREC_TX_LOCKED
+            } else {
+                so::OREC_UNLOCKED
+            };
+            heap.set_slot(storage, so::value_slot(i), int(1));
+            heap.set_slot(
+                storage,
+                so::orec_slot(i),
+                int(9 << so::OREC_STATE_BITS | state),
+            );
+        }
+        roots.push(storage);
+        let saved = heap
+            .save(&mut [&mut roots], &image_meta(&plan, true))
+            .unwrap();
+        assert_eq!(
+            Heap::load(&saved, 0x5000_0000).err(),
+            held.map(|_| mt_heap::ImageError::Corrupt("a held cell of a shared storage")),
+            "{held:?}"
+        );
     }
 }
 
@@ -1525,7 +1608,7 @@ fn descriptors_and_state_come_from_mt_values() {
         .filter(|c| c.kind == ClassKind::Value)
         .count();
     assert_eq!(report.stats.value_classes, value_classes);
-    assert_eq!(value_classes, 12);
+    assert_eq!(value_classes, 13);
 
     let opened = open_image_bytes(&bytes, 0x5000_0000).unwrap();
     let view = opened.view().unwrap();
@@ -1784,8 +1867,8 @@ fn export_projections_and_reference_free_marks_survive_the_image() {
         Some(nil)
     );
 
-    // Reference-free marks after save and load: nil, true, false and every Symbol and String
-    // value carry them; identity objects, read-only ones included, never do.
+    // Reference-free marks after save and load: nil, true, false and every Symbol, String and
+    // array literal carry them; identity objects, read-only ones included, never do.
     for special in [
         special_objects::NIL,
         special_objects::TRUE,
@@ -1801,7 +1884,11 @@ fn export_projections_and_reference_free_marks_survive_the_image() {
     let literal = view.slot(method, method::LITERALS_START).unwrap();
     assert_eq!(heap.tag(literal), Tag::VALUE);
     assert!(
-        !heap.is_reference_free(literal),
+        heap.is_reference_free(literal),
+        "an array literal is a completed value of data alone (§1.11)"
+    );
+    assert!(
+        !heap.is_reference_free(fields),
         "a read-only identity Array"
     );
     // Every marked object of the image is a completed value whose slots keep it reference-free.

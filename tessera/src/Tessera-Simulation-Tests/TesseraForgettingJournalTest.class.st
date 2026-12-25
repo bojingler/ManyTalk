@@ -35,7 +35,7 @@ TesseraForgettingJournalTest >> testADispatchingItemTheJournalForgotIsUnresolved
 	self forget: id.
 	self runFor: 8000.
 	self assert: (self journalRecordOf: id) first equals: #unknown.
-	self assert: self stateEverywhere equals: #(#unresolvedDelivery #unresolvedDelivery #unresolvedDelivery).
+	self assert: self stateEverywhere equals: #(#unresolvedDelivery #unresolvedDelivery #unresolvedDelivery) asArray.
 	changes := self outboxControls inject: OrderedCollection new into: [ :all :each | all addAll: each; yourself ].
 	lastDispatching := (changes select: [ :each | (each at: 2) = 2 ]) last at: 3.
 	self assert: lastDispatching >= 1.
@@ -45,7 +45,7 @@ TesseraForgettingJournalTest >> testADispatchingItemTheJournalForgotIsUnresolved
 	self assert: self codesOfControls first equals: 1.
 	self fault: #(#recipient #available).
 	self runFor: 8000.
-	self assert: self stateEverywhere equals: #(#unresolvedDelivery #unresolvedDelivery #unresolvedDelivery).
+	self assert: self stateEverywhere equals: #(#unresolvedDelivery #unresolvedDelivery #unresolvedDelivery) asArray.
 	self assert: (self ordersOf: id) isEmpty.
 	self assert: (self journalRecordOf: id) first equals: #unknown.
 	self assert: (self registerCallsAfterForgetOf: id) isEmpty description: 'the home never registers the item again'.
@@ -70,9 +70,9 @@ TesseraForgettingJournalTest >> testARegisteredItemTheJournalForgotIsUnresolvedA
 	self forget: id.
 	self runFor: 12000.
 	self assert: (self journalRecordOf: id) first equals: #unknown.
-	self assert: self stateEverywhere equals: #(#unresolvedDelivery #unresolvedDelivery #unresolvedDelivery).
+	self assert: self stateEverywhere equals: #(#unresolvedDelivery #unresolvedDelivery #unresolvedDelivery) asArray.
 	self assert: ((self statesAt: self leader) first at: 3) equals: 0.
-	self assert: self codesOfControls equals: #(1 4).
+	self assert: self codesOfControls equals: #(1 4) asArray.
 	self assert: (self ordersOf: id) isEmpty.
 	self assert: (self registerCallsAfterForgetOf: id) isEmpty description: 'the home never registers the item again'.
 	self reconcile: id as: #resolve.
@@ -106,17 +106,17 @@ TesseraForgettingJournalTest >> testAForgottenItemIsNotDeniedAnOrderWhileItsCall
 	self forget: id.
 	self fault: { #crash. old } asReadOnlyCopy.
 	self runFor: 12000.
-	self assert: ((self statesAt: self leader) collect: [ :each | each at: 2 ]) asArray equals: #(#unresolvedDelivery).
+	self assert: ((self statesAt: self leader) collect: [ :each | each at: 2 ]) asArray equals: #(#unresolvedDelivery) asArray.
 	self assert: (self journalRecordOf: id) first equals: #unknown.
 	self assert: (self ordersOf: id) isEmpty.
 	self reconcile: id as: #resolve.
 	self runFor: 10.
-	self assert: (self notResolvedOf: id) asArray equals: #(#callInFlight).
+	self assert: (self notResolvedOf: id) asArray equals: #(#callInFlight) asArray.
 	self runFor: 10000.
 	self assert: (self ordersOf: id) size equals: 1.
 	self fault: { #restart. old } asReadOnlyCopy.
 	self runFor: 8000.
-	self assert: self stateEverywhere equals: #(#unresolvedDelivery #unresolvedDelivery #unresolvedDelivery).
+	self assert: self stateEverywhere equals: #(#unresolvedDelivery #unresolvedDelivery #unresolvedDelivery) asArray.
 	self assert: (self ordersOf: id) size equals: 1.
 	self assert: (self registerCallsAfterForgetOf: id) isEmpty description: 'the home never registers the item again'.
 	self assert: self digests asSet size equals: 1

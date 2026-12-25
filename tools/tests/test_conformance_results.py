@@ -195,6 +195,17 @@ class StageGateTests(ResultsCase):
         self.assertIn("stage gate 5 FAILED: 3 of 4 row(s) passing", err)
         self.assertEqual(results.stage_gate(matrixlib.load_matrix(self.matrix_path), 1), [])
 
+    def test_no_gate_passes_with_a_row_that_has_no_stage(self):
+        path = self.write_results([result(t, "passed") for t in (T_UNEQUAL, T_HASH, T_MUTABLE, T_MUTATION)])
+        self.reqs.append(req("F-34.3-234", stage=0))
+        self.reqs.append(req("F-34.3-095", stage=0, status="withdrawn"))
+        self.write_matrix(self.reqs)
+        code, _, err = self.run_results(path, extra=["--stage", "1"])
+        self.assertEqual(code, 1)
+        self.assertIn("row F-34.3-234 has no stage", err)
+        self.assertNotIn("F-34.3-095", err)
+        self.assertIn("stage gate 1 FAILED: 1 row(s) without a stage", err)
+
     def test_stage_argument_range(self):
         for bad in ("0", "10", "x"):
             with contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit) as ctx:

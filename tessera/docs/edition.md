@@ -1,9 +1,9 @@
 # The port's edition of the reproducibility part (edition MT-3)
 
 Edition MT-3 (2026-12-24, for the profile's version 6, which milestone TM7 publishes) adds section
-6, the profile version that the context of a secure channel names, with its vectors, and changes no
-byte of MT-2. Edition MT-2 (2026-12-08, the profile's version 4) added section 4, the snapshot of a
-copy, and changed no byte of MT-1. MT-2 is this document without section 6 and MT-1 without section
+6, the profile version that the context of a secure channel names, and section 7, the value kind of an
+array literal, each with its vectors, and changes no byte of MT-2. Edition MT-2 (2026-12-08, the profile's version 4) added section 4, the snapshot of a
+copy, and changed no byte of MT-1. MT-2 is this document without sections 6 and 7 and MT-1 without section
 4 besides, under the SHA-384 that the conformance reports of their milestones name for each: TM4's
 and TM5's for MT-1, TM6's for MT-2.
 
@@ -168,3 +168,28 @@ context.
 | CHCTX-MT-02 | `87182d014a4d542d50302d312d76364c6465706c6f796d656e742d310182466e6f64652d338208f6824b617574686f726974792d318202f6` | `470b291bdc4047ad13a6c0c330070127f989b00345b3fd9f9762551d82f443131ca18055b6ce70d3b86d3738c84b8599` |
 
 (`TesseraChannelRecordsTest >> testTheContextsOfThePortsEdition`.)
+
+## 7. Array literals (decision T74)
+
+In ManyTalk `#(1 2)` is a value of the class `LiteralArray` since the Foundation's revision of 2026-12-25
+(§1.11): it never changes, and it equals no `Array`, whatever that holds. R2's tuple, kind 5, is an
+`Array`. So a literal has a kind of its own, the first of the port's, which begin at 64 as its record
+types do:
+
+`[64, [value, ...]]`
+
+The elements are values that a literal may hold: `nil`, `true`, `false`, an Integer, a Float, a Character, a
+String, a Symbol, a ByteArray, and array literals. A decoder refuses anything else in it, a tuple and a
+reference among them, a field that is no array, and another number of fields. An `Array` stays a tuple
+whatever it holds, so no byte that was written before changes. A literal may stand wherever a value may:
+in a field, a binding, a result, an instruction.
+
+| Vector | Value | Bytes |
+|---|---|---|
+| LIT-01 | `#(1 #a nil)` | `821840830182034161f6` |
+| LIT-02 | `#()` | `82184080` |
+| LIT-03 | `#(1 #(2 3))` | `8218408201821840820203` |
+| LIT-04 | `#('hi' $A #[0 255] true)` | `8218408482024268698201184182044200fff5` |
+
+(`TesseraRecordsTest >> testTheArrayLiteralsOfThePortsEdition` and
+`testWhatNoArrayLiteralHoldsIsRefused`.)

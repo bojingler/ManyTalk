@@ -217,7 +217,7 @@ TesseraNewSecretTest >> testALostMasterSecret [
 	self assert: (names allSatisfy: [ :each | (self issued: 1 to: each) = 1 ]).
 	self assert: (authority issuer floor revoked allSatisfy: [ :each | each ~= (authority issuer standingOf: 'node-5' utf8Encoded) first first ]).
 	self assert: (authority issuer floor revoked includes: identities first).
-	self assert: ((authority journal records select: [ :each | #(92 93 96 102) includes: each first ]) collect: [ :each | each first ]) asArray equals: #(92 92 92 92 92).
+	self assert: ((authority journal records select: [ :each | #(92 93 96 102) includes: each first ]) collect: [ :each | each first ]) asArray equals: #(92 92 92 92 92) asArray.
 	self assert: floor = authority issuer floor signed equals: false
 ]
 

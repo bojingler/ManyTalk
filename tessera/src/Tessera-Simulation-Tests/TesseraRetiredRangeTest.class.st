@@ -102,7 +102,7 @@ TesseraRetiredRangeTest >> testCertifiedRunsRetireAroundAnOpenSessionAbsorbMarke
 	self assert: (second at: 1) equals: { { u0 session. u1 session }. { c session. u2 session } }.
 	self assert: (second at: 2) isEmpty description: 'every marker is absorbed by its range'.
 	self assert: ((second at: 3) collect: [ :each | each at: 3 ]) asArray equals: { b session. c session. { { u0 session. u0 session }. { u1 session. u1 session } }. { { u2 session. u2 session } } }.
-	self assert: (((second at: 3) last: 2) collect: [ :each | each at: 4 ]) asArray equals: { #(). #() }.
+	self assert: (((second at: 3) last: 2) collect: [ :each | each at: 4 ]) asArray equals: { #() asArray. #() asArray }.
 	self assert: (self lookUpSale: 'b2' session: b attempt: 1) disposition equals: #HadAdmissions.
 	self assert: (self lookUpSale: 'c1' session: c attempt: 1) disposition equals: #NoAdmissions.
 	self assert: (self lookUpSale: 'u1' session: u1 attempt: 1) disposition equals: #NoAdmissions.

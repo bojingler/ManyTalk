@@ -38,10 +38,19 @@
 //!   protected block returns normally becomes [`Marker::MaskedCleanup`]
 //!   ([`Process::protected_block_returned`]): its own body runs the cleanup, under the mask too.
 //!   The continuation of a cleanup that an accepted cancellation runs is
-//!   [`Marker::CancellationCleanup`], which no ordinary transfer goes past.
+//!   [`Marker::CancellationCleanup`], that of a cleanup of a transaction scope's abortive exit
+//!   [`Marker::AbortCleanup`] (§8.3, §18.4): no non-local return goes past either, and what was
+//!   established below — a scope's down to its boundary — has ended; every search walks
+//!   [`Process::live_frames_below`].
+//! - **Signals and restarts** (§5.5; ADR-040 A, B): a restart is the activation that establishes it
+//!   ([`Marker::Restart`]), and the signal of an exception is a frame too
+//!   ([`Process::signal_of`]): the restarts it sees are those below that frame
+//!   ([`Process::restarts_below`]), and a resumption returns to it.
 //! - **Cancellation** (§8): `requested` is set by anyone, delivered only when `mask_depth == 0`
 //!   at a safepoint; the runtime raises the mask while a cleanup runs, whether the unwinder or the
-//!   `ensure:` activation itself runs it.
+//!   `ensure:` activation itself runs it. Once accepted, the process's transfer is under way until
+//!   the process ends ([`Process::begin_cancellation`]), as cancelled or, when a failure took that
+//!   outcome's place, as failed (§8.9).
 //! - **Wait edges** (ADR-011 B.1, §31.1): a parked process carries the [`WaitReason`] it waits
 //!   for in [`Process::wait_edge`]; the scheduler sets it at park and clears it at wake, moving it
 //!   to [`Process::last_wait`], which the re-executed primitive consumes
@@ -59,6 +68,12 @@
 //!   accepts the owner's cancellation itself ([`Cancellation::accept_in_join`]) when the owner
 //!   was unmasked as it began. A child's admission secures a tag credit ([`Process::tag_credit`],
 //!   ADR-018 D.2, G.3).
+//! - **Offer channels** (ADR-041 I.2, J; §19.12.8–19.12.12): a supervised process whose signal
+//!   found no handler waits on [`WaitReason::Offer`] in a [`NativeKind::OfferWait`] frame above
+//!   that signal, nothing unwound ([`OfferPhase`]). In the supervising process an activation marked
+//!   [`Marker::Delivery`] is the handling of one offer ([`Process::handled_offers`]). A join gives
+//!   its mask up while such an activation runs above it ([`JoinDelivery`]); that of a collection or
+//!   a reduction then stops an unwind as a scope's exit frame does.
 //! - **Transactions** (ADR-019 A.4; §16–18; slice M5.0 declared, WS-T1.1 builds the attempts
 //!   over owner-only state): a process inside a transaction carries its attempt record
 //!   ([`Process::attempt`], the module [`attempt`]) beside [`Process::txn`], the one-load test,
@@ -79,10 +94,9 @@
 //! - **Closed children** (ADR-020 A.2; §20, §16.7; slice M6.0 declares, the round-1 streams
 //!   build): the attempt record gains its `atomicNested:` layers ([`attempt::Layer`]), a member's
 //!   link to its family ([`attempt::MemberLink`]), the family a parent is parked in, the
-//!   transaction's root, the witness log, the layers' spare reservation, the consumed
-//!   cancellation request and a member's deferred returns, all traced; the module [`family`]
-//!   declares the family ([`family::TxFamily`]), its root, frozen view, delta, slots and
-//!   contributions. Two boundary frames, [`NativeKind::NestedBoundary`] (a layer's, WS-T3.1) and
+//!   transaction's root, the witness log, the layers' spare reservation and the consumed
+//!   cancellation request, all traced; the module [`family`] declares the family
+//!   ([`family::TxFamily`]), its root, frozen view, delta, slots and contributions. Two boundary frames, [`NativeKind::NestedBoundary`] (a layer's, WS-T3.1) and
 //!   [`NativeKind::ChildBoundary`] (a member's, WS-F4.1), marked [`Marker::AbortBoundary`] while
 //!   their body runs, and the wait [`WaitReason::Turn`] (kind `#turn`, a member waiting for its
 //!   establishment or a candidate for its turn), which a [`NativeKind::ReExecute`] frame can wait
@@ -107,6 +121,7 @@ pub mod attempt;
 pub mod family;
 mod frame;
 pub mod level0;
+mod rules;
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -114,7 +129,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use mt_authority::AuthorityContext;
 use mt_core::{
     AccessWaitIdx, ActorId, AttemptId, CheckpointId, ChildIdx, Deadline, EndpointIdx, LeaseIdx,
-    Oop, Pid, ScopeIdx, ServiceId, Stack,
+    OfferIdx, Oop, Pid, ScopeIdx, ServiceId, Stack,
 };
 use mt_heap::{Roots, Visit};
 
@@ -123,9 +138,9 @@ pub use attempt::{
     ReadsExhausted, RetryWait, StepMeter, StepPause,
 };
 pub use frame::{
-    AtomicPhase, ChildPhase, ExitTransfer, FaultCompletion, Frame, FrameKind, FrameRef, FrameStack,
-    Level0Phase, Marker, NativeKind, NestedPhase, Pending, ReExecuteWait, ScopePhase, TempLocation,
-    Termination,
+    AtomicPhase, ChildPhase, ExitTransfer, Failed, FaultCompletion, Frame, FrameKind, FrameRef,
+    FrameStack, JoinDelivery, Level0Phase, Marker, NativeKind, NestedPhase, OfferPhase, Pending,
+    ReExecuteWait, RuleScope, ScopePhase, SearchBy, TempLocation, Termination,
 };
 pub use level0::{DropCause, LEVEL0_SLOTS, Level0Issue, Level0Ref, Level0State, Level0Table};
 pub use mt_authority::PendingKey;
@@ -155,6 +170,13 @@ pub enum ProcessKind {
         /// The slot of the owner's table the attempt occupies.
         slot: u8,
     },
+    /// A logical process during the evaluation of a write-once binding's initialization rule
+    /// (§4.9.5; ADR-021 F.1's amendment), or a structured child created during one: outside a
+    /// transaction `Interpreter::run_for` runs it in the mode that refuses what a transaction
+    /// refuses ([`Process::rule_restricts`]). Set by the primitive that begins the evaluation and
+    /// restored by the drop hook of its [`NativeKind::RuleExtent`] frame, so that ordinary
+    /// execution tests nothing more than the kind it tested before.
+    Rule,
 }
 
 impl ProcessKind {
@@ -169,7 +191,7 @@ impl ProcessKind {
     pub const fn shell_slot(self) -> Option<u8> {
         match self {
             ProcessKind::Shell { slot, .. } => Some(slot),
-            ProcessKind::Logical => None,
+            ProcessKind::Logical | ProcessKind::Rule => None,
         }
     }
 }
@@ -249,12 +271,21 @@ pub enum WaitReason {
     /// cancellation point, kind `#lowSpace`; it waits for allocation alone, so with every process
     /// parked it is a deadlock as any wait but a service's or a sleep's.
     LowSpace,
+    /// A supervised child at its signal point, whose posted offer its supervising execution has
+    /// yet to answer (§19.12.8; ADR-041 I.2): a cancellation point, kind `#offer`. The process
+    /// keeps its frames, leases and borrows, and no worker.
+    Offer(OfferIdx),
+    /// The pause of a transaction that conflicts keep discarding (§16.8.2;
+    /// `mt_authority::precedence`): a write that one of its marks holds back, before any effect, or
+    /// another transaction that asks for the same token at its retry point. Kind `#precedence`; a
+    /// request to cancel ends it.
+    Precedence,
 }
 
 impl WaitReason {
     /// The logical kind of the wait, as `diag.processes` reports it ("waiting on a future"):
     /// `future`, `claim`, `lease`, `scope`, `mailbox`, `checkpoint`, `service`, `sleep`,
-    /// `access`, `turn`, `level0` or `lowSpace`.
+    /// `access`, `turn`, `level0`, `lowSpace`, `offer` or `precedence`.
     pub const fn kind(self) -> &'static str {
         match self {
             WaitReason::Future(_) => "future",
@@ -269,6 +300,58 @@ impl WaitReason {
             WaitReason::Turn(_) => "turn",
             WaitReason::Level0(_) => "level0",
             WaitReason::LowSpace => "lowSpace",
+            WaitReason::Offer(_) => "offer",
+            WaitReason::Precedence => "precedence",
+        }
+    }
+
+    /// Whether a process of a transaction that waits on this waits for its own family alone: an
+    /// owner for its operation's members, a member for its predecessors. Every other wait may need
+    /// somebody outside, so a transaction that has the others paused (`mt_authority::precedence`)
+    /// lets them go on first. Without a wildcard: a new reason is classified here.
+    pub const fn is_for_own_family(self) -> bool {
+        match self {
+            WaitReason::Scope(_) | WaitReason::Turn(_) => true,
+            WaitReason::Future(_)
+            | WaitReason::Claim(_)
+            | WaitReason::Lease(_)
+            | WaitReason::Mailbox(_)
+            | WaitReason::Checkpoint(_)
+            | WaitReason::Service(_)
+            | WaitReason::Sleep(_)
+            | WaitReason::Access(_)
+            | WaitReason::Level0(_)
+            // §19.12.16: never inside a transaction.
+            | WaitReason::Offer(_)
+            | WaitReason::LowSpace
+            | WaitReason::Precedence => false,
+        }
+    }
+
+    /// Whether the operation that waits for this reason knows by [`Process::last_wait`] alone that
+    /// it has waited: issued again without it, it begins anew. A host call is submitted a second
+    /// time, a sleep starts over, a lease's return raises its mask twice. Any other operation finds
+    /// its frame or its registration, or looks again at what it waits for: a write that a
+    /// transaction's mark holds back has done nothing before it waits, and without `last_wait`,
+    /// which lets it pass, it looks at the marks again. An operation of this kind has to be a
+    /// barrier of Level 0 before it runs (ADR-022 E.1, H.3 as amended). Without a wildcard, as
+    /// [`is_for_own_family`](Self::is_for_own_family).
+    pub const fn known_by_last_wait(self) -> bool {
+        match self {
+            WaitReason::Lease(_)
+            | WaitReason::Checkpoint(_)
+            | WaitReason::Service(_)
+            | WaitReason::Sleep(_) => true,
+            WaitReason::Future(_)
+            | WaitReason::Claim(_)
+            | WaitReason::Scope(_)
+            | WaitReason::Mailbox(_)
+            | WaitReason::Access(_)
+            | WaitReason::Turn(_)
+            | WaitReason::Level0(_)
+            | WaitReason::LowSpace
+            | WaitReason::Offer(_)
+            | WaitReason::Precedence => false,
         }
     }
 }
@@ -350,6 +433,9 @@ pub struct Cancellation {
     sticky: bool,
     /// For a sticky word: whether this process has accepted the request already.
     accepted: bool,
+    /// Whether the cancellation control transfer of this process has begun (§8.3;
+    /// [`Process::begin_cancellation`]).
+    under_way: bool,
 }
 
 impl Cancellation {
@@ -367,6 +453,7 @@ impl Cancellation {
             mask_depth: 0,
             sticky: false,
             accepted: false,
+            under_way: false,
         }
     }
 
@@ -392,6 +479,7 @@ impl Cancellation {
         self.mask_depth = 0;
         self.sticky = true;
         self.accepted = false;
+        self.under_way = false;
     }
 
     /// Whether the word is a structured operation's, shared and never cleared by delivery.
@@ -430,35 +518,29 @@ impl Cancellation {
         self.accept_in_join()
     }
 
-    /// Re-arms a request this process accepted (ADR-020 E.5; slice WS-F4.1): a join of a
-    /// transaction's attempt consumed its owner's request and the attempt rolled back otherwise
-    /// than by that cancellation's own exit, or a member re-executes after it accepted its
-    /// operation's word. A plain word is recorded again, so that the next cancellation point
-    /// delivers it; on a sticky word this process's acceptance is cleared, so that it meets the
-    /// word again. Allocation-free.
-    pub fn rearm_request(&mut self) {
-        if self.sticky {
-            self.accepted = false;
-        } else {
-            self.requested.store(true, Ordering::Relaxed);
-        }
+    /// Whether the cancellation control transfer of this process has begun: it ends with the
+    /// process's terminal outcome alone (§8.1, §8.3), whatever failure replaces that outcome
+    /// (§8.9).
+    pub fn is_under_way(&self) -> bool {
+        self.under_way
     }
 
-    /// Clears this process's acceptance of a sticky word (ADR-020 E.5: a member's re-execution
-    /// meets its operation's word again); a plain word is left as it is. Allocation-free.
+    /// The process starts anew: a member's re-execution meets its operation's word again (ADR-020
+    /// E.5), and a re-armed process has no transfer of an earlier entry send. A plain word is left
+    /// as it is. Allocation-free.
     pub fn forget_acceptance(&mut self) {
-        if self.sticky {
-            self.accepted = false;
-        }
+        self.accepted = false;
+        self.under_way = false;
     }
 
     /// The acceptance of a structured join or a scope's exit (ADR-018 E.5, §10.7): the join
     /// raised the mask itself so that no safepoint unwinds the owner out of its wait, and accepts
     /// a recorded request as C — consumed like [`accept`](Self::accept) — when the owner was
     /// unmasked as the join began (the caller decides that). `true` iff a request was recorded and
-    /// not accepted yet.
+    /// not accepted yet; one recorded while the process's transfer is under way asks for what is
+    /// taking place already, and is never accepted (§8.4).
     pub fn accept_in_join(&mut self) -> bool {
-        if !self.is_requested() {
+        if !self.is_requested() || self.under_way {
             return false;
         }
         if self.sticky {
@@ -518,6 +600,10 @@ pub struct Process {
     pub dyn_bindings: Vec<(Oop, Oop)>,
     /// Process-local storage: `(ProcessLocal object, value)` (§6.4).
     pub proc_local: Vec<(Oop, Oop)>,
+    /// The write-once facilities whose rules were being evaluated by the creator of this
+    /// structured child (§4.9.4: a rule's structured descendants are part of its evaluation), set
+    /// when the child materialises; empty for every other process.
+    pub rules: Vec<Oop>,
     /// Active handler activations, innermost last.
     pub handlers: Vec<HandlerActivation>,
     /// The id of the attempt the process runs in (`None` outside transactions): the one-load
@@ -614,7 +700,9 @@ pub struct Process {
     /// F.2; slice WS-L1.2): candidacy is off while it is not 0, tested at the head of a candidate
     /// send's consideration. Raised by the primitive `level0WithoutDo` when it pushes its
     /// [`NativeKind::Level0Without`] frame, lowered by that frame's drop hook on every exit of
-    /// the block — its return, a non-local return, an unwind, a cancellation.
+    /// the block — its return, a non-local return, an unwind, a cancellation. An exhaustion of
+    /// broader Level 0 and an error met beside a live attempt count here too, until a frame has
+    /// returned ([`Level0Table::exhaustion_frame`](level0::Level0Table::exhaustion_frame)).
     pub level0_off: u16,
     /// The record a process keeps after its first chain of broader Level 0 (ADR-028 B.3; slice
     /// WS-L2.1): its logs cleared — no oop left in them, nothing to trace —, their capacity kept up
@@ -638,6 +726,7 @@ impl Process {
             cancel: Cancellation::new(),
             dyn_bindings: Vec::new(),
             proc_local: Vec::new(),
+            rules: Vec::new(),
             handlers: Vec::new(),
             txn: None,
             attempt: None,
@@ -686,6 +775,7 @@ impl Process {
             cancel: _,
             dyn_bindings: _,
             proc_local: _,
+            rules: _,
             handlers: _,
             txn,
             attempt,
@@ -749,6 +839,7 @@ impl Process {
         self.alloc_authorities.clear();
         self.dyn_bindings.clear();
         self.proc_local.clear();
+        self.rules.clear();
         self.handlers.clear();
         self.object = Oop::NULL;
         self.reserved_exhaustion = Oop::NULL;
@@ -956,8 +1047,12 @@ impl Process {
         }
         if let FrameKind::Native(kind) = frame.kind {
             match kind {
+                // A join whose owner handles an offer has lowered its mask (ADR-041 J.2).
                 NativeKind::UnwindContinue(_)
-                | NativeKind::StructuredJoin { .. }
+                | NativeKind::StructuredJoin {
+                    delivery: JoinDelivery::None,
+                    ..
+                }
                 | NativeKind::ScopeExit {
                     phase: ScopePhase::Exit { .. },
                     ..
@@ -971,6 +1066,14 @@ impl Process {
                 // it — the block's return, a non-local return, an unwind, a cancellation.
                 NativeKind::Level0Without => {
                     self.level0_off = self.level0_off.saturating_sub(1);
+                }
+                // §4.9.5: a rule's extent ends, whatever ends it, and its restriction with it.
+                NativeKind::RuleExtent { outer, .. } => {
+                    self.kind = if outer {
+                        ProcessKind::Rule
+                    } else {
+                        ProcessKind::Logical
+                    };
                 }
                 NativeKind::AccessWait { queue, ticket } => {
                     if let Some(exit) = &self.access_exit {
@@ -1146,14 +1249,190 @@ impl Process {
             .find(|&i| self.frames[i].marker == Marker::CancellationCleanup)
     }
 
+    /// The frame that goes on with the process's cancellation when the cleanup of it that runs now
+    /// has ended: the innermost [`Marker::CancellationCleanup`] with something above it. One on
+    /// top is that of a cleanup that has ended, which the unwinder leaves there.
+    pub fn running_cancellation_cleanup(&self) -> Option<usize> {
+        (0..self.frames.len().saturating_sub(1))
+            .rev()
+            .find(|&i| self.frames[i].marker == Marker::CancellationCleanup)
+    }
+
+    /// The innermost frame at or above `floor` that continues a cleanup of a cancellation or of a
+    /// transaction scope's abortive exit ([`Marker::CancellationCleanup`],
+    /// [`Marker::AbortCleanup`]; §8.3, §18.4; slice NF1): as far as a non-local return goes.
+    pub fn exit_cleanup_above(&self, floor: usize) -> Option<usize> {
+        (floor..self.frames.len()).rev().find(|&i| {
+            matches!(
+                self.frames[i].marker,
+                Marker::CancellationCleanup | Marker::AbortCleanup
+            )
+        })
+    }
+
+    /// The cancellation control transfer of the process begins (§8.3): its request was accepted,
+    /// at a cancellation point or by a join, or an operation delivers cancellation as its outcome
+    /// (§8.8). It is over only with the process: no failure ends it (§8.9). A transaction's attempt
+    /// it begins in keeps a note ([`Attempt::cancelling`](attempt::Attempt::cancelling)).
+    pub fn begin_cancellation(&mut self) {
+        self.cancel.under_way = true;
+        if self.txn.is_some()
+            && let Some(attempt) = self.attempt.as_deref_mut()
+        {
+            attempt.cancelling = true;
+        }
+    }
+
+    /// Whether the process's cancellation control transfer is what runs here, rather than a
+    /// cleanup of it: every handler on the stack has ended, and a failure that a structured
+    /// operation or a transaction's boundary delivers now replaces the transfer's outcome (§8.9).
+    pub fn is_cancelling(&self) -> bool {
+        self.cancel.under_way && self.cancellation_cleanup_above(0).is_none()
+    }
+
+    /// `failure` replaces the outcome of the cancellation control transfer under way, not the
+    /// transfer (§8.9; slice NF1): pushes the marked frame that goes on with it once its signal
+    /// above has run its default action, as [`arm_cleanup`](Self::arm_cleanup) does for a cleanup.
+    /// Handler search asks no handler below it.
+    pub fn continue_cancellation(&mut self, failure: Oop, nil: Oop) {
+        self.cancel.mask_depth += 1;
+        self.push_native_fresh(
+            NativeKind::UnwindContinue(Pending::Terminate(Termination::Unhandled(failure.into()))),
+            Marker::CancellationCleanup,
+            nil,
+        );
+    }
+
+    /// The transfer `pending` begins with the process's next step, not in this one (§16.8.2): pushes
+    /// the frame that [`arm_cleanup`](Self::arm_cleanup) leaves below a cleanup, as if one had just
+    /// ended. Cancellation is masked until then, as it is while a cleanup runs.
+    pub fn unwind_next(&mut self, pending: Pending, nil: Oop) {
+        self.cancel.mask_depth += 1;
+        self.push_native_fresh(
+            NativeKind::UnwindContinue(pending),
+            Marker::RuntimeCleanup,
+            nil,
+        );
+    }
+
+    /// The frames below `from`, innermost first, each with whether it has ended with an exit whose
+    /// cleanup runs above it (§8.3, §18.4; slice NF1, the walk of ADR-040 C). What a process
+    /// established — its handlers, and whatever else an activation marks — ends when its
+    /// cancellation transfer begins, and what it established in a transaction scope when that
+    /// scope's abortive exit begins, though the frames stay on the stack while a cleanup of the exit
+    /// runs. Below the frame that continues a cancellation's cleanup
+    /// ([`Marker::CancellationCleanup`]) every frame has ended; below one of an abortive exit
+    /// ([`Marker::AbortCleanup`]) those above the boundary of the scope being left, the innermost
+    /// [`Marker::AbortBoundary`] below, and what lies from there on is live. Every search for an
+    /// establishment reads this walk, so one rule ends them all; what outlives the exit reads the
+    /// ended frames too.
+    ///
+    /// A walk knows an exit by the frame of its cleanup, which it must have passed. It begins at the
+    /// top, or at a frame that a walk from there finds live: a handler or a signal. A governed block is
+    /// no such frame, because no exit ends it ([`live_frames_below`](Self::live_frames_below)).
+    pub fn frames_below(&self, from: usize) -> impl Iterator<Item = (usize, bool)> + '_ {
+        // Only a cleanup has such a frame below it, and the mask is up while one runs.
+        debug_assert!(
+            self.cancel.mask_depth == 0 || self.exit_running(from) == Marker::None,
+            "a walk that begins among frames that have ended"
+        );
+        let mut exit = Marker::None;
+        (0..from).rev().map(move |index| {
+            let ended;
+            (ended, exit) = self.exit_past(index, exit);
+            (index, ended)
+        })
+    }
+
+    /// One step of the walk, which has come to the frame `index` and knows of `exit`: whether the frame
+    /// has ended, and the exit that ends what lies below it.
+    fn exit_past(&self, index: usize, mut exit: Marker) -> (bool, Marker) {
+        let marker = self.frames[index].marker;
+        if marker == Marker::AbortBoundary && exit == Marker::AbortCleanup {
+            exit = Marker::None;
+        }
+        let ended = exit != Marker::None;
+        if matches!(marker, Marker::CancellationCleanup | Marker::AbortCleanup)
+            && exit != Marker::CancellationCleanup
+        {
+            exit = marker;
+        }
+        (ended, exit)
+    }
+
+    /// The exit that ends what lies below the frame `from`, as a walk from the top finds it.
+    fn exit_running(&self, from: usize) -> Marker {
+        (from..self.frames.len())
+            .rev()
+            .fold(Marker::None, |exit, index| self.exit_past(index, exit).1)
+    }
+
+    /// The indices of [`frames_below`](Self::frames_below) that have not ended, and those of the blocks
+    /// that an answer plan governs ([`Marker::Governed`]), which no exit ends (§19.12.7, §8.4; ADR-041
+    /// E).
+    pub fn live_frames_below(&self, from: usize) -> impl Iterator<Item = usize> + '_ {
+        self.frames_below(from).filter_map(|(index, ended)| {
+            let governed = matches!(self.frames[index].marker, Marker::Governed { .. });
+            (!ended || governed).then_some(index)
+        })
+    }
+
+    /// Whether the frame `index` has ended with an exit whose cleanup runs above it:
+    /// [`live_frames_below`](Self::live_frames_below) the top does not answer it.
+    pub fn frame_ended(&self, index: usize) -> bool {
+        self.live_frames_below(self.frames.len())
+            .find(|&i| i <= index)
+            != Some(index)
+    }
+
+    /// The mark of the cleanup that `pending` runs at the `Unwind` frame `index`, when it belongs to
+    /// an exit that ends what was established below (§8.3, §18.4, §18.5). What lies nearest below
+    /// decides:
+    ///
+    /// - a cleanup of a cancellation: a failure leaves that cleanup too and takes the outcome's place
+    ///   (§8.5), so its cleanups are the cancellation's. A transfer that has a target stays inside,
+    ///   since every handler and restart below has ended;
+    /// - the boundary of a transaction or a layer: the transfer abandons that scope if it is a failure
+    ///   or goes beyond the boundary;
+    /// - a task scope's boundary: none.
+    ///
+    /// A cleanup of the scope's own abortive exit that lies between is passed over: a transfer that
+    /// goes beyond the boundary leaves that cleanup too and takes the pending exit's place (§18.4), and
+    /// the handlers and restarts of the cleanup block end with it. One that ends within the cleanup
+    /// block has its target above the boundary. No task scope lies between: `scopeRun` refuses in
+    /// a transaction, and a collection's member is a process of its own.
+    fn exit_mark(&self, index: usize, pending: Pending) -> Option<Marker> {
+        let nearest = self.frames[..index].iter().rposition(|frame| {
+            matches!(
+                frame.marker,
+                Marker::AbortBoundary | Marker::ScopeBoundary | Marker::CancellationCleanup
+            )
+        })?;
+        let target = pending.target();
+        match self.frames[nearest].marker {
+            Marker::CancellationCleanup if target.is_none() => Some(Marker::CancellationCleanup),
+            Marker::AbortBoundary
+                if pending.abandons()
+                    && target
+                        .and_then(|target| self.live_index(target))
+                        .is_none_or(|target| target < nearest) =>
+            {
+                Some(Marker::AbortCleanup)
+            }
+            _ => None,
+        }
+    }
+
     /// Arms the cleanup of the `Unwind` frame `index` for the pending transfer: drops the frames
     /// above it, marks it done, raises the cancellation mask and pushes an `UnwindContinue`
     /// native frame (receiver slot `nil`) that will continue `pending` when the cleanup returns,
     /// marked [`Marker::CancellationCleanup`] when an accepted cancellation runs it: `pending` is
-    /// the cancellation, or a failure that took its place (§8.5), which is one that finds such a
-    /// frame above `index`: it left that cleanup unhandled, or a cleanup it ran has ended, whose
-    /// frame the unwinder leaves on the stack until here. Answers the
-    /// location of the frame's first argument, the cleanup block.
+    /// the cancellation, or a failure that takes its place (§8.5). Such a failure finds a frame so
+    /// marked above `index`, whose cleanup it left or ran before — the unwinder leaves that frame on
+    /// the stack until here —, or it is still inside the cleanup that it leaves. Any other transfer
+    /// that abandons the transaction or the layer the frame runs in marks it
+    /// [`Marker::AbortCleanup`]. Answers the location of the frame's first argument, the cleanup
+    /// block.
     pub fn arm_cleanup(
         &mut self,
         index: usize,
@@ -1161,26 +1440,22 @@ impl Process {
         nil: Oop,
         context_named_slots: usize,
     ) -> TempLocation {
-        let cancelling = match pending {
-            Pending::Terminate(Termination::Cancelled) => true,
-            Pending::Terminate(Termination::Unhandled(_)) => {
-                self.cancellation_cleanup_above(index).is_some()
+        let marker = match pending {
+            Pending::Terminate(Termination::Cancelled) => Marker::CancellationCleanup,
+            Pending::Terminate(Termination::Unhandled(_))
+                if self.cancellation_cleanup_above(index).is_some() =>
+            {
+                Marker::CancellationCleanup
             }
-            _ => false,
+            _ => self
+                .exit_mark(index, pending)
+                .unwrap_or(Marker::RuntimeCleanup),
         };
         self.drop_frames_above(index);
         self.frames[index].marker = Marker::Unwind { done: true };
         self.cancel.mask_depth += 1;
         let location = self.temp_location(index, 0, context_named_slots);
-        self.push_native_fresh(
-            NativeKind::UnwindContinue(pending),
-            if cancelling {
-                Marker::CancellationCleanup
-            } else {
-                Marker::RuntimeCleanup
-            },
-            nil,
-        );
+        self.push_native_fresh(NativeKind::UnwindContinue(pending), marker, nil);
         location
     }
 
@@ -1213,18 +1488,96 @@ impl Process {
         self.push_native(kind, marker, 0)
     }
 
+    /// The frame of the signal `exception` is in (§5.5.5; ADR-040 B): the innermost live one a
+    /// search for its handler, a handler of it or its default action runs from, and not one that
+    /// `pass` pushed, which signals nothing. None while it is not signalled in this process, or
+    /// when its signal has ended with an exit ([`live_frames_below`](Self::live_frames_below)).
+    pub fn signal_of(&self, exception: Oop) -> Option<usize> {
+        self.live_frames_below(self.frames.len())
+            .find(|&index| self.signal_frame(index, exception) == Some(false))
+    }
+
+    /// Whether the frame `index` is a signal frame of `exception` (ADR-040 B) — a search for its
+    /// handler, a handler of it or its default action —, and then whether `pass` pushed it.
+    fn signal_frame(&self, index: usize, exception: Oop) -> Option<bool> {
+        let frame = &self.frames[index];
+        let (of, pass) = match (frame.kind, frame.marker) {
+            (
+                FrameKind::Native(NativeKind::HandlerSearch {
+                    exception,
+                    begun_by,
+                    ..
+                }),
+                _,
+            ) => (exception, begun_by == SearchBy::Pass),
+            (
+                FrameKind::Native(NativeKind::HandlerRun {
+                    exception, pass, ..
+                }),
+                _,
+            ) => (exception, pass),
+            (_, Marker::DefaultAction { pass }) => (frame.receiver, pass),
+            _ => return None,
+        };
+        (of == exception).then_some(pass)
+    }
+
+    /// Whether a signal frame of `exception` lies between the frames `low` and `high`: the search at
+    /// `high` is then not the first since `low`.
+    pub fn searched_between(&self, low: usize, high: usize, exception: Oop) -> bool {
+        (low + 1..high).any(|index| self.signal_frame(index, exception).is_some())
+    }
+
+    /// The frame of the signal that the running handler of the `on:do:` frame `handler` handles.
+    pub fn signal_handled_by(&self, handler: FrameRef) -> Option<usize> {
+        let mut running = self.handlers.iter().rev();
+        let activation = running.find(|h| h.handler == handler)?;
+        self.signal_of(activation.exception)
+    }
+
+    /// The establishments of restarts whose extent contains the frame `signal`, innermost first
+    /// (§5.5.3; ADR-040 B), each with whether an abort boundary lies between: a restart that
+    /// abandons a transaction (§18.5).
+    pub fn restarts_below(&self, signal: usize) -> impl Iterator<Item = (usize, bool)> + '_ {
+        let mut abandons = false;
+        self.live_frames_below(signal).filter_map(move |index| {
+            let marker = self.frames[index].marker;
+            abandons |= marker == Marker::AbortBoundary;
+            (marker == Marker::Restart).then_some((index, abandons))
+        })
+    }
+
+    /// The live offers whose condition the process handles, innermost first (§19.12.9; ADR-041
+    /// J.2): the receivers of the live activations marked [`Marker::Delivery`]. An activation that
+    /// has ended with an exit whose cleanup runs handles nothing any more
+    /// ([`live_frames_below`](Self::live_frames_below)): the offer can be delivered in that cleanup.
+    pub fn handled_offers(&self) -> impl Iterator<Item = Oop> + '_ {
+        self.live_frames_below(self.frames.len())
+            .map(|index| &self.frames[index])
+            .filter(|frame| frame.marker == Marker::Delivery)
+            .map(|frame| frame.receiver)
+    }
+
     /// Records a handler activation.
     pub fn push_handler(&mut self, activation: HandlerActivation) {
         self.handlers.push(activation);
     }
 
-    /// The innermost activation handling `exception`.
+    /// The innermost activation handling `exception`; none when its handler has ended with the
+    /// exit whose cleanup runs ([`frame_ended`](Self::frame_ended); §8.3, §18.4).
+    /// The mask is up in every such cleanup.
     pub fn find_handler(&self, exception: Oop) -> Option<HandlerActivation> {
         self.handlers
             .iter()
             .rev()
             .copied()
             .find(|h| h.exception == exception)
+            .filter(|h| {
+                self.cancel.mask_depth == 0
+                    || !self
+                        .live_index(h.handler)
+                        .is_some_and(|index| self.frame_ended(index))
+            })
     }
 
     /// Removes activations whose `HandlerRun` frame is gone, and re-arms their handler frames.
@@ -1392,6 +1745,7 @@ impl Process {
             visitor(k);
             visitor(v);
         }
+        self.rules.iter_mut().for_each(&mut *visitor);
         for h in &mut self.handlers {
             visitor(&mut h.exception);
         }
@@ -1437,8 +1791,8 @@ impl Process {
         if let ProcessState::Finished(v) = &mut self.state {
             visitor(v);
         }
-        if let ProcessState::Terminated(Termination::Unhandled(e)) = &mut self.state {
-            visitor(e);
+        if let ProcessState::Terminated(Termination::Unhandled(failed)) = &mut self.state {
+            failed.trace(visitor);
         }
     }
 }
@@ -1613,6 +1967,7 @@ mod tests {
             NativeKind::HandlerRun {
                 exception: int(2),
                 handler: bottom,
+                pass: false,
             },
             Marker::RuntimeCleanup,
             int(2),
@@ -1683,11 +2038,10 @@ mod tests {
 
     #[test]
     fn the_cleanup_of_an_accepted_cancellation_is_marked() {
-        // Slice WS-CX (§8.3, §8.5; ADR-003's amendment): the cancellation's own cleanups, and those
-        // a failure runs that left one unhandled; no other transfer's, a failure's inside such a
-        // cleanup included.
+        // Slices WS-CX and NF1 (§8.3, §8.5; ADR-003's amendments): the cancellation's own cleanups,
+        // and those a failure runs that leaves one, inside it and below it; no other transfer's.
         let cancelled = Pending::Terminate(Termination::Cancelled);
-        let unhandled = Pending::Terminate(Termination::Unhandled(int(9)));
+        let unhandled = Pending::Terminate(Termination::Unhandled(int(9).into()));
         let ensure = |p: &mut Process| {
             p.stack.extend([int(0), int(42)]);
             method_frame(p, 1, 1);
@@ -1703,13 +2057,27 @@ mod tests {
         p.arm_cleanup(middle, cancelled, Oop::NULL, 10);
         assert_eq!(p.cancellation_cleanup_above(0), Some(middle + 1));
         assert_eq!(p.cancellation_cleanup_above(middle + 2), None);
-        // A failure stays inside: the cleanup it runs there is not the cancellation's.
+        // The completion of a handler inside stays there: the cleanup it runs is not the
+        // cancellation's.
+        let handler = marked_frames(&mut p, &[Marker::Handler { active: true }]);
         let inner = ensure(&mut p);
-        p.arm_cleanup(inner, unhandled, Oop::NULL, 10);
+        let completion = Pending::HandlerReturn {
+            handler: p.frame_ref(handler),
+            value: int(7),
+        };
+        p.arm_cleanup(inner, completion, Oop::NULL, 10);
         assert_eq!(p.frames[inner + 1].marker, Marker::RuntimeCleanup);
+        assert!(!p.frame_ended(handler));
         assert_eq!(p.cancellation_cleanup_above(0), Some(middle + 1));
-        // It leaves: the next cleanup's continuation carries the mark on, and that one's to the
-        // cleanup after it, once it has ended.
+        // A failure leaves the cleanup, and the one it runs inside is the cancellation's already:
+        // the handler between the two has ended.
+        p.frames[inner].marker = Marker::Unwind { done: false };
+        p.arm_cleanup(inner, unhandled, Oop::NULL, 10);
+        assert_eq!(p.frames[inner + 1].marker, Marker::CancellationCleanup);
+        assert_eq!(p.cancellation_cleanup_above(0), Some(inner + 1));
+        assert!(p.frame_ended(handler));
+        // The next cleanup's continuation carries the mark on, and that one's to the cleanup after
+        // it, once it has ended.
         p.arm_cleanup(outer, unhandled, Oop::NULL, 10);
         assert_eq!(p.frames.len(), outer + 2);
         assert_eq!(p.cancellation_cleanup_above(0), Some(outer + 1));
@@ -1734,7 +2102,321 @@ mod tests {
             p.arm_cleanup(only, pending, Oop::NULL, 10);
             assert_eq!(p.frames[only + 1].marker, Marker::RuntimeCleanup);
             assert_eq!(p.cancellation_cleanup_above(0), None);
+            assert_eq!(p.exit_cleanup_above(0), None);
         }
+    }
+
+    /// Frames marked in turn, below them one method frame; answers the index of the first.
+    fn marked_frames(p: &mut Process, markers: &[Marker]) -> usize {
+        p.stack.extend([int(0), int(42)]);
+        method_frame(p, 1, 1);
+        let first = p.frames.len();
+        for &marker in markers {
+            p.stack.extend([int(0), int(42)]);
+            method_frame(p, 1, 1);
+            p.frames.last_mut().unwrap().marker = marker;
+        }
+        first
+    }
+
+    #[test]
+    fn the_walk_of_live_frames_ends_or_jumps_at_an_exits_cleanup() {
+        // Slice NF1 (§8.3, §18.4; ADR-040 C): from the cleanup of a cancellation nothing outside is
+        // live; from that of a scope's abortive exit nothing between it and the scope's boundary.
+        let live = |p: &Process| p.live_frames_below(p.frames.len()).collect::<Vec<_>>();
+        let handler = Marker::Handler { active: true };
+
+        let mut p = process();
+        let at = marked_frames(&mut p, &[handler, handler]);
+        assert_eq!(live(&p), [at + 1, at, at - 1]);
+        assert_eq!(p.live_frames_below(at).collect::<Vec<_>>(), [at - 1]);
+        assert_eq!(p.live_frames_below(0).next(), None);
+        assert!(!p.frame_ended(at));
+
+        // outside, the cancellation's cleanup, inside it.
+        let mut p = process();
+        let at = marked_frames(&mut p, &[handler, Marker::CancellationCleanup, handler]);
+        assert_eq!(live(&p), [at + 2, at + 1]);
+        assert!(p.frame_ended(at) && p.frame_ended(at - 1));
+        assert!(!p.frame_ended(at + 2));
+        assert_eq!(p.running_cancellation_cleanup(), Some(at + 1));
+        assert_eq!(p.exit_cleanup_above(at + 2), None);
+
+        // outside, a layer's boundary in a transaction's, in the layer, the exit's cleanup, in it.
+        let mut p = process();
+        let at = marked_frames(
+            &mut p,
+            &[
+                handler,
+                Marker::AbortBoundary,
+                handler,
+                Marker::AbortBoundary,
+                handler,
+                Marker::AbortCleanup,
+                handler,
+            ],
+        );
+        assert_eq!(
+            live(&p),
+            [at + 6, at + 5, at + 3, at + 2, at + 1, at, at - 1]
+        );
+        let ended = p.frames_below(p.frames.len()).filter(|&(_, ended)| ended);
+        assert_eq!(ended.map(|(i, _)| i).collect::<Vec<_>>(), [at + 4]);
+        assert!(p.frame_ended(at + 4), "the layer's");
+        assert!(!p.frame_ended(at + 2), "the transaction's");
+        assert_eq!(p.exit_cleanup_above(0), Some(at + 5));
+        assert_eq!(p.running_cancellation_cleanup(), None);
+
+        // The exit of a transaction that a cancellation's cleanup opened: the walk ends below.
+        let mut p = process();
+        let at = marked_frames(
+            &mut p,
+            &[
+                handler,
+                Marker::CancellationCleanup,
+                Marker::AbortBoundary,
+                handler,
+                Marker::AbortCleanup,
+            ],
+        );
+        assert_eq!(live(&p), [at + 4, at + 2, at + 1]);
+        // On top, a cleanup's frame is that of one that has ended.
+        p.drop_frames_above(at + 1);
+        assert_eq!(p.running_cancellation_cleanup(), None);
+    }
+
+    #[test]
+    fn no_exit_ends_an_answer_plan() {
+        // ADR-041 E (§19.12.7, §8.4): the walk from a cleanup of an exit yields the governed blocks
+        // around it, the process's body among them, and no handler or restart between.
+        let live = |p: &Process| p.live_frames_below(p.frames.len()).collect::<Vec<_>>();
+        let (body, block) = (
+            Marker::Governed { body: true },
+            Marker::Governed { body: false },
+        );
+        let handler = Marker::Handler { active: false };
+        for (exit, expected) in [
+            (Marker::AbortCleanup, vec![6, 4, 2, 1, 0]),
+            (Marker::CancellationCleanup, vec![6, 4, 0]),
+        ] {
+            let mut p = process();
+            let markers = [
+                body,
+                handler,
+                Marker::AbortBoundary,
+                handler,
+                block,
+                Marker::Restart,
+                exit,
+            ];
+            let at = marked_frames(&mut p, &markers);
+            let walked: Vec<_> = live(&p).into_iter().filter(|&i| i >= at).collect();
+            assert_eq!(walked, expected.iter().map(|i| at + i).collect::<Vec<_>>());
+            assert!(p.frame_ended(at + 5) && !p.frame_ended(at + 4));
+            // No walk begins at the block or at the restart: only one from above knows the exit.
+            assert_eq!(
+                [4, 5, 7].map(|i| p.exit_running(at + i)),
+                [exit, exit, Marker::None]
+            );
+            assert_eq!(p.restarts_below(p.frames.len()).next(), None);
+        }
+    }
+
+    #[test]
+    fn a_signal_is_its_innermost_live_frame_that_pass_did_not_push() {
+        // ADR-040 B (§5.5.5): `outer` and a second `signal` begin a signal of their own, `pass`
+        // none; the default action's activation is the signal's frame while it runs.
+        let mut p = process();
+        let bottom = marked_frames(&mut p, &[Marker::Handler { active: true }]);
+        let handler = p.frame_ref(bottom);
+        let e = int(5);
+        let search = |p: &mut Process, exception, begun_by| {
+            let kind = NativeKind::HandlerSearch {
+                exception,
+                cursor: 0,
+                begun_by,
+            };
+            p.push_native_fresh(kind, Marker::None, exception);
+            p.frames.len() - 1
+        };
+        assert_eq!(p.signal_of(e), None);
+        let first = search(&mut p, e, SearchBy::Signal);
+        p.frames[first].kind = FrameKind::Native(NativeKind::HandlerRun {
+            exception: e,
+            handler,
+            pass: false,
+        });
+        let other = search(&mut p, int(6), SearchBy::Signal);
+        assert_eq!(
+            (p.signal_of(e), p.signal_of(int(6))),
+            (Some(first), Some(other))
+        );
+        assert!(!p.searched_between(first, other, e));
+        assert!(p.searched_between(bottom, other, e));
+        let passing = search(&mut p, e, SearchBy::Pass);
+        assert_eq!(p.signal_of(e), Some(first), "pass signals nothing");
+        assert!(p.searched_between(first, passing + 1, e), "but it searches");
+        assert!(!p.searched_between(first, passing, e));
+        assert_eq!(p.signal_handled_by(handler), None);
+        p.push_handler(HandlerActivation {
+            exception: e,
+            handler,
+            run: p.frame_ref(first),
+        });
+        assert_eq!(p.signal_handled_by(handler), Some(first));
+        let outer = search(&mut p, e, SearchBy::Outer);
+        assert_eq!(p.signal_of(e), Some(outer));
+        p.drop_frames_above(outer - 1);
+        assert_eq!(p.signal_of(e), Some(first), "the earlier signal again");
+        // Default actions: after a pass, then of a signal.
+        for (pass, expected) in [(true, Some(first)), (false, None)] {
+            p.stack.push(e);
+            method_frame(&mut p, 0, 0);
+            let at = p.frames.len() - 1;
+            p.frames[at].receiver = e;
+            p.frames[at].marker = Marker::DefaultAction { pass };
+            assert_eq!(p.signal_of(e), expected.or(Some(at)));
+        }
+        // An exit ends the signals below its cleanup.
+        marked_frames(&mut p, &[Marker::CancellationCleanup]);
+        assert_eq!(p.signal_of(e), None);
+    }
+
+    #[test]
+    fn the_restarts_of_a_signal_are_the_live_ones_below_it() {
+        // ADR-040 B, C (§5.5.3): innermost first, each with whether it abandons a transaction;
+        // without those of a scope whose abortive exit runs its cleanup.
+        let restarts = |p: &Process| p.restarts_below(p.frames.len()).collect::<Vec<_>>();
+        let mut p = process();
+        let at = marked_frames(
+            &mut p,
+            &[
+                Marker::Restart,
+                Marker::AbortBoundary,
+                Marker::Restart,
+                Marker::None,
+                Marker::Restart,
+            ],
+        );
+        assert_eq!(restarts(&p), [(at + 4, false), (at + 2, false), (at, true)]);
+        assert_eq!(p.restarts_below(at + 1).next(), Some((at, false)));
+        let inside = marked_frames(&mut p, &[Marker::AbortCleanup, Marker::Restart]) + 1;
+        assert_eq!(restarts(&p), [(inside, false), (at, true)]);
+        marked_frames(&mut p, &[Marker::CancellationCleanup]);
+        assert_eq!(restarts(&p), []);
+    }
+
+    #[test]
+    fn a_transfer_that_abandons_a_transaction_marks_its_cleanups() {
+        // Slice NF1 (§18.4, §18.5): the boundary nearest below decides, for the completion of a
+        // handler with the handler below it; another transfer's cleanup has no mark. A cleanup of
+        // the scope's exit between the two changes nothing: a transfer that leaves the scope leaves
+        // it too. A failure in a task scope that a cancellation's cleanup runs ends at the scope.
+        let unhandled = Pending::Terminate(Termination::Unhandled(int(9).into()));
+        let returning = Pending::Return {
+            home: FrameRef {
+                index: 0,
+                generation: 1,
+            },
+            value: int(7),
+        };
+        let ensure = Marker::Unwind { done: false };
+        for (below, pending, marker) in [
+            (vec![Marker::AbortBoundary], unhandled, Marker::AbortCleanup),
+            (
+                vec![Marker::AbortBoundary],
+                returning,
+                Marker::RuntimeCleanup,
+            ),
+            (vec![], unhandled, Marker::RuntimeCleanup),
+            (
+                vec![Marker::AbortBoundary, Marker::ScopeBoundary],
+                unhandled,
+                Marker::RuntimeCleanup,
+            ),
+            (
+                vec![Marker::AbortBoundary, Marker::AbortCleanup],
+                unhandled,
+                Marker::AbortCleanup,
+            ),
+            (
+                vec![Marker::CancellationCleanup, Marker::AbortBoundary],
+                unhandled,
+                Marker::AbortCleanup,
+            ),
+            (
+                vec![Marker::AbortBoundary, Marker::CancellationCleanup],
+                unhandled,
+                Marker::CancellationCleanup,
+            ),
+            (
+                vec![Marker::CancellationCleanup, Marker::ScopeBoundary],
+                unhandled,
+                Marker::RuntimeCleanup,
+            ),
+        ] {
+            let mut p = process();
+            let mut markers = below.clone();
+            markers.push(ensure);
+            let index = marked_frames(&mut p, &markers) + below.len();
+            p.arm_cleanup(index, pending, Oop::NULL, 10);
+            assert_eq!(p.frames[index + 1].marker, marker, "{below:?} {pending:?}");
+        }
+        let handler = Marker::Handler { active: true };
+        for (below, marker) in [
+            (vec![handler, Marker::AbortBoundary], Marker::AbortCleanup),
+            (vec![Marker::AbortBoundary, handler], Marker::RuntimeCleanup),
+            (
+                vec![handler, Marker::AbortBoundary, Marker::AbortCleanup],
+                Marker::AbortCleanup,
+            ),
+            (
+                vec![Marker::AbortBoundary, Marker::AbortCleanup, handler],
+                Marker::RuntimeCleanup,
+            ),
+            (
+                vec![Marker::CancellationCleanup, handler],
+                Marker::RuntimeCleanup,
+            ),
+            (vec![handler], Marker::RuntimeCleanup),
+        ] {
+            let mut p = process();
+            let mut markers = below.clone();
+            markers.push(ensure);
+            let first = marked_frames(&mut p, &markers);
+            let target = first + below.iter().position(|m| *m == handler).unwrap();
+            let pending = Pending::Retry {
+                handler: p.frame_ref(target),
+                block: Oop::NULL,
+            };
+            let index = first + below.len();
+            p.arm_cleanup(index, pending, Oop::NULL, 10);
+            assert_eq!(p.frames[index + 1].marker, marker, "{below:?}");
+        }
+    }
+
+    #[test]
+    fn a_cancellation_begins_once_and_lasts() {
+        // Slice NF1 (§8.3, §8.4, §8.9): a request recorded while the transfer is under way is
+        // accepted by no join; a failure in the outcome's place goes on as a marked transfer; a
+        // process that starts anew has no transfer.
+        let mut p = process();
+        p.cancel.request();
+        assert!(!p.is_cancelling());
+        assert!(p.cancel.accept_in_join());
+        p.begin_cancellation();
+        assert!(p.is_cancelling() && p.cancel.is_under_way());
+        p.cancel.request();
+        assert!(!p.cancel.accept_in_join(), "asks for what takes place");
+        p.stack.extend([int(0), int(42)]);
+        method_frame(&mut p, 1, 1);
+        p.continue_cancellation(int(9), Oop::NULL);
+        assert_eq!(p.cancel.mask_depth, 1);
+        assert_eq!(p.exit_cleanup_above(0), Some(1));
+        assert!(!p.is_cancelling(), "as in a cleanup of it");
+        assert!(p.frame_ended(0));
+        p.cancel.forget_acceptance();
+        assert!(!p.cancel.is_under_way());
     }
 
     #[test]
@@ -1803,7 +2485,7 @@ mod tests {
         p.last_wait = p.wait_edge.take();
         assert_eq!(p.take_last_wait(), Some(reason));
         assert_eq!(p.take_last_wait(), None, "consumed once");
-        let kinds: Vec<&str> = [
+        let reasons = [
             WaitReason::Future(ChildIdx::new(0, 0)),
             WaitReason::Claim(EndpointIdx::new(0, 0)),
             WaitReason::Lease(LeaseIdx::new(0, 0)),
@@ -1815,10 +2497,10 @@ mod tests {
             WaitReason::Access(AccessWaitIdx::new(0, 0)),
             WaitReason::Turn(ScopeIdx::new(0, 0)),
             WaitReason::LowSpace,
-        ]
-        .iter()
-        .map(|r| r.kind())
-        .collect();
+            WaitReason::Offer(OfferIdx::new(0, 0)),
+            WaitReason::Precedence,
+        ];
+        let kinds: Vec<&str> = reasons.iter().map(|r| r.kind()).collect();
         assert_eq!(
             kinds,
             [
@@ -1832,9 +2514,24 @@ mod tests {
                 "sleep",
                 "access",
                 "turn",
-                "lowSpace"
+                "lowSpace",
+                "offer",
+                "precedence"
             ]
         );
+        // §16.8.2: a transaction's pause outlasts only the waits of its family for itself.
+        let own: Vec<&str> = reasons
+            .iter()
+            .filter(|r| r.is_for_own_family())
+            .map(|r| r.kind())
+            .collect();
+        assert_eq!(own, ["scope", "turn"]);
+        let by_last_wait: Vec<&str> = reasons
+            .iter()
+            .filter(|r| r.known_by_last_wait())
+            .map(|r| r.kind())
+            .collect();
+        assert_eq!(by_last_wait, ["lease", "checkpoint", "service", "sleep"]);
         let mut waiters = WaitList::new();
         waiters.push(mt_core::Pid(p.pid));
         assert_eq!(waiters.drain().count(), 1);
@@ -1877,12 +2574,12 @@ mod tests {
         p.stack.push(int(0));
         method_frame(&mut p, 0, 0);
         p.alloc_authorities.push(int(8));
-        p.state = ProcessState::Terminated(Termination::Unhandled(int(9)));
+        p.state = ProcessState::Terminated(Termination::Unhandled(int(9).into()));
         let mut visited = 0;
         p.trace(Visit::Read, &mut |_| visited += 1);
         // object + 1 stack slot + 7 frame fields + 1 authority + 1 binding pair (2) + 1 local
-        // pair (2) + the terminating exception.
-        assert_eq!(visited, 1 + 1 + 7 + 1 + 2 + 2 + 1);
+        // pair (2) + the terminating exception and its offer.
+        assert_eq!(visited, 1 + 1 + 7 + 1 + 2 + 2 + 2);
         assert_eq!(Cancellation::default().mask_depth, 0);
         let word = Arc::new(AtomicBool::new(false));
         let mut shared = Cancellation::with_handle(Arc::clone(&word));
@@ -2223,9 +2920,9 @@ mod tests {
         // ids only. Neither variant grows a frame.
         let mut exit = NativeKind::AtomicBoundary {
             phase: AtomicPhase::Exit {
-                transfer: ExitTransfer::Pending(Pending::Terminate(Termination::Unhandled(int(
-                    40,
-                )))),
+                transfer: ExitTransfer::Pending(Pending::Terminate(Termination::Unhandled(
+                    int(40).into(),
+                ))),
             },
         };
         let mut committed = NativeKind::AtomicBoundary {
@@ -2255,6 +2952,7 @@ mod tests {
                 },
                 age: mt_core::AttemptId(7),
                 retries: 3,
+                discards: 3,
                 yields: Some(8),
             },
         };
@@ -2266,7 +2964,7 @@ mod tests {
         for kind in [&mut exit, &mut committed, &mut retry, &mut wait] {
             kind.trace(&mut |o| seen.push(*o));
         }
-        assert_eq!(seen, [int(40), int(39), int(41)]);
+        assert_eq!(seen, [int(40), Oop::NULL, int(39), int(41)]);
         let mut body = NativeKind::AtomicBoundary {
             phase: AtomicPhase::Body,
         };
@@ -2353,6 +3051,7 @@ mod tests {
                 wait,
                 age: AttemptId(3),
                 retries: 1,
+                discards: 1,
                 yields: Some(0),
             },
         };
@@ -2430,6 +3129,7 @@ mod tests {
                     wait: RetryWait::Pending { key },
                     age: AttemptId(3),
                     retries: 1,
+                    discards: 1,
                     yields: Some(0),
                 },
             },
@@ -2478,6 +3178,7 @@ mod tests {
                 wait,
                 age: AttemptId(3),
                 retries: 1,
+                discards: 1,
                 yields: Some(0),
             },
         };
@@ -2591,6 +3292,7 @@ mod tests {
             NativeKind::StructuredJoin {
                 scope,
                 accepts: true,
+                delivery: JoinDelivery::None,
             },
             Marker::RuntimeCleanup,
             int(1),
@@ -2630,6 +3332,57 @@ mod tests {
         p.drop_all_frames();
         assert_eq!(p.cancel.mask_depth, 0, "a body's exit frame holds no mask");
         assert!(!p.tag_credit);
+    }
+
+    #[test]
+    fn a_join_below_the_handler_of_an_offer_holds_no_mask() {
+        // ADR-041 J.2: the handler runs under the mask that the wait was entered with, so the
+        // join's frame has given its own up and must not release it again as it leaves.
+        for (delivery, held) in [
+            (JoinDelivery::None, 1),
+            (JoinDelivery::Join, 0),
+            (JoinDelivery::Operation, 0),
+        ] {
+            let mut p = process();
+            p.cancel.mask_depth = 1 + held;
+            p.push_native_fresh(
+                NativeKind::StructuredJoin {
+                    scope: ScopeIdx::new(1, 0),
+                    accepts: false,
+                    delivery,
+                },
+                Marker::RuntimeCleanup,
+                int(1),
+            );
+            p.drop_all_frames();
+            assert_eq!(p.cancel.mask_depth, 1, "{delivery:?}");
+        }
+    }
+
+    #[test]
+    fn an_offer_is_handled_while_its_delivery_is_live() {
+        // §19.12.9, ADR-041 J.2: innermost first, and not the activations that have ended with an
+        // exit whose cleanup runs above them.
+        let mut p = process();
+        for (marker, receiver) in [
+            (Marker::Delivery, 1),
+            (Marker::None, 2),
+            (Marker::Delivery, 3),
+        ] {
+            p.push_native_fresh(NativeKind::FaultScope, marker, int(receiver));
+        }
+        let handled = |p: &Process| p.handled_offers().collect::<Vec<_>>();
+        assert_eq!(handled(&p), [int(3), int(1)]);
+        p.push_native_fresh(NativeKind::FaultScope, Marker::CancellationCleanup, int(4));
+        assert!(handled(&p).is_empty(), "the transfer has ended both");
+        p.push_native_fresh(NativeKind::FaultScope, Marker::Delivery, int(5));
+        assert_eq!(
+            handled(&p),
+            [int(5)],
+            "one delivered in the cleanup is live"
+        );
+        p.drop_all_frames();
+        assert!(handled(&p).is_empty());
     }
 
     #[test]
@@ -2715,6 +3468,7 @@ mod tests {
                     wait: RetryWait::Pending { key },
                     age: AttemptId(3),
                     retries: 1,
+                    discards: 1,
                     yields: Some(0),
                 },
             },

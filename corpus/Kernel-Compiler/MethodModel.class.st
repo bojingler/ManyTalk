@@ -6,7 +6,7 @@ side), numArgs (the arguments occupy temporary slots 0..numArgs - 1), numTemps (
 arguments included: temps size), maxStack (the operand stack's deepest point), temps (TempDecls,
 one per slot, a read-only Array), literals (the literal frame, a read-only Array of values —
 Integers, Floats, ScaledDecimals (slice WS-L1a2), Characters, Strings, Symbols, ByteArrays, true,
-false, nil, read-only literal Arrays, and since slice WS-B8.1 the CapturePlans of literal under: plans (ADR-022 J row 3:
+false, nil, LiteralArrays, and since slice WS-B8.1 the CapturePlans of literal under: plans (ADR-022 J row 3:
 mt_bytecode's Literal::CapturePlan, CapturePlan snapshotting: of the literal's Symbols built when
 the method is compiled) —, BindingReferences for globals and class variables, and nested
 BlockModels), bytecodes (a
@@ -202,7 +202,7 @@ MethodModel class >> printLiteral: anObject on: aStream [
 	"A literal as the disassembler prints it (the Display of mt_bytecode::model::Literal):
 	'strings' with doubled quotes, #symbols quoted unless plain, $characters (Character space,
 	Character tab, Character cr, Character lf and Character value: n for the others that are not
-	printable), #( ... ) and #[ ... ] literal arrays, CapturePlan(#a #b) for a capture-plan
+	printable), #( ... ) and #[ ... ] literals, CapturePlan(#a #b) for a capture-plan
 	literal, nil, true, false, <block> for a nested BlockModel, and a BindingReference's own form;
 	numbers print their value, a ScaledDecimal as its literal (printScaledDecimal:on:)."
 	anObject isNil ifTrue: [ ^ aStream nextPutAll: 'nil' ].

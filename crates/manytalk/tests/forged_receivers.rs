@@ -913,7 +913,7 @@ fn a_forged_transfer_receiver_binds_no_endpoint() {
         &rg(
             "real fake bound",
             "real := TransferReceiver new. \
-             fake := TransferReceiver basicNew: 5. fake basicAt: 2 put: me. \
+             fake := TransferReceiver basicNew: 6. fake basicAt: 2 put: me. \
              fake basicAt: 3 put: #pending. \
              bound := (0 to: 63) reject: [ :n | fake basicAt: 1 put: n. \
                  (outcome value: [ rec privateSend: #value arguments: #() asArray kind: fake ]) \
@@ -1065,9 +1065,10 @@ fn an_allocation_request_for_a_shared_region_is_refused_as_not_owned() {
 
 #[test]
 fn a_forged_process_answers_no_name() {
-    // The boundary engine admits a `Process` by its class (ADR-018 I.1), so a `Process basicNew:`
-    // crosses into a future; there `name` answered the object its maker kept in the slot, which
-    // the future's process does not own. The runtime's own processes answer, across futures too.
+    // `name` of a `Process basicNew:` answered the object its maker kept in the slot. The boundary
+    // engine admitted it by its class, so that a future could read one of another process there; it
+    // is judged as its maker's storage now (§28.2, ADR-011 C.5) and does not cross. The runtime's
+    // own processes answer, across futures too.
     check_everywhere(
         "| fake kept outcome | fake := Process basicNew: 16. kept := Array with: 42. \
          1 to: 16 do: [ :i | fake basicAt: i put: kept ]. \
@@ -1079,7 +1080,7 @@ fn a_forged_process_answers_no_name() {
                Processor activeProcess name ] future value ]. \
            outcome value: [ [ Processor activeProcess name: 'y'. \
                Processor activeProcess ] future value name ] }",
-        "#(#Error #Error #Error #OwnershipError 'x' 'y')",
+        "#(#BoundaryViolation #Error #Error #BoundaryViolation 'x' 'y')",
         "a name is read of the runtime's own process objects",
     );
 }

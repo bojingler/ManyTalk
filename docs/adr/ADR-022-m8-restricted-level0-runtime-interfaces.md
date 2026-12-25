@@ -790,7 +790,9 @@ send and going with the prefix. It does not wait for the helper to stop (the hel
 immutable data and its own chunks) — the slot's generation protects the shell from reuse until the
 helper has handed it back. `mask_depth > 0` issues no
 attempt (C.1) and defers delivery as today (§8.4). A process that terminates with live slots drops
-them the same way; its `Level0Table` is freed with it after the last helper's hand-back.
+them the same way; its `Level0Table` is freed with it after the last helper's hand-back. A fatal
+**error** of the continuation takes the same rewind first (the amendment "an error beside a live
+attempt").
 
 **C.9 Inside transactions: off in M8.** §22.1 allows an attempt inside a transaction that accepts
 into the transaction-local frontier (§16.7.14, §22.5's last line). M8 does not build it: the
@@ -914,7 +916,7 @@ enforcement point sits in code the `Level0` mode instantiates, so `Plain` carrie
 |---|---|---|---|---|---|
 | 1 | independent spawning and actor publication | §22.3, §22.4 | `childCreate`, `actorSpawn`, `actorSend`, `actorRequest`, `scopeRun`, `scopeFork`, `collectionRun`, `reductionRun`, `transferResultCreate`, `TransferResult build:`'s primitives | the `Level0` effect gate in `send_in::<Level0>`: a primitive whose category is not `Pure`, `ImmutableRead` or `ManagedReadWrite` calls `resolve_all` before it runs (`IndependentCreation`, `Authority`, `Suspension` here) | resolve first |
 | 2 | future, task and lifecycle observation | §22.4 | `futureValue`, `futureState`, `futureException`, `futureAwaitOutcome`, `taskObservation`, `scopeJoin`, `scopedResultValue`, `scopedResultOutcome`, `scopeState`, `leaseState`, `transferState`, `transferClaim`, `actorState`, `processIsTerminated`, `cancellationIsActive` (`ProcessState`, `Suspension`) | the same gate | resolve first |
-| 3 | cancellation requests and process control | §22.4, §25.4 | `taskCancel`, `cancellationCancel`, `taskSetPriority`, `processName:`, `processYield` (`ProcessState`) | the same gate | resolve first |
+| 3 | cancellation requests and process control | §22.4, §25.4 | `taskCancel`, `cancellationCancel`, `taskSetPriority`, `processName:`, `processYield` (`ProcessState`), since 0.10.0 `scopeCancel` (`Authority`) | the same gate | resolve first |
 | 4 | synchronisation | §22.4 | `checkpointReach`, `checkpointAwait`, `sharedAwaitAt`, `sharedAwaitAtPut`, `clockSleepMillis`, the service operations, `actorSend`'s waiting admission (`Suspension`) | the same gate | resolve first |
 | 5 | ownership transfer and authority operations | §22.4, §4.15.6 | every `Authority` primitive: `regionCreate`, registrations, `transferUnitDefine`, `transferPublish`, `transferClaim`, `transferAbandon`, `sharedStorageCreate`, `sharedRegionCreate`, grants and `leaseReturn`, `leaseTemporaryFootprints`, `allocationDomainSelect`, `taskCancellation` | the same gate | resolve first; the quiescence handshake these run reaches the helpers (C.3), which hold no cache to flush |
 | 6 | transaction entry | §22.5 | `atomicRun`, `atomicNestedRun` (`ProcessState`) | the same gate | resolve first; the attempt's `InAttempt` mode issues nothing (C.9), so there is no exit case |
@@ -1205,7 +1207,9 @@ candidate, "a method the predictor cannot follow is not tried".)
 after the rewind (C.7), a suppressed method runs inline, a full table runs inline (C.2), and
 attempts never preempt the continuation; §26.2's insufficient behaviours — replacement attempts,
 successors starving predecessors, one worker's retry loop — have no mechanism here: no attempt is
-ever re-issued after a drop, and the continuation is the only predecessor of its attempts.
+ever re-issued after a drop, and the continuation is the only predecessor of its attempts. A
+continuation that never observes its attempts resolves them within a bound of its steps (the
+amendment "the bound of a live attempt").
 
 **H.4 The drivers of closed children, actor turns, pools and bands, cancellation, one worker.**
 Drivers (ADR-018 G.1; ADR-021's A11.2 amendment) and helpers draw on the same idle workers — both
@@ -2827,7 +2831,8 @@ and `compiledMethodAssemble` share the lowering; the assembly converts a model's
 every evaluation: equal (`=`) to the standard form's plan, hashing and printing alike, a constant
 (`#admissible` for repeated sharing); not `==` to a plan the standard form builds at run time, whose
 snapshot Array is the call site's own literal Array, as two plans built at two sites are not `==`
-either (§1.2's representation identity counts an identity object by identity).
+either (§1.2's representation identity counts an identity object by identity). *Since ADR-042* the
+snapshot array is a `LiteralArray`, a value, so such plans are `==` too.
 
 **The façades.** `CapturePlan >> asCapturePlan` already answered itself, so the façades took a
 prebuilt plan as it was; what they still paid on it was the test for requests, `hasRequests`
@@ -3095,8 +3100,9 @@ crate by crate, with the exact names:
   parallel executor, one shorter than `LEVEL0_FLOOR_NS` (30 µs).
 - **The counters and the checkpoints (N.1–N.3).** `SessionCounters`: one `Level0Counters` per
   worker on its own 128-byte line (`COUNTER_WORKERS` = 64, beyond which workers share modulo),
-  relaxed, the live gauge's parts wrapping and their sum exact; `RuntimeDiagnostics levelZero`
-  sums them. `Interpreter::level0_arrive` arrives at N.2's names as at every runtime-internal
+  relaxed, the live gauge's parts wrapping and their sum exact while no worker counts;
+  `RuntimeDiagnostics levelZero` sums them (amended below, 2026-12-25).
+  `Interpreter::level0_arrive` arrives at N.2's names as at every runtime-internal
   checkpoint — each arrival recorded in the trace, never rolled back, an unconstrained one a seeded
   decision in reference mode —, the helper's under its owner's name (the shell's process object is
   the owner's), its name and frame worked out only while a script is installed; a hold there is
@@ -7713,3 +7719,203 @@ A record's `valid` flag became the stamp of the predictor that placed it, and th
 R.1) moves the predictor's stamp instead of emptying the records, so that it costs the same at
 every size; a record of another stamp is an empty way, and a countdown compares the stamp where it
 tested the flag.
+
+## Amendment (C.8: an error beside a live attempt, 2026-12-24)
+
+An instruction may end in a fatal error (`Step::Error`): an allocation the heap can never satisfy, a
+broken layout, a defect of the interpreter. It ends its process. Until this amendment it did so
+while attempts lived too, and the process then ended with an error that the reference execution need
+not meet (§21.4). Two ways lead there:
+
+- A live send may signal (§25.4). In `[ 'abc' copyFrom: 5 to: 9. (Array new: SmallInteger maxVal)
+  size ] on: SubscriptOutOfBounds do: [ … ]` the reference execution answers the handler's value.
+  Under the flag the continuation came to the allocation first, and the process ended.
+- The error may be speculation's own. A slot's snapshot (C.2) keeps alive what the program has let
+  go since the issue, so that a heap may lack room it has without the flag.
+
+**The rule.** An error met while an attempt lives rewinds the issuing frame to the earliest live
+send, as an accepted cancellation does, and every live slot is dropped. From there the process
+issues nothing until the frame that issued that slot has returned, by the suppression ADR-028 F.2
+has for an exhaustion. An error met with no attempt live stands. So it is met again at most once, at
+its own position: the frame of a live slot outlives the slot (D.5), so the error comes before that
+frame's return. Without the suppression the replay would issue its sends again, and an error behind
+many of them would be met, and rewound, once for each.
+
+The arithmetic of large Integers answers no room as it answers a zero divisor, by a failure that the
+method's body signals. The signal would stand, since it resolves the attempts and accepts them. So
+such a failure counts as an error while an attempt lives, and is a failure again in the replay.
+
+No error is told from another. One that is no property of the program is met again if it lasts and
+then ends the process; one that does not last costs a replay. The rewind does not wait for the live
+attempts, since the send runs inline and has its outcome then.
+
+An attempt that a worker still runs outlives the rewind in its slot, whose sweep comes at the next
+candidacy, and the replay has none. So the slot gives up its rewind point where it is abandoned, or
+the array that the replay lets go would still be alive (the review's finding 1: a replay that ran
+out of memory again). What the attempt itself holds, its receiver and arguments on its shell's
+stack, goes when it finds the request at its next safepoint. The replay executes the same sends
+before it comes to the place where it lacked room.
+
+**What the failed instruction leaves behind** is nothing. C.7 rebuilds the frame's temporaries and
+operands from the snapshot and drops the frames above. What the prefix allocated is garbage. No
+quota was charged: a process with an allocation domain selected or a default lease issues nothing
+(C.1 item 3), and selecting one is a barrier (E.1 row 5). An operation with an effect that cannot be
+taken back is a barrier too: it resolves first, and its error stands.
+
+**The form.** `Interpreter::level0_past_error`, at the end of a run of either Level 0 mode and in
+`Interpreter::step`: one test of the step that ended the run, and `level0_error_met` out of line.
+The step budget, a termination and a cancellation are no `Step::Error` and do not come there. An
+attempt's own error drops the attempt as before (C.4).
+
+**Under `broad`** the frontier's segment is recovered as for a barrier inside a primitive (ADR-028
+D.4), its stores undone and its buffered writes discarded, and the released prefix stays. Both are
+made again by the replay, so that what the process wrote before an error that stands is published.
+It went with the process before.
+
+**Tests.** `mt-interp`'s `tests/level0.rs`: the example under both forms; an error of the program
+after three sends, with one rewind; every allocation of three programs failed once by the heap's
+injection; one program for each thing the rewind restores (temporaries, operands, the frames above,
+their handlers, a cleanup's mask, later sends, a block's variable and an array's element under a
+chain); an array that only the rewind point keeps, in a heap that holds one of its size. In
+`level0.rs` itself a running attempt that is abandoned. `Conformance-LevelZero`'s `Level0ErrorTest`
+under both executors, one of its tests with a lease whose quota must have the room it has without the
+statements after the send.
+
+## Amendment (H.3: the bound of a live attempt, 2026-12-24)
+
+§26.3: "If speculation prevents advancement, the runtime eventually suppresses or constrains it and
+supplies a progress-capable path." Restricted Level 0 had no such path for a continuation that
+observes nothing. An attempt was resolved at an observation, a barrier or its frame's return alone,
+and a backward jump is none of them. So in
+
+```smalltalk
+[ | var i | i := 0. 'abc' copyFrom: 5 to: 9. [ i = 5 ] whileFalse: [ i := i + 0 ]. i ]
+    on: SubscriptOutOfBounds do: [ :e | e return: #refused ]
+```
+
+the reference execution answers `#refused`, and under `--level0` the loop ran for ever: the copy had
+been dropped long since, for the signal it was to raise, and nobody asked. No step budget ends a
+task or a future. Broader Level 0 answered, since ADR-028 B.7 resolves any chain that has been open
+for four times `LEVEL0_CHAIN_STEPS`.
+
+**The rule.** Where a quantum of the `Level0` mode ends with an attempt live, and the owner has run
+`LEVEL0_LIVE_STEPS` steps since the earliest live issue (262 144, B.7's bound for any chain, now one
+constant for both), every live slot is resolved as a barrier resolves it: accepted where the
+continuation stands, or rewound. An attempt that nobody runs is helped (C.5). One that a worker runs
+or a script holds is not waited for, as it would be at a barrier: it comes to an outcome without the
+owner, and the owner looks again at the end of its next quantum. So an attempt longer than the bound
+keeps its overlap. A send that does not end holds the continuation up in the reference execution
+too.
+
+Soundness is that of any barrier: a resolution is permitted at every instruction boundary and only
+shortens speculation.
+
+**The form.** `Level0Issue::steps`, the owner's step count at the issue, and
+`Interpreter::level0_bound`, asked by `run_level0` after `run_mode` has answered `Step::Yield`. The
+cost is at a quantum's end alone: one load where no attempt lives; where one does, the eight slots'
+state words, the earliest issue's record and one comparison. Not measured.
+
+**Tests.** `mt-interp`'s `tests/level0.rs`: three loops that end in no execution, and an attempt
+accepted by the bound in the middle of an expression, both under both forms.
+`Conformance-LevelZero`'s `Level0ProgressTest >> testALoopWithoutEndDoesNotKeepASendFromSignalling`
+under both executors.
+
+## Amendment (H.3, E.1: an owner that waits, 2026-12-25)
+
+The bound above counts the owner's steps, and an owner that waits takes none. Where it waited with
+an attempt live, what it waited for could depend on the attempt:
+
+```smalltalk
+[ 'abc' copyFrom: 5 to: 9. lent at: 1 ]
+    on: SubscriptOutOfBounds do: [ :e | flag at: 1 put: 1. e return: #refused ]
+```
+
+`lent` is a cell that a transaction has lent to a child, which holds it until `flag` is 1. The
+reference execution signals at the copy, and the handler lets the child go on. Under either form of
+the flag the owner had queued for the cell, the copy was dropped, and nobody asked: both waited for
+ever. Under `broad` it was enough to write `flag` beside an attempt and to read `lent` then, since
+the chain kept the write buffered while its owner waited.
+
+**The rule.** A wait is a barrier. Before a process waits, whatever for, its live attempts are
+resolved, and an open chain is released or recovered.
+
+**The condition.** The rule asks for an attempt that the owner has not abandoned
+(`Level0Table::earliest`) or for an open chain. The table's count of live slots does not serve: an
+abandoned attempt stays in it for as long as a worker still runs it, and a barrier goes on beside
+it. With the right question a wait behind a barrier never comes here, and its operation is not
+issued again. That is needed. A host call, a sleep and the return of a lease know by `last_wait`
+alone that they have waited (`WaitReason::known_by_last_wait`), and the wait has not set it yet: the
+host call would be submitted twice, its bytes sent twice. Debug builds check that no such reason is
+met beside a wanted attempt. A write that a transaction's mark holds back (§16.8.2) passes by
+`last_wait` too, but is none of them: it has done nothing before it waits, keeps its registration in
+a pending count, and issued without `last_wait` it looks at the marks again.
+
+**The form.** Every wait ends a run of the continuation with `Step::Parked`, so the rule stands there
+once and not at each place that parks: `Interpreter::level0_before_wait`, asked by `run_level0` and
+`Interpreter::step`, one test of the step that ended the run, and `level0_wait_met` out of line. A
+reason to wait that is added later is covered as well; whoever adds it says in `known_by_last_wait`
+what its operation goes by. When the run ends the process is registered where it waits, under the
+frame that issues the operation again:
+
+- Every slot accepted, the operation is issued again at once. It finds its registration and waits on
+  it, or it need not wait any more.
+- After a rewind the wait is given up. The frames go and their hooks withdraw the registration, the
+  pending count's with it (ADR-020 I.5), as where a cancellation ends a wait. A bound of steps that
+  rewinds withdraws it too: the operation may have registered before it waited for the attempt.
+- An attempt without an outcome is waited for in the operation's place (C.5). Its outcome issues the
+  operation again, and the rule is asked again.
+
+Two reasons are left out, both Level 0's own: the wait for an attempt, which the resolution itself
+asks for, and a hold of a script at a checkpoint, which leaves the attempts as they are (N.2).
+
+| Reason to wait | Who waits so | What resolves the attempts |
+|---|---|---|
+| `Future`, `Claim`, `Mailbox`, `Lease`, `Service`, `Sleep`, `LowSpace` | primitives of the categories suspension, authority, creation and external | the barrier before the primitive (E.1) |
+| `Scope` | `join`, and the end of a structured operation's body | the barrier before the primitive that began the operation, and the return of the body's frames (D.5) |
+| `Access` | an access or an allocation that a transaction's grant excludes (§4.16.6): a bytecode, a primitive that only reads, `at:` of a shared cell | this rule; under a chain the access is a barrier before it registers (ADR-028 I.1) |
+| `Offer` | a supervised process whose exception nobody handles (ADR-041 I.2) | the barrier before `unhandledException`; so nothing is offered that the reference execution would not offer |
+| `Turn` | members of a transaction's operation | none is live: a transaction issues no attempt (C.1 item 3) |
+| `Precedence` | an ordinary write that a mark holds back; a transaction that asks for the token (§16.8.2) | the barrier before a store (E.1); inside a chain this rule, for an append to a shared `StringBuilder`; a transaction has no attempt |
+| `Checkpoint` | a program's `Checkpoint` | the barrier before the primitive |
+| `Level0` | the resolution | none is needed |
+
+A pause of §16.8.2 is no wait. The executor sets the owner aside at the end of a quantum, and its
+attempts stay as they are, while the owner's steps, which the bound counts, stand still with it.
+Nobody waits for them meanwhile: the pause ends with its steps, or before the transaction that has it
+waits for anybody outside its family, and the owner goes on.
+
+`at:` of a shared cell had queued inside an open chain, against ADR-028 I.1; it is the barrier now
+that the other accesses are there (`access_in` in `mt-facilities`).
+
+**Tests.** `mt-interp`'s `tests/level0.rs`: a cell, a field by a bytecode, a field by a primitive,
+and a write before the wait, under both forms. In `level0.rs` itself a wait of each kind beside an
+abandoned attempt that a worker still runs. `manytalk`'s `tests/level0.rs`: a socket's writes beside
+such an attempt, one long multiplication, their bytes counted at the other end.
+`Conformance-LevelZero`'s `Level0WaitTest` under both executors, and there an attempt accepted while
+its owner waits.
+
+## Amendment (N.3: `liveAttempts` read while attempts begin and end, 2026-12-25)
+
+`RuntimeDiagnostics levelZero` adds up the workers' parts one after the other, and the workers count
+on meanwhile. `liveAttempts` is the only count that is ever lowered, and often on another worker than
+the one that raised it: the issue counts where the owner runs then, the acceptance or the drop where
+it runs later. An attempt that is issued on a worker already read and ends on one read later is in
+the sum with its end alone. With no other attempt live the sum was -1; as an unsigned number it fits
+no SmallInteger, and the worker thread that asked panicked: on the session's own thread the program
+ended, on any other its process never went on.
+
+- **The primitive answers a reading** (`SessionCounters::reading`): the gauge's sum is taken as a
+  signed number and is never below 0. Beside workers that count it may be off by the attempts that
+  began or ended meanwhile, in either direction. The other counts are only raised, so each lies
+  between its value at the beginning of the reading and its value at the end. Two of them that are
+  raised one after the other, as `dropped` and its cause are, may differ for a moment.
+- **`SessionCounters::snapshot` keeps the plain sum**, which is exact while no worker counts. The
+  tests that an attempt gives itself back to the gauge once ask it, so that a second lowering shows.
+- The parts are not read under a stop of the world, nor is the gauge one word that all workers
+  share: both would cost the sends that run ahead, for a number that is out of date when it is
+  answered.
+
+No other count of the runtime is raised on one worker, lowered on another and then summed.
+
+**Test.** `a_reading_that_misses_an_attempts_issue_has_no_live_gauge_below_zero`, in `level0.rs`: the
+attempt is issued and ends between the readings of two parts, without threads.

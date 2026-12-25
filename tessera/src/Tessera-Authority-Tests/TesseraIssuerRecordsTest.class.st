@@ -262,7 +262,7 @@ TesseraIssuerRecordsTest >> testARevocationExcludesItsMachine [
 	self assert: journal size equals: count.
 	self assert: (self refusedBy: [ issuer order: node caller: ops key: 'r1' utf8Encoded ]) equals: 'the key names another request'.
 	self assert: issuer floor revoked equals: { identity }.
-	self assert: { issuer floor sequence. issuer floor epoch } equals: #(2 1).
+	self assert: { issuer floor sequence. issuer floor epoch } equals: #(2 1) asArray.
 	self assert: (issuer standingOf: node) size equals: 1.
 	self assert: (issuer renew: node over: (self key: 'node-1')) isNil.
 	self assert: (issuer enroll: node over: (self key: 'node-1')) isNil.
@@ -293,7 +293,7 @@ TesseraIssuerRecordsTest >> testARotationIsOneTransition [
 	self assert: (issuer enrollmentOf: node) isEnabled.
 	self assert: (issuer ordersOf: node) isEmpty.
 	"Two revocations are half of the list: the epoch advanced, and the answer is at the current one."
-	self assert: { issuer epoch. issuer floor epoch } equals: #(3 1).
+	self assert: { issuer epoch. issuer floor epoch } equals: #(3 1) asArray.
 	self assert: (TesseraCredential fromSigned: signed) epoch equals: 3.
 	after := journal size.
 	self assert: (issuer rotate: rotation) equals: signed.
@@ -385,11 +385,11 @@ TesseraIssuerRecordsTest >> testTheFloorFollowsOnePeriodBehind [
 	self deny: issuer turnEpochs.
 	reading := 100.
 	self assert: issuer turnEpochs.
-	self assert: { issuer epoch. issuer floor epoch. issuer floor sequence. issuer nextTurnAt } equals: #(2 1 1 200).
+	self assert: { issuer epoch. issuer floor epoch. issuer floor sequence. issuer nextTurnAt } equals: #(2 1 1 200) asArray.
 	self deny: issuer turnEpochs.
 	reading := 250.
 	self assert: issuer turnEpochs.
-	self assert: { issuer epoch. issuer floor epoch. issuer floor sequence. issuer nextTurnAt } equals: #(3 2 2 350)
+	self assert: { issuer epoch. issuer floor epoch. issuer floor sequence. issuer nextTurnAt } equals: #(3 2 2 350) asArray
 ]
 
 { #category : #'tests - revocation' }
@@ -404,15 +404,15 @@ TesseraIssuerRecordsTest >> testTheListAtHalfAndAtItsBound [
 	issuer revoke: ids first caller: ops key: #[1].
 	self assert: issuer epoch equals: 1.
 	issuer revoke: (ids at: 2) caller: ops key: #[2].
-	self assert: { issuer epoch. issuer floor epoch } equals: #(2 1).
+	self assert: { issuer epoch. issuer floor epoch } equals: #(2 1) asArray.
 	issuer renew: (self machine: 'node-1') over: (self key: 'node-1').
 	issuer revoke: (ids at: 3) caller: ops key: #[3].
 	self deny: (issuer forcesRise: 1).
 	issuer revoke: (ids at: 4) caller: ops key: #[4].
-	self assert: { issuer epoch. issuer floor epoch. issuer floor revoked size } equals: #(2 1 4).
+	self assert: { issuer epoch. issuer floor epoch. issuer floor revoked size } equals: #(2 1 4) asArray.
 	self assert: (issuer forcesRise: 1).
 	issuer revoke: (ids at: 5) caller: ops key: #[5].
-	self assert: { issuer epoch. issuer floor epoch. issuer floor revoked size. issuer floor sequence } equals: #(2 2 0 6).
+	self assert: { issuer epoch. issuer floor epoch. issuer floor revoked size. issuer floor sequence } equals: #(2 2 0 6) asArray.
 	self assert: (issuer standingOf: (self machine: 'node-1')) size equals: 1.
 	self assert: (issuer standingOf: (self machine: 'node-2')) isEmpty.
 	self assert: (issuer enroll: (self machine: 'old-1') over: (self key: 'old-1')) isNil.
@@ -471,13 +471,13 @@ TesseraIssuerRecordsTest >> testARotationIsHeldToTheBound [
 	self on: issuer enrolled: 'node-1'.
 	self assert: (issuer prepareRiseFor: node) equals: false.
 	{ 'old-1'. 'old-2' } do: [ :each | issuer revoke: (self on: issuer enrolled: each) caller: ops key: each utf8Encoded ].
-	self assert: { issuer epoch. issuer floor epoch } equals: #(2 1).
+	self assert: { issuer epoch. issuer floor epoch } equals: #(2 1) asArray.
 	issuer renew: node over: (self key: 'node-1').
 	{ 'old-3'. 'old-4' } do: [ :each | issuer revoke: (self on: issuer enrolled: each) caller: ops key: each utf8Encoded ].
 	self assert: issuer floor revoked size equals: 4.
 	order := issuer order: node caller: ops key: #[1].
 	signed := issuer rotate: (self rotationOf: 'node-1' from: 'node-1' to: 'node-1b' order: order).
-	self assert: { issuer epoch. issuer floor epoch. issuer floor revoked size } equals: #(3 2 3).
+	self assert: { issuer epoch. issuer floor epoch. issuer floor revoked size } equals: #(3 2 3) asArray.
 	self assert: (TesseraCredential fromSigned: signed) epoch equals: 3.
 	self deny: (issuer floor refuses: (TesseraCredential fromSigned: signed)).
 	self assert: (self keyOf: signed) equals: (self key: 'node-1b').
@@ -490,9 +490,9 @@ TesseraIssuerRecordsTest >> testARotationIsHeldToTheBound [
 	order := issuer order: node caller: ops key: #[1].
 	self assert: (issuer prepareRiseFor: node).
 	self assert: (issuer prepareRiseFor: node).
-	self assert: { issuer epoch. issuer floor epoch } equals: #(2 1).
+	self assert: { issuer epoch. issuer floor epoch } equals: #(2 1) asArray.
 	signed := issuer rotate: (self rotationOf: 'node-1' from: 'node-1' to: 'node-1b' order: order).
-	self assert: { issuer epoch. issuer floor epoch. issuer floor revoked size } equals: #(2 2 0).
+	self assert: { issuer epoch. issuer floor epoch. issuer floor revoked size } equals: #(2 2 0) asArray.
 	self assert: (TesseraCredential fromSigned: signed) epoch equals: 2
 ]
 
@@ -535,11 +535,11 @@ TesseraIssuerRecordsTest >> testANewSecretRaisesTheNumberAlone [
 	standing := (issuer standingOf: (self machine: 'node-1')) first at: 4.
 	issuer giveNewSecrets.
 	self assert: journal size equals: count + 1.
-	self assert: journal last = #(103).
+	self assert: journal last = #(103) asArray.
 	{ issuer. self replayed } do: [ :each |
-		self assert: (#('node-1' 'node-2' 'node-3' 'node-4') collect: [ :name | (each enrollmentOf: (self machine: name)) provisioning ]) equals: #(2 2 1 2).
-		self assert: (#('node-1' 'node-2' 'node-3' 'node-4') collect: [ :name | (each enrollmentOf: (self machine: name)) firstNumber ]) equals: #(1 1 1 1).
-		self assert: (each machinesWithNewSecrets collect: [ :record | record machineId utf8Decoded ]) asArray equals: #('node-1' 'node-2' 'node-4').
+		self assert: (#('node-1' 'node-2' 'node-3' 'node-4') collect: [ :name | (each enrollmentOf: (self machine: name)) provisioning ]) equals: #(2 2 1 2) asArray.
+		self assert: (#('node-1' 'node-2' 'node-3' 'node-4') collect: [ :name | (each enrollmentOf: (self machine: name)) firstNumber ]) equals: #(1 1 1 1) asArray.
+		self assert: (each machinesWithNewSecrets collect: [ :record | record machineId utf8Decoded ]) asArray equals: #('node-1' 'node-2' 'node-4') asArray.
 		self assert: ((each enrollmentOf: (self machine: 'node-1')) over: before certifiedKey) provisioning equals: 2.
 		self assert: (each enrollmentOf: (self machine: 'node-1')) certifiedKey equals: before certifiedKey.
 		self assert: (TesseraTce encode: (each enrollmentOf: (self machine: 'node-1')) roles) equals: (TesseraTce encode: before roles).
@@ -644,19 +644,19 @@ TesseraIssuerRecordsTest >> testThreeEpochsAfterAnEarlyAdvance [
 		self assert: issuer epoch - issuer floor epoch <= 2.
 		issuer renew: (self machine: 'node-1') over: (self key: 'node-1').
 		{ issuer floor epoch. issuer epoch } ].
-	self assert: (turns value: 99) equals: #(1 1).
-	self assert: (turns value: 100) equals: #(1 2).
+	self assert: (turns value: 99) equals: #(1 1) asArray.
+	self assert: (turns value: 100) equals: #(1 2) asArray.
 	reading := 150.
 	#('old-1' 'old-2') do: [ :each |
 		issuer revoke: ((issuer standingOf: (self machine: each)) first first) caller: 'ops' utf8Encoded key: each utf8Encoded ].
 	issued at: 3 put: 150.
-	self assert: { issuer floor epoch. issuer epoch } equals: #(1 3).
-	self assert: (turns value: 199) equals: #(1 3).
+	self assert: { issuer floor epoch. issuer epoch } equals: #(1 3) asArray.
+	self assert: (turns value: 199) equals: #(1 3) asArray.
 	self assert: (issuer standingOf: (self machine: 'node-1')) size equals: 3.
-	self assert: (turns value: 200) equals: #(2 3).
-	self assert: (turns value: 249) equals: #(2 3).
-	self assert: (turns value: 250) equals: #(3 4).
-	self assert: (turns value: 349) equals: #(3 4).
-	self assert: (turns value: 350) equals: #(4 5).
-	self assert: ((journal select: [ :each | #(99 100) includes: each first ]) collect: [ :each | each first ]) asArray equals: #(99 99 100 100 99 100 99)
+	self assert: (turns value: 200) equals: #(2 3) asArray.
+	self assert: (turns value: 249) equals: #(2 3) asArray.
+	self assert: (turns value: 250) equals: #(3 4) asArray.
+	self assert: (turns value: 349) equals: #(3 4) asArray.
+	self assert: (turns value: 350) equals: #(4 5) asArray.
+	self assert: ((journal select: [ :each | #(99 100) includes: each first ]) collect: [ :each | each first ]) asArray equals: #(99 99 100 100 99 100 99) asArray
 ]

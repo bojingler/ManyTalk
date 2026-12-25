@@ -48,7 +48,7 @@ use mt_process::{FaultCompletion, FrameKind, Pending, Process, ProcessState, Ret
 
 use crate::blocks::HomeStatus;
 use crate::level0::{Resolution, SendSite};
-use crate::runtime::{declares_var, require, rt_int, rt_set_owned_slot_as, rt_slot, special};
+use crate::runtime::{declares_var, require, rt_int, rt_set_owned_slot, rt_slot, special};
 use crate::transactions::Mode;
 use crate::{Interpreter, Step, VmError};
 
@@ -61,6 +61,7 @@ fn mode_fault(fault: mt_authority::ModeFault) -> AccessFault {
         mt_authority::ModeFault::Access(f) => f,
         mt_authority::ModeFault::Conflict(c) => AccessFault::Conflict(c),
         mt_authority::ModeFault::Cell(_) => AccessFault::NoSuchSlot,
+        mt_authority::ModeFault::HeldBack(mark) => AccessFault::HeldBack(mark),
         // ADR-022 C.4 (slice M8.0): a speculative attempt's guard, answered by no mode yet.
         mt_authority::ModeFault::Guard => AccessFault::Guard,
     }
@@ -82,6 +83,10 @@ enum Exec {
     /// waits for its turn under a `ReExecute` frame (`Interpreter::wait_for_turn`), the verdict
     /// never reaching its evaluation.
     Turn,
+    /// A transaction that conflicts keep discarding holds the write back (§16.8.2:
+    /// `Denied::HeldBack`): the instruction is not executed, its `pc` goes back to it, and the
+    /// process waits for the end of the pause (`Interpreter::wait_held_back`).
+    HeldBack(mt_authority::precedence::Mark),
     /// The worker's attention word is set (ADR-011 A.2): the instruction is not executed, the
     /// step answers `Step::Yield` with `pc` back at the instruction, and the executor parks at
     /// the handshake before stepping the same process on (it tells this yield from a quantum's
@@ -168,6 +173,10 @@ pub(crate) fn step<M: Mode>(
         Exec::Turn => {
             process.frames[fi].pc = pc as u32;
             return interp.wait_for_turn(process);
+        }
+        Exec::HeldBack(mark) => {
+            process.frames[fi].pc = pc as u32;
+            return interp.wait_held_back(process, mark);
         }
         Exec::Attention => {
             process.frames[fi].pc = pc as u32;
@@ -473,11 +482,12 @@ fn exec<M: Mode>(
                 }
                 Err(Denied::Retry) => Ok(Exec::Retry),
                 // ADR-028 I.1 row 4: a wait inside the chain is a barrier.
-                Err(Denied::Wait(_) | Denied::Turn) if M::CHAIN => {
+                Err(Denied::Wait(_) | Denied::Turn | Denied::HeldBack(_)) if M::CHAIN => {
                     Ok(chain_barrier(interp, heap, process))
                 }
                 Err(Denied::Wait(lease)) => Ok(Exec::Wait(lease)),
                 Err(Denied::Turn) => Ok(Exec::Turn),
+                Err(Denied::HeldBack(mark)) => Ok(Exec::HeldBack(mark)),
                 Err(Denied::Fault(f)) if chain_fault::<M>(f) => {
                     Ok(chain_barrier(interp, heap, process))
                 }
@@ -648,11 +658,12 @@ fn exec<M: Mode>(
                     Ok(Exec::Next)
                 }
                 Err(Denied::Retry) => Ok(Exec::Retry),
-                Err(Denied::Wait(_) | Denied::Turn) if M::CHAIN => {
+                Err(Denied::Wait(_) | Denied::Turn | Denied::HeldBack(_)) if M::CHAIN => {
                     Ok(chain_barrier(interp, heap, process))
                 }
                 Err(Denied::Wait(lease)) => Ok(Exec::Wait(lease)),
                 Err(Denied::Turn) => Ok(Exec::Turn),
+                Err(Denied::HeldBack(mark)) => Ok(Exec::HeldBack(mark)),
                 Err(Denied::Fault(f)) if chain_fault::<M>(f) => {
                     Ok(chain_barrier(interp, heap, process))
                 }
@@ -736,11 +747,12 @@ fn exec<M: Mode>(
                     Ok(Exec::Next)
                 }
                 Err(Denied::Retry) => Ok(Exec::Retry),
-                Err(Denied::Wait(_) | Denied::Turn) if M::CHAIN => {
+                Err(Denied::Wait(_) | Denied::Turn | Denied::HeldBack(_)) if M::CHAIN => {
                     Ok(chain_barrier(interp, heap, process))
                 }
                 Err(Denied::Wait(lease)) => Ok(Exec::Wait(lease)),
                 Err(Denied::Turn) => Ok(Exec::Turn),
+                Err(Denied::HeldBack(mark)) => Ok(Exec::HeldBack(mark)),
                 Err(Denied::Fault(f)) if chain_fault::<M>(f) => {
                     Ok(chain_barrier(interp, heap, process))
                 }
@@ -799,6 +811,10 @@ fn exec<M: Mode>(
                             && chain_mode_fault::<M>(fault)
                         {
                             return Ok(chain_barrier(interp, heap, process));
+                        }
+                        // Before the value is popped: the instruction executes again.
+                        if let Err(mt_authority::ModeFault::HeldBack(mark)) = written {
+                            return Ok(Exec::HeldBack(mark));
                         }
                         if pops {
                             process.stack.pop();
@@ -864,7 +880,7 @@ fn exec<M: Mode>(
             // or of a block created before the attempt — is undo-logged like an object slot,
             // through the mode (ADR-019 C.11); the attempt's own contexts need nothing, since a
             // discard takes them away. With `Plain` the trusted store.
-            let stored = rt_set_owned_slot_as::<_, M::Store>(
+            let stored = rt_set_owned_slot::<_, M::Store>(
                 &mut M::access(&mut process.attempt),
                 &interp.authority,
                 heap,
@@ -930,11 +946,12 @@ fn exec<M: Mode>(
                     Ok(Exec::Next)
                 }
                 Err(Denied::Retry) => Ok(Exec::Retry),
-                Err(Denied::Wait(_) | Denied::Turn) if M::CHAIN => {
+                Err(Denied::Wait(_) | Denied::Turn | Denied::HeldBack(_)) if M::CHAIN => {
                     Ok(chain_barrier(interp, heap, process))
                 }
                 Err(Denied::Wait(lease)) => Ok(Exec::Wait(lease)),
                 Err(Denied::Turn) => Ok(Exec::Turn),
+                Err(Denied::HeldBack(mark)) => Ok(Exec::HeldBack(mark)),
                 Err(Denied::Fault(f)) if chain_fault::<M>(f) => {
                     Ok(chain_barrier(interp, heap, process))
                 }
@@ -1039,9 +1056,11 @@ fn exec<M: Mode>(
             };
             let class = rt_slot(heap, home_method, method::CLASS)?;
             let superclass = rt_slot(heap, class, class_object::SUPERCLASS)?;
-            if superclass.is_null() || superclass == interp.nil {
-                return Err(VmError::Layout("super send from a root class"));
-            }
+            let lookup_class = if superclass.is_null() || superclass == interp.nil {
+                interp.rootless_super(heap, process, selector, arity as usize)?
+            } else {
+                Some(superclass)
+            };
             if M::LEVEL0 {
                 let site = SendSite {
                     frame: fi,
@@ -1052,7 +1071,7 @@ fn exec<M: Mode>(
                     process,
                     selector,
                     arity as usize,
-                    Some(superclass),
+                    lookup_class,
                     Some(site),
                 )));
             }
@@ -1061,7 +1080,7 @@ fn exec<M: Mode>(
                 process,
                 selector,
                 arity as usize,
-                Some(superclass),
+                lookup_class,
             )))
         }
         I::SendSpecial(s) => {
@@ -1119,6 +1138,9 @@ fn exec<M: Mode>(
                     return Ok(Exec::Next);
                 }
             }
+            // `=` and `~=` of any other pair go on to the send, where the branches decide before
+            // the lookup (§1.7.4; `Interpreter::equality_send`): the fast path above answers two
+            // SmallIntegers alone, both of them values.
             let selectors = special(heap, interp, special_objects::SPECIAL_SELECTORS)?;
             let selector = rt_slot(heap, selectors, s.index() as usize)?;
             Ok(Exec::Control(
@@ -1225,11 +1247,9 @@ fn exec<M: Mode>(
                 HomeStatus::Dead | HomeStatus::Foreign if M::SPECULATIVE => Ok(Exec::Control(
                     interp.level0_drop(heap, process, mt_process::DropCause::Guard),
                 )),
-                HomeStatus::Dead | HomeStatus::Foreign => Ok(Exec::Control(interp.cannot_return(
-                    heap,
-                    process,
-                    FaultCompletion::BlockReturn,
-                ))),
+                HomeStatus::Dead | HomeStatus::Foreign => Ok(Exec::Control(
+                    interp.invalid_return(heap, process, frame.home),
+                )),
             }
         }
         I::CreateBlock { block, copied } => {
@@ -1331,11 +1351,11 @@ fn special_fast_path(interp: &Interpreter, s: SpecialSelector, a: Oop, b: Oop) -
 /// different; and since the administrator's decision D190 nil is different from every other
 /// immediate or reference: no class answers `==` itself (the runtime answers it before any
 /// lookup) and no second `UndefinedObject` exists (`basicNew` refuses one, copies answer nil
-/// itself, an image carrying one is refused), so `identityEqual` would answer false. Any other
-/// pair with a reference, and the null word or a deferred reference, takes the slow path, which
-/// asks `identityEqual` (representation identity for completed values, §1.1; ADR-004's and
-/// ADR-036's notes of slice WS-K93). The JIT's templates answer the same pairs (`mt-jit`'s
-/// `special_model`).
+/// itself, an image carrying one is refused), so `Interpreter::identical` would answer false. Any
+/// other pair with a reference, and the null word or a deferred reference, takes the slow path,
+/// which asks `Interpreter::identical` (representation identity for completed values, §1.1;
+/// ADR-004's and ADR-036's notes of slice WS-K93). The JIT's templates answer the same pairs
+/// (`mt-jit`'s `special_model`).
 fn identity_fast(a: Oop, b: Oop, nil: Oop) -> Option<bool> {
     if a == b {
         Some(true)
@@ -1468,7 +1488,7 @@ mod tests {
     /// The identity fast path (D190; slice WS-K93) over every kind of operand, in both orders:
     /// equal words identical; two immediates, and nil against any immediate or reference, not;
     /// every other pair — two references neither nil, the null word, a deferred word — the slow
-    /// path, which asks `identityEqual` (and resolves a deferred word first in Level 0).
+    /// path, which asks `Interpreter::identical` (and resolves a deferred word first in Level 0).
     #[test]
     fn the_identity_fast_path_answers_nil_against_everything_but_a_deferred_or_null_word() {
         let nil = Oop::from_raw(0x1_0010);

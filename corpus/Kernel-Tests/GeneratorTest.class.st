@@ -25,7 +25,7 @@ GeneratorTest >> testSuppliesTheYieldedElementsInOrder [
 	self deny: generator isProducing.
 	collected := OrderedCollection new.
 	generator do: [ :each | collected add: each ].
-	self assert: #(1 4 9 16 25) equals: collected asArray.
+	self assert: #(1 4 9 16 25) asArray equals: collected asArray.
 	self assert: generator atEnd.
 	self deny: generator isProducing.
 	"The third tier: a second enumeration supplies nothing."
@@ -74,7 +74,7 @@ GeneratorTest >> testCollectAndSelectAreLazyGenerators [
 	self deny: generator isProducing.
 	collected := OrderedCollection new.
 	derived do: [ :each | collected add: each ].
-	self assert: #(30 40 50 60) equals: collected asArray.
+	self assert: #(30 40 50 60) asArray equals: collected asArray.
 	self assert: derived atEnd.
 	self assert: generator atEnd
 ]
@@ -105,7 +105,7 @@ GeneratorTest >> testProducerFailureReachesTheConsumer [
 	generator := Generator on: [ :yielder | yielder yield: 1. yielder yield: OrderedCollection new. yielder yield: 3 ].
 	collected := OrderedCollection new.
 	self should: [ generator do: [ :each | collected add: each ] ] raise: BoundaryViolation.
-	self assert: #(1) equals: collected asArray.
+	self assert: #(1) asArray equals: collected asArray.
 	self assert: generator atEnd.
 	self assert: generator isClosed
 ]
@@ -142,7 +142,7 @@ GeneratorTest >> testCapacityIsSetBeforeTheFirstPull [
 		includesSubstring: 'before the first pull').
 	collected := OrderedCollection new.
 	derived do: [ :each | collected add: each ].
-	self assert: #(20 30 40 50 60) equals: collected asArray.
+	self assert: #(20 30 40 50 60) asArray equals: collected asArray.
 	self assert: generator atEnd.
 	self should: [ generator capacity: 4 ] raise: Error.
 	"A generator closed before its first pull never starts; its capacity is never used."

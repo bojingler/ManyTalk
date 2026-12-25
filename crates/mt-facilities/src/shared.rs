@@ -364,6 +364,9 @@ fn mode_failed(
             Some(conflict),
         ))),
         ModeFault::Cell(_) | ModeFault::Access(_) => fail(),
+        // §16.8.2 (`mt_interp::progress`): a transaction that conflicts keep discarding holds the
+        // write back until its pause ends, before any effect; the send is issued again then.
+        ModeFault::HeldBack(mark) => Ok(interp.park_held_back(process, mark)),
         // ADR-022 C.4 (slice M8.0): a speculative attempt's guard. No shared primitive has a
         // `Speculative` instantiation, so the effect gate of that mode drops the attempt before
         // one runs; reaching here is a defect, never a failure into the method body.
@@ -401,11 +404,13 @@ fn ordinary_in_attempt<M: transactions::Mode>(
     op: Access,
 ) -> Out {
     if cells::has_grants(heap, storage) {
-        let (decided, position) = {
+        let (decided, position, ground) = {
             let tables = interp.authority.read();
+            let decided = tables.shared_verdict(&process.authority, storage, op);
             (
-                tables.shared_verdict(&process.authority, storage, op),
+                decided,
                 tables.storage_returned_since(&process.authority, storage, op),
+                ground_of_suspension(interp, &tables, heap, (storage, op), decided.verdict),
             )
         };
         if mt_interp::local_grants::process_awaits_turn(process, decided.decider) {
@@ -419,6 +424,9 @@ fn ordinary_in_attempt<M: transactions::Mode>(
                 }
             }
             SharedVerdict::Suspended => {
+                if let Some(retry) = interp.place_refusal(heap, process, &ground) {
+                    return Ok(retry);
+                }
                 return signal_well_known(
                     interp,
                     heap,
@@ -438,6 +446,23 @@ fn ordinary_in_attempt<M: transactions::Mode>(
         }
     }
     perform::<M>(interp, heap, process, call, (storage, i), op)
+}
+
+/// What the suspension of an attempt's `op` on `storage` rests on (§4.14.2;
+/// `mt_authority::Ground`), taken under the lock of the verdict; empty for every other verdict.
+fn ground_of_suspension(
+    interp: &Interpreter,
+    tables: &mt_authority::AuthorityTables,
+    heap: &Heap,
+    (storage, op): (Oop, Access),
+    verdict: SharedVerdict,
+) -> mt_authority::Ground {
+    match verdict {
+        SharedVerdict::Suspended => {
+            tables.ground_of_cells(interp.authority.stripes(), heap, storage, op)
+        }
+        _ => mt_authority::Ground::default(),
+    }
 }
 
 /// The attempt's access under a grant over cells that came back from what was lent on over them at
@@ -641,6 +666,9 @@ enum Decision {
     Enqueued(AccessWaitIdx, u64),
     /// Already queued and suspended, or behind another waiter: it parks again.
     Wait(AccessWaitIdx, u64),
+    /// It would queue inside a chain of broader Level 0 (ADR-028 I.1 row 4): a barrier, the chain
+    /// resolved and the send issued again before anything is queued.
+    Barrier,
 }
 
 /// Which protocol an access to the cells follows (§4.14.2; ADR-019 I.1–I.2, F.3).
@@ -745,6 +773,7 @@ fn access_in<M: transactions::Mode>(
     };
     let scheduled = is_scheduled(interp, process);
     let pid = Pid(process.pid);
+    let chained = process.level0_chain_open();
     let (decision, released, turn) = {
         let mut tables = interp.authority.write();
         let verdict = tables
@@ -767,6 +796,7 @@ fn access_in<M: transactions::Mode>(
                 }
                 // A process its host steps outside the scheduler cannot wait.
                 Form::Waiting if !scheduled => Decision::AtOnce,
+                Form::Waiting if chained => Decision::Barrier,
                 Form::Waiting => queue_or_wait(&mut tables, queued, storage, pid, op, false),
             },
             // ADR-019 F.3 (§4.16.6): only another attempt's transaction-local grant excludes the
@@ -776,6 +806,7 @@ fn access_in<M: transactions::Mode>(
                 Form::Ordinary => Decision::Suspended,
                 Form::Waiting => Decision::AtOnce,
             },
+            SharedVerdict::Coordinate(_) if chained => Decision::Barrier,
             SharedVerdict::Coordinate(_) => {
                 queue_or_wait(&mut tables, queued, storage, pid, op, true)
             }
@@ -830,6 +861,10 @@ fn access_in<M: transactions::Mode>(
                     write_in::<M>(interp, heap, process, storage, i, value)
                 }
             };
+            // A write that a transaction's pause holds back keeps its turn (§16.8.2).
+            if let Ok(PrimResult::Park(_)) = out {
+                return out;
+            }
             // After the access, its linearization point: the frame leaves, the turn passes on.
             leave_queue(process, queued);
             out
@@ -854,6 +889,11 @@ fn access_in<M: transactions::Mode>(
             );
             park(interp, heap, process, call, queue, ticket)
         }
+        Decision::Barrier => Ok(PrimResult::Control(interp.retry_attempt(
+            heap,
+            process,
+            RetryWait::None,
+        ))),
         Decision::Wait(queue, _) if parked => Ok(PrimResult::Park(WaitReason::Access(queue))),
         Decision::Wait(queue, ticket) => park(interp, heap, process, call, queue, ticket),
     }
@@ -909,14 +949,16 @@ fn await_in_attempt<M: transactions::Mode>(
         // The ancestry first: the ledger's lock and the tables' never nest.
         let ancestry = interp.ledger.structured_ancestry(Pid(process.pid));
         let scheduled = is_scheduled(interp, process);
-        let (decided, at_once, position) = {
+        let (decided, at_once, position, ground) = {
             let tables = interp.authority.read();
             let decided = tables.shared_verdict(&process.authority, storage, op);
             let at_once = decided.verdict == SharedVerdict::Suspended
                 && (!scheduled
                     || tables.suspended_by_ancestry(&process.authority, storage, op, &ancestry));
             let position = tables.storage_returned_since(&process.authority, storage, op);
-            (decided, at_once, position)
+            let ground =
+                ground_of_suspension(interp, &tables, heap, (storage, op), decided.verdict);
+            (decided, at_once, position, ground)
         };
         // ADR-020 J.3 (slice WS-F4.2): a candidate's verdict decided by a preceding position.
         if mt_interp::local_grants::process_awaits_turn(process, decided.decider) {
@@ -941,6 +983,9 @@ fn await_in_attempt<M: transactions::Mode>(
                 }
             }
             Some(true) => {
+                if let Some(retry) = interp.place_refusal(heap, process, &ground) {
+                    return Ok(retry);
+                }
                 return signal_well_known(
                     interp,
                     heap,

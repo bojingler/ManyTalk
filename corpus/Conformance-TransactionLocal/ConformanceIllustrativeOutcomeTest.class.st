@@ -92,7 +92,7 @@ ConformanceIllustrativeOutcomeTest >> testTheIllustrativeOutcomeWhenTheTransacti
 	the cell holds B's value, which the retried member reads, and A commits."
 	results := self illustrativeOrder: #illustrativeOutcomeRetry tag: 'R01a' aborting: false.
 	self assert: { #committed. #ok. #b. { #ok } } equals: results.
-	self assert: #(#'memberSawR01a #before' #'memberSawR01a #b') equals: (self notesBeginningWith: 'memberSawR01a ').
+	self assert: #(#'memberSawR01a #before' #'memberSawR01a #b') asArray equals: (self notesBeginningWith: 'memberSawR01a ').
 	self assert: 1 equals: (self arrivalsAt: #'writerParkedR01a true').
 	self assertPassOf: #familyDoomed occurrence: 1 before: #leaseReturned occurrence: 1.
 	self assertPassOf: #leaseReturned occurrence: 1 before: #writerWroteR01a occurrence: 1
@@ -108,7 +108,7 @@ ConformanceIllustrativeOutcomeTest >> testTheIllustrativeOutcomeWhenTheTransacti
 	(5) B then writes, with no OwnershipError, and A's transaction is aborted."
 	results := self illustrativeOrder: #illustrativeOutcomeAbort tag: 'R01b' aborting: true.
 	self assert: { #aborted. #ok. #b. { #ok } } equals: results.
-	self assert: #(#'memberSawR01b #before') equals: (self notesBeginningWith: 'memberSawR01b ').
+	self assert: #(#'memberSawR01b #before') asArray equals: (self notesBeginningWith: 'memberSawR01b ').
 	self assert: 1 equals: (self arrivalsAt: #'writerParkedR01b true').
 	self assertPassOf: #childEstablished occurrence: 1 before: #writerWroteR01b occurrence: 1.
 	self assertPassOf: #leaseReturned occurrence: 1 before: #writerWroteR01b occurrence: 1
@@ -154,10 +154,10 @@ ConformanceIllustrativeOutcomeTest >> testARetrySettlesChildrenBeforeRestoringAu
 					ConformanceIllustrativeOutcomeTest exclusiveMember: 'member025' writing: storage trigger: trigger tag: '025' ]
 				under: plan ].
 		self assert: #ok equals: writer observation value ].
-	self assert: #(#writer) equals: answers.
+	self assert: #(#writer) asArray equals: answers.
 	self assert: #member equals: (storage at: 1).
 	self assert: { #ok } equals: (self entriesOf: log).
-	self assert: #(#'memberSaw025 #before' #'memberSaw025 #writer') equals: (self notesBeginningWith: 'memberSaw025 ').
+	self assert: #(#'memberSaw025 #before' #'memberSaw025 #writer') asArray equals: (self notesBeginningWith: 'memberSaw025 ').
 	self assertPassOf: #familyDoomed occurrence: 1 before: #leaseReturned occurrence: 1.
 	self assertPassOf: #leaseReturned occurrence: 1 before: #writerWrote025 occurrence: 1.
 	performing := self lastIndexOf: #awaitBeforeAccess before: (self indexOf: #writerWrote025 occurrence: 1).

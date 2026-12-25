@@ -69,11 +69,11 @@ MethodCompiler class >> compile: aString in: aBehavior classified: aSymbolOrNil 
 	category, installed nowhere. Syntax, scope and policy errors signal CompilationError with the
 	compiler's line:column: message, a source that is not a String or a scope that is not a class
 	or a metaclass CompilationError as Compiler's primitive fallback words it; code modification,
-	refused before effect inside a transaction — before compiling, as the Rust path's effect gate
+	refused before effect inside a transaction and in a write-once rule (§4.9.5) — before compiling, as the Rust path's effect gate
 	refuses even a source that does not compile."
 	| model |
-	Transaction isActive ifTrue: [
-		^ TransactionEffectError signal: '#compile:in:classified: (MethodCompiler, primitive compiledMethodAssemble) inside a transaction: code modification, refused before effect (§28.3; ADR-019 H.1)' ].
+	Transaction restrictsEffects ifTrue: [
+		^ TransactionEffectError signal: '#compile:in:classified: (MethodCompiler, primitive compiledMethodAssemble) inside a transaction or the initialization rule of a write-once binding: code modification, refused before effect (§28.3; ADR-019 H.1)' ].
 	(aString isString and: [ aString isSymbol not and: [ Behavior isClass: aBehavior ] ])
 		ifFalse: [ ^ CompilationError signal: 'cannot compile: ' , aString printString ].
 	model := [ self modelFor: aString in: aBehavior ] on: CompileError do: [ :error |
@@ -108,9 +108,9 @@ MethodCompiler class >> warningsFor: aString in: aBehavior [
 	under a debug build's collector stress. A source without a block literal draws no warning and is
 	not compiled. The browser's save answers these warnings (ToolSession >> methodWarningsFor:in:)."
 	| policy nodeAndModel node |
-	(aString isString and: [ (aString includes: $[) not ]) ifTrue: [ ^ #() ].
+	(aString isString and: [ (aString includes: $[) not ]) ifTrue: [ ^ Array new: 0 ].
 	policy := ScopeAnalyser temporariesPolicyOf: aBehavior.
-	nodeAndModel := [ self nodeAndModelFor: aString in: aBehavior policy: policy ] on: CompileError do: [ :error | ^ #() ].
+	nodeAndModel := [ self nodeAndModelFor: aString in: aBehavior policy: policy ] on: CompileError do: [ :error | ^ Array new: 0 ].
 	node := nodeAndModel at: 1.
 	^ BoundaryWarning
 		textsOf: (BoundaryRules warningsOf: node model: (nodeAndModel at: 2) scope: (ScopeAnalyser for: aBehavior) table: (BoundaryRules tableFromImageFor: (BoundaryRules selectorsSentIn: node)))

@@ -214,7 +214,7 @@ fn aborts(yield_inside: bool) -> String {
          (descriptive reason == #descriptive and: [ (descriptive description fieldAt: #payload ifAbsent: [ #absent ]) == #absent ]) ifTrue: [ sum := sum + 1 ]. \
          (callable tag == #ConformanceCallableFailure) ifTrue: [ sum := sum + 1 ]. \
          (survived reference == before and: [ (before at: 1) == #entry ]) ifTrue: [ sum := sum + 1 ]. \
-         ((projected fieldAt: #source) = 'x := 1 +' and: [ ((projected fieldAt: #errors) fieldAt: #elements) = #('missing argument') ]) ifTrue: [ sum := sum + 1 ]. \
+         ((projected fieldAt: #source) = 'x := 1 +' and: [ ((projected fieldAt: #errors) fieldAt: #elements) = #('missing argument') asArray ]) ifTrue: [ sum := sum + 1 ]. \
          ((((projected fieldAt: #tree) fieldAt: #children) fieldAt: #elements) first fieldAt: #label) = 'n2' ifTrue: [ sum := sum + 1 ]. \
          (chained class == Error and: [ chained messageText = 'outer!' ]) ifTrue: [ sum := sum + 1 ]. \
          sum"
@@ -235,6 +235,58 @@ fn aborted_attempts_export_without_leaving_references_into_their_chunks() {
         assert_eq!(
             run,
             Run::Done(Oop::small_integer(7).unwrap()),
+            "a collection every {every} allocations"
+        );
+        assert_eq!(s.heap.open_attempt(), None);
+        assert_eq!(s.collect(), 0, "a collection every {every} allocations");
+    }
+}
+
+/// Failures that leave a transaction, a closed child, a future and a collection in a transaction, each
+/// with an offer whose names, texts and values their attempts built; answers how many offers were found
+/// whole after a collection (6).
+const OFFERS: &str = "| offers fail before | \
+     before := Array with: #entry. \
+     fail := [ :way | | body | \
+        body := [ [ (ConformancePayloadFailure new setPayload: 1 -> ('tw' , 'o') reference: nil items: #(); yourself) signal: 'bo' , 'om' ] \
+            withRestart: ('u' , 'se') asSymbol offering: { ('gi' , 'ven') asSymbol -> { #optional. #scalar } } \
+            report: 'an' , 'other' do: [ :given | given ] ]. \
+        [ way value: body. nil ] on: Error do: [ :e | e ] ]. \
+     offers := OrderedCollection new. \
+     offers add: (fail value: [ :body | Transaction atomic: body ]) lapsedOffer. \
+     offers add: (Transaction atomic: [ (fail value: [ :body | Transaction atomicNested: body ]) lapsedOffer ]). \
+     offers add: ([ [ [ (ConformancePayloadFailure new setPayload: 1 -> ('tw' , 'o') reference: nil items: #(); yourself) signal: 'bo' , 'om' ] \
+            withRestart: ('u' , 'se') asSymbol offering: { ('gi' , 'ven') asSymbol -> { #optional. #scalar } } \
+            report: 'an' , 'other' do: [ :given | given ] ] future value ] on: Error do: [ :e | e lapsedOffer ]). \
+     offers add: ([ Transaction atomic: [ #(1) parallelCollect: [ :i | \
+            [ (ConformancePayloadFailure new setPayload: 1 -> ('tw' , 'o') reference: nil items: #(); yourself) signal: 'bo' , 'om' ] \
+                withRestart: ('u' , 'se') asSymbol offering: { ('gi' , 'ven') asSymbol -> { #optional. #scalar } } \
+                report: 'an' , 'other' do: [ :given | given ] ] ] ] on: Error do: [ :e | e description causes first lapsedOffer ]). \
+     offers add: (fail value: [ :body | [ Transaction atomic: body ] on: Error do: [ :e | e pass ] ]) lapsedOffer. \
+     offers add: ([ Transaction atomic: [ [ (ConformancePayloadFailure new setPayload: nil reference: before items: #(); yourself) signal: 'bo' , 'om' ] \
+            withRestart: #use offering: { #given -> { #optional. #scalar } } report: 'an' , 'other' do: [ :given | given ] ] ] on: Error do: [ :e | e lapsedOffer ]). \
+     RuntimeDiagnostics collectGarbage. \
+     offers inject: 0 into: [ :sum :each | | row payload | \
+        row := each restarts at: 1. \
+        payload := each summary fieldAt: #payload ifAbsent: [ #fallback ]. \
+        (row name == #use and: [ row reportText = 'another' and: [ row parameters = #((given (optional scalar))) \
+            and: [ each summary messageText = 'boom' and: [ each summary exceptionClass == ConformancePayloadFailure \
+            and: [ payload = (1 -> 'two') or: [ payload == #fallback and: [ each summary reason == #withheldField ] ] ] ] ] ] ]) \
+                ifTrue: [ sum + 1 ] ifFalse: [ sum ] ]";
+
+#[test]
+fn an_offer_keeps_no_reference_into_the_chunks_it_was_made_in() {
+    // §19.12.3; ADR-041 H.3, ADR-019 B.7: the record of the restarts lies in the attempt, and the
+    // description, its rows and its summary outside it, whatever the collector moves meanwhile.
+    for every in [0, 1, 13] {
+        let mut s = Session::open(3);
+        s.heap.set_gc_stress_every(every);
+        let pid = s.admit(OFFERS);
+        let run = s.run(pid);
+        s.heap.set_gc_stress_every(0);
+        assert_eq!(
+            run,
+            Run::Done(Oop::small_integer(6).unwrap()),
             "a collection every {every} allocations"
         );
         assert_eq!(s.heap.open_attempt(), None);

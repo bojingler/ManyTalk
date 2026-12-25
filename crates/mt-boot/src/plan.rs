@@ -19,6 +19,7 @@ use mt_syntax::tonel::{
 use mt_syntax::{Span, line_columns};
 
 use mt_core::layout::class_object;
+use mt_core::layout::exception_escape_schema::{ANSWER_KINDS, SUMMARY_ALTERNATIVES};
 
 use crate::sha256::{Sha256, hex};
 
@@ -245,6 +246,12 @@ pub enum BootErrorKind {
     Projection,
     /// A method that does not compile.
     Compile(CompileErrorKind),
+    /// A method `=` or `hash` of a class of the value branch, or of `Object` above both branches
+    /// (§1.7.4, §28.3): operations of the runtime, which would never activate the method. The
+    /// method installation refuses it at run time (`behaviorInstallMethod`'s
+    /// `ProtectedSemanticsError`); `==`, `~~`, `~=` and `identityHash` the compiler refuses, in
+    /// any class.
+    ProtectedSemantics,
     /// A class outside the roots of `Object` (Foundation §1: "Its only direct subclasses are
     /// `ValueObject` and `IdentityObject`"; ADR-021 F.7; and `RemoteObject` since ADR-T01's
     /// decision T10, B.1, whose wording of §1 is the administrator's to give): every class but
@@ -271,16 +278,18 @@ pub enum BootErrorKind {
 /// exception_object`): handled by the runtime alone, never declared as schema payload, and not
 /// required among a schema's omissions (ADR-011 F.2). Listing one under `#omitting` is accepted
 /// and redundant.
-pub const RUNTIME_HANDLED_EXCEPTION_FIELDS: [&str; 2] = ["signalContext", "cause"];
+pub const RUNTIME_HANDLED_EXCEPTION_FIELDS: [&str; 3] =
+    mt_core::layout::exception_object::RUNTIME_HANDLED;
 
 /// The problems of the escape schema `schema` of the class `class_name`, whose instances store
 /// the named slots `layout` (inherited first); empty when the schema may be established
 /// (`BootErrorKind::Schema`'s rules, §19.11.1, §19.11.4; ADR-011 F.2): every declared field and
 /// omission names a stored instance variable, no runtime-handled field
 /// ([`RUNTIME_HANDLED_EXCEPTION_FIELDS`]) is payload, nothing is both a field and an omission,
-/// every other stored variable is a field or an explicit omission, and every field's kind is one
-/// of the representation kinds. The boot planner applies them to every header; `classDefine`
-/// applies them to a class defined at run time (ADR-021 C.3, `crate::live::define_class`).
+/// every other stored variable is a field or an explicit omission, every field's kind is one of the
+/// representation kinds, and what it says for restart offers is in their vocabulary (ADR-041 H.2).
+/// The boot planner applies them to every header; `classDefine` applies them to a class defined at
+/// run time (ADR-021 C.3, `crate::live::define_class`).
 pub fn escape_schema_problems(
     class_name: &str,
     layout: &[String],
@@ -326,6 +335,40 @@ pub fn escape_schema_problems(
         name,
         &schema.fields,
     ));
+    problems.extend(offer_problems(name, schema));
+    problems
+}
+
+/// The problems of what `schema` says for the offers of `class_name` (§19.11.2, §19.12.3; ADR-041
+/// H.2): the resumption kind is one that an answer may have, and `#summary` gives an alternative of
+/// the fixed vocabulary to fields that the schema declares.
+fn offer_problems(class_name: &str, schema: &EscapeSchema) -> Vec<String> {
+    let one_of = |names: &[&str]| {
+        let names: Vec<String> = names.iter().map(|name| format!("#{name}")).collect();
+        names.join(" ")
+    };
+    let mut problems = Vec::new();
+    if let Some(kind) = &schema.resumption
+        && !ANSWER_KINDS.contains(&kind.as_str())
+    {
+        problems.push(format!(
+            "escape schema of {class_name} declares the unsupported resumption kind #{kind} (one of {})",
+            one_of(&ANSWER_KINDS)
+        ));
+    }
+    for (field, alternative) in &schema.summary {
+        if !schema.fields.iter().any(|(declared, _)| declared == field) {
+            problems.push(format!(
+                "escape schema of {class_name} gives an alternative for a summary to {field}, which is not among its #fields"
+            ));
+        }
+        if !SUMMARY_ALTERNATIVES.contains(&alternative.as_str()) {
+            problems.push(format!(
+                "escape schema of {class_name} gives {field} the unsupported alternative #{alternative} (one of {})",
+                one_of(&SUMMARY_ALTERNATIVES)
+            ));
+        }
+    }
     problems
 }
 
@@ -1295,6 +1338,22 @@ impl<'a> Planner<'a> {
             return;
         }
         seen.insert(key, path.clone());
+        if !def.class_side
+            && ["=", "hash"].contains(&def.selector.as_str())
+            && self.defines_no_equality(class_name)
+        {
+            self.errors.push(BootError {
+                kind: BootErrorKind::ProtectedSemantics,
+                path,
+                line: def.line,
+                column: 1,
+                message: format!(
+                    "{class_name} >> {}: = and hash of a value are operations of the runtime: no class of the value branch defines them, nor does Object (§1.7.4)",
+                    def.selector
+                ),
+            });
+            return;
+        }
         let context = self.context(class_name, def.class_side);
         let options = CompileOptions::with_temporaries(package.temporaries);
         match compile_method_with(&def.node, &context, scope, options) {
@@ -1341,6 +1400,12 @@ impl<'a> Planner<'a> {
             current = superclass;
         }
         chain
+    }
+
+    /// Whether `name` is `Object`, `ValueObject` or a class below it, abstract ones included: the
+    /// classes that define neither `=` nor `hash` (§1.7.4).
+    fn defines_no_equality(&self, name: &'a str) -> bool {
+        name == "Object" || self.chain(name).contains(&"ValueObject")
     }
 
     /// Records the boundary-capture warnings of a compiled method (slice A13).
@@ -1408,8 +1473,8 @@ pub const RULE_CONVERSION: &str = " asSafeCallable";
 /// The statement that binds one declared facility (ADR-021 F.1's table): `name := ProcessLocal
 /// fresh: [ ... ] asSafeCallable` for a `local` with a block rule, `ProcessLocal default: value`
 /// for a `local` with a value rule or none (`nil`), `DynamicBinding default: value` for a
-/// `dynamic`, `WriteOnce rule: [ ... ] asSafeCallable` for a `once`; `None` for `var` and
-/// constants. The reader admits only the combinations listed ([`mt_syntax::tonel`]'s module
+/// `dynamic`, `WriteOnce rule: [ ... ] asSafeCallable` for a `once` and `WriteOnce rule: nil` for
+/// one that declares no rule (§4.9.4); `None` for `var` and constants. The reader admits only the combinations listed ([`mt_syntax::tonel`]'s module
 /// documentation).
 pub fn declared_binding_statement(
     name: &str,
@@ -1435,8 +1500,7 @@ fn declared_binding_statement_parts(
         }
         (ClassSideForm::Local | ClassSideForm::Dynamic, None) => ("default:", "nil".to_string()),
         (ClassSideForm::Once, Some(rule)) => ("rule:", format!("{}{RULE_CONVERSION}", rule.source)),
-        // The reader refuses a `once` without a rule; nothing can be generated for it.
-        (ClassSideForm::Once, None) => return None,
+        (ClassSideForm::Once, None) => ("rule:", "nil".to_string()),
         (ClassSideForm::Constant | ClassSideForm::Var, _) => return None,
     };
     let prefix = format!("{name} := {facility} {selector} ");
@@ -2001,7 +2065,7 @@ Fixture class >> hit [ Hits := Hits + 1. visits := visits + 1 ]";
         packages[1].classes[0].methods.clear();
         let source = parse_class(
             Path::new("corpus/Kernel-Values/Point.class.st"),
-            "Class { #name : #Point, #superclass : #ValueObject, #kind : #value, #fields : [ #x, #y ] }\nPoint >> hash [ <primitive: #valueHash> ^ Processor fail ]",
+            "Class { #name : #Point, #superclass : #ValueObject, #kind : #value, #fields : [ #x, #y ] }\nPoint >> digest [ <primitive: #valueHash> ^ Processor fail ]",
         )
         .unwrap();
         packages[1].classes[0] = source;
@@ -2014,7 +2078,7 @@ Fixture class >> hit [ Hits := Hits + 1. visits := visits + 1 ]";
         assert!(
             plan.errors[0]
                 .message
-                .contains("Point >> hash: undeclared variable Processor"),
+                .contains("Point >> digest: undeclared variable Processor"),
             "{}",
             plan.errors[0]
         );
@@ -2030,7 +2094,7 @@ Fixture class >> hit [ Hits := Hits + 1. visits := visits + 1 ]";
             plan.errors[0]
         );
         assert!(plan.errors[0].to_string().starts_with(&format!(
-            "corpus/Kernel-Values/Point.class.st:2:{column}: Point >> hash"
+            "corpus/Kernel-Values/Point.class.st:2:{column}: Point >> digest"
         )));
 
         let options = BootOptions {
@@ -2042,12 +2106,12 @@ Fixture class >> hit [ Hits := Hits + 1. visits := visits + 1 ]";
         };
         let plan = BootPlan::build(&packages, &options);
         assert!(plan.is_ok(), "{:#?}", plan.errors);
-        let hash = plan
+        let digest = plan
             .methods_of("Point", false)
-            .find(|m| m.selector == "hash")
+            .find(|m| m.selector == "digest")
             .unwrap();
         assert_eq!(
-            hash.method.primitive.as_ref().unwrap().effect,
+            digest.method.primitive.as_ref().unwrap().effect,
             EffectCategory::Pure
         );
         assert!(plan.globals.contains("Processor"));
@@ -2358,7 +2422,54 @@ Fixture class >> hit [ Hits := Hits + 1. visits := visits + 1 ]";
         }
         assert_eq!(schema_errors.len(), 5, "{messages:#?}");
         assert!(plan.classes.iter().any(|c| c.name == "Complete"));
-        assert_eq!(RUNTIME_HANDLED_EXCEPTION_FIELDS, ["signalContext", "cause"]);
+        assert_eq!(
+            RUNTIME_HANDLED_EXCEPTION_FIELDS,
+            ["signalContext", "cause", "lapsedOffer"]
+        );
+    }
+
+    #[test]
+    fn a_schema_says_for_offers_what_their_vocabulary_has() {
+        // §19.11.2, §19.12.2, §19.12.3; ADR-041 H.2.
+        let schema = |resumption: Option<&str>, summary: &[(&str, &str)]| EscapeSchema {
+            tag: "Short".into(),
+            delivery: Some("typed".into()),
+            fields: vec![
+                ("messageText".into(), "immutableText".into()),
+                ("ledger".into(), "survivingReference".into()),
+            ],
+            omitting: Vec::new(),
+            causal_limit: None,
+            resumption: resumption.map(str::to_string),
+            summary: (summary.iter())
+                .map(|(field, alternative)| (field.to_string(), alternative.to_string()))
+                .collect(),
+            extra: Vec::new(),
+        };
+        let layout: Vec<String> = [
+            "messageText",
+            "signalContext",
+            "cause",
+            "lapsedOffer",
+            "ledger",
+        ]
+        .map(String::from)
+        .to_vec();
+        let problems = |schema| escape_schema_problems("Short", &layout, &schema);
+        for (resumption, summary) in [
+            (None, &[][..]),
+            (Some("scalar"), &[("ledger", "absent")]),
+            (Some("admissibleReference"), &[("ledger", "typeTag")]),
+        ] {
+            assert_eq!(problems(schema(resumption, summary)), Vec::<String>::new());
+        }
+        // A reference that survives an abort is not what an answer carries (§19.12.2).
+        let refused = problems(schema(Some("survivingReference"), &[]));
+        assert!(refused[0].contains("the unsupported resumption kind #survivingReference"));
+        let refused = problems(schema(None, &[("ledger", "printString")]));
+        assert!(refused[0].contains("gives ledger the unsupported alternative #printString"));
+        let refused = problems(schema(None, &[("cause", "absent")]));
+        assert!(refused[0].contains("to cause, which is not among its #fields"));
     }
 
     #[test]
@@ -2415,6 +2526,46 @@ Fixture class >> hit [ Hits := Hits + 1. visits := visits + 1 ]";
             &BootOptions::default(),
         );
         assert!(other_root.is_ok(), "{:#?}", other_root.errors);
+    }
+
+    #[test]
+    fn no_class_of_the_value_branch_nor_object_defines_equality_or_its_hash() {
+        // §1.7.4, §28.3 (F-34.3-350): `=` and `hash` of a value are operations of the runtime, so
+        // a method of one of them in `Object`, `ValueObject` or a class below it is refused, from
+        // an extension too; an identity class, and the class side of a value class — a class is an
+        // identity object —, define both. No install primitive runs in a boot.
+        let classes = [
+            "Class { #name : #Object, #superclass : nil }\nObject >> hash [ ^ 1 ]",
+            "Class { #name : #IdentityObject, #superclass : #Object }\nIdentityObject >> = other [ ^ self == other ]\nIdentityObject >> hash [ ^ 2 ]",
+            "Class { #name : #ValueObject, #superclass : #Object, #kind : #abstract }\nValueObject >> = other [ ^ self == other ]",
+            "Class { #name : #Pair, #superclass : #ValueObject, #kind : #value, #fields : [ #x ] }\nPair class >> = other [ ^ self == other ]\nPair class >> hash [ ^ 3 ]\nPair >> x [ ^ x ]",
+        ];
+        let extension =
+            "Extension { #name : #Pair }\n{ #category : #'*Extending' }\nPair >> hash [ ^ x hash ]";
+        let plan = BootPlan::build(
+            &[
+                package("Roots", &[], &[], &classes, &[]),
+                package("Extending", &["Roots"], &[], &[], &[extension]),
+            ],
+            &BootOptions::default(),
+        );
+        let refused: Vec<&str> = plan
+            .errors
+            .iter()
+            .map(|error| {
+                assert_eq!(error.kind, BootErrorKind::ProtectedSemantics, "{error}");
+                assert!(error.message.contains("§1.7.4"), "{error}");
+                error.message.split(':').next().unwrap()
+            })
+            .collect();
+        assert_eq!(
+            refused,
+            ["Object >> hash", "ValueObject >> =", "Pair >> hash"]
+        );
+        assert!(!plan.is_ok());
+        assert_eq!(plan.methods_of("IdentityObject", false).count(), 2);
+        assert_eq!(plan.methods_of("Pair", true).count(), 2);
+        assert_eq!(plan.methods_of("Pair", false).count(), 1);
     }
 
     #[test]
@@ -2905,7 +3056,10 @@ Fixture class >> hit [ Hits := Hits + 1. visits := visits + 1 ]";
             statement(ClassSideForm::Once, Some(&block)).unwrap(),
             "X := WriteOnce rule: [ Dictionary new ] asSafeCallable"
         );
-        assert_eq!(statement(ClassSideForm::Once, None), None);
+        assert_eq!(
+            statement(ClassSideForm::Once, None).unwrap(),
+            "X := WriteOnce rule: nil"
+        );
         assert_eq!(statement(ClassSideForm::Var, None), None);
         assert_eq!(statement(ClassSideForm::Constant, Some(&block)), None);
         assert_eq!(declared_bindings_source(&[]), None);

@@ -144,8 +144,21 @@ See: ADR-022 C.5–C.8; WS-L1.1.
 - **Helping and waiting.** An attempt that no worker runs at the moment is run by the continuation
   itself, *helping*; a running or held one is waited for with a managed `#level0` wait, a
   cancellation point.
+- **The bound.** A continuation that observes nothing resolves its live attempts as a barrier does
+  once it has run `LEVEL0_LIVE_STEPS` steps since the earliest issue, asked at the end of a quantum
+  (`Interpreter::level0_bound`; ADR-022's amendment of H.3; §26.3). It does not wait there for an
+  attempt that a worker runs.
+- **A wait** is a barrier, whatever the process waits for: the attempts are resolved, and a chain is
+  released or recovered, before it waits (`Interpreter::level0_before_wait`, where a run ends with a
+  park). A waiting process takes no steps towards the bound, and the signal or the write that would
+  end its wait may be its own. An abandoned attempt that a worker still runs does not count: a wait
+  behind a barrier stays as it is, and a host call is submitted once.
 - **Cancellation.** A cancellation accepted with live attempts drops them all and is delivered at
   the earliest one's send after the rewind.
+- **Errors.** A fatal error of the continuation ends its process only where no attempt lives. Met
+  beside a live one it rewinds as a cancellation does, and the issuing frame speculates no more: the
+  send before it may signal, so that the reference execution never comes to it (§25.4), or a rewind
+  point may hold the memory it lacks (`Interpreter::level0_error_met`; ADR-022's amendment of C.8).
 
 A dropped attempt **rewinds** the issuing frame to the send (§23.2, §25.4):
 

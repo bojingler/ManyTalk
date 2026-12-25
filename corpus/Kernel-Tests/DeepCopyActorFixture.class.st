@@ -24,7 +24,7 @@ DeepCopyActorFixture >> observeTurn [
 	copy := state deepCopy.
 	^ DeepCopyContextTest flags: (Array
 		with: (copy first == state first) not
-		with: copy first asArray = #(1)
+		with: copy first asArray = #(1) asArray
 		with: DeepCopyContextTest freshOutcome == #copied)
 ]
 

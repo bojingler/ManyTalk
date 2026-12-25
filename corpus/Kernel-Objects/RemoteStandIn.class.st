@@ -8,7 +8,7 @@ class side is the one maker; basicNew never makes one.
 
 A send to a stand-in is looked up here only, with no walk to a superclass, so a stand-in inherits
 nothing: what Object or RemoteObject define or come to define does not change what it answers. My
-methods run with the stand-in as their receiver: hash and identityHash (the OID's last four bytes
+methods run with the stand-in as their receiver: hash (the OID's last four bytes
 as a big-endian unsigned Integer, modulo 2^30, the resident's too), class (the real class, from the
 header, so that isKindOf:, isMemberOf: and respondsTo: answer truthfully), isNil, notNil, ifNil:,
 ifNotNil:, ifNil:ifNotNil:, isValue (false), isRemote (true), yourself, printOn:, printString,
@@ -38,7 +38,9 @@ Identity is the virtual machine's (the administrator's decision D190): the runti
 ~~ before any lookup, for a stand-in as for every receiver, so I define neither. Two stand-ins of
 one OID and timeline are identical, compared by their bodies (ADR-T01 D.4), and a stand-in is
 identical to nothing else. A perform: of #== or #~~ reaches the same answer, since my perform:
-forms send the selector again."
+forms send the selector again. So it is with identityHash, and with = and ~= where a value stands on
+the other side: false and true, and nothing is sent (§1.7.4). Between a stand-in and an identity
+object = goes to the home, and ~= sends that same = and negates its answer here."
 Class {
 	#name : #RemoteStandIn,
 	#superclass : #RemoteObject,
@@ -57,16 +59,11 @@ RemoteStandIn class >> for: aClass oid: aByteArray timeline: anInteger [
 
 { #category : #comparing }
 RemoteStandIn >> hash [
-	"The identity hash: two stand-ins of one remote object are identical, so they hash alike."
-	<primitive: #identityHash>
-	self primitiveFailed
-]
-
-{ #category : #comparing }
-RemoteStandIn >> identityHash [
-	"The OID's last four bytes as a big-endian unsigned Integer, modulo 2^30 (TESSERA edition 16
-	R5.4), fixed when the stand-in was made; the resident of the OID's too (ADR-T01 B.4)."
-	<primitive: #identityHash>
+	"The identity hash, the OID's last four bytes as a big-endian unsigned Integer, modulo 2^30
+	(TESSERA edition 16 R5.4), fixed when the stand-in was made; the resident of the OID's too
+	(ADR-T01 B.4). So two stand-ins of one remote object, which are identical, hash alike.
+	identityHash answers the same: it is the runtime's, for every receiver (§1.7.4)."
+	<primitive: #semanticHash>
 	self primitiveFailed
 ]
 

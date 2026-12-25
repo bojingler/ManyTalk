@@ -88,6 +88,12 @@
 //! `mt_interp::transactions::prim_transaction_read_objects`); outside a transaction's attempt
 //! the one answers nil and the other an empty Array.
 //!
+//! # Slice NF1 (§18.5; ADR-040 F.1, F.7)
+//!
+//! [`transfer::extract`]: what a handler completion carries out of a transaction that the handler
+//! has entered, or the choice of a restart out of one that it lies outside of, made fit to leave it
+//! before anything unwinds.
+//!
 //! The acceptor loop, witnesses and closed children are built by M6's round-1 streams (§20,
 //! ADR-006 "Closed children", ADR-020): the families in `mt_interp::families`, the layers in
 //! `mt_interp::transactions`.
@@ -97,13 +103,15 @@ use mt_interp::transactions;
 use mt_interp::{Interpreter, PrimitiveEntry, TxHooks};
 
 pub mod export;
+pub mod transfer;
 
-/// The hooks [`install`] sets (ADR-019 A.6): [`export::reserve_failure`], [`export::export`]
-/// and [`export::reconstruct`].
+/// The hooks [`install`] sets (ADR-019 A.6): [`export::reserve_failure`], [`export::export`],
+/// [`export::reconstruct`] and [`transfer::extract`].
 pub const HOOKS: TxHooks = TxHooks {
     reserve_failure: export::reserve_failure,
     export: export::export,
     reconstruct: export::reconstruct,
+    extract: transfer::extract,
 };
 
 /// Installs the transaction hooks into `interp` (ADR-019 A.6): called where the primitive
@@ -331,8 +339,9 @@ mod tests {
         // `collectionRun` and `reductionRun` declare their attempt functions; since WS-F4.1 (H.1,
         // O) they are transactional, and `callbackLeaseGranted` too, with an attempt function that
         // passes a member's start and refuses anywhere else in an attempt; since WS-A10.2 (H.5,
-        // H.7, O) `leaseReturn` and `leaseTemporaryFootprints` too — a member's deferred return,
-        // footprints over the transaction's own leases —, so no row is `Staged` any more.
+        // O) `leaseTemporaryFootprints` too — footprints over the transaction's own leases —, so
+        // no row is `Staged` any more. `leaseReturn` is forbidden, its category's class: no lease
+        // is returned inside a transaction (§4.16.1).
         // ADR-021 (slice M7.0): seventeen rows join the kernel table in their categories' classes
         // — `compilerCompile` built, and the placeholders of B.2, C.3, D.3, E.1 and E.4 (h):
         // seven reflective modifications (forbidden), seven immutable reads (transactional) and
@@ -432,11 +441,28 @@ mod tests {
         // `lowSpaceChanges`, a diagnostic. Slice WS-M2 (ADR-039 I): `methodCacheStats`, the method
         // cache's sets in force, a diagnostic. Slice WS-RG: `allocationDomainAdmits`, whether the
         // selected domain admits an allocation (transactional, as `allocationDomainCurrent`).
+        // 0.10.0: `writeOnceRuleValue` and `processLocalRuleValue`, the evaluation of an
+        // initialization rule, and `effectsRestricted`, whether one restricts the running code
+        // (transactional); `restartMarker` and the four rows of restarts and of a signal's value,
+        // `exceptionRestarts`, `restartInvoke`, `exceptionPass`, `exceptionAnswer` (ADR-040 G), the
+        // process's own state (transactional); `restartDeclaration` (ADR-041 D), the checked copy of
+        // what an offerable restart declares (transactional, as a managed read and an allocation);
+        // `planMarker` and `answerPlanMake`, answer plans (ADR-041 M), an activation's mark and a
+        // construction (transactional); `exceptionIsResumable` (ADR-040 G), an immutable read
+        // (transactional); `numberAsFloat`, the nearest Float of a Fraction or a ScaledDecimal
+        // (transactional, as every arithmetic row).
+        // `deliveryMarker` (ADR-041 J.2, M), the marker of an offer's handling, is a placeholder as
+        // the other markers are (transactional); `offerAwait` (a suspension), `offerAnswer` and
+        // `offerDecline` (the state of another process), are forbidden (§19.12.9); `offerDescription`,
+        // a handle's own slot, is transactional.
+        // `scopeCancel` (§10.5, §10.6), a task scope's cancellation by its owner, is forbidden as
+        // the scope's other rows are. `identityEqual` and `identityHash` are gone (§1.7.4): the send
+        // of `==` or `identityHash` is the runtime's own.
         let registry = registry();
         let entries: Vec<&PrimitiveEntry> = (0..registry.len())
             .map(|i| registry.entry(i as u16))
             .collect();
-        assert_eq!(entries.len(), 358);
+        assert_eq!(entries.len(), 376);
         let mut classes = BTreeMap::new();
         for entry in &entries {
             *classes.entry(entry.tx.symbol()).or_insert(0) += 1;
@@ -445,8 +471,8 @@ mod tests {
             classes,
             BTreeMap::from([
                 ("diagnostic", 50),
-                ("forbidden", 123),
-                ("transactional", 185),
+                ("forbidden", 129),
+                ("transactional", 197),
             ])
         );
         let mut exceptions: Vec<(&str, TxClass)> = entries
@@ -474,11 +500,12 @@ mod tests {
                 ("footprintUnion", F),
                 ("futureState", F),
                 ("futureWatch", F),
-                ("leaseReturn", T),
                 ("leaseState", F),
                 ("leaseTemporaryFootprints", T),
                 ("lowSpaceUnwatch", F),
                 ("lowSpaceWatch", F),
+                ("offerAnswer", F),
+                ("offerDecline", F),
                 ("processEventCount", F),
                 ("processUnwatchAll", F),
                 ("processYield", T),
@@ -540,7 +567,7 @@ mod tests {
             .collect();
         assert_eq!(
             admitted.len(),
-            79,
+            78,
             "the kernel table's third column (WS-L1.1; WS-K76 three; TESSERA's H9 two, H6 one, H11 two, H8 one)"
         );
         assert!(
@@ -571,7 +598,6 @@ mod tests {
                 "processIsTerminated",
                 "contextTempAtPut",
                 "exceptionSignal",
-                "exceptionOuter",
                 "globalAt",
                 "globalBoundClasses",
                 "sharedAt",
@@ -580,7 +606,6 @@ mod tests {
                 "sharedAwaitAtPut",
                 "collectionRun",
                 "reductionRun",
-                "leaseReturn",
                 "leaseTemporaryFootprints",
                 "callbackLeaseGranted",
                 "afterCommit"
@@ -608,7 +633,7 @@ mod tests {
         let int = mt_core::Oop::small_integer(3).unwrap();
         let nil = interp.nil();
         let pinned = interp.pinned().len();
-        assert!(export::export(&mut interp, &mut heap, &mut process, int).is_err());
+        assert!(export::export(&mut interp, &mut heap, &mut process, int.into()).is_err());
         assert!(
             export::reconstruct(
                 &mut interp,

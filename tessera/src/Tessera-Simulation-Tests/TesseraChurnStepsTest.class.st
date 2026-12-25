@@ -245,7 +245,7 @@ TesseraChurnStepsTest >> stepsOneToFive: s [
 	self assert: (self lookUpSale: 'b2' session: b attempt: 3) kind equals: #retiredRequest.
 	self assert: (self lookUpSale: 'b2' session: b attempt: 4) disposition equals: #WasCommitted.
 	self assert: (self lookUpSale: 'b4' session: b attempt: 2) disposition equals: #WasRejected.
-	self assert: self outboxStates asArray = #('pending') description: 'retirement while B''s item is Pending'.
+	self assert: self outboxStates asArray = #('pending') asArray description: 'retirement while B''s item is Pending'.
 	"Step 5"
 	self churnUntil: [ (self retirement at: 2) = { b session. c session } ] within: 600000 description: 'B and C compacted to their markers'.
 	#('b1' 'b2' 'b3' 'b4') do: [ :token | self assertToken: token of: b retiredAs: #HadAdmissions record: [ self recordRetiring: b ] ].
@@ -255,7 +255,7 @@ TesseraChurnStepsTest >> stepsOneToFive: s [
 	self assert: (content at: 17) isEmpty description: 'the retired keys of B are reclaimed'.
 	self assert: ((content at: 12) noneSatisfy: [ :each | each first = b session ]) description: 'no session record of B'.
 	self assert: ((content at: 20) noneSatisfy: [ :each | each first = b session ]).
-	self assert: self outboxStates asArray = #('pending') description: 'compaction while B''s item is Pending'.
+	self assert: self outboxStates asArray = #('pending') asArray description: 'compaction while B''s item is Pending'.
 	s at: #a put: a; at: #b put: b; at: #c put: c; at: #d put: d; at: #u1 put: u1; at: #u2 put: u2; at: #effect put: effect.
 	^ s
 ]

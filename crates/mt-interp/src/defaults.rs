@@ -20,6 +20,7 @@
 
 use mt_authority::{DefaultLease, Selection, SubdivisionId};
 use mt_core::{LeaseIdx, Pid, Tag};
+use mt_heap::Heap;
 use mt_ledger::DefaultAllocation;
 use mt_process::Process;
 
@@ -248,9 +249,10 @@ impl Interpreter {
         //
         // A selected region that is sealed or no longer the invoker's is refused here as every
         // allocation into it is (§4.12.2; slice WS-RG): a default lease would let the children
-        // allocate into another owner's region.
+        // allocate into another owner's region. One that a live grant covers is refused where the
+        // default lease meets the live grants (`validate_children_default`, §4.21.6).
         let selection = match process.authority.alloc_stack.last().copied() {
-            Some(selection) if !self.selected_target(process, selection)?.is_shared() => {
+            Some(selection) if !self.selected_domain(process, selection)?.0.is_shared() => {
                 Some(selection)
             }
             _ => None,
@@ -304,44 +306,62 @@ impl Interpreter {
 
     /// Step 1 of B.3 for the children's default allocation lease (ADR-018 A9.1; §4.21.2,
     /// §4.21.6), without effect: its destination, against the live grants and the operation's
-    /// own `borrows`, for the `children`.
+    /// own `borrows`, for the `children` of `process`. The verdict is placed in the view of the
+    /// attempt the process runs, if any (§3.4.1, §4.14.2; `mt_authority::Ground`).
     pub(crate) fn validate_children_default(
         &self,
+        heap: &Heap,
+        process: &mut Process,
         default: ChildDefault,
         children: &[Pid],
         borrows: &[mt_authority::GrantRequest],
-    ) -> Result<(), mt_authority::AllocationRefusal> {
-        match default {
-            ChildDefault::Private => Ok(()),
-            ChildDefault::Lease(lease) => {
-                self.authority
-                    .read()
-                    .validate_default_destination(lease.region, children, borrows)
-            }
-        }
+    ) -> Result<(), crate::plans::Refusal> {
+        let ChildDefault::Lease(lease) = default else {
+            return Ok(());
+        };
+        let (validated, ground) = {
+            let tables = self.authority.read();
+            let validated = tables.validate_default_destination(lease.region, children, borrows);
+            let ground = match process.attempt {
+                Some(_) => {
+                    let holder = Pid(process.pid);
+                    let request = mt_authority::AllocationGrantRequest::into(holder, lease.region);
+                    tables.ground_of_allocation(self.authority.stripes(), heap, &request)
+                }
+                None => mt_authority::Ground::default(),
+            };
+            (validated, ground)
+        };
+        crate::local_grants::place(self, heap, process, &ground)
+            .map_err(crate::plans::Refusal::Conflict)?;
+        validated.map_err(Into::into)
     }
 
     /// Counts `n` default allocation leases of `lease`'s group at their acceptance (A9.1): with
-    /// the destination region and with the explicit lease they descend from.
-    pub(crate) fn begin_default_group(&self, lease: DefaultLease, n: u32) {
+    /// the destination region and with the explicit lease they descend from. `local` for the group
+    /// of a transaction's own operation.
+    pub(crate) fn begin_default_group(&self, lease: DefaultLease, n: u32, local: bool) {
         if n == 0 {
             return;
         }
-        self.authority.read().add_default_leases(lease.region, n);
+        self.authority
+            .read()
+            .add_default_leases(lease.region, n, local);
         if let Some(parent) = lease.lease {
             self.ledger.add_default_children(parent, n);
         }
     }
 
     /// Discounts one default allocation lease of `lease`'s group (A9.1; allocation-free): its
-    /// child settled, or its operation ended. A returner of the explicit lease it descends from
-    /// is woken once nothing lives beneath it.
+    /// child settled, or its operation ended; `local` as at its beginning. A returner of the
+    /// explicit lease it descends from is woken once nothing lives beneath it.
     pub(crate) fn end_default_group(
         &self,
         region: mt_authority::RegionId,
         parent: Option<LeaseIdx>,
+        local: bool,
     ) {
-        self.authority.read().end_default_lease_of(region);
+        self.authority.read().end_default_lease_of(region, local);
         if let Some(parent) = parent {
             let sched = std::sync::Arc::clone(&self.sched);
             self.ledger

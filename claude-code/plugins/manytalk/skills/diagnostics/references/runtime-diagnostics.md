@@ -22,7 +22,7 @@ with these names ([views.md](views.md)).
 | `leases` | a row per live lease: `{ kind. class. state. holderPid. depth. coverage. transaction. regionKind. regionId }` |
 | `scopes` | a row per live task scope, parallel collection or reduction: `{ kind. state. ownerPid. positions. unsettled. cancelled }` |
 | `attempts`, `attempts: aLimit` | a record per transaction in progress and parallel member inside one, then Level 0's attempts: `{ pid. name. retries. state. waitKind. reads. redo. undo. grants. layers. parent. position. mode. member. outcome. reexecutions. family }` (a Level 0 attempt goes on `{ … kind. class. selector. slot }`) |
-| `ledgerCounts` | fifteen Integers: `{ children. childrenCapacity. endpoints. endpointsCapacity. pendingEndpoints. readyEndpoints. abandonedEndpoints. discardedUnits. regions. sharedStorages. leases. leasesCapacity. scopes. aggregatesCapacity. temporaryFootprints }` |
+| `ledgerCounts` | seventeen Integers: `{ children. childrenCapacity. endpoints. endpointsCapacity. pendingEndpoints. readyEndpoints. abandonedEndpoints. discardedUnits. regions. sharedStorages. leases. leasesCapacity. scopes. aggregatesCapacity. temporaryFootprints. offerChannels. offers }` |
 | `levelZeroMode` | `#disabled`, `#restricted` or `#broad` |
 | `levelZero` | `{ mode. candidates. attempts. accepted. dropped. … }`, every count 0 when disabled |
 | `speculationWindow` | how far parallel members inside a transaction may run ahead (16 by default) |
@@ -35,7 +35,7 @@ with these names ([views.md](views.md)).
 | `heap` | `{ ceilingWords. fixedWords. thresholdWords. carvedWords. touchedWords. lastMillis. elapsedMillis. copyThreads. breakEvenWords. switched. copyThreadsMaximum }` |
 | `compactions` | `{ compactions. lastMillis. maxMillis. lastLiveWords. lastMovedWords. densePrefixWords. lastThreads. setting. switches. sideTableWords }` |
 | `weakReferences` | `{ cleared. ephemeronsCleared. symbolsDropped. actorsCollected }` |
-| `ownerOf: anObject` | `{ domain. pid. actor. referenceFree }`: `domain` `#value` (no owner), `#process` (with its pid), `#actor`, `#shared`, `#image`, `#runtime` (classes, methods, protocol objects), `#readOnly` (literals), `#escrow`, `#discarded`, `#retired`; what `inspect` shows as the owner |
+| `ownerOf: anObject` | `{ domain. pid. actor. referenceFree }`: `domain` `#value` (no owner), `#process` (with its pid), `#actor`, `#shared`, `#image`, `#runtime` (classes, methods, protocol objects), `#readOnly` (a read-only `Array`), `#escrow`, `#discarded`, `#retired`; what `inspect` shows as the owner |
 | `checkpointTrace` | the checkpoint names passed since the last script install, the runtime's own among them |
 | `codeModificationEpoch` | a number that advances with every method installed or removed |
 | `isSealed: aClassOrSymbol` | whether a class's class side, or the global a Symbol names, is read-only to ordinary code |
@@ -52,14 +52,14 @@ with these names ([views.md](views.md)).
 
 ## Examples
 
-Who owns what: values have no owner, a fresh collection is the evaluating process's, a literal is
-read-only, a class belongs to the runtime.
+Who owns what: values have no owner, an array literal among them, a fresh collection is the
+evaluating process's, a read-only copy is nobody's to change, a class belongs to the runtime.
 
 ```smalltalk run
 { (RuntimeDiagnostics ownerOf: 3) first.
-  (RuntimeDiagnostics ownerOf: 'text' copy) first.
-  (RuntimeDiagnostics ownerOf: OrderedCollection new) first.
   (RuntimeDiagnostics ownerOf: #(1 2)) first.
+  (RuntimeDiagnostics ownerOf: OrderedCollection new) first.
+  (RuntimeDiagnostics ownerOf: { 1. 2 } asReadOnlyCopy) first.
   (RuntimeDiagnostics ownerOf: OrderedCollection) first }
 "=> #(#value #value #process #readOnly #runtime)"
 ```

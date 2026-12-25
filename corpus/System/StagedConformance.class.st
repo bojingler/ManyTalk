@@ -4,7 +4,7 @@ sealed with the class side (ADR-014), so that a program — and StagedConformanc
 Conformance-Statement — can ask the image what it is. The normative text is the section 'The
 staged-conformance statement of ManyTalk 0.9' of docs/conformance.md; README.md carries a pointer.
 
-ManyTalk 0.9 is a conforming implementation of the reference language: ManyTalk with Level 0
+ManyTalk 0.9 is a staged implementation of the reference language: ManyTalk with Level 0
 disabled (§21.1), which retains explicit concurrency, transactions, ownership, cancellation, logical
 reflection and external-effect semantics. Every execution without manytalk --level0 is a reference
 execution, so §21.4's refinement obligation holds by construction; with the flag the session runs
@@ -13,7 +13,9 @@ A.3), and with --level0=broad broader Level 0 (stage 8; ADR-028 A.4): segments o
 continuation, coordinated release and recovery that preserve the irrevocable prefix, and fallback by
 inline execution, its committed projection refining the reference language too. My fields, each a
 Symbol, an Array of Symbols or Integers, or a String, name what 0.9 provides and what it leaves out,
-each refusal tested by the row named (rows R-21.1-01 to R-21.1-08 of the conformance matrix):
+each refusal tested by the row named (rows R-21.1-01 to R-21.1-10 of the conformance matrix).
+Since the specification's revision of 2026-12-24 it does not claim full baseline conformance: what
+the revision requires and the image does not meet yet is in deviations.
 
 - version: the release version, '0.9.3' (ADR-021 G.2; the administrator's decision D217, the 0.9
   series' third patch release) — the version manytalk --version
@@ -56,7 +58,13 @@ each refusal tested by the row named (rows R-21.1-01 to R-21.1-08 of the conform
 - platforms: #(#'macos-arm64' #'windows-x86_64') — macOS on Apple Silicon and, since 0.2, Windows
   11 on x86_64 (ADR-024; the owner's decision D52), each with its archive and one image format, the
   same bytes on both; ARM64 Windows builds from source and is not tested; mt-net refuses every
-  address but loopback (M10: Linux; remote access when requested, ADR-008).
+  address but loopback (M10: Linux; remote access when requested, ADR-008);
+- paths, leftOut, deviations: array literals of Symbols (R-21.1-10; Conformance, §34.3) — the implementation
+  paths and variants of §34.3 that ManyTalk uses; the optional facilities it does not provide and
+  the variants it does not use; the requirements it does not meet yet. The last two are the names
+  that the matrix's rows of stages 9 and 10 wait for (tools/tests/test_spec_matrix.py compares
+  them); docs/conformance.md says for each what a program finds instead. Condition waits have an entry
+  form to refuse: Transaction atomicWaiting: signals CapabilityUnavailable (R-21.1-09; §16.9.1).
 
 Four things the statement also says: of §27.6.10's exhaustion scenarios, row 6 (X-27.6.10-06) is
 broader Level 0's, behind --level0=broad, so F-34.3-142 stays at stage 8; the withdrawn rows are
@@ -68,8 +76,8 @@ reference language (ADR-023), their structures holding strongly in region 0, sha
 regions and while their owner is inside a transaction attempt, nothing finalized (rows R-28.4-01 to
 R-28.4-04)." Class { 	#name : #StagedConformance, 	#superclass : #ValueObject, 	#kind : #value,
 	#fields : [ #version, #stages, #levelZero, #replay, #become, #nativeIntegration, #describers,
-#persistedImages, #parcels, #debugger, #platforms ], 	#classVars : [ 'Current' ], 	#category :
-'System' }
+#persistedImages, #parcels, #debugger, #platforms, #paths, #leftOut, #deviations ],
+	#classVars : [ 'Current' ], 	#category : 'System' }
 
 { #category : #'class initialization' }
 StagedConformance class >> initialize [
@@ -88,7 +96,44 @@ StagedConformance class >> initialize [
 		persistedImages: #quiescentOnly
 		parcels: #absent
 		debugger: #absent
-		platforms: #(#'macos-arm64' #'windows-x86_64');
+		platforms: #(#'macos-arm64' #'windows-x86_64')
+		paths: #(
+			#'internal retry'
+			#'internal retry: unattributed discard'
+			#'provisional execution'
+			#'provisional execution: hypothetical summary'
+			#'Level 0'
+			#'Level 0: unprotected release'
+			#'Level 0: segment-wide coordination'
+			#'inlining and helping'
+			#'collection timing'
+			#'collection timing: transactional retention'
+			#'resource-failure injection')
+		leftOut: #(
+			#'condition waits'
+			#'image save and restore'
+			#'instance enumeration'
+			#'replay'
+			#'explicit migration'
+			#'live shared lexical bindings'
+			#'borrowed lexical bindings'
+			#'cancellation of a scope child'
+			#'kept waiting attempt'
+			#'transactional clearing'
+			#'provisional execution: nested operations in a candidate')
+		deviations: #(
+			#'layout change of existing instances'
+			#'contexts of live activations only'
+			#'protected runtime objects'
+			#'validation of the whole transfer unit'
+			#'direct shared allocation by children'
+			#'waiting order for each slot'
+			#'waiting-access selection'
+			#'transfer arguments'
+			#'actor creation by transfer'
+			#'region control of a new owner'
+			#'finalizers'
+			#'idle actors');
 		complete
 ]
 
@@ -106,7 +151,7 @@ StagedConformance class >> current [
 ]
 
 { #category : #initialization }
-StagedConformance >> setVersion: aString stages: anArray levelZero: levelZeroSymbol replay: replaySymbol become: becomeSymbol nativeIntegration: nativeSymbol describers: describersSymbol persistedImages: imagesSymbol parcels: parcelsSymbol debugger: debuggerSymbol platforms: platformArray [
+StagedConformance >> setVersion: aString stages: anArray levelZero: levelZeroSymbol replay: replaySymbol become: becomeSymbol nativeIntegration: nativeSymbol describers: describersSymbol persistedImages: imagesSymbol parcels: parcelsSymbol debugger: debuggerSymbol platforms: platformArray paths: pathArray leftOut: leftOutArray deviations: deviationArray [
 	version := aString.
 	stages := anArray.
 	levelZero := levelZeroSymbol.
@@ -117,7 +162,10 @@ StagedConformance >> setVersion: aString stages: anArray levelZero: levelZeroSym
 	persistedImages := imagesSymbol.
 	parcels := parcelsSymbol.
 	debugger := debuggerSymbol.
-	platforms := platformArray
+	platforms := platformArray.
+	paths := pathArray.
+	leftOut := leftOutArray.
+	deviations := deviationArray
 ]
 
 { #category : #copying }
@@ -135,7 +183,10 @@ StagedConformance >> withLevelZero: aSymbol [
 		persistedImages: persistedImages
 		parcels: parcels
 		debugger: debugger
-		platforms: platforms;
+		platforms: platforms
+		paths: paths
+		leftOut: leftOut
+		deviations: deviations;
 		complete
 ]
 
@@ -205,6 +256,27 @@ StagedConformance >> debugger [
 StagedConformance >> platforms [
 	"The platforms the release is built for, #(#'macos-arm64' #'windows-x86_64') since 0.2 (ADR-024)."
 	^ platforms
+]
+
+{ #category : #accessing }
+StagedConformance >> paths [
+	"The implementation paths of §34.3, and their variants, that executions of ManyTalk can take: the
+	implementation-path tests of these apply to it (R-21.1-10)."
+	^ paths
+]
+
+{ #category : #accessing }
+StagedConformance >> leftOut [
+	"What the specification leaves to an implementation and ManyTalk does not provide: optional
+	facilities, and the variants of a path that it does not use (R-21.1-10; stage 9 of the matrix)."
+	^ leftOut
+]
+
+{ #category : #accessing }
+StagedConformance >> deviations [
+	"What the specification requires and ManyTalk does not meet yet (R-21.1-10; stage 10 of the
+	matrix): while there are any, it does not claim full baseline conformance."
+	^ deviations
 ]
 
 { #category : #printing }

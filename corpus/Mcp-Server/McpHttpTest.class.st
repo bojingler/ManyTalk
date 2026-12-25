@@ -275,7 +275,7 @@ McpHttpTest >> testTheCarriersLoopWaitsForAnExchangeAndTheEnd [
 	self deny: going.
 	counts := http endpoint wakeCounts.
 	self assert: (counts at: 1) >= 2.
-	self assert: #(0 0) equals: (counts copyFrom: 2 to: 3).
+	self assert: #(0 0) asArray equals: (counts copyFrom: 2 to: 3).
 	self assert: 0 equals: http endpoint missedWakes ]
 		ensure: [
 			inbox unwatchPuts.

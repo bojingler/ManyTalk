@@ -9,8 +9,9 @@ owner's decision of 2026-10-22, ADR-020 R.2); the independent reasons still refu
 beside a transaction-local one (F-34.3-085), a read-only reference (F-34.3-086); a waiting write
 cancelled unperformed (F-34.3-087, order cancelSuspendedWrite); revalidation after the wait
 meeting an independent change (F-34.3-088, order revalidationAfterSuspension); no starvation under
-a loop of transactions (F-34.3-089); and grants observable only as diagnostics (F-34.3-091). The
-test process is the transaction's parent and the storage's manager; the writer and the drivers
+a loop of transactions (F-34.3-089); and grants observable only as diagnostics (F-34.3-091). An
+allocation into a shared region that a transaction lends to a member waits as a write does (§4.12.2,
+order allocationAwaitsLocalGrant; no row of its own). The test process is the transaction's parent and the storage's manager; the writer and the drivers
 are tasks (ConformanceTransactionLocalCase).
 
 Written by WS-D6's round 1; run since WS-A10.2 (the plans' grants inside attempts, ADR-020 H.2,
@@ -180,9 +181,8 @@ ConformanceLocalGrantTest >> testAReadOnlyLocalGrantDelaysAnOrdinaryWrite [
 	— parked on #access — without OwnershipError; while it waits the member still reads the value
 	from before the write; the write lands after the member's establishment and the operation's
 	end returned the grant (#childEstablished, #leaseReturned, then the writer's performing
-	#awaitBeforeAccess: the transparent wait's arrival before its write, ADR-019 P). An explicit
-	return of the grant by the member would change nothing: it would complete only at
-	the member's establishment (D35, question 9; ADR-020 H.7)."
+	#awaitBeforeAccess: the transparent wait's arrival before its write, ADR-019 P). The member
+	cannot return the grant earlier (§4.16.1; F-34.3-239)."
 	ConformanceTransactionLocalCase named: 'manager080'.
 	control := SharedStorage managedSize: 1 initial: #before.
 	storage := control readWrite.
@@ -198,7 +198,7 @@ ConformanceLocalGrantTest >> testAReadOnlyLocalGrantDelaysAnOrdinaryWrite [
 		answers := Transaction atomic: [
 			#(1) parallelCollect: [ :i | ConformanceTransactionLocalCase member: 'member080' reading: storage trigger: nil tag: '080' ] under: plan ].
 		self assert: #ok equals: writer observation value ].
-	self assert: #(#before) equals: answers.
+	self assert: #(#before) asArray equals: answers.
 	self assert: #after equals: (storage at: 1).
 	self assert: { #ok } equals: (self entriesOf: log).
 	self assert: 1 equals: (self arrivalsAt: #'writerParked080 true').
@@ -245,10 +245,10 @@ ConformanceLocalGrantTest >> testADelayedWriteLandsAcrossARetry [
 			trigger at: 1.
 			#(1) parallelCollect: [ :i | ConformanceTransactionLocalCase member: 'member081' reading: storage trigger: trigger tag: '081' ] under: plan ].
 		self assert: #ok equals: writer observation value ].
-	self assert: #(#after) equals: answers.
+	self assert: #(#after) asArray equals: answers.
 	self assert: #after equals: (storage at: 1).
 	self assert: { #ok } equals: (self entriesOf: log).
-	self assert: #(#'memberSaw081 #before' #'memberSaw081 #after') equals: (self notesBeginningWith: 'memberSaw081 ').
+	self assert: #(#'memberSaw081 #before' #'memberSaw081 #after') asArray equals: (self notesBeginningWith: 'memberSaw081 ').
 	self assertPassOf: #familyDoomed occurrence: 1 before: #leaseReturned occurrence: 1.
 	self assertPassOf: #leaseReturned occurrence: 1 before: #writerWrote081 occurrence: 1.
 	performing := self lastIndexOf: #awaitBeforeAccess before: (self indexOf: #writerWrote081 occurrence: 1).
@@ -310,8 +310,7 @@ ConformanceLocalGrantTest >> testAWriteWaitsForTheDelegatesToSettle [
 	returns it at the member's establishment, ADR-020 I.6) come before the writer's performing
 	#awaitBeforeAccess, and the member's #childEstablished — the owner's arrival after that
 	return, the step's last effect (P), which the woken writer may overtake under the parallel
-	executor — follows. A return the member made explicitly would complete only at its
-	establishment (D35, question 9)."
+	executor — follows. The member cannot return its lease earlier (§4.16.1; F-34.3-239)."
 	ConformanceTransactionLocalCase named: 'manager083'.
 	control := SharedStorage managedSize: 1 initial: #before.
 	storage := control readWrite.
@@ -331,7 +330,7 @@ ConformanceLocalGrantTest >> testAWriteWaitsForTheDelegatesToSettle [
 		self assert: #ok equals: writer observation value ].
 	self assert: 2 equals: answer.
 	self assert: #after equals: (storage at: 1).
-	self assert: #(#'nestedSaw083 true #before' #'nestedSaw083 true #before') equals: (self notesBeginningWith: 'nestedSaw083 ').
+	self assert: #(#'nestedSaw083 true #before' #'nestedSaw083 true #before') asArray equals: (self notesBeginningWith: 'nestedSaw083 ').
 	wrote := self indexOf: #writerWrote083 occurrence: 1.
 	performing := self lastIndexOf: #awaitBeforeAccess before: wrote.
 	self assert: 3 equals: (self arrivalsAt: #childEstablished).
@@ -391,7 +390,7 @@ ConformanceLocalGrantTest >> testAnExternalBorrowCoordinates [
 		ConformanceTransactionLocalCase note: #managerLent084.
 		self assert: #committed equals: holder observation value ].
 	self assert: #ok equals: fault.
-	self assert: #(#OwnershipError true #committed) equals: (self entriesOf: log).
+	self assert: #(#OwnershipError true #committed) asArray equals: (self entriesOf: log).
 	self assert: 0 equals: (self arrivalsAt: #memberAllocated084).
 	self assertPassOf: #refused084 occurrence: 1 before: #forkRan084 occurrence: 1.
 	self assertPassOf: #forkRan084 occurrence: 1 before: #managerLent084 occurrence: 1.
@@ -408,8 +407,8 @@ ConformanceLocalGrantTest >> testAnExternalBorrowCoordinates [
 				storage at: 1 ]
 			under: (BorrowRequest exclusiveEach: { footprint }) ].
 	self assert: false equals: outside observation value.
-	self assert: #(#before) equals: answers.
-	self assert: #(#OwnershipError true false) equals: (self entriesOf: outsideLog).
+	self assert: #(#before) asArray equals: answers.
+	self assert: #(#OwnershipError true false) asArray equals: (self entriesOf: outsideLog).
 	self assert: 0 equals: (self arrivalsAt: #outsideForkRan084b)
 ]
 
@@ -474,7 +473,7 @@ ConformanceLocalGrantTest >> testAReadOnlyReferenceStillCannotWrite [
 				storage at: 1 ]
 			under: plan ].
 	self assert: #OwnershipError equals: writer observation value.
-	self assert: #(#before) equals: answers.
+	self assert: #(#before) asArray equals: answers.
 	self assert: #before equals: (storage at: 1).
 	self assert: { #OwnershipError } equals: (self entriesOf: log)
 ]
@@ -514,9 +513,9 @@ ConformanceLocalGrantTest >> testACancelledWaitingWriteIsNotPerformed [
 				under: plan ].
 		outcome := writer observation awaitOutcome ].
 	self assert: outcome isCancelled.
-	self assert: #(#before) equals: answers.
+	self assert: #(#before) asArray equals: answers.
 	self assert: #before equals: (storage at: 1).
-	self assert: #() equals: (self entriesOf: log).
+	self assert: #() asArray equals: (self entriesOf: log).
 	self assert: 0 equals: (self arrivalsAt: #writerWrote087)
 ]
 
@@ -563,9 +562,59 @@ ConformanceLocalGrantTest >> testRevalidationFindsAnIndependentChange [
 				under: (BorrowRequest exclusive: footprint).
 			scope join ].
 		self assert: #AccessSuspended equals: writer observation value ].
-	self assert: #(#before) equals: answers.
+	self assert: #(#before) asArray equals: answers.
 	self assert: { #AccessSuspended } equals: (self entriesOf: log).
 	self assert: #before equals: (storage at: 1)
+]
+
+{ #category : #children }
+ConformanceLocalGrantTest class >> allocateAsWriterIn: aSharedRegion log: aLog [
+	"An allocation into aSharedRegion by a process outside the transaction, noted as a write is."
+	self named: 'writerGrowth'.
+	Checkpoint reach: #writerBeginsGrowth.
+	self
+		logEntry: (self faultOf: [ aSharedRegion allocateDuring: [ Array new: 1 ] ])
+		in: aLog.
+	self note: 'writerWroteGrowth'
+]
+
+{ #category : #children }
+ConformanceLocalGrantTest class >> memberHolding: aSharedRegion [
+	"The holder of the whole region: whether the other process came to wait for the grant, and what
+	an allocation of the member's own met."
+	| parked |
+	self named: 'memberGrowth'.
+	self note: 'memberHoldsGrowth'.
+	parked := self awaitAccessWaitOf: 'writerGrowth' orNote: #writerWroteGrowth.
+	^ parked -> (self faultOf: [ aSharedRegion allocateDuring: [ Array new: 1 ] ])
+]
+
+{ #category : #tests }
+ConformanceLocalGrantTest >> testAnAllocationWaitsForAnotherTransactionsGrant [
+	"§4.12.2 'Allocation into a lent region', §4.16.6 (ADR-018's amendment for lent regions; ADR-020
+	I.1, I.4): a transaction lends a whole shared region exclusively to a member. The grant is no
+	ordinary one, so the allocation of a process outside the transaction meets no AccessSuspended:
+	it waits, as an access does, and is made once the grant has returned. The holder allocates
+	meanwhile."
+	| shared plan log script var answers |
+	ConformanceTransactionLocalCase named: 'managerGrowth'.
+	shared := SharedRegion create.
+	plan := BorrowRequest exclusive: shared control wholeRegionFootprint.
+	log := self newLog.
+	script := ScheduleScript named: #allocationAwaitsLocalGrant.
+	script checkpoint: #memberHoldsGrowth for: 'memberGrowth' occurrence: 1.
+	script checkpoint: #writerBeginsGrowth for: 'writerGrowth'.
+	script order: #memberHoldsGrowth before: #writerBeginsGrowth.
+	self runSchedule: script during: [
+		| writer |
+		writer := Task execute: [ ConformanceLocalGrantTest allocateAsWriterIn: shared log: log ].
+		answers := Transaction atomic: [
+			#(1) parallelCollect: [ :i | ConformanceLocalGrantTest memberHolding: shared ] under: plan ].
+		writer observation value ].
+	self assert: true equals: (answers at: 1) key.
+	self assert: #ok equals: (answers at: 1) value.
+	self assert: #(#ok) asArray equals: (self entriesOf: log).
+	self assertPassOf: #leaseReturned occurrence: 1 before: #writerWroteGrowth occurrence: 1
 ]
 
 { #category : #tests }
@@ -599,6 +648,7 @@ ConformanceLocalGrantTest >> testRepeatedLocalGrantsDoNotStarveAWriter [
 { #category : #tests }
 ConformanceLocalGrantTest >> testLocalGrantsAppearOnlyAsDiagnostics [
 	<conforms: 'F-34.3-091'>
+	<conforms: 'F-34.3-433'>
 	| shared var leases var grants holderPid |
 	"§34.3 'diagnostic grant observations remaining distinct from ordinary authority inspection'
 	(§4.16.7: transaction-local grants 'do not create ordinary externally inspectable borrow
@@ -627,4 +677,64 @@ ConformanceLocalGrantTest >> testLocalGrantsAppearOnlyAsDiagnostics [
 	self assert: (leases anySatisfy: [ :row | (row at: 2) == #ordinary and: [ (row at: 4) printString = holderPid ] ]).
 	self assert: 1 equals: grants size.
 	self assert: holderPid equals: (grants first at: 3) printString
+]
+
+{ #category : #tasks }
+ConformanceLocalGrantTest class >> publishInto: aDatum and: aRange [
+	"F-34.3-428's other execution: one transaction rewrites the cell and the range, once the lender
+	has read the cell."
+	self named: 'publisher428'.
+	Checkpoint reach: #publisherBegins428.
+	Transaction atomic: [ aDatum at: 1 put: 1. aRange at: 1 put: 1. aRange at: 2 put: 1 ].
+	Checkpoint reach: #published428.
+	^ #published
+]
+
+{ #category : #tests }
+ConformanceLocalGrantTest >> testALentRangeNeverJoinsAnEarlierRead [
+	<conforms: 'F-34.3-428'>
+	"§34.3 'a transaction that has read a shared cell, then lends a range of shared storage to a
+	closed child under a transaction-local grant, after a publication of another execution rewrote
+	both the cell and the range: the child never continuing with both the earlier datum and the
+	range's new contents (§3.4.1)' ('The reads that the transaction family makes under the grant are
+	therefore validated against that view like its other shared reads'), order lendAfterAPublication:
+	the transaction is held between its read and its operation while the other one commits. The
+	attempt that read the old datum is discarded, and a child that goes on after its reads of the
+	range has found the datum's state in it, under a read-only and an exclusive grant; the second
+	attempt has both new."
+	{ [ :footprint | BorrowRequest readOnly: footprint ]. [ :footprint | BorrowRequest exclusive: footprint ] } do: [ :request |
+		| control range datum plan script pairs |
+		control := SharedStorage managedSize: 2 initial: 0.
+		range := control readWrite.
+		datum := self newCell: 0.
+		plan := request value: control footprint.
+		script := ScheduleScript named: #lendAfterAPublication.
+		script checkpoint: #datumRead428 for: 'lender428' occurrence: 1.
+		script checkpoint: #publisherBegins428 for: 'publisher428' occurrence: 1.
+		script checkpoint: #published428 for: 'publisher428' occurrence: 1.
+		script order: #datumRead428 before: #publisherBegins428.
+		script checkpoint: #lends428 for: 'lender428' occurrence: 1.
+		script order: #published428 before: #lends428.
+		self runSchedule: script during: [
+			| publisher answers |
+			ConformanceTransactionLocalCase named: 'lender428'.
+			publisher := Task execute: [ ConformanceLocalGrantTest publishInto: datum and: range ].
+			answers := Transaction atomic: [
+				| read |
+				read := datum at: 1.
+				Checkpoint reach: #datumRead428.
+				Checkpoint reach: #lends428.
+				(#(1)
+					parallelCollect: [ :i |
+						| found |
+						found := (range at: 1) + (range at: 2).
+						ConformanceTransactionLocalCase note: 'pair428 ' , read printString , ' ' , found printString.
+						{ read. found } ]
+					under: plan) first ].
+			publisher observation value.
+			self assert: #(1 2) asArray equals: answers ].
+		pairs := self notesBeginningWith: 'pair428 '.
+		self assert: 2 equals: (self arrivalsAt: #datumRead428).
+		self assert: pairs notEmpty.
+		self assert: (pairs allSatisfy: [ :each | each == #'pair428 1 2' or: [ each == #'pair428 0 0' ] ]) ]
 ]

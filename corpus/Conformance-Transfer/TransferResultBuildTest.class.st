@@ -68,7 +68,7 @@ TransferResultBuildTest >> testFailingConstructionLeavesTheRegionUnsealedAndMuta
 				Error signal: 'construction failed' ] ]
 		raise: Error.
 	self assert: before == AllocationDomain current.
-	self assert: #(#started) equals: log asArray.
+	self assert: #(#started) asArray equals: log asArray.
 	self deny: control descriptor isSealed.
 	self assert: 1 equals: (AllocationDomain select: control during: [ Array new: 1 ]) size.
 	"Non-local return: the same, through a block that returns from its home method."

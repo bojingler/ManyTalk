@@ -9,7 +9,7 @@
 
 use std::sync::atomic::Ordering;
 
-use mt_core::layout::{special_objects, well_known_classes};
+use mt_core::layout::{shared_storage_object, special_objects, well_known_classes};
 use mt_core::{AttemptId, Branch, ClassIndex, Format, Header0, Header1, Oop, OopKind, WorkerId};
 
 use crate::alloc::WorkerState;
@@ -25,8 +25,10 @@ pub const MAGIC: [u8; 8] = *b"MTIMAGE\0";
 /// The format version this crate writes, and the one it reads: until 1.0 no image of another
 /// format is loaded (ADR-039 G; the administrator's decision D201 (1)), since an image is a build
 /// artefact its sources rebuild (§33, decision D2). 2 since 0.9.0's first batch: the symbol table
-/// hashed (ADR-038 B; slice WS-S1) and every method dictionary (ADR-039 B; slice WS-M1).
-pub const FORMAT_VERSION: u64 = 2;
+/// hashed (ADR-038 B; slice WS-S1) and every method dictionary (ADR-039 B; slice WS-M1). 3 since
+/// array literals are values (ADR-042 B; spec §1.11): the file's structure is format 2's, but the
+/// literal frames of an image of format 2 hold read-only `Array`s, whose meaning has gone.
+pub const FORMAT_VERSION: u64 = 3;
 const SEGMENT_METADATA: u64 = 1;
 const SEGMENT_HEAP: u64 = 2;
 const SEGMENT_SYMBOLS: u64 = 3;
@@ -888,7 +890,9 @@ fn all_ascii(body: &[u64], len: usize) -> bool {
 /// every probe relies on ([`crate::symbols::validate`]; ADR-038 B), and every completed Symbol, in
 /// the table or not, has a UTF-8 name and that name's hash ([`crate::symbols::validate_symbol`]).
 /// Since slice WS-M1 every method dictionary is what every lookup relies on
-/// ([`crate::method_dictionary::validate_loaded`]; ADR-039 E.1).
+/// ([`crate::method_dictionary::validate_loaded`]; ADR-039 E.1). No cell of a shared storage is
+/// held (ADR-019 D.6): whoever met it would wait for a release that nobody makes. A binding's
+/// orec, the other one an image carries, is not looked at, since a binding has no class of its own.
 #[allow(clippy::too_many_arguments)]
 fn validate(
     words: &[u64],
@@ -1010,6 +1014,7 @@ fn validate(
         }
     };
     let symbol_class = well_known(well_known_classes::SYMBOL);
+    let storage_class = well_known(well_known_classes::SHARED_STORAGE);
     let mut name = Vec::new();
     for c in chunks {
         let mut i = c.start;
@@ -1057,7 +1062,7 @@ fn validate(
             // ADR-T01 D.1 (the decision T10; slice tessera-hood-standin): REMOTE only on a
             // stand-in's shape — an identity byte object of the stand-in's size, not completed, not
             // RESIZED (its body is whole: `basicResize:` refuses tag 1), of tag 1 —, so that a hand-made image cannot route another object's sends to the
-            // stand-ins' protocol or make `identityEqual` compare its words as an OID.
+            // stand-ins' protocol or make `==` compare its words as an OID.
             if h0.remote()
                 && !(h0.branch() == Branch::Identity
                     && !h0.completed()
@@ -1085,6 +1090,22 @@ fn validate(
             // ADR-038 B (RV-S1's finding 3): every completed Symbol, interned or a program's copy.
             if symbol_class == Some(h0.class_index()) && h0.completed() {
                 crate::symbols::validate_symbol(words, i, &shape, hash_salt, &mut name)?;
+            }
+            // ADR-019 D.6: a save finds no cell held, and nobody could release one that is.
+            if storage_class == Some(h0.class_index())
+                && shape.format.holds_oops()
+                && words[i + shape.body_offset..i + shape.total_words()]
+                    .iter()
+                    .skip(shared_storage_object::orec_slot(0))
+                    .step_by(shared_storage_object::CELL_STRIDE)
+                    .any(|&w| {
+                        Oop::from_raw(w).small_integer_value().is_some_and(|orec| {
+                            orec & shared_storage_object::OREC_STATE_MASK
+                                == shared_storage_object::OREC_TX_LOCKED
+                        })
+                    })
+            {
+                return Err(ImageError::Corrupt("a held cell of a shared storage"));
             }
             i += shape.total_words();
         }

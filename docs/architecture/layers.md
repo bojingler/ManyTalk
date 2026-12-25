@@ -32,8 +32,8 @@ mt-ledger         admission records (children, endpoints, actors; lease and scop
 mt-values         descriptors, equality domains, completion, semantic =/hash,
                   == as representation identity, the numeric domain's total order
                   (integers, fractions, scaled decimals, floats; §1.8.4); comparisons
-                  bounded in time, storage and native stack (part 2); on the branch
-                  TESSERA a Float's eight IEEE 754 bytes (ADR-T01 E.2, F row H9)
+                  bounded in time, storage and native stack (part 2); the size of a value;
+                  on the branch TESSERA a Float's eight IEEE 754 bytes (ADR-T01 E.2, F row H9)
 mt-heap           shared heap, worker handles + TLABs, chunks, moving GC, safepoint handshake,
                   IdTable, image I/O; the hashed method dictionaries (`method_dictionary`,
                   ADR-039); the parallel copy and its copy threads, the heap rule,
@@ -171,7 +171,9 @@ layout and every change of one are `mt_heap::method_dictionary`'s
 2. On a hit it pushes the callee's frame record and jumps into its code.
 3. On a miss it calls the interpreter's own send (`send_prelude`, the one function the
    interpreter's send and the caches' fill go through), entering the code of a frame the send
-   pushed.
+   pushed. A send of `=`, `~=`, `==` or `~~` always goes this way, but for the fast paths of the
+   special selectors: the runtime decides by its operands before any lookup
+   ([part 7](syntax-sources-image.md#protected-selectors-equality-and-hashes)).
 4. A return pops its frame and jumps to its caller's continuation, which the worker finds in its
    own table by the send site the caller's record names.
 
@@ -194,7 +196,8 @@ Code inside a transaction's attempt is compiled too (D.3; WS-J3b1 on arm64, WS-J
 - **Modes.** The mode is a compile-time parameter of the templates (`Plain`, `InAttempt`), as `M`
   is of `step::<M>`. A method is compiled once per mode it runs in, each a code-table entry of its
   own. Bit 31 of a frame's code field marks `InAttempt` code, so that no stamp a send writes or a
-  return trusts joins code of two modes.
+  return trusts joins code of two modes. A write-once rule outside a transaction (`InRule<M>`, §4.9.5)
+  runs the code of its `M`, whose primitive calls go through the mode's send and so meet its gate.
 - **Entry.** `run_for`'s attempts' arm (`run_in_attempt`) runs `run_jit::<InAttempt>`, which
   compares the attempt's code epoch inline at a cache's hit, a backward jump and a sealed
   binding's read.

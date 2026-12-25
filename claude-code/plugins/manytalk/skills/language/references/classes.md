@@ -70,8 +70,8 @@ Interval from: $a to: $c
 
 `Interval` declares its fields `#number`; Characters fail the constraint at completion.
 
-**What a value class may not define.** `=`, `==`, `hash` and `identityHash` are the runtime's, and
-`new` is `shouldNotImplement` (a value is never seen half-built). A method of a protected selector
+**What a value class may not define.** `=` and `hash` are the runtime's, `==`, `~~`, `~=` and
+`identityHash` are so in every class, and `new` is `shouldNotImplement` (a value is never seen half-built). A method of a protected selector
 is refused before effect, the whole definition with it:
 
 ```smalltalk refused

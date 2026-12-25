@@ -30,29 +30,10 @@ fn is_completed_value(heap: &Heap, oop: Oop) -> bool {
     oop.is_reference() && heap.branch(oop) == Branch::Value && heap.is_completed(oop)
 }
 
-/// `Object >> ==`: identity for identity objects, representation identity for value receivers
-/// (§1.1–1.2): the same class with identical completed representations, so `1 == 1.0` and
-/// `0.0 == -0.0` are false while separately built `(1/2)`s are identical
-/// (`mt_values::representation_identical`). Two stand-ins of remote objects (H0's `REMOTE`;
-/// ADR-T01 D.4, the decision T10) are identical when their bodies, the OID and the timeline, are
-/// equal (`mt_values::stand_ins_identical`, inside `representation_identical`), and a stand-in
-/// is identical to nothing else. Since the administrator's decision D190 no send of `==` or `~~`
-/// reaches a method: the runtime answers both before any lookup with this primitive's
-/// computation (`Interpreter::identical`, `identity_send`); the primitive itself runs for a method
-/// of another selector that names it (any method may name any primitive, §28.3).
-pub fn identity_equal(
-    interp: &mut Interpreter,
-    heap: &mut Heap,
-    process: &mut Process,
-    call: &PrimCall,
-) -> Out {
-    let (a, b) = (call.receiver(process), call.arg(process, 0));
-    let identical = interp.identical(heap, a, b);
-    ret(interp.boolean(identical.map_err(|e| VmError::comparison(heap, e))?))
-}
-
-/// `Object >> =`: identity equality for identity receivers, descriptor-driven equality or the
-/// numeric domain's relation for values (§1.7.3, §1.8.4).
+/// `IdentityObject >> =`, the default between two identity objects: identity (§1.7.4). A send of
+/// `=` with a value on either side reaches no method (`Interpreter::equality_send`); for a value
+/// receiver of a method of another selector that names the primitive (any method may name any
+/// primitive, §28.3), value equality as the send answers it (§1.7.3, §1.8.4).
 pub fn semantic_equal(
     interp: &mut Interpreter,
     heap: &mut Heap,
@@ -69,9 +50,10 @@ pub fn semantic_equal(
     ret(interp.boolean(equal))
 }
 
-/// `Object >> hash`: the identity hash, which is the semantic hash for completed values
-/// (§1.7.5). Construction storage (an uncompleted value) has no definitive hash yet: the
-/// primitive fails and the body signals.
+/// `IdentityObject >> hash`, the default of the identity branch: the identity hash (§2.2). A
+/// value's `hash` and every `identityHash` reach no method (`Interpreter::protected_hash`); a value
+/// receiver of a method of another selector that names the primitive answers its semantic hash
+/// (§1.7.5), and construction storage, which has none yet, fails into the body.
 pub fn semantic_hash(
     interp: &mut Interpreter,
     heap: &mut Heap,
@@ -82,24 +64,7 @@ pub fn semantic_hash(
     if a.is_reference() && heap.branch(a) == Branch::Value && !heap.is_completed(a) {
         return Ok(PrimResult::Fail);
     }
-    identity_hash(interp, heap, process, call)
-}
-
-/// `Object >> identityHash` (§2.2): the header hash of a heap object, the value hash of an
-/// immediate.
-pub fn identity_hash(
-    interp: &mut Interpreter,
-    heap: &mut Heap,
-    process: &mut Process,
-    call: &PrimCall,
-) -> Out {
-    let a = call.receiver(process);
-    let h = if a.is_reference() {
-        heap.ident_hash(a)
-    } else {
-        interp.values.semantic_hash(heap, a)
-    };
-    ret(small(i64::from(h)))
+    ret(small(i64::from(interp.identity_hash(heap, a))))
 }
 
 /// `Object >> class`.
@@ -125,7 +90,7 @@ pub fn object_class_of(
     ret(interp.class_of(heap, call.arg(process, 0))?)
 }
 
-/// `Object >> isReadOnly`: completed values, literal arrays and other `Tag::VALUE` objects.
+/// `Object >> isReadOnly`: completed values and other `Tag::VALUE` objects.
 pub fn object_is_read_only(
     interp: &mut Interpreter,
     heap: &mut Heap,
@@ -194,7 +159,7 @@ pub fn perform_with_arguments(
 ) -> Out {
     let (selector, array) = (call.arg(process, 0), call.arg(process, 1));
     if !interp.is_instance_of_well_known(heap, selector, well_known_classes::SYMBOL)
-        || !interp.is_instance_of_well_known(heap, array, well_known_classes::ARRAY)
+        || !interp.is_array(heap, array)
     {
         return Ok(PrimResult::Fail);
     }
@@ -419,6 +384,13 @@ pub fn basic_at<M: Mode>(
         Err(mt_authority::Denied::Turn) => {
             Ok(fault(interp, heap, process, call, AccessFault::Turn))
         }
+        Err(mt_authority::Denied::HeldBack(mark)) => Ok(fault(
+            interp,
+            heap,
+            process,
+            call,
+            AccessFault::HeldBack(mark),
+        )),
     }
 }
 
@@ -518,6 +490,13 @@ pub fn basic_at_put<M: Mode>(
         Err(mt_authority::Denied::Turn) => {
             Ok(fault(interp, heap, process, call, AccessFault::Turn))
         }
+        Err(mt_authority::Denied::HeldBack(mark)) => Ok(fault(
+            interp,
+            heap,
+            process,
+            call,
+            AccessFault::HeldBack(mark),
+        )),
     }
 }
 
@@ -541,7 +520,9 @@ pub fn basic_size(
 /// it must pass `Recipient::Owner` of the destination's domain (ADR-018 C.3): a child-private object, or any
 /// other the destination's graph may not hold, ends the copy with `BoundaryViolation` before the
 /// store (§4.21.7; F-34.3-096) — otherwise the copy would launder it into fresh storage, which
-/// store validation then admits unwalked.
+/// store validation then admits unwalked. A copy refused after its allocation, by such a reference
+/// or by a fault at the read of a shared receiver's slot, gives the quota its charge back
+/// ([`Interpreter::refund_refused`]; §28.2).
 ///
 /// Its allocation and its fill in mode `M`'s form (ADR-037 F.3; slice WS-Y4, the review RV-Y4's
 /// N3): `::<Plain>` the global path and the stores with no test of `--low-latency`,
@@ -590,32 +571,49 @@ pub fn shallow_copy<M: Mode>(
     // conflict retrying the attempt.
     let shared = mt_authority::shares(&interp.authority, heap, receiver);
     let copied = if shared {
-        copy_shared(interp, heap, process, receiver, copy, len, rule)?
+        copy_shared(interp, heap, process, receiver, copy, len, rule)
     } else {
-        match heap.format(receiver) {
-            Format::Bytes => {
-                let bytes = heap.bytes(receiver)[..len].to_vec();
-                heap.set_bytes(copy, &bytes);
-            }
-            Format::Words => {
-                for i in 0..len {
-                    let w = heap.word(receiver, i);
-                    heap.set_word(copy, i, w);
-                }
-            }
-            _ => {
-                for i in 0..len {
-                    let v = rt_slot(heap, receiver, i)?;
-                    interp.fill_slot_as::<M::Store>(heap, rule, copy, i, v)?;
-                }
-            }
-        }
-        Ok(())
+        copy_owned::<M>(interp, heap, receiver, copy, len, rule).map(Ok)
     };
-    match copied {
+    if !matches!(copied, Ok(Ok(()))) {
+        interp.refund_refused(heap, process, copy);
+    }
+    match copied? {
         Ok(()) => ret(copy),
         Err(f) => Ok(fault(interp, heap, process, call, f)),
     }
+}
+
+/// [`shallow_copy`]'s copy of `len` slots (bytes, words) of `receiver`, owner-only storage, into
+/// its fresh `copy`: plain loads, each reference filled under `rule` in mode `M`'s store form.
+#[inline(always)]
+fn copy_owned<M: Mode>(
+    interp: &Interpreter,
+    heap: &mut Heap,
+    receiver: Oop,
+    copy: Oop,
+    len: usize,
+    rule: mt_authority::Resolution,
+) -> Result<(), VmError> {
+    match heap.format(receiver) {
+        Format::Bytes => {
+            let bytes = heap.bytes(receiver)[..len].to_vec();
+            heap.set_bytes(copy, &bytes);
+        }
+        Format::Words => {
+            for i in 0..len {
+                let w = heap.word(receiver, i);
+                heap.set_word(copy, i, w);
+            }
+        }
+        _ => {
+            for i in 0..len {
+                let v = rt_slot(heap, receiver, i)?;
+                interp.fill_slot_as::<M::Store>(heap, rule, copy, i, v)?;
+            }
+        }
+    }
+    Ok(())
 }
 
 /// [`shallow_copy`]'s copy of `len` slots (bytes, words) of `receiver`, a region-0 or shared
@@ -740,7 +738,7 @@ pub fn basic_new_size<M: Mode>(
     }
 }
 
-/// Whether the class of `index` is `RemoteObject` or `RemoteStandIn` (well-known classes 76–77;
+/// Whether the class of `index` is `RemoteObject` or `RemoteStandIn` (well-known classes 80–81;
 /// ADR-T01 B.1, D.2): abstract both, never instantiated by `basicNew`.
 fn is_remote_root(interp: &Interpreter, index: mt_core::ClassIndex) -> bool {
     interp.well_known_class(well_known_classes::REMOTE_OBJECT) == Some(index)
@@ -1112,11 +1110,13 @@ pub fn behavior_method_at(
         .unwrap_or(interp.nil))
 }
 
-const PROTECTED_SELECTORS: [&[u8]; 4] = [b"=", b"==", b"hash", b"identityHash"];
+/// The protected selectors of every class (§1.7.4): the runtime answers each itself, and no class
+/// defines one (`mt_compiler`'s `PROTECTED_SELECTORS`, `Behavior class >> protectedSelectors`).
+const PROTECTED_SELECTORS: [&[u8]; 4] = [b"==", b"~~", b"~=", b"identityHash"];
 
-/// The selectors only `Object` defines (the administrator's decision D190): the runtime answers
-/// both before any lookup.
-const IDENTITY_SELECTORS: [&[u8]; 2] = [b"==", b"~~"];
+/// The two that are protected for a value besides (§1.7.4): the value branch and `Object`, above
+/// both branches, define neither; `IdentityObject` holds the defaults of the identity branch.
+const VALUE_SELECTORS: [&[u8]; 2] = [b"=", b"hash"];
 
 /// Whether the recorded behavior `class` is `ancestor` or inherits from it, along its
 /// `SUPERCLASS` chain (D141's test; at most 256 steps, as `Interpreter::is_exception_class` walks).
@@ -1164,13 +1164,17 @@ fn behavior_text(interp: &Interpreter, heap: &Heap, behavior: Oop) -> String {
 }
 
 /// `Behavior >> addSelector:withMethod:` with the code-modification epoch bump (§28.3) and the
-/// `ProtectedSemanticsError` rule for value classes.
+/// `ProtectedSemanticsError` rule for the protected selectors (§1.7.4).
 pub fn behavior_install_method(
     interp: &mut Interpreter,
     heap: &mut Heap,
     process: &mut Process,
     call: &PrimCall,
 ) -> Out {
+    // §16.8.2 (`crate::progress`): a change of code that keeps discarding a transaction waits.
+    if let Some(waits) = interp.code_change_waits(process) {
+        return Ok(waits);
+    }
     // ADR-035 K.2 (slice WS-MV1, the review's M1): a private primitive method changes code
     // only in the load step or for an announcing caller; elsewhere its body announces.
     if !super::code_change_permitted(interp, heap, process, call) {
@@ -1225,45 +1229,38 @@ pub fn behavior_install_method(
             &refusal,
         );
     }
-    if class_kind(heap, class)? == class_object::KIND_VALUE
-        && PROTECTED_SELECTORS
-            .iter()
-            .any(|s| symbol_is(heap, selector, s))
+    // §1.7.4, §28.3: a protected selector is the method of no class, root classes and metaclasses
+    // included, and `=` and `hash` are protected in the value branch and at `Object` too. The
+    // runtime answers each before the lookup, so a method of one would never run and the
+    // reflective queries would report it. The compilers refuse a source of the first four
+    // (`PolicyRule::IdentityDefinition`); this refuses the install of any method, one compiled
+    // under another selector included.
+    let one_of = |names: &[&[u8]]| names.iter().any(|s| symbol_is(heap, selector, s));
+    let refusal = if one_of(&PROTECTED_SELECTORS) {
+        Some(
+            "==, ~~, ~= and identityHash are operations of the runtime, answered before any \
+             lookup: no class defines them (§1.7.4)",
+        )
+    } else if one_of(&VALUE_SELECTORS)
+        && (interp.is_value_branch(heap, class)?
+            || interp.class_index_of_class(heap, class).ok()
+                == interp.well_known_class(well_known_classes::OBJECT))
     {
+        Some(
+            "= and hash of a value are operations of the runtime: no class of the value branch \
+             defines them, nor does Object (§1.7.4)",
+        )
+    } else {
+        None
+    };
+    if let Some(refusal) = refusal {
         process.stack.truncate(call.base - 1);
         return Ok(
             match interp.signal_named(
                 heap,
                 process,
                 global_names::PROTECTED_SEMANTICS_ERROR,
-                "the equality and hashing of a value class are protected semantics",
-                FaultCompletion::PushValue,
-            ) {
-                Some(step) => PrimResult::Control(step),
-                None => PrimResult::Fail,
-            },
-        );
-    }
-    // The administrator's decision D190 (1): `==` and `~~` are the runtime's identity, answered
-    // before any lookup for every receiver (`Interpreter::identity_send`), so no class but
-    // `Object` defines either — the compilers refuse such a source
-    // (`PolicyRule::IdentityDefinition`), and this refuses the install of a method compiled under
-    // another selector, a metaclass's (`Object class`'s too) included. `Object`'s own two stay
-    // installable.
-    if IDENTITY_SELECTORS
-        .iter()
-        .any(|s| symbol_is(heap, selector, s))
-        && interp.class_index_of_class(heap, class).ok()
-            != interp.well_known_class(well_known_classes::OBJECT)
-    {
-        process.stack.truncate(call.base - 1);
-        return Ok(
-            match interp.signal_named(
-                heap,
-                process,
-                global_names::PROTECTED_SEMANTICS_ERROR,
-                "== and ~~ are the runtime's identity, answered before any lookup: no class but \
-                 Object defines them (D190)",
+                refusal,
                 FaultCompletion::PushValue,
             ) {
                 Some(step) => PrimResult::Control(step),
@@ -1492,6 +1489,10 @@ pub fn behavior_remove_selector(
     process: &mut Process,
     call: &PrimCall,
 ) -> Out {
+    // §16.8.2 (`crate::progress`): a change of code that keeps discarding a transaction waits.
+    if let Some(waits) = interp.code_change_waits(process) {
+        return Ok(waits);
+    }
     // ADR-035 K.2 (slice WS-MV1, the review's M1): a private primitive method changes code
     // only in the load step or for an announcing caller; elsewhere its body announces.
     if !super::code_change_permitted(interp, heap, process, call) {
@@ -1583,7 +1584,7 @@ fn remove_prepared(
 
 /// `Behavior >> isAbstract`: `Object`, the branch roots, `#kind : #abstract` classes (a recorded
 /// behavior only, slice WS-K34) — since slice tessera-hood-standin the third root `RemoteObject`
-/// and the stand-ins' protocol `RemoteStandIn` too (ADR-T01 B.1, D.2; well-known classes 76–77),
+/// and the stand-ins' protocol `RemoteStandIn` too (ADR-T01 B.1, D.2; well-known classes 80–81),
 /// which `basicNew` refuses.
 pub fn behavior_is_abstract(
     interp: &mut Interpreter,
@@ -1998,7 +1999,8 @@ pub fn value_is_completed(
 }
 
 /// `ValueObject class >> fromFields:` (§1.9): construction storage filled from `anArray` in
-/// field order, then completed; one acceptance (a rejected completion fails into
+/// field order — for `LiteralArray` its elements, as many as the Array has (§1.11) —, then
+/// completed; one acceptance (a rejected completion fails into
 /// `ValueConstructionError`). The receiver a recorded class (slice WS-K34: a forged one's
 /// `CLASS_INDEX` and `KIND` named the class to construct).
 pub fn value_from_fields(
@@ -2010,7 +2012,7 @@ pub fn value_from_fields(
     let (class, fields) = (call.receiver(process), call.arg(process, 0));
     if !interp.is_recorded_behavior(heap, class)
         || class_kind(heap, class)? != class_object::KIND_VALUE
-        || !interp.is_instance_of_well_known(heap, fields, well_known_classes::ARRAY)
+        || !interp.is_array(heap, fields)
     {
         return Ok(PrimResult::Fail);
     }
@@ -2025,10 +2027,17 @@ pub fn value_from_fields(
     let Some(record) = heap.classes().get(index) else {
         return Ok(PrimResult::Fail);
     };
-    let expected = interp
-        .numeric_values(heap)
-        .and_then(|v| v.describe_class(heap, index))
-        .map_or(record.instance_size as usize, |d| d.field_names.len());
+    // An array literal has as many elements as it is given (§1.11; ADR-042 B); completion checks
+    // each of them.
+    let is_literal = interp.well_known_class(well_known_classes::LITERAL_ARRAY) == Some(index);
+    let expected = if is_literal {
+        interp.logical_len(heap, fields)
+    } else {
+        interp
+            .numeric_values(heap)
+            .and_then(|v| v.describe_class(heap, index))
+            .map_or(record.instance_size as usize, |d| d.field_names.len())
+    };
     if record.format != Format::Pointers || interp.logical_len(heap, fields) != expected {
         return Ok(PrimResult::Fail);
     }
@@ -2040,7 +2049,8 @@ pub fn value_from_fields(
         return Ok(fault(interp, heap, process, call, f));
     }
     // Completed at once: a value, never fresh storage (ADR-018 C.2, C.3).
-    let object = interp.alloc_runtime_instance(heap, process, index, 0)?;
+    let indexed = if is_literal { expected } else { 0 };
+    let object = interp.alloc_runtime_instance(heap, process, index, indexed)?;
     // The allocation was a GC point: the fields are read again, through the barrier in the
     // process's mode as before (ADR-019 C.11: a region-0 Array's elements are shared locations),
     // which allocates nothing; the object is the attempt's own inside one, so the fill is the
@@ -2081,6 +2091,10 @@ pub fn value_class_declare(
     process: &mut Process,
     call: &PrimCall,
 ) -> Out {
+    // §16.8.2 (`crate::progress`): a change of code that keeps discarding a transaction waits.
+    if let Some(waits) = interp.code_change_waits(process) {
+        return Ok(waits);
+    }
     // ADR-035 K.2 (slice WS-MV1, the review's M1): a private primitive method changes code
     // only in the load step or for an announcing caller; elsewhere its body announces.
     if !super::code_change_permitted(interp, heap, process, call) {
@@ -2098,7 +2112,7 @@ pub fn value_class_declare(
         interp.nil
     };
     if !interp.is_instance_of_well_known(heap, name, well_known_classes::SYMBOL)
-        || !interp.is_instance_of_well_known(heap, fields, well_known_classes::ARRAY)
+        || !interp.is_array(heap, fields)
         || process.txn.is_some()
     {
         return Ok(PrimResult::Fail);
@@ -2621,6 +2635,7 @@ fn string_bytes(
             Err(mt_authority::Denied::Fault(f)) => return Err(f),
             Err(mt_authority::Denied::Wait(lease)) => return Err(AccessFault::Coordinate(lease)),
             Err(mt_authority::Denied::Turn) => return Err(AccessFault::Turn),
+            Err(mt_authority::Denied::HeldBack(mark)) => return Err(AccessFault::HeldBack(mark)),
         }
     }
     Err(AccessFault::Ownership)
@@ -2727,7 +2742,7 @@ pub fn method_bytecodes(
 
 /// `CompiledMethod >> literals`, `CompiledBlock >> literals` (ADR-021 B.2): a fresh `Array` copy
 /// of the literal frame — immediates, values, the image's binding objects, nested
-/// `CompiledBlock`s, read-only literal Arrays — in literal order, for the fixpoint's comparison
+/// `CompiledBlock`s, `LiteralArray`s — in literal order, for the fixpoint's comparison
 /// (B.4); no address is exposed (§31), and a binding object or a block is answered as the
 /// reference the frame holds, so that two frames compare it by identity.
 pub fn method_literals(

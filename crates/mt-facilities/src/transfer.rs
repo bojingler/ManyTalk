@@ -74,6 +74,18 @@ pub fn unit_define(
                 "a live grant covers the region: it cannot become a transfer unit while lent",
             );
         }
+        // The owner is asked before the seal: a region that was handed over may be sealed still, by
+        // its new owner's unit (§4.17.5).
+        Err(mt_core::ErrorCategory::OwnershipError) => {
+            return crate::support::signal_named(
+                interp,
+                heap,
+                process,
+                call,
+                "OwnershipError",
+                "only the owner of the region may define a transfer unit over it",
+            );
+        }
         Err(_) => return fail(),
     };
     let pins = Pins::open(interp);

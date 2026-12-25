@@ -71,6 +71,7 @@ fn app_bytes_in<'h>(
             Err(Denied::Fault(f)) => return Err(f),
             Err(Denied::Wait(lease)) => return Err(AccessFault::Coordinate(lease)),
             Err(Denied::Turn) => return Err(AccessFault::Turn),
+            Err(Denied::HeldBack(mark)) => return Err(AccessFault::HeldBack(mark)),
         }
     }
     Err(AccessFault::Ownership)
@@ -713,10 +714,25 @@ fn append_to_builder<M: Mode>(
     ) {
         return Ok(Some(fault(interp, heap, process, call, f)));
     }
+    // §16.8.2 (`crate::progress`): the append writes several units and slots, and a mark may hold it
+    // back before the first of them only. A buffer that grows is not written, but replaced by one
+    // that nobody else knows.
+    const FIRST: usize = sb::PLACEHOLDER_BUFFER;
+    const { assert!(FIRST < sb::PLACEHOLDER_BYTE_COUNT && FIRST < sb::PLACEHOLDER_CHARACTER_COUNT) };
+    let units = if grow {
+        0..0
+    } else {
+        count / 8..(count + bytes.len()).div_ceil(8)
+    };
+    let slots = FIRST..sb::PLACEHOLDER_BYTE_COUNT.max(sb::PLACEHOLDER_CHARACTER_COUNT) + 1;
+    let _pass = match interp.pass_for(heap, process, [(buffer, units), (builder, slots)]) {
+        Ok(pass) => pass,
+        Err(mark) => return Ok(Some(interp.park_held_back(process, mark))),
+    };
     if grow {
         let new_len = (capacity * 2).max(count + bytes.len()).max(16);
         let class = heap.class_index(buffer);
-        let tag = interp.alloc_tag(process)?;
+        let tag = interp.alloc_tag(heap, process)?;
         let grown = interp.alloc_as::<M::Store>(
             heap,
             process,
@@ -743,7 +759,10 @@ fn append_to_builder<M: Mode>(
         let kept = match old {
             Ok(Some(kept)) => kept,
             Ok(None) | Err(AccessFault::NoSuchSlot) => return Err(VmError::Layout("buffer copy")),
-            Err(f) => return Ok(Some(fault(interp, heap, process, call, f))),
+            Err(f) => {
+                interp.refund_refused(heap, process, grown);
+                return Ok(Some(fault(interp, heap, process, call, f)));
+            }
         };
         for (i, b) in kept.iter().enumerate() {
             write_byte_trusted(heap, grown, i, *b, Trusted::primitive())
@@ -760,6 +779,8 @@ fn append_to_builder<M: Mode>(
             grown,
         );
         if let Err(f) = written {
+            // The grown buffer is nobody's: its charge goes back (ADR-018 C.6).
+            interp.refund_refused(heap, process, grown);
             return Ok(Some(fault(interp, heap, process, call, f)));
         }
     }
@@ -808,6 +829,8 @@ fn append_to_builder<M: Mode>(
         ),
         (sb::PLACEHOLDER_CHARACTER_COUNT, small(chars_before + chars)),
     ] {
+        #[cfg(debug_assertions)]
+        crate::progress::before_an_append_writes(interp, heap, builder, slot);
         // ADR-037 F.3 (slice WS-Y2): in the mode's form, its off form testing nothing.
         let written = mt_authority::write_slot_resolving_as::<_, M::Store>(
             &mut M::access(&mut process.attempt),

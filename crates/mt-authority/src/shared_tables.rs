@@ -44,6 +44,7 @@ use crate::barrier::AccessFault;
 use crate::boundary::BoundaryKinds;
 use crate::context::{Access, AuthorityContext};
 use crate::orecs::StripeTable;
+use crate::precedence::Precedence;
 use crate::tables::{
     AuthorityTables, Domain, EndpointId, FootprintId, FootprintRecord, Principal, Region, RegionId,
     RestoreError, RetiredKind, SharedTagFilter, Subdivision, SubdivisionId, TagBudget,
@@ -79,10 +80,17 @@ use crate::tables::{
 pub struct SharedTables {
     inner: RwLock<AuthorityTables>,
     stripes: OnceLock<StripeTable>,
+    /// The same table as the authority tables hold it, for the events of the grants
+    /// ([`crate::grant_versions`]); `stripes` keeps its own handle, so that a shared access follows
+    /// no pointer more.
+    stripes_of_tables: Arc<OnceLock<StripeTable>>,
     shared_regions: AtomicU32,
     shared_epoch: AtomicU64,
     shared_tags: Arc<SharedTagFilter>,
     live_defaults: Arc<std::sync::atomic::AtomicUsize>,
+    /// The precedence of a transaction that conflicts keep discarding (§16.8.2;
+    /// [`crate::precedence`]), shared with the session's scheduler.
+    precedence: Arc<Precedence>,
 }
 
 /// One tag credit an admission secured from the tag budget (ADR-018 D.2, G.3), held by a local
@@ -152,23 +160,35 @@ impl SharedTables {
         let live = u32::from(tables.live_shared_region().is_some());
         let shared_tags = Arc::clone(&tables.shared_tags);
         let live_defaults = Arc::clone(&tables.fresh.live_defaults);
+        let stripes_of_tables = Arc::clone(&tables.stripes);
+        let precedence = Arc::clone(&tables.precedence);
         let shared = SharedTables {
             inner: RwLock::new(tables),
             stripes: OnceLock::new(),
+            stripes_of_tables,
             shared_regions: AtomicU32::new(live),
             shared_epoch: AtomicU64::new(0),
             shared_tags,
             live_defaults,
+            precedence,
         };
         // A std lock initialises lazily on first use; never inside a settlement.
         drop(shared.read());
+        shared.precedence.warm();
         shared
+    }
+
+    /// The session's attempt counter (ADR-019 A.1), which the world draws from; the pending counts
+    /// read it (ADR-020 I.5).
+    pub fn attempts(&self) -> Arc<mt_core::AttemptIds> {
+        Arc::clone(&self.read().access_queues().attempts)
     }
 
     /// Installs the session's stripe table (`--orec-stripes`, ADR-019 D.1), which the CLI
     /// allocates when it wires a session, before anything runs. `Err(table)` when the session
     /// has one already: the size is the session's and never changes.
     pub fn set_stripes(&self, table: StripeTable) -> Result<(), StripeTable> {
+        self.stripes_of_tables.set(table.clone())?;
         self.stripes.set(table)
     }
 
@@ -177,17 +197,30 @@ impl SharedTables {
     /// M5.0 calls it nowhere; a path that may run where nothing may allocate — a commit step,
     /// D.6 — finds the table installed by the session (or asks once before).
     pub fn stripes(&self) -> &StripeTable {
-        self.stripes.get_or_init(StripeTable::default)
+        self.stripes.get_or_init(|| {
+            self.stripes_of_tables
+                .get_or_init(StripeTable::default)
+                .clone()
+        })
+    }
+
+    /// The session's token for a transaction that conflicts keep discarding (§16.8.2).
+    #[inline]
+    pub fn precedence(&self) -> &Arc<Precedence> {
+        &self.precedence
     }
 
     /// The tables for reading (several readers at once; hold it briefly and never across an
-    /// allocation, which may stop the world).
+    /// allocation, which may stop the world). Never taken by a commit that holds orecs, which debug
+    /// builds check: whoever has the tables may wait for its release (ADR-019 D.6).
     pub fn read(&self) -> RwLockReadGuard<'_, AuthorityTables> {
+        crate::shared::holders::no_commit_here();
         self.inner.read().unwrap_or_else(|e| e.into_inner())
     }
 
     /// The tables for writing (one writer; the same discipline as [`SharedTables::read`]).
     pub fn write(&self) -> RwLockWriteGuard<'_, AuthorityTables> {
+        crate::shared::holders::no_commit_here();
         self.inner.write().unwrap_or_else(|e| e.into_inner())
     }
 
@@ -484,6 +517,11 @@ impl SharedTables {
         parent: SubdivisionId,
     ) -> Result<(SubdivisionId, FootprintId), ErrorCategory> {
         self.write().register_subregion(principal, parent)
+    }
+
+    /// [`AuthorityTables::note_memberless`].
+    pub fn note_memberless(&self, sub: SubdivisionId) {
+        self.write().note_memberless(sub);
     }
 
     /// [`AuthorityTables::register_range`].
@@ -1185,7 +1223,7 @@ mod tests {
                 .collect()
         };
         // Process 5 inside an attempt and process 6's region lent: all three strong.
-        assert!(tables.read().add_default_leases(lent, 1));
+        assert!(tables.read().add_default_leases(lent, 1, false));
         let mut inside = InsideAttempt {
             pid: 5,
             roots: RootSet::new(),
@@ -1197,7 +1235,7 @@ mod tests {
         heap.collect(&mut [&mut roots]);
         assert_eq!(referents(&heap, &roots), [false, true, true]);
         // The lease returned: only the shared region holds strongly.
-        tables.read().end_default_lease_of(lent);
+        tables.read().end_default_lease_of(lent, false);
         heap.collect(&mut [&mut roots]);
         assert_eq!(referents(&heap, &roots), [false, false, true]);
         assert_eq!(heap.stats().weak_refs_cleared, 2);

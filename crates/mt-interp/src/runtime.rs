@@ -27,13 +27,14 @@ use crate::{Interpreter, VmError};
 pub(crate) const T: Trusted = Trusted::primitive();
 
 /// Why the allocation path refused an allocation ([`Interpreter::alloc_tag`],
-/// [`Interpreter::alloc`]; ADR-018 A.7, C.6, G.3): the selected region is sealed or no longer the
-/// execution's (§4.12.2, §4.17.1), a lease tree's spent quota, the heap's refusal under a lease, or
-/// a spent tag budget, which only a process without a tag credit whose region does not exist yet
-/// can meet (a child holds a credit, a host's process and a turn have their regions; WS-A7). It
-/// reaches the allocating primitive's caller as [`VmError::AllocFault`], which the send signals in
-/// the allocating process (`Interpreter::primitive_error`, WS-A8) — `RegionSealed`,
-/// `OwnershipError`, or `ResourceExhausted` for the others —: an exception, never a fatal error.
+/// [`Interpreter::alloc`]; ADR-018 A.7, C.6, G.3): the selected region is sealed, no longer the
+/// execution's or lent as a whole (§4.12.2, §4.17.1), a lease tree's spent quota, the heap's
+/// refusal under a lease, or a spent tag budget, which only a process without a tag credit whose
+/// region does not exist yet can meet (a child holds a credit, a host's process and a turn have
+/// their regions; WS-A7). It reaches the allocating primitive's caller as [`VmError::AllocFault`],
+/// which the send signals in the allocating process (`Interpreter::primitive_error`, WS-A8) —
+/// `RegionSealed`, `OwnershipError`, `AccessSuspended`, or `ResourceExhausted` for the others —: an
+/// exception, never a fatal error.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum AllocFault {
     /// A transfer unit seals the selected region (§4.12.2: "allocation into a sealed region is
@@ -44,6 +45,14 @@ pub enum AllocFault {
     /// way (§4.12.2: "the caller must hold the region's allocation authority"). The selection
     /// stays in force.
     RegionNotHeld,
+    /// A live grant over the whole selected region excludes the allocation (§4.12.2 "Allocation
+    /// into a lent region"; [`mt_authority::AuthorityTables::growth_verdict`]), with the fault an
+    /// access it excludes would meet: `Suspended` for an ordinary grant, signalled as
+    /// `AccessSuspended`; `Ownership` for a grant of the execution's own transaction; and for
+    /// another transaction's, `Coordinate`, or for a position that precedes a candidate's, `Turn`,
+    /// after which the primitive waits and is issued again (`Interpreter::allocation_waits`). The
+    /// selection stays in force.
+    RegionLent(mt_authority::AccessFault),
     /// The selected allocation lease's tree has spent its quota (C.6, WS-A8): nothing was
     /// charged and nothing allocated.
     QuotaExceeded,
@@ -67,6 +76,9 @@ impl AllocFault {
             AllocFault::RegionNotHeld => {
                 "the selected region is no longer this execution's: no allocation into it (§4.12.2)"
             }
+            AllocFault::RegionLent(_) => {
+                "a live grant over the whole selected region suspends allocation into it (§4.12.2)"
+            }
             AllocFault::QuotaExceeded => "the allocation lease tree's quota is spent (ADR-018 C.6)",
             AllocFault::HeapExhausted => {
                 "the heap refused an allocation under an allocation lease (ADR-018 C.6)"
@@ -81,6 +93,7 @@ impl std::fmt::Display for AllocFault {
         f.write_str(match self {
             AllocFault::RegionSealed => "a transfer unit seals the selected region",
             AllocFault::RegionNotHeld => "the selected region is no longer the execution's",
+            AllocFault::RegionLent(_) => "a grant over the whole selected region excludes it",
             AllocFault::QuotaExceeded => "the allocation lease's quota is spent",
             AllocFault::HeapExhausted => "the heap refused an allocation under an allocation lease",
             AllocFault::TagSpaceExhausted => "the tag space is exhausted",
@@ -148,6 +161,18 @@ pub(crate) fn rt_set_slot_as<F: mt_heap::StoreForm>(
     })
 }
 
+/// The store of a receiver's `STATE`, or of `nil` into its `ENDPOINT`
+/// ([`transfer_receiver`](mt_core::layout::transfer_receiver)), behind a release fence (ADR-011,
+/// "Handle publication"). Both are read without the endpoints' lock: `STATE` by every holder, and
+/// `ENDPOINT` by the recipient, which takes `nil` for a settled endpoint whose record has gone. A
+/// reader with an acquire fence behind its load so sees all that was written before: with `STATE` the
+/// result and what the producer did, with `ENDPOINT` the terminal `STATE` too. A settlement therefore
+/// writes `RESULT` and `ORIGIN`, then `STATE`, then `ENDPOINT`.
+pub fn publish_receiver_slot(heap: &mut Heap, receiver: Oop, slot: usize, value: Oop) {
+    std::sync::atomic::fence(std::sync::atomic::Ordering::Release);
+    let _ = rt_set_slot(heap, receiver, slot, value);
+}
+
 /// [`rt_set_slot`] for a store into **runtime bookkeeping** (ADR-019 C.11; §16.7.2), exempt from
 /// the debug check because a rollback must not undo it: scheduler, ledger and table state, the
 /// symbol table under its lock, a handle's outcome slots (only settlement writes them), the
@@ -192,24 +217,10 @@ pub(crate) fn rt_set_bookkeeping_slot_as<F: mt_heap::StoreForm>(
 /// behalf into storage the program could write itself: an older frame's `Context`
 /// (`StoreOuterTemporary`, `contextTempAt:put:`), an exception's `signalContext` (§17.4, §19.5).
 /// With `Plain` it is [`rt_set_slot`]'s store. `Err` carries the fault for `raise_fault`
-/// (`NoSuchSlot` for a missing slot). The store's post-write half is `mt_heap::ByFlag`'s (ADR-037
-/// F.3); [`rt_set_owned_slot_as`] names another.
-#[inline(always)]
-pub(crate) fn rt_set_owned_slot<A: mt_authority::AccessMode>(
-    mode: &mut A,
-    tables: &mt_authority::SharedTables,
-    heap: &mut Heap,
-    oop: Oop,
-    index: usize,
-    value: Oop,
-) -> Result<(), AccessFault> {
-    rt_set_owned_slot_as::<A, mt_heap::ByFlag>(mode, tables, heap, oop, index, value)
-}
-
-/// [`rt_set_owned_slot`] with the store's post-write half in form `F` (ADR-037 C.3, F.3; slice
-/// WS-Y2): `StoreOuterTemporary` in its mode's form.
+/// (`NoSuchSlot` for a missing slot). The store's post-write half is in form `F` (ADR-037 C.3,
+/// F.3; slice WS-Y2): `StoreOuterTemporary` in its mode's form.
 #[inline]
-pub(crate) fn rt_set_owned_slot_as<A: mt_authority::AccessMode, F: mt_heap::StoreForm>(
+pub(crate) fn rt_set_owned_slot<A: mt_authority::AccessMode, F: mt_heap::StoreForm>(
     mode: &mut A,
     tables: &mt_authority::SharedTables,
     heap: &mut Heap,
@@ -395,6 +406,8 @@ pub struct KnownSelectors {
     pub value: Oop,
     /// `value:`
     pub value1: Oop,
+    /// `valueWithArguments:`: a restart's block evaluated (ADR-040 E).
+    pub value_with_arguments: Oop,
     /// `new:`
     pub new_sized: Oop,
     /// `at:put:`
@@ -407,6 +420,11 @@ pub struct KnownSelectors {
     pub identical: Oop,
     /// `~~`: as [`identical`](Self::identical), negated (D190).
     pub not_identical: Oop,
+    /// `=`: answered by the runtime before any lookup unless both operands are identity objects
+    /// (§1.7.4; `Interpreter::equality_send`).
+    pub equal: Oop,
+    /// `~=`: the negation of `=`, the method of no class (§1.7.4; `Interpreter::equality_send`).
+    pub not_equal: Oop,
     /// `var`, not a selector: the form Symbol of a mutable class-side binding in a metaclass's
     /// declarations record (`class_object::FORM_VAR`; ADR-021 F.1, runtime layout version 8),
     /// which the class-side store path compares by identity (`runtime::declares_var`).
@@ -427,8 +445,9 @@ impl KnownSelectors {
     /// Looks every selector up in the symbol table of `interp.special`.
     pub fn resolve(heap: &Heap, interp: &Interpreter) -> KnownSelectors {
         let find = |name: &str| find_symbol(heap, interp, name).unwrap_or(Oop::NULL);
-        // `==` and `~~` as the special-selectors array holds them — the Symbols `sendSpecial`
-        // sends, one object with the interned ones in every image —, else the symbol table's.
+        // `==`, `~~`, `=` and `~=` as the special-selectors array holds them — the Symbols
+        // `sendSpecial` sends, one object with the interned ones in every image —, else the symbol
+        // table's.
         let special_selector = |s: mt_bytecode::SpecialSelector, name: &str| {
             special(heap, interp, special_objects::SPECIAL_SELECTORS)
                 .ok()
@@ -444,11 +463,14 @@ impl KnownSelectors {
             signal: find("signal"),
             value: find("value"),
             value1: find("value:"),
+            value_with_arguments: find("valueWithArguments:"),
             new_sized: find("new:"),
             at_put: find("at:put:"),
             remote_forward: find("remoteForward:arguments:to:"),
             identical: special_selector(mt_bytecode::SpecialSelector::Identical, "=="),
             not_identical: special_selector(mt_bytecode::SpecialSelector::NotIdentical, "~~"),
+            equal: special_selector(mt_bytecode::SpecialSelector::Equal, "="),
+            not_equal: special_selector(mt_bytecode::SpecialSelector::NotEqual, "~="),
             var_form: find(class_object::FORM_VAR),
             handle_symbols: HANDLE_SYMBOLS.map(find),
         }
@@ -463,11 +485,14 @@ impl KnownSelectors {
             &mut self.signal,
             &mut self.value,
             &mut self.value1,
+            &mut self.value_with_arguments,
             &mut self.new_sized,
             &mut self.at_put,
             &mut self.remote_forward,
             &mut self.identical,
             &mut self.not_identical,
+            &mut self.equal,
+            &mut self.not_equal,
             &mut self.var_form,
         ] {
             visitor(s);
@@ -524,6 +549,10 @@ pub fn known_classes(heap: &Heap, interp: &Interpreter) -> Option<mt_values::Kno
         fraction: interp.well_known_class(w::FRACTION)?,
         character: interp.well_known_class(w::CHARACTER)?,
         scaled_decimal: None,
+        literal_array: interp.well_known_class(w::LITERAL_ARRAY)?,
+        undefined_object: interp.well_known_class(w::UNDEFINED_OBJECT)?,
+        true_class: interp.well_known_class(w::TRUE_CLASS)?,
+        false_class: interp.well_known_class(w::FALSE_CLASS)?,
     };
     Some(known.with_scaled_decimal_of(heap).unwrap_or(known))
 }
@@ -631,6 +660,14 @@ impl Interpreter {
         }
     }
 
+    /// Whether `oop` is an array a primitive reads its arguments, names or elements from: an
+    /// `Array`, asked first, or a `LiteralArray` (ADR-042 D). A primitive that stores into its
+    /// argument asks for the `Array` alone.
+    pub fn is_array(&self, heap: &Heap, oop: Oop) -> bool {
+        self.is_instance_of_well_known(heap, oop, well_known_classes::ARRAY)
+            || self.is_instance_of_well_known(heap, oop, well_known_classes::LITERAL_ARRAY)
+    }
+
     /// The well-known class index or the error naming the class.
     pub fn require_class(&self, position: usize) -> Result<ClassIndex, VmError> {
         self.well_known_class(position)
@@ -679,10 +716,10 @@ impl Interpreter {
     /// explicit region's tag, refused while the region is sealed or no longer the process's, or an
     /// allocation lease's fresh subdivision's, whose quota [`alloc`](Self::alloc) charges (C.2,
     /// C.6, WS-A8).
-    pub fn alloc_tag(&self, process: &mut Process) -> Result<Tag, AllocFault> {
+    pub fn alloc_tag(&self, heap: &Heap, process: &mut Process) -> Result<Tag, AllocFault> {
         match process.authority.alloc_stack.last().copied() {
             None => self.default_tag(process),
-            Some(selection) => Ok(self.selected_target(process, selection)?.tag),
+            Some(selection) => Ok(self.selected_target(heap, process, selection)?.tag),
         }
     }
 
@@ -739,7 +776,7 @@ impl Interpreter {
         len: usize,
     ) -> Result<Oop, VmError> {
         let class = self.require_class(position)?;
-        let tag = self.alloc_tag(process)?;
+        let tag = self.alloc_tag(heap, process)?;
         self.alloc(
             heap,
             process,
@@ -767,7 +804,7 @@ impl Interpreter {
         len: usize,
     ) -> Result<(Oop, Resolution), VmError> {
         let class = self.require_class(well_known_classes::ARRAY)?;
-        let target = self.alloc_target(process)?;
+        let target = self.alloc_target(heap, process)?;
         let rule = self.fill_rule(target);
         let request = AllocRequest::pointers(class, len).with_tag(target.tag);
         Ok((self.alloc(heap, process, request)?, rule))
@@ -1155,7 +1192,7 @@ mod tests {
         );
         heap.end_attempt(WorkerId(0), AttemptId(1)).unwrap();
         assert_eq!(
-            rt_set_owned_slot(
+            rt_set_owned_slot::<_, mt_heap::ByFlag>(
                 &mut mt_authority::Plain,
                 &tables,
                 &mut heap,

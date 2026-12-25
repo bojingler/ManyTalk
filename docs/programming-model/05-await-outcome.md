@@ -3,7 +3,7 @@
 Spec: §33.6 item 5, §9.8, §8.8, §9.3. Executable form:
 `corpus/Examples-ProgrammingModel/Example05AwaitOutcome.class.st` (matrix row E-33.6-05). Run it
 with `manytalk test --filter Example05`. Written against `Future >> awaitOutcome` and `Outcome`
-(ADR-011 C.4), which land with the second facilities round (WS-F2); the example errs until then.
+(ADR-011 C.4).
 
 ## Two ways to observe
 
@@ -44,14 +44,21 @@ completion and observer cancellation are distinct events:
 
 ```smalltalk
 producer := Task execute: [ Checkpoint await: #never ].
+log := SharedStorage size: 1 initial: nil.
 observer := [ :pending |
-    Task execute: [ [ pending awaitOutcome ] ensure: [ Checkpoint reach: #observerCleanup ] ] ]
-        value: producer observation.
+    Task execute: [
+        [ log at: 1 put: #waiting. pending awaitOutcome ]
+            ensure: [ log at: 1 put: #cleanedUp ] ] ]
+                value: producer observation.
+[ (log at: 1) == #waiting ] whileFalse: [ Processor yield ].
 observer cancel.
 observer observation awaitOutcome isCancelled.     "true: the observer's own outcome"
-RuntimeDiagnostics checkpointTrace includes: #observerCleanup.   "true: its cleanups ran"
+log at: 1.                                         "#cleanedUp: its cleanup ran"
 producer observation isPending.                    "true: the producer is untouched"
 ```
+
+The loop before `observer cancel` lets the observer begin. A task that is cancelled before it has
+begun runs nothing of its body, and so no `ensure:` block of it either.
 
 A cancellation accepted against the observer while it waits is ordinary cancellation of the
 observer: its wait ends without data, its `ensure:` blocks run, its own outcome is `Cancelled`.

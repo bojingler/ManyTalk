@@ -189,8 +189,8 @@ ToolSession class >> scopeFieldNames [
 
 { #category : #constants }
 ToolSession class >> structuredLedgerCounts [
-	"The elements of RuntimeDiagnostics ledgerCounts that diag.grants answers, with their names: the live regions (9) and ADR-018 J's five — the live leases, the lease capacity, the live structured operations, the aggregate capacity, the temporary footprints (11 to 15)."
-	^ #(#(9 'regions') #(11 'leases') #(12 'leasesCapacity') #(13 'scopes') #(14 'aggregatesCapacity') #(15 'temporaryFootprints'))
+	"The elements of RuntimeDiagnostics ledgerCounts that diag.grants answers, with their names: the live regions (9) and ADR-018 J's five — the live leases, the lease capacity, the live structured operations, the aggregate capacity, the temporary footprints (11 to 15) — and ADR-041 I.1's two, the offer channels and the offers (16 and 17)."
+	^ #(#(9 'regions') #(11 'leases') #(12 'leasesCapacity') #(13 'scopes') #(14 'aggregatesCapacity') #(15 'temporaryFootprints') #(16 'offerChannels') #(17 'offers'))
 ]
 
 { #category : #constants }
@@ -413,8 +413,8 @@ ToolSession class >> copyThreadStepNames [
 
 { #category : #constants }
 ToolSession class >> ledgerFieldNames [
-	"The names diag.system gives the fifteen counts of RuntimeDiagnostics ledgerCounts (harness requirement 10; ADR-018 J; slice WS-E10.2)."
-	^ #('children' 'childrenCapacity' 'endpoints' 'endpointsCapacity' 'pendingEndpoints' 'readyEndpoints' 'abandonedEndpoints' 'discardedUnits' 'regions' 'sharedStorages' 'leases' 'leasesCapacity' 'scopes' 'aggregatesCapacity' 'temporaryFootprints')
+	"The names diag.system gives the seventeen counts of RuntimeDiagnostics ledgerCounts (harness requirement 10; ADR-018 J, ADR-041 I.1; slice WS-E10.2)."
+	^ #('children' 'childrenCapacity' 'endpoints' 'endpointsCapacity' 'pendingEndpoints' 'readyEndpoints' 'abandonedEndpoints' 'discardedUnits' 'regions' 'sharedStorages' 'leases' 'leasesCapacity' 'scopes' 'aggregatesCapacity' 'temporaryFootprints' 'offerChannels' 'offers')
 ]
 
 { #category : #constants }
@@ -1157,7 +1157,17 @@ ToolSession >> deliver: anEvaluatorRequest [
 ToolSession >> noteEndOf: anEvaluatorRequest [
 	"Tell the listener that the turn of an evaluation or a test run has ended."
 	(anEvaluatorRequest isEvaluation or: [ anEvaluatorRequest isTestRun ]) ifTrue: [
-		self noteActivity: (anEvaluatorRequest task awaitOutcome isCancelled ifTrue: [ #evaluationCancelled ] ifFalse: [ #evaluationEnded ]) ]
+		self noteActivity: ((self wasCancelled: anEvaluatorRequest task awaitOutcome) ifTrue: [ #evaluationCancelled ] ifFalse: [ #evaluationEnded ]) ]
+]
+
+{ #category : #'durable sessions' }
+ToolSession >> wasCancelled: anOutcome [
+	"Whether the turn that ended with anOutcome had been cancelled: it ended as cancelled, or a cleanup of the cancellation failed, and it ended as that failure (sections 8.3 and 8.9)."
+	| description |
+	anOutcome isCancelled ifTrue: [ ^ true ].
+	anOutcome isFailed ifFalse: [ ^ false ].
+	description := anOutcome failureDescription.
+	^ (description isKindOf: FailureDescription) and: [ description retainsCancellation ]
 ]
 
 { #category : #'durable sessions' }
@@ -1173,8 +1183,8 @@ ToolSession >> deliver: anEvaluatorRequest text: text [
 
 { #category : #'durable sessions' }
 ToolSession >> answerTextOf: anEvaluatorRequest [
-	"The reply text of a forwarded request: what the evaluator's turn answered, the error evaluationCancelled for an evaluation cancelled from a Processes view, or unavailable when the turn failed."
-	| outcome failure |
+	"The reply text of a forwarded request: what the evaluator's turn answered, the error evaluationCancelled for an evaluation cancelled from a Processes view — with the failure of its cleanup, as which the turn then ends (wasCancelled:) —, or unavailable when the turn failed otherwise."
+	| outcome var failure |
 	outcome := anEvaluatorRequest task awaitOutcome.
 	failure := self takeFailureWhenCancelled.
 	"Since slice WS-MV6 (the audit's group 5) only a String crosses into this process, told by its
@@ -1184,7 +1194,8 @@ ToolSession >> answerTextOf: anEvaluatorRequest [
 		^ (SystemChange isPlainText: outcome result)
 			ifTrue: [ SystemChange freshText: outcome result ]
 			ifFalse: [ self errorText: anEvaluatorRequest id tag: 'unavailable' text: (SystemChange plainText: outcome result what: 'the session''s evaluator') ] ].
-	outcome isCancelled ifTrue: [
+	(self wasCancelled: outcome) ifTrue: [
+		(failure isNil and: [ outcome isFailed ]) ifTrue: [ failure := self cut: (self outcomeText: outcome) at: self class testMessageLimit ].
 		^ self cancelledText: anEvaluatorRequest id failure: failure ].
 	^ self errorText: anEvaluatorRequest id tag: 'unavailable' text: 'the session''s evaluator did not answer: ', (self outcomeText: outcome)
 ]
@@ -1215,7 +1226,7 @@ ToolSession >> takeFailureWhenCancelled [
 
 { #category : #operations }
 ToolSession >> noteFailureWhenCancelled: aStringOrNil [
-	"As a cancelled evaluation unwinds (slice WS-LIM): the text of the error my handler met, a failed cleanup's most often, in the control cell's thirteenth cell for the front process, which answers the request (cancelledText:failure:) — a cancelled turn answers nothing itself. A tab's session has no such cell: its journal entry alone tells the error."
+	"As a cancelled evaluation unwinds (slice WS-LIM): the text of the error my handler met before the cancel was accepted, in the control cell's thirteenth cell for the front process, which answers the request (cancelledText:failure:) — a cancelled turn answers nothing itself. A tab's session has no such cell: its journal entry alone tells the error."
 	(aStringOrNil notNil and: [ control notNil and: [ control size >= 13 ] ]) ifFalse: [ ^ self ].
 	control at: 13 put: (self cut: aStringOrNil at: self class testMessageLimit)
 ]
@@ -1427,12 +1438,12 @@ ToolSession >> dispatch: op args: args id: id [
 
 { #category : #operations }
 ToolSession >> evaluate: args id: id [
-	"eval.evaluate { source, arguments?, printLimit? }: the result's printString and class name, or the failure's description; either way with the compiler's boundary-capture warnings under 'warnings' when there are any (slice A13). Since slice WS-MC1a (ADR-035 E.2, E.6, J.3): arguments, inspector handles of this session's table, are the arguments of the block the source answers, valued in this evaluation — [:shape | shape area], the standard form (D6), no new syntax —, notFound for a handle the table does not hold, the evaluation failing when the source answers no block of that many arguments; printLimit cuts the print string at that many characters with a mark saying how much was cut (describe:printLimit:), which the MCP endpoint asks for; and every evaluation passes the change journal's one seam (journalEvaluation:handles:outcome:printed:) with its source, the number of handles, its outcome and its print string or failure text — recorded before the reply, and on a cancellation as the turn unwinds; one that was cancelled is #cancelled even when a cleanup of it then fails, whose failure's text is what it printed (slice WS-LIM: such an error reaches my handler, outside the cleanup, after which the cancellation goes on, section 8.3; the handler only keeps it, so that the entry is written once it is known how the evaluation ended: a cancel that came in a cleanup which had begun by itself waits until then and is accepted at the explicit point after the evaluation, checkCancellation, and the entry is written in a cleanup, so that none is lost or written twice) — while it runs under ChangeJournal origin bound to this session's origin, so the change records it makes carry the workspace's handle."
+	"eval.evaluate { source, arguments?, printLimit? }: the result's printString and class name, or the failure's description; either way with the compiler's boundary-capture warnings under 'warnings' when there are any (slice A13). Since slice WS-MC1a (ADR-035 E.2, E.6, J.3): arguments, inspector handles of this session's table, are the arguments of the block the source answers, valued in this evaluation — [:shape | shape area], the standard form (D6), no new syntax —, notFound for a handle the table does not hold, the evaluation failing when the source answers no block of that many arguments; printLimit cuts the print string at that many characters with a mark saying how much was cut (describe:printLimit:), which the MCP endpoint asks for; and every evaluation passes the change journal's one seam (journalEvaluation:handles:outcome:printed:) with its source, the number of handles, its outcome and its print string or failure text — recorded before the reply, and on a cancellation as the turn unwinds; one that was cancelled is #cancelled even when a cleanup of it then fails (slice WS-LIM): an error in a cleanup of the cancellation asks no handler of mine and ends the turn, whose outcome tells it (section 8.3; answerTextOf:), the entry having no text; one in a cleanup that had begun by itself reaches my handler, which only keeps it, so that the entry is written once it is known how the evaluation ended: a cancel that came meanwhile waits until then and is accepted at the explicit point after the evaluation, checkCancellation, the error's text being what the entry printed; the entry is written in a cleanup, so that none is lost or written twice — while it runs under ChangeJournal origin bound to this session's origin, so the change records it makes carry the workspace's handle."
 	| source handles count objects printLimit warnings since var result var failure var ended |
 	source := args at: 'source' ifAbsent: [ nil ].
 	(source isKindOf: String) ifFalse: [ ^ self replyError: id tag: 'badRequest' text: 'eval.evaluate needs a source string' ].
 	handles := args at: 'arguments' ifAbsent: [ nil ].
-	(handles isNil or: [ (handles isKindOf: Array) and: [ handles allSatisfy: [ :each | each isInteger ] ] ])
+	(handles isNil or: [ handles isArray and: [ handles allSatisfy: [ :each | each isInteger ] ] ])
 		ifFalse: [ ^ self replyError: id tag: 'badRequest' text: 'arguments must be an array of inspector handles: the Integers eval.evaluate and inspect.fields answered' ].
 	printLimit := args at: 'printLimit' ifAbsent: [ nil ].
 	(printLimit isNil or: [ printLimit isInteger and: [ printLimit >= 1 ] ])
@@ -2151,12 +2162,14 @@ ToolSession >> describeValue: aDescriptor into: aDictionary [
 
 { #category : #'operations - browsing' }
 ToolSession >> describeSchema: aSchema [
-	"The escapeSchema summary of code.class: tag, delivery, version, fields (field -> representation kind), omissions (field -> default printString) and causalLimit."
-	| fields omissions |
+	"The escapeSchema summary of code.class: tag, delivery, version, fields (field -> representation kind), omissions (field -> default printString), causalLimit, resumption (a kind, or nil) and summary (field -> alternative)."
+	| fields omissions summary |
 	fields := Dictionary new.
 	aSchema fields do: [ :pair | fields at: (pair at: 1) asString put: (pair at: 2) asString ].
 	omissions := Dictionary new.
 	aSchema omissions do: [ :pair | omissions at: (pair at: 1) asString put: (pair at: 2) printString ].
+	summary := Dictionary new.
+	aSchema summary do: [ :pair | summary at: (pair at: 1) asString put: (pair at: 2) asString ].
 	^ Dictionary new
 		at: 'tag' put: aSchema tagName asString;
 		at: 'delivery' put: (aSchema delivery ifNil: [ nil ] ifNotNil: [ :delivery | delivery asString ]);
@@ -2164,6 +2177,8 @@ ToolSession >> describeSchema: aSchema [
 		at: 'fields' put: fields;
 		at: 'omissions' put: omissions;
 		at: 'causalLimit' put: aSchema causalLimit;
+		at: 'resumption' put: (aSchema resumption ifNil: [ nil ] ifNotNil: [ :kind | kind asString ]);
+		at: 'summary' put: summary;
 		yourself
 ]
 
@@ -2306,12 +2321,7 @@ ToolSession >> schemaKeysOf: aSchema on: out [
 	"The #escapeSchema line of an exception class header."
 	out nextPut: $,; lf; tab; nextPutAll: '#escapeSchema : { #tag : #'; nextPutAll: aSchema tagName asString.
 	aSchema delivery ifNotNil: [ :delivery | out nextPutAll: ', #delivery : #'; nextPutAll: delivery asString ].
-	aSchema fields isEmpty ifFalse: [
-		out nextPutAll: ', #fields : { '.
-		aSchema fields
-			do: [ :pair | out nextPutAll: '#'; nextPutAll: (pair at: 1) asString; nextPutAll: ' : #'; nextPutAll: (pair at: 2) asString ]
-			separatedBy: [ out nextPutAll: ', ' ].
-		out nextPutAll: ' }' ].
+	self symbolPairs: aSchema fields key: '#fields' on: out.
 	aSchema omissions isEmpty ifFalse: [
 		out nextPutAll: ', #omitting : { '.
 		aSchema omissions
@@ -2319,6 +2329,19 @@ ToolSession >> schemaKeysOf: aSchema on: out [
 			separatedBy: [ out nextPutAll: ', ' ].
 		out nextPutAll: ' }' ].
 	aSchema causalLimit ifNotNil: [ :limit | out nextPutAll: ', #causalLimit : '; print: limit ].
+	aSchema resumption ifNotNil: [ :kind | out nextPutAll: ', #resumption : #'; nextPutAll: kind asString ].
+	self symbolPairs: aSchema summary key: '#summary' on: out.
+	out nextPutAll: ' }'
+]
+
+{ #category : #'operations - browsing' }
+ToolSession >> symbolPairs: pairs key: aKey on: out [
+	"The entry aKey of a schema that maps names to names; nothing when there are none."
+	pairs isEmpty ifTrue: [ ^ self ].
+	out nextPutAll: ', '; nextPutAll: aKey; nextPutAll: ' : { '.
+	pairs
+		do: [ :pair | out nextPutAll: '#'; nextPutAll: (pair at: 1) asString; nextPutAll: ' : #'; nextPutAll: (pair at: 2) asString ]
+		separatedBy: [ out nextPutAll: ', ' ].
 	out nextPutAll: ' }'
 ]
 
@@ -2470,9 +2493,16 @@ ToolSession >> selectorKindOf: aSymbol [
 
 { #category : #'operations - references' }
 ToolSession >> selectorNoteOf: aSymbol operation: anOperation [
-	"The sentence the browser shows over the list of a special or an inlined selector, nil for an ordinary one."
+	"The sentence the browser shows over the list of a special, an inlined or a protected selector, nil for an ordinary one. The implementors of a protected selector (§1.7.4): of ==, ~~, ~= and identityHash there are none, and = and hash are methods of identity classes alone."
 	| kind |
 	kind := self selectorKindOf: aSymbol.
+	anOperation == #implementors ifTrue: [
+		(Behavior protectedSelectors includes: aSymbol) ifTrue: [
+			^ '#' , aSymbol asString , ' is an operation of the runtime (§1.7.4): every object understands it, the runtime answers it before any lookup, and no class defines it' ].
+		(Behavior protectedValueSelectors includes: aSymbol) ifTrue: [
+			^ '#' , aSymbol asString , ' is an operation of the runtime for a value (§1.7.4): ' , (aSymbol == #=
+				ifTrue: [ 'these methods run only between two identity objects; with a value on either side the runtime answers = itself' ]
+				ifFalse: [ 'these methods run only for identity objects' ]) ] ].
 	kind = 'special' ifTrue: [
 		^ anOperation == #senders
 			ifTrue: [ '#' , aSymbol asString , ' is a special selector: the compiler sends it with the instruction sendSpecial, which names no literal (ADR-005), so the methods that send it are not found by their literals; those listed name it as a literal' ]
@@ -3111,13 +3141,13 @@ ToolSession >> scopesDiagnostics: rows limitedTo: limit names: names [
 
 { #category : #'operations - diagnostics' }
 ToolSession >> structuredLedgerDiagnostics [
-	"The ledger of diag.grants: the counts structuredLedgerCounts names, and any element a later runtime appends to RuntimeDiagnostics ledgerCounts beyond the fifteen of ADR-018 J under count<n>."
+	"The ledger of diag.grants: the counts structuredLedgerCounts names, and any element a later runtime appends to RuntimeDiagnostics ledgerCounts beyond the seventeen it has under count<n>."
 	| counts result |
 	counts := RuntimeDiagnostics ledgerCounts.
 	result := Dictionary new.
 	self class structuredLedgerCounts do: [ :pair |
 		(pair at: 1) <= counts size ifTrue: [ result at: (pair at: 2) put: (self jsonValue: (counts at: (pair at: 1))) ] ].
-	16 to: counts size do: [ :index | result at: 'count', index printString put: (self jsonValue: (counts at: index)) ].
+	18 to: counts size do: [ :index | result at: 'count', index printString put: (self jsonValue: (counts at: index)) ].
 	^ result
 ]
 
@@ -4119,7 +4149,7 @@ ToolSession >> removeProtocol: args id: id [
 	protocol := self stringArgument: 'protocol' of: args.
 	(protocol isNil or: [ protocol isEmpty ]) ifTrue: [ ^ self replyError: id tag: 'badRequest' text: 'code.removeProtocol needs a protocol string' ].
 	confirmed := args at: 'selectors' ifAbsent: [ nil ].
-	(confirmed isNil or: [ (confirmed isKindOf: Array) and: [ confirmed allSatisfy: [ :each | each isKindOf: String ] ] ])
+	(confirmed isNil or: [ confirmed isArray and: [ confirmed allSatisfy: [ :each | each isKindOf: String ] ] ])
 		ifFalse: [ ^ self replyError: id tag: 'badRequest' text: 'selectors must be an array of strings: the methods of the protocol the page asked about' ].
 	selectors := Behavior selectorsIn: behavior protocol: protocol.
 	selectors isEmpty ifTrue: [ ^ self replyError: id tag: 'notFound' text: (Behavior nameOf: behavior) asString, ' has no method in the protocol ', protocol, ': a protocol without a method lives in a browser session only (Tonel stores no empty protocol, ADR-005)' ].
@@ -4511,7 +4541,7 @@ ToolSession >> updateClass: aClass header: aString definition: aDefinition packa
 	outcome := [ self applyCodeChange: (ClassUpdate className: (Behavior nameOf: aClass) asSymbol definition: aString comment: aCommentOrNil) ]
 		on: Error
 		do: [ :e | ^ self replyRefused: id error: e selector: nil ].
-	(outcome isRefusal and: [ outcome tag == #stale and: [ expecting isKindOf: Array ] ]) ifTrue: [
+	(outcome isRefusal and: [ outcome tag == #stale and: [ expecting isArray ] ]) ifTrue: [
 		^ self replyClassStale: id class: (self boundClassNamed: (Behavior nameOf: aClass)) ].
 	outcome isRefusal ifTrue: [ ^ self reply: id refusal: outcome ].
 	result := self describeClassChange: outcome.
@@ -4527,7 +4557,7 @@ ToolSession >> methodTriplesOf: args id: id [
 	| methods |
 	methods := args at: 'methods' ifAbsent: [ nil ].
 	methods isNil ifTrue: [ ^ #() ].
-	(methods isKindOf: Array) ifFalse: [
+	methods isArray ifFalse: [
 		self replyError: id tag: 'badRequest' text: 'methods must be an array of { side, source, category }'.
 		^ nil ].
 	^ methods collect: [ :each |
@@ -4601,7 +4631,7 @@ ToolSession >> definePackage: args id: id [
 	(redefine isNil or: [ redefine == true or: [ redefine == false ] ]) ifFalse: [ ^ self replyError: id tag: 'badRequest' text: 'redefine must be true or false' ].
 	redefine == true ifTrue: [ ^ self redefinePackage: name args: args id: id ].
 	requires := (args at: 'requires' ifAbsent: [ nil ]) ifNil: [ #() ].
-	((requires isKindOf: Array) and: [ requires allSatisfy: [ :each | each isKindOf: String ] ]) ifFalse: [
+	(requires isArray and: [ requires allSatisfy: [ :each | each isKindOf: String ] ]) ifFalse: [
 		^ self replyError: id tag: 'badRequest' text: 'requires must be an array of package names' ].
 	comment := args at: 'comment' ifAbsent: [ nil ].
 	(comment isNil or: [ comment isKindOf: String ]) ifFalse: [ ^ self replyError: id tag: 'badRequest' text: 'comment must be a string or null' ].
@@ -4625,7 +4655,7 @@ ToolSession >> redefinePackage: aName args: args id: id [
 	(self applicationPackages ifNotNil: [ :application | self kernelRefusalOfPackage: aName change: 'redefining the package ', aName application: application ])
 		ifNotNil: [ :refusal | ^ self replyRefusedKernel: id text: refusal properties: { aName } ].
 	givenRequires := (args includesKey: 'requires') ifTrue: [ (args at: 'requires') ifNil: [ #() ] ] ifFalse: [ nil ].
-	(givenRequires isNil or: [ (givenRequires isKindOf: Array) and: [ givenRequires allSatisfy: [ :each | each isKindOf: String ] ] ]) ifFalse: [
+	(givenRequires isNil or: [ givenRequires isArray and: [ givenRequires allSatisfy: [ :each | each isKindOf: String ] ] ]) ifFalse: [
 		^ self replyError: id tag: 'badRequest' text: 'requires must be an array of package names' ].
 	givenComment := args at: 'comment' ifAbsent: [ nil ].
 	(givenComment isNil or: [ givenComment isKindOf: String ]) ifFalse: [ ^ self replyError: id tag: 'badRequest' text: 'comment must be a string or null' ].
@@ -4693,7 +4723,7 @@ ToolSession >> isPackageBase: aBase [
 	requires := aBase at: 'requires' ifAbsent: [ #() ].
 	comment := aBase at: 'comment' ifAbsent: [ nil ].
 	state := aBase at: 'state' ifAbsent: [ nil ].
-	^ ((requires isKindOf: Array) and: [ requires allSatisfy: [ :each | each isKindOf: String ] ])
+	^ (requires isArray and: [ requires allSatisfy: [ :each | each isKindOf: String ] ])
 		and: [ (comment isNil or: [ comment isKindOf: String ])
 		and: [ state isNil or: [ state isKindOf: String ] ] ]
 ]
@@ -5587,7 +5617,7 @@ ToolSession >> watchView: args id: id [
 	(self isViewName: name) ifFalse: [
 		^ self replyError: id tag: 'badRequest' text: 'changes.watch needs a view: a name of 1 to ', self class viewNameLimit printString, ' letters, digits, - or _' ].
 	items := args at: 'items' ifAbsent: [ nil ].
-	(items isKindOf: Array) ifFalse: [
+	items isArray ifFalse: [
 		^ self replyError: id tag: 'badRequest' text: 'changes.watch needs items: an array of aspects { kind, class?, side?, selector?, package? }' ].
 	aspects := OrderedCollection new.
 	items do: [ :each | | aspect |
@@ -6009,7 +6039,7 @@ ToolSession >> pushFloorIfChanged [
 	floorNow := word isNil
 		ifTrue: [ [ self askSourcesWriter: #hostFloor with: #() ] on: Error do: [ :error | error return: nil ] ]
 		ifFalse: [ nil ].
-	aside := ((floorNow isKindOf: Array) and: [ floorNow size >= 3 ]) ifTrue: [ floorNow at: 3 ] ifFalse: [ nil ].
+	aside := (floorNow isArray and: [ floorNow size >= 3 ]) ifTrue: [ floorNow at: 3 ] ifFalse: [ nil ].
 	self pushEvent: 'session.floor' data: (Dictionary new
 		at: 'readOnly' put: word;
 		at: 'before' put: floorWord;
@@ -6025,7 +6055,7 @@ ToolSession >> diskChanges: args id: id [
 	| paths entries |
 	sourcesWriter isNil ifTrue: [ ^ self replyError: id tag: 'unavailable' text: 'code.diskChanges reads a sources root (manytalk serve --project or --sources-dir, manytalk mcp --project)' ].
 	paths := args at: 'paths' ifAbsent: [ nil ].
-	(paths isNil or: [ (paths isKindOf: Array) and: [ paths allSatisfy: [ :each | each isKindOf: String ] ] ])
+	(paths isNil or: [ paths isArray and: [ paths allSatisfy: [ :each | each isKindOf: String ] ] ])
 		ifFalse: [ ^ self replyError: id tag: 'badRequest' text: 'paths must be an array of paths relative to the sources root (Shapes/Shape.class.st)' ].
 	entries := self askSourcesWriter: #diskChangesOf: with: { paths ifNotNil: [ :each | each asArray asReadOnlyCopy ] }.
 	self reply: id result: (Dictionary new
@@ -6066,11 +6096,11 @@ ToolSession >> loadRequestsOf: args id: id [
 	"code.loadFromDisk's files as { path. hash or nil. keep } triples, or nil after replying badRequest."
 	| files |
 	files := args at: 'files' ifAbsent: [ nil ].
-	((files isKindOf: Array) and: [ files notEmpty and: [ files allSatisfy: [ :each |
+	(files isArray and: [ files notEmpty and: [ files allSatisfy: [ :each |
 		(each isKindOf: Dictionary)
 			and: [ ((each at: 'path' ifAbsent: [ nil ]) isKindOf: String)
 			and: [ ((each at: 'hash' ifAbsent: [ nil ]) isNil or: [ (each at: 'hash') isKindOf: String ])
-			and: [ | keep | keep := each at: 'keep' ifAbsent: [ #() ]. (keep isKindOf: Array) and: [ keep allSatisfy: [ :key | key isKindOf: String ] ] ] ] ] ] ] ])
+			and: [ | keep | keep := each at: 'keep' ifAbsent: [ #() ]. keep isArray and: [ keep allSatisfy: [ :key | key isKindOf: String ] ] ] ] ] ] ] ])
 		ifFalse: [
 			self replyError: id tag: 'badRequest' text: 'code.loadFromDisk needs files: [{ path, hash, keep? }], each a file code.diskChanges answered — hash as it answered it (null for a file gone), keep the keys of targets changed in both whose image version stays'.
 			^ nil ].
@@ -6296,7 +6326,7 @@ ToolSession >> adoptPackage: aTarget path: aPath application: someApplicationPac
 	((read at: 4) == record temporaries and: [ (read at: 5) == record classVariables ]) ifFalse: [
 		^ aPath, ' declares the policies #temporaries ', (read at: 4) printString, ' and #classVariables ', (read at: 5) printString, ' where the image''s ', name, ' has ', record temporaries printString, ' and ', record classVariables printString, ': a package''s policies are the build''s (ADR-012 §6, ADR-014 §6), so nothing was taken in — restart from the files to take them in' ].
 	base := SourcesWriter partsOfPackageText: (aTarget at: 10).
-	((read at: 6) asArray printString = ((base isKindOf: Array) ifTrue: [ base at: 6 ] ifFalse: [ #() printString ])) ifFalse: [
+	((read at: 6) asArray printString = (base isArray ifTrue: [ base at: 6 ] ifFalse: [ #() printString ])) ifFalse: [
 		^ aPath, ' changes its #globals or a key a package record does not hold, which the build reads and a running image keeps: nothing was taken in — restart from the files to take it in' ].
 	someApplicationPackagesOrNil ifNotNil: [ :application |
 		(self kernelRefusalOfPackage: name change: 'redefining the package ', name application: application) ifNotNil: [ :text | ^ text ] ].

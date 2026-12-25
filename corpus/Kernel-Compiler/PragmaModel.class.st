@@ -1,7 +1,7 @@
 "I am a pragma other than the primitive declaration, kept as data on a MethodModel (ADR-021 B.1),
 the mirror of mt_bytecode::model::PragmaDecl: the selector (a Symbol) and the literal arguments as
-values — Integers, Floats, Characters, Strings, Symbols, ByteArrays, true, false, nil and read-only
-Arrays of those for literal arrays — in a read-only Array. The assembly (B.2) writes the method's
+values — Integers, Floats, Characters, Strings, Symbols, ByteArrays, true, false, nil and
+LiteralArrays of those — in a read-only Array. The assembly (B.2) writes the method's
 PRAGMAS slot from these; CompiledMethod >> pragmas answers them back as selector -> arguments
 Associations (#conforms: -> #('F-34.3-047')). printOn: prints the pragma as the disassembler does:
 <conforms: 'F-1'>, <flag>, <+ 1>."

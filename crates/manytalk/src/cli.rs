@@ -5163,8 +5163,8 @@ mod tests {
     #[test]
     fn primitive_implementation_is_looked_up_in_the_table() {
         let registry = primitive_registry();
-        assert!(primitive_is_implemented(&registry, "identityEqual"));
+        assert!(primitive_is_implemented(&registry, "semanticEqual"));
         assert!(!primitive_is_implemented(&registry, "noSuchPrimitive"));
-        assert!(primitive_effects().contains_key("identityEqual"));
+        assert!(primitive_effects().contains_key("semanticEqual"));
     }
 }

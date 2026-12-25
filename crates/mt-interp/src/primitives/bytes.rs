@@ -158,6 +158,7 @@ fn read_buffer<'h, M: Mode>(
             Err(Denied::Fault(f)) => return Err(f),
             Err(Denied::Wait(lease)) => return Err(AccessFault::Coordinate(lease)),
             Err(Denied::Turn) => return Err(AccessFault::Turn),
+            Err(Denied::HeldBack(mark)) => return Err(AccessFault::HeldBack(mark)),
         }
     }
     Err(AccessFault::Ownership)
@@ -167,7 +168,7 @@ fn read_buffer<'h, M: Mode>(
 /// loop signals fails into the body, whose loop meets it at its first access of that object
 /// before any effect — byte by byte, where a grant covers a range of it —, so the error is
 /// today's; a refusal that is no error is the primitive's own ([`fault`]): a wait for another
-/// attempt's grant or a candidate's turn, an attempt's retry, a speculative attempt's guard,
+/// attempt's grant, a candidate's turn or the end of a transaction's pause, an attempt's retry, a speculative attempt's guard,
 /// broader Level 0's barrier.
 fn refused(
     interp: &mut Interpreter,
@@ -186,6 +187,7 @@ fn refused(
         | AccessFault::Conflict(_)
         | AccessFault::Coordinate(_)
         | AccessFault::Turn
+        | AccessFault::HeldBack(_)
         | AccessFault::Guard => fault(interp, heap, process, call, refusal),
     }
 }

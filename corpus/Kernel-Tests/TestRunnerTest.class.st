@@ -76,6 +76,23 @@ TestRunnerTest >> testAssertEqualsDescribesOnlyAFailure [
 ]
 
 { #category : #tests }
+TestRunnerTest >> testAFailureTellsAnArrayLiteralFromAnArray [
+	"ADR-042 F.2 (§1.11): the two print alike and are never equal, so the text names the classes,
+	of the two sides or of the element that tells them apart."
+	| textOf |
+	textOf := [ :expected :actual |
+		[ self assert: expected equals: actual. 'no failure' ] on: TestFailure do: [ :e | e return: e messageText ] ].
+	self assert: 'Expected #(1 2) (LiteralArray) but was #(1 2) (Array)' equals: (textOf value: #(1 2) value: { 1. 2 }).
+	self
+		assert: 'Expected #(1 #(2)) but was #(1 #(2)): element 2 is #(2) (Array), not #(2) (LiteralArray)'
+		equals: (textOf value: { 1. #(2) } value: { 1. { 2 } }).
+	self
+		assert: 'Expected #(#(#a #(2))) but was #(#(#a #(2))): in element 1, element 2 is #(2) (LiteralArray), not #(2) (Array)'
+		equals: (textOf value: { { #a. { 2 } } } value: { { #a. #(2) } }).
+	self assert: 'Expected #(1 2) but was #(1 3)' equals: (textOf value: #(1 2) value: { 1. 3 })
+]
+
+{ #category : #tests }
 TestRunnerTest >> testDisarmedFixturePasses [
 	| result |
 	result := TestRunner new runSuiteOf: (Array with: TestRunnerFixture).
@@ -164,7 +181,7 @@ TestRunnerTest >> testTheSelectionNamesPackagesClassesAndSelectors [
 	self assert: all size > classes size.
 	self assert: (classes collect: [ :each | each name asString ]) asArray equals: ((classes collect: [ :each | each name asString ]) asArray sorted: [ :a :b | a <= b ]).
 	cases := TestRunner casesOf: (Array with: TestRunnerLimitFixture) selector: nil.
-	self assert: #('testLeavesAScriptWhenArmed' 'testParksWhenArmed' 'testParksWithAScriptWhenArmed' 'testPasses' 'testReplacesTheJournalWhenArmed' 'testRunsASchedule' 'testUninstallsTheJournalWhenArmed' 'testWaitsForAScriptWhenArmed') equals: (cases collect: [ :each | each selector asString ]) asArray.
+	self assert: #('testLeavesAScriptWhenArmed' 'testParksWhenArmed' 'testParksWithAScriptWhenArmed' 'testPasses' 'testReplacesTheJournalWhenArmed' 'testRunsASchedule' 'testUninstallsTheJournalWhenArmed' 'testWaitsForAScriptWhenArmed') asArray equals: (cases collect: [ :each | each selector asString ]) asArray.
 	self assert: 'Kernel-Tests.TestRunnerLimitFixture>>testPasses' equals: (cases at: 4) qualifiedName.
 	one := TestRunner casesOf: (Array with: TestRunnerLimitFixture with: TestRunnerFixture) selector: 'testPasses'.
 	self assert: 1 equals: one size.
@@ -282,10 +299,10 @@ TestRunnerTest >> testTheHooksTellEachTestsOutcomeStackAndTime [
 	runner whenStarting: [ :case :index :total | started add: { case selector. index. total } ].
 	runner whenEnded: [ :case :outcome :message :stack :millis | ended add: { case selector. outcome. message. stack. millis } ].
 	runner runCases: (TestRunner casesOf: (Array with: TestRunnerFixture) selector: nil).
-	self assert: #(1 2 3) equals: (started collect: [ :each | each at: 2 ]) asArray.
+	self assert: #(1 2 3) asArray equals: (started collect: [ :each | each at: 2 ]) asArray.
 	self assert: (started allSatisfy: [ :each | (each at: 3) = 3 ]).
-	self assert: #(#testAlwaysPasses #testErrsWhenArmed #testFailsWhenArmed) equals: (ended collect: [ :each | each at: 1 ]) asArray.
-	self assert: #(#passed #error #failed) equals: (ended collect: [ :each | each at: 2 ]) asArray.
+	self assert: #(#testAlwaysPasses #testErrsWhenArmed #testFailsWhenArmed) asArray equals: (ended collect: [ :each | each at: 1 ]) asArray.
+	self assert: #(#passed #error #failed) asArray equals: (ended collect: [ :each | each at: 2 ]) asArray.
 	self assert: nil equals: ((ended at: 1) at: 4).
 	self assert: 'armed: the fixture fails on purpose' equals: ((ended at: 3) at: 3).
 	self assert: 'TestRunnerFixture >> testFailsWhenArmed' equals: ((ended at: 3) at: 4) first.
@@ -549,6 +566,6 @@ TestRunnerTest >> testTheHygieneResetsLevelZeroAndClearsTheFaultScopeForEachTest
 	probe runCases: cases.
 	plain := TestRunnerHygieneProbe isolated.
 	plain runCases: cases.
-	self assert: #(2 2) equals: { probe resets. probe clears }.
-	self assert: #(0 0) equals: { plain resets. plain clears }
+	self assert: #(2 2) asArray equals: { probe resets. probe clears }.
+	self assert: #(0 0) asArray equals: { plain resets. plain clears }
 ]

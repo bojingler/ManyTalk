@@ -77,10 +77,12 @@ fn native_kind_name(kind: &mt_process::NativeKind) -> &'static str {
         K::HandlerRun { .. } => "nativeHandlerRun",
         K::UnwindContinue(_) => "nativeUnwindContinue",
         K::AfterFault(_) => "nativeAfterFault",
+        K::Forwarded { .. } => "nativeForwarded",
         K::AllocateDuring { .. } => "nativeAllocateDuring",
         K::Resend { .. } => "nativeResend",
         K::FaultScope => "nativeFaultScope",
         K::ReExecute { .. } => "nativeReExecute",
+        K::OfferWait { .. } => "nativeOfferWait",
         _ => "nativeOther",
     }
 }
@@ -92,7 +94,8 @@ impl Interpreter {
     /// kinds the audit read run as the bytecodes do — `BuildDictionary`'s steps (read with its
     /// row), a handler search's `handles:` sends and a handler's return (`HandlerSearch`,
     /// `HandlerRun`), an unwind's continuation (`UnwindContinue`), a fault's completion
-    /// (`AfterFault`), `allocateDuring:`'s return (`AllocateDuring`), a parked send reissued
+    /// (`AfterFault`, `Forwarded`), `allocateDuring:`'s return (`AllocateDuring`), a parked send
+    /// reissued
     /// (`Resend`: the reissued primitive is routed by its own row at `send_at`), the fault
     /// scope's answer (`FaultScope`) and a parked access re-executed (`ReExecute`): each moves its
     /// own process's frames and stack, sends in its own process and keeps nothing past the step
@@ -119,6 +122,7 @@ impl Interpreter {
                 | K::HandlerRun { .. }
                 | K::UnwindContinue(_)
                 | K::AfterFault(_)
+                | K::Forwarded { .. }
                 | K::AllocateDuring { .. }
                 | K::Resend { .. }
                 | K::FaultScope
@@ -128,6 +132,17 @@ impl Interpreter {
         // process steps through, frozen or not.
         if heap.local_attached() == Some(process.pid) && !heap.local_quiet() {
             mt_heap::local_note_native(native_kind_name(&kind));
+        }
+        if process.kind == mt_process::ProcessKind::Rule {
+            // §4.9.5: the native frames' sends are the rule's mode's. A rule is no hot path: the
+            // rest of the audit is as below.
+            if read || heap.local_blocked() {
+                return self.step_native::<crate::rules::InRule<On>>(heap, process, index, kind);
+            }
+            self.local_freeze_for(heap, process, mt_heap::FreezeCause::Native);
+            let step = self.step_native::<crate::rules::InRule<On>>(heap, process, index, kind);
+            heap.local_unblock();
+            return step;
         }
         if read || heap.local_blocked() {
             return self.step_native::<On>(heap, process, index, kind);
@@ -268,7 +283,12 @@ impl Interpreter {
             return false;
         }
         let own = match process.authority.default {
-            Some(mt_authority::DefaultLease { sub: Some(sub), .. }) => request.tag == sub.tag(),
+            // Beneath a lease with a quota the global path charges the words (ADR-018 A9.3, C.6).
+            Some(mt_authority::DefaultLease {
+                sub: Some(sub),
+                quota: None,
+                ..
+            }) => request.tag == sub.tag(),
             Some(_) => false,
             None => process.authority.has_home() && process.authority.home_tag() == request.tag,
         };
@@ -323,7 +343,8 @@ impl Interpreter {
     /// process's attempt, never the frame: C.6's `outside_attempt` allocations go global while one
     /// runs, the review RV-Y2's condition (b)), no Level 0 shell or chain, no structured
     /// invocation's process (G) —, under its own tag (its home region's, or its default lease's
-    /// fresh subdivision; a frame's `Context` under the runtime tag), no lease or region selected,
+    /// fresh subdivision, unless that lease descends from one with a quota, which only the global
+    /// path charges; a frame's `Context` under the runtime tag), no lease or region selected,
     /// outside a `Freeze` row or a native step, not a weak format, an `Ephemeron`, a Symbol, code
     /// or a safe callable (B.3). The size cut (8 KiB) is the heap's.
     /// A refusal names its reason, an index into `mt_heap::GLOBAL_REASONS` (the words each rule
@@ -365,7 +386,12 @@ impl Interpreter {
             return Err(6);
         }
         let own = match process.authority.default {
-            Some(mt_authority::DefaultLease { sub: Some(sub), .. }) => request.tag == sub.tag(),
+            // Beneath a lease with a quota the global path charges the words (ADR-018 A9.3, C.6).
+            Some(mt_authority::DefaultLease {
+                sub: Some(sub),
+                quota: None,
+                ..
+            }) => request.tag == sub.tag(),
             Some(_) => false,
             None => process.authority.has_home() && process.authority.home_tag() == request.tag,
         };
@@ -380,8 +406,8 @@ impl Interpreter {
     }
 
     /// A local collection of the attached domain (D.2), `escape` making it a freeze by marking
-    /// (D.3): its roots the process, the worker's `scratch`, the interpreter's `pinned` and
-    /// `parked` (RV-Y1), read-only. Under the checking setting I1 is checked over the holders
+    /// (D.3): its roots the process, the worker's `scratch`, the interpreter's `pinned`,
+    /// `exported` and `parked` (RV-Y1), read-only. Under the checking setting I1 is checked over the holders
     /// outside those roots first.
     pub(crate) fn local_collect(
         &mut self,
@@ -419,12 +445,16 @@ impl Interpreter {
         let frames_read = process.frames.len() - frame;
         let scratch = &self.scratch;
         let pinned = &self.pinned;
+        let exported = &mut self.exported;
         let parked = &mut self.parked;
         let collected = heap.local_collect(
             &mut |visit: &mut dyn FnMut(Oop)| {
                 process.trace_local_roots(frame, stack, &mut |o: &mut Oop| visit(*o));
                 scratch.iter().for_each(|&o| visit(o));
                 pinned.iter().for_each(|&o| visit(o));
+                for values in [&mut exported.carried, &mut exported.described] {
+                    values.trace(&mut |o: &mut Oop| visit(*o));
+                }
                 parked
                     .iter_mut()
                     .for_each(|p| p.trace(Visit::Read, &mut |o: &mut Oop| visit(*o)));

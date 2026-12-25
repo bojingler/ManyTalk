@@ -16,7 +16,9 @@ Who may do what:
   exception and a value's construction storage are still allocated in the process's own region —
   a signalled exception records its Context, which no shared object may hold, and a completed
   value leaves the region anyway (§4.14.5 'Sharing') —, and the children of a structured
-  operation started while I am selected allocate in their invoker's own domain, not in me.
+  operation started while I am selected allocate in their invoker's own domain, not in me. While
+  I am lent as a whole an allocation is refused with AccessSuspended before it is made, whoever
+  makes it, but for the holder of an exclusive borrow (§4.12.2).
 - read and write: every execution holding a reference to one of my objects, each read and each
   write of a slot one shared access (§3.3): linearizable outside a transaction, part of the
   transaction's coherent view inside one (§16.3). A store is validated for repeated sharing

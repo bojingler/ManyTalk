@@ -22,7 +22,7 @@ TesseraDispatchTest >> testItemsAreRegisteredDispatchedResolvedAndCompacted [
 		self assert: (self journalRecordOf: each) first equals: #acknowledged.
 		self assert: (self ordersOf: each) size equals: 1 ].
 	controls := self outboxControls.
-	self assert: (controls collect: [ :each | each first at: 2 ]) asArray equals: #(1 2 3 5 1 2 3 5).
+	self assert: (controls collect: [ :each | each first at: 2 ]) asArray equals: #(1 2 3 5 1 2 3 5) asArray.
 	self assert: self digests asSet size equals: 1
 ]
 
@@ -86,7 +86,7 @@ TesseraDispatchTest >> testALostReplyIsResolvedUnderTheSameEffectId [
 	self assert: record first equals: #acknowledged.
 	self assert: (record at: 2) equals: 2.
 	self assert: (record last first) equals: #exists.
-	self assert: (self outboxControls collect: [ :each | each first at: 2 ]) asArray equals: #(1 2 2 3 5).
+	self assert: (self outboxControls collect: [ :each | each first at: 2 ]) asArray equals: #(1 2 2 3 5) asArray.
 	self assert: self digests asSet size equals: 1
 ]
 
@@ -100,7 +100,7 @@ TesseraDispatchTest >> testANewLeaderReportsAnAttemptItDidNotMakeAsUnknown [
 	self assert: sale isCommitted.
 	id := (self effectIdsOf: sale) first.
 	self runFor: 500.
-	self assert: ((self statesAt: self leader) collect: [ :each | each at: 2 ]) asArray equals: #(#dispatching).
+	self assert: ((self statesAt: self leader) collect: [ :each | each at: 2 ]) asArray equals: #(#dispatching) asArray.
 	old := self leader.
 	self fault: { #crash. old } asReadOnlyCopy.
 	self fault: #(#recipient #available).
@@ -138,6 +138,6 @@ TesseraDispatchTest >> testANewLeaderTakesUpAnAttemptAuthorizedAndNeverMade [
 	self assert: record first equals: #acknowledged.
 	self assert: (record at: 2) equals: 2.
 	self assert: record last first equals: #created.
-	self assert: self codesOfControls equals: #(1 2 2 3 5).
+	self assert: self codesOfControls equals: #(1 2 2 3 5) asArray.
 	self assert: self digests asSet size equals: 1
 ]

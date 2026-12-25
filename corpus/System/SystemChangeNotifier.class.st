@@ -195,7 +195,7 @@ SystemChangeNotifier class >> latestSeq [
 { #category : #stream }
 SystemChangeNotifier class >> changesSince: aSeq [
 	"A request: { latest seq. the records published after aSeq, a read-only Array in seq order } — or { latest seq. nil. how many were missed } when aSeq is older than the ring (ringCapacity) — once every message accepted before it has been handled (slice WS-MV1; ADR-035 K.3)."
-	self isActive ifFalse: [ ^ { 0. #() } asReadOnlyCopy ].
+	self isActive ifFalse: [ ^ { 0. (Array new: 0) asReadOnlyCopy } asReadOnlyCopy ].
 	^ (Service request: #changesSince: with: aSeq) value
 ]
 
@@ -251,7 +251,7 @@ SystemChangeNotifier class >> releaseDependent: aDependentOrOwner [
 { #category : #registry }
 SystemChangeNotifier class >> registrationsOf: aDependentOrOwner [
 	"A request: the owner's registrations counted by kind, a read-only Array of { kind. count } (watch without items, WS-MV3)."
-	self isActive ifFalse: [ ^ #() ].
+	self isActive ifFalse: [ ^ (Array new: 0) asReadOnlyCopy ].
 	^ (Service request: #registrationsOf: with: aDependentOrOwner) value
 ]
 
@@ -265,7 +265,7 @@ SystemChangeNotifier class >> registrationOf: aCodeAspect for: aDependentOrOwner
 { #category : #registry }
 SystemChangeNotifier class >> aspectsWithOwnersBeginning: aPrefix [
 	"A request: the registered aspects that an owner whose word begins with aPrefix holds, each with those owners — a read-only Array of read-only { aspect. owners } pairs, the owners Symbols — once every message accepted before it has been handled (slice WS-MV2: the browser's marks on what the MCP workspaces depend on, aPrefix 'workspace '; ADR-035 K.3)."
-	self isActive ifFalse: [ ^ #() ].
+	self isActive ifFalse: [ ^ (Array new: 0) asReadOnlyCopy ].
 	^ (Service request: #aspectsWithOwnersBeginning: with: aPrefix asString) value
 ]
 
@@ -332,7 +332,7 @@ SystemChangeNotifier class >> nameChangeKinds [
 { #category : #querying }
 SystemChangeNotifier class >> lastWritersOfName: aName methods: aBoolean [
 	"A request: { what. writer } for the latest class-level or global change of aName — and with aBoolean for the latest change of each method of the class it names, both sides —, each what a text naming it ('Shape', 'Shape class >> area'), in the texts' order: the name's first, then the instance side, then the class side, each by selector. Answered once every change notified before it has been handled (slice WS-MV3b). Empty while the service is not active."
-	self isActive ifFalse: [ ^ #() ].
+	self isActive ifFalse: [ ^ Array new: 0 ].
 	^ ((Service request: #lastWritersOfName:methods: with: aName asSymbol with: aBoolean == true) value collect: [ :each |
 		{ (each at: 2) isNil
 			ifTrue: [ (each at: 1) asString ]
@@ -394,7 +394,7 @@ SystemChangeNotifier class >> restoreWriters: somePairs [
 	ChangeJournal isWorkspaceEvaluation ifTrue: [ ^ CodeChangeConflict signal: 'an evaluation does not restore the latest writers' ].
 	self isActive ifFalse: [ ^ somePairs ].
 	plain := (somePairs select: [ :each |
-		(each isKindOf: Array) and: [ each size = 2 and: [ ((each at: 1) isKindOf: Array) and: [ (each at: 1) size = 3 and: [ (each at: 2) isKindOf: String ] ] ] ] ])
+		each isArray and: [ each size = 2 and: [ (each at: 1) isArray and: [ (each at: 1) size = 3 and: [ (each at: 2) isKindOf: String ] ] ] ] ])
 		collect: [ :each | | key |
 			key := each at: 1.
 			{ { (key at: 1) asSymbol. (key at: 2) ifNotNil: [ :side | side asSymbol ]. (key at: 3) ifNotNil: [ :selector | selector asSymbol ] } asReadOnlyCopy. (each at: 2) asString copy } asReadOnlyCopy ].
@@ -590,8 +590,8 @@ SystemChangeNotifier >> restoreWriters: somePairs [
 	"A request (the class side's): each { key. writer } kept where no writer of key is known — none recorded, or nil. Since slice WS-MV6 only plain data is taken — a read-only Array of { { Symbol. Symbol or nil. Symbol or nil }. writer text } pairs, told by class, anything else answering false —, and no pair names a writer of the image's own code (isImageKey:): the journal of a session never holds one — under a project the kernel's code is refused the tools (B.5) —, and a request sent another way would have claimed it. Answers true."
 	| plain |
 	plain := SystemChange plain: somePairs ifNot: [ ^ false ].
-	(plain == nil or: [ (SystemChange classOf: plain) ~~ Array ]) ifTrue: [ ^ false ].
-	(plain allSatisfy: [ :each | (SystemChange classOf: each) == Array and: [ each size = 2 and: [ (SystemChange classOf: (each at: 1)) == Array and: [ (each at: 1) size = 3 and: [ ((each at: 1) allSatisfy: [ :part | self isPlainSymbol: part ]) and: [ (each at: 1) first notNil and: [ (each at: 2) notNil and: [ self isPlainText: (each at: 2) ] ] ] ] ] ] ] ])
+	(plain == nil or: [ (SystemChange isArray: plain) not ]) ifTrue: [ ^ false ].
+	(plain allSatisfy: [ :each | (SystemChange isArray: each) and: [ each size = 2 and: [ (SystemChange isArray: (each at: 1)) and: [ (each at: 1) size = 3 and: [ ((each at: 1) allSatisfy: [ :part | self isPlainSymbol: part ]) and: [ (each at: 1) first notNil and: [ (each at: 2) notNil and: [ self isPlainText: (each at: 2) ] ] ] ] ] ] ] ])
 		ifFalse: [ ^ false ].
 	plain do: [ :each |
 		((methodWriters at: (each at: 1) ifAbsent: [ nil ]) isNil and: [ (self isImageKey: (each at: 1)) not ]) ifTrue: [
@@ -708,7 +708,7 @@ SystemChangeNotifier >> changesSince: aSeq [
 	"A request (the class side's): { latest. records } or { latest. nil. missed }."
 	| since oldest |
 	since := (aSeq ~~ nil and: [ self isPlainInteger: aSeq ]) ifTrue: [ aSeq max: 0 ] ifFalse: [ 0 ].
-	since >= published ifTrue: [ ^ { published. #() } asReadOnlyCopy ].
+	since >= published ifTrue: [ ^ { published. (Array new: 0) asReadOnlyCopy } asReadOnlyCopy ].
 	oldest := ring isEmpty ifTrue: [ published + 1 ] ifFalse: [ ring first seq ].
 	since < (oldest - 1) ifTrue: [ ^ { published. nil. oldest - 1 - since } asReadOnlyCopy ].
 	^ { published. (ring select: [ :each | each seq > since ]) asArray asReadOnlyCopy } asReadOnlyCopy
@@ -777,7 +777,7 @@ SystemChangeNotifier >> releaseDependent: aDependentOrOwner [
 { #category : #registry }
 SystemChangeNotifier >> registrationsOf: aDependentOrOwner [
 	"A request: the owner's registrations counted by kind; none for anything that is no plain dependent or owner (slice WS-MV6)."
-	^ registry registrationsOf: (self plainDependent: aDependentOrOwner ifNot: [ ^ #() ])
+	^ registry registrationsOf: (self plainDependent: aDependentOrOwner ifNot: [ ^ (Array new: 0) asReadOnlyCopy ])
 ]
 
 { #category : #registry }
@@ -792,7 +792,7 @@ SystemChangeNotifier >> registrationOf: aCodeAspect for: aDependentOrOwner [
 { #category : #registry }
 SystemChangeNotifier >> aspectsWithOwnersBeginning: aPrefix [
 	"A request (the class side's); none for a prefix that is no text (slice WS-MV6)."
-	(aPrefix ~~ nil and: [ self isPlainText: aPrefix ]) ifFalse: [ ^ #() ].
+	(aPrefix ~~ nil and: [ self isPlainText: aPrefix ]) ifFalse: [ ^ (Array new: 0) asReadOnlyCopy ].
 	^ registry aspectsWithOwnersBeginning: (SystemChange freshText: aPrefix)
 ]
 
@@ -823,7 +823,7 @@ SystemChangeNotifier >> applicationPackages: someSymbolsOrNil [
 	none (life 0) the naming stays open, so that a saved image restarted is named again."
 	(applicationNamed ~~ nil and: [ applicationNamed ~= 0 and: [ applicationNamed = self life ] ]) ifTrue: [ ^ false ].
 	names := SystemChange plain: someSymbolsOrNil ifNot: [ ^ false ].
-	(names == nil or: [ (SystemChange classOf: names) == Array and: [ names allSatisfy: [ :each | each ~~ nil and: [ self isPlainSymbol: each ] ] ] ]) ifFalse: [ ^ false ].
+	(names == nil or: [ (SystemChange isArray: names) and: [ names allSatisfy: [ :each | each ~~ nil and: [ self isPlainSymbol: each ] ] ] ]) ifFalse: [ ^ false ].
 	applicationPackages := names.
 	applicationNamed := self life.
 	^ true
@@ -871,7 +871,7 @@ SystemChangeNotifier >> isImageName: aName [
 SystemChangeNotifier >> lastWritersOfName: aName methods: aBoolean [
 	"A request (the class side's): { name. side. selector. writer } — side and selector nil for the name's own — for the name's latest class-level or global change, then, with aBoolean, for each method of the class it names whose latest change named a writer; read-only, of values alone."
 	| out |
-	(aName ~~ nil and: [ self isPlainSymbol: aName ]) ifFalse: [ ^ #() ].
+	(aName ~~ nil and: [ self isPlainSymbol: aName ]) ifFalse: [ ^ (Array new: 0) asReadOnlyCopy ].
 	out := OrderedCollection new.
 	(methodWriters at: { aName. nil. nil } ifAbsent: [ nil ]) ifNotNil: [ :writer | out add: { aName. nil. nil. writer } asReadOnlyCopy ].
 	aBoolean == true ifTrue: [

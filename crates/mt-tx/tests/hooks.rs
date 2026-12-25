@@ -29,9 +29,9 @@ use mt_interp::{
     Arming, CompletionFailure, Executor, Export, Interpreter, PrimitiveRegistry, ReservationSite,
     Run, TxHooks, ValueSemantics, VmError,
 };
-use mt_process::Process;
+use mt_process::{Failed, Process};
 use mt_sched::{Mode, Scheduler};
-use mt_tx::export;
+use mt_tx::{export, transfer};
 use mt_values::Values;
 
 static IMAGE: OnceLock<Vec<u8>> = OnceLock::new();
@@ -385,7 +385,7 @@ fn retrying_export(
     interp: &mut Interpreter,
     heap: &mut Heap,
     process: &mut Process,
-    exception: Oop,
+    failed: Failed,
 ) -> Result<Export, VmError> {
     EXPORTS.fetch_add(1, Ordering::SeqCst);
     let mut left = RETRIES_LEFT.load(Ordering::SeqCst);
@@ -395,7 +395,7 @@ fn retrying_export(
             Err(now) => left = now,
         }
     }
-    export::export(interp, heap, process, exception)
+    export::export(interp, heap, process, failed)
 }
 
 #[test]
@@ -414,6 +414,7 @@ fn an_export_that_answers_a_retry_retries_the_attempt_and_the_next_one_delivers(
         reserve_failure: export::reserve_failure,
         export: retrying_export,
         reconstruct: export::reconstruct,
+        extract: transfer::extract,
     });
     RETRIES_LEFT.store(1, Ordering::SeqCst);
     EXPORTS.store(0, Ordering::SeqCst);
@@ -453,9 +454,9 @@ fn unarming_export(
     interp: &mut Interpreter,
     heap: &mut Heap,
     process: &mut Process,
-    exception: Oop,
+    failed: Failed,
 ) -> Result<Export, VmError> {
-    let answer = export::export(interp, heap, process, exception)?;
+    let answer = export::export(interp, heap, process, failed)?;
     REAL_EXPORTS.fetch_add(1, Ordering::SeqCst);
     let reserved = process.reserved_failure;
     let nil = interp.nil();
@@ -499,6 +500,7 @@ fn an_export_that_retries_leaves_the_reservation_unarmed() {
         reserve_failure: export::reserve_failure,
         export: unarming_export,
         reconstruct: export::reconstruct,
+        extract: transfer::extract,
     });
     UNARMED_RETRIES_LEFT.store(2, Ordering::SeqCst);
     ARMED_BY_AN_EXPORT.store(0, Ordering::SeqCst);

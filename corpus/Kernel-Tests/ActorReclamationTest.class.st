@@ -350,7 +350,7 @@ ActorReclamationTest >> testAReclaimedReferenceKeepsItsIdentityAndRefusesEverySe
 	self assert: envelope unit isSealed.
 	self assert: #keptBySender equals: (envelope root at: 1).
 	envelope unit unseal.
-	self assert: #(#alive) equals: (self entriesOf: log) asArray
+	self assert: #(#alive) asArray equals: (self entriesOf: log) asArray
 ]
 
 { #category : #tests }
@@ -377,7 +377,7 @@ ActorReclamationTest >> testAReclaimedActorsRegionStaysInaccessible [
 	self should: [ successor send: #receive:and: withArguments: root ] raise: OwnershipError.
 	successor send: #note: with: #ownState.
 	(successor request: #yourself) value.
-	self assert: #(#ownState) equals: (self entriesOf: log) asArray
+	self assert: #(#ownState) asArray equals: (self entriesOf: log) asArray
 ]
 
 { #category : #tests }

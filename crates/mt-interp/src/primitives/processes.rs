@@ -75,7 +75,8 @@ pub fn process_name(
 /// (`Interpreter::send_in`: the rest of the step that ended the attempt, a `Process.txn` a test
 /// set by hand) — under broader Level 0's chain too, whose record is no transaction's and which
 /// never sets `Process.txn` (ADR-028 B.6; the review of slice WS-L2.1, finding 2 and its N2: the
-/// chain mode runs `processName` through this column).
+/// chain mode runs `processName` through this column). A write-once rule is held to the same
+/// outside a transaction (§4.9.5).
 fn refuse_other_process(
     interp: &mut Interpreter,
     heap: &mut Heap,
@@ -84,7 +85,10 @@ fn refuse_other_process(
 ) -> Option<PrimResult> {
     let receiver = call.receiver(process);
     let in_attempt = process.txn.is_some() && process.attempt.is_some();
-    if !in_attempt || receiver == process.object || !is_process(interp, heap, receiver) {
+    if !(in_attempt || process.rule_restricts())
+        || receiver == process.object
+        || !is_process(interp, heap, receiver)
+    {
         return None;
     }
     process.stack.truncate(call.base - 1);
@@ -93,7 +97,7 @@ fn refuse_other_process(
             heap,
             process,
             crate::placeholders::global_names::TRANSACTION_EFFECT_ERROR,
-            "the name, priority or termination of another process inside a transaction: another execution's state, which joins no validation of the transaction (ADR-019 H.1)",
+            "the name, priority or termination of another process inside a transaction or the initialization rule of a write-once binding (§4.9.5): another execution's state, which joins no validation of the transaction (ADR-019 H.1)",
             mt_process::FaultCompletion::PushValue,
         ) {
             Some(step) => PrimResult::Control(step),
@@ -195,7 +199,9 @@ fn context_receiver_of(
 }
 
 /// `Context >> sender`: the next non-native frame below a live context (materialised on
-/// demand), the recorded sender for a dead one, `nil` at the bottom.
+/// demand), the recorded sender for a dead one, `nil` at the bottom. The entry method below the
+/// body of an operation's invocation is no activation of the child's: the body is its base
+/// (§28.1; `Interpreter::is_callback_entry`).
 pub fn context_sender(
     interp: &mut Interpreter,
     heap: &mut Heap,
@@ -211,6 +217,9 @@ pub fn context_sender(
     let Some(sender) = (0..index).rev().find(|&j| !process.frames[j].is_native()) else {
         return ret(interp.nil);
     };
+    if interp.is_callback_entry(heap, process, sender) {
+        return ret(interp.nil);
+    }
     let sender_ctx = interp.materialise(heap, process, sender)?;
     let ctx = call.receiver(process);
     // C.11 bookkeeping: the sender link of a live context, a runtime cache of the frame chain.
@@ -360,7 +369,7 @@ pub fn context_temp_at_put<M: Mode>(
     // Through the mode (ADR-019 C.3, C.11): with `Plain` the trusted store, inside an attempt the
     // undo entry first for a context older than the attempt.
     // ADR-037 F.3 (slice WS-Y2): the store in the mode's form, its off form testing nothing.
-    let stored = crate::runtime::rt_set_owned_slot_as::<_, M::Store>(
+    let stored = crate::runtime::rt_set_owned_slot::<_, M::Store>(
         &mut M::access(&mut process.attempt),
         &interp.authority,
         heap,

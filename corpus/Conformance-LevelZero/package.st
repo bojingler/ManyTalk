@@ -23,7 +23,7 @@ The rows:
 The rows that are not rows (F.6, K.3), each a class: Level0OperandTest (§25.2's operand kinds, one
 test each: the operation resolves a deferred operand before its effect), Level0BarrierTest (one
 test per row of E.1's barrier table: the operation resolves the live attempts first),
-Level0ProgressTest (§26: a thrashing workload, the helping path, one worker),
+Level0ProgressTest (§26: a thrashing workload, the helping path, one worker, a loop without end),
 Level0WorkloadTest (the differential form, F.2: a seeded Level0Workload's digest under the flag
 equal to its digest inside RuntimeDiagnostics withoutLevelZeroDo:, the flagged run having
 attempted) and Level0DiagnosticsTest (§21.6, §31; N.1, N.3: the levelZero record, a Level 0
@@ -31,7 +31,9 @@ attempt listed by attempts, withoutLevelZeroDo:) and, since slice WS-L1c, Level0
 library's hot paths — String >> , through the builder's primitives, SortedCollection >> add:,
 Bag >> add: — inside an accepted attempt) and, since slice WS-K72, Level0SharedCopyTest (a copy of
 a shared region's collection: basicIsShared a guard inside an attempt, the copy made inline inside
-its transaction). Level0Workload is the seeded value of F.3's
+its transaction), Level0ErrorTest (a fatal error of the continuation while an attempt lives:
+met again with none live, or never) and Level0WaitTest (a wait while an attempt lives: resolved
+before the process waits). Level0Workload is the seeded value of F.3's
 pure workloads, whose digest tools/level0_diff.py also compares between sessions (manytalk run
 under --reference without the flag, the oracle, against --level0 under either executor);
 Level0WorkloadRun the driver of one run, an ordinary object whose methods all run inline, sending

@@ -52,7 +52,7 @@ TesseraRequestsTest >> testARecordedRejectionIsSignalledAgainOnRetry [
 	| first again |
 	self on: root request: 'r1' send: #stock:count: with: { 'widget'. 1 }.
 	first := [ self on: root request: 'r2' send: #reserve:of: with: { 2. 'widget' } ] on: TesseraRejected do: [ :e | e return: { e reason. e detail } ].
-	self assert: first equals: { 1. #(#signal #Error 'not enough widget') }.
+	self assert: first equals: { 1. #(#signal #Error 'not enough widget') asArray }.
 	self on: root request: 'r3' send: #stock:count: with: { 'widget'. 5 }.
 	again := [ self on: root request: 'r2' send: #reserve:of: with: { 2. 'widget' } ] on: TesseraRejected do: [ :e | e return: e reason ].
 	self assert: again = 1 description: 'a recorded rejection is permanent (§1.4)'.
@@ -98,7 +98,7 @@ TesseraRequestsTest >> testASendToAStandInIsAStrictQuery [
 	self assert: (self on: root request: 'r1' send: #stock:count: with: { 'widget'. 5 }) equals: 5.
 	self assert: (root countOf: 'widget') equals: 5.
 	self assert: root sold equals: 0.
-	self assert: root labels equals: #('widget')
+	self assert: root labels equals: #('widget') asArray
 ]
 
 { #category : #tests }
@@ -145,7 +145,7 @@ TesseraRequestsTest >> testTheCodeIdentityNamesTheBlocksCode [
 	self assert: one first codeIdentity = (TesseraRecords digestOf: { 67. 'TesseraRequestsTest' utf8Encoded. false. 'twoBlocksCapturing:' utf8Encoded. method disassembly utf8Encoded. 1 }) description: 'H of the record 67'.
 	self assert: one first = again first description: 'one block with the same inputs: one value of kind 9'.
 	self deny: one first codeIdentity = other first codeIdentity description: 'another block of the method, another identity'.
-	self assert: one first inputs equals: #(7).
+	self assert: one first inputs equals: #(7) asArray.
 	self assert: (one at: 2) equals: { one first codeIdentity. #TesseraRequestsTest. false. #twoBlocksCapturing:. 1 }.
 	self assert: (TesseraCode blockFor: one first tesseraStructure locators: { one at: 2 }) equals: { method. 1 }.
 	self assert: (TesseraCode blockFor: one first tesseraStructure locators: { other at: 2 }) isNil description: 'a locator of another identity finds nothing'.
@@ -200,9 +200,9 @@ TesseraRequestsTest >> testPreconditionsAreEvaluatedBeforeTheOperation [
 	done := Tessera atomicOn: shop requestId: (session requestId: 'p1') provided: { [ (shop countOf: 'widget') > 0 ]. [ true ] } do: [ shop reserve: 1 of: 'widget' ].
 	self assert: done equals: 1.
 	refused := [ Tessera atomicOn: shop requestId: (session requestId: 'p2') provided: { [ true ]. [ (shop countOf: 'widget') > 5 ] } do: [ shop reserve: 1 of: 'widget' ] ] on: TesseraRejected do: [ :e | e return: { e reason. e detail } ].
-	self assert: refused equals: #(2 1).
+	self assert: refused equals: #(2 1) asArray.
 	failed := [ Tessera atomicOn: shop requestId: (session requestId: 'p3') provided: { [ shop noSuchQuery ] } do: [ shop reserve: 1 of: 'widget' ] ] on: TesseraRejected do: [ :e | e return: { e reason. e detail } ].
-	self assert: failed equals: #(1 #(#doesNotUnderstand #noSuchQuery)).
+	self assert: failed equals: { 1. #(#doesNotUnderstand #noSuchQuery) asArray }.
 	self assert: (shop countOf: 'widget') equals: 1
 ]
 
@@ -235,7 +235,7 @@ TesseraRequestsTest >> testDroppingATimelinesRoutesLeavesTheOthers [
 	self assert: (TesseraRouter unregisterTimeline: timeline) equals: 2.
 	self assert: (TesseraRouter homesOfTimeline: timeline) isEmpty.
 	self deny: (TesseraRouter routedTimelines includes: timeline).
-	self assert: (TesseraRouter homesOfTimeline: otherTimeline) equals: #(7).
+	self assert: (TesseraRouter homesOfTimeline: otherTimeline) equals: #(7) asArray.
 	self should: [ root countOf: 'widget' ] raise: TesseraUnavailable.
 	self assert: (TesseraRouter unregisterTimeline: otherTimeline) equals: 1
 ]
@@ -272,7 +272,7 @@ TesseraRequestsTest >> testWhatBreaksImmutabilityAbortsTheTurn [
 	| widget |
 	self on: root request: 'r1' send: #stock:count: with: { 'widget'. 5 }.
 	widget := root item: 'widget'.
-	self assert: (self rejectionOf: [ self on: root request: 'r2' send: #publishNewThenRestock: with: { 'catalog' } ]) equals: #(4 nil).
+	self assert: (self rejectionOf: [ self on: root request: 'r2' send: #publishNewThenRestock: with: { 'catalog' } ]) equals: #(4 nil) asArray.
 	self assert: (self rejectionOf: [ self on: root request: 'r3' send: #publishItem: with: { 'widget' } ]) equals: { 4. self referenceOf: widget }.
 	self assert: (self rejectionOf: [ self on: root request: 'r3' send: #publishItem: with: { 'widget' } ]) equals: { 4. self referenceOf: widget }.
 	self assert: (self rejectionOf: [ self on: root request: 'r4' send: #publishPairWith: with: { 'widget' } ]) equals: { 4. self referenceOf: widget }.
@@ -297,7 +297,7 @@ TesseraRequestsTest >> testDeeplyImmutableCopy [
 	self assert: copy count = 5 description: 'the copy is a value as of its turn'.
 	catalog := self on: root request: 'r4' send: #publishNew:count: with: { 'catalog'. 1 }.
 	shared := self on: root request: 'r5' send: #copyOfPair:with: with: { catalog. 'widget' }.
-	self assert: shared equals: #(true false true true 9)
+	self assert: shared equals: #(true false true true 9) asArray
 ]
 
 { #category : #tests }

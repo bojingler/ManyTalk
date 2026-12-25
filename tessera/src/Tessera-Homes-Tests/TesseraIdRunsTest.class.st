@@ -34,9 +34,9 @@ TesseraIdRunsTest >> testTheEdges [
 	self assert: one size equals: 1.
 	self assert: (one includes: 5).
 	self deny: (one includes: 4).
-	self assert: (TesseraIdRuns fromRuns: #(#(1 3) #(4 6) #(9 8))) tce equals: #(#(1 6)).
+	self assert: (TesseraIdRuns fromRuns: #(#(1 3) #(4 6) #(9 8))) tce equals: { #(1 6) asArray }.
 	self assert: (TesseraIdRuns fromRuns: #(#(7 9) #(1 2))) equals: (TesseraIdRuns fromRuns: #(#(1 2) #(7 9))).
-	self assert: ((TesseraIdRuns from: 1 to: 10) difference: one) tce equals: #(#(1 4) #(6 10)).
+	self assert: ((TesseraIdRuns from: 1 to: 10) difference: one) tce equals: { #(1 4) asArray. #(6 10) asArray }.
 	self assert: (one difference: one) isEmpty.
 	self assert: (TesseraIdRuns empty union: one) equals: one.
 	self assert: ((TesseraIdRuns from: 1 to: 10) includesAll: one).

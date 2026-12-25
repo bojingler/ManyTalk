@@ -34,7 +34,7 @@ TesseraWaitingTailTest >> testATailOfTenSecondsWhoseTickAtSevenAndAHalfStaysOuts
 	self assert: (length between: 10000000 and: 10500000) description: 'a tail of about 10 seconds'.
 	self assert: (span between: 3750000 and: 3760000) description: 'it samples at least 3.75 seconds'.
 	self assert: (c between: 2400000 and: 3000000) description: 'the tick at 7.5 seconds outstanding to the end'.
-	self assert: (self assertTails: { tail }) equals: #(1 0).
+	self assert: (self assertTails: { tail }) equals: #(1 0) asArray.
 	self assert: span * 2 < length description: 'half of L is not sampled, nor asserted'
 ]
 
@@ -49,6 +49,6 @@ TesseraWaitingTailTest >> testATailOfFourMinutesWhoseTickAtTwoMinutesStaysOutsta
 	self assert: (length between: 240000000 and: 240500000) description: 'a tail of about 240 seconds'.
 	self assert: (span between: 60000000 and: 60010000) description: 'it samples at least 60 seconds'.
 	self assert: (c between: 119900000 and: 121000000) description: 'the tick at 120 seconds outstanding to the end'.
-	self assert: (self assertTails: { tail }) equals: #(1 1).
+	self assert: (self assertTails: { tail }) equals: #(1 1) asArray.
 	self assert: span < (length - 60000000) description: 'L less one tick interval is not sampled, nor asserted'
 ]

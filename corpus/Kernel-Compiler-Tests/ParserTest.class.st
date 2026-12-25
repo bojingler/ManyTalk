@@ -171,16 +171,16 @@ ParserTest >> testMethodPatterns [
 	m := self method: 'foo ^ self'.
 	self assert: m selector equals: #foo.
 	self assert: m arguments isEmpty.
-	self assert: (Array with: m start with: m end) equals: #(0 10).
+	self assert: (Array with: m start with: m end) equals: #(0 10) asArray.
 	m := self method: '+ aNumber ^ 1'.
 	self assert: m selector equals: #+.
 	self assert: m arguments first name equals: #aNumber.
-	self assert: (Array with: m arguments first start with: m arguments first end) equals: #(2 9).
+	self assert: (Array with: m arguments first start with: m arguments first end) equals: #(2 9) asArray.
 	m := self method: '| aBoolean ^ true'.
-	self assert: (Array with: m selector with: m arguments size) equals: #(#| 1).
+	self assert: (Array with: m selector with: m arguments size) equals: #(#| 1) asArray.
 	m := self method: 'at: index put: value' , (String withAll: { Character cr. Character tab }) , '^ self'.
 	self assert: m selector equals: #at:put:.
-	self assert: (m arguments collect: [ :each | each name ]) equals: #(#index #value).
+	self assert: (m arguments collect: [ :each | each name ]) equals: #(#index #value) asArray.
 	self assert: (self methodError: '') mentions: 'method pattern expected'.
 	self assert: (self methodError: '3 foo') mentions: 'method pattern expected'.
 	self assert: (self methodError: 'foo: bar: baz') mentions: 'argument name expected'.
@@ -193,24 +193,24 @@ ParserTest >> testMethodPatterns [
 ParserTest >> testTemporariesAndPragmasInEitherOrder [
 	| var m |
 	m := self method: 'foo | a b | <primitive: 60> <foo> ^ a'.
-	self assert: (m temporaries collect: [ :each | each name ]) equals: #(#a #b).
+	self assert: (m temporaries collect: [ :each | each name ]) equals: #(#a #b) asArray.
 	self assert: m pragmas size equals: 2.
 	self assert: m pragmas first selector equals: #primitive:.
-	self assert: (m pragmas first arguments collect: [ :each | each printString ]) equals: #('60').
+	self assert: (m pragmas first arguments collect: [ :each | each printString ]) equals: #('60') asArray.
 	self assert: (m pragmas first sourceIn: 'foo | a b | <primitive: 60> <foo> ^ a') equals: '<primitive: 60>'.
 	self assert: (m pragmas at: 2) selector equals: #foo.
 	self assert: (m pragmas at: 2) arguments isEmpty.
 	m := self method: 'foo <primitive: ''name'' module: ''m'' error: ec> | x | ^ x'.
 	self assert: m pragmas first selector equals: #primitive:module:error:.
-	self assert: (m pragmas first arguments collect: [ :each | each printString ]) equals: #('''name''' '''m''' '#ec').
-	self assert: (m pragmas first arguments collect: [ :each | each kind ]) equals: #(#string #string #symbol).
+	self assert: (m pragmas first arguments collect: [ :each | each printString ]) equals: #('''name''' '''m''' '#ec') asArray.
+	self assert: (m pragmas first arguments collect: [ :each | each kind ]) equals: #(#string #string #symbol) asArray.
 	self assert: m temporaries first name equals: #x.
 	m := self method: 'foo <foo: #(a b) bar: -1> < + 3> <x: true y: nil z: $a w: #[1]> ^ nil'.
-	self assert: (m pragmas first arguments first elements collect: [ :each | each value ]) equals: #(#a #b).
+	self assert: (m pragmas first arguments first elements collect: [ :each | each value ]) equals: #(#a #b) asArray.
 	self assert: (m pragmas first arguments at: 2) value equals: -1.
 	self assert: (m pragmas at: 2) selector equals: #+.
 	self assert: (m pragmas at: 2) arguments first value equals: 3.
-	self assert: ((m pragmas at: 3) arguments collect: [ :each | each kind ]) equals: #(#true #nil #character #byteArray).
+	self assert: ((m pragmas at: 3) arguments collect: [ :each | each kind ]) equals: #(#true #nil #character #byteArray) asArray.
 	self assert: ((m pragmas at: 3) arguments at: 4) value equals: #[1].
 	m := self method: 'foo || ^ 1'.
 	self assert: m temporaries isEmpty.
@@ -229,28 +229,28 @@ ParserTest >> testTemporariesAndPragmasInEitherOrder [
 { #category : #tests }
 ParserTest >> testTemporariesDeclarationForms [
 	| var block doit |
-	self assert: (self temporariesOf: 'foo | a b | ^ a') equals: #('a' 'b').
-	self assert: (self temporariesOf: 'foo | var a | ^ a') equals: #('var a').
-	self assert: (self temporariesOf: 'foo | count := 0  var total  item | ^ item') equals: #('count := 0' 'var total' 'item').
+	self assert: (self temporariesOf: 'foo | a b | ^ a') equals: #('a' 'b') asArray.
+	self assert: (self temporariesOf: 'foo | var a | ^ a') equals: #('var a') asArray.
+	self assert: (self temporariesOf: 'foo | count := 0  var total  item | ^ item') equals: #('count := 0' 'var total' 'item') asArray.
 	self assert: (self temporariesOf: 'foo | a := -1 b := 1.5 c := $x d := ''it''''s'' e := #sym f := #(1 2) g := #[3] h := nil | ^ a')
-		equals: #('a := -1' 'b := 1.5' 'c := $x' 'd := ''it''s''' 'e := #sym' 'f := #(2)' 'g := #[1]' 'h := nil').
-	self assert: (self temporariesOf: 'foo | a := x b := self c := thisContext | ^ a') equals: #('a := x' 'b := self' 'c := thisContext').
+		equals: #('a := -1' 'b := 1.5' 'c := $x' 'd := ''it''s''' 'e := #sym' 'f := #(2)' 'g := #[1]' 'h := nil') asArray.
+	self assert: (self temporariesOf: 'foo | a := x b := self c := thisContext | ^ a') equals: #('a := x' 'b := self' 'c := thisContext') asArray.
 	self assert: (self temporariesOf: 'foo | a := [ :e | e ] b := { 1. 2 } c := (x foo: 1) d := (1 + 2) | ^ a')
-		equals: #('a := [1 args, 0 temps, 1 stmts]' 'b := {2}' 'c := (x foo: 1)' 'd := (1 + 2)').
-	self assert: (self temporariesOf: 'foo | var | ^ var') equals: #('var').
-	self assert: (self temporariesOf: 'foo | var := 3 | ^ var') equals: #('var := 3').
-	self assert: (self temporariesOf: 'foo | var var | ^ var') equals: #('var var').
-	self assert: (self temporariesOf: 'foo | x var | ^ x') equals: #('x' 'var').
-	self assert: (self temporariesOf: 'foo | x := self foo | ^ x') equals: #('x := self' 'foo').
-	self assert: (self temporariesOf: 'foo | x := 3 var y z := y | ^ x') equals: #('x := 3' 'var y' 'z := y').
+		equals: #('a := [1 args, 0 temps, 1 stmts]' 'b := {2}' 'c := (x foo: 1)' 'd := (1 + 2)') asArray.
+	self assert: (self temporariesOf: 'foo | var | ^ var') equals: #('var') asArray.
+	self assert: (self temporariesOf: 'foo | var := 3 | ^ var') equals: #('var := 3') asArray.
+	self assert: (self temporariesOf: 'foo | var var | ^ var') equals: #('var var') asArray.
+	self assert: (self temporariesOf: 'foo | x var | ^ x') equals: #('x' 'var') asArray.
+	self assert: (self temporariesOf: 'foo | x := self foo | ^ x') equals: #('x := self' 'foo') asArray.
+	self assert: (self temporariesOf: 'foo | x := 3 var y z := y | ^ x') equals: #('x := 3' 'var y' 'z := y') asArray.
 	self assert: (self render: 'var := var foo') equals: '(var := (var foo))'.
 	block := self expression: '[ :a | | b := a var c | c := b. c ]'.
-	self assert: (block temporaries collect: [ :each | each printString ]) equals: #('b := a' 'var c').
-	self assert: (block temporaries collect: [ :each | each form ]) equals: #(#initialised #cell).
+	self assert: (block temporaries collect: [ :each | each printString ]) equals: #('b := a' 'var c') asArray.
+	self assert: (block temporaries collect: [ :each | each form ]) equals: #(#initialised #cell) asArray.
 	block := self expression: '[ :a || b := (a + 1) | b ]'.
-	self assert: (block temporaries collect: [ :each | each printString ]) equals: #('b := (a + 1)').
+	self assert: (block temporaries collect: [ :each | each printString ]) equals: #('b := (a + 1)') asArray.
 	doit := Parser parseDoIt: '| x := 3 var y | y := x. y + 1'.
-	self assert: (doit temporaries collect: [ :each | each printString ]) equals: #('x := 3' 'var y').
+	self assert: (doit temporaries collect: [ :each | each printString ]) equals: #('x := 3' 'var y') asArray.
 	self assert: doit statements size equals: 2.
 	self assert: (self method: 'foo | a | ^ a') temporaries first form equals: #binding
 ]
@@ -324,7 +324,7 @@ ParserTest >> testNegativeNumbersVersusBinaryMinus [
 	self assert: (self literal: '-3s2') kind equals: #scaledDecimal.
 	self assert: (self literal: '-3s2') scale equals: 2.
 	e := self expression: '-42'.
-	self assert: (Array with: e start with: e end) equals: #(0 3).
+	self assert: (Array with: e start with: e end) equals: #(0 3) asArray.
 	self assert: e value equals: -42.
 	self assert: (self expressionError: '- 4') mentions: 'expression expected'.
 	self assert: (self expressionError: '3 - - 4') mentions: 'expression expected'.
@@ -379,7 +379,7 @@ ParserTest >> testLiteralArraysFollowSmalltalk80Rules [
 	| var array |
 	array := self literal: '#(1 $a ''x'' foo #bar (1 2) #(3) true false nil #[1 2] foo: at:put: a:b + -5 1.5)'.
 	self assert: (array elements collect: [ :each | each printString ])
-		equals: #('1' '$a' '''x''' '#foo' '#bar' '#(2)' '#(1)' 'true' 'false' 'nil' '#[2]' '#foo:' '#at:put:' '#a:b' '#+' '-5' '1.5').
+		equals: #('1' '$a' '''x''' '#foo' '#bar' '#(2)' '#(1)' 'true' 'false' 'nil' '#[2]' '#foo:' '#at:put:' '#a:b' '#+' '-5' '1.5') asArray.
 	self assert: (array elements at: 6) literalValue equals: #(1 2).
 	self assert: array literalValue equals: #(1 $a 'x' #foo #bar #(1 2) #(3) true false nil #[1 2] #foo: #at:put: #a:b #+ -5 1.5).
 	array := self literal: '#(((1)) ())'.
@@ -387,7 +387,7 @@ ParserTest >> testLiteralArraysFollowSmalltalk80Rules [
 	self assert: (self literal: '#(1 - 2)') literalValue equals: #(1 #- 2).
 	self assert: (self literal: '#( double x; double y; )') literalValue equals: #(double x ; double y ;).
 	self assert: (self literal: '#(. ^ : := [ ] { })') literalValue equals: #(. ^ : := [ ] { }).
-	self assert: ((self literal: '#(. ^ : := [ ] { })') literalValue collect: [ :each | each asString ]) equals: #('.' '^' ':' ':=' '[' ']' '{' '}').
+	self assert: ((self literal: '#(. ^ : := [ ] { })') literalValue collect: [ :each | each asString ]) equals: #('.' '^' ':' ':=' '[' ']' '{' '}') asArray.
 	self assert: (self expressionError: '#(1 2') mentions: ''')'' expected to close literal array'.
 	self assert: (self expressionError: '#(1 ''x') mentions: 'unterminated string'
 ]
@@ -421,7 +421,7 @@ ParserTest >> testQuotedLiteralsAreDecodedFromTheBytes [
 	self assert: (self literal: (self quoted: '##QaQQQ')) value equals: #'a'''.
 	self assert: (self literal: '#éa:b:') value equals: (String withAll: { e. $a. $:. $b. $: }) asSymbol.
 	self assert: (self literal: (self quoted: '#(QéQQQ #Q€Q é)')) literalValue
-		equals: { String withAll: { e. $' }. (String with: euro) asSymbol. (String with: e) asSymbol }.
+		equals: { String withAll: { e. $' }. (String with: euro) asSymbol. (String with: e) asSymbol } asLiteralArray.
 	long := self class literalText: 8192 first: e.
 	self assert: (self literal: (StringBuilder new nextPut: $'; nextPutAll: (long at: 1); nextPut: $'; contents)) value asByteArray
 		equals: (long at: 2) asByteArray.
@@ -459,10 +459,10 @@ ParserTest >> testLongLiteralsParseInTimeLinearInTheirLength [
 ParserTest >> testBlocks [
 	| block |
 	block := self expression: '[ :a :b | | t | t := a + b. t ]'.
-	self assert: (block arguments collect: [ :each | each name ]) equals: #(#a #b).
+	self assert: (block arguments collect: [ :each | each name ]) equals: #(#a #b) asArray.
 	self assert: block temporaries first name equals: #t.
 	self assert: block statements size equals: 2.
-	self assert: (Array with: block start with: block end) equals: #(0 31).
+	self assert: (Array with: block start with: block end) equals: #(0 31) asArray.
 	self assert: (self render: '[]') equals: '[0 args, 0 temps, 0 stmts]'.
 	self assert: (self render: '[ | t | ]') equals: '[0 args, 1 temps, 0 stmts]'.
 	self assert: (self render: '[:x]') equals: '[1 args, 0 temps, 0 stmts]'.
@@ -495,7 +495,7 @@ ParserTest >> testCascades [
 	self assert: e messages first isCascadeMessage.
 	self assert: ((e messages at: 2) sourceIn: source) equals: 'baz'.
 	self assert: (e messages at: 2) kind equals: #unary.
-	self assert: (Array with: e start with: e end) equals: #(0 20).
+	self assert: (Array with: e start with: e end) equals: #(0 20) asArray.
 	self assert: (self expression: 'super foo; bar') isSuperSend.
 	self assert: (self expressionError: '3; foo') mentions: 'cascade receiver must be a message send'.
 	self assert: (self expressionError: 'x; foo') mentions: 'cascade receiver must be a message send'.
@@ -516,7 +516,7 @@ ParserTest >> testStatementsReturnsAndDoits [
 	doit := Parser parseDoIt: '| x | x := 3. x + 4.'.
 	self assert: doit temporaries first name equals: #x.
 	self assert: doit statements size equals: 2.
-	self assert: (Array with: doit start with: doit end) equals: #(0 20).
+	self assert: (Array with: doit start with: doit end) equals: #(0 20) asArray.
 	self assert: (Parser parseDoIt: '') statements isEmpty.
 	self assert: (Parser parseDoIt: '"only a comment"') statements isEmpty.
 	self assert: (Parser parseDoIt: '"only a comment"') comments size equals: 1.
@@ -546,7 +546,7 @@ ParserTest >> testAssignmentTargets [
 	self assert: (self render: 'x:=3') equals: '(x := 3)'.
 	error := self expressionError: '3 := 4'.
 	self assert: error mentions: 'invalid assignment target'.
-	self assert: (Array with: error start with: error end) equals: #(0 1).
+	self assert: (Array with: error start with: error end) equals: #(0 1) asArray.
 	self assert: (self expressionError: 'nil := 4') mentions: 'cannot assign to reserved word ''nil'''.
 	self assert: (self expressionError: 'x foo := 4') mentions: 'invalid assignment target'.
 	self assert: (self expressionError: 'self := 4') mentions: 'cannot assign to reserved word ''self'''.
@@ -562,7 +562,7 @@ ParserTest >> testBraceArrays [
 	self assert: (self render: '{1. 2 + 3. x foo: 4.}') equals: '{3}'.
 	self assert: (self render: '{1. {2}}') equals: '{2}'.
 	e := self expression: '{ 1 . 2 }'.
-	self assert: (Array with: e start with: e end) equals: #(0 9).
+	self assert: (Array with: e start with: e end) equals: #(0 9) asArray.
 	self assert: (self expressionError: '{1') mentions: '''}'' expected to close brace array'.
 	self assert: (self expressionError: '{1 2}') mentions: 'expected ''.'' or ''}'' after statement'.
 	self assert: ((self expression: '{ 1. ^ 2 }') elements at: 2) isReturnNode
@@ -581,7 +581,7 @@ ParserTest >> testCommentsInOddPlaces [
 	self assert: m pragmas size equals: 1.
 	self assert: (Array with: m start with: m end) equals: (Array with: 0 with: source size - 6).
 	e := self expression: '#(1 "two" 3) "c"'.
-	self assert: (Array with: e start with: e end) equals: #(0 12).
+	self assert: (Array with: e start with: e end) equals: #(0 12) asArray.
 	self assert: (self methodError: 'foo "unterminated') mentions: 'unterminated comment'
 ]
 
@@ -589,11 +589,11 @@ ParserTest >> testCommentsInOddPlaces [
 ParserTest >> testParenthesisedSpansIncludeTheParentheses [
 	| var e |
 	e := self expression: '(x)'.
-	self assert: (Array with: e start with: e end) equals: #(0 3).
+	self assert: (Array with: e start with: e end) equals: #(0 3) asArray.
 	self assert: e isVariableNode.
 	e := self expression: '(a + b) * c'.
-	self assert: (Array with: e receiver start with: e receiver end) equals: #(0 7).
-	self assert: (Array with: e start with: e end) equals: #(0 11)
+	self assert: (Array with: e receiver start with: e receiver end) equals: #(0 7) asArray.
+	self assert: (Array with: e start with: e end) equals: #(0 11) asArray
 ]
 
 { #category : #tests }
@@ -601,10 +601,10 @@ ParserTest >> testErrorsCarryUsefulPositions [
 	| source var error |
 	source := 'foo' , (String withAll: { Character cr. Character tab }) , '| a |' , (String withAll: { Character cr. Character tab }) , 'a := [ :x | x + ].' , (String withAll: { Character cr. Character tab }) , '^ a'.
 	error := self methodError: source.
-	self assert: (Array with: error line with: error column) equals: #(3 18).
+	self assert: (Array with: error line with: error column) equals: #(3 18) asArray.
 	self assert: (error messageText beginsWith: '3:18: expression expected, found '']''') description: error messageText.
 	error := self expressionError: 'x foo: ''unterminated'.
-	self assert: (Array with: error start with: error end) equals: #(7 20).
+	self assert: (Array with: error start with: error end) equals: #(7 20) asArray.
 	self assert: error kind equals: #syntax.
 	self assert: error isSyntax.
 	self assert: (self render: 'x != y') equals: '(x != y)'
@@ -618,7 +618,7 @@ ParserTest >> testLexicalErrorInTheLookaheadIsReportedWhenReached [
 	self assert: error mentions: 'unterminated string literal'.
 	error := self methodError: 'foo "unterminated'.
 	self assert: error mentions: 'unterminated comment'.
-	self assert: (Array with: error start with: error end) equals: #(4 17)
+	self assert: (Array with: error start with: error end) equals: #(4 17) asArray
 ]
 
 { #category : #tests }
@@ -636,7 +636,7 @@ ParserTest >> testFullMethodShape [
 	self assert: m source equals: source.
 	send := m statements at: 2.
 	self assert: send isSendNode.
-	self assert: (Array with: send kind with: send selector with: send arguments size) equals: #(#keyword #ifTrue: 1).
+	self assert: (Array with: send kind with: send selector with: send arguments size) equals: #(#keyword #ifTrue: 1) asArray.
 	self assert: m primitivePragma selector equals: #primitive:.
 	self assert: m body isSequenceNode.
 	self assert: (m printString beginsWith: 'method between:and: min max')

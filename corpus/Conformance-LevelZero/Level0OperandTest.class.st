@@ -1,7 +1,7 @@
 "§25.2's operand coverage (spec §25.2: 'receivers, arguments, identity comparisons, primitive
 operands, collection elements, and reflection'; 'receiver interception alone is insufficient';
 ADR-022 D.3, F.6, K.3): one test per kind of operand a deferred reference may meet — a receiver,
-an argument, a primitive operand, ==, identityHash, a store into an instance variable, an
+an argument, a primitive operand, ==, = and ~=, identityHash, a store into an instance variable, an
 outer-temporary store, a block capture, a return, a non-local return, thisContext, printOn:, a
 conditional jump and, since slice WS-K90, == nil and an inlined ifNil:ifNotNil:. Each runs a class-side body in a task named for its role (Level0Case >>
 run:as:): between its two notes the body issues a pure send, whose result is a deferred reference,
@@ -81,13 +81,27 @@ Level0OperandTest class >> identityAs: aRole [
 ]
 
 { #category : #bodies }
+Level0OperandTest class >> equalityAs: aRole [
+	"= and ~= on either side of a deferred value, and ~= between a deferred identity result and an
+	equal Array, which the Array's own = decides."
+	| ending sum other digits answer |
+	ending := self begin: aRole.
+	sum := Level0Fixture sumTo: 100.
+	answer := sum ~= 5051 and: [ sum = 5050 ].
+	other := Level0Fixture sumTo: 101.
+	digits := Level0Fixture digitsOf: 5050.
+	self end: ending.
+	^ answer and: [ 5151 = other and: [ (digits ~= { 5. 0. 5. 0 }) not and: [ digits ~= 5050 ] ] ]
+]
+
+{ #category : #bodies }
 Level0OperandTest class >> identityHashAs: aRole [
 	| ending digits hash answer |
 	ending := self begin: aRole.
 	digits := Level0Fixture digitsOf: 5050.
 	hash := digits identityHash.
 	self end: ending.
-	answer := hash = digits identityHash and: [ digits = #(5 0 5 0) ].
+	answer := hash = digits identityHash and: [ digits = #(5 0 5 0) asArray ].
 	^ answer
 ]
 
@@ -234,6 +248,13 @@ Level0OperandTest >> testAnIdentityComparisonIsResolvedFirst [
 	"§25.2 'identity comparisons' (ADR-022 D.3): sum == 5050 compares the value, not the deferred
 	word, and answers true."
 	self assert: (self resolvedAnswerOf: #identityAs: as: 'operand04')
+]
+
+{ #category : #tests }
+Level0OperandTest >> testAnEqualityIsResolvedFirst [
+	"§25.2 'identity comparisons', §1.7.4: the runtime decides = and ~= by the branches of the
+	values compared, never by a deferred word, which has none."
+	self assert: (self resolvedAnswerOf: #equalityAs: as: 'operand16')
 ]
 
 { #category : #tests }

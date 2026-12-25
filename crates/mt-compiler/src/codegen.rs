@@ -117,9 +117,9 @@ type Result<T> = std::result::Result<T, CompileError>;
 /// as its value (ADR-021 F.1): `Current value: x during: [ ... ]` binds an extent.
 const DYNAMIC_EXTENT_SELECTOR: &str = "value:during:";
 
-/// The selectors only `Object` defines (the administrator's decision D190): the runtime answers
-/// both before any lookup ([`PolicyRule::IdentityDefinition`]).
-const IDENTITY_SELECTORS: [&str; 2] = ["==", "~~"];
+/// The protected selectors of every class (§1.7.4): operations of the runtime, which answers each
+/// before any lookup, and the methods of no class ([`PolicyRule::IdentityDefinition`]).
+const PROTECTED_SELECTORS: [&str; 4] = ["==", "~~", "~=", "identityHash"];
 
 /// Slots and literals are addressed with `u16` operands.
 const MAX_SLOTS: usize = u16::MAX as usize;
@@ -419,21 +419,23 @@ impl<'a> Compiler<'a> {
         Ok(method)
     }
 
-    /// The administrator's decision D190: `==` and `~~` are the runtime's identity, answered
-    /// before any lookup for every receiver, so a method of either selector is refused in every
-    /// class but `Object` — a metaclass, `Object class` among them, included —, before anything
-    /// else of the method is looked at, at the pattern's span (`Kernel-Compiler`'s
-    /// `CodeGenerator >> checkIdentityDefinition:` refuses it alike).
+    /// §1.7.4: `==`, `~~`, `~=` and `identityHash` are operations of the runtime, answered before
+    /// any lookup for every receiver, so a method of one of them is refused in every class —
+    /// `Object` and the metaclasses included —, before anything else of the method is looked at, at
+    /// the pattern's span (`Kernel-Compiler`'s `CodeGenerator >> checkIdentityDefinition:` refuses
+    /// it alike). `=` and `hash` of a class of the value branch are refused where the branch is
+    /// known: by the boot planner and by the method installation.
     fn check_identity_definition(&self, node: &MethodNode) -> Result<()> {
-        if !IDENTITY_SELECTORS.contains(&node.selector.as_str()) || self.class_name == "Object" {
+        if !PROTECTED_SELECTORS.contains(&node.selector.as_str()) {
             return Ok(());
         }
-        let end = node.arguments.last().map_or(node.span.end, |a| a.span.end);
+        let selector_end = node.span.start + node.selector.len();
+        let end = node.arguments.last().map_or(selector_end, |a| a.span.end);
         Err(CompileError::policy(
             PolicyRule::IdentityDefinition,
             format!(
-                "{} cannot be defined in {}: == and ~~ are the runtime's identity, answered \
-                 before any lookup, and only Object defines them (D190)",
+                "{} cannot be defined in {}: ==, ~~, ~= and identityHash are operations of the \
+                 runtime, answered before any lookup, and no class defines them (§1.7.4)",
                 node.selector, self.class_name
             ),
             Span {

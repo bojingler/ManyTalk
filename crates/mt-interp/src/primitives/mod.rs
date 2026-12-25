@@ -19,10 +19,9 @@
 //! each the `InAttempt` instantiation of a function generic over `transactions::Mode` (C.5); since
 //! WS-T1.2 the facilities' `sharedAt` and `sharedAtPut` (TL2); since WS-T1.3 the observations
 //! `processName`, `processPriority` and `processIsTerminated`, which refuse another process
-//! (H.1), `exceptionOuter`, which refuses an exception handled below the boundary (L.1), and
-//! `mt-tx`'s `afterCommit`, which registers inside an attempt (H.4); on the branch TESSERA the
-//! bulk replace of a `ByteBuffer`'s bytes, `byteBufferReplaceFrom` (ADR-T01 F row H11), a store
-//! as the builder's appends are.
+//! (H.1), and `mt-tx`'s `afterCommit`, which registers inside an attempt (H.4); on the branch
+//! TESSERA the bulk replace of a `ByteBuffer`'s bytes, `byteBufferReplaceFrom` (ADR-T01 F row H11),
+//! a store as the builder's appends are.
 //!
 //! **The effect gate** (H.1; slice WS-T1.3): `Interpreter::send_in::<InAttempt>` refuses a
 //! `Forbidden` or `Staged` row with `TransactionEffectError` before its function runs, whatever
@@ -64,6 +63,9 @@ use mt_process::{FaultCompletion, Process, WaitReason};
 use crate::transactions::{InAttempt, PlainLowLatency, Speculative};
 use crate::{Interpreter, Step, VmError};
 
+/// The attempt function of `leaseTemporaryFootprints` (ADR-020 H.5, O; slice WS-A10.2): temporary
+/// footprints over the transaction's own leases.
+pub use ownership::lease_temporary_footprints_in_attempt;
 /// The read-only record of the diagnostics primitives (tag 1, immediates and Symbols), shared
 /// with restricted Level 0's `level0Stats` (`crate::level0`, ADR-022 N.1).
 pub(crate) use ownership::read_only_record;
@@ -83,9 +85,6 @@ pub use ownership::{
     footprint_release, lease_return, lease_state, lease_temporary_footprints, leases_snapshot,
     region_grants, region_whole_footprint, shared_storage_footprint,
 };
-/// Their attempt functions (ADR-020 H.5, H.7, O; slice WS-A10.2): a member's deferred return of
-/// a transaction-local lease, and temporary footprints over the transaction's own leases.
-pub use ownership::{lease_return_in_attempt, lease_temporary_footprints_in_attempt};
 /// The shared-region primitives of transactions' milestone (ADR-019 J, O), implemented beside
 /// the ownership primitives and registered by `mt-facilities`: declared by slice M5.0, filled by
 /// WS-A9.4 (§4.14.5: creation with its manager, the manager's control).
@@ -417,7 +416,8 @@ pub enum EscapeClass {
     /// call in Rust memory but its own process's record — an oop kept as an untraced key, an
     /// address in a cache, counts as a kept reference —, and holds one across an allocation
     /// inside the call only in a root a local collection reads (its process, the interpreter's
-    /// `scratch`, `pinned` — the facilities' `Pins` — or `parked`; ADR-037 D.2 as amended), since
+    /// `scratch`, `pinned` — the facilities' `Pins` —, `exported` or `parked`; ADR-037 D.2 as
+    /// amended), since
     /// a local collection may run at that allocation (D.1); hands none to another process or
     /// domain but through the store site or the boundary engine (both of which escape a local
     /// value, ADR-037 C.3, C.4); and re-enters Smalltalk only by frames of its own process. Its
@@ -599,17 +599,11 @@ pub fn not_implemented(
 /// The table, in `corpus/PRIMITIVES.md` order, followed by the `Web-*` host primitives.
 pub static PRIMITIVES: &[PrimitiveEntry] = &[
     // Objects and reflection
-    entry("identityEqual", E::Pure, objects::identity_equal)
-        .speculative(objects::identity_equal)
-        .safe(),
     entry("semanticEqual", E::Pure, objects::semantic_equal)
         .speculative(objects::semantic_equal)
         .safe(),
     entry("semanticHash", E::Pure, objects::semantic_hash)
         .speculative(objects::semantic_hash)
-        .safe(),
-    entry("identityHash", E::Pure, objects::identity_hash)
-        .speculative(objects::identity_hash)
         .safe(),
     entry("objectClass", E::ImmutableRead, objects::object_class)
         .speculative(objects::object_class)
@@ -1214,14 +1208,11 @@ pub static PRIMITIVES: &[PrimitiveEntry] = &[
         E::ProcessState,
         exceptions::exception_resume,
     ),
-    // Inside an attempt `outer` (and `pass`) of an exception handled below the boundary is
-    // refused (ADR-019 L.1).
     entry(
         "exceptionOuter",
         E::Unclassified,
         exceptions::exception_outer,
-    )
-    .in_attempt(exceptions::exception_outer_in_attempt),
+    ),
     entry(
         "unhandledException",
         E::External,
@@ -1762,6 +1753,65 @@ pub static PRIMITIVES: &[PrimitiveEntry] = &[
         ownership::allocation_domain_admits,
     )
     .safe(),
+    // The rule of a write-once binding (§4.9.4, §4.9.5; ADR-021 F.1's amendment). Last, so that no
+    // other primitive's index moves.
+    entry(
+        "writeOnceRuleValue",
+        E::ProcessState,
+        crate::rules::prim_write_once_rule_value,
+    ),
+    entry(
+        "effectsRestricted",
+        E::ProcessState,
+        crate::rules::prim_effects_restricted,
+    ),
+    // The rule of a process-local binding (§6.4), after the last row for the same reason.
+    entry(
+        "processLocalRuleValue",
+        E::ProcessState,
+        crate::rules::prim_process_local_rule_value,
+    ),
+    // Restarts (§5.5; ADR-040 G), last so that no other primitive's index moves. The marker is the
+    // interpreter's, as the other two.
+    PrimitiveEntry::placeholder("restartMarker", E::Pure),
+    entry(
+        "exceptionRestarts",
+        E::ProcessState,
+        exceptions::exception_restarts,
+    ),
+    entry("restartInvoke", E::ProcessState, exceptions::restart_invoke),
+    entry("exceptionPass", E::ProcessState, exceptions::exception_pass),
+    entry(
+        "exceptionAnswer",
+        E::ProcessState,
+        exceptions::exception_answer,
+    ),
+    // The declaration of a restart that may be offered (§19.12.2; ADR-041 D).
+    entry(
+        "restartDeclaration",
+        E::ManagedReadWrite,
+        exceptions::restart_declaration,
+    ),
+    // Answer plans (§19.12.6; ADR-041 M). The marker is the interpreter's, as the others.
+    PrimitiveEntry::placeholder("planMarker", E::Pure),
+    entry(
+        "answerPlanMake",
+        E::ManagedReadWrite,
+        crate::answer_plans::answer_plan_make,
+    ),
+    // Whether an exception is a reconstruction (§18.3, §5.5.5; ADR-040 G).
+    entry(
+        "exceptionIsResumable",
+        E::ImmutableRead,
+        exceptions::exception_is_resumable,
+    )
+    .safe(),
+    // The handling of an offer (§19.12.9; ADR-041 J.2). The marker is the interpreter's.
+    PrimitiveEntry::placeholder("deliveryMarker", E::Pure),
+    // The nearest Float of a Fraction or a ScaledDecimal, appended so that no row's index moves.
+    entry("numberAsFloat", E::Pure, numbers::number_as_float)
+        .speculative(numbers::number_as_float)
+        .safe(),
 ];
 
 /// The primitive registry of one interpreter (ADR-011 C.4): the tables in order, every name
@@ -1990,6 +2040,10 @@ pub fn lookup(name: &[u8]) -> Option<u16> {
 /// a grant of a position preceding it, so the primitive parks for the candidate's turn, its
 /// receiver and arguments in place, and is issued again after its promotion
 /// (`Interpreter::park_for_turn`).
+///
+/// Nor is `AccessFault::HeldBack` (§16.8.2; [`crate::progress`]): a transaction that conflicts keep
+/// discarding holds the write back, so the primitive parks for the end of its pause and is issued
+/// again (`Interpreter::park_held_back`).
 pub(crate) fn fault(
     interp: &mut Interpreter,
     heap: &mut Heap,
@@ -2002,6 +2056,9 @@ pub(crate) fn fault(
     }
     if fault == AccessFault::Turn {
         return interp.park_for_turn(process);
+    }
+    if let AccessFault::HeldBack(mark) = fault {
+        return interp.park_held_back(process, mark);
     }
     // ADR-028 B.5 (slice WS-L2.1): inside broader Level 0's chain a refusal meant for a
     // transaction and a read that could not be made consistent are barriers, never signalled: the
@@ -2374,9 +2431,10 @@ mod tests {
             };
             assert_eq!(L0Class::of_entry(entry), expected, "{}", entry.name);
         }
-        // 70 since WS-L1.1; slice WS-K76's three reads of the globals and the class list; on the
-        // branch TESSERA, H9's two, H6's one and H11's two.
-        assert_eq!(with_column, 79, "the third column of the kernel table");
+        // 70 since WS-L1.1; slice WS-K76's three reads of the globals and the class list; without
+        // `identityEqual` and `identityHash`, which the runtime answers itself (§1.7.4); and
+        // `numberAsFloat`; on the branch TESSERA, H9's two, H6's one, H11's two and H8's one.
+        assert_eq!(with_column, 78, "the third column of the kernel table");
         let object_id = PRIMITIVES
             .iter()
             .find(|e| e.name == "objectId")
@@ -2411,7 +2469,7 @@ mod tests {
             };
             assert_eq!(L0Class::of(effect), expected, "{effect:?}");
         }
-        let with_column = PrimitiveEntry::new("identityEqual", E::Pure, not_implemented)
+        let with_column = PrimitiveEntry::new("semanticEqual", E::Pure, not_implemented)
             .speculative(not_implemented);
         assert_eq!(L0Class::of_entry(&with_column), L0Class::Admitted);
         let object_id = PrimitiveEntry::new("objectId", E::ImmutableRead, not_implemented)
@@ -2495,15 +2553,24 @@ mod tests {
             (E::Pure, TxClass::Transactional, false)
         );
         assert!(placeholder.fun_in_attempt.is_none() && placeholder.fun_speculative.is_none());
-        // The kernel table's placeholders are the two exception markers, which the interpreter
+        // The kernel table's placeholders are the five exception markers, which the interpreter
         // resolves itself (`send::resolve_primitive`).
         let placeholders: Vec<&str> = PRIMITIVES
             .iter()
             .filter(|e| !e.implemented)
             .map(|e| e.name)
             .collect();
-        assert_eq!(placeholders, ["handlerMarker", "unwindMarker"]);
-        assert_eq!(implemented_count(), PRIMITIVES.len() - 2);
+        assert_eq!(
+            placeholders,
+            [
+                "handlerMarker",
+                "unwindMarker",
+                "restartMarker",
+                "planMarker",
+                "deliveryMarker"
+            ]
+        );
+        assert_eq!(implemented_count(), PRIMITIVES.len() - 5);
         #[cfg(target_pointer_width = "64")]
         assert_eq!(
             std::mem::size_of::<PrimitiveEntry>(),
@@ -2616,7 +2683,13 @@ mod tests {
         // reading (ADR-019 N, ADR-036 as amended); slice WS-LS1's `lowSpaceStats`, the heap's
         // low-space levels (ADR-032 E.11); slice WS-M2's `methodCacheStats`, the method cache's
         // sets in force (ADR-039 I); slice WS-RG's `allocationDomainAdmits`, whether the selected
-        // domain admits an allocation.
+        // domain admits an allocation; `writeOnceRuleValue`, `effectsRestricted` and
+        // `processLocalRuleValue`, the evaluation of an initialization rule and what a write-once
+        // one may do (§4.9.4, §4.9.5, §6.4); the five of the restarts (§5.5, ADR-040 G) and
+        // `restartDeclaration` (§19.12.2, ADR-041 D); the two of answer plans (§19.12.6, ADR-041 M) and
+        // `deliveryMarker` (§19.12.9, ADR-041 J.2); `exceptionIsResumable`, which knows a reconstruction
+        // (§18.3, ADR-040 G); `numberAsFloat`, the nearest Float of a Fraction or a ScaledDecimal;
+        // without `identityEqual` and `identityHash`, operations of the runtime (§1.7.4).
         // On the branch TESSERA: slice tessera-hood-tx-float's two of a Float's IEEE bytes
         // (ADR-T01 F row H9), `floatIeeeBytes` and `floatFromIeeeBytes`; slice
         // tessera-hood-standin's three of the stand-in (ADR-T01 D.1-D.3), `standInNew`,
@@ -2638,7 +2711,7 @@ mod tests {
         // `netRekey`, `netReady`, `netPending` and `netOpened`, among the `Web-*` host primitives;
         // slice tessera-network's one of a connection begun at once (row H4's amendment),
         // `netConnectBegin`, among them too.
-        const MAIN_ROWS: usize = 137
+        const MAIN_ROWS: usize = 137 - 2
             + 20
             + 13
             + 12
@@ -2661,6 +2734,13 @@ mod tests {
             + 3
             + 1
             + 2
+            + 2
+            + 1
+            + 1
+            + 1
+            + 3
+            + 5
+            + 1
             + 2
             + 1
             + 1
@@ -2812,7 +2892,6 @@ mod tests {
                 "processIsTerminated",
                 "contextTempAtPut",
                 "exceptionSignal",
-                "exceptionOuter",
                 "globalAt",
                 "globalBoundClasses"
             ]
@@ -2825,5 +2904,78 @@ mod tests {
             symbols,
             ["transactional", "forbidden", "staged", "diagnostic"]
         );
+    }
+
+    /// A call of the host may wait in the operating system, and a transaction that has to run alone
+    /// must not wait for it (§16.8.2; `Interpreter::in_operating_system`). A new primitive with an
+    /// external effect fails here until somebody has decided which of the two it does.
+    #[test]
+    fn every_primitive_that_asks_the_host_parks_or_lets_the_worker_count_as_away() {
+        // The branch TESSERA's data directory, keys and connections park as `fileRead` does
+        // (ADR-T01 F rows H4, H5, H7 and H8).
+        let parks = [
+            "dataAppend",
+            "dataDelete",
+            "dataList",
+            "dataRead",
+            "dataReplace",
+            "dataSize",
+            "dataTruncate",
+            "fileRead",
+            "fileWrite",
+            "netCarrier",
+            "netConnect",
+            "netConnectBegin",
+            "netExporter",
+            "netOpened",
+            "netPending",
+            "netReady",
+            "netRekey",
+            "netSecure",
+            "netWrite",
+            "trustKeyDestroy",
+            "trustKeyGenerate",
+            "trustKeyNames",
+            "trustKeyPublic",
+            "trustMac",
+            "trustMacMatches",
+            "trustSecretDerive",
+            "trustSecretGenerate",
+            "trustSign",
+        ];
+        let away = [
+            "clockContinuousMicros",
+            "clockMonotonicMillis",
+            "clockWallMillis",
+            "entropyBytes",
+            "fileAppend",
+            "journalEntry",
+            "journalRecovery",
+            "netClaim",
+            "netClose",
+            "netHandOver",
+            "netListen",
+            "netLocalPort",
+            "netShutdown",
+            "sourcesCompare",
+            "sourcesDiverged",
+            "sourcesRebase",
+            "sourcesSnapshot",
+            "sourcesWritten",
+            "stdioReadLine",
+            "stdioWriteLine",
+            "transcriptFlush",
+            "transcriptWrite",
+            "unhandledException",
+        ];
+        let mut found: Vec<&str> = PRIMITIVES
+            .iter()
+            .filter(|entry| entry.effect == E::External)
+            .map(|entry| entry.name)
+            .collect();
+        found.sort_unstable();
+        let mut known = [&parks[..], &away[..]].concat();
+        known.sort_unstable();
+        assert_eq!(found, known);
     }
 }

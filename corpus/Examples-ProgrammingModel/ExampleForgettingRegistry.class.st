@@ -50,11 +50,11 @@ ExampleForgettingRegistry >> forgetTheDocumentsNothingHolds [
 	draft := registry open: 'draft'.
 	self openScratchIn: registry.
 	RuntimeDiagnostics collectGarbage.
-	self assert: registry titles equals: #('draft' 'report').
+	self assert: registry titles equals: #('draft' 'report') asArray.
 	self assert: registry size equals: 2.
 	draft := nil.
 	RuntimeDiagnostics collectGarbage.
-	self assert: registry titles equals: #('report').
+	self assert: registry titles equals: #('report') asArray.
 	self assert: registry size equals: 1.
 	self assert: report title equals: 'report'
 ]

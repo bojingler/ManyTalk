@@ -280,9 +280,54 @@ ConformanceActorProbe >> handOutRetaining [
 ]
 
 { #category : #transfer }
+ConformanceActorProbe >> handOutWithCleanupUntil: aFlag [
+	"A request in transfer mode whose turn is parked until it is cancelled. Its cleanup block then
+	runs until the first cell of the SharedReference aFlag is not 0. The start is noted inside the
+	protected block: whoever has seen the note cancels a turn whose cleanup block will run."
+	[ self note: #handOutStarted.
+	  Checkpoint await: #neverArrivesInConformanceActorProbe ]
+		ensure: [
+			[ (aFlag at: 1) = 0 ] whileTrue: [ Processor yield ].
+			self note: #handOutCleanedUp ].
+	^ self handOutRetaining
+]
+
+{ #category : #transfer }
+ConformanceActorProbe >> startProducerInto: aStorage [
+	"A turn that creates a receiver, binds a parked producer to it and ends without a claim. The
+	receiver goes into the first cell of aStorage, the producer's observation into the second."
+	| receiver |
+	receiver := TransferReceiver new.
+	aStorage at: 1 put: receiver.
+	aStorage at: 2 put: (Task
+		execute: [ Checkpoint await: #neverArrivesInConformanceActorProbe ]
+		transferTo: receiver) observation.
+	self note: #turnEnds
+]
+
+{ #category : #transfer }
 ConformanceActorProbe >> touchRetained [
 	"A later turn reads through the retained alias: #ownershipError once the unit left the actor."
 	^ [ retained at: 1. #readable ] on: OwnershipError do: [ :e | e return: #ownershipError ]
+]
+
+{ #category : #transfer }
+ConformanceActorProbe >> handOutNotingItsUnit [
+	"handOutRetaining, with the descriptor of the unit in the log: it names the unit and grants
+	nothing (§4.11.2), so the claimant can send the same unit on (F-34.3-570)."
+	| result |
+	result := self handOutRetaining.
+	self note: result unit.
+	^ result
+]
+
+{ #category : #transfer }
+ConformanceActorProbe >> dissolveRetained: aUnit [
+	"A later turn, the owner of aUnit again: it dissolves the unit and changes its root through the
+	alias that handOutRetaining kept."
+	aUnit unseal.
+	retained at: 1 put: #changedByTheActor.
+	^ retained at: 1
 ]
 
 { #category : #coordination }

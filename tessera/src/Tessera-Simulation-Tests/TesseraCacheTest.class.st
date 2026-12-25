@@ -80,7 +80,7 @@ TesseraCacheTest >> testACacheChangesNothing [
 		self assert: #staged equals: ((each at: 2) at: 6).
 		self assert: 3 equals: ((each at: 2) at: 7).
 		self assert: ((runs first at: 2) at: 9) equals: ((each at: 2) at: 9) ].
-	self assert: #(3 3 0 3) equals: (runs collect: [ :each | each at: 3 ]) asArray.
+	self assert: #(3 3 0 3) asArray equals: (runs collect: [ :each | each at: 3 ]) asArray.
 	self assert: 3 equals: (report at: 3).
 	self assert: (runs last at: 4) >= 1 description: 'nothing was evicted while the fourth key staged'.
 	Transcript show: 'a cache changes nothing: no cache, cold, warm and evicted every 10 ticks each committed ' , runs first first result printString , ' with 3 members and ' , ((runs first at: 2) at: 9) printString , ' bytes toward the bound; fetches for reading ' , (runs collect: [ :each | each at: 3 ]) asArray printString , '; the warm cache ' , report printString , ' { entries. bytes. hits. kept. evicted. dropped }; ' , (runs last at: 4) printString , ' entries evicted while the fourth staged'; cr

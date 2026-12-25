@@ -1,12 +1,12 @@
 "WriteOnce (Foundation §4.9.1; ADR-014's D19 amendment, item 2; ADR-019 K.1; ADR-021 F.1; slice
 WS-C8.1): the facility behind the once form. A cell binds once and refuses a second store with
-ImmutableError; nil is bindable, the unbound marker being a private object; the rule runs once, in
-the reading process, and never again once the cell is bound; under parallel readers the first
-store wins and every reader answers the winner's value, under parallel writers exactly one store
-wins; inside a transaction the first store is tentative and publishes with the outer commit, and a
-transaction whose first store lost to another process retries and re-reads the winner (K.1); the
-rule's failure or an inadmissible result leaves the cell unbound; the standard form of a boot-time
-once constant on WriteOnceFixture is shared by every process. The facilities the tests share with
+ImmutableError; the rule runs once, in the reading process, and never again once the cell is bound;
+under parallel readers the first store wins and every reader answers the winner's value, under
+parallel writers exactly one store wins; the rule's failure or an inadmissible result leaves the
+cell unbound; the standard form of a boot-time once constant on WriteOnceFixture is shared by every
+process. What §34.3 demands of a write-once binding — nil, a read without a rule, a first store in a
+transaction, and what a rule may read and do — is shown by Conformance-Transactions'
+ConformanceWriteOnceTest and ConformanceInitializationRuleTest. The facilities the tests share with
 futures are allocated inside a SharedRegion (a process-owned facility crosses no boundary, as the
 class-side ones of the boot phase do from region 0)."
 Class {
@@ -33,23 +33,6 @@ WriteOnceTest >> testBindsOnceAndRefusesASecondStore [
 	self should: [ w value: 5 ] raise: ImmutableError.
 	self assert: 5 equals: w value.
 	self assert: (w printString includesSubstring: 'bound')
-]
-
-{ #category : #tests }
-WriteOnceTest >> testNilIsBindable [
-	"The unbound marker is a private object, so nil binds like any value: a read of a cell bound to nil answers nil without evaluating the rule, and a store is then refused."
-	| w counted |
-	w := WriteOnce new.
-	self deny: w isBound.
-	self assert: w value isNil.
-	self assert: w isBound.
-	self should: [ w value: 3 ] raise: ImmutableError.
-	counted := WriteOnce rule: [ #neverRun ].
-	self assert: (counted value: nil) isNil.
-	self assert: counted isBound.
-	self assert: counted value isNil.
-	self deny: WriteOnce unbound isNil.
-	self deny: (WriteOnce rule: nil) isBound
 ]
 
 { #category : #tests }
@@ -100,78 +83,6 @@ WriteOnceTest >> testFirstStoreWinsUnderParallelWriters [
 ]
 
 { #category : #tests }
-WriteOnceTest >> testInsideATransactionTheFirstStorePublishesWithTheCommit [
-	"ADR-019 K.1; §4.9.1: a read inside a transaction that finds the cell unbound evaluates the rule inside the attempt and stores tentatively — the attempt's later reads answer it, another process still sees the cell unbound — and the commit publishes it; an abort leaves the cell unbound."
-	| script counter w var insideBefore var insideAfter var seenOutside var seenAfter |
-	counter := SharedStorage size: 1 initial: 0.
-	w := self sharedWriteOnceWithRule: [ counter at: 1 put: (counter at: 1) + 1. #ruled ].
-	[ Transaction atomic: [ w value: #tentative. Error signal: 'abort' ] ] on: Error do: [ :e | e return: nil ].
-	self deny: w isBound.
-	script := ScheduleScript named: #onceWithTheCommit.
-	script checkpoint: #stored.
-	script checkpoint: #observed.
-	script checkpoint: #atomicBeforeCommit for: 'storer' occurrence: 1.
-	script order: #stored before: #observed.
-	script order: #observed before: #atomicBeforeCommit.
-	self runSchedule: script during: [ | storer observer |
-		storer := [
-			Processor activeProcess name: 'storer'.
-			Transaction atomic: [
-				| first |
-				first := w isBound.
-				w value.
-				Checkpoint reach: #stored.
-				{ first. w isBound. w value } asReadOnlyCopy ] ] future.
-		observer := [ | seen |
-			Checkpoint await: #stored.
-			seen := w isBound.
-			Checkpoint reach: #observed.
-			seen ] future.
-		seenOutside := observer value.
-		insideBefore := storer value first.
-		insideAfter := storer value ].
-	self deny: insideBefore.
-	self assert: (insideAfter at: 2).
-	self assert: #ruled equals: (insideAfter at: 3).
-	self deny: seenOutside.
-	self assert: w isBound.
-	self assert: #ruled equals: w value.
-	self assert: 1 equals: (counter at: 1).
-	self should: [ Transaction atomic: [ w value: #again ] ] raise: ImmutableError.
-	seenAfter := [ w value ] future value.
-	self assert: #ruled equals: seenAfter
-]
-
-{ #category : #tests }
-WriteOnceTest >> testATransactionWhoseFirstStoreLostRetriesAndReadsTheWinner [
-	"ADR-019 K.1: the transaction's first store is tentative; while it holds before its commit another process binds the cell; the commit finds the read changed, the transaction retries from its start and its read now answers the winner's value. The rule ran in the discarded attempt only, and its effects were the attempt's: the counter it incremented is rolled back with it (§16.5), so the counter reads 0."
-	| script counter w var answer |
-	counter := SharedStorage size: 1 initial: 0.
-	w := self sharedWriteOnceWithRule: [ counter at: 1 put: (counter at: 1) + 1. #ruled ].
-	script := ScheduleScript named: #onceLostToAWinner.
-	script checkpoint: #stored.
-	script checkpoint: #won.
-	script checkpoint: #atomicBeforeCommit for: 'loser' occurrence: 1.
-	script order: #stored before: #won.
-	script order: #won before: #atomicBeforeCommit.
-	self runSchedule: script during: [ | loser winner |
-		loser := [
-			Processor activeProcess name: 'loser'.
-			Transaction atomic: [
-				| read |
-				read := w value.
-				Checkpoint reach: #stored.
-				read ] ] future.
-		winner := [ Checkpoint await: #stored. w value: #winner. Checkpoint reach: #won. #done ] future.
-		self assert: #done equals: winner value.
-		answer := loser value ].
-	self assert: #winner equals: answer.
-	self assert: #winner equals: w value.
-	self assert: 0 equals: (counter at: 1).
-	self assert: #winner equals: ([ w value ] future value)
-]
-
-{ #category : #tests }
 WriteOnceTest >> testTheRulesFailureAndAnInadmissibleResultLeaveTheCellUnbound [
 	"The rule's effects are the reader's (inside the attempt when there is one): a rule that fails leaves the cell unbound and its exception reaches the reader; a result that is not admissible for repeated sharing is refused with BoundaryViolation, the cell unbound (ADR-011 E.3); so is such a value: store."
 	| failing owned |
@@ -213,4 +124,98 @@ WriteOnceTest >> testArgumentsAreChecked [
 	self assert: (WriteOnce rule: [ 1 ]) rule numArgs = 0.
 	self assert: (WriteOnce new) rule isNil.
 	self should: [ Transaction atomic: [ WriteOnce rule: [ 1 ] ] ] raise: TransactionEffectError
+]
+
+{ #category : #'tests - rules' }
+WriteOnceTest >> testTheRestrictionEndsWithTheRuleAndHoldsItAfterAResume [
+	"§4.9.5's restriction covers the rule, outside a transaction as inside one, and nothing else: a
+	handler that encloses the read runs free of it, although above the rule, and the rule it resumes
+	is held to it again; after an unhandled failure the process is free too. Transaction
+	restrictsEffects answers what holds."
+	| w log |
+	log := OrderedCollection new.
+	w := WriteOnce rule: [ | resumed |
+		resumed := Warning signal: Transaction restrictsEffects printString.
+		{ resumed. [ OwnedRegion create. #created ] on: TransactionEffectError do: [ :e | e return: #refused ] } asReadOnlyCopy ].
+	self deny: Transaction restrictsEffects.
+	self assert: #(#resumed #refused) asArray equals: ([ w value ]
+		on: Warning
+		do: [ :e |
+			log add: e messageText; add: Transaction restrictsEffects; add: (SharedStorage size: 1 initial: 7) size.
+			e resume: #resumed ]).
+	self assert: { 'true'. false. 1 } equals: log asArray.
+	self should: [ (WriteOnce rule: [ OwnedRegion create ]) value ] raise: TransactionEffectError.
+	self deny: Transaction restrictsEffects.
+	self assert: (Transaction atomic: [ Transaction restrictsEffects ]).
+	self assert: 3 equals: [ 3 ] future value
+]
+
+{ #category : #'tests - rules' }
+WriteOnceTest >> testARuleMayRunATransactionAndDeferABlock [
+	"What a transaction accepts a rule may do outside one: Transaction atomic:, a shared write, a
+	parallel collection, and afterCommit:, whose block runs free of the restriction — at once outside
+	a transaction, after the commit inside one. The Transcript, which defers its output so, is
+	accepted."
+	| cell rule outside inside |
+	cell := SharedStorage size: 2 initial: 0.
+	rule := [
+		Transaction atomic: [ cell at: 1 put: (cell at: 1) + 1 ].
+		Transaction afterCommit: [ cell at: 2 put: (cell at: 2) + (SharedStorage size: 1 initial: 0) size ].
+		Transcript flush.
+		(#(1 2) parallelCollect: [ :each | each * 10 ]) asArray asReadOnlyCopy ].
+	outside := WriteOnce rule: rule.
+	self assert: #(10 20) asArray equals: outside value.
+	self assert: 1 equals: (cell at: 1).
+	self assert: 1 equals: (cell at: 2).
+	inside := WriteOnce rule: rule.
+	self assert: #(10 20) asArray equals: (Transaction atomic: [ inside value ]).
+	self assert: 2 equals: (cell at: 1).
+	self assert: 2 equals: (cell at: 2)
+]
+
+{ #category : #'tests - rules' }
+WriteOnceTest >> testARuleIsRefusedWhatATransactionIsRefusedInPart [
+	"What a transaction refuses by the receiver, another process's name; the return of a lease the
+	process holds; and what the image refuses itself, compiling a method and binding a global
+	(ADR-019 H.1, H.3)."
+	| other rule held answer |
+	held := SharedRegion create allocateDuring: [ ProcessLocal default: nil ].
+	other := [ Processor activeProcess ] future value.
+	rule := [ :operation |
+		(WriteOnce rule: [ [ operation value. #ok ] on: TransactionEffectError do: [ :e | e return: #refused ] ]) value ] asSafeCallable.
+	self assert: #ok equals: (rule value: [ Processor activeProcess name ] asSafeCallable).
+	self assert: #refused equals: (rule value: [ other name ] asSafeCallable).
+	self assert: #refused equals: (rule value: [ Smalltalk at: #WriteOnceTestRefused put: 1 ] asSafeCallable).
+	self assert: #refused equals: (rule value: [ MethodCompiler compile: 'probe ^ 1' in: WriteOnceTest classified: nil ] asSafeCallable).
+	self assert: #absent equals: (Smalltalk at: #WriteOnceTestRefused ifAbsent: [ #absent ]).
+	answer := TaskScope run: [ :scope |
+		| fork region cells |
+		region := OwnedRegion create.
+		cells := region registerRangeOf: (region allocateDuring: [ Array new: 1 ]) from: 1 length: 1.
+		fork := scope
+			fork: [ :authority | | lease refused |
+				lease := authority leases first.
+				held value: lease.
+				refused := rule value: [ held value return ] asSafeCallable.
+				{ refused. lease isReturned. (lease return; isReturned) } asReadOnlyCopy ]
+			under: (BorrowRequest exclusive: cells).
+		scope join.
+		fork value ].
+	self assert: #(#refused false true) asArray equals: answer
+]
+
+{ #category : #'tests - rules' }
+WriteOnceTest >> testARuleIsRefusedInCompiledCodeToo [
+	"The gate holds a rule whose loop runs compiled (ADR-036): each of its creations is refused, the
+	same loop outside a rule performs each, before and after."
+	| refusals w |
+	refusals := [ | var count |
+		count := 0.
+		1 to: 3000 do: [ :i |
+			[ SharedStorage size: 1 initial: i ] on: TransactionEffectError do: [ :e | count := count + 1 ] ].
+		count ] asSafeCallable.
+	self assert: 0 equals: refusals value.
+	w := WriteOnce rule: refusals.
+	self assert: 3000 equals: w value.
+	self assert: 0 equals: refusals value
 ]

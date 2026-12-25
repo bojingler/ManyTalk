@@ -5,7 +5,7 @@ ProtectedSemanticsError (L.5); a TransactionFailure's tag, messageText, reason a
 default action — ending the process for #error, answering nil for #nonError, the transaction
 answering it (L.6) —, a TransactionFailure crossing a future's boundary as itself through its own
 schema; values the attempt built copied out with their class, equality and hash, a value outside
-its chunks kept, a value nested beyond the copy's bound delivered descriptively (L.3); a
+its chunks kept, a value too large for a description delivered descriptively (L.3); a
 projection of the attempt's identity graph whole after a collection; and, in the fault-injection
 build, the reserved TransactionFailure delivered under encoding and reconstruction exhaustion
 (L.7) over owned state — X-27.6.10-03's row tests write a shared cell as well — with the tag, the
@@ -80,7 +80,8 @@ TransactionFailureTest >> assertReserved: aFailure reason: aReason tag: aTag ori
 
 { #category : #tests }
 TransactionFailureTest >> testResumingAReconstructionReportsWhereItWasReconstructed [
-	"L.5 (§18.3; F-34.3-185): Exception >> resume: asks the runtime before isResumable. An Error
+	"L.5 (§18.3; F-34.3-185): Exception >> resume: asks the runtime before isResumable, which says only
+	that the exception cannot be resumed and not why. An Error
 	reconstructed at an abort boundary and a TransactionFailure signal TransactionBoundaryError
 	when resumed; an Error reconstructed from a future's failure ProtectedSemanticsError; an Error
 	that crossed nothing is refused as before, as not resumable."
@@ -94,6 +95,28 @@ TransactionFailureTest >> testResumingAReconstructionReportsWhereItWasReconstruc
 	future := [ [ Error signal: 'in a future' ] future value ] on: Error do: [ :e | e return: e ].
 	self assert: ProtectedSemanticsError equals: (self resumptionRefusalOf: future).
 	self assert: Error equals: (self resumptionRefusalOf: (Error new messageText: 'plain'; yourself))
+]
+
+{ #category : #tests }
+TransactionFailureTest >> testAReconstructionAnswersThatItIsNotResumable [
+	"§5.5.5, §18.3: a handler that needs to know asks isResumable. The kernel's resumable exceptions
+	answer true where they are signalled and false for a reconstruction, whether that was made at a
+	transaction's boundary, at a closed child's or from a future's failure."
+	{ Warning. Notification. ZeroDivide. MessageNotUnderstood } do: [ :type | | failing expect |
+		failing := [
+			[ type new signal: 'crossing' ] on: type do: [ :e |
+				self assert: e isResumable.
+				e pass ] ].
+		expect := [ :refusal :operation | | crossed |
+			crossed := operation on: type do: [ :e | e return: e ].
+			self assert: type equals: crossed class.
+			self deny: crossed isResumable.
+			self assert: refusal equals: (self resumptionRefusalOf: crossed) ].
+		expect value: TransactionBoundaryError value: [ Transaction atomic: failing ].
+		Transaction atomic: [
+			expect value: TransactionBoundaryError value: [ Transaction atomicNested: failing ] ].
+		(type inheritsFrom: Error) ifTrue: [
+			expect value: ProtectedSemanticsError value: [ [ type new signal: 'crossing' ] future value ] ] ]
 ]
 
 { #category : #tests }
@@ -184,10 +207,10 @@ TransactionFailureTest >> testUnhandledItEndsTheProcessForAnErrorAndAnswersNilOt
 TransactionFailureTest >> testValuesOfTheAttemptAreCopiedOut [
 	"L.3 (§19.3, §1.1): a value the aborted attempt built is copied out of its chunks — the payload
 	of the typed reconstruction is an equal value of the same class with the same hash, and a
-	collection leaves it whole —; a value from before the attempt is the very object; a value
-	nested more deeply than the copy's bound cannot be encoded faithfully, so the delivery is
-	descriptive with the field omitted (§19.8), never silently cut."
-	| before var caught failure |
+	collection leaves it whole —, however deep it is (§1.4); a value from before the attempt is the
+	very object; a value of more nodes than a payload may have cannot be encoded faithfully, so the
+	delivery is descriptive with the field omitted (§19.8), never silently cut."
+	| before var caught failure chain |
 	before := 3 -> 4.
 	caught := [ Transaction atomic: [ (TransactionValueFailureFixture new setPayload: 1 -> (2 -> 'two'); yourself) signal ] ]
 		on: TransactionValueFailureFixture do: [ :e | e return: e payload ].
@@ -199,15 +222,21 @@ TransactionFailureTest >> testValuesOfTheAttemptAreCopiedOut [
 	caught := [ Transaction atomic: [ (TransactionValueFailureFixture new setPayload: before; yourself) signal ] ]
 		on: TransactionValueFailureFixture do: [ :e | e return: e payload ].
 	self assert: caught == before.
-	failure := [ Transaction atomic: [
-			| var deep |
-			deep := 0.
-			1 to: 100 do: [ :i | deep := i -> deep ].
-			(TransactionValueFailureFixture new setPayload: deep; yourself) signal ] ]
+	"An array literal the attempt converted: the copy is the value a literal written here is (§1.11)."
+	caught := [ Transaction atomic: [ (TransactionValueFailureFixture new setPayload: { 1. 'two'. { 3 raisedTo: 90 } asLiteralArray } asLiteralArray; yourself) signal ] ]
+		on: TransactionValueFailureFixture do: [ :e | e return: e payload ].
+	self assert: caught == { 1. 'two'. { 3 raisedTo: 90 } asLiteralArray } asLiteralArray.
+	self assert: (caught class == LiteralArray and: [ RuntimeDiagnostics isReferenceFree: caught ]).
+	chain := [ :levels | (1 to: levels) inject: 0 into: [ :deep :each | each -> deep ] ].
+	caught := [ Transaction atomic: [ (TransactionValueFailureFixture new setPayload: (chain value: 1000); yourself) signal ] ]
+		on: TransactionValueFailureFixture do: [ :e | e return: e payload ].
+	self assert: (chain value: 1000) == caught.
+	failure := [ Transaction atomic: [ (TransactionValueFailureFixture new setPayload: (chain value: 33000); yourself) signal ] ]
 		on: TransactionFailure do: [ :e | e return: e ].
 	self assert: #TransactionValueFailureFixture equals: failure tag.
 	self assert: #descriptive equals: failure reason.
 	self assert: failure description isOmitted.
+	self assert: failure description isTruncated.
 	self assert: #absent equals: (failure description fieldAt: #payload ifAbsent: [ #absent ])
 ]
 
@@ -226,7 +255,7 @@ TransactionFailureTest >> testAProjectionOfTheAttemptsGraphSurvivesACollection [
 	self assert: 'x := 1 +' equals: (report fieldAt: #source).
 	errors := report fieldAt: #errors.
 	self assert: 2 equals: (errors fieldAt: #size).
-	self assert: #('missing argument' #expectedExpression) equals: (errors fieldAt: #elements).
+	self assert: #('missing argument' #expectedExpression) asArray equals: (errors fieldAt: #elements).
 	tree := report fieldAt: #tree.
 	self assert: 'n1' equals: (tree fieldAt: #label).
 	self assert: 'n2' equals: (((tree fieldAt: #children) fieldAt: #elements) first fieldAt: #label)

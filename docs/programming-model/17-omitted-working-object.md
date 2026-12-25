@@ -35,7 +35,7 @@ a reconstruction installs:
 ```
 
 The omission is published with the schema: `(ExceptionEscapeSchema for: ExampleImportFailure)
-omissions` includes `#(#workingRows nil)`.
+omissions` holds the pair `{ #workingRows. nil }`, an Array.
 
 ## Inside the failing domain: the whole exception
 

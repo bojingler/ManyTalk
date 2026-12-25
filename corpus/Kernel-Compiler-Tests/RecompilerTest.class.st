@@ -228,6 +228,6 @@ RecompilerTest >> testThePackageGroupsAreAllClassesGroupedByPackage [
 RecompilerTest >> testAPackageNoClassBelongsToComparesNothing [
 	| report |
 	report := Recompiler fixpointReportFor: 'No-Such-Package'.
-	self assert: (self linesOf: report) equals: #('no class of the image belongs to the package No-Such-Package' 'fixpoint: 0 methods, 0 blocks, 0 differences').
+	self assert: (self linesOf: report) equals: #('no class of the image belongs to the package No-Such-Package' 'fixpoint: 0 methods, 0 blocks, 0 differences') asArray.
 	self assert: (Recompiler classesOf: 'No-Such-Package') isEmpty
 ]

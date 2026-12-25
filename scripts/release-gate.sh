@@ -393,7 +393,8 @@ gc_soak_filters=(
 # 8 bytes of the operating system's entropy, so what it allocates differs from run to run — with
 # it the oracle's two runs parted at collection 1117 of 1 509 (8 words) in three of the four
 # aligned suites; without it every run agreed over every collection, three times (the oracle, 1
-# and 15 threads, the region on).
+# and 15 threads, the region on). For the same reason, since 0.10.0's rehearsal on Windows, the
+# example Example55RuleWithAnEffect, which draws from the entropy on purpose.
 gc_aligned_excluded=(
     --exclude 'Kernel-Compiler-Tests.MethodCompilerTest>>testLongLiteralsCompileAsTheRustCompilerCompilesThemInLinearTime'
     --exclude 'Kernel-Compiler-Tests.ParserTest>>testLongLiteralsParseInTimeLinearInTheirLength'
@@ -402,6 +403,7 @@ gc_aligned_excluded=(
     --exclude Mcp-Server.McpEndpointTest --exclude Mcp-Server.McpHttpTest
     --exclude 'Kernel-Tests.InspectorPrimitivesTest>>testTheCollectorSettingsChangeAtRunTimeAndRefuseBeforeAnyChange'
     --exclude 'Kernel-Tests.RandomTest>>testNewDrawsFromTheSystemsEntropy'
+    --exclude Examples-ProgrammingModel.Example55RuleWithAnEffect
 )
 # The oversubscription soak's seeds: the stage gates' N up to 100 (a rehearsal's N below it).
 gc_soak_seeds=$(( seeds < 100 ? seeds : 100 ))

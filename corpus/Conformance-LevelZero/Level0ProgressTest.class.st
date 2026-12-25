@@ -7,7 +7,9 @@ continuation helps, running an attempt no helper took itself (H.1, §27.3); and 
 one worker (the gate runs the test under manytalk test --parallel --workers 1 --level0, every
 attempt helped) answers the oracle's digest. These are the stage-7 gate's checks beside the matrix
 (K.3), no rows; the thrash workload's time against the flag off is level0_costs' thrash row (G.1,
-G.5 (iii)), not a test's. Written by WS-D8.1 as skeletons with their assertions sketched, each
+G.5 (iii)), not a test's. And a loop that observes nothing does not keep a send before it from
+signalling: a live attempt is resolved within a bound of its owner's steps (§26.3; ADR-022 H.3 as
+amended). Written by WS-D8.1 as skeletons with their assertions sketched, each
 skipping until the slices it named had merged — WS-L1.1's attempts and helping path, WS-L1.2's
 predictor and withoutLevelZeroDo:, WS-D8.2's workloads (round 2) —: all three run.
 
@@ -53,6 +55,38 @@ Level0ProgressTest class >> observeAtOnce: aCount [
 	total := 0.
 	1 to: aCount do: [ :i | total := total + (Level0Fixture sumTo: 100) ].
 	^ total
+]
+
+{ #category : #bodies }
+Level0ProgressTest class >> refusedBeforeALoopWithoutEnd [
+	"A copy past the end, which signals, before a loop that never ends, since its step is 0: the
+	handler's answer. Nothing in the loop observes the copy or is a barrier. The Array comes first,
+	the task's first allocation: a process issues an attempt only once its home region exists
+	(ADR-022 C.1 item 3)."
+	Array new: 1.
+	^ [ | var i |
+		i := 0.
+		'abc' copyFrom: 5 to: 9.
+		[ i = 5 ] whileFalse: [ i := i + 0 ].
+		i ] on: SubscriptOutOfBounds do: [ :e | e return: #refused ]
+]
+
+{ #category : #tests }
+Level0ProgressTest >> testALoopWithoutEndDoesNotKeepASendFromSignalling [
+	| before answer after |
+	"§26.3, 'if speculation prevents advancement, the runtime eventually suppresses or constrains it
+	and supplies a progress-capable path' (ADR-022 H.3 as amended; ADR-028 B.7 under broader Level
+	0): the reference execution signals at the copy and never comes to the loop. The process is a
+	task, whose loop no step budget ends. Its attempt is resolved after LEVEL0_LIVE_STEPS steps of
+	the loop, and the send signals in its place."
+	self requireLevelZero.
+	self forgetPredictions.
+	before := RuntimeDiagnostics levelZero.
+	answer := (Task execute: [ Level0ProgressTest refusedBeforeALoopWithoutEnd ]) observation value.
+	after := RuntimeDiagnostics levelZero.
+	self assert: #refused equals: answer.
+	self assert: (self delta: #rewinds from: before to: after) >= 1.
+	self assert: 0 equals: (self count: #liveAttempts in: after)
 ]
 
 { #category : #tests }
@@ -286,4 +320,78 @@ Level0ProgressTest >> testOneWorkerAnswersTheOraclesDigestOverTheChainsKinds [
 	after := RuntimeDiagnostics levelZero.
 	self assert: oracle equals: flagged.
 	self assert: (self delta: #segments from: before to: after) > 0
+]
+
+{ #category : #bodies }
+Level0ProgressTest class >> strayInto: aCell until: aStop noting: aSymbol [
+	"Until aStop's flag is set: a send that signals ZeroDivide after its loop, and behind it accesses
+	of aCell. The signal leaves the block, so the program never makes them; only the continuation that
+	runs ahead of the send does, in a segment that the send's failure drops (§26.4). The predictor
+	starts afresh each time, since it would suppress the site after the first drop. The first of these
+	sends is noted as aSymbol once it is over. Answers the number of sends."
+	| var sends |
+	sends := 0.
+	[ (aStop at: 1) = 0 ] whileTrue: [
+		sends := sends + 1.
+		RuntimeDiagnostics resetLevelZeroPredictor.
+		[ | quotient |
+		  quotient := Level0Kernels quotientsTo: 200 by: 0.
+		  aCell at: 1 put: -1.
+		  aCell at: 2 put: (aCell at: 1).
+		  quotient + 0 ] on: ZeroDivide do: [ :error | error return: 0 ].
+		sends = 1 ifTrue: [ self note: aSymbol ].
+		Processor yield ].
+	^ sends
+]
+
+{ #category : #waiting }
+Level0ProgressTest >> awaitStraysSince: aRecord [
+	"Yield until two more segments have been dropped than aRecord counts, and two more speculative
+	writes made. Answer false when that has not happened after 200000 looks."
+	1 to: 200000 do: [ :i | | now |
+		now := RuntimeDiagnostics levelZero.
+		((self delta: #recoveredByDrop from: aRecord to: now) >= 2
+			and: [ (self delta: #sharedWrites from: aRecord to: now) >= 2 ]) ifTrue: [ ^ true ].
+		Processor yield ].
+	^ false
+]
+
+{ #category : #tests }
+Level0ProgressTest >> testSpeculativeAccessesDoNotDiscardATransactionForever [
+	<conforms: 'F-34.3-432'>
+	"§34.3 'speculative accesses by candidates to the storage of a quiescent transaction not
+	discarding it indefinitely' (§16.8.2). Two processes read and write the transaction's cell in
+	segments that are always dropped, so in the program nobody but the transaction touches it. It
+	begins when both have done so once. Each attempt waits, between its read and its write, until two
+	more segments have been dropped and two more writes were speculated. The transaction publishes
+	within the bound that the runtime states, 33 attempts, and no speculative value is ever seen."
+	| cell stop strays var before var answer var after sends attempts numbers |
+	self requireBroadLevelZero.
+	self forgetPredictions.
+	cell := SharedStorage size: 2 initial: 0.
+	stop := SharedStorage size: 1 initial: 0.
+	strays := #(#strayedA432 #strayedB432) asArray collect: [ :name |
+		Task execute: [ Level0ProgressTest strayInto: cell until: stop noting: name ] ].
+	[
+		Checkpoint await: #strayedA432.
+		Checkpoint await: #strayedB432.
+		before := RuntimeDiagnostics levelZero.
+		answer := Transaction atomic: [ | old strayed |
+			Level0ProgressTest note: #quiescent432.
+			old := cell at: 1.
+			strayed := self awaitStraysSince: RuntimeDiagnostics levelZero.
+			cell at: 1 put: old + 1.
+			{ self arrivalsAt: #quiescent432. strayed } ].
+		after := RuntimeDiagnostics levelZero ] ensure: [ stop at: 1 put: 1 ].
+	attempts := answer at: 1.
+	sends := strays collect: [ :each | each observation value ].
+	numbers := 'sends, attempts, cells, speculative writes, drops: ' , {
+		sends. attempts. cell at: 1. cell at: 2.
+		self delta: #sharedWrites from: before to: after.
+		self delta: #recoveredByDrop from: before to: after } printString.
+	self assert: (answer at: 2) description: 'nobody strayed beside the last attempt; ' , numbers.
+	self assert: (sends allSatisfy: [ :each | each > 0 ]) description: 'a process sent nothing; ' , numbers.
+	self assert: attempts <= 33 description: 'more than 33 attempts; ' , numbers.
+	self assert: (cell at: 1) = 1 description: 'the first cell is not 1; ' , numbers.
+	self assert: (cell at: 2) = 0 description: 'a speculative value was seen; ' , numbers
 ]

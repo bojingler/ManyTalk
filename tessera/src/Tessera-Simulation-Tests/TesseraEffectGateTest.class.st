@@ -125,7 +125,7 @@ TesseraEffectGateTest >> testADeposedLeadersPacketArrivesAfterItsSuccessors [
 	self runFor: 6000.
 	self assertOneOrderEach: ids.
 	calls := (self ask: #log) asArray select: [ :each | (each at: 2) = #dispatch and: [ (each at: 4) = #recipient ] ].
-	self assert: (calls collect: [ :each | each last first ]) equals: #(#created #exists).
+	self assert: (calls collect: [ :each | each last first ]) equals: #(#created #exists) asArray.
 	first := calls first at: 6.
 	second := calls last at: 6.
 	self assert: (second at: 4) < (first at: 4) description: 'the call handled last was sent under the earlier attempt'.
@@ -150,7 +150,7 @@ TesseraEffectGateTest >> testAnotherBindingOrEffectSetForAJournaledKeyIsQuaranti
 	self fault: { #journal. #replace. ids first. #effects } asReadOnlyCopy.
 	self runFor: 1.
 	replacements := ((self ask: #log) select: [ :each | (each at: 2) = #replacement ]) collect: [ :each | each last first ].
-	self assert: replacements asArray equals: #(#quarantined #quarantined).
+	self assert: replacements asArray equals: #(#quarantined #quarantined) asArray.
 	self runFor: 12000.
 	self assertOneOrderEach: ids.
 	self assert: ((self ordersOf: ids first) first at: 2) equals: (TesseraTce encode: (TesseraValues structureOf: (TesseraShipOrder for: 's1'))).

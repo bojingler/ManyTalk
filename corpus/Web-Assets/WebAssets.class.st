@@ -9531,7 +9531,7 @@ customElements.define(''mt-processes'', MtProcesses);
 
 { #category : #assets }
 WebAssets class >> mtRegionsJs [
-	"web/mt-regions.js, 35831 bytes, in 5 literals of at most 8192 bytes."
+	"web/mt-regions.js, 35959 bytes, in 5 literals of at most 8192 bytes."
 	^ (self join: {
 		'// <mt-regions>: the region and lease inspector (ADR-018 K, ADR-019 J.9, ADR-008;
 // docs/web-tools.md). Two kinds of facts, labelled apart in the page:
@@ -9558,7 +9558,8 @@ WebAssets class >> mtRegionsJs [
 //                                        state, ownerPid, ownerName, positions, unsettled,
 //                                        cancelled }] },
 //                              ledger: { regions, leases, leasesCapacity, scopes,
-//                                        aggregatesCapacity, temporaryFootprints } }
+//                                        aggregatesCapacity, temporaryFootprints,
+//                                        offerChannels, offers } }
 //                                                         RuntimeDiagnostics leases / scopes /
 //                                                         ledgerCounts: diagnostics (§31), kinds,
 //                                                         states, counts and pids, never contents;
@@ -9634,6 +9635,8 @@ const LEDGER_LABELS = {
   scopes: ''live structured operations'',
   aggregatesCapacity: ''aggregate capacity'',
   regions: ''live regions'',
+  offerChannels: ''offer channels'',
+  offers: ''restart offers'',
 };
 // The kinds of region lifecycle.regions answers (ADR-018 K, ADR-019 J.9), in the order the page
 // shows their groups, each with its heading and the sentences that say what such a region is and
@@ -9657,9 +9660,9 @@ const REGION_KINDS = [
       + '' reference to one of its objects may read and write its slots through the objects\'' methods —''
       + '' each read and each write one shared access, linearizable on its own and atomic with others''
       + '' only inside Transaction atomic:, a slot taking only values that may be shared again — unless''
-      + '' a borrow suspends the access. Only its manager, the process that created it, holds its''
 '.
-		'      + '' control: it registers subregions and ranges of the region\''s objects and lends them, and it''
+		'      + '' a borrow suspends the access. Only its manager, the process that created it, holds its''
+      + '' control: it registers subregions and ranges of the region\''s objects and lends them, and it''
       + '' alone inspects the region\''s id, registrations and grants. A region this connection holds''
       + '' without managing it shows only what any holder may know.'',
     empty: ''None kept: evaluate SharedRegion create, or a doit whose last statement is a SharedRegion''
@@ -9897,12 +9900,12 @@ class MtRegions extends HTMLElement {
 
   /** The ledger counts of the last diag.grants answer. */
   get ledger() {
-    const ledger = this.#diagnostics && typeof this.#diagnostics.ledger === ''object'' ? this.#diagnostics.ledger : null;
+'.
+		'    const ledger = this.#diagnostics && typeof this.#diagnostics.ledger === ''object'' ? this.#diagnostics.ledger : null;
     return ledger === null ? null : { ...ledger };
   }
 
-'.
-		'  /** Asks the image for lifecycle.self, lifecycle.regions and diag.grants and shows the answers. */
+  /** Asks the image for lifecycle.self, lifecycle.regions and diag.grants and shows the answers. */
   async refresh() {
     const generation = ++this.#generation;
     this.#setStatus(''Refreshing'', ''busy'');
@@ -10098,10 +10101,10 @@ class MtRegions extends HTMLElement {
       ].join('' · '');
     } else {
       card.dataset.owner = String(region.owner !== false);
-      heading.textContent = `${kind === ''owned'' ? ''Owned region'' : `Region (${kind})`} ${region.id ?? ''?''}`;
-      if (region.owner === false) {
 '.
-		'        summary.textContent = `${region.sealed ? ''sealed'' : ''unsealed''} · belongs to another domain now (a transfer): its registrations and grants are its owner''s to inspect.`;
+		'      heading.textContent = `${kind === ''owned'' ? ''Owned region'' : `Region (${kind})`} ${region.id ?? ''?''}`;
+      if (region.owner === false) {
+        summary.textContent = `${region.sealed ? ''sealed'' : ''unsealed''} · belongs to another domain now (a transfer): its registrations and grants are its owner''s to inspect.`;
         card.append(heading, summary);
         return card;
       }
@@ -11268,7 +11271,7 @@ customElements.define(''mt-inspector'', MtInspector);
 
 { #category : #assets }
 WebAssets class >> mtSystemJs [
-	"web/mt-system.js, 61240 bytes, in 8 literals of at most 8192 bytes."
+	"web/mt-system.js, 61267 bytes, in 8 literals of at most 8192 bytes."
 	^ (self join: {
 		'// <mt-system>: the System reporter (slice WS-E10.2; ADR-008; docs/web-tools.md "The System
 // reporter"). What the session runs with and what its heap does now, every number an
@@ -11507,7 +11510,7 @@ function inOrder(keys) {
 const CAPACITY_ORDER = [''children'', ''endpoints'', ''actors'', ''leases'', ''aggregates''];
 const LEDGER_ROWS = inOrder([''children'', ''childrenCapacity'', ''endpoints'', ''endpointsCapacity'', ''pendingEndpoints'',
   ''readyEndpoints'', ''abandonedEndpoints'', ''discardedUnits'', ''regions'', ''sharedStorages'', ''leases'', ''leasesCapacity'',
-  ''scopes'', ''aggregatesCapacity'', ''temporaryFootprints'']);
+  ''scopes'', ''aggregatesCapacity'', ''temporaryFootprints'', ''offerChannels'', ''offers'']);
 const ACTOR_ROWS = inOrder([''existing'', ''reclaimed'', ''capacity'']);
 const WEAK_ROWS = inOrder([''cleared'', ''ephemeronsCleared'', ''symbolsDropped'', ''actorsCollected'']);
 const LEVEL0_ROWS = inOrder([''mode'', ''candidates'', ''attempts'', ''accepted'', ''dropped'', ''droppedByGuard'',

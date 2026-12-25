@@ -61,8 +61,8 @@ is its actor's domain (§14.1).
 **One access barrier per logical location**, dispatching on the H1 tag; there are no raw fast
 paths, and reflection and managed native access use the same entry point:
 
-1. tag `1` (immutable contents: completed values, read-only literal arrays, value descriptors,
-   capture manifests): reads succeed for every execution; writes fail with `ImmutableError`.
+1. tag `1` (immutable contents: completed values, array literals among them since
+   ADR-042, read-only Arrays, value descriptors, capture manifests): reads succeed for every execution; writes fail with `ImmutableError`.
    Equality semantics come from the BRANCH bit, not from the tag (decided 2026-10-17 when
    mt-values and the image lowering met).
 2. tag `0` (runtime-protected): fail with `OwnershipError` unless inside a trusted primitive.
@@ -583,7 +583,8 @@ context's family** (`AuthorityContext.family`, ADR-020 I.1): a transaction-local
 holder and its delegates, answers `OwnershipError` to the rest of its transaction and `Coordinate`
 to external executions. **A transaction-local exclusive grant over a `SharedStorage`** marks its
 `STATE` and leaves its orecs `Unlocked` (I.3). **A member's explicit return** of a
-transaction-local lease completes at its establishment (H.7). **Every verdict answers its
+transaction-local lease completes at its establishment (H.7; refused since the Foundation's 0.10.0,
+ADR-020's amendment). **Every verdict answers its
 decider** — no authority, the member's own, its parent's, a preceding position's grant, or an
 external execution's —, and a member's verdicts are entries of its witness, checked at its
 establishment against those its actual entry state gives (D.3; D35, question 10).

@@ -19,5 +19,7 @@ checkpoints #escrowPublishBeforeAcceptance, #escrowPublished, #claimBeforeAccept
 ADR-011 C.4–C.6 and H.3 (TransferReceiver new/state/claim/abandon, futureTransferTo: answering the
 receiver per §8.11.3, Task execute:transferTo: where the producer's outcome is asserted,
 TransferResult build:/root:unit:) and pass since M2 round 2; the §33.5 construction helper
-TransferResult build: has its own TransferResultBuildTest (R-33.5-01)."
+TransferResult build: has its own TransferResultBuildTest (R-33.5-01). ReceiverTerminationTest has
+the end of a receiving process beyond the scripted orders: however it ends, whatever its producers
+do, and how many there are (§4.20.4)."
 Package { #name : #'Conformance-Transfer', #requires : [ #SUnit, #'Kernel-Shared', #'Kernel-Transfer', #'Kernel-Ownership', #'Kernel-Concurrency', #'Kernel-Structured' ] }

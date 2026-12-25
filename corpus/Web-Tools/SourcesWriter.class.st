@@ -1226,18 +1226,18 @@ SourcesWriter >> packageTargetsOf: aPackageName base: aBaseTextOrNil disk: aDisk
 	image := record isNil ifTrue: [ nil ] ifFalse: [ self tonelOfPackage: record ].
 	disk := self class partsOfPackageText: aDiskTextOrNil.
 	base := self class partsOfPackageText: aBaseTextOrNil.
-	((disk isKindOf: Array) and: [ (base isKindOf: Array) and: [ disk = base ] ]) ifTrue: [ ^ #() ].
+	(disk isArray and: [ base isArray and: [ disk = base ] ]) ifTrue: [ ^ #() ].
 	same := aDiskTextOrNil isNil
 		ifTrue: [ image isNil ]
 		ifFalse: [
-			(disk isKindOf: Array)
-				ifTrue: [ record notNil and: [ (self class package: record hasParts: disk named: aPackageName) and: [ (disk at: 6) = ((base isKindOf: Array) ifTrue: [ base at: 6 ] ifFalse: [ #() printString ]) ] ] ]
+			disk isArray
+				ifTrue: [ record notNil and: [ (self class package: record hasParts: disk named: aPackageName) and: [ (disk at: 6) = (base isArray ifTrue: [ base at: 6 ] ifFalse: [ #() printString ]) ] ] ]
 				ifFalse: [ image notNil and: [ image trimmed = aDiskTextOrNil trimmed ] ] ].
 	same ifTrue: [ ^ #() ].
 	changed := aBaseTextOrNil isNil
 		ifTrue: [ image notNil ]
 		ifFalse: [
-			(base isKindOf: Array)
+			base isArray
 				ifTrue: [ record isNil or: [ (self class package: record hasParts: base named: aPackageName) not ] ]
 				ifFalse: [ image isNil or: [ image trimmed ~= aBaseTextOrNil trimmed ] ] ].
 	^ { { 'package ', aPackageName. #package. aPackageName. nil. nil. (changed ifTrue: [ #both ] ifFalse: [ #disk ]). aDiskTextOrNil. nil. image. aBaseTextOrNil } asReadOnlyCopy }

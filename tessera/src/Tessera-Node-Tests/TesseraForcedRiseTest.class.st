@@ -171,7 +171,7 @@ TesseraForcedRiseTest >> testTwoRotationsWhileTheListIsFull [
 	self listenAs: peerKeeper.
 	loop waitForMachines: 600000000.
 	self revokeSpares: 2.
-	self assert: { authority epoch. authority issuer floor epoch. authority issuer floor revoked size } equals: #(2 1 2).
+	self assert: { authority epoch. authority issuer floor epoch. authority issuer floor revoked size } equals: #(2 1 2) asArray.
 	names do: [ :each | self order: each ].
 	both do: [ :each | self assert: each trust credential epoch equals: 1 ].
 	self stepUntil: [ self rotations >= 1 ].

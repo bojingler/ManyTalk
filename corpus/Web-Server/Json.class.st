@@ -1,4 +1,4 @@
-"A minimal JSON reader and writer (RFC 8259) for the tool protocol of ADR-008. Reading maps objects to Dictionary with String keys, arrays to Array, strings to String, integers to Integer, other numbers to Float, and true, false and null to true, false and nil. Writing maps those classes back, Symbols as strings, any other Collection as an array, and any other object as the JSON string of its printString. Malformed text signals an Error. Characters are compared by code so the reader is independent of character literal syntax."
+"A minimal JSON reader and writer (RFC 8259) for the tool protocol of ADR-008. Reading maps objects to Dictionary with String keys, arrays to Array, strings to String, integers to Integer, other numbers to Float, and true, false and null to true, false and nil. Writing maps those classes back, Symbols as strings, any other Collection and an array literal as an array, and any other object as the JSON string of its printString. Malformed text signals an Error. Characters are compared by code so the reader is independent of character literal syntax."
 Class {
 	#name : #Json,
 	#superclass : #IdentityObject,
@@ -31,7 +31,7 @@ Json class >> render: anObject on: writer [
 	(anObject isKindOf: Integer) ifTrue: [ ^ writer nextPutUtf8: anObject printString ].
 	(anObject isKindOf: Float) ifTrue: [ ^ self renderFloat: anObject on: writer ].
 	(anObject isKindOf: Dictionary) ifTrue: [ ^ self renderDictionary: anObject on: writer ].
-	(anObject isKindOf: Collection) ifTrue: [ ^ self renderCollection: anObject on: writer ].
+	((anObject isKindOf: Collection) or: [ anObject isKindOf: LiteralArray ]) ifTrue: [ ^ self renderCollection: anObject on: writer ].
 	^ self renderString: anObject printString on: writer
 ]
 

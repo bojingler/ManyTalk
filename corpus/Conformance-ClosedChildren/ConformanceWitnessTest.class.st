@@ -5,8 +5,11 @@ failed child's own discarded writes explain (F-34.3-060), a failure payload's de
 after the child's rollback (F-34.3-061, order failurePayloadDependency), joint validation at the
 outer publication of a successful child's reads, a failed child's and the parent's recovery
 (F-34.3-066, orders jointValidationSuccess, jointValidationFailure and jointValidationRecovery),
-and, in M6b, a summary recorded before a dependent read and contradicted by the actual
-predecessor (F-34.3-058, order summaryContradicted). Each transaction runs in a task named after
+in M6b, a summary recorded before a dependent read and contradicted by the actual
+predecessor (F-34.3-058, order summaryContradicted), and an object that the transaction allocated in
+a shared region, which nobody outside can reach: a member reads its predecessor's write of it
+(F-34.3-460), and a candidate's earlier read of it is discarded (F-34.3-461, order
+candidateReadsAnUnpublishedObject). Each transaction runs in a task named after
 its role; members name themselves for their positions; the scripts hold a member, or the parent at
 #atomicBeforeCommit, while the test commits or writes, and bind #familyDoomed, #childCompleted,
 #childEstablished and #childInvalidated (ADR-020 P).
@@ -340,9 +343,79 @@ ConformanceWitnessTest >> testAContradictedSummaryReexecutesTheCandidate [
 		self assert: #done equals: task observation value ].
 	self assert: { 5 } equals: (self entriesOf: log).
 	self assert: 5 equals: (out at: 1).
-	self assert: #(#'c1Read058 0' #'c1Read058 5') equals: (self notesBeginningWith: 'c1Read058 ').
+	self assert: #(#'c1Read058 0' #'c1Read058 5') asArray equals: (self notesBeginningWith: 'c1Read058 ').
 	self assertPassOf: #c1Starts058 occurrence: 1 before: #'c1Read058 0' occurrence: 1.
 	self assertPassOf: #'c1Read058 0' occurrence: 1 before: #c0Wrote058 occurrence: 1.
 	self assertPassOf: #c0Wrote058 occurrence: 1 before: #childInvalidated occurrence: 1.
 	self assertPassOf: #childInvalidated occurrence: 1 before: #'c1Read058 5' occurrence: 1
+]
+
+{ #category : #callbacks }
+ConformanceWitnessTest class >> counterMemberAt: anInteger on: anObject [
+	"§3.4.1's example: C0 writes 1 into the counter, C1 reads it."
+	| value |
+	ConformanceClosedChildCase memberAt: anInteger.
+	anInteger = 0 ifTrue: [
+		Checkpoint reach: #c0Writes461.
+		anObject at: 1 put: 1.
+		^ #written ].
+	value := anObject at: 1.
+	ConformanceClosedChildCase note: 'c1Read461 ' , value printString.
+	^ value
+]
+
+{ #category : #tasks }
+ConformanceWitnessTest class >> counterIn: aRole region: aSharedRegion log: aLog [
+	"The transaction of F-34.3-460 and F-34.3-461: it allocates a counter in aSharedRegion, leaves the
+	selection and passes the counter to two ordered members. It logs their answers and the counter's
+	published value."
+	| outcome |
+	ConformanceClosedChildCase named: aRole.
+	outcome := Transaction atomic: [
+		| counter answers |
+		ConformanceClosedChildCase note: #attempt461.
+		counter := aSharedRegion allocateDuring: [ Array with: 0 ].
+		answers := #(0 1) parallelCollect: [ :i | ConformanceWitnessTest counterMemberAt: i on: counter ].
+		{ answers at: 1. answers at: 2. counter } ].
+	ConformanceClosedChildCase logEntry: (outcome at: 1) in: aLog.
+	ConformanceClosedChildCase logEntry: (outcome at: 2) in: aLog.
+	ConformanceClosedChildCase logEntry: ((outcome at: 3) at: 1) in: aLog.
+	^ #done
+]
+
+{ #category : #tests }
+ConformanceWitnessTest >> testALaterMemberReadsAnObjectTheTransactionAllocated [
+	<conforms: 'F-34.3-460'>
+	| log |
+	"§34.3 'a transaction allocating an object in a shared region and passing it to two ordered closed
+	children, the later child reading the earlier child's accepted write (§3.4.1)': 'Not globally
+	published does not mean private to one child'."
+	log := self newLog.
+	ConformanceWitnessTest counterIn: 'parent460' region: SharedRegion create log: log.
+	self assert: #(#written 1 1) asArray equals: (self entriesOf: log)
+]
+
+{ #category : #tests }
+ConformanceWitnessTest >> testACandidatesReadOfAnUnpublishedObjectIsDiscarded [
+	<conforms: 'F-34.3-461'>
+	| log script |
+	"§34.3 'in the same arrangement, a candidate for the later child that read the object's initial
+	contents being discarded, although no execution outside the transaction can reach the object'
+	(§3.4.1 'C_1 cannot establish a read of the slot's initial 0, even if it ran first physically'),
+	order candidateReadsAnUnpublishedObject: C0 writes only once C1, run ahead, has read 0. C1 runs
+	again and answers 1; the transaction has one attempt."
+	self skipUnlessAhead: 1.
+	log := self newLog.
+	script := ScheduleScript named: #candidateReadsAnUnpublishedObject.
+	script checkpoint: #c0Writes461 for: 'C0' occurrence: 1.
+	script checkpoint: #'c1Read461 0' for: 'C1' occurrence: 1.
+	script order: #'c1Read461 0' before: #c0Writes461.
+	self runSchedule: script during: [
+		| region task |
+		region := SharedRegion create.
+		task := Task execute: [ ConformanceWitnessTest counterIn: 'parent461' region: region log: log ].
+		self assert: #done equals: task observation value ].
+	self assert: #(#written 1 1) asArray equals: (self entriesOf: log).
+	self assert: #(#'c1Read461 0' #'c1Read461 1') asArray equals: (self notesBeginningWith: 'c1Read461 ').
+	self assert: 1 equals: (self arrivalsAt: #attempt461)
 ]

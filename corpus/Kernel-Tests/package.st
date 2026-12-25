@@ -2,7 +2,7 @@
 the Iterable contract of ADR-010 and the stream behaviour built on it. IterableContractTest holds
 the contract assertions, parameterised by fixture hooks (newIterable, elements, isOrdered,
 fixtureKind, absentElement, collectBlock, selectBlock). It is concrete, with the read-only
-literal Array as its own fixture, and one small subclass per other concrete iterable
+array literal as its own fixture, and one small subclass per other concrete iterable
 (OrderedCollection, Set, Dictionary, Interval, String, Symbol, ByteArray, ReadStream,
 ReadWriteStream, CollectStream, SelectStream, Generator) overrides the hooks; this keeps every
 TestCase subclass runnable, because manytalk test enumerates all of them whether or not
@@ -32,7 +32,9 @@ added ReferenceFreeValueTest (reference-free values across futures, shared cells
 encoder) and ExportProjectionTest (export projections and ProjectedDescriptions) with their
 fixtures. PrimitiveBarrierTest, with its keeper actor PrimitiveBarrierTestKeeper, checks that
 primitives receiving application storage meet the access barrier: a retained alias into a unit
-an actor now owns is refused with OwnershipError before any effect (ADR-002, WS-K1). M3 also
+an actor now owns is refused with OwnershipError before any effect (ADR-002, WS-K1).
+ImitatedProtocolObjectTest checks that a protocol object a program made with basicNew crosses no
+boundary, and that the runtime's own cross (§28.2; ADR-011 D.2). M3 also
 added ActorTest with ActorTestRecorder and ActorTestFailingInit (ADR-017), M4's first slice
 ActorReclamationTest (terminated actors' records reclaimed and their slots reused; ADR-017
 amendment 'M4 slice 0'), and the system
@@ -55,10 +57,9 @@ dropped without their cleanups, cancellation at the retry point (ADR-019 B.6, D.
 TransactionLitmusTest (Q.4's memory-model exit tests over cells: ordinary readers never seeing a
 commit in part, live attempts never seeing an inconsistent view — testZombieNeverRuns, scripted
 and unscripted —, SB, MP and IRIW with transactional writers and readers). WS-T1.3 adds to
-TransactionTest the effect gate per category, an explicit lease return and another process's
-observations refused, the
+TransactionTest the effect gate per category, another process's observations refused, the
 boundary's rule for Warning and Notification with their forwarding, a failed assertion and a
-skip inside a transaction, outer and pass from below the boundary refused, a hold at
+skip inside a transaction, a hold at
 #atomicAbortIntercepted, afterCommit: and isActive, the Transcript's deferral to the commit,
 retries forced by code changes at a send, a backward jump and a rebound constant, and
 RuntimeDiagnostics attempts with the processes' mark (ADR-019 H, L.1, B.10, N), with the fixtures
@@ -101,12 +102,12 @@ the window, candidates and promotion (ADR-020 J.2–J.3) with the fixture Transa
 (a candidate's instance-variable access waiting for its turn). WS-X2.1 adds
 ChildFailureExportTest with the fixture ChildFailureCarrierFixture (ADR-020 F.2, F.5, G.4: a
 member's description, a layer's description and a layer's delivered reservation belong to the
-enclosing transaction, whose abort refuses them as surviving references) and to
+enclosing transaction, whose abort refuses them as surviving references; and the failures below a
+failed operation among the causes of its description, §19.11.9) and to
 NestedTransactionTest outer and pass below a layer's boundary, refused inside the layer.
-WS-A10.2 adds TransactionLocalGrantTest (ADR-020 H.5, H.7, I.5, I.6: a member's deferred lease
-return completed at its establishment, undone by a re-execution, dropped with a discarded layer,
-the exclusion standing until then; an ordinary lease's return and temporary footprints over it
-refused inside a transaction; the returns at an abandonment before the retry; a sequential
+WS-A10.2 adds TransactionLocalGrantTest (ADR-020 H.5, H.7, I.5, I.6: a member's return of its
+lease refused, in a re-execution and in a nested layer too, the grant kept (§4.16.1); temporary
+footprints over an ordinary lease refused inside a transaction; the returns at an abandonment before the retry; a sequential
 lending inside a transaction, its regrant waiting out an ordinary waiter and dooming a younger
 holder), and SharedRegionTest's staged lending inside a transaction becomes a lending through a
 collection's plan, granted transaction-locally. WS-E7.1 adds FamilyDiagnosticsTest (ADR-020 N.1:
@@ -236,16 +237,17 @@ TransactionReadObjectsFixture and TransactionReadObjectsWords: Transaction recor
 readObjects, an attempt's owned reads — what is answered and what is not, the order, the layers,
 a retry and an abort, a moving collection, twenty thousand objects, the family refusal and an
 actor's turn.
-Slice WS-K93 (D190, identity is the VM's) adds IdentityTest: == and ~~ answered before any lookup
-by perform: and super, the nil test of every kind of operand, nil, true and false the one instance
-of their class each, == and ~~ installed in Object alone, and no subclass of the three classes; it
+Slice WS-K93 (D190, identity is the VM's) adds IdentityTest: the nil test of every kind of
+operand, nil, true and false the one instance of their class each, and no subclass of the three
+classes (the sends of == and ~~, and that no class defines either, are IdentityEqualityTest's in
+Conformance-Values since the Foundation 0.10.0); it
 replaces WS-K90's IdentityOverrideFixture, an override of == that the policy now refuses.
 Slice WS-K100 (the size audit's F25) adds HashedWalkTest: the hash tables' one walk, the order of
 every hashed collection's enumerations, of the parallel operations and of an exported description,
 and changes during a walk; HashedFillFixture holds the fillings mt-interp's tests/image.rs counts.
-Slices WS-EN and WS-CX add CleanupCancellationTest, a cancellation and the cleanup of ensure:, with
-CleanupCancellationActor, whose turn is cancelled, and PrimitiveValueFixture, a cleanup that is no
-block.
+Slices WS-EN, WS-CX and NF1 have CleanupCancellationTest, a cancellation and the cleanup of ensure:,
+with CleanupCancellationActor, whose turn is cancelled, and PrimitiveValueFixture, a cleanup that is
+no block.
 Slice WS-RA adds AuthorityReturnTest, storage that comes back while a transaction's attempt runs,
 with AuthorityReturnActor, whose turn runs such an attempt.
 Slice WS-RG adds SelectedRegionTest: allocation under a selected owned region that is sealed or was

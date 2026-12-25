@@ -264,7 +264,9 @@ impl Session {
     fn answer(&self, run: &Run) -> String {
         match run {
             Run::Done(v) if v.is_reference() => String::from_utf8_lossy(self.heap.bytes(*v)).into(),
-            Run::Terminated(Termination::Unhandled(e)) => self.unhandled(*e),
+            Run::Terminated(Termination::Unhandled(mt_process::Failed {
+                exception: e, ..
+            })) => self.unhandled(*e),
             other => format!("{other:?}"),
         }
     }
@@ -274,7 +276,9 @@ impl Session {
     fn outcome(&self, step: Step) -> String {
         match step {
             Step::Done(v) if v.is_reference() => String::from_utf8_lossy(self.heap.bytes(v)).into(),
-            Step::Terminated(Termination::Unhandled(e)) => self.unhandled(e),
+            Step::Terminated(Termination::Unhandled(mt_process::Failed {
+                exception: e, ..
+            })) => self.unhandled(e),
             other => format!("{other:?}"),
         }
     }
@@ -376,6 +380,18 @@ const DOITS: &[&str] = &[
      ifNil: [ n := n + 1 ] ifNotNil: [ :x | n := n + x ] ]. n",
     "{ 3 perform: #== with: 3. 3 perform: #~~ with: 3. nil perform: #== withArguments: { nil }. \
      (1 / 2) perform: #== with: 2 / 4. Object perform: #~~ with: Object class }",
+    // `=` and `~=` (§1.7.4): no `=` of an identity class runs with a value on either side, at a
+    // compiled `super` site too, whose key is one for every receiver, warm with an identity
+    // argument before a value comes; `~=` negates the receiver's own `=`; the activations counted.
+    "| t b var n | t := ConformanceTaggedWrapper tag: true answering: true. b := ConformanceWrapper \
+     new. n := 0. 1 to: 3000 do: [ :i | | x | x := i \\\\ 3 = 0 ifTrue: [ i ] ifFalse: [ b ]. (t \
+     superEquals: x) ifTrue: [ n := n + 1 ]. (t superDiffers: x) ifTrue: [ n := n + 10 ]. t = x \
+     ifTrue: [ n := n + 100 ]. t ~= x ifTrue: [ n := n + 1000 ]. x = t ifTrue: [ n := n + 10000 ]. \
+     (t perform: #= with: x) ifTrue: [ n := n + 100000 ] ]. { n. t activations. t ownActivations. \
+     b activations }",
+    "| w var n | w := ConformanceWrapper answering: false. n := 0. 1 to: 3000 do: [ :i | (w ~= \
+     w class) & (w ~= i) & (i ~= w) & (w ~= nil) & (w hash = 42 hash) & (i hash = i identityHash) \
+     & (w identityHash = w identityHash) ifTrue: [ n := n + 1 ] ]. { n. w activations }",
     // ScaledDecimal in the numeric domain (D175, slice WS-L1a2): compiled code's special sends
     // with a scaled-decimal operand leave the SmallInteger fast path for the helper's send and
     // the method's `numberCompare`, `semanticEqual` and `semanticHash` primitives, and answer as
@@ -775,11 +791,12 @@ fn a_cleanup_after_a_normal_end_is_whole_in_compiled_code() {
     }
 }
 
-/// Slice WS-CX (§8.3; ADR-003's amendment): no handler outside a cancellation's cleanup ends the
-/// cancellation, wherever a loop is stopped, compiled code or not; the process here is a plain one,
-/// no task. `CxLog` counts the cleanup's begins, the handler's runs and the statements after it.
+/// Slice NF1 (§8.3; ADR-003's amendment): no handler outside a cancellation's cleanup is asked for
+/// the cleanup's error, wherever a loop is stopped, compiled code or not: the process ends as that
+/// failure; it is a plain one here, no task. `CxLog` counts the cleanup's begins, the handler's runs
+/// and the statements after it.
 #[test]
-fn a_handler_outside_a_cancellations_cleanup_ends_no_cancellation_in_compiled_code() {
+fn a_handler_outside_a_cancellations_cleanup_is_not_asked_in_compiled_code() {
     let _serial = SERIAL.lock().unwrap_or_else(PoisonError::into_inner);
     if !region_available() {
         return;
@@ -805,14 +822,15 @@ fn a_handler_outside_a_cancellations_cleanup_ends_no_cancellation_in_compiled_co
                 let (step, word) = run(&mut session, 3_000 + place);
                 assert_eq!(step, Step::Yield);
                 word.store(true, std::sync::atomic::Ordering::Relaxed);
-                assert_eq!(
-                    run(&mut session, 30_000).0,
-                    Step::Terminated(Termination::Cancelled),
-                    "setting {setting}, {way}, place {place}"
+                let (step, _) = run(&mut session, 30_000);
+                assert!(
+                    matches!(step, Step::Terminated(Termination::Unhandled(_))),
+                    "setting {setting}, {way}, place {place}: {step:?}"
                 );
+                assert!(process.cancel.is_under_way(), "retained for the outcome");
                 assert_eq!(
                     session.eval("(CxLog at: 1) * 100 + ((CxLog at: 2) * 10) + (CxLog at: 3)"),
-                    "110",
+                    "100",
                     "setting {setting}, {way}, place {place}"
                 );
             }

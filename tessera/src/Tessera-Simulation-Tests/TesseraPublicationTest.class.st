@@ -147,14 +147,14 @@ TesseraPublicationTest >> testOneObservationAnswersEveryRequestReceivedBeforeIt 
 	self assert: answerA revision equals: answerC revision.
 	self assert: 1 equals: self publicationEntries size.
 	kinds := self slotKinds.
-	self assert: #(64 77) equals: (kinds copyFrom: kinds size - 1 to: kinds size).
+	self assert: #(64 77) asArray equals: (kinds copyFrom: kinds size - 1 to: kinds size).
 	later := self observe: { unused } for: 7 at: self leader after: 0.
 	self runFor: 500.
 	answerLater := self responseOn: later.
 	self assert: answerA revision + 1 equals: answerLater revision.
 	self assert: 2 equals: self publicationEntries size.
 	after := self slotKinds.
-	self assert: #(64 77 77) equals: (after copyFrom: after size - 2 to: after size).
+	self assert: #(64 77 77) asArray equals: (after copyFrom: after size - 2 to: after size).
 	report := self report.
 	self assert: 3 equals: report first.
 	self assert: 2 equals: (report at: 2).
@@ -205,7 +205,7 @@ TesseraPublicationTest >> testARequestJustAfterAnObservationBeganIsAnsweredByThe
 	self assert: (answerSecond isKindOf: TesseraObservationAnswer) description: 'the second request was not answered: ' , answerSecond printString.
 	self assert: answerFirst revision + 1 equals: answerSecond revision.
 	kinds := self slotKinds.
-	self assert: #(77 77) equals: (kinds copyFrom: before + 1 to: kinds size).
+	self assert: #(77 77) asArray equals: (kinds copyFrom: before + 1 to: kinds size).
 	self assert: 2 equals: self publicationEntries size.
 	self assert: { 2. 2. 0 } equals: self report.
 	Transcript show: 'a request just after an observation began, L2302: answered by the next state-dependent entry, an observation at revision ' , answerSecond revision printString , ', right after the one at ' , answerFirst revision printString; cr

@@ -13,5 +13,12 @@ slot never exposes an aborted or retried attempt's allocation, that an attempt's
 reads of a weak slot around a collection agree, and that a slot is cleared only when nothing else
 reaches its referent, refuses a value at the store and stays nil until a store; and that an
 ephemeron keeps its value part exactly while its key is reached from elsewhere, refuses a value
-as its key, and exposes no aborted or retried attempt's allocation."
+as its key, and exposes no aborted or retried attempt's allocation. Of the Foundation's 0.10.0
+(F-34.3-289, F-34.3-331, F-34.3-335; stage 1): a referent read into a temporary since rebound, a
+published field agreeing with the weak slot it was read from, and a referent that a transaction
+read and did not deliver. 0.10.0 adds restarts (§5.5, ADR-040): ConformanceRestartTest establishes,
+sees and chooses them in one process (F-34.3-628 to F-34.3-640, F-34.3-642), with
+ConformanceChosenException, whose resumability and default action a test gives, and
+ConformanceRestartDeclarationTest what one declares that may be offered outside (§19.12.2, F-34.3-697);
+Conformance-Transactions has those that meet another process, a cancellation or a transaction."
 Package { #name : #'Conformance-Execution', #requires : [ #SUnit ] }

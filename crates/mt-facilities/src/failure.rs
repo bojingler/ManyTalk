@@ -17,22 +17,46 @@
 //! | `#immutableText` | a completed `String` or `Symbol` | itself, or a copy cut to `text_bytes` with `TRUNCATED` |
 //! | `#immutableBytes` | a completed `ByteArray` | itself |
 //! | `#completedValue` | a completed value whose embedded identity references pass the boundary engine for the recipient; a reference-free one (ADR-016 §2, FORMAT bit 14) at once, in O(1) | itself (F-34.3-179) |
-//! | `#survivingReference` | any reference passing the boundary engine for the recipient | itself |
+//! | `#survivingReference` | any reference passing the boundary engine for the recipient | itself; the description that a `TransactionFailure` or an `IndependentFailure` carries, where it may not pass, described again (the module `children`) |
 //! | `#optional` | `nil` or any of the above | as such |
-//! | `#boundedSequence` | a read-only Array whose elements are each admissible under one of the above | a fresh read-only Array, cut to `sequence_len` with `TRUNCATED` |
+//! | `#boundedSequence` | an array literal or a read-only Array ([`declarations::is_sequence`]) whose elements are each admissible under one of the above | a fresh read-only Array, cut to `sequence_len` with `TRUNCATED` |
 //! | `#projection`, `#described` | anything (ADR-016 §3; `#described` encodes as `#projection` while the describers of §4 do not exist) | itself when admissible as a value, else a fresh `ProjectedDescription` through the object's class's export projection, with explicit marks (the projection module of this crate) — never a violation |
 //!
 //! `nil` — an unset field — is a completed value and admissible under every kind.
 //!
+//! A sequence is the only object taken apart. Any other whose slots are references, an Interval, an
+//! Association, a read-only object of the runtime, is no sequence but one thing with fields, and
+//! violates the kind: no program has said that they may leave.
+//!
 //! An omitted field (the schema's `#omitting`) is not read, and `OMITTED` records that the
-//! description is incomplete (F-34.3-178). A field violating its kind makes the export fall back
+//! description is incomplete (F-34.3-178).
+//!
+//! **The size of a payload** (§1.4, §19.8). [`Limits::payload_nodes`] and
+//! [`Limits::payload_bytes`] bound what one description carries by its representation size, as
+//! [`mt_values::Representations`] counts it: each distinct representation once in the whole payload,
+//! however many paths reach it and however it was built, and a number by its bits, eight to a byte.
+//! Two payloads of values that are `==` therefore meet the limits alike, and the nesting of a value
+//! is no size. A field that does not fit is omitted as a whole, with `TRUNCATED` and `OMITTED` set
+//! and descriptive delivery; a number is never exported with fewer digits. A `#projection` field
+//! says the same in its `ProjectedDescription`; those fields come last, with what the others leave,
+//! so that a large projection takes no other field's place.
+//!
+//! A field violating its kind makes the export fall back
 //! to **descriptive delivery** of the same tag with the offending field omitted and `OMITTED`
 //! set — never a silently unfaithful typed description (§19.8, §19.11.6). A class without a
 //! schema is delivered descriptively with `TAG := class name` and no payload (§33.3). The
 //! `cause` chain (`exception_object::CAUSE`) is encoded into `CAUSES` — one description per
 //! cause, each through its own schema or descriptively — up to the schema's `causalLimit`
 //! (default [`Limits::causal_depth`]); a longer chain or a cycle (cut by identity) sets
-//! `TRUNCATED` (F-34.3-183).
+//! `TRUNCATED` (F-34.3-183). In the outcome of a process (§8.9, slice NF1) `CAUSES` goes on beside
+//! that limit with what the failure contains besides: the child failures of a structured failure
+//! ([`Limits::children`]; at an abort boundary too, the module `children`), and last, for a process whose cancellation was under way, a descriptive
+//! one with `#CancellationDescription` as its tag and class name ([`Limits::cancelled`]).
+//!
+//! What the failing process or transaction offered (§19.12.11; ADR-041 H) comes with the exception
+//! ([`Failed`]) and becomes the description's `LAPSED_OFFER`. The module `offers` makes it, with a
+//! second description of the exception, the summary, encoded here under [`Mode::Summary`]
+//! (`Summary`).
 //!
 //! Every allocation carries `AllocationClass::Reporting`; when one fails (or the fault hook
 //! `DuringFailureEncoding` fires) the result is [`Encoded::Minimal`] with reason
@@ -69,11 +93,10 @@
 //!   survives as a `#survivingReference` (§19.4; F-34.3-181).
 //! - **Values are copied out.** A completed value the attempt allocated has no identity (§1.1):
 //!   wherever the description would hold it — a payload, a text, a sequence element, a value in a
-//!   projected position — `Encoder::out` answers a fresh copy outside the attempt's chunks,
-//!   its slots copied the same way, completed through the value semantics (no constructor runs,
-//!   F-34.3-057; a Symbol is the interned one), bounded by [`Limits::payload_nodes`] and
-//!   `boundary::MAX_DEPTH`; a value beyond the bounds cannot be encoded faithfully and makes the
-//!   delivery descriptive (§19.3, §19.8), never a silent omission. F-34.3-055 keeps every field.
+//!   projected position — `Encoder::carry` answers a fresh copy outside the attempt's chunks, its
+//!   components copied the same way, each once, completed through the value semantics (no
+//!   constructor runs, F-34.3-057; a Symbol is the interned one). The limits are those of every
+//!   export and do not ask where a value was allocated. F-34.3-055 keeps every field.
 //! - **The placement** ([`Placement::OutsideAttempt`]): every allocation — the description, its
 //!   arrays, cut texts, projections, the copies — goes outside the attempt's chunks
 //!   (`AllocRequest::outside_attempt`) with `Interpreter::runtime_tag`'s tag and is charged to no
@@ -94,8 +117,8 @@
 //! mode is the attempt's at every export point inside one — the abort boundary, which exports
 //! before the rollback with the record in place, and a `FailureDescription of:` the attempt runs —
 //! and `Plain` everywhere else: a settlement exports after its attempt was rolled back (B.7), and
-//! ordinary execution has no record. A read that cannot be made consistent — a failed extension,
-//! or a hold beyond the wait budget (D.6) — answers [`Encoded::Retry`], and the export reads
+//! ordinary execution has no record. A read that cannot be made consistent — a failed extension —
+//! answers [`Encoded::Retry`] (a commit's hold is waited for, D.6), and the export reads
 //! nothing more: the attempt retries instead of exporting (§19.2: "internal conflict retries do not
 //! export application failure descriptions"), through WS-T1.2's transition, and the next attempt's
 //! export delivers. The code-epoch comparison comes first (B.10; `mt_tx::export`).
@@ -137,14 +160,16 @@ use mt_core::layout::{
     class_object, exception_escape_schema as es, exception_object, failure_description as fd,
     well_known_classes as w,
 };
-use mt_core::{
-    AllocationClass, AttemptId, Branch, FaultOperation, Format, InjectionPoint, Oop, Tag,
-};
+use mt_core::{AllocationClass, AttemptId, Branch, FaultOperation, InjectionPoint, Oop, Tag};
 use mt_heap::{AllocRequest, Heap};
 use mt_interp::transactions::{InAttempt, Mode as _};
-use mt_interp::{Interpreter, NonResumable, PrimCall, PrimResult, VmError};
-use mt_process::{Process, RetryWait};
+use mt_interp::{Interpreter, NonResumable, PrimCall, PrimResult, VmError, declarations};
+use mt_process::{Failed, Process, RetryWait};
 
+use crate::carry::{Excess, attempt};
+use crate::children::{carried_description, child_failures};
+use crate::offers;
+use crate::projection::Descriptions;
 use crate::support::{
     Out, Pins, array_class, fail, is_kind_of, is_nil, is_well_known, ret, rt_int,
     rt_set_bookkeeping_slot, rt_set_slot, rt_shared_bytes, rt_shared_slot, rt_slot, slot_index_of,
@@ -161,22 +186,31 @@ pub struct Limits {
     /// Elements of a `#boundedSequence` kept before the sequence is cut; also the cap on the
     /// `#sequenceLength` of every projection.
     pub sequence_len: usize,
-    /// Field and element values one description may carry before the rest is omitted.
+    /// The nodes one description may carry (§1.4, §19.8): its fields, the elements of its
+    /// sequences and its projected descriptions, and the fields of each distinct value among what
+    /// they hold, once.
     pub payload_nodes: usize,
+    /// The bytes one description may carry: the elements of each distinct text, byte sequence, word
+    /// value, character and number among what it holds, once. The unit of a number is the byte: its
+    /// bits as §1.4 counts them, divided by eight and rounded up.
+    pub payload_bytes: usize,
     /// The cap on the `#depth` of a projected description: levels of nested descriptions below
     /// one `#projection` field (ADR-016 §3: a projection's declared limits are capped by the
     /// export's, §19.8).
     pub projection_depth: usize,
-    /// The cap on the `#nodes` of the projections of one exception: descriptions plus encoded
-    /// field and element values, over all its `#projection` fields.
-    pub projection_nodes: usize,
-    /// The cap on the `#bytes` of text and bytes the projections of one exception carry
-    /// (`#immutableText` and `#immutableBytes` fields, a builder's contents).
-    pub projection_bytes: usize,
     /// The pid every description names as its `ORIGIN`; `None` for the encoding process's (slice
     /// WS-K96: a description its creator's observation makes for a process that ran out of
     /// memory names that process, `mt_interp::Interpreter::exhaustion_description`).
     pub origin: Option<u64>,
+    /// Whether the exception is the outcome of a process whose cancellation was under way (§8.9;
+    /// slice NF1): the description's `CAUSES` then end with one of the cancellation.
+    pub cancelled: bool,
+    /// Whether the child failures a structured failure retains, descriptions already, follow its
+    /// own causes in `CAUSES` (the module `children`): in an outcome (§8.9) and at a transaction's
+    /// abort boundary (§19.11.9), where the exception is gone.
+    pub children: bool,
+    /// The child failures one export describes again, on all levels (§27.6.6).
+    pub child_failures: usize,
 }
 
 impl Default for Limits {
@@ -184,12 +218,14 @@ impl Default for Limits {
         Limits {
             causal_depth: 16,
             text_bytes: 4096,
-            sequence_len: 1024,
-            payload_nodes: 4096,
+            sequence_len: declarations::SEQUENCE_LIMIT,
+            payload_nodes: 1 << 16,
+            payload_bytes: 1 << 24,
             projection_depth: 32,
-            projection_nodes: 1 << 16,
-            projection_bytes: 1 << 20,
             origin: None,
+            cancelled: false,
+            children: false,
+            child_failures: 1024,
         }
     }
 }
@@ -216,12 +252,11 @@ pub enum Encoded {
     /// Inside an attempt only — at its abort boundary, or in a `FailureDescription of:` it runs: a
     /// read of a shared location through the attempt's mode — a field of the exception or of a
     /// cause, a slot or unit a projection reads — could not be made consistent (its extension
-    /// failed, or it met a hold beyond the wait budget), so the attempt retries instead of
+    /// failed), so the attempt retries instead of
     /// exporting (ADR-019 L.3, B.6, D.3, D.6; §19.2). Nothing was delivered, the minimal record
     /// neither. It carries the conflict, which decides how the attempt recovers: a family member's
     /// `Conflict::Doomed`, a stale read its parent's view holds, retries the whole transaction
-    /// (ADR-020 E.1–E.3), since the member running again would only meet it again. A hold beyond
-    /// the wait budget is `Conflict::ReadInvalidated`.
+    /// (ADR-020 E.1–E.3), since the member running again would only meet it again.
     Retry(Conflict),
     /// Inside an attempt only: a read through the attempt's mode could not join its read set —
     /// past the bound of a family member's, or a failed growth: a witness exhaustion (ADR-020 F.6;
@@ -235,8 +270,9 @@ pub enum Encoded {
 /// F.2, F.5, G.4).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Placement {
-    /// The producer's current allocation domain (`Interpreter::alloc_tag`): a settlement's export
-    /// and `FailureDescription of:` (ADR-011 F.2), as before M5.
+    /// The producer's working domain, whatever it has selected (`Interpreter::runtime_tag`,
+    /// charged to no lease's quota; §4.14.5): a settlement's export, `FailureDescription of:`
+    /// (ADR-011 F.2) and a typed failure's reconstruction. Inside an attempt, its chunks.
     Producer,
     /// Outside the aborted attempt's chunks (`AllocRequest::outside_attempt`), with the tag
     /// `Interpreter::runtime_tag` answers — the receiving domain's — and charged to no lease's
@@ -271,7 +307,9 @@ impl Placement {
         request: AllocRequest,
     ) -> Result<AllocRequest, VmError> {
         Ok(match self {
-            Placement::Producer => request.with_tag(interp.reporting_tag(process)?),
+            // An exception's description and the exception rebuilt from it are the runtime's, for
+            // the execution alone (§4.14.5, §19.11.8): the working domain, no lease's quota.
+            Placement::Producer => request.with_tag(interp.runtime_tag(process)?).for_runtime(),
             Placement::OutsideAttempt => request
                 .with_tag(interp.runtime_tag(process)?)
                 .for_runtime()
@@ -426,8 +464,8 @@ pub(crate) enum Refused {
     Layout,
 }
 
-/// What the mode's refusal `fault` of a shared read means for the export (ADR-019 L.3, D.3, D.6;
-/// §19.2), `in_attempt` telling whether the process reads in an attempt's view:
+/// What the mode's refusal `fault` of a shared read means for the export (ADR-019 L.3, D.3; §19.2).
+/// A commit's hold is none: the read waits for it (D.6).
 ///
 /// - a failed extension (`ModeFault::Conflict`: the read set could not be revalidated, or the
 ///   location changed between the sample and the recheck) retries the attempt for that conflict —
@@ -437,30 +475,23 @@ pub(crate) enum Refused {
 /// - a read the read set could not take (`Conflict::Exhausted`: a family member's bound, or a
 ///   failed growth; ADR-020 F.6) is a witness exhaustion, which no retry recovers: the attempt
 ///   takes F.6's path (slice WS-X2.1);
-/// - a hold that outlasted the wait budget (`CellError::Locked`; D.6: a commit's hold lasts one
-///   step, so only a holder its operating system starved for the whole budget, or a corrupt
-///   image, makes a read give up) retries the attempt as well, which backs off at its retry point
-///   before it reads again — the export cannot wait in place, and a description built without the
-///   location would describe no state of the attempt's view; outside an attempt there is nothing
-///   to retry, so the field is unreadable, explicitly (a descriptive delivery, a projection's
-///   `#unreadable`), never a silent omission (§19.11.6);
 /// - a refusal before effect (`ModeFault::Access`) and the grant states of a cell, which no slot
-///   has, leave the field unreadable;
+///   has, leave the field unreadable, explicitly (a descriptive delivery, a projection's
+///   `#unreadable`), never a silent omission (§19.11.6);
 /// - a slot outside its object (`Bounds`) and an orec that is no state word (`Corrupt`) are a
 ///   broken layout, as they were before;
+/// - a write that a transaction's pause holds back (`ModeFault::HeldBack`, §16.8.2) is no read, and a
+///   broken layout here;
 /// - a speculative attempt's guard (`ModeFault::Guard`, ADR-022 C.4; slice M8.0) never reaches an
 ///   export — a shell runs outside every transaction, and its every signal is a guard before any
 ///   handler search (B.2) — and is a defect here, reported as a broken layout.
-pub(crate) fn refused(fault: ModeFault, in_attempt: bool) -> Refused {
+pub(crate) fn refused(fault: ModeFault) -> Refused {
     match fault {
         ModeFault::Conflict(Conflict::Exhausted) => Refused::Exhausted,
         ModeFault::Conflict(conflict) => Refused::Retry(conflict),
-        ModeFault::Cell(CellError::Locked) if in_attempt => {
-            Refused::Retry(Conflict::ReadInvalidated)
-        }
-        ModeFault::Cell(CellError::Bounds | CellError::Corrupt) | ModeFault::Guard => {
-            Refused::Layout
-        }
+        ModeFault::Cell(CellError::Bounds | CellError::Corrupt)
+        | ModeFault::Guard
+        | ModeFault::HeldBack(_) => Refused::Layout,
         ModeFault::Cell(_) | ModeFault::Access(_) => Refused::Unreadable,
     }
 }
@@ -468,21 +499,20 @@ pub(crate) fn refused(fault: ModeFault, in_attempt: bool) -> Refused {
 /// The bounds and the recipient of one export.
 pub(crate) struct Encoder<'a> {
     pub(crate) recipient: Recipient,
+    /// How a reference is judged for the recipient: `RepeatedSharing`, or `Summary` while the
+    /// summary of an offer is made (§19.12.3).
+    pub(crate) mode: Mode,
     pub(crate) limits: &'a Limits,
-    pub(crate) nodes: usize,
-    /// Descriptions and encoded values the projections of this exception produced so far
-    /// (ADR-016 §3; bounded by `#nodes` and [`Limits::projection_nodes`]).
-    pub(crate) projection_nodes: usize,
-    /// Bytes of text and bytes those projections carry (`#bytes`, [`Limits::projection_bytes`]).
-    pub(crate) projection_bytes: usize,
-    /// Values copied out of the aborted attempt so far (ADR-019 L.3), bounded by
-    /// [`Limits::payload_nodes`].
-    pub(crate) copied: usize,
+    /// The descriptions of values made so far (the projection module: a value is described once in
+    /// one context at one depth).
+    pub(crate) descriptions: Descriptions,
     /// The first conflict a read or an authority of this export met ([`conflicted`]
     /// (Self::conflicted)): the export is a retry for it ([`Encoded::Retry`]; ADR-019 L.3), or,
     /// for `Conflict::Exhausted`, a witness exhaustion ([`Encoded::Exhausted`]; ADR-020 F.6).
     /// Either way it reads nothing more.
     pub(crate) conflict: Option<Conflict>,
+    /// How many descriptions in fields of descriptions this one lies in (the module `children`).
+    pub(crate) nested: usize,
     /// Where this export's allocations go ([`Placement::of`] the recipient, unless the boundary
     /// asked for another: [`encode_placed`]).
     placement: Placement,
@@ -495,16 +525,27 @@ pub(crate) struct Encoder<'a> {
 
 impl Encoder<'_> {
     /// A fresh encoder of one exception of the chain for `recipient`, its allocations placed by
-    /// `placement`.
-    fn new(recipient: Recipient, limits: &Limits, placement: Placement) -> Encoder<'_> {
+    /// `placement`, with an empty payload under `limits`.
+    fn new<'l>(
+        interp: &mut Interpreter,
+        recipient: Recipient,
+        limits: &'l Limits,
+        placement: Placement,
+    ) -> Encoder<'l> {
+        let known = interp.known_classes().copied();
+        let exported = interp.exported_mut();
+        exported.carried.begin(known);
+        exported
+            .carried
+            .open(limits.payload_nodes, limits.payload_bytes);
+        exported.described.begin(known);
         Encoder {
             recipient,
+            mode: Mode::RepeatedSharing,
             limits,
-            nodes: 0,
-            projection_nodes: 0,
-            projection_bytes: 0,
-            copied: 0,
+            descriptions: Descriptions::default(),
             conflict: None,
+            nested: 0,
             placement,
             verdicts: std::cell::RefCell::new(Vec::new()),
         }
@@ -584,8 +625,8 @@ impl Encoder<'_> {
     /// - **any other slot** — owner-only storage, whose tentative values inside an attempt are what
     ///   a description may report (§19.2, C.1) — with [`rt_slot`]'s plain load.
     ///
-    /// A read that cannot be made consistent — its extension failed, or inside an attempt it met
-    /// a hold that outlasted the wait budget (D.6) — marks the export a retry ([`Encoded::Retry`];
+    /// A read that cannot be made consistent — its extension failed — marks the export
+    /// a retry ([`Encoded::Retry`];
     /// §19.2: "internal conflict retries do not export application failure descriptions"), and
     /// from then on the export reads nothing: a further read would act on a view the attempt
     /// cannot keep (B.9's opacity), and nothing it built is delivered ([`refused`]).
@@ -603,7 +644,6 @@ impl Encoder<'_> {
         if self.conflict.is_some() {
             return Ok(None);
         }
-        let in_attempt = process.attempt.is_some();
         let read = rt_shared_slot(
             &mut InAttempt::access(&mut process.attempt),
             &interp.authority,
@@ -611,7 +651,7 @@ impl Encoder<'_> {
             object,
             slot,
         );
-        self.read_or_refused(read, in_attempt, "slot read")
+        self.read_or_refused(read, "slot read")
     }
 
     /// The bytes of the byte object `object` a projection describes (ADR-019 L.3, J.3, C.11): a
@@ -629,7 +669,6 @@ impl Encoder<'_> {
         if self.conflict.is_some() {
             return Ok(None);
         }
-        let in_attempt = process.attempt.is_some();
         let read = rt_shared_bytes(
             &mut InAttempt::access(&mut process.attempt),
             &interp.authority,
@@ -637,7 +676,7 @@ impl Encoder<'_> {
             object,
         )
         .map(std::borrow::Cow::into_owned);
-        self.read_or_refused(read, in_attempt, "byte read")
+        self.read_or_refused(read, "byte read")
     }
 
     /// `read` as [`field`](Self::field) and [`bytes_of`](Self::bytes_of) answer it: the value, or
@@ -646,12 +685,11 @@ impl Encoder<'_> {
     fn read_or_refused<T>(
         &mut self,
         read: Result<T, ModeFault>,
-        in_attempt: bool,
         what: &'static str,
     ) -> Result<Option<T>, VmError> {
         match read {
             Ok(value) => Ok(Some(value)),
-            Err(fault) => match refused(fault, in_attempt) {
+            Err(fault) => match refused(fault) {
                 Refused::Retry(conflict) => {
                     self.conflicted(conflict);
                     Ok(None)
@@ -674,157 +712,22 @@ impl Encoder<'_> {
         self.conflict.get_or_insert(conflict);
     }
 
-    /// `value` as the description holds it (ADR-019 L.3): itself — a reference outside the
-    /// aborted attempt's chunks keeps its identity (§19.4) —, unless the aborted attempt
-    /// allocated it: then the completed value is copied out of the chunks, the copy being the
-    /// value (§1.1), and `Ok(Ok(None))` answers what cannot be copied faithfully within the
-    /// reporting limits — not a completed value, too deep, too many values — for the caller to
-    /// treat as a kind violation (§19.3: never silently omitted, §19.8). Outside an abort
-    /// boundary always `value`, without a lookup.
-    pub(crate) fn out(
-        &mut self,
-        interp: &mut Interpreter,
-        heap: &mut Heap,
-        process: &mut Process,
-        value: Oop,
-    ) -> Attempt<Option<Oop>> {
-        match self.aborted() {
-            Some(attempt) if value.is_reference() && heap.attempt_of(value) == Some(attempt) => {
-                self.copy_out(interp, heap, process, value, attempt, 0)
-            }
-            _ => Ok(Ok(Some(value))),
-        }
-    }
-
-    /// Copies the completed value `value`, which `attempt` allocated, out of its chunks at
-    /// nesting `depth` (ADR-019 L.3; §19.3: the exact class and representation, no application
-    /// constructor, protected completion): a fresh value of its class outside the chunks, its
-    /// bytes, words or slots copied — a slot itself allocated by the attempt copied the same way,
-    /// any other kept —, then completed through the value semantics, which computes the semantic
-    /// hash and the reference-free mark again (ADR-016 §2). A Symbol is unique by its characters,
-    /// so it answers the interned one (none is allocated inside an attempt anyway, C.6).
-    fn copy_out(
-        &mut self,
-        interp: &mut Interpreter,
-        heap: &mut Heap,
-        process: &mut Process,
-        value: Oop,
-        attempt: AttemptId,
-        depth: u32,
-    ) -> Attempt<Option<Oop>> {
-        if heap.branch(value) != Branch::Value || !heap.is_completed(value) {
-            return Ok(Ok(None));
-        }
-        if depth >= boundary::MAX_DEPTH || self.copied >= self.limits.payload_nodes {
-            return Ok(Ok(None));
-        }
-        self.copied += 1;
-        if is_well_known(interp, heap, value, w::SYMBOL) {
-            let name = heap.bytes(value).to_vec();
-            return reporting(interp.intern(heap, process, &name)).map(|r| r.map(Some));
-        }
-        if let Err(e) = reporting_check() {
-            return Ok(Err(e));
-        }
-        let class = heap.class_index(value);
-        let format = heap.format(value);
-        let len = heap.len(value);
-        let request = match reporting(
-            self.placement().request(
-                interp,
-                process,
-                AllocRequest::new(class, format, len)
-                    .in_branch(Branch::Value)
-                    .in_class(AllocationClass::Reporting),
-            ),
-        )? {
-            Ok(request) => request,
-            Err(e) => return Ok(Err(e)),
-        };
-        // C.11: the copy is only ever made at an abort boundary (`out`), the attempt attached:
-        // the reads are of a completed value the attempt allocated (immutable, its own), and the
-        // fills are bookkeeping — the copy lies outside the attempt's chunks by its placement
-        // (C.6, L.3), so that the rollback leaves it whole, and nothing else reaches it yet.
-        let placement = self.placement();
-        let copy = match format {
-            Format::Bytes => {
-                let bytes = heap.bytes(value).to_vec();
-                let copy = match reporting(interp.alloc(heap, process, request))? {
-                    Ok(copy) => copy,
-                    Err(e) => return Ok(Err(e)),
-                };
-                // C.11 bookkeeping: the fresh copy outside the attempt's chunks (above).
-                heap.set_bytes(copy, &bytes);
-                copy
-            }
-            Format::Words => {
-                let words: Vec<u64> = (0..len).map(|i| heap.word(value, i)).collect();
-                let copy = match reporting(interp.alloc(heap, process, request))? {
-                    Ok(copy) => copy,
-                    Err(e) => return Ok(Err(e)),
-                };
-                // C.11 bookkeeping: the fresh copy outside the attempt's chunks (above).
-                for (i, word) in words.into_iter().enumerate() {
-                    heap.set_word(copy, i, word);
-                }
-                copy
-            }
-            Format::Pointers => {
-                let pins = Pins::open(interp);
-                let original = pins.hold(interp, value);
-                let copied = (|| -> Attempt<Option<Oop>> {
-                    let copy = match reporting(interp.alloc(heap, process, request))? {
-                        Ok(copy) => copy,
-                        Err(e) => return Ok(Err(e)),
-                    };
-                    let copy_h = pins.hold(interp, copy);
-                    for i in 0..len {
-                        let mut field = heap.slot(pins.get(interp, original), i);
-                        if field.is_reference() && heap.attempt_of(field) == Some(attempt) {
-                            field = match self.copy_out(
-                                interp,
-                                heap,
-                                process,
-                                field,
-                                attempt,
-                                depth + 1,
-                            )? {
-                                Ok(Some(part)) => part,
-                                Ok(None) => return Ok(Ok(None)),
-                                Err(e) => return Ok(Err(e)),
-                            };
-                        }
-                        placement.fill(heap, pins.get(interp, copy_h), i, field)?;
-                    }
-                    Ok(Ok(Some(pins.get(interp, copy_h))))
-                })();
-                pins.release(interp);
-                match copied? {
-                    Ok(Some(copy)) => copy,
-                    other => return Ok(other),
-                }
-            }
-            _ => return Ok(Ok(None)),
-        };
-        Ok(Ok(interp.complete_value(heap, copy).ok().map(|()| copy)))
-    }
     /// Whether `value` may reach the recipient (§19.4–19.5): a reference-free value at once, any
     /// other by the boundary engine, whose verdict an export at an abort boundary keeps as a
     /// witness entry for the record it runs in (ADR-020 D.3, F.2; slice WS-X2.1), the
-    /// subject the value's tag.
+    /// subject the value's tag. A value the description holds already was found admissible, but not
+    /// for a summary, which admits less.
     pub(crate) fn admissible(&self, interp: &Interpreter, heap: &Heap, value: Oop) -> bool {
-        // A reference-free value (ADR-016 §2) is admissible for every recipient: O(1).
-        if heap.is_reference_free(value) {
+        if self.passes_unseen(heap, value)
+            || (self.mode != Mode::Summary && interp.exported().carried.holds(value))
+        {
             return true;
         }
-        let decided = boundary::validate(
-            heap,
-            &interp.authority,
-            value,
-            self.recipient,
-            Mode::RepeatedSharing,
-        );
-        if matches!(self.recipient, Recipient::AbortBoundary { .. }) && value.is_reference() {
+        let decided = boundary::validate(heap, &interp.authority, value, self.recipient, self.mode);
+        if matches!(self.recipient, Recipient::AbortBoundary { .. })
+            && value.is_reference()
+            && !heap.is_reference_free(value)
+        {
             self.verdicts.borrow_mut().push(VerdictEntry {
                 subject: VerdictSubject::Tag(heap.tag(value)),
                 op: VerdictOp::Boundary(self.recipient),
@@ -838,44 +741,31 @@ impl Encoder<'_> {
         decided.verdict.is_ok()
     }
 
+    /// Whether `value` is admissible in O(1): a reference-free value (ADR-016 §2) is so for every
+    /// recipient. A summary has no request, which may hold no reference, so the engine looks
+    /// (§19.12.3).
+    pub(crate) fn passes_unseen(&self, heap: &Heap, value: Oop) -> bool {
+        self.mode != Mode::Summary && heap.is_reference_free(value)
+    }
+
     pub(crate) fn is_scalar(&self, interp: &Interpreter, heap: &Heap, value: Oop) -> bool {
-        if !value.is_reference() {
-            return true;
-        }
-        if is_nil(interp, value) || value == interp.true_object() || value == interp.false_object()
-        {
-            return true;
-        }
-        // Every heap representation of the numeric domain (§1.8.4), the ScaledDecimal of the
-        // administrator's decision D175 included, which has no well-known position.
-        heap.is_completed(value)
-            && ([w::FLOAT, w::LARGE_INTEGER, w::FRACTION]
-                .iter()
-                .any(|&p| is_well_known(interp, heap, value, p))
-                || interp
-                    .known_classes()
-                    .and_then(|known| known.scaled_decimal)
-                    == Some(heap.class_index(value)))
+        declarations::is_scalar(interp, heap, value)
     }
 
     pub(crate) fn is_text(&self, interp: &Interpreter, heap: &Heap, value: Oop) -> bool {
-        value.is_reference()
-            && heap.is_completed(value)
-            && (is_well_known(interp, heap, value, w::STRING)
-                || is_well_known(interp, heap, value, w::SYMBOL))
+        declarations::is_text(interp, heap, value)
     }
 
     pub(crate) fn is_bytes(&self, interp: &Interpreter, heap: &Heap, value: Oop) -> bool {
-        value.is_reference()
-            && heap.is_completed(value)
-            && is_well_known(interp, heap, value, w::BYTE_ARRAY)
+        declarations::is_bytes(interp, heap, value)
     }
 
     /// `#completedValue` (§19.3, F-34.3-179): a completed value whose embedded identity
     /// references pass the boundary engine for the recipient. A reference-free value (ADR-016
-    /// §2, FORMAT bit 14) has none and is admitted in O(1), whatever its size and depth.
+    /// §2, FORMAT bit 14) has none and is admitted in O(1), whatever its size and depth, but for a
+    /// summary.
     pub(crate) fn is_completed_value(&self, interp: &Interpreter, heap: &Heap, value: Oop) -> bool {
-        if !value.is_reference() || heap.is_reference_free(value) {
+        if !value.is_reference() || self.passes_unseen(heap, value) {
             return true;
         }
         heap.branch(value) == Branch::Value
@@ -893,9 +783,10 @@ impl Encoder<'_> {
             || (value.is_reference() && self.admissible(interp, heap, value))
     }
 
-    /// Encodes one field value under `kind`: `Some(encoded)`, or `None` for a kind violation.
-    /// `truncated` is set when text or a sequence was cut.
-    fn encode_value(
+    /// Encodes one field value under `kind`: `Some(encoded)`, or `None` for a kind violation and
+    /// for a value the payload's limits do not admit. `truncated` is set where a limit was met: a
+    /// text or a sequence cut, a value left out.
+    pub(crate) fn encode_value(
         &mut self,
         interp: &mut Interpreter,
         heap: &mut Heap,
@@ -904,13 +795,14 @@ impl Encoder<'_> {
         kind: Kind,
         truncated: &mut bool,
     ) -> Attempt<Option<Oop>> {
-        self.nodes += 1;
-        if self.nodes > self.limits.payload_nodes {
-            return Ok(Ok(None));
-        }
+        let room = interp.exported_mut().carried.position();
         // An unset field is `nil`, a completed value admissible under every kind.
         if is_nil(interp, value) {
             return Ok(Ok(Some(value)));
+        }
+        if !room && kind != Kind::Projection {
+            *truncated = true;
+            return Ok(Ok(None));
         }
         let ok = match kind {
             Kind::Scalar => self.is_scalar(interp, heap, value),
@@ -933,22 +825,26 @@ impl Encoder<'_> {
             // `ProjectedDescription` through the object's class's projection. Never a violation:
             // a description is always explicit (its marks), so delivery stays typed.
             Kind::Projection => {
-                return match self.encode_projection_field(interp, heap, process, value)? {
-                    Ok(encoded) => Ok(Ok(Some(encoded))),
-                    Err(e) => Ok(Err(e)),
+                let encoded = if room {
+                    self.encode_projection_field(interp, heap, process, value)
+                } else {
+                    self.left_out(interp, heap, process, value, Excess::Nodes)
                 };
+                return Ok(Ok(Some(attempt!(encoded))));
             }
         };
         if !ok {
             return Ok(Ok(None));
         }
-        // At an abort boundary a value the attempt allocated leaves as a copy (ADR-019 L.3).
-        self.out(interp, heap, process, value)
+        let carried = attempt!(self.carry(interp, heap, process, value));
+        *truncated |= carried.is_err();
+        Ok(Ok(carried.ok()))
     }
 
     /// A completed text: itself — copied out of an aborted attempt's chunks at an abort boundary
-    /// —, or a fresh copy cut to `text_bytes` on a character boundary.
-    fn encode_text(
+    /// —, or a fresh copy cut on a character boundary to `text_bytes`, and to what the payload's
+    /// bytes leave.
+    pub(crate) fn encode_text(
         &mut self,
         interp: &mut Interpreter,
         heap: &mut Heap,
@@ -956,30 +852,27 @@ impl Encoder<'_> {
         text: Oop,
         truncated: &mut bool,
     ) -> Attempt<Option<Oop>> {
-        let bytes = heap.bytes(text);
-        if bytes.len() <= self.limits.text_bytes {
-            return self.out(interp, heap, process, text);
+        if heap.bytes(text).len() <= self.limits.text_bytes
+            && let Ok(text) = attempt!(self.carry(interp, heap, process, text))
+        {
+            return Ok(Ok(Some(text)));
         }
-        let mut end = self.limits.text_bytes;
-        while end > 0 && std::str::from_utf8(&bytes[..end]).is_err() {
-            end -= 1;
-        }
-        let cut = bytes[..end].to_vec();
+        let left = interp.exported().carried.bytes_left();
+        let cut = text_prefix(heap.bytes(text), left.min(self.limits.text_bytes)).to_vec();
         *truncated = true;
-        self.fresh_byte_value(interp, heap, process, w::STRING, &cut)
-            .map(|r| r.map(Some))
+        let cut = attempt!(self.fresh_byte_value(interp, heap, process, w::STRING, &cut));
+        Ok(Ok(attempt!(self.carry(interp, heap, process, cut)).ok()))
     }
 
-    /// Whether `value` is what a `#boundedSequence` declares: a read-only Array. Any other object
-    /// with pointer slots — an Interval, a Point, an Association, a transfer unit — is no sequence
-    /// of its slots, and exporting them as one would present a wrong value as faithful (§19.11.7).
-    pub(crate) fn is_sequence(interp: &Interpreter, heap: &Heap, value: Oop) -> bool {
-        value.is_reference()
-            && interp.is_instance_of_well_known(heap, value, w::ARRAY)
-            && heap.tag(value) == Tag::VALUE
+    /// Whether `value` is what a `#boundedSequence` declares (§19.11.4), as for a restart's
+    /// declaration: an array literal or a read-only Array. Any other object with pointer slots — an
+    /// Interval, a Point, an Association, a transfer unit — is no sequence of its slots, and
+    /// exporting them as one would present a wrong value as faithful (§19.11.7).
+    pub(crate) fn is_sequence(&self, interp: &Interpreter, heap: &Heap, value: Oop) -> bool {
+        declarations::is_sequence(interp, heap, value)
     }
 
-    /// A read-only Array of admissible elements ([`is_sequence`](Self::is_sequence)): a fresh
+    /// A sequence of admissible elements ([`is_sequence`](Self::is_sequence)): a fresh
     /// read-only Array of at most `sequence_len` of them, each copied out of an aborted attempt's
     /// chunks at an abort boundary.
     fn encode_sequence(
@@ -990,32 +883,30 @@ impl Encoder<'_> {
         sequence: Oop,
         truncated: &mut bool,
     ) -> Attempt<Option<Oop>> {
-        if !Self::is_sequence(interp, heap, sequence) {
+        if !self.is_sequence(interp, heap, sequence) {
             return Ok(Ok(None));
         }
         let len = heap.len(sequence);
         let kept = len.min(self.limits.sequence_len);
-        for i in 0..kept {
-            let element = heap.slot(sequence, i);
-            if !self.is_any(interp, heap, element) {
-                return Ok(Ok(None));
-            }
-        }
         if kept < len {
             *truncated = true;
         }
-        self.nodes += kept;
         let pins = Pins::open(interp);
         let source = pins.hold(interp, sequence);
         let result = (|| -> Attempt<Option<Oop>> {
             let mut elements = Vec::with_capacity(kept);
             for i in 0..kept {
                 let element = heap.slot(pins.get(interp, source), i);
-                match self.out(interp, heap, process, element)? {
-                    Ok(Some(element)) => elements.push(pins.hold(interp, element)),
-                    Ok(None) => return Ok(Ok(None)),
-                    Err(e) => return Ok(Err(e)),
+                if !self.is_any(interp, heap, element) {
+                    return Ok(Ok(None));
                 }
+                let room = interp.exported_mut().carried.position();
+                let carried = attempt!(self.carry(interp, heap, process, element));
+                let (true, Ok(element)) = (room, carried) else {
+                    *truncated = true;
+                    return Ok(Ok(None));
+                };
+                elements.push(pins.hold(interp, element));
             }
             let copy = match self.array(interp, heap, process, kept)? {
                 Ok(copy) => copy,
@@ -1033,6 +924,17 @@ impl Encoder<'_> {
     }
 }
 
+/// The longest prefix of the UTF-8 `text` of at most `end` bytes that ends with a character.
+pub(crate) fn text_prefix(text: &[u8], mut end: usize) -> &[u8] {
+    if end >= text.len() {
+        return text;
+    }
+    while end > 0 && text[end] & 0xC0 == 0x80 {
+        end -= 1;
+    }
+    &text[..end]
+}
+
 /// A fresh Array of `len` nils allocated with `AllocationClass::Reporting` where `placement`
 /// says: in the process's current allocation domain, or outside the aborted attempt's chunks.
 pub(crate) fn reporting_array(
@@ -1042,6 +944,9 @@ pub(crate) fn reporting_array(
     len: usize,
     placement: Placement,
 ) -> Attempt<Oop> {
+    if let Err(e) = reporting_check() {
+        return Ok(Err(e));
+    }
     let class = array_class(interp)?;
     let request = match placement.request(
         interp,
@@ -1097,7 +1002,7 @@ pub fn encode(
         interp,
         heap,
         process,
-        exception,
+        exception.into(),
         recipient,
         limits,
         Placement::of(recipient),
@@ -1109,16 +1014,24 @@ pub fn encode(
 /// enclosing label's chunks or the member's report label, which the boundary made the worker's
 /// current allocation frame. At an abort boundary the boundary verdicts of the export's checks
 /// join the witness log of the record `process` runs in (D.3: a family member's keeps them).
+///
+/// With an offer the description has it as its lapsed offer (§19.12.11). One that cannot be
+/// described costs the description nothing but a mark, and the minimal record has the flag for it
+/// (§27.6.4).
 pub fn encode_placed(
     interp: &mut Interpreter,
     heap: &mut Heap,
     process: &mut Process,
-    exception: Oop,
+    failed: Failed,
     recipient: Recipient,
     limits: &Limits,
     placement: Placement,
 ) -> Result<Encoded, VmError> {
-    let minimal = Encoded::Minimal(minimal_failure(Reason::EncodingExhaustion, process.pid));
+    let mut minimal = minimal_failure(Reason::EncodingExhaustion, process.pid);
+    if !failed.offer.is_null() {
+        minimal = minimal.with_flag(mt_ledger::flags::OFFER_OMITTED);
+    }
+    let minimal = Encoded::Minimal(minimal);
     if mt_ledger::check(
         InjectionPoint::DuringFailureEncoding,
         AllocationClass::Reporting,
@@ -1136,7 +1049,9 @@ pub fn encode_placed(
     let mut chain_truncated = false;
     let mut outcome: Attempt<()> = Ok(Ok(()));
     let mut conflict = None;
-    let mut current = pins.hold(interp, exception);
+    let mut current = pins.hold(interp, failed.exception);
+    let offer = (!failed.offer.is_null()).then(|| pins.hold(interp, failed.offer));
+    let mut summary = None;
     let mut depth_limit: usize = usize::from(limits.causal_depth);
     let mut position = 0usize;
     loop {
@@ -1146,8 +1061,21 @@ pub fn encode_placed(
             break;
         }
         seen.push(current);
-        let mut encoder = Encoder::new(recipient, limits, placement);
-        let encoded = encode_one(interp, heap, process, &mut encoder, current_oop);
+        let mut encoder = Encoder::new(interp, recipient, limits, placement);
+        let offer = offer.filter(|_| position == 0);
+        let encoded = match offer {
+            None => encode_one(interp, heap, process, &mut encoder, current_oop),
+            Some(offer) => encode_offering(
+                interp,
+                heap,
+                process,
+                &pins,
+                &mut encoder,
+                current,
+                offer,
+                &mut summary,
+            ),
+        };
         encoder.record_verdicts(process);
         if encoder.conflict.is_some() {
             conflict = encoder.conflict;
@@ -1195,6 +1123,40 @@ pub fn encode_placed(
         position += 1;
         current = pins.hold(interp, cause);
     }
+    // The causes in order: the chain's, the children's, the cancellation.
+    let mut causes: Vec<usize> = descriptions.iter().skip(1).copied().collect();
+    if limits.children && conflict.is_none() && matches!(outcome, Ok(Ok(()))) {
+        let mut encoder = Encoder::new(interp, recipient, limits, placement);
+        let left_out = child_failures(
+            interp,
+            heap,
+            process,
+            &pins,
+            &mut encoder,
+            seen[0],
+            &mut causes,
+        );
+        encoder.record_verdicts(process);
+        conflict = encoder.conflict;
+        outcome = left_out.map(|left_out| left_out.map(|cut| chain_truncated |= cut));
+    }
+    if limits.cancelled && conflict.is_none() && matches!(outcome, Ok(Ok(()))) {
+        outcome =
+            cancellation_cause(interp, heap, process, &pins, limits, placement).map(|encoded| {
+                encoded.map(|handle| {
+                    descriptions.push(handle);
+                    causes.push(handle);
+                })
+            });
+    }
+    // The summary tells of no cause: those are the description's.
+    if let Some(summary) = summary {
+        if chain_truncated || !causes.is_empty() {
+            let summary = pins.get(interp, summary);
+            placement.fill(heap, summary, fd::TRUNCATED, interp.true_object())?;
+        }
+        descriptions.push(summary);
+    }
     let result = match (conflict, outcome) {
         (Some(Conflict::Exhausted), _) => Ok(Encoded::Exhausted),
         (Some(conflict), _) => Ok(Encoded::Retry(conflict)),
@@ -1204,6 +1166,7 @@ pub fn encode_placed(
             process,
             &pins,
             &descriptions,
+            &causes,
             chain_truncated,
             placement,
         )
@@ -1211,33 +1174,91 @@ pub fn encode_placed(
         (None, Ok(Err(Exhausted))) => Ok(minimal),
         (None, Err(e)) => Err(e),
     };
+    *interp.exported_mut() = mt_interp::ExportedValues::default();
     pins.release(interp);
     result
 }
 
+/// [`encode_one`] of the exception behind `exception`, with the offer behind `offer` described in the
+/// description's `LAPSED_OFFER` within the same payload; `summary` is set to its summary, which the
+/// caller finishes with the other descriptions. The rows of the restarts come before everything
+/// else, so that no large payload takes their place: the offer is made whatever becomes of the
+/// summary (§19.12.3).
+#[allow(clippy::too_many_arguments)]
+fn encode_offering(
+    interp: &mut Interpreter,
+    heap: &mut Heap,
+    process: &mut Process,
+    pins: &Pins,
+    encoder: &mut Encoder<'_>,
+    exception: usize,
+    offer: usize,
+    summary: &mut Option<usize>,
+) -> Attempt<(Oop, Option<usize>)> {
+    let source = pins.get(interp, exception);
+    let made = pins.get(interp, offer);
+    if is_well_known(interp, heap, made, w::OFFER_DESCRIPTION) {
+        // A live offer that has lapsed was described when it was posted (`mt_interp::channels`).
+        // That is at the body of a process only, so no rollback discards it.
+        debug_assert!(!matches!(
+            encoder.recipient,
+            Recipient::AbortBoundary { .. }
+        ));
+        let (description, causal_limit) =
+            attempt!(encode_one(interp, heap, process, encoder, source));
+        let made = pins.get(interp, offer);
+        (encoder.placement()).fill(heap, description, fd::LAPSED_OFFER, made)?;
+        return Ok(Ok((description, causal_limit)));
+    }
+    let restarts = offers::restarts(interp, heap, process, pins, encoder, offer)?;
+    let source = pins.get(interp, exception);
+    let (description, causal_limit) = attempt!(encode_one(interp, heap, process, encoder, source));
+    let description = pins.hold(interp, description);
+    let mut offered = None;
+    if let Ok(restarts) = restarts
+        && encoder.conflict.is_none()
+        && let Ok(offer) =
+            offers::describe(interp, heap, process, pins, encoder, exception, &restarts)?
+    {
+        offered = Some(offer.description);
+        *summary = Some(offer.summary);
+    }
+    let description = pins.get(interp, description);
+    if encoder.conflict.is_none() {
+        let lapsed = offered.map_or(interp.true_object(), |offer| pins.get(interp, offer));
+        (encoder.placement()).fill(heap, description, fd::LAPSED_OFFER, lapsed)?;
+    }
+    Ok(Ok((description, causal_limit)))
+}
+
 /// The [`mt_interp::executor::FailureEncoder`] settlement runs at result assembly (ADR-011 F.2,
-/// C.3; installed by [`crate::install`]): [`encode`] of the producer's unhandled exception for
-/// repeated observation with the default [`Limits`], naming `origin` where given (slice WS-K96);
-/// `None` when only the minimal record can be published (the executor packs it into the handle's
-/// `OUTCOME`, §27.6.4).
+/// C.3; installed by [`crate::install`]): [`encode`] of the producer's unhandled exception, with
+/// what the producer offered, for repeated observation with the default [`Limits`], naming `origin`
+/// where given (slice WS-K96), and retaining the producer's cancellation when that was under way,
+/// `cancelled` (§8.9; slice NF1); `None` when only the minimal record can be published (the executor
+/// packs it into the handle's `OUTCOME`, §27.6.4).
 pub fn encode_for_publication(
     interp: &mut Interpreter,
     heap: &mut Heap,
     process: &mut Process,
-    exception: Oop,
+    failed: Failed,
     origin: Option<u64>,
+    cancelled: bool,
 ) -> Result<Option<Oop>, VmError> {
     let limits = Limits {
         origin,
+        cancelled,
+        children: true,
         ..Limits::default()
     };
-    match encode(
+    match encode_placed(
         interp,
         heap,
         process,
-        exception,
+        failed,
         Recipient::Repeated,
         &limits,
+        Placement::Producer,
     )? {
         Encoded::Description(description) => Ok(Some(description)),
         // A retry and a witness exhaustion are an attempt's only (ADR-019 L.3, ADR-020 F.6), and a
@@ -1247,37 +1268,69 @@ pub fn encode_for_publication(
     }
 }
 
-/// Installs the root's `CAUSES` array (the descriptions of the causes in order), gives every
-/// cause an empty `CAUSES` (the chain is flat: one description per link) and freezes all of
-/// them. `Ok(None)` when a Reporting allocation failed.
+/// The description of the process's cancellation among the causes of the failure that ended it
+/// (§8.9; [`Limits::cancelled`]): its handle in `pins`.
+fn cancellation_cause(
+    interp: &mut Interpreter,
+    heap: &mut Heap,
+    process: &mut Process,
+    pins: &Pins,
+    limits: &Limits,
+    placement: Placement,
+) -> Attempt<usize> {
+    let name = sym(interp, heap, process, "CancellationDescription")?;
+    let name = pins.hold(interp, name);
+    let draft = Draft {
+        tag: name,
+        schema: None,
+        class_name: name,
+        typed: false,
+        message_text: None,
+        fields: Vec::new(),
+        omitted: false,
+        truncated: false,
+        summary: None,
+    };
+    let origin = limits.origin.unwrap_or(process.pid);
+    Ok(
+        build_description(interp, heap, process, pins, &draft, placement, origin)?
+            .map(|description| pins.hold(interp, description)),
+    )
+}
+
+/// Installs the root's `CAUSES` array — `causes`, in order —, gives every other description this
+/// export built an empty `CAUSES` (the chain is flat: one description per link) and freezes all of
+/// `descriptions`, the root first. `Ok(None)` when a Reporting allocation failed.
+#[allow(clippy::too_many_arguments)]
 fn finish_chain(
     interp: &mut Interpreter,
     heap: &mut Heap,
     process: &mut Process,
     pins: &Pins,
     descriptions: &[usize],
+    causes: &[usize],
     chain_truncated: bool,
     placement: Placement,
 ) -> Result<Option<Oop>, VmError> {
-    let count = descriptions.len() - 1;
-    let Ok(causes) = reporting_array(interp, heap, process, count, placement)? else {
+    let Ok(array) = reporting_array(interp, heap, process, causes.len(), placement)? else {
         return Ok(None);
     };
-    let causes_h = pins.hold(interp, causes);
+    let causes_h = pins.hold(interp, array);
     let Ok(empty) = reporting_array(interp, heap, process, 0, placement)? else {
         return Ok(None);
     };
     heap.set_tag(empty, Tag::VALUE);
-    let causes = pins.get(interp, causes_h);
+    let array = pins.get(interp, causes_h);
     // Every target is an object of this export, allocated under `placement` (C.11: `fill`).
-    for (k, &handle) in descriptions.iter().skip(1).enumerate() {
-        let d = pins.get(interp, handle);
-        placement.fill(heap, causes, k, d)?;
-        placement.fill(heap, d, fd::CAUSES, empty)?;
+    for (k, &handle) in causes.iter().enumerate() {
+        placement.fill(heap, array, k, pins.get(interp, handle))?;
     }
-    heap.set_tag(causes, Tag::VALUE);
+    for &handle in &descriptions[1..] {
+        placement.fill(heap, pins.get(interp, handle), fd::CAUSES, empty)?;
+    }
+    heap.set_tag(array, Tag::VALUE);
     let root = pins.get(interp, descriptions[0]);
-    placement.fill(heap, root, fd::CAUSES, causes)?;
+    placement.fill(heap, root, fd::CAUSES, array)?;
     if chain_truncated {
         placement.fill(heap, root, fd::TRUNCATED, interp.true_object())?;
     }
@@ -1290,23 +1343,61 @@ fn finish_chain(
 
 /// A description under construction: every oop as a [`Pins`] handle of the frame of
 /// [`encode_one`], so that allocations in between cannot stale it.
-struct Draft {
-    tag: usize,
-    schema: Option<usize>,
-    class_name: usize,
-    typed: bool,
-    message_text: Option<usize>,
+pub(crate) struct Draft {
+    pub(crate) tag: usize,
+    pub(crate) schema: Option<usize>,
+    pub(crate) class_name: usize,
+    pub(crate) typed: bool,
+    pub(crate) message_text: Option<usize>,
     /// `(name, encoded value)` handle pairs.
-    fields: Vec<(usize, usize)>,
-    omitted: bool,
-    truncated: bool,
+    pub(crate) fields: Vec<(usize, usize)>,
+    pub(crate) omitted: bool,
+    pub(crate) truncated: bool,
+    /// For the summary of an offer.
+    pub(crate) summary: Option<Summary>,
+}
+
+/// What the summary of an offer says that no other description does (§19.12.3; ADR-041 H.2).
+pub(crate) struct Summary {
+    /// The exact class of the exception, always.
+    pub(crate) class: usize,
+    /// The names of the fields that carry an alternative in the place of their value.
+    pub(crate) withheld: Vec<usize>,
+    /// The reason of a fallback summary, which has no field.
+    pub(crate) fallback: Option<Fallback>,
+}
+
+/// Why a summary has no field: the `REASON` of the description.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Fallback {
+    /// The class has no escape schema.
+    NoSchema,
+    /// A field may not be in a summary, and its schema names no alternative.
+    Withheld,
+    /// A field does not fit the limits, and its schema names no alternative.
+    TooLarge,
+}
+
+impl Fallback {
+    /// The Symbol; `FailureDescription >> reason` in the corpus names them.
+    pub(crate) fn symbol(self) -> &'static str {
+        match self {
+            Fallback::NoSchema => "noSchema",
+            Fallback::Withheld => "withheldField",
+            Fallback::TooLarge => "tooLarge",
+        }
+    }
 }
 
 /// Encodes one exception of the chain into an unfrozen description whose `CAUSES` slot is `nil`
 /// (the caller fills the root's). Answers the description and the schema's causal limit — `nil`
 /// in place of the description once a conflict ended the export (`Encoder::conflict`), which
 /// the caller checks first and delivers nothing of (ADR-019 L.3).
-fn encode_one(
+///
+/// Under [`Mode::Summary`] it is the summary of an offer (§19.12.3): never typed, with the class of
+/// the exception, and with a field that may not be in it replaced by the alternative its schema names;
+/// where one has none, no field at all ([`Fallback`]).
+pub(crate) fn encode_one(
     interp: &mut Interpreter,
     heap: &mut Heap,
     process: &mut Process,
@@ -1337,7 +1428,14 @@ fn encode_one(
         fields: Vec::new(),
         omitted: false,
         truncated: false,
+        summary: None,
     };
+    let summary = encoder.mode == Mode::Summary;
+    draft.summary = summary.then(|| Summary {
+        class: class_h,
+        withheld: Vec::new(),
+        fallback: schema_h.is_none().then_some(Fallback::NoSchema),
+    });
     let mut causal_limit = None;
     let filled: Attempt<()> = (|| {
         // `messageText` by position (slot 0 of every Exception): the description's own copy.
@@ -1353,7 +1451,7 @@ fn encode_one(
         {
             match encoder.encode_text(interp, heap, process, text, &mut draft.truncated)? {
                 Ok(Some(encoded)) => draft.message_text = Some(pins.hold(interp, encoded)),
-                Ok(None) => {}
+                Ok(None) => draft.omitted = true,
                 Err(e) => return Ok(Err(e)),
             }
         }
@@ -1363,7 +1461,7 @@ fn encode_one(
         let schema = pins.get(interp, schema_h);
         draft.tag = pins.hold(interp, rt_slot(heap, schema, es::TAG_NAME)?);
         let delivery = rt_slot(heap, schema, es::DELIVERY)?;
-        draft.typed = symbol_is(heap, delivery, b"typed");
+        draft.typed = !summary && symbol_is(heap, delivery, b"typed");
         if let Some(limit) = rt_slot(heap, schema, es::CAUSAL_LIMIT)?.small_integer_value() {
             causal_limit = usize::try_from(limit).ok();
         }
@@ -1373,7 +1471,7 @@ fn encode_one(
             for i in 0..heap.len(omissions) {
                 let pair = rt_slot(heap, omissions, i)?;
                 let name = rt_slot(heap, pair, 0)?;
-                if !(symbol_is(heap, name, b"signalContext") || symbol_is(heap, name, b"cause")) {
+                if !runtime_handled(heap, name) {
                     draft.omitted = true;
                 }
             }
@@ -1387,7 +1485,21 @@ fn encode_one(
                 heap.len(fields)
             }
         };
-        for i in 0..count {
+        let kind_of = |heap: &Heap, schema: Oop, i: usize| -> Result<Option<Kind>, VmError> {
+            let pair = rt_slot(heap, rt_slot(heap, schema, es::FIELDS)?, i)?;
+            Ok(Kind::parse(heap, rt_slot(heap, pair, 1)?))
+        };
+        // The projections last (the module's text).
+        let mut order = Vec::with_capacity(count);
+        for projected in [false, true] {
+            for i in 0..count {
+                if (kind_of(heap, schema, i)? == Some(Kind::Projection)) == projected {
+                    order.push(i);
+                }
+            }
+        }
+        let mut encoded_fields = Vec::with_capacity(count);
+        for i in order {
             // A read that could not be made consistent ends the export (ADR-019 L.3): the
             // attempt retries, and nothing more is read or built.
             if encoder.conflict.is_some() {
@@ -1397,44 +1509,67 @@ fn encode_one(
             let fields = rt_slot(heap, schema, es::FIELDS)?;
             let pair = rt_slot(heap, fields, i)?;
             let name = rt_slot(heap, pair, 0)?;
-            let kind = rt_slot(heap, pair, 1)?;
-            let class = pins.get(interp, class_h);
-            let exception = pins.get(interp, exception_h);
-            let Some(kind) = Kind::parse(heap, kind) else {
-                draft.omitted = true;
-                draft.typed = false;
-                continue;
-            };
-            let Some(slot) = slot_index_of(interp, heap, class, name)? else {
-                draft.omitted = true;
-                draft.typed = false;
-                continue;
-            };
-            if slot >= named_slots {
-                draft.omitted = true;
-                draft.typed = false;
-                continue;
-            }
+            let kind = kind_of(heap, schema, i)?;
+            let (class, exception) = (pins.get(interp, class_h), pins.get(interp, exception_h));
             // A field that cannot be read is a violation, never a silent omission (§19.11.6).
-            let Some(value) = encoder.field(interp, heap, process, exception, slot)? else {
-                draft.omitted = true;
-                draft.typed = false;
-                continue;
+            let value = match slot_index_of(interp, heap, class, name)? {
+                Some(slot) if slot < named_slots => {
+                    encoder.field(interp, heap, process, exception, slot)?
+                }
+                _ => None,
             };
             let name_h = pins.hold(interp, name);
-            match encoder.encode_value(interp, heap, process, value, kind, &mut draft.truncated)? {
-                Ok(Some(encoded)) => {
-                    let value_h = pins.hold(interp, encoded);
-                    draft.fields.push((name_h, value_h));
-                }
-                Ok(None) => {
-                    // A violation: descriptive fallback with the field omitted (§19.11.6).
+            let value_h = value.map(|value| pins.hold(interp, value));
+            let mark = interp.exported().carried.mark();
+            let mut cut = false;
+            let mut encoded = None;
+            if let (Some(kind), Some(value)) = (kind, value) {
+                encoded =
+                    attempt!(encoder.encode_value(interp, heap, process, value, kind, &mut cut));
+            }
+            if encoded.is_none()
+                && kind == Some(Kind::SurvivingReference)
+                && let Some(value) = value_h
+            {
+                let (schema, value) = (pins.get(interp, schema_h), pins.get(interp, value));
+                encoded = attempt!(carried_description(
+                    interp, heap, process, encoder, schema, value, &mut cut
+                ));
+            }
+            draft.truncated |= cut && (encoded.is_some() || !summary);
+            if encoded.is_none() {
+                // A violation, or a value beyond the limits, counts nothing.
+                interp.exported_mut().carried.back_to(mark);
+                let Some(summary) = &mut draft.summary else {
+                    // Descriptive fallback with the field omitted (§19.11.6, §19.8).
                     draft.omitted = true;
                     draft.typed = false;
+                    continue;
+                };
+                let field = (pins.get(interp, schema_h), pins.get(interp, name_h), kind);
+                let value = value_h.map(|value| pins.get(interp, value));
+                encoded = attempt!(offers::alternative(
+                    interp, heap, process, encoder, field, value
+                ));
+                if encoded.is_none() {
+                    summary.fallback = Some(if cut {
+                        Fallback::TooLarge
+                    } else {
+                        Fallback::Withheld
+                    });
+                    encoded_fields.clear();
+                    break;
                 }
-                Err(e) => return Ok(Err(e)),
+                summary.withheld.push(name_h);
+            }
+            if let Some(encoded) = encoded {
+                encoded_fields.push((i, name_h, pins.hold(interp, encoded)));
             }
         }
+        encoded_fields.sort_unstable_by_key(|&(i, ..)| i);
+        draft.fields = (encoded_fields.into_iter())
+            .map(|(_, name, value)| (name, value))
+            .collect();
         Ok(Ok(()))
     })();
     let result = match filled {
@@ -1466,7 +1601,7 @@ fn encode_one(
 
 /// Allocates and fills a `FailureDescription` from `draft` (unfrozen; `CAUSES` `nil`) where
 /// `placement` says, naming `origin` as the pid where the failure arose.
-fn build_description(
+pub(crate) fn build_description(
     interp: &mut Interpreter,
     heap: &mut Heap,
     process: &mut Process,
@@ -1479,8 +1614,9 @@ fn build_description(
         return Err(VmError::MissingClass("FailureDescription"));
     };
     // The fields array: `(name, value)` pairs, each a read-only 2-slot Array; `nil` for a
-    // schemaless class (no payload, §33.3).
-    let fields_h = if draft.schema.is_none() {
+    // schemaless class (no payload, §33.3) and a fallback summary (§19.12.3).
+    let fallback = draft.summary.as_ref().and_then(|summary| summary.fallback);
+    let fields_h = if draft.schema.is_none() || fallback.is_some() {
         None
     } else {
         let fields = match reporting_array(interp, heap, process, draft.fields.len(), placement)? {
@@ -1502,13 +1638,35 @@ fn build_description(
         heap.set_tag(pins.get(interp, fields_h), Tag::VALUE);
         Some(fields_h)
     };
-    let delivery = sym(
-        interp,
-        heap,
-        process,
-        if draft.typed { "typed" } else { "descriptive" },
-    )?;
+    let withheld_h = match &draft.summary {
+        None => None,
+        Some(summary) => {
+            let len = summary.withheld.len();
+            let names = attempt!(reporting_array(interp, heap, process, len, placement));
+            for (k, &name) in summary.withheld.iter().enumerate() {
+                placement.fill(heap, names, k, pins.get(interp, name))?;
+            }
+            heap.set_tag(names, Tag::VALUE);
+            Some(pins.hold(interp, names))
+        }
+    };
+    let reason_h = match fallback {
+        None => None,
+        Some(fallback) => {
+            let reason = sym(interp, heap, process, fallback.symbol())?;
+            Some(pins.hold(interp, reason))
+        }
+    };
+    let delivery = match (draft.typed, fallback) {
+        (true, _) => "typed",
+        (false, None) => "descriptive",
+        (false, Some(_)) => "fallback",
+    };
+    let delivery = sym(interp, heap, process, delivery)?;
     let delivery_h = pins.hold(interp, delivery);
+    if let Err(e) = reporting_check() {
+        return Ok(Err(e));
+    }
     let request = match placement.request(
         interp,
         process,
@@ -1536,8 +1694,12 @@ fn build_description(
     fill(heap, fd::CAUSES, nil)?;
     fill(heap, fd::OMITTED, interp.boolean(draft.omitted))?;
     fill(heap, fd::TRUNCATED, interp.boolean(draft.truncated))?;
-    fill(heap, fd::REASON, nil)?;
+    fill(heap, fd::REASON, get(reason_h))?;
     fill(heap, fd::ORIGIN, small(mt_core::Pid(origin).as_small()))?;
+    fill(heap, fd::LAPSED_OFFER, nil)?;
+    let class = draft.summary.as_ref().map(|summary| summary.class);
+    fill(heap, fd::EXCEPTION_CLASS, get(class))?;
+    fill(heap, fd::WITHHELD, get(withheld_h))?;
     Ok(Ok(description))
 }
 
@@ -1672,7 +1834,7 @@ pub fn reconstruct_in(
             }
         }
     }
-    // Omission defaults by position; `signalContext` and `cause` stay nil (§19.11.1).
+    // Omission defaults by position; the runtime-handled fields stay nil (§19.11.1).
     let schema = rt_slot(heap, description, fd::SCHEMA)?;
     let omissions = rt_slot(heap, schema, es::OMISSIONS)?;
     if !is_nil(interp, omissions) {
@@ -1680,7 +1842,7 @@ pub fn reconstruct_in(
             let pair = rt_slot(heap, omissions, i)?;
             let name = rt_slot(heap, pair, 0)?;
             let default = rt_slot(heap, pair, 1)?;
-            if symbol_is(heap, name, b"signalContext") || symbol_is(heap, name, b"cause") {
+            if runtime_handled(heap, name) {
                 continue;
             }
             if let Some(slot) = slot_index_of(interp, heap, class, name)?
@@ -1695,6 +1857,12 @@ pub fn reconstruct_in(
     if !message_text_set && !is_nil(interp, text) && named > exception_object::MESSAGE_TEXT {
         rt_set_slot(heap, exception, exception_object::MESSAGE_TEXT, text)?;
     }
+    // What lapsed at this boundary; the exception that crossed it may have had an earlier one, which
+    // stays behind (§19.12.11).
+    if named > exception_object::LAPSED_OFFER {
+        let lapsed = rt_slot(heap, description, fd::LAPSED_OFFER)?;
+        rt_set_slot(heap, exception, exception_object::LAPSED_OFFER, lapsed)?;
+    }
     // The record is weak and may allocate (a GC point; the caller roots the description, for
     // the delivery a failed record falls back to).
     match interp.mark_non_resumable(heap, process, exception, rebuild.kind) {
@@ -1702,6 +1870,12 @@ pub fn reconstruct_in(
         Err(VmError::Allocation(_) | VmError::AllocFault(_)) => Ok(Rebuilt::Exhausted),
         Err(e) => Err(e),
     }
+}
+
+/// Whether `name` is a field of `Exception` that the runtime alone handles (§19.11.1): no payload,
+/// and no omission when a schema lists it.
+fn runtime_handled(heap: &Heap, name: Oop) -> bool {
+    (exception_object::RUNTIME_HANDLED.iter()).any(|field| symbol_is(heap, name, field.as_bytes()))
 }
 
 /// `FailureDescription class >> of: anException` (`failureEncode`): the description the trusted
@@ -1826,13 +2000,11 @@ mod tests {
     }
 
     #[test]
-    fn a_shared_read_the_attempt_cannot_keep_retries_and_only_inside_an_attempt() {
-        // ADR-019 L.3, D.3, D.6 (§19.2; WS-X1.2): a failed extension retries the attempt; a hold
-        // that outlasted the wait budget retries it too inside an attempt and leaves the field
-        // unreadable outside one, where nothing can retry; a refusal before effect and the grant
-        // states, which no slot has, leave it unreadable; a slot outside its object and a corrupt
-        // orec stay a broken layout. ADR-020 F.6 (slice WS-X2.1): a read the read set could not
-        // take is a witness exhaustion, which no retry recovers.
+    fn a_shared_read_the_attempt_cannot_keep_retries() {
+        // ADR-019 L.3, D.3 (§19.2; WS-X1.2): a failed extension retries the attempt; a refusal
+        // before effect and the grant states, which no slot has, leave the field unreadable; a slot
+        // outside its object and a corrupt orec stay a broken layout. ADR-020 F.6 (slice WS-X2.1):
+        // a read the read set could not take is a witness exhaustion, which no retry recovers.
         for conflict in [
             Conflict::ReadInvalidated,
             Conflict::ValidationFailed,
@@ -1840,39 +2012,28 @@ mod tests {
             Conflict::Doomed,
         ] {
             assert_eq!(
-                refused(ModeFault::Conflict(conflict), true),
+                refused(ModeFault::Conflict(conflict)),
                 Refused::Retry(conflict),
                 "the conflict travels: it decides a family member's recovery"
             );
         }
         assert_eq!(
-            refused(ModeFault::Conflict(Conflict::Exhausted), true),
+            refused(ModeFault::Conflict(Conflict::Exhausted)),
             Refused::Exhausted
         );
-        assert_eq!(
-            refused(ModeFault::Cell(CellError::Locked), true),
-            Refused::Retry(Conflict::ReadInvalidated)
-        );
-        assert_eq!(
-            refused(ModeFault::Cell(CellError::Locked), false),
-            Refused::Unreadable
-        );
-        for error in [CellError::ReadOnlyGranted, CellError::ExclusiveActive] {
-            for in_attempt in [true, false] {
-                assert_eq!(
-                    refused(ModeFault::Cell(error), in_attempt),
-                    Refused::Unreadable
-                );
-            }
+        for error in [
+            CellError::ReadOnlyGranted,
+            CellError::ExclusiveActive,
+            CellError::Locked,
+        ] {
+            assert_eq!(refused(ModeFault::Cell(error)), Refused::Unreadable);
         }
         assert_eq!(
-            refused(ModeFault::Access(AccessFault::Suspended), true),
+            refused(ModeFault::Access(AccessFault::Suspended)),
             Refused::Unreadable
         );
         for error in [CellError::Bounds, CellError::Corrupt] {
-            for in_attempt in [true, false] {
-                assert_eq!(refused(ModeFault::Cell(error), in_attempt), Refused::Layout);
-            }
+            assert_eq!(refused(ModeFault::Cell(error)), Refused::Layout);
         }
     }
 }

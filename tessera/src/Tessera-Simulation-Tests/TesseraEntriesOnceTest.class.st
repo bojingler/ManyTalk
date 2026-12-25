@@ -20,7 +20,7 @@ TesseraEntriesOnceTest >> letThreeRefuse [
 { #category : #helpers }
 TesseraEntriesOnceTest >> roundsOfFurtherCopies [
 	"None: by the clock alone a checkpoint goes again after 56 heartbeats."
-	^ #()
+	^ Array new: 0
 ]
 
 { #category : #helpers }
@@ -46,8 +46,8 @@ TesseraEntriesOnceTest >> testEachEntryGoesOnceOverASlowPath [
 	self assert: (nodes at: 1) commitIndex equals: 5.
 	sent := ((pending select: [ :each | (each at: 2) = 3 ]) collect: [ :each | each at: 3 ]) asArray.
 	self assert: sent size equals: 20.
-	self assert: (self entriesIn: sent) equals: #(1 2 3 4 5).
-	self assert: ((sent copyFrom: 11 to: 20) allSatisfy: [ :each | each = #(#append 1 1 5 1 #() 5) ]).
+	self assert: (self entriesIn: sent) equals: #(1 2 3 4 5) asArray.
+	self assert: ((sent copyFrom: 11 to: 20) allSatisfy: [ :each | each = #(#append 1 1 5 1 #() 5) asArray ]).
 	self deliverAll.
 	self assert: (stores at: 3) lastIndex equals: 5.
 	self timeout: 1.
@@ -63,13 +63,13 @@ TesseraEntriesOnceTest >> testEntriesThatDidNotArriveGoAgain [
 	self deliverAll.
 	self propose: #[2] at: 1.
 	self propose: #[3] at: 1.
-	self assert: (self entriesIn: (self takeSentTo: 3)) equals: #(2 3).
+	self assert: (self entriesIn: (self takeSentTo: 3)) equals: #(2 3) asArray.
 	self deliverAll.
 	self timeout: 1.
 	self assert: (self entriesIn: ((pending select: [ :each | (each at: 2) = 3 ]) collect: [ :each | each at: 3 ])) isEmpty.
 	self deliverAllBut: 1.
 	self deliverAllBut: 3.
-	self assert: (self entriesIn: ((pending select: [ :each | (each at: 2) = 3 ]) collect: [ :each | each at: 3 ])) equals: #(2 3).
+	self assert: (self entriesIn: ((pending select: [ :each | (each at: 2) = 3 ]) collect: [ :each | each at: 3 ])) equals: #(2 3) asArray.
 	self deliverAll.
 	self assert: (stores at: 3) lastIndex equals: 3.
 	self timeout: 1.
@@ -99,7 +99,7 @@ TesseraEntriesOnceTest >> testAVoterFarBehindHasOneBatchOnItsWay [
 		batches add: (self entriesIn: sent) size.
 		self deliverTo: 3.
 		self deliverAllBut: 3 ].
-	self assert: batches asArray equals: #(0 64 36 0).
+	self assert: batches asArray equals: #(0 64 36 0) asArray.
 	self assert: (stores at: 3) lastIndex equals: 180
 ]
 

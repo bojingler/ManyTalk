@@ -103,7 +103,7 @@ TesseraGroupCoalescingTest >> testAFullGroupIsAnsweredByDigest [
 	self runFor: 3000.
 	self assert: (self responseOn: secondHold) isCommitted.
 	lookedUp := lookups collect: [ :each | self responseOn: each ].
-	self assert: ((lookedUp collect: [ :each | each kind ]) asArray) equals: #(#requestIdConflict #committed #requestIdConflict #committed)
+	self assert: ((lookedUp collect: [ :each | each kind ]) asArray) equals: #(#requestIdConflict #committed #requestIdConflict #committed) asArray
 ]
 
 { #category : #tests }

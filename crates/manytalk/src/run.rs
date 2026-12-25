@@ -256,9 +256,10 @@ pub fn run(args: &RunArgs) -> ExitCode {
     };
     // Described before the drain below, which may collect.
     let unreported = match &outcome {
-        Outcome::Step(Step::Terminated(Termination::Unhandled(exception)))
-            if !session.reports.reported.get() =>
-        {
+        Outcome::Step(Step::Terminated(Termination::Unhandled(mt_process::Failed {
+            exception,
+            ..
+        }))) if !session.reports.reported.get() => {
             Some(session.describe_exception(pid, *exception))
         }
         _ => None,

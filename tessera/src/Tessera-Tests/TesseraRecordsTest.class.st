@@ -61,7 +61,7 @@ TesseraRecordsTest >> eid [
 
 { #category : #fixtures }
 TesseraRecordsTest >> instruction [
-	^ TesseraValues structureOf: #(#ShipOrder 1001)
+	^ TesseraValues structureOf: { #ShipOrder. 1001 }
 ]
 
 { #category : #fixtures }
@@ -237,7 +237,7 @@ TesseraRecordsTest >> testTheTransitionCharges [
 { #category : #tests }
 TesseraRecordsTest >> testTheValueVectors [
 	{ { 'VAL-01'. $A. '82011841' }. { 'VAL-02'. 'hi'. '8202426869' }. { 'VAL-03'. #count. '820345636f756e74' }.
-	  { 'VAL-04'. #[0 255]. '82044200ff' }. { 'VAL-05'. #(1 #a nil). '8205830182034161f6' }.
+	  { 'VAL-04'. #[0 255]. '82044200ff' }. { 'VAL-05'. { 1. #a. nil }. '8205830182034161f6' }.
 	  { 'VAL-06'. TesseraStoredReference oid: self o1. '820650000a0000000000000000000000000001' }.
 	  { 'VAL-07'. self q1. '83070150000a0000000000000000000000000001' }.
 	  { 'VAL-08'. TesseraVersionReference timeline: 1 oid: self o1 revision: 42. '84080150000a0000000000000000000000000001182a' } }
@@ -246,6 +246,28 @@ TesseraRecordsTest >> testTheValueVectors [
 			self
 				assert: (TesseraValues decode: (self bytes: (vector at: 3))) = (vector at: 2)
 				description: (vector at: 1) , ' does not decode to its value' ]
+]
+
+{ #category : #tests }
+TesseraRecordsTest >> testTheArrayLiteralsOfThePortsEdition [
+	"LIT-01 to LIT-04 of edition MT-3 (tessera/docs/edition.md, section 7; T74): an array literal is a value of a kind of its own, 64, and comes back as itself, == to the literal; an Array with the same elements stays R2's tuple, and the two are never equal."
+	{ { 'LIT-01'. #(1 #a nil). '821840830182034161f6' }.
+	  { 'LIT-02'. #(). '82184080' }.
+	  { 'LIT-03'. #(1 #(2 3)). '8218408201821840820203' }.
+	  { 'LIT-04'. #('hi' $A #[0 255] true). '8218408482024268698201184182044200fff5' } }
+		do: [ :vector |
+			self assert: (TesseraValues structureOf: (vector at: 2)) is: (vector at: 3) named: (vector at: 1).
+			self
+				assert: (TesseraValues decode: (self bytes: (vector at: 3))) == (vector at: 2)
+				description: (vector at: 1) , ' does not decode to its literal' ].
+	self assert: (TesseraValues decode: (self bytes: '8205830182034161f6')) class == Array
+]
+
+{ #category : #tests }
+TesseraRecordsTest >> testWhatNoArrayLiteralHoldsIsRefused [
+	"An array literal holds what §1.11 of the Foundation lets it hold: no tuple, no reference, no block; and kind 64 has one field, an array."
+	#('8218408182058101' '82184081820650000a0000000000000000000000000001' '82184005' '83184080' '811840')
+		do: [ :hex | self should: [ TesseraValues decode: (self bytes: hex) ] raise: TesseraEncodingError ]
 ]
 
 { #category : #fixtures }

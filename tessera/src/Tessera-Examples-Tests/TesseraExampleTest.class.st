@@ -39,7 +39,7 @@ TesseraExampleTest >> testAConcurrentRetryOfOneKeyReservesOnce [
 	self assert: second observation value isCommitted.
 	self assert: first observation value receipt = second observation value receipt description: 'one key, one transition, one receipt (§1.4)'.
 	self assert: deployment stock count = 4 description: 'retry cannot reserve twice (§7.2)'.
-	self assert: self instructionsInOutbox equals: { #(#shipOrder 'order-a') }
+	self assert: self instructionsInOutbox equals: { #(#shipOrder 'order-a') asArray }
 ]
 
 { #category : #tests }
@@ -92,7 +92,7 @@ TesseraExampleTest >> testTheLosingRejectionSurvivesReplenishment [
 	again := [ deployment sell: 'order-b' for: bob ] on: TesseraRejected do: [ :e | e return: e outcome ].
 	self assert: again = lost description: 'the losing rejection does not change after replenishment (§7.2)'.
 	self assert: (deployment sell: 'order-c' for: bob) equals: 4.
-	self assert: self instructionsInOutbox equals: { #(#shipOrder 'order-a'). #(#shipOrder 'order-c') }
+	self assert: self instructionsInOutbox equals: { #(#shipOrder 'order-a') asArray. #(#shipOrder 'order-c') asArray }
 ]
 
 { #category : #tests }
@@ -106,7 +106,7 @@ TesseraExampleTest >> testTwoBuyersRaceForTheLastItem [
 	self assert: winners size = 1 description: 'both buyers cannot win (§7.2)'.
 	self assert: losers size equals: 1.
 	self assert: winners first result equals: 0.
-	self assert: losers first detail equals: #(#signal #TesseraSoldOut 'sold out').
+	self assert: losers first detail equals: #(#signal #TesseraSoldOut 'sold out') asArray.
 	self assert: deployment stock count equals: 0.
 	winnerOrder := answers first isCommitted ifTrue: [ 'order-a' ] ifFalse: [ 'order-b' ].
 	self assert: self instructionsInOutbox equals: { { #shipOrder. winnerOrder } }
@@ -122,7 +122,7 @@ TesseraExampleTest >> testTheExampleInItsOwnText [
 	self assert: (deployment reserve: 'order-1' for: alice) = 0 description: 'the same request again answers its recorded result'.
 	self assert: deployment entries size = (entries + 1) description: 'and is not run again: one logged observation of its status answers it (§6.2)'.
 	sold := [ deployment reserve: 'order-2' for: bob ] on: TesseraRejected do: [ :e | e return: e detail ].
-	self assert: sold equals: #(#signal #TesseraSoldOut 'sold out').
+	self assert: sold equals: #(#signal #TesseraSoldOut 'sold out') asArray.
 	self assert: deployment stock count equals: 0.
 	self assert: self instructionsInOutbox equals: { TesseraShipOrder for: 'order-1' }
 ]
@@ -145,7 +145,7 @@ TesseraExampleTest >> testABurstOfRetriesWhileTheCompletionIsInFlight [
 	self assert: (responses allSatisfy: [ :each | each receipt = responses first receipt ]) description: 'one key, one transition, one receipt (§1.4)'.
 	self assert: deployment entries size = (entries + 8) description: 'the completion, and one observation for each retry, each in a commit round of its own'.
 	self assert: deployment stock count equals: 4.
-	self assert: self instructionsInOutbox equals: { #(#shipOrder 'order-a') }
+	self assert: self instructionsInOutbox equals: { #(#shipOrder 'order-a') asArray }
 ]
 
 { #category : #tests }
@@ -158,7 +158,7 @@ TesseraExampleTest >> testAnotherBindingBesideTheAttemptIsAConflict [
 	self assert: first observation value isCommitted.
 	self assert: other observation value kind equals: #requestIdConflict.
 	self assert: deployment entries size = (entries + 2) description: 'the conflict is answered by an observation of the key''s status, and records nothing of its own (§6.2)'.
-	self assert: self instructionsInOutbox equals: { #(#shipOrder 'order-a') }
+	self assert: self instructionsInOutbox equals: { #(#shipOrder 'order-a') asArray }
 ]
 
 { #category : #tests }

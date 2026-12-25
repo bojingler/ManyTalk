@@ -164,6 +164,35 @@ RemoteStandInTest >> testTheHeaderQueriesAnswerFromTheStandInsHeader [
 ]
 
 { #category : #tests }
+RemoteStandInTest >> testEqualityWithAValueIsTheRuntimes [
+	"§1.7.4: = with a value on either side is false and ~= true, and nothing goes to the home,
+	whatever form sends them. Between a stand-in and an identity object = goes to the home as any
+	message does, and ~= sends that = and negates its answer, which here is no Boolean."
+	| s |
+	s := self standIn.
+	self assert: (s = 3) == false.
+	self assert: (3 = s) == false.
+	self assert: (s ~= 'text') == true.
+	self assert: (#(1 2) ~= s) == true.
+	self assert: (s perform: #= with: #balance) == false.
+	self assert: (s = IdentityObject new) first equals: #=.
+	self should: [ s ~= IdentityObject new ] raise: Error
+]
+
+{ #category : #tests }
+RemoteStandInTest >> testAResidentsEqualityIsItsIdentity [
+	"RemoteObject's own defaults, as IdentityObject's (§1.7.4: Object has neither)."
+	| one other |
+	one := RemoteStandInFixture basicNew.
+	other := RemoteStandInFixture basicNew.
+	self assert: one = one.
+	self deny: one = other.
+	self assert: one ~= other.
+	self assert: one hash equals: one identityHash.
+	self deny: one = 3
+]
+
+{ #category : #tests }
 RemoteStandInTest >> testIdentityIsTheOidAndTheTimeline [
 	| a b other elsewhere set |
 	a := self standIn.

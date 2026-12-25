@@ -33,7 +33,7 @@ TesseraTestJournalTest >> testANonIdempotentRecipientMakesAnOrderEachTime [
 	recipient := TesseraTestRecipient nonIdempotent.
 	self deny: recipient isIdempotent.
 	recipient loseNextReply.
-	self assert: (recipient create: 7 instruction: (self instruction: 1) order: #(1 5 0)) equals: #(#lost).
+	self assert: (recipient create: 7 instruction: (self instruction: 1) order: #(1 5 0)) equals: #(#lost) asArray.
 	self assert: (recipient lookup: 7) equals: #(#unsupported).
 	self assert: (recipient create: 7 instruction: (self instruction: 1) order: #(1 5 0)) equals: #(#created).
 	self assert: (recipient ordersOf: 7) size equals: 2
@@ -61,11 +61,11 @@ TesseraTestJournalTest >> testARegistrationIsIdempotentAndAnotherAssociationIsQu
 	again := journal register: (self registrationOf: 't1' effects: { { 0. 7. self instruction: 1 } } binding: #(1 1)).
 	self assert: again equals: first.
 	other := journal register: (self registrationOf: 't1' effects: { { 0. 8. self instruction: 2 } } binding: #(1 2)).
-	self assert: other equals: #(#quarantined).
+	self assert: other equals: #(#quarantined) asArray.
 	self assert: journal quarantined size equals: 1.
-	self assert: (journal authorize: 8) equals: #(#unknown).
-	self assert: (journal authorize: 7) equals: #(#authorized 1).
-	self assert: (journal register: #[1 2 3]) equals: #(#malformed)
+	self assert: (journal authorize: 8) equals: #(#unknown) asArray.
+	self assert: (journal authorize: 7) equals: #(#authorized 1) asArray.
+	self assert: (journal register: #[1 2 3]) equals: #(#malformed) asArray
 ]
 
 { #category : #tests }
@@ -74,7 +74,7 @@ TesseraTestJournalTest >> testAcknowledgmentFollowsOnlyAResolution [
 	| journal acknowledged |
 	journal := TesseraTestJournal forIdempotentRecipient: true.
 	journal register: (self registrationOf: 't1' effects: { { 0. 7. self instruction: 1 } } binding: #(1 1)).
-	self assert: (journal acknowledge: 7) equals: #(#refused #registered).
+	self assert: (journal acknowledge: 7) equals: #(#refused #registered) asArray.
 	journal authorize: 7.
 	journal report: 7 attempt: 1 outcome: #created evidence: #[5].
 	acknowledged := journal acknowledge: 7.
@@ -90,14 +90,14 @@ TesseraTestJournalTest >> testAnIdempotentRecipientsLostReplyIsResolvedByTheSame
 	journal := TesseraTestJournal forIdempotentRecipient: true.
 	recipient := TesseraTestRecipient idempotent.
 	journal register: (self registrationOf: 't1' effects: { { 0. 7. self instruction: 1 } } binding: #(1 1)).
-	self assert: (journal authorize: 7) equals: #(#authorized 1).
+	self assert: (journal authorize: 7) equals: #(#authorized 1) asArray.
 	recipient loseNextReply.
-	self assert: (recipient createIfAbsent: 7 instruction: (self instruction: 1) order: #(1 5 0)) equals: #(#lost).
-	self assert: (journal report: 7 attempt: 1 outcome: #unknown evidence: nil) equals: #(#retryable).
-	self assert: (journal authorize: 7) equals: #(#authorized 2).
+	self assert: (recipient createIfAbsent: 7 instruction: (self instruction: 1) order: #(1 5 0)) equals: #(#lost) asArray.
+	self assert: (journal report: 7 attempt: 1 outcome: #unknown evidence: nil) equals: #(#retryable) asArray.
+	self assert: (journal authorize: 7) equals: #(#authorized 2) asArray.
 	answer := recipient createIfAbsent: 7 instruction: (self instruction: 1) order: #(1 5 0).
 	self assert: answer first equals: #exists.
-	self assert: (journal report: 7 attempt: 2 outcome: answer first evidence: answer last) equals: #(#resolved).
+	self assert: (journal report: 7 attempt: 2 outcome: answer first evidence: answer last) equals: #(#resolved) asArray.
 	self assert: (recipient ordersOf: 7) size equals: 1.
 	self assert: (recipient lookup: 7) first equals: #found
 ]
@@ -112,7 +112,7 @@ TesseraTestJournalTest >> testCreateIfAbsentMakesOneOrderAndRejectsOtherData [
 	self assert: (recipient createIfAbsent: 7 instruction: (self instruction: 1) order: #(1 5 0)) equals: { #exists. created last }.
 	self assert: (recipient createIfAbsent: 7 instruction: (self instruction: 2) order: #(1 5 0)) equals: #(#rejected).
 	self assert: (recipient ordersOf: 7) size equals: 1.
-	self assert: ((recipient ordersOf: 7) first at: 3) equals: #(1 5 0).
+	self assert: ((recipient ordersOf: 7) first at: 3) equals: #(1 5 0) asArray.
 	self assert: (recipient lookup: 8) equals: #(#absent).
 	recipient beUnavailable.
 	self assert: (recipient createIfAbsent: 8 instruction: (self instruction: 1) order: #(1 6 0)) equals: #(#unavailable).
@@ -127,19 +127,19 @@ TesseraTestJournalTest >> testReconciliationResolvesOrAuthorizesOneFurtherAttemp
 	journal register: (self registrationOf: 't1' effects: { { 0. 7. self instruction: 1 }. { 1. 9. self instruction: 2 } } binding: #(1 1)).
 	journal authorize: 7.
 	journal report: 7 attempt: 1 outcome: #unknown evidence: nil.
-	self assert: (journal report: 7 attempt: 1 outcome: #unknown evidence: nil) equals: #(#unresolved).
-	self assert: (journal reconcile: 7 resolve: 'delivered by hand' utf8Encoded) equals: #(#resolved).
+	self assert: (journal report: 7 attempt: 1 outcome: #unknown evidence: nil) equals: #(#unresolved) asArray.
+	self assert: (journal reconcile: 7 resolve: 'delivered by hand' utf8Encoded) equals: #(#resolved) asArray.
 	self assert: (journal lookup: 7) last first equals: #reconciled.
 	journal authorize: 9.
 	journal report: 9 attempt: 1 outcome: #unknown evidence: nil.
-	self assert: (journal reconcileAuthorizingAnother: 9) equals: #(#retryable).
-	self assert: (journal report: 9 attempt: 1 outcome: #created evidence: nil) equals: #(#retryable).
-	self assert: (journal authorize: 9) equals: #(#authorized 2).
-	self assert: (journal report: 9 attempt: 1 outcome: #created evidence: nil) equals: #(#stale).
-	self assert: (journal report: 9 attempt: 2 outcome: #created evidence: #[1]) equals: #(#resolved).
-	self assert: (journal report: 9 attempt: 2 outcome: #created evidence: #[1]) equals: #(#resolved).
-	self assert: (journal reconcile: 9 resolve: #[2]) equals: #(#refused #resolved).
-	self assert: (journal reconcileAuthorizingAnother: 9) equals: #(#refused #resolved)
+	self assert: (journal reconcileAuthorizingAnother: 9) equals: #(#retryable) asArray.
+	self assert: (journal report: 9 attempt: 1 outcome: #created evidence: nil) equals: #(#retryable) asArray.
+	self assert: (journal authorize: 9) equals: #(#authorized 2) asArray.
+	self assert: (journal report: 9 attempt: 1 outcome: #created evidence: nil) equals: #(#stale) asArray.
+	self assert: (journal report: 9 attempt: 2 outcome: #created evidence: #[1]) equals: #(#resolved) asArray.
+	self assert: (journal report: 9 attempt: 2 outcome: #created evidence: #[1]) equals: #(#resolved) asArray.
+	self assert: (journal reconcile: 9 resolve: #[2]) equals: #(#refused #resolved) asArray.
+	self assert: (journal reconcileAuthorizingAnother: 9) equals: #(#refused #resolved) asArray
 ]
 
 { #category : #tests }
@@ -152,10 +152,10 @@ TesseraTestJournalTest >> testTheJournalsFaults [
 	self assert: (journal lookup: 7) equals: #(#unknown).
 	journal beAvailable.
 	journal loseNextReply.
-	self assert: (journal register: (self registrationOf: 't1' effects: { { 0. 7. self instruction: 1 } } binding: #(1 1))) equals: #(#lost).
+	self assert: (journal register: (self registrationOf: 't1' effects: { { 0. 7. self instruction: 1 } } binding: #(1 1))) equals: #(#lost) asArray.
 	self assert: (journal lookup: 7) first equals: #registered.
 	journal ambiguousNextReply.
-	self assert: (journal authorize: 7) equals: #(#ambiguous).
+	self assert: (journal authorize: 7) equals: #(#ambiguous) asArray.
 	self assert: (journal lookup: 7) first equals: #dispatching
 ]
 
@@ -165,9 +165,9 @@ TesseraTestJournalTest >> testWithoutIdempotencyAtMostOneAttemptAndAnUnknownOutc
 	| journal |
 	journal := TesseraTestJournal forIdempotentRecipient: false.
 	journal register: (self registrationOf: 't1' effects: { { 0. 7. self instruction: 1 } } binding: #(1 1)).
-	self assert: (journal authorize: 7) equals: #(#authorized 1).
-	self assert: (journal authorize: 7) equals: #(#refused #dispatching).
-	self assert: (journal report: 7 attempt: 1 outcome: #unknown evidence: nil) equals: #(#unresolved).
-	self assert: (journal authorize: 7) equals: #(#refused #unresolved).
+	self assert: (journal authorize: 7) equals: #(#authorized 1) asArray.
+	self assert: (journal authorize: 7) equals: #(#refused #dispatching) asArray.
+	self assert: (journal report: 7 attempt: 1 outcome: #unknown evidence: nil) equals: #(#unresolved) asArray.
+	self assert: (journal authorize: 7) equals: #(#refused #unresolved) asArray.
 	self assert: (journal lookup: 7) first equals: #unresolved
 ]

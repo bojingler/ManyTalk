@@ -178,7 +178,7 @@ TesseraKeyRotationTest >> testAVoterRotatesOnAnOrder [
 	self deny: first trust credential publicKey = before publicKey.
 	self assert: authority issuer floor sequence equals: sequence + 1.
 	self assert: (authority issuer floor revoked asArray = { before identity }).
-	self assert: ((authority issuer standingOf: 'node-4' utf8Encoded) collect: [ :each | each at: 5 ]) asArray equals: #(3).
+	self assert: ((authority issuer standingOf: 'node-4' utf8Encoded) collect: [ :each | each at: 5 ]) asArray equals: #(3) asArray.
 	self assert: (authority issuer enrollmentOf: 'node-4' utf8Encoded) provisioning equals: 1.
 	orders := authority journal records select: [ :each | each first = 97 ].
 	self assert: orders size equals: 1.
@@ -654,7 +654,7 @@ TesseraKeyRotationTest >> testRisesThatWaitTogether [
 	operator := self callerNamed: 'ops'.
 	spare := (TesseraCredential fromSigned: ((authority admit: 'spare' utf8Encoded over: (self suite publicKeyOf: 'spare') roles: { self voter }) at: 3)) identity.
 	self revokeSpares: 1.
-	self assert: { authority epoch. authority issuer floor epoch. authority issuer floor revoked size } equals: #(2 1 2).
+	self assert: { authority epoch. authority issuer floor epoch. authority issuer floor revoked size } equals: #(2 1 2) asArray.
 	loop waitForMachines: 0.
 	loop holdsRiseFor: 'node-4' utf8Encoded.
 	loop waitForMachines: 60000000.
@@ -664,7 +664,7 @@ TesseraKeyRotationTest >> testRisesThatWaitTogether [
 	self order: 'node-4'.
 	self stepUntil: [ self rotations = 1 ].
 	self away: other.
-	self assert: { authority epoch. authority issuer floor epoch. authority issuer floor revoked size } equals: #(3 2 2).
+	self assert: { authority epoch. authority issuer floor epoch. authority issuer floor revoked size } equals: #(3 2 2) asArray.
 	self stepUntil: [ first store isRotating not and: [ first isStaying ] ].
 	self order: 'node-4'.
 	loop letPass: 60000000.
@@ -723,7 +723,7 @@ TesseraKeyRotationTest >> testADirectoryOfKeysThatFails [
 	(rings at: 'node-4') add: #broken.
 	self order: 'node-4'.
 	self rounds: 50.
-	self assert: lines asArray equals: #('this machine''s key is not changed yet: the directory of keys fails').
+	self assert: lines asArray equals: #('this machine''s key is not changed yet: the directory of keys fails') asArray.
 	self assert: keeper isStaying.
 	(rings at: 'node-4') remove: #broken.
 	keeper destroyWhen: [ (rings at: 'node-4') add: #broken. true ].

@@ -123,10 +123,10 @@ DeepCopyTest >> testRegionZeroAndSharedReferentsAreCopied [
 	self deny: (copy at: 1) == zero.
 	self deny: (copy at: 2) == shared.
 	self assert: zero size equals: (copy at: 1) size.
-	self assert: #(1 2) equals: (copy at: 2) asArray.
+	self assert: #(1 2) asArray equals: (copy at: 2) asArray.
 	self deny: ((copy at: 1) basicIsShared or: [ (copy at: 2) basicIsShared ]).
 	(copy at: 2) add: 3.
-	self assert: #(1 2) equals: shared asArray
+	self assert: #(1 2) asArray equals: shared asArray
 ]
 
 { #category : #tests }
@@ -176,7 +176,7 @@ DeepCopyTest >> testAnObjectAllocatedInsideAnAttemptIsCopied [
 	copy := result at: 2.
 	self deny: copy == original.
 	self deny: copy first == original first.
-	self assert: copy first asArray equals: #(1).
+	self assert: copy first asArray equals: #(1) asArray.
 	self assert: copy last size equals: 1.
 	self deny: (copy last includes: original last asArray first).
 	self assert: (copy last includes: copy last asArray first)
@@ -195,7 +195,7 @@ DeepCopyTest >> testADeepCopyInAnAbortedAttemptLeavesNoTrace [
 	self assert: outcome equals: #aborted.
 	self assert: holder isEmpty.
 	self assert: original size equals: 1.
-	self assert: original first asArray equals: #(1)
+	self assert: original first asArray equals: #(1) asArray
 ]
 
 { #category : #support }
@@ -365,5 +365,5 @@ DeepCopyTest >> testASubclasssOwnSlotsOfARebuiltCollectionAreCopied [
 	copy := set deepCopy.
 	self assert: (copy includes: 3).
 	self deny: copy note == set note.
-	self assert: #(1) equals: copy note asArray
+	self assert: #(1) asArray equals: copy note asArray
 ]

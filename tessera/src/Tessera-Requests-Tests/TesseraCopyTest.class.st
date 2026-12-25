@@ -101,7 +101,7 @@ TesseraCopyTest >> testADeepCopyIsALocalCopyOfOneSnapshot [
 	self assert: (copy isKindOf: TesseraShopFixture).
 	self deny: copy isRemote.
 	self deny: (copy item: 'widget') isRemote.
-	self assert: copy labels equals: #('gadget' 'widget').
+	self assert: copy labels equals: #('gadget' 'widget') asArray.
 	self assert: (copy countOf: 'widget') equals: 5.
 	self on: root request: 'r3' send: #stock:count: with: { 'widget'. 4 }.
 	self assert: (root countOf: 'widget') equals: 9.

@@ -12,6 +12,11 @@ lifetime without being an ordinary, externally published authority operation.
   (F-34.3-086); a suspended write cancelled unperformed (F-34.3-087); revalidation after the wait
   finding an independent change (F-34.3-088); no starvation under repeated reacquisition
   (F-34.3-089); grants visible only as diagnostics (F-34.3-091).
+- ConformanceLeaseReturnTest: the explicit return and the holder's transactions (§4.16.1; F-34.3-237
+  to F-34.3-244): refused inside a transaction before effect, for an ordinary lease, a returned one
+  and a member's transaction-local one; an ordinary lease in force across an abort, an internal
+  retry and a commit; a write waiting behind a read-only lease until the return; a return waiting
+  for a descendant's transaction.
 - ConformanceIllustrativeOutcomeTest: the required illustrative outcome of §34.3, behaviours 1 to
   5, when the granting transaction retries and when it aborts (R-34.3-01, two orders), and a retry
   settling children before restoring borrowed authority (F-34.3-025).
@@ -20,8 +25,8 @@ lifetime without being an ordinary, externally published authority operation.
   ConformanceAuthorityPlanFixture, which provides the fixture's and the complete plan's
   selectors.
 
-ConformanceTransactionLocalCase is the shared harness. WS-D6 wrote every test in its round 1
-(ADR-020 R, S) as the specification demands, each skipping at its start until WS-F4.1
+ConformanceTransactionLocalCase is the shared harness. WS-D6 wrote every test but
+ConformanceLeaseReturnTest's, which came with 0.10.0's specification, in its round 1 (ADR-020 R, S) as the specification demands, each skipping at its start until WS-F4.1
 (transaction-compatible collections) and WS-A10.2 (their plans' grants inside attempts, returned
 at establishment and abandonment; allocation leases in transactions) had merged; WS-A10.2
 removed the skips, and every test runs under both executors. F-34.3-084 asserts the error each of

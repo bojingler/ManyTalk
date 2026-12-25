@@ -61,10 +61,14 @@
 //! `Interpreter::set_failure_encoder`.
 
 mod actors;
+mod carry;
+mod children;
 mod endpoints;
 mod events;
 pub mod failure;
 mod futures;
+mod offer_wait;
+mod offers;
 mod projection;
 mod structured;
 mod support;
@@ -78,7 +82,7 @@ use mt_bytecode::EffectCategory as E;
 use mt_interp::primitives::{EscapeClass, PrimFn};
 pub use mt_interp::primitives::{PrimCall, PrimResult, PrimitiveEntry};
 use mt_interp::transactions::InAttempt;
-use mt_interp::{Interpreter, TxClass};
+use mt_interp::{Interpreter, TxClass, channels};
 
 /// Installs the facilities' half of settlement into `interp` (ADR-011 F.2, C.3): the trusted
 /// encoder that turns a child's unhandled exception into the `FailureDescription` its handle
@@ -231,6 +235,26 @@ pub static PRIMITIVES: &[PrimitiveEntry] = &[
         E::Suspension,
         futures::future_await_outcome,
     ),
+    // Restart offers (§19.12.9; ADR-041 M): the wait for one, and the two ways to end it, forbidden
+    // inside a transaction; and the description that a live offer holds.
+    entry("offerAwait", E::Suspension, offer_wait::offer_await),
+    entry(
+        "offerDescription",
+        E::ProcessState,
+        channels::live_offer_description,
+    ),
+    entry_tx(
+        "offerAnswer",
+        E::ProcessState,
+        TxClass::Forbidden,
+        channels::offer_answer,
+    ),
+    entry_tx(
+        "offerDecline",
+        E::ProcessState,
+        TxClass::Forbidden,
+        channels::offer_decline,
+    ),
     // The cancellation capability (§8.11.4–8.11.5) and the scheduling permission (§8.11.6)
     entry("taskCancellation", E::Authority, tasks::task_cancellation),
     // ADR-019: a lifecycle observation of another execution (H.2).
@@ -283,6 +307,7 @@ pub static PRIMITIVES: &[PrimitiveEntry] = &[
     )
     .safe(),
     entry("transferClaim", E::Suspension, endpoints::claim),
+    entry("endpointAwaitOffer", E::Suspension, endpoints::await_offer),
     entry("transferAbandon", E::Authority, endpoints::abandon),
     // ADR-019: transfer publication (H.2, H.3).
     entry_tx(
@@ -360,6 +385,8 @@ pub static PRIMITIVES: &[PrimitiveEntry] = &[
     // ADR-037 B.2, G (slice WS-Y3b): a handover — its blocks and the owner's bindings escape.
     entry("scopeFork", E::Authority, structured::SCOPE_FORK).escape(EscapeClass::Handover),
     entry("scopeJoin", E::Suspension, structured::SCOPE_JOIN),
+    // 0.10.0 (§10.5): the owner's cancellation of its own scope.
+    entry("scopeCancel", E::Authority, structured::SCOPE_CANCEL),
     // ADR-019: a lifecycle observation (H.2).
     entry_tx(
         "scopeState",
@@ -407,16 +434,10 @@ pub static PRIMITIVES: &[PrimitiveEntry] = &[
         E::ProcessState,
         structured::CHILD_AUTHORITY_AT,
     ),
-    // ADR-020 H.7, O (slice WS-A10.2): a member's explicit return of a transaction-local lease
-    // is a deferred return inside its attempt; any other return there stays refused before
-    // effect (ADR-019 H.3), now in the attempt function rather than the gate.
-    entry_tx(
-        "leaseReturn",
-        E::Authority,
-        TxClass::Transactional,
-        structured::LEASE_RETURN,
-    )
-    .in_attempt(mt_interp::primitives::lease_return_in_attempt),
+    // §4.16.1, §4.11.5: every explicit return inside a transaction is refused before effect — of an
+    // ordinary lease and a transaction-local one, a returned one too — by the gate, as ADR-019
+    // H.3 has it (its category's class; ADR-020 H.7 as amended).
+    entry("leaseReturn", E::Authority, structured::LEASE_RETURN),
     // ADR-019: a lifecycle observation of a grant (H.2).
     entry_tx(
         "leaseState",
@@ -536,8 +557,9 @@ mod tests {
         // `sharedWatchCell`, `sharedUnwatchCell`, `processUnwatchAll`, `processEventCount`,
         // `processAwaitEvent`, and since slice WS-LS2 the four rows of low space (ADR-032 E.11.4
         // part 2, E.11.10): `lowSpaceAwait`, `lowSpaceWatch`, `lowSpaceUnwatch`,
-        // `lowSpaceChanges`.
-        assert_eq!(PRIMITIVES.len(), 77);
+        // `lowSpaceChanges`, `scopeCancel`, a scope's cancellation by its owner (§10.5), and the
+        // four rows of restart offers (§19.12.9).
+        assert_eq!(PRIMITIVES.len(), 83);
         let registry =
             mt_interp::PrimitiveRegistry::with(&[mt_interp::primitives::PRIMITIVES, PRIMITIVES]);
         assert_eq!(registry.len(), kernel.len() + PRIMITIVES.len());
@@ -559,7 +581,7 @@ mod tests {
         // first, M5.0's shared-region rows after.
         let position = |name: &str| PRIMITIVES.iter().position(|e| e.name == name).unwrap();
         let structured = &PRIMITIVES[position("scopeRun")..=position("callbackLeaseGranted")];
-        assert_eq!(structured.len(), 21);
+        assert_eq!(structured.len(), 22);
         let mut heap = mt_heap::Heap::new(mt_heap::HeapConfig::default());
         let mut interp = Interpreter::new(&heap);
         let mut process = mt_process::Process::new(
@@ -642,7 +664,7 @@ mod tests {
         assert_eq!(class("collectionRun"), TxClass::Transactional);
         assert_eq!(class("callbackLeaseGranted"), TxClass::Transactional);
         assert_eq!(class("leaseTemporaryFootprints"), TxClass::Transactional);
-        assert_eq!(class("leaseReturn"), TxClass::Transactional);
+        assert_eq!(class("leaseReturn"), TxClass::Forbidden, "the category's");
         assert_eq!(class("actorCurrentControl"), TxClass::Transactional);
         assert_eq!(class("actorMessageRun"), TxClass::Forbidden);
         assert_eq!(class("futureState"), TxClass::Forbidden);
@@ -653,9 +675,9 @@ mod tests {
             .map(|e| e.name)
             .collect();
         // ADR-020 A.6, H.1 (slices M6.0, WS-F4.1): `collectionRun` and `reductionRun` admit a
-        // family inside an attempt, `callbackLeaseGranted` passes a member's start there; H.5,
-        // H.7 (slice WS-A10.2): `leaseReturn` returns a member's transaction-local lease
-        // deferred, `leaseTemporaryFootprints` describes the transaction's own leases only.
+        // family inside an attempt, `callbackLeaseGranted` passes a member's start there; H.5
+        // (slice WS-A10.2): `leaseTemporaryFootprints` describes the transaction's own leases
+        // only.
         assert_eq!(
             with_second,
             [
@@ -665,7 +687,6 @@ mod tests {
                 "sharedAwaitAtPut",
                 "collectionRun",
                 "reductionRun",
-                "leaseReturn",
                 "leaseTemporaryFootprints",
                 "callbackLeaseGranted"
             ]

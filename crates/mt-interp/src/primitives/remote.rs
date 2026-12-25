@@ -9,7 +9,7 @@
 //! 1, immutable contents — so that every process may read it and none write it. `standInNew` is
 //! the one maker (`RemoteStandIn class >> for:oid:timeline:`), `basicNew` never makes one; the
 //! send path dispatches a stand-in's sends into the stand-ins' protocol and forwards the rest
-//! (`crate::send`); `identityEqual` compares two stand-ins by their bodies (`mt_values`).
+//! (`crate::send`); the runtime's `==` compares two stand-ins by their bodies (`mt_values`).
 
 use mt_core::layout::{stand_in, well_known_classes};
 use mt_core::{Branch, Format, Oop};

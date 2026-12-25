@@ -41,7 +41,7 @@ TesseraLeadersThatDoNotStayTest >> runUnderTerms: aBlock [
 	bounds := self assertTails: tails.
 	self assert: bounds first >= 3 description: 'the bound asserted of several tails'.
 	delays := self assertRealTimeDelays.
-	self assert: delays equals: #(1 1).
+	self assert: delays equals: #(1 1) asArray.
 	self assert: self digests asSet size equals: 1.
 	^ { terms. tails. bounds. delays. asks }
 ]

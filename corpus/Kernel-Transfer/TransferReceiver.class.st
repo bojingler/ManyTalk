@@ -20,13 +20,20 @@ or the claimer's own pending cancellation. abandon (§4.20.2–4.20.3) sends a r
 unit to managed discard — authority revoked forever, counted in RuntimeDiagnostics ledgerCounts
 — and requests the cancellation of a pending producer, whose later result goes straight to
 discard; it is idempotent, a no-op on a failed or cancelled endpoint and TransferStateError on a
-claimed one. Both check that the active process is the recipient and fail with OwnershipError
+claimed one. A producer that I create with an offer channel (futureTransferTo:under: CapturePlan supervised)
+waits where a failure of it is unhandled and restarts are on offer (§19.12.12): claim signals
+RestartOffered there, whose handler answers or declines, and awaitOutcomeOrOffer answers the
+LiveOffer or an EndpointOutcome as data and claims nothing. abandon ends its offer with the
+endpoint. The process that creates such a producer must be my recipient, and no turn of an actor.
+Both check that the active process is the recipient and fail with OwnershipError
 before inspecting anything (§8.11.8); both are forbidden in a transaction. The runtime-internal
 checkpoints #claimBeforeAcceptance, #claimAccepted and #abandonBeforeAcceptance (ADR-011 A.1)
 let a ScheduleScript order a claim against the producer's publication
 (#escrowPublishBeforeAcceptance, #escrowPublished). A reference to me passes a boundary as a
 non-authorising reference, like a Process reference; the recipient's termination abandons
-every endpoint bound to it and discards its ready units (§4.20.4, Companion §1.5)."
+every unclaimed endpoint bound to it, as abandon does: a ready unit is discarded, a pending producer
+is asked to cancel (§4.20.4, Companion §1.5). A receiver that a turn of an actor creates ends with
+that turn."
 Class {
 	#name : #TransferReceiver,
 	#superclass : #IdentityObject,
@@ -92,7 +99,8 @@ TransferReceiver >> claim [
 	domain and answer its root; AlreadyClaimed, TransferAbandoned, the producer's safe failure
 	or its cancellation on a terminal endpoint (§4.19.3). Recipient only. The runtime-internal
 	checkpoint #claimAccepted follows the acceptance (ADR-011 A.1), reached here so that a hold
-	there can never re-execute the claim."
+	there can never re-execute the claim. While I am pending the offers of a supervised producer are
+	signalled here (RestartOffered, §19.12.12)."
 	| root |
 	root := self privateClaim.
 	Checkpoint reach: #claimAccepted.
@@ -103,9 +111,35 @@ TransferReceiver >> claim [
 TransferReceiver >> privateClaim [
 	"The claim primitive (ADR-011 C.4 transferClaim); claim adds the after-acceptance
 	checkpoint. The primitive signals AlreadyClaimed, TransferAbandoned, the safe failure and
-	TransferStateError itself; it fails for a non-recipient and inside a transaction."
+	TransferStateError itself; it fails for a non-recipient and inside a transaction, and where it
+	would wait for a producer whose offers its caller answers."
 	<primitive: #transferClaim>
-	^ OwnershipError signal: 'only the recipient of a transfer receiver may claim its result'
+	| var offer |
+	[ (offer := self privateAwaitOffer: false) isNil ] whileFalse: [ offer privateDeliver ].
+	^ self privateClaim
+]
+
+{ #category : #claiming }
+TransferReceiver >> awaitOutcomeOrOffer [
+	"Wait until my supervised producer offers restarts or I have left the pending state, whichever is
+	first, and answer the LiveOffer or an EndpointOutcome as data (§19.12.12). Signals no failure and
+	no RestartOffered, and claims nothing: a ready result stays in escrow until claim. For my recipient
+	alone; every other process gets OwnershipError, and so does everyone for a producer created
+	without supervision."
+	| step |
+	step := self privateAwaitOffer: true.
+	(step isKindOf: LiveOffer) ifTrue: [ ^ step ].
+	^ EndpointOutcome state: self state description: step
+]
+
+{ #category : #claiming }
+TransferReceiver >> privateAwaitOffer: aBoolean [
+	"Wait for an offer of my producer or until I am no longer pending, and answer the LiveOffer or nil.
+	With aBoolean also an offer that is being handled further down, and for a failed or cancelled
+	producer its description. OwnershipError for a process that is not my recipient, and where nobody
+	supervises my producer."
+	<primitive: #endpointAwaitOffer>
+	^ self primitiveFailed
 ]
 
 { #category : #claiming }

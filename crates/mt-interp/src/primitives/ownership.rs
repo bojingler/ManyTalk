@@ -31,11 +31,13 @@
 //! execution and a cached shared verdict must not outlive the install; `basicResize:` refuses a
 //! shared region's object, and `transferUnitDefine` (`mt-facilities`) the region itself.
 
+use mt_authority::precedence::Mark;
 use mt_authority::shared as cells;
 use mt_authority::tm::Decided;
 use mt_authority::{
-    AccessFault, AuthorityContext, Coverage, Domain, FootprintId, FootprintKind, GrantRefusal,
-    GrantRequest, Principal, RegionId, RetryWaiters, Selection, SubdivisionId,
+    Access, AccessFault, AuthorityContext, Coverage, Domain, FootprintId, FootprintKind,
+    GrantRefusal, GrantRequest, Ground, Principal, RegionId, RetryWaiters, Selection,
+    SubdivisionId,
 };
 use mt_core::layout::{IMAGE_SHARED_TAG, well_known_classes};
 use mt_core::{
@@ -44,7 +46,7 @@ use mt_core::{
 };
 use mt_heap::{AllocRequest, Heap, SharedHeap};
 use mt_ledger::{GrantClass, Holder, Issuer, LeaseInit, LeaseKind, Reservation, ReturnStep};
-use mt_process::{FaultCompletion, Process, WaitReason};
+use mt_process::{FaultCompletion, FrameKind, Marker, NativeKind, Process, WaitReason};
 
 use super::objects::{indexed_size, instance_size};
 use super::{PrimCall, PrimResult, fault, int_arg};
@@ -52,7 +54,7 @@ use crate::placeholders::{
     footprint_descriptor_object as fd, global_names, owned_region_object,
     region_control_object as rc, region_descriptor_object,
 };
-use crate::runtime::{rt_int, rt_set_owned_slot, rt_set_slot, rt_slot, small};
+use crate::runtime::{rt_int, rt_set_slot, rt_slot, small};
 use crate::{Interpreter, VmError};
 
 /// Sets the marks of the `SharedStorage` whose cells the installed grant of `request` covers
@@ -340,36 +342,55 @@ pub fn allocation_domain_current(
 /// `AllocationDomain class >> admitsAllocation` (`allocationDomainAdmits`; slice WS-RG): whether
 /// an allocation the program made now would be admitted (§4.12.2), by the decision each allocation
 /// takes ([`Interpreter::selected_target`]): `true` without a selection, `false` while the
-/// selected region is sealed or no longer the process's. A lease's quota is no part of it.
-/// Allocates and changes nothing. The answer holds until the process's own next step: nobody else
-/// seals its region or gives it away.
+/// selected region is sealed, no longer the process's, or lent as a whole. A lease's quota is no
+/// part of it. Allocates and changes nothing. For a region of the process's own the answer holds
+/// until the process's own next step: nobody else seals it, gives it away or lends it. A shared
+/// region may be lent by its manager, and that loan return, at any time; a transaction's answer
+/// holds where the transaction is placed (§4.14.2). An answer that is not the program's to see
+/// waits or begins the attempt again, as the allocation itself would
+/// (`Interpreter::allocation_waits`).
 pub fn allocation_domain_admits(
     interp: &mut Interpreter,
-    _: &mut Heap,
+    heap: &mut Heap,
     process: &mut Process,
     _: &PrimCall,
 ) -> Out {
     let selection = process.authority.alloc_stack.last().copied();
-    let admits = selection.is_none_or(|s| interp.selected_target(process, s).is_ok());
+    let admits = match selection.map(|s| interp.selected_target(heap, process, s)) {
+        None | Some(Ok(_)) => true,
+        Some(Err(
+            fault @ crate::AllocFault::RegionLent(
+                AccessFault::Conflict(_) | AccessFault::Turn | AccessFault::Coordinate(_),
+            ),
+        )) => return Err(fault.into()),
+        Some(Err(_)) => false,
+    };
     Ok(PrimResult::Return(interp.boolean(admits)))
 }
 
 /// `AllocationDomain class >> defaultLease` (`allocationDomainDefaultLease`; ADR-018 A9.4,
 /// §4.21.4, §4.23.2): a handle of the active process's default allocation lease — an
 /// `AllocationLease` whose `KIND` and `NAME` are `#default`, whose `LEASE` is nil and whose
-/// holder is the process, with a new `RegionDescriptor` of its destination — or nil for a process
-/// without one (a root, an independent child, a turn, a child with private allocation). Each call
-/// makes a new handle: a handle grants nothing by possession, and only its holder may use it
+/// holder is the process, with a new `RegionDescriptor` of its destination. `OwnershipError` for a
+/// process that holds none (§4.21.4, F-34.3-550): a child with private allocation, and alike a
+/// root, an independent child and a turn, which allocate in a region of their own (§4.3). Each
+/// call makes a new handle: a handle grants nothing by possession, and only its holder may use it
 /// (§7.5).
 pub fn allocation_domain_default_lease(
     interp: &mut Interpreter,
     heap: &mut Heap,
     process: &mut Process,
-    _: &PrimCall,
+    call: &PrimCall,
 ) -> Out {
     use mt_core::layout::allocation_lease as al;
     let Some(default) = process.authority.default else {
-        return Ok(PrimResult::Return(interp.nil));
+        return interp.signal_well_known_from_primitive(
+            heap,
+            process,
+            call,
+            well_known_classes::OWNERSHIP_ERROR,
+            "the process holds no default allocation lease: it allocates in its own region (§4.3, §4.21.4)",
+        );
     };
     let Some(descriptor_class) = interp.global_class(heap, global_names::REGION_DESCRIPTOR) else {
         return Ok(PrimResult::Fail);
@@ -432,11 +453,12 @@ fn is_default_handle(heap: &Heap, handle: Oop) -> bool {
 }
 
 /// `AllocationDomain class >> privateSelect:` (§4.12.2): `nil` restores the process's own
-/// region; a `RegionControl` of a region the process owns (and that is not sealed) becomes the
-/// default allocation domain; so does a live `AllocationLease` for its designated holder (ADR-018
-/// C.2, §4.21.4; WS-A8): every allocation the program makes then carries the lease's fresh tag,
-/// `OwnershipError` for anyone else and for a returned lease, `RegionSealed` for a sealed
-/// destination. Other authorities fail into `OwnershipError`.
+/// region; a `RegionControl` of a region the process owns becomes the default allocation domain,
+/// sealed or lent as well: the binding needs the allocation authority alone, and each allocation
+/// under it asks for itself (`Interpreter::selected_target`). So does a live `AllocationLease` for
+/// its designated holder (ADR-018 C.2, §4.21.4; WS-A8): every allocation the program makes then
+/// carries the lease's fresh tag, `OwnershipError` for anyone else and for a returned lease,
+/// `RegionSealed` for a sealed destination. Other authorities fail into `OwnershipError`.
 ///
 /// `privateRestore:`, the same primitive in `select:during:`'s cleanup, takes a region back that
 /// was selected before, whatever became of it in the block (§4.12.2 "Exit": every exit restores
@@ -469,8 +491,7 @@ pub fn allocation_domain_select(
     let root = match interp.authority.region(region) {
         Some(record)
             if (restores && record.domain != Domain::Shared)
-                || (Principal::of(&process.authority).holds(record.domain)
-                    && record.sealed.is_none()) =>
+                || Principal::of(&process.authority).holds(record.domain) =>
         {
             record.root_sub
         }
@@ -547,6 +568,10 @@ fn signal_borrow_conflict(
 /// could otherwise perform the operation waits for their return instead — the primitive parks
 /// before any effect and validates everything again when it is re-issued
 /// (`Interpreter::park_on_local_grant`); anyone else has no authority, an independent reason.
+///
+/// Inside a transaction the answer is placed in the attempt's view (§3.4.1, §4.14.2): a refusal
+/// with what it rests on (`Interpreter::place_refusal`), and `None` after the return that made it
+/// so (`Tx::extend_past`).
 pub(super) fn lent_storage_conflict(
     interp: &mut Interpreter,
     heap: &mut Heap,
@@ -559,19 +584,37 @@ pub(super) fn lent_storage_conflict(
     }
     let tag = heap.tag(target);
     let hash = heap.ident_hash(target);
-    let (lent, entitled) = {
+    let (lent, entitled, ground, returned) = {
         let tables = interp.authority.read();
         let lent = tables.storage_lent_by(tag, target, hash, Some(&process.authority));
+        let returned = match (lent, &process.attempt) {
+            (mt_authority::Lent::No, Some(_)) => tables.returned_since(tag, Access::Write),
+            _ => 0,
+        };
         let owner = tables
             .region_of_tag(tag)
             .is_some_and(|r| tables.manages(&process.authority, r));
+        let ground = match lent {
+            mt_authority::Lent::Ordinary => {
+                tables.ground_of_tag(interp.authority.stripes(), heap, tag, Access::Write)
+            }
+            _ => Ground::default(),
+        };
         (
             lent,
             owner || tables.context_leases_cover(&process.authority, tag, target, hash),
+            ground,
+            returned,
         )
     };
     match lent {
-        mt_authority::Lent::No => return None,
+        mt_authority::Lent::No => {
+            let attempt = process.attempt.as_deref_mut()?;
+            let tables = &interp.authority;
+            return crate::transactions::extended_past(attempt, tables, heap, returned)
+                .err()
+                .map(|conflict| interp.retry_for(heap, process, conflict));
+        }
         mt_authority::Lent::Local(lease) if entitled => {
             return Some(interp.park_on_local_grant(heap, process, lease));
         }
@@ -580,6 +623,9 @@ pub(super) fn lent_storage_conflict(
             return Some(fault(interp, heap, process, call, AccessFault::Ownership));
         }
         mt_authority::Lent::Local(_) | mt_authority::Lent::Ordinary => {}
+    }
+    if let Some(retry) = interp.place_refusal(heap, process, &ground) {
+        return Some(retry);
     }
     if entitled {
         return Some(signal_borrow_conflict(
@@ -591,6 +637,33 @@ pub(super) fn lent_storage_conflict(
         ));
     }
     Some(fault(interp, heap, process, call, AccessFault::Ownership))
+}
+
+/// What a structural operation of the owner answers that would invalidate a registration lent as
+/// `lent` says (§4.13.4: the registration stays valid until the grant returns), before any
+/// effect: `BorrowConflict` for an ordinary grant, the wait for another transaction's (§4.16.6),
+/// `OwnershipError` for the own transaction's (ADR-020 I.1); `None` where nothing lends it.
+fn lent_registration_conflict(
+    interp: &mut Interpreter,
+    heap: &mut Heap,
+    process: &mut Process,
+    call: &PrimCall,
+    lent: mt_authority::Lent,
+) -> Option<PrimResult> {
+    match lent {
+        mt_authority::Lent::No => None,
+        mt_authority::Lent::Local(lease) => Some(interp.park_on_local_grant(heap, process, lease)),
+        mt_authority::Lent::Family(_) => {
+            Some(fault(interp, heap, process, call, AccessFault::Ownership))
+        }
+        mt_authority::Lent::Ordinary => Some(signal_borrow_conflict(
+            interp,
+            heap,
+            process,
+            call,
+            "a live grant depends on a registration the operation would invalidate (§4.13.4)",
+        )),
+    }
 }
 
 /// Signals `RegionSealed` (or fails when the image lacks the class) for a sealed region.
@@ -669,8 +742,10 @@ fn range_of(heap: &Heap, descriptor: Oop) -> Result<Option<(Oop, i64, i64)>, VmE
     )))
 }
 
+/// Whether two ranges of one object have a common slot (§4.13.4). A zero-length range has none,
+/// and overlaps nothing whatever contains its position ("Empty footprints").
 fn ranges_overlap(first_a: i64, len_a: i64, first_b: i64, len_b: i64) -> bool {
-    first_a < first_b + len_b && first_b < first_a + len_a
+    len_a > 0 && len_b > 0 && first_a < first_b + len_b && first_b < first_a + len_a
 }
 
 /// The descriptors registered in `control`'s region, in registration order (valid or not).
@@ -967,16 +1042,14 @@ pub fn region_register_disjoint_ranges(
         return Ok(r);
     }
     let specs = call.arg(process, 0);
-    if !interp.is_instance_of_well_known(heap, specs, well_known_classes::ARRAY) {
+    if !interp.is_array(heap, specs) {
         return Ok(PrimResult::Fail);
     }
     let count = interp.logical_len(heap, specs);
     let mut parsed: Vec<(Oop, i64, i64)> = Vec::with_capacity(count);
     for i in 0..count {
         let spec = rt_slot(heap, specs, i)?;
-        if !interp.is_instance_of_well_known(heap, spec, well_known_classes::ARRAY)
-            || heap.len(spec) != 3
-        {
+        if !interp.is_array(heap, spec) || heap.len(spec) != 3 {
             return Ok(PrimResult::Fail);
         }
         let target = rt_slot(heap, spec, 0)?;
@@ -1068,7 +1141,7 @@ pub fn region_register_subregion(
         return Ok(r);
     }
     let members = call.arg(process, 0);
-    if !interp.is_instance_of_well_known(heap, members, well_known_classes::ARRAY) {
+    if !interp.is_array(heap, members) {
         return Ok(PrimResult::Fail);
     }
     let root = interp.authority.root_tag(region);
@@ -1163,6 +1236,9 @@ fn register_members(
         .authority
         .register_subregion(&process.authority, SubdivisionId(root.0));
     if let Ok((subdivision, _)) = registered {
+        if count == 0 {
+            interp.authority.note_memberless(subdivision);
+        }
         for i in 0..count {
             heap.set_tag(rt_slot(heap, members, i)?, subdivision.tag());
         }
@@ -1275,7 +1351,8 @@ pub fn footprint_is_valid(
     ))
 }
 
-/// A leaf of a footprint tree, for disjointness checks.
+/// A leaf of a footprint tree, for disjointness checks. An empty footprint — a zero-length range,
+/// a subregion without a member — is none: it is disjoint from every footprint (§4.13.4).
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Leaf {
     Range(Oop, i64, i64),
@@ -1298,11 +1375,17 @@ fn leaves(
     };
     match &record.kind {
         FootprintKind::Range { .. } => {
-            if let Some((t, f, l)) = range_of(heap, descriptor)? {
+            if let Some((t, f, l)) = range_of(heap, descriptor)?
+                && l > 0
+            {
                 out.push(Leaf::Range(t, f, l));
             }
         }
-        FootprintKind::Subregion(sub) => out.push(Leaf::Subregion(sub.tag())),
+        FootprintKind::Subregion(sub) => {
+            if !interp.authority.read().is_memberless(*sub) {
+                out.push(Leaf::Subregion(sub.tag()));
+            }
+        }
         FootprintKind::WholeRegion(_) => out.push(Leaf::Whole),
         FootprintKind::SharedStorage { .. } => return Ok(false),
         FootprintKind::Union(_) => {
@@ -1339,9 +1422,7 @@ pub fn footprint_union(
     call: &PrimCall,
 ) -> Out {
     let footprints = call.arg(process, 0);
-    if !interp.is_instance_of_well_known(heap, footprints, well_known_classes::ARRAY)
-        || interp.logical_len(heap, footprints) == 0
-    {
+    if !interp.is_array(heap, footprints) || interp.logical_len(heap, footprints) == 0 {
         return Ok(PrimResult::Fail);
     }
     let mut ids = Vec::new();
@@ -1506,29 +1587,47 @@ pub fn basic_resize(
     if n as usize > heap.len(receiver).saturating_sub(fixed) {
         return Ok(PrimResult::Fail);
     }
-    interp.set_logical_len(receiver, fixed + n as usize);
-    if let Some(region) = interp.authority.region_of_tag(tag) {
-        let control = interp.authority.region_control(region);
-        if !control.is_null() {
-            // The registered ranges of the receiver that reach past the new size are invalid
-            // from now on (§4.13.4): found through the tables' sorted index by the receiver's
-            // identity hash (ADR-021 E.4 (e)), each confirmed against its descriptor's target,
-            // since another live object may share the hash.
-            let hash = heap.ident_hash(receiver);
-            let descriptor_class = interp.global_class(heap, global_names::FOOTPRINT_DESCRIPTOR);
-            for (id, first0, len) in interp.authority.ranges_of_object(region, hash) {
-                if i64::from(first0) + i64::from(len) <= n {
-                    continue;
-                }
-                let names_receiver = descriptor_class
-                    .and_then(|class| registration_with_id(heap, control, id, class))
-                    .and_then(|d| range_of(heap, d).ok().flatten())
-                    .is_some_and(|(t, _, _)| t == receiver);
-                if names_receiver {
-                    interp.authority.invalidate(id);
+    // The registered ranges of the receiver that reach past the new size are invalid from now on
+    // (§4.13.4): found through the tables' sorted index by the receiver's identity hash (ADR-021
+    // E.4 (e)), each confirmed against its descriptor's target, since another live object may share
+    // the hash.
+    let control = interp
+        .authority
+        .region_of_tag(tag)
+        .map(|region| (region, interp.authority.region_control(region)))
+        .filter(|(_, control)| !control.is_null());
+    let mut cut: Vec<FootprintId> = Vec::new();
+    if let Some((region, control)) = control {
+        let hash = heap.ident_hash(receiver);
+        let descriptor_class = interp.global_class(heap, global_names::FOOTPRINT_DESCRIPTOR);
+        for (id, first0, len) in interp.authority.ranges_of_object(region, hash) {
+            if i64::from(first0) + i64::from(len) <= n {
+                continue;
+            }
+            let names_receiver = descriptor_class
+                .and_then(|class| registration_with_id(heap, control, id, class))
+                .and_then(|d| range_of(heap, d).ok().flatten())
+                .is_some_and(|(t, _, _)| t == receiver);
+            if !names_receiver {
+                continue;
+            }
+            // A lent zero-length range covers no storage, so the storage check above passed it by.
+            // Its registration stays valid until the grant returns all the same.
+            if len == 0 {
+                let lent = interp
+                    .authority
+                    .read()
+                    .footprint_lent_by(id, Some(&process.authority));
+                if let Some(out) = lent_registration_conflict(interp, heap, process, call, lent) {
+                    return Ok(out);
                 }
             }
+            cut.push(id);
         }
+    }
+    interp.set_logical_len(receiver, fixed + n as usize);
+    for id in cut {
+        interp.authority.invalidate(id);
     }
     Ok(PrimResult::Return(receiver))
 }
@@ -2077,8 +2176,8 @@ pub enum BorrowAssignment {
     /// `forkAll:under:`: `n` children, block `i` at position `i`.
     ForkAll(u32),
     /// A parallel collection or reduction of `n` positions. `Collection(0)`, an operation over
-    /// empty input, lends nothing: its requests are checked for their form only (§11.2; WS-C5's
-    /// question 1, round 3), see [`Interpreter::resolve_borrows`].
+    /// empty input, lends nothing, and its requests are judged all the same, for the one holder
+    /// `judged` counts (§11.2 "Empty input").
     Collection(u32),
 }
 
@@ -2088,6 +2187,16 @@ impl BorrowAssignment {
         match self {
             BorrowAssignment::Fork => 1,
             BorrowAssignment::ForkAll(n) | BorrowAssignment::Collection(n) => n,
+        }
+    }
+
+    /// The children or invocations the plan's requests are judged for: the operation's, or one
+    /// that an operation over empty input does not have (§11.2: what every other input rejects,
+    /// an empty one rejects). Its grants are validated and never installed.
+    pub(crate) fn judged(self) -> u32 {
+        match self {
+            BorrowAssignment::Collection(0) => 1,
+            _ => self.positions(),
         }
     }
 }
@@ -2109,6 +2218,10 @@ pub enum BorrowRefusal {
     InvalidFootprint(&'static str),
     /// The authority tables refused, in §4.15.3 step 1's order.
     Grant(GrantRefusal),
+    /// No refusal (§16.8.2; `crate::progress`): the grants are admitted, and a transaction that
+    /// conflicts keep discarding holds changes of what they cover back. The establishment waits for
+    /// the end of its pause and is validated again.
+    HeldBack(Mark),
 }
 
 /// A plan's borrow requests resolved and validated for one operation (ADR-018 B.3 step 1, B.7).
@@ -2159,10 +2272,10 @@ impl Interpreter {
     /// (`InvalidArgument` otherwise, and for a single fork); `#sequential` for a collection only
     /// —, the holder of position `i` being `holder(i)`; an entry naming a lexical cell is
     /// `InvalidCapture` (B.9). An operation over empty input (`BorrowAssignment::Collection(0)`)
-    /// lends nothing, so its requests are checked for their form alone — `#each` with no
-    /// footprint, `#single` and `#sequential` lent to nobody — and no grant is validated: the
-    /// conditions of lending (the issuer's authority, a live footprint) arise only for a holder
-    /// (§11.2; WS-C5's question 1, round 3). Then the whole plan is validated against
+    /// lends nothing, and its plan is judged as for an input of one element (§11.2 "Empty
+    /// input"): `#single` and `#sequential` for that element's `holder(0)`, `#each` with exactly
+    /// no footprint, since the input has no position to give one to. The caller drops the
+    /// answer. Then the whole plan is validated against
     /// the tables (issuer authority, validity, the plan's overlaps — a disjoint plan's mutable
     /// footprints may not overlap, §4.16.3 —, the live grants), the sequential request with it.
     /// No effect; a refusal leaves nothing behind. The answer holds oops (see [`GrantRequest`]).
@@ -2179,12 +2292,20 @@ impl Interpreter {
         assignment: BorrowAssignment,
         holder: impl Fn(u32) -> Pid,
     ) -> Result<BorrowPlan, BorrowRefusal> {
-        self.resolve_borrows_decided(heap, issuer, requests, assignment, holder, &mut |_, _| {})
+        self.resolve_borrows_decided(
+            heap,
+            issuer,
+            requests,
+            assignment,
+            holder,
+            &mut |_, _, _| {},
+        )
     }
 
     /// [`resolve_borrows`](Self::resolve_borrows) handing the whole plan's validation, with its
     /// decider, to `decided` — the requests as validated and the verdict —, for a closed child's
-    /// witness to record (ADR-020 D.3: "a nested admission's plan checks"; slice WS-A10.2). Not
+    /// witness to record (ADR-020 D.3: "a nested admission's plan checks"; slice WS-A10.2), and
+    /// what a refusal rests on, for an attempt's view (§4.14.2; `mt_authority::Ground`). Not
     /// called when the plan fails before its validation (its form) or lends nothing.
     pub fn resolve_borrows_decided(
         &self,
@@ -2193,7 +2314,7 @@ impl Interpreter {
         requests: Oop,
         assignment: BorrowAssignment,
         holder: impl Fn(u32) -> Pid,
-        decided: &mut dyn FnMut(&[GrantRequest], PlanVerdict),
+        decided: &mut dyn FnMut(&[GrantRequest], PlanVerdict, Ground),
     ) -> Result<BorrowPlan, BorrowRefusal> {
         use mt_core::layout::borrow_request as br;
         // ADR-020 H.2: inside a transaction the plan's grants are transaction-local.
@@ -2205,13 +2326,14 @@ impl Interpreter {
         if requests.is_null() || requests == self.nil {
             return Ok(plan);
         }
-        if !self.is_instance_of_well_known(heap, requests, well_known_classes::ARRAY) {
+        if !self.is_array(heap, requests) {
             return Err(BorrowRefusal::InvalidArgument(
                 "a plan's borrow requests are an Array of BorrowRequests",
             ));
         }
         let request_class = self.well_known_class(well_known_classes::BORROW_REQUEST);
         let positions = assignment.positions();
+        let judged = assignment.judged();
         let field = |request: Oop, i: usize| rt_slot(heap, request, i).unwrap_or(Oop::NULL);
         // B.9: a Symbol names a binding; a lexical cell is never borrowed (§6.8.5 permits it).
         let is_symbol =
@@ -2256,7 +2378,7 @@ impl Interpreter {
             let assigned = field(request, br::ASSIGNMENT);
             let footprint = field(request, br::FOOTPRINT);
             let names_binding = is_symbol(footprint)
-                || (self.is_instance_of_well_known(heap, footprint, well_known_classes::ARRAY)
+                || (self.is_array(heap, footprint)
                     && (0..heap.len(footprint))
                         .any(|i| is_symbol(rt_slot(heap, footprint, i).unwrap_or(Oop::NULL))));
             if names_binding {
@@ -2278,11 +2400,8 @@ impl Interpreter {
                     manager: resolved.manager == Some(issuer.pid),
                 })
             };
-            // An operation over empty input lends nothing: its requests are checked for their
-            // form only (§11.2; WS-C5's question 1, round 3).
-            let empty = assignment == BorrowAssignment::Collection(0);
             if symbol_named(self, heap, b"single", assigned) {
-                if kind == mt_ledger::LeaseKind::Exclusive && positions != 1 && !empty {
+                if kind == mt_ledger::LeaseKind::Exclusive && judged != 1 {
                     return Err(BorrowRefusal::InvalidFootprint(
                         "an exclusive footprint cannot be lent to every one of several children: lend one to each with exclusiveEach:",
                     ));
@@ -2294,9 +2413,9 @@ impl Interpreter {
                 let lent = if matches!(assignment, BorrowAssignment::Collection(_))
                     && kind == mt_ledger::LeaseKind::ReadOnly
                 {
-                    positions.min(1)
+                    judged.min(1)
                 } else {
-                    positions
+                    judged
                 };
                 for position in 0..lent {
                     plan.grants
@@ -2308,9 +2427,7 @@ impl Interpreter {
                         "exclusiveEach: lends one footprint per child: use forkAll:under: or a parallel collection",
                     ));
                 }
-                if !self.is_instance_of_well_known(heap, footprint, well_known_classes::ARRAY)
-                    || heap.len(footprint) != positions as usize
-                {
+                if !self.is_array(heap, footprint) || heap.len(footprint) != positions as usize {
                     return Err(BorrowRefusal::InvalidArgument(
                         "exclusiveEach: needs exactly one footprint per child or position",
                     ));
@@ -2333,9 +2450,7 @@ impl Interpreter {
                     ));
                 }
                 sequential_named = true;
-                if !empty {
-                    plan.sequential = Some((grant(footprint, holder(0))?, index));
-                }
+                plan.sequential = Some((grant(footprint, holder(0))?, index));
             } else {
                 return Err(BorrowRefusal::InvalidArgument(
                     "a borrow's assignment is #single, #each or #sequential",
@@ -2348,11 +2463,26 @@ impl Interpreter {
         if let Some((request, _)) = &plan.sequential {
             all.push(request.clone());
         }
-        let verdict = self.authority.read().validate_grants(issuer, &mut all);
+        let (verdict, ground) = {
+            let tables = self.authority.read();
+            // Only a transaction's verdict is placed in a view.
+            match issuer.family {
+                Some(_) => {
+                    tables.validate_grants_on(self.authority.stripes(), heap, issuer, &mut all)
+                }
+                None => (tables.validate_grants(issuer, &mut all), Ground::default()),
+            }
+        };
         if !all.is_empty() {
-            decided(&all, verdict);
+            decided(&all, verdict, ground);
         }
         verdict.verdict.map_err(BorrowRefusal::Grant)?;
+        if issuer.family.is_none()
+            && self.authority.precedence().pauses().holds()
+            && let Some(mark) = self.authority.grants_held_back(heap, &all)
+        {
+            return Err(BorrowRefusal::HeldBack(mark));
+        }
         let mut validated = all.into_iter();
         for (request, ..) in plan.grants.iter_mut() {
             *request = validated.next().expect("one validated request per grant");
@@ -2596,15 +2726,84 @@ fn holder_or_signal(
     ))))
 }
 
+/// Why the running process may not return its explicit allocation lease `lease` now: it is running
+/// on it (§4.21.9; ADR-018 B.6 as amended). `None` when the lease is not **in use**, which it is
+/// while the process has
+/// - an `allocateDuring:` body of the lease, from its entry until its binding is restored, whatever
+///   an inner binding selects meanwhile. `AuthorityContext::alloc_stack` holds the innermost
+///   selection alone — `select:during:` keeps the outer ones in its activations —, so the
+///   activations of `AllocationDomain class >> select:during:` are what is asked;
+/// - an activation of a block in the lease's fresh storage;
+/// - an active signal of an exception in it: its handler searched for or running, or its default
+///   action running (`Marker::DefaultAction`).
+///
+/// The process's own blocks lie in its default domain (C.2), so the last two arise for a settled
+/// descendant's, whose storage consolidated into the lease (§4.22.6). One walk of the frames at an
+/// explicit return of an allocation lease and nowhere else; it changes nothing.
+fn allocation_lease_in_use(
+    interp: &Interpreter,
+    heap: &Heap,
+    process: &Process,
+    lease: LeaseIdx,
+) -> Result<Option<&'static str>, VmError> {
+    const SELECTED: &str =
+        "the allocation lease is selected: an allocateDuring: of it has not ended (§4.21.9)";
+    const EVALUATING: &str = "the process evaluates a block in the lease's fresh storage (§4.21.9)";
+    const SIGNALLING: &str =
+        "the process signals or handles an exception in the lease's fresh storage (§4.21.9)";
+    let selected = process.authority.alloc_stack.last();
+    if selected.is_some_and(|s| s.lease == Some(lease)) {
+        return Ok(Some(SELECTED));
+    }
+    let domain = interp.global(heap, global_names::ALLOCATION_DOMAIN);
+    let in_fresh_storage = |object: Oop| {
+        object.is_reference()
+            && interp
+                .authority
+                .read()
+                .live_fresh_lease(SubdivisionId(heap.tag(object).0))
+                == Some(lease)
+    };
+    for (index, frame) in process.frames.iter().enumerate() {
+        match frame.kind {
+            FrameKind::Block if in_fresh_storage(frame.closure) => return Ok(Some(EVALUATING)),
+            FrameKind::Native(
+                NativeKind::HandlerSearch { exception, .. }
+                | NativeKind::HandlerRun { exception, .. },
+            ) if in_fresh_storage(exception) => return Ok(Some(SIGNALLING)),
+            FrameKind::Method
+                if matches!(frame.marker, Marker::DefaultAction { .. })
+                    && in_fresh_storage(frame.receiver) =>
+            {
+                return Ok(Some(SIGNALLING));
+            }
+            FrameKind::Method if domain == Some(frame.receiver) => {
+                let selector = rt_slot(heap, frame.code, mt_bytecode::layout::method::SELECTOR)?;
+                if crate::runtime::symbol_is(heap, selector, b"select:during:") {
+                    let selected = interp.read_temp(heap, process, index, 0)?;
+                    let handle = interp.allocation_lease_of(heap, selected);
+                    if handle.is_some_and(|handle| handle.lease == Some(lease)) {
+                        return Ok(Some(SELECTED));
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+    Ok(None)
+}
+
 /// `BorrowLease >> return`, `AllocationLease >> return` (`leaseReturn`, ADR-018 B.6; §4.16.1):
 /// the holder's explicit return. The holder only (`OwnershipError`); a returned lease answers at
-/// once (a second return is a no-op). An allocation lease selected as the allocation domain is
-/// `BorrowConflict` (its binding ends first). The return waits — a managed wait on
+/// once (a second return is a no-op). A default allocation lease is never returned explicitly, and
+/// an explicit one not while its holder runs on it (`allocation_lease_in_use`): both signal
+/// `OwnershipError` before effect (§4.21.9). The return waits — a managed wait on
 /// `WaitReason::Lease` with the cancellation mask raised, so that cancellation cannot abandon
 /// it — while a lease issued beneath it lives; then the grant goes, the record is freed, the
 /// handle reads as returned and the holder's caches are flushed. `#leaseReturnBeforeAcceptance`
 /// before, `#leaseReturned` after (either may hold; a hold after the return re-executes into the
-/// no-op). Answers the receiver.
+/// no-op). Answers the receiver. Inside a transaction the effect gate refuses every return before
+/// this function runs, a returned lease's too (§4.16.1; `TxClass::Forbidden`).
 pub fn lease_return(
     interp: &mut Interpreter,
     heap: &mut Heap,
@@ -2626,13 +2825,13 @@ pub fn lease_return(
         return Ok(out);
     }
     if allocation && is_default_handle(heap, handle) {
-        return Ok(signal_borrow_conflict(
-            interp,
+        return interp.signal_well_known_from_primitive(
             heap,
             process,
             call,
-            "a default allocation lease returns at its holder's settlement (§4.21.9)",
-        ));
+            well_known_classes::OWNERSHIP_ERROR,
+            "a default allocation lease returns when its child settles, never explicitly (§4.21.9)",
+        );
     }
     let Some(lease) = rt_slot(heap, handle, lease_slot)?
         .small_integer_value()
@@ -2640,20 +2839,14 @@ pub fn lease_return(
     else {
         return Ok(PrimResult::Return(handle));
     };
-    if allocation
-        && process
-            .authority
-            .alloc_stack
-            .iter()
-            .any(|s| s.lease == Some(lease))
-    {
-        return Ok(signal_borrow_conflict(
-            interp,
+    if allocation && let Some(reason) = allocation_lease_in_use(interp, heap, process, lease)? {
+        return interp.signal_well_known_from_primitive(
             heap,
             process,
             call,
-            "the allocation lease is the selected allocation domain: its allocateDuring: ends first",
-        ));
+            well_known_classes::OWNERSHIP_ERROR,
+            reason,
+        );
     }
     if let Some(out) =
         interp.runtime_checkpoint(heap, process, call, "leaseReturnBeforeAcceptance", true)
@@ -2671,7 +2864,12 @@ pub fn lease_return(
         }
         LeaseReturn::Returned | LeaseReturn::AlreadyReturned => {}
     }
-    process.authority.leases.retain(|&l| l != lease);
+    // An allocation lease's index stays: it admits nothing, and `in_returned_lease` tells by it
+    // that the process gave the storage back (§4.21.9; the evaluation of a settled descendant's
+    // block, `Interpreter::admit_foreign`).
+    if !allocation {
+        process.authority.leases.retain(|&l| l != lease);
+    }
     process.authority.flush();
     let returned = interp.intern(heap, process, b"returned")?;
     let handle = call.receiver(process);
@@ -2683,136 +2881,12 @@ pub fn lease_return(
     Ok(PrimResult::Return(call.receiver(process)))
 }
 
-/// `leaseReturn` inside an attempt (ADR-020 H.7, O; D35, question 9; §4.11.5: "a
-/// transaction-local lease return" is "mandatory settlement, not a forbidden external authority
-/// operation"; §16.6; slice WS-A10.2): a member's explicit return of one of its transaction-local
-/// leases is a **deferred return**. It begins at once — the lease leaves the member's
-/// `AuthorityContext`, so nothing new is delegated under it and the member's own accesses under it
-/// end (its caches flushed), and its handle reads as returned (`LEASE` nil, `STATE` `#returned`,
-/// written through the attempt's mode, so the undo log restores them) —, all of it tentative state
-/// of the member, recorded in `Attempt::deferred_returns`: a re-execution undoes it with the undo
-/// replay and gives the leases back (E.1), a discarded execution's return is dropped with it, a
-/// discarded `atomicNested:` layer's is undone at its discard. It completes at the member's
-/// establishment, when its owner returns its grants (I.6): until then the exclusion stands
-/// (§20.13.3's "authority then applicable"), so the deferred return passes
-/// `#leaseReturnBeforeAcceptance` (a hold leaves it unbegun) and not `#leaseReturned`, which the
-/// owner passes at the completion. Its verdict enters the member's witness, decided by its own
-/// authority (D.3). The holder checks and refusals are the ordinary form's (`OwnershipError`, a
-/// default lease's and a selected allocation lease's `BorrowConflict`); a second return is a
-/// no-op. Any other return inside an attempt — an ordinary lease's, held from outside the
-/// transaction, or a lease of an outer attempt — stays refused with `TransactionEffectError`
-/// before effect (ADR-019 H.3: a holder's in-place writes rely on its ordinary grant outliving
-/// the attempt). Without an attempt record the ordinary function. Answers the receiver.
-pub fn lease_return_in_attempt(
-    interp: &mut Interpreter,
-    heap: &mut Heap,
-    process: &mut Process,
-    call: &PrimCall,
-) -> Out {
-    use crate::transactions::{InAttempt, Mode};
-    use mt_authority::tm::{Decider, VerdictEntry, VerdictOp, VerdictOutcome, VerdictSubject};
-    if process.attempt.is_none() {
-        return lease_return(interp, heap, process, call);
-    }
-    let handle = call.receiver(process);
-    let Some((lease_slot, holder_slot, state_slot, allocation)) =
-        lease_handle_slots(interp, heap, handle)
-    else {
-        return Ok(PrimResult::Fail);
-    };
-    if let Some(out) = holder_or_signal(interp, heap, process, call, handle, holder_slot)? {
-        return Ok(out);
-    }
-    if allocation && is_default_handle(heap, handle) {
-        return Ok(signal_borrow_conflict(
-            interp,
-            heap,
-            process,
-            call,
-            "a default allocation lease returns at its holder's settlement (§4.21.9)",
-        ));
-    }
-    let Some(lease) = rt_slot(heap, handle, lease_slot)?
-        .small_integer_value()
-        .and_then(LeaseIdx::unpack)
-    else {
-        // Returned already, or its return begun (a second return is a no-op, §4.16.1).
-        return Ok(PrimResult::Return(handle));
-    };
-    let info = interp.ledger.lease(lease);
-    let deferrable = match (&info, process.invocation, process.authority.family) {
-        (Some(info), Some((scope, position)), Some(age)) => {
-            process
-                .attempt
-                .as_deref()
-                .is_some_and(|attempt| attempt.member.is_some())
-                && info.class == GrantClass::TransactionLocal(age)
-                && info.holder == Holder::Invocation(scope, position)
-                && info.state == mt_ledger::LeaseState::Active
-        }
-        _ => false,
-    };
-    if !deferrable {
-        return interp.signal_from_primitive(
-            heap,
-            process,
-            call,
-            global_names::TRANSACTION_EFFECT_ERROR,
-            "an explicit return of a lease held from outside the transaction, inside a transaction: refused before effect (ADR-019 H.3); a member's transaction-local lease returns deferred (ADR-020 H.7)",
-        );
-    }
-    if allocation
-        && process
-            .authority
-            .alloc_stack
-            .iter()
-            .any(|s| s.lease == Some(lease))
-    {
-        return Ok(signal_borrow_conflict(
-            interp,
-            heap,
-            process,
-            call,
-            "the allocation lease is the selected allocation domain: its allocateDuring: ends first",
-        ));
-    }
-    if let Some(out) =
-        interp.runtime_checkpoint(heap, process, call, "leaseReturnBeforeAcceptance", true)
-    {
-        return out;
-    }
-    // The tentative half: the handle, through the attempt's mode (its old contents undo-logged).
-    let returned = interp.intern(heap, process, b"returned")?;
-    let handle = call.receiver(process);
-    let nil = interp.nil;
-    for (slot, value) in [(lease_slot, nil), (state_slot, returned)] {
-        if let Err(fault) = rt_set_owned_slot(
-            &mut InAttempt::access(&mut process.attempt),
-            &interp.authority,
-            heap,
-            handle,
-            slot,
-            value,
-        ) {
-            return Ok(super::fault(interp, heap, process, call, fault));
-        }
-    }
-    process.authority.leases.retain(|&l| l != lease);
-    process.authority.flush();
-    if let Some(attempt) = process.attempt.as_deref_mut() {
-        attempt.deferred_returns.push(lease);
-    }
-    let footprint = info.map_or(u32::MAX, |info| info.footprint);
-    crate::local_grants::record_verdict_of(
-        process,
-        VerdictEntry {
-            subject: VerdictSubject::Footprint(FootprintId(footprint)),
-            op: VerdictOp::Lease,
-            verdict: VerdictOutcome::Admitted,
-            decider: Decider::Own,
-        },
-    );
-    Ok(PrimResult::Return(call.receiver(process)))
+/// Whether the running code is a write-once rule outside a transaction whose process held its
+/// leases before the evaluation (§4.9.5): it may do with them what a transaction may. A
+/// structured child that is part of the evaluation holds leases of the evaluation instead, as a
+/// member of a transaction's family does, and uses them as outside.
+fn holds_outer_lease_in_rule(process: &Process) -> bool {
+    process.rules.is_empty() && process.rule_restricts()
 }
 
 /// `AllocationLease >> temporaryDisjointRangesOf:specifications:`, `temporarySlotsOf:indices:`
@@ -2834,7 +2908,8 @@ pub fn lease_temporary_footprints_in_attempt(
     let Some(handle) = interp.allocation_lease_of(heap, call.receiver(process)) else {
         return Ok(PrimResult::Fail);
     };
-    if process.attempt.is_none() || handle.holder.0 != process.pid {
+    let in_attempt = process.attempt.is_some() || holds_outer_lease_in_rule(process);
+    if !in_attempt || handle.holder.0 != process.pid {
         return crate::allocation::temporary_footprints(interp, heap, process, call, handle);
     }
     let current = match process.authority.family {
@@ -2862,7 +2937,7 @@ pub fn lease_temporary_footprints_in_attempt(
             process,
             call,
             global_names::TRANSACTION_EFFECT_ERROR,
-            "temporary footprints over an allocation lease held from outside the transaction, inside a transaction: available only over the transaction's own leases, as part of a transaction-compatible collection's authority setup (§4.23.8; ADR-020 H.5)",
+            "temporary footprints over an allocation lease held from outside the transaction, inside a transaction or the initialization rule of a write-once binding (§4.9.5): available only over the transaction's own leases, as part of a transaction-compatible collection's authority setup (§4.23.8; ADR-020 H.5)",
         );
     }
     crate::allocation::temporary_footprints(interp, heap, process, call, handle)

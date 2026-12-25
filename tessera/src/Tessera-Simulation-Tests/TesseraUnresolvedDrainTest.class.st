@@ -67,7 +67,7 @@ TesseraUnresolvedDrainTest >> runTheRepeat [
 	self assert: (self replenish: 20 token: 'r0') isCommitted.
 	unresolved := (self effectIdsOf: (self sell: 's1')) first.
 	self runFor: 3000.
-	self assert: ((self statesAt: self leader) collect: [ :each | each at: 2 ]) asArray equals: #(#unresolvedDelivery).
+	self assert: ((self statesAt: self leader) collect: [ :each | each at: 2 ]) asArray equals: #(#unresolvedDelivery) asArray.
 	self fault: #(#journal #unavailable).
 	count := 1.
 	refused := nil.

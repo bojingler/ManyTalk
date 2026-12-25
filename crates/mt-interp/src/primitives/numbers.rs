@@ -125,10 +125,20 @@ pub fn integer_arithmetic(
         big.arithmetic(heap, &mut both, alloc, op, a, b)
     };
     interp.bigints = big;
-    Ok(match result {
-        Some(v) => PrimResult::Return(v),
-        None => PrimResult::Fail,
-    })
+    match result {
+        Some(v) => Ok(PrimResult::Return(v)),
+        // The method's body signals a failure, for a zero divisor or a shift out of range, and for
+        // no room too. Beside a live attempt, whose rewind point may hold the room, the signal
+        // would stand; so it counts as an error there and goes back to the send (ADR-022 C.8 as
+        // amended). Met again without one, it is the failure it always was.
+        None if Interpreter::level0_error_goes_back(process) => {
+            Err(VmError::Allocation(mt_heap::AllocError::OutOfMemory {
+                requested_words: 0,
+                capacity_words: heap.capacity_words(),
+            }))
+        }
+        None => Ok(PrimResult::Fail),
+    }
 }
 
 /// Two root holders presented as one.
@@ -275,6 +285,26 @@ pub fn integer_as_float(
     };
     let f = mt_values::integer_as_float(&i);
     Ok(PrimResult::Return(alloc_float(interp, heap, process, f)?))
+}
+
+/// `Fraction >> asFloat`, `ScaledDecimal >> asFloat`: the nearest Float to the exact value, rounded
+/// once, whatever the size of its parts.
+pub fn number_as_float(
+    interp: &mut Interpreter,
+    heap: &mut Heap,
+    process: &mut Process,
+    call: &PrimCall,
+) -> Out {
+    let Some(n) = values(interp, heap).and_then(|v| v.number_of(heap, call.receiver(process)))
+    else {
+        return Ok(PrimResult::Fail);
+    };
+    Ok(PrimResult::Return(alloc_float(
+        interp,
+        heap,
+        process,
+        n.to_f64(),
+    )?))
 }
 
 /// `Float >> + - * /` with a Float argument (IEEE 754 binary64; `/` by zero answers an infinity

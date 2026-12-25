@@ -492,8 +492,8 @@ transaction-local grants reuse the encoding and the `PENDING_EXTERNAL` bit for t
   first waits — a managed wait on `WaitReason::Lease`, with the mask raised so cancellation cannot
   abandon it (§4.16.1) — until every lease issued beneath it has returned; their holders are
   structured descendants of the returner and settle on their own. Returning an allocation lease
-  that the caller has selected as its allocation domain fails with `BorrowConflict` (the binding
-  ends first).
+  that the caller is running on fails with `OwnershipError`, and so does returning a default one
+  (*amended for the Foundation's 0.10.0*: "Amendment: the explicit return of a lease", at the end).
 - **Mandatory**: settlement of a structured child returns every lease it still holds (its
   `holder_next` chain) through `Interpreter::return_all(holder)`, WS-A6's entry point that
   settlement calls (A.7), and an operation's settlement returns the leases of invocations that
@@ -655,6 +655,12 @@ They become invalid when their lease returns and never migrate to an ancestor (�
 F-34.3-137); `aDescriptor release` invalidates an unused one and fails with `BorrowConflict` while
 it is lent. An invalidated temporary footprint's record is freed in the same step, its id
 answering invalid from then on (G.3).
+*Note (0.10.0; §4.11.4).* The holder reads the specifications under its own authority: what it may not
+read, the Array or a pair in it, is an `OwnershipError`, and `InvalidFootprint` says that a
+specification it can read is malformed. An unreadable pair answered `InvalidFootprint` until 0.9.2.
+The specifications, the indices and each pair are an `Array` or an array literal, asked by class, and a
+pair has exactly two elements. Until 0.9.2 any object with slots was read as one: `{ 2 to: 4 }` gave the
+range from 2 with 4 elements. A mutable Array is taken: it is read at once and not kept.
 *Note (M6; ADR-020 H.5, I.6; D35, question 8; slice WS-A10.2).* Inside a transaction temporary
 footprints are established only over an allocation lease of the current transaction — a member's
 transaction-local lease, explicit or default —, as attempt-local runtime bookkeeping: the attempt
@@ -781,7 +787,8 @@ TaskScope run: [ :scope |
 is `fork:`, `fork:under:`, `forkAll:`, `forkAll:under:` (an atomic plan over an Array of blocks,
 answering an Array of `ScopedResult`s, §4.16.3), `join`, `state` and `isSettled`. A fork block
 takes no argument or one, the child's `ChildAuthority` (`allocationNamed:`, `allocations`,
-`leases`). No `cancel` is exposed (§10.9 "if exposed"; no row needs it).
+`leases`). `cancel`, `isCancelled` and `recordedOutcome` joined in 0.10.0 (the amendment "a scope's
+cancellation by its owner"); until then no `cancel` was exposed.
 
 **E.2 The scope record** (`mt-ledger`, `scopes` module): state (`Open`, `Settling`, `Settled`,
 `Exited`), kind (`Forks`, `Collect`, `Do`, `CollectTransfer`, `Fold`, `FixedTree`,
@@ -807,10 +814,11 @@ scope's cancellation word as its own request word, *sticky*: delivery records th
 accepted it instead of clearing the shared word (`Cancellation`, A.4). A structured child has no
 other source of requests — no `Task`, no capability — so the shared word costs the poll nothing;
 a fork's `ChildRecord` holds the same word (`ChildInit.requested`), and no handle can cancel one
-fork apart from its siblings.
+fork apart from its siblings: a request for a single fork is optional (§8.11.4) and not provided.
 The runtime sets the word when a child failure or cancellation is established, when the owner's
 cancellation is accepted, at body failure or cancellation (E.6), and on an operation-level
-failure; it then wakes every parked member (an allocation-free walk over the fork chain or the
+failure; it then ends the members' pending restart offers (since 0.10.0; ADR-041 I.3) and wakes
+every parked member (an allocation-free walk over the fork chain or the
 running positions; a wake is idempotent), and unstarted invocations settle cancelled without
 running (Companion §4.5). Nested scopes propagate level by level: a cancelled child's own scope
 exit cancels its children. Membership grants no authority to cancel (§8.6).
@@ -853,11 +861,21 @@ exit protocol with the mask raised, then lets the transfer continue or replaces 
   F-34.3-075: a failure already delivered by a join is not added again). Where B escaped a cleanup
   that an accepted cancellation of the body ran, the failure's `cancellation` is set (§8.9: it
   "retains applicable cancellation information"; slice WS-CX, 2026-12-23: until then it was only
-  where a child had been cancelled too). Resumable exceptions
+  where a child had been cancelled too). Where the owner's own cancellation was accepted, in the body
+  or in a join, the failure asks no handler of the owner: it takes the cancelled outcome's place, and
+  the owner ends as failed (§8.9; slice NF1, 2026-12-24, ADR-003's amendment). Resumable exceptions
   that are not errors (`Notification`, `Warning`) pass the boundary with their ordinary semantics
   (corpus choice).
 - **Accepted cancellation**: close, propagate, settle, then deliver cancellation, or the scope
   failure when a child failed (§10.8, last two rows).
+
+*Amended for the Foundation's 0.10.0 (ADR-041 I.4; §10.5, §19.12.10).* A body that fails or is
+cancelled requests the children's cancellation first; then the scope's offer channel closes, then the
+scope. Until 0.9.2 the scope was closed before the request. Two things follow. The offer of a waiting
+child ends as withdrawn by the request, not as abandoned by the closing. And a body that is cancelled
+after its last child has completed records the scope as `Cancelled`: closed first, the scope settled at
+once and as `Succeeded`, before the request could reach it. A body that returns closes the channel and
+then the scope, and a child that still waits for an answer fails.
 
 The frame waits for settlement like a join (`WaitReason::Scope`). The scope reaches `Exited`;
 afterwards `fork:`, `join` and the other control operations signal `ScopeStateError`, and owner
@@ -920,10 +938,10 @@ Then the operation's pid block is drawn (`base`, `count`: one `fetch_add`), and 
 logical process identity is `base + i` from acceptance on, stable and never reused (Companion
 §2.2, §11.7). Empty input invokes nothing and answers `#()`, the receiver or `initial` — after
 the operation's own cancellation point, so a deliverable pending request is delivered as accepted
-cancellation and a masked one is not (F-34.3-079). *Amended in round 3* ("Implementation notes
-(integrator, round 3)"): before that point an empty operation checks what its plan declares —
-the requests' form, `exclusiveEach:`'s one footprint per position, the capture plan — and nothing
-it would lend or issue, for it has no holder.
+cancellation and a masked one is not (F-34.3-079). Before that point an empty operation judges
+what every other operation judges: the plan's requests, the children's default allocation domain,
+the captures and a reduction's `initial` ("Amendment: empty input judged as any other, and the
+place of a transfer collection's result", which replaces round 3's narrower check).
 `parallelCollectTransfer:`, collections, reductions and task scopes signal
 `TransactionEffectError` inside a transaction (§10.6, §11.9.6; collections and reductions until
 M6's closed children).
@@ -962,9 +980,10 @@ outcome cancels the operation (§8.8, §8.10; F-34.3-067).
 admission; recipient the invoker's domain, the actor's for a turn) and its callback publishes its
 `TransferResult` into escrow at its settlement exactly as a transfer-mode child (ADR-011 C.3, the
 existing `Executor::assemble_transfer`). After every callback succeeded, the invoker allocates the
-result collection (row 4) — in its home region, whatever allocation domain is selected — and
-performs the handoff in one world stop: every unit leaves escrow for the receiving domain, every
-endpoint becomes `Claimed`, the ordered collection is installed — all or none (§11.9.3);
+result collection (row 4) — in its selected allocation domain, which the admission has examined
+(below) — and performs the handoff in one world stop: every unit leaves escrow for the receiving
+domain, every endpoint becomes `Claimed`, the ordered collection is installed — all or none
+(§11.9.3);
 `#collectionHandoffBeforeAcceptance` precedes the stop, `#collectionHandoffAccepted` follows it,
 and a cancellation delivered after acceptance leaves the handoff in place. Any failure,
 cancellation or operation-level failure before the handoff abandons every endpoint and sends every
@@ -972,14 +991,14 @@ escrowed unit to managed discard before the outcome is delivered (§11.9.4, X-27
 F-34.3-045, F-34.3-077). One endpoint record per position: the endpoint capacity bounds one
 transfer collection (16384 by default; open question).
 
-The handoff collection lives in the home region because the units are claimed into the invoking
-ownership domain (§11.9.1), so the collection that holds their roots belongs to that domain;
-allocated in a selected lease's fresh storage it would put references to invoker-owned units into
-the destination's graph, which B.4 step 5's premise forbids. §11.9.3 allocates it in "the invoking
-execution's authorized allocation domain", without §11.4's "selected". The alternative, refusing
-`parallelCollectTransfer:` while a lease is selected, was rejected: a routine that runs a transfer
-collection cannot see the selection its caller made with `allocateDuring:`, so it would fail
-only in some callers.
+The operation is admitted only where the invoker's selected allocation domain can hold the units
+(§11.9.9): a region of the receiving domain, or a structured child's default allocation lease,
+where the result collection is then allocated. Under a selected shared region or explicit lease it
+is `BoundaryViolation`, in a sealed region `RegionSealed`, in one that was handed over
+`OwnershipError`, in one lent as a whole `AccessSuspended`: before admission, for empty input too.
+Until 0.10.0 the collection was made in the invoker's home region whatever was selected, and the
+refusal under a lease was the rejected alternative; "Amendment: empty input judged as any other,
+and the place of a transfer collection's result" says why that was turned round.
 
 **F.6 Reductions** (§12): the same operation with readiness. A fold's invocation *i* + 1 is ready
 when *i* settled with an admissible accumulator (§12.6: intermediates pass `validate_structured`
@@ -1000,8 +1019,8 @@ and passes `validate_result` as a collection's result does (F.4).
 
 - `SequenceableCollection >> parallelSort: aSortBlock` (corpus choice): the comparator converted
   with `asSafeCallable` (§6.9; ADR-011 H.6); the elements cut into slices, each a read-only copy
-  (`Array >> asReadOnlyCopy`, a new primitive that answers a fresh read-only identity Array, tag 1
-  like a literal array, which crosses boundaries with its elements validated one by one); the
+  (`Array >> asReadOnlyCopy`, a new primitive that answers a fresh read-only identity Array, tag 1,
+  which crosses boundaries with its elements validated one by one); the
   slices sorted by `parallelCollect:`, each callback answering its sorted slice as a read-only copy;
   the sorted slices merged in the invoking process into a new Array. No region is created, so an
   actor that sorts can still be saved (a region made by `OwnedRegion create` never travels, L).
@@ -1205,7 +1224,9 @@ child's result assembly, where a hold parks the settlement with the mask kept as
 checkpoints do, and records the second without holding once the holder's leases returned and
 before its outcome becomes visible, since the settled process can no longer park — a script
 orders other processes after it, never it after them, and a process the outcome wakes arrives
-after it; WS-F3.6), `#collectionHandoffBeforeAcceptance` and `#collectionHandoffAccepted`.
+after it; WS-F3.6), `#collectionHandoffBeforeAcceptance` and `#collectionHandoffAccepted`. Since
+0.10.0 `#offerPoint`, `#offerPosting` and `#offerPosted`: a supervised child arrives at its offer
+point, is about to post its offer, and has posted it (ADR-041 I.2).
 
 **`#actorClosed`** is arrived at inside `actorClose` right after `Closing` is linearized, the
 queue drained and the waiting senders woken, before the primitive answers. A hold there
@@ -1234,13 +1255,14 @@ an operation that parks its invoker `suspension`; both are Level 0 barriers.
 | `scopeRun` | `TaskScope class >> privateRun: aBlock` | E.2, E.6 | `TransactionEffectError`, `ResourceExhausted` | authority |
 | `scopeFork` | `TaskScope >> privateFork: aBlock plan: aPlanOrNil` (and `privateForkAll:plan:`) | E.3, B.3 | `OwnershipError`, `ScopeStateError`, `InvalidCapture`, `BoundaryViolation`, `InvalidFootprint`, `BorrowConflict`, `RegionSealed` (an allocation request into a sealed destination, C.1; WS-F3.6), `AllocationDelegationDepthExceeded`, `InvalidArgument`, `ResourceExhausted`, `TransactionEffectError` | authority |
 | `scopeJoin` | `TaskScope >> join` | E.5 | `OwnershipError`, `ScopeStateError` | suspension |
-| `scopeState` | `TaskScope >> state` | E.2 | `OwnershipError` | process state |
+| `scopeCancel` (0.10.0) | `TaskScope >> cancel` | E.4 as amended | `OwnershipError`, `ScopeStateError`, `TransactionEffectError` | authority |
+| `scopeState` | `TaskScope >> state`; since 0.10.0 `isCancelled` and `recordedOutcome`, told apart by the selector | E.2 | `OwnershipError` | process state |
 | `scopedResultValue`, `scopedResultOutcome` | `ScopedResult >> value`, `outcome` | E.7 | `OwnershipError`, `ScopeStateError`, `NoResult` | process state |
 | `collectionRun` | `Collection >> privateParallel: aBlock kind: aSymbol plan: aPlanOrNil` (and `ValueSequence`) | F.2–F.5 | as `scopeFork`, plus `TransferStateError` | suspension |
 | `reductionRun` | `privateReduce: aBlock initial: v structure: aSymbol plan: aPlanOrNil` | F.6 | as `collectionRun` | suspension |
 | `childAuthorityAt` | `ChildAuthority >> allocationNamed:`, `allocations`, `leases` | E.1 | `OwnershipError`, `KeyNotFound` | process state |
 | `callbackLeaseGranted` | `SafeCallable >> privateLeaseGranted` (sent by the callback entry methods after `#callbackStarted`) | B.7, I: an invocation of an operation that lends sequentially arrives at `#leaseGranted`; every other process passes on (WS-F3.6) | never | suspension |
-| `leaseReturn` | `BorrowLease >> return`, `AllocationLease >> return` | B.6 | `OwnershipError`, `BorrowConflict` | authority |
+| `leaseReturn` | `BorrowLease >> return`, `AllocationLease >> return` | B.6 | `OwnershipError` | authority |
 | `leaseState` | `isReturned`, `footprint`, `destination`, `remainingRedelegationDepth` | B.2, C.5 | `OwnershipError` | process state |
 | `leaseTemporaryFootprints` | `AllocationLease >> temporaryDisjointRangesOf:specifications:`, `temporarySlotsOf:indices:` | C.7 | `OwnershipError`, `InvalidFootprint`, `ResourceExhausted` | authority |
 | `footprintRelease` | `FootprintDescriptor >> release` | C.7 | `BorrowConflict`, `InvalidFootprint` | authority |
@@ -1545,8 +1567,8 @@ store validation and the grant verdicts it extends):
 
 - **WS-F3.6** consumes A6 and A8: `fork:under:`, `forkAll:under:`, collection and reduction plans,
   `ChildAuthority` with its lease handles, sequential lending, structured work in turns (H), rows
-  1 and 2 of D.4 for plans (C-6-012), the fresh result check of F.4 and the home-region handoff
-  collection of F.5.
+  1 and 2 of D.4 for plans (C-6-012), the fresh result check of F.4 and the handoff collection of
+  F.5.
 - **WS-A7.3** the exit measurement and the profile-driven levers (G.4) once F3.6 is in.
 - **WS-D4** brings every row green under both executors, `MANYTALK_GC_STRESS` and 300 reference
   seeds; `docs/conformance.md` "Stage 4 plan".
@@ -1597,7 +1619,7 @@ CHANGELOG line and the roadmap progress, as every milestone's slices have.
   admission or at region creation, never a fatal end; reissuing retired tags waits for M7 (the
   administrator's question 6). Pids, at 48 bits, are not the limit.
 - A result collection in fresh storage holds only what the destination's graph may hold (F.4),
-  and a transfer collection's result lives in the invoker's home region (F.5).
+  and a transfer collection is refused where such a graph would have to hold its units (F.5).
 - No structured obligation ends abruptly. An owner that ends in `Step::Error` cancels and settles
   its structured children before it settles (D.6), so it settles later than before; exhaustion
   under a lease is a catchable `ResourceExhausted`, not a fatal error (C.6). C-6-001's alias claim
@@ -1968,7 +1990,8 @@ becomes 5.
   result Array that lies in fresh storage is also validated for the lease's destination
   (`Recipient::Owner`), failing that callback otherwise (F.4); a transfer collection's handoff
   collection is allocated in the invoker's home region, because its units are claimed into the
-  invoker's domain, rather than refusing the operation under a selected lease (F.5); reduction
+  invoker's domain, rather than refusing the operation under a selected lease (F.5; since 0.10.0
+  the operation is refused, §11.9.9); reduction
   intermediates stay runtime-protected (F.6). B.4 step 5's premise lists these writes.
 - **B. 48-bit pids and the packed failure record.** Pids stay 48-bit; the packed minimal record
   drops its origin, which moves to an `ORIGIN` slot beside each outcome slot that can hold one
@@ -2614,7 +2637,13 @@ walk.**
   tag (`alloc_under_lease`): the object's header and body words (`Ledger::charge_quota`, one lock
   of the lease table, check and subtract in one atomic step). **A refused allocation charges
   nothing** (WS-D4's question): the counter is not touched when it cannot cover a request, and a
-  charge the heap then refuses is refunded. The lock per quoted allocation is the simplest
+  charge the heap then refuses is refunded. So is the charge of a primitive that allocates and is
+  refused after that, since it answers no object (`Interpreter::refund_refused`; in 0.10.0): a
+  `shallowCopy` whose fill refuses a reference or whose read of a shared receiver meets a fault, and
+  a `StringBuilder`'s larger buffer that the builder may not hold. Inside an attempt the record of
+  its charges loses the words too (`QuotaCharges::take_back`), so that a discard does not credit
+  them twice. What a method written in Smalltalk allocated before it was refused stays charged:
+  each object was made (`deepCopy`, `copyFrom:to:`). The lock per quoted allocation is the simplest
   counter M4.0's record admits; a tree with many parallel invocations contending on it would
   move the counter beside the tables' read lock — taken only if a measurement asks for it.
   Values the runtime completes at once and the objects it creates for the execution are never
@@ -3393,13 +3422,12 @@ constructors (WS-A8's and WS-A6's classes) and the operations' conversion of the
 argument (`TaskScope class >> plan:for:`) make them in the process's own region whatever is
 selected (`AllocationDomain select: nil during:`); a brace Array or a `CapturePlan` the program
 builds itself under a lease is still fresh storage and refuses them. The operation's result Array
-still takes the selected lease (F.4), its transfer collection's handoff the home region (F.5).
+still takes the selected lease (F.4); a transfer collection is refused there (F.5, §11.9.9).
 
 **F.4 and F.5.** A collection's invocation is judged for the invoker and, when the result Array is
 fresh storage of a live lease (`fresh_storage_of`), for its destination (`ResultRule::Collection`),
 so an invoker-owned object a callback hands back fails it with `BoundaryViolation`
-(`StructuredPlanTest`). The handoff collection was home-region since F3.5; a test now shows it is
-the invoker's under a selected lease.
+(`StructuredPlanTest`). The handoff collection was home-region from F3.5 until 0.10.0 (F.5).
 
 **H.** `StructuredTurnTest` runs scopes, collections and transfer collections in turns, lends an
 actor-owned range to a child (stores validated against `Domain::Actor`; a fork without a plan cannot
@@ -3472,7 +3500,9 @@ F-34.3-137's.
   holds objects of its region — a range's `TARGET`, and a subregion's members, of which
   `registerSubregionContaining:` keeps a runtime copy in `PARTS` (whose layout comment names only
   a union's parts) — so it is not deeply shareable and crosses no future's result boundary
-  (`BoundaryViolation`, checked in an image); nothing in §4.13 or §7 asks it to. The row's leg is a
+  (`BoundaryViolation`, checked in an image); nothing in §4.13 or §7 asks it to. (Since the revision of
+  2026-12-24 the text does: §7.5's table and §19.12.3 pass a footprint descriptor whatever it covers.
+  ADR-041 H.2 states the known limit and what would lift it.) The row's leg is a
   non-owner issuer (§4.15.2), which a whole-region footprint of a region the future created — a
   descriptor that holds only its `RegionDescriptor` and crosses — exercises as well.
 - *F-34.3-023's overlapping footprint is the whole region.* Registration refuses a range
@@ -3887,7 +3917,9 @@ build, the seed-7 `--filter Scheduler` trace (unchanged), the new tests over 100
 executor, `stage_plan.py --stage 4 --check` and `conformance_sync.py --check` — and answered the
 questions those streams left to the integrator.
 
-**An empty operation checks what its plan declares** (WS-C5's question 1). §11.2 establishes "a
+**An empty operation checks what its plan declares** (WS-C5's question 1; *superseded in 0.10.0* by
+"Amendment: empty input judged as any other, and the place of a transfer collection's result"; the
+delegation depth its argument rests on went with A9.3). §11.2 establishes "a
 declared authority plan" and the "captured callback inputs" before callbacks begin, whatever the
 input's size; F.2 answered empty input after the cancellation point only, so `#()
 parallelCollect: b under: (BorrowRequest exclusiveEach: { f. g })` answered `#()` where `#(1)` is
@@ -3918,7 +3950,7 @@ rule built separates what a plan *declares* from what it would *lend or issue*:
 
 `forkAll: #()` is unchanged: it accepts no child and its plan's requests resolve for none (an
 exclusive `#single` footprint is refused there with B.7's message for several children, as
-before). `StructuredPlanTest >> testAnEmptyOperationChecksWhatItsPlanDeclares` covers both sides,
+before). `StructuredPlanTest >> testAnEmptyOperationChecksWhatItsPlanDeclares` covered both sides,
 the leaf of §4.22.11 included (a fork whose lease has no depth left: an empty collection under a
 descendant request answers, `#(1)` is `AllocationDelegationDepthExceeded`); it fails on main
 60a614e. The suite is 897 tests: 869 passing and 28 skipped under each executor, all 897 passing
@@ -4144,7 +4176,8 @@ in a lent slot, or writing an owner's activation through a lent `Context`):
   when its compiled block's manifest captures a mutable cell — `OwnershipError` before the body
   begins (§6.8.1: a closure's representation grants no authority over its captured cells; §6.8.11
   as revised); a closure whose captures are immutable bindings runs with the evaluating process's
-  own authority, and its non-local return finds a foreign home (`CannotReturn`, as before);
+  own authority, and its non-local return finds a foreign home (`CannotReturn`, as before; since
+  0.10.0 before the body begins, see "Amendment (A9.1: another process's block)");
 - `Context >> tempAt:` and `tempAt:put:` refuse another process's context (`OwnershipError`).
 
 The runtime's own writes into these objects — a closure's receiver, an exception's signal context
@@ -4204,12 +4237,12 @@ program's allocations (A8.3's `alloc_under_lease`, the selection's quota recorde
 default).
 
 **A9.4 The corpus** (C.7, §4.23). `AllocationDomain defaultLease` answers a handle of the active
-process's default lease (`KIND` `#default`, `LEASE` nil), or nil for a process without one: its
-holder establishes temporary footprints through it as through an explicit lease
+process's default lease (`KIND` `#default`, `LEASE` nil), or signals `OwnershipError` for a process
+without one (nil until the amendment for 0.10.0): its holder establishes temporary footprints through it as through an explicit lease
 (`temporaryDisjointRangesOf:specifications:`, `temporarySlotsOf:indices:`; the tables' temporaries
 are issued by a lease or a default lease), `allocateDuring:` selects it again inside another
-selection, `destination` answers its region's descriptor, and `return` is `BorrowConflict` (it
-returns at its holder's settlement). `parallelCollect:allocatingFrom:named:` stays: it builds one
+selection, `destination` answers its region's descriptor, and `return` is `OwnershipError` (it
+returns at its holder's settlement; `BorrowConflict` until the amendment for 0.10.0). `parallelCollect:allocatingFrom:named:` stays: it builds one
 `fromLease:` request per callback. The kernel's class comments, `PRIMITIVES.md` and the examples
 follow: Example01 asks for private allocation, Example12 is §4.22.11's builder without a plan,
 Example13, Example27 and Example28 go with their requirements, and Example30 grows a borrowed
@@ -4259,7 +4292,8 @@ which this change consumes into `spec/` (the edit files are gone). In the terms 
   walk from an object's subdivision to the target's chain) and `retire_defaults`, which
   `SharedTables::retire_owners` calls first; `validate_default_destination` (A9.1's growth
   rules); the region's count (`RegionEntry.default_leases`, `add_default_leases`,
-  `end_default_lease_of`, which never goes below zero), which `region_has_grants` and
+  `end_default_lease_of`, which never goes below zero; since ADR-019's amendment on refusals and
+  grants a second count for a transaction's operations), which `region_has_grants` and
   `compatible_with_live` consult. `grants::issuer_authority` lets a default lease's holder lend
   the temporaries it established; the destination's owner is `BorrowConflict`, anyone else
   `OwnershipError`. The boundary engine's `Extra::Store` and `validate_store_into` mark escapes for
@@ -4419,7 +4453,8 @@ result visibility itself; collections keep their ordered establishment.
 **Rows.** F-34.3-193's test expects the wait; F-34.3-166's builder consumes its descendant's
 result before its join (the lease still returns first); F-34.3-210 to F-34.3-212 are new at
 stage 4, in `ConformanceScopeTest`; `TaskScopeTest >> testAResultIsObservedOnceItsForkHasSettled`
-replaces `testAResultIsObservedOnlyAfterSettlement`.
+replaces `testAResultIsObservedOnlyAfterSettlement`, and is part of F-34.3-210's test since
+2026-12-24.
 
 ### Implementation notes (slice A10, integrator, 2026-10-19)
 
@@ -4761,6 +4796,9 @@ point after the cleanup delivers it. E.5 and E.6 are unchanged.
 
 ## Amendment (allocation under a region sealed or handed over; slice WS-RG, 2026-12-24)
 
+Amended below ("a lent region, the working domain and empty footprints"): exceptions, reports,
+`Warning >> defaultAction`, the selection of a sealed region, and a region lent as a whole.
+
 **The defect.** `AllocationDomain privateSelect:` checked the owner and the seal once, and
 `alloc_tag` answered the selected region's tag from then on. §4.12.2 asks for both at the
 allocation: "The caller must hold the region's allocation authority" and "Allocation into a sealed
@@ -4867,12 +4905,221 @@ before it looks at the tag, so a forged one crosses a boundary. Read class by cl
 that takes one of the admitted classes and reads its slots asks for the runtime's own object, or
 compares it with the active process: the slots of a forged one stay its maker's. A method of the
 class that reads its instance variables by bytecodes, as `Outcome`'s do, goes through the barrier,
-which refuses another process's object. The walk over a union's parts has no bound of its depth:
-60 000 unions nested in each other, which a program can make without forging anything, end the
-native stack; 20 000 do not.
+which refuses another process's object. (From 0.10.0 on a forged one does not cross: the class
+passes only what is runtime-protected, ADR-011's amendment of 2026-12-24.) The walk over a union's
+parts has no bound of its depth: 60 000 unions nested in each other, which a program can make
+without forging anything, end the native stack; 20 000 do not.
 
 No layout and no image format changes. Allocation by an owner into a region it has lent as a whole
 is not part of this amendment.
+
+## Amendment: the explicit return of a lease (Foundation 0.10.0; slice leases, 2026-12-24)
+
+The Foundation's 0.10.0 says what an explicit return may not do (§4.16.1, §4.21.4, §4.21.9): "An
+execution cannot return a lease that it is running on", and "An ordinary grant does not end while a
+transaction of its holder is open". The second is ADR-020 H.7's, as amended there. This record
+changes in B.6, A9.4 and B.4 step 5.
+
+**B.6 as amended: a lease in use.** `leaseReturn` of an allocation lease signals `OwnershipError`
+before effect, where B.6 had `BorrowConflict` for the selected lease alone:
+
+- for a **default** lease always: its fresh storage is its holder's working heap, and it returns
+  when the holder settles;
+- for an **explicit** lease while its holder is running on it (§4.21.9): an `allocateDuring:` body of
+  it has not ended, whatever an inner binding selects; an activation of a block in its fresh storage
+  is live; or a signal of an exception in it is active — its handler searched for or running, or its
+  default action running.
+
+A refused return changes nothing. The holder's own blocks lie in its default domain (C.2), so the
+last two arise for a settled descendant's, whose storage consolidated into the lease (C.4).
+
+*How it is asked.* `AuthorityContext::alloc_stack` holds the innermost selection alone, and
+`AllocationDomain class >> select:during:` keeps the outer ones in its own activations. The three
+conditions are facts about the holder's activations, so `allocation_lease_in_use` reads them there:
+one walk of the frames, at an explicit return of an allocation lease and nowhere else, that neither
+allocates nor changes anything. An activation of `select:during:` whose receiver is `AllocationDomain`
+answers for the lease its first argument is a handle of; a block's activation for its closure; the
+native frames of a handler's search and run, and an activation of `Exception >> signal` or `outer` for
+which no handler was found, for their exception. Whether an object lies in the lease's fresh storage,
+consolidated storage included, is `AuthorityTables::live_fresh_lease` of its subdivision (C.4). No
+layout, no frame and no fast path changes. *Not built:* a list of the bound leases in
+`AuthorityContext`, which every selection would write and every rollback, retry and re-execution
+would have to restore.
+
+*What it settles.* 0.9.2 returned an outer lease inside a nested selection and left the inner region
+selected after the outer body had ended; the return is now refused.
+
+**A9.4 as amended.** `AllocationDomain defaultLease` signals `OwnershipError` for a process without a
+default lease, where it answered nil. §4.21.4 says so of a child with private or direct shared
+allocation; a root, an independent child and a turn, of which it says nothing, are treated alike,
+since they too allocate in a region of their own (§4.3) and hold no lease to answer.
+
+**B.4 step 5 as amended: the signal of an exception in lent storage.** §4.21.9 lets the holder of an
+explicit lease signal a settled descendant's exception that lies there. `signal` records the
+signalling `Context` in the exception, which no store validated for another owner admits, and refused
+the signal with `BoundaryViolation`. `begin_signal` now leaves the context out: the exception is
+signalled, handled, resumed and returned from like any other, and its `signalContext` is `nil`. The
+same holds of an exception the process borrows exclusively. An exception in a shared region is
+refused as before (ADR-019 J.4).
+
+**Tests.** `ConformanceAllocationLeaseReturnTest` (F-34.3-503 to 506, 510, 515),
+`ConformanceAllocationLeaseTest` (F-34.3-507 to 509, 511 to 514, 516, 517, which held before),
+`ConformanceDefaultAllocationTest` (`defaultLease` under private allocation; F-34.3-550 waits for direct
+shared allocation) and `ConformanceLeaseReturnTest` (F-34.3-237 to 244, the transactions of a holder);
+`mt-interp`'s `an_allocation_lease_is_its_holders_alone`, under collector stress too.
+
+## Amendment: a scope's cancellation by its owner, and the start of a child's body (Foundation 0.10.0; slice scope, 2026-12-24)
+
+**Context.** The Foundation makes two things of a task scope baseline that E had left out or got
+wrong.
+
+- §10.5: the owner cancels its own scope, to stop the children it no longer needs, and goes on. The
+  cancellation is contained in the scope. 0.9.2 had no such operation. The only means were an
+  outcome that the join then delivered to the owner: a failure signalled for the purpose, or the
+  owner's own cancellation, which ends it.
+- §8.2, §10.5: the start of a task-scope child's body is a cancellation point, so a child forked
+  into a scope that carries the scope-cancellation condition does not begin. 0.9.2 accepted the
+  fork, as it must, and met the condition at the body's first send or backward jump. A body
+  without either (`[ 42 ]`, a store into a borrowed slot) ran to its end and settled as completed.
+
+**E.1.** `cancel` answers the scope; it requests, waits for nothing and transfers no control. For
+inspection (§10.9) `isCancelled` tells whether the scope carries the condition, whatever
+established it, and `recordedOutcome` answers the recorded outcome's Symbol, `nil` before the scope
+has settled. Neither marks the outcome delivered.
+
+**E.2.** The condition is no fifth state beside `Open`, `Settling`, `Settled` and `Exited`: an open
+scope that carries it stays open and accepts forks (§10.2). It lives where it did, in the scope's
+cancellation word (`ScopeRecord::cancel`), and its causes in the aggregate's `CancelInfo`, which
+gains the flag `scope_cancelled`, the O of §8.9. The recorded outcome gains its fourth value,
+`RecordedOutcome::CancelledByOwner`, `#cancelledByOwner` in the `TaskScope`'s slot. No object layout
+and no image format changes.
+
+A scope is *being cancelled* from the moment its word is set until it is `Settled`. The word goes
+from clear to set in one place, `ScopeRecord::cancel_members`, under the scope slab's lock, whatever
+the cause. What else must end with the children's right to go on is to be withdrawn there.
+
+**D.3 as amended.** A fork's settlement published its outcome and recorded it in the scope
+afterwards. An owner on another worker could read the failed fork's outcome in between and fork into
+a scope that did not carry the condition yet; a soak of F-34.3-411's test under the parallel
+executor met this once. The settlement of a fork that failed or was cancelled now sets the word first
+(`Ledger::cancel_for_member`), then publishes, then records and counts as before. The scope cannot
+settle in between, the fork being unsettled. A fork that succeeds takes the path it took. The window
+is too narrow for a soak to find reliably, so `Ledger::settle_child` asserts the order in builds with
+debug assertions, at every settlement of a fork that did not succeed, one that could not start
+included. It reads the word through the child's record, which shares it (E.4), and so takes no lock
+of the scope's (D.1). A member of a collection or a reduction needs no such order: its outcome and
+the word become visible in one step under the scope slab's lock (`Ledger::settle_member`,
+`Ledger::establish_position`), and its owner, inside the operation, evaluates nothing until it has
+settled.
+
+**E.4.** `cancel` is one more source of the condition (`CancelSource::Scope`). On a scope that
+carries it already the request wakes nobody again, and still makes the scope one its owner has
+cancelled. After the outcome is recorded it changes nothing (`Ledger::cancel_scope` answers false),
+the word included; after the exit it is `ScopeStateError`. No cancellation state of the owner is
+touched. The owner alone may ask, and not inside a transaction (§10.6, §10.9).
+
+**The start of a body.** The executor's first dispatch of a fork (`Executor::run_one`, where the
+child's record is marked running) takes the interpreter's safepoint before anything of the body
+runs. An accepted request settles the child as cancelled there: no `ensure:` of its body has been
+established, its grants return as at any settlement. It is asked once in a fork's life; no send,
+jump or allocation does more than before. A member of a collection or a reduction needs no such
+point: it enters its callback by a send. An independent child's first cancellation point stays its
+first send (§8.2 names the task scope's child alone).
+
+**E.5, E.6.** By §10.5's table the scope records failure over the owner's cancellation of the scope
+over cancellation over success. A join answers the scope for `#cancelledByOwner` as for
+`#successful`, and the exit completes the pending return. What is not contained passes as before: a
+failure, one of a child's cancellation cleanup included, and the owner's own cancellation. The
+latter can no longer be read off the recorded outcome, since a scope that its owner cancelled
+records that whatever happens to the owner. The first observation therefore asks whether the owner's
+request was accepted while the scope settled (`ScopeRecord::observed_acceptance`); a repeated one
+knows of the request it accepts itself.
+
+**Tests.** `ConformanceScopeTest` (F-34.3-411 to F-34.3-418, F-34.3-420 to F-34.3-423,
+F-34.3-425), `TaskScopeTest`, `TransactionTest`,
+`mt_ledger::scopes`' unit tests, and `mt-interp/tests/structured.rs`, where a test's own primitive
+cancels one fork alone: the join delivers that scope's cancellation to the owner, and returns where
+the owner has cancelled the scope as well (§8.8, §10.5).
+
+## Amendment (a lent region, the working domain and empty footprints; 0.10.0, 2026-12-24)
+
+It completes the amendment of slice WS-RG for §4.12.2 "Allocation into a lent region", §4.14.5
+"Execution-bound objects" and "Exceptions", §4.17.1 and §4.21.4, and settles §4.13.4 "Empty
+footprints". Where the two differ this one holds.
+
+**A lent region.** 0.9.2 allocated into a region whose owner had lent it as a whole, exclusively or
+read-only; for a shared region everybody could. `Interpreter::selected_target` now refuses such an
+allocation before it is made (`AllocFault::RegionLent`, signalled as `AccessSuspended` at the send),
+the selection staying in force. An exclusive borrow of the whole region excludes everybody but its
+holder, the innermost one where it was delegated; a read-only one excludes everybody, its holder
+included, since growth is a change of the region (§4.15.5). A borrow of a range or a subregion
+excludes no allocation: it protects its own footprint alone.
+
+- **The authority structure.** `Region` has a new field `lent_whole: u32`, the number of live grants
+  whose coverage holds the region's root. `install_grants` and `remove_grant` keep it, under the
+  write lock they hold. `selected_target` reads the region's record under a selection as before and
+  compares this field, so an allocation makes no second look unless there is such a grant. Then
+  `AuthorityTables::growth_verdict` decides: the write verdict at the region's root with the range
+  grants left out.
+- **Transactions.** The verdict is classified like an access's (ADR-020 D.3, J.3). An ordinary grant
+  suspends. Where another transaction's grant is the only reason, the allocation waits for its
+  return: the primitive parks or its attempt runs again, before any effect
+  (`Interpreter::allocation_waits`; §4.16.6). A grant of the execution's own transaction is
+  `OwnershipError` (§4.15.6), and a closed child's verdict enters its witness.
+- **Children.** A structured child whose default domain would be a lent owned region is refused at
+  acceptance as before (`BorrowConflict`, §4.21.6). `children_default` therefore asks for the domain
+  without the grants (`selected_domain`).
+- **A transaction that allocated before the grant.** An allocation into a selected shared region
+  records the state of the grants over the whole region in the attempt's view, as a write of a slot
+  does. An attempt that commits after the region was lent runs again and meets the borrow, so its
+  objects never join the region during it (ADR-019's amendment "Refusals and grants in an attempt's
+  view").
+
+**The working domain.** An exception goes to the domain the process has with nothing selected
+(`runtime_tag`), whatever is selected and whatever state the region is in. 0.9.2 did so under a
+lease, a shared region and an owned region that refused, and made it a member of an owned region
+that accepted it. The class decides, so it holds for `basicNew`, `basicNew:` and `shallowCopy`
+alike, and `copy_target` is `instance_target` of the original's class. Under a selected owned region
+an instantiation walks the class's superclasses once more than before; without a selection nothing
+is added. The objects that report an outcome (an `Outcome`, descriptions, an exception rebuilt from
+one) follow the same rule and are no longer charged to a selected lease. `refused_instance` and
+`reporting_tag` are gone.
+
+- An exception is therefore no root of a unit of the region it was made under:
+  `TransferResult build: [ ZeroDivide new ]` ends in `BoundaryViolation`. One can still lie in an
+  owned region: a structured child's exceptions are allocated under its default lease, whose
+  destination is the domain its invoker had selected.
+- What the constructor of an exception allocates besides it follows the selection.
+- `Warning >> defaultAction` writes its line with nothing selected, and works in a region that
+  refuses.
+
+**Selecting a sealed region.** `privateSelect:` refused one with `RegionSealed`. It selects a region
+of the process's in any state now, and each allocation is refused instead, as after `define:` inside
+the block. A body that allocates nothing in the region runs.
+
+**Empty footprints.** A zero-length range has no location and overlaps nothing (§4.13.4). 0.9.2
+refused one strictly inside a registered range, and a range around a registered empty one.
+`range_conflict` answers no conflict for a length of 0 and passes over empty registrations.
+`Subdivision` has a new field `memberless: bool`, set when a subregion is registered without
+members, which never gains one; `coverages_overlap` leaves both kinds out, so either may be lent
+beside what surrounds it. Two consequences needed a rule of their own:
+
+- **A duplicate.** One empty registration named by two requests of a plan, by itself or in a union,
+  is refused with `InvalidFootprint` where one of the two is exclusive (§4.16.3), though they share
+  no location. 0.9.2 accepted it. The check is by registration, in the pairwise path and in the
+  sweep; two registrations at one position are two footprints.
+- **A resize.** `basicResize:` that would invalidate an empty registration which is lent is refused
+  with `BorrowConflict`. No grant covers a slot there, so the check of the object's slots does not
+  see it.
+
+Tests: `ConformanceSelectedRegionTest` (F-34.3-255 to F-34.3-266, F-34.3-459, F-34.3-523, F-34.3-525
+to F-34.3-530), `ConformanceDisjointPlanTest` (F-34.3-235, F-34.3-236),
+`ConformanceLocalGrantTest >> testAnAllocationWaitsForAnotherTransactionsGrant`, `mt-authority`'s
+`a_grant_over_the_whole_region_excludes_growth_by_the_table_of_4_12_2`,
+`a_transactions_own_grant_excludes_growth_as_it_excludes_an_access` and
+`an_empty_registration_overlaps_nothing_and_is_a_duplicate_of_itself`, `mt-facilities`'
+`a_selected_region_admits_allocations_while_it_is_held_unsealed_and_not_lent`. No image format and
+no object layout changes.
 
 ## Amendment (sub-leases of a shared storage, 2026-12-24)
 
@@ -4965,6 +5212,38 @@ child; a read from before the lendings); `AwaitAccessTest` for the holders that 
 `a_grant_lent_on_returns_the_cells_to_the_outer_one_and_keeps_its_version`; in `mt-interp`
 `a_sub_leases_return_restores_the_outer_grants_marks`.
 
+## Amendment (A9.1: another process's block, 2026-12-24)
+
+The Foundation's 0.10.0 lists what is asked of a block that another process reaches through storage,
+before its body begins (§6.8.11). `activate_block` compares the process of the closure's outer
+context with its own, as before; a block of the process's own passes there and is asked nothing new.
+For another's, `Interpreter::admit_foreign` asks in this order:
+
+1. Does it lie in storage that the process gave back with an allocation lease? `OwnershipError`
+   (`VmError::ReturnedStorage`). A settled descendant's block lies there once its storage has
+   consolidated into the lease (C.4), and the holder may have kept a reference to it. §4.21.9 ends the
+   holder's access to all of that storage with the return; the block ran on.
+2. Does its environment hold a mutable cell? `OwnershipError`, as before.
+3. Does it, or a block nested in it, contain a `^`? `CannotReturn` (`VmError::ForeignReturn`), wherever
+   the `^` lies: no return from it could be legal, and its body must not perform effects ahead of one.
+   It ran up to the `^`. The answer is `CONTAINS_NLR` of the compiled block, which counts the nested
+   ones.
+
+*The first question is not "may the process read the block".* A borrower evaluates a block that it
+reads in its footprint (§6.8.11), and that block lies in its lender's working domain, which no borrow
+covers. So the question is about a grant the process itself has ended. A fresh subdivision keeps its
+lease's index (`SubdivisionKind::Fresh`), no index is given twice (B.1's generation), and
+`AuthorityContext::leases` now keeps the index of an allocation lease its holder returned, which
+admits nothing: B.2 defines a lease by its grant, and every use of the list asks for that.
+`AuthorityTables::in_returned_lease` walks the subdivision's parents for such a lease. A process
+without leases asks nothing.
+
+*A plan* that names a mutable cell of another process's block is refused with `InvalidCapture`
+(`PlanError::ForeignCell`): a snapshot would read the cell for a process that may not (§6.8.11). It
+was taken before.
+
+Tests: `ConformanceForeignBlockTest` (F-34.3-518, 519, 521, 522; the borrower, the returned lease).
+
 ## Implementation notes of slice WS-K73 (what an execution holds as its own, 2026-12-08)
 
 Superseded by ADR-019's WS-K75 amendment (D180, 2026-12-09): `deepCopy` copies what the caller may
@@ -5005,3 +5284,82 @@ range grants that together cover every slot — answers false, so `deepCopy` ans
 as itself; the barrier's bulk read of the whole object (B.4 step 4's probe) refuses the same
 leases. The row stays an immutable read, transactional, and a guard under Level 0 (no
 `fun_speculative`): a speculative attempt stops at it and the send runs inline.
+
+## Amendment (E.9: a member is part of the rule that created it, 2026-12-24)
+
+A structured child of the rule of a write-once binding is part of the rule's evaluation (§4.9.4,
+§4.9.5): its read of the binding signals `RecursiveInitialization`, and it is refused what the rule
+is refused. The Array in which a scope or a collection keeps E.9's snapshot therefore carries both.
+Slot 0 is the number of binding pairs, then come the pairs, as before, then the `WriteOnce`
+facilities whose rules were being evaluated, innermost first; the member adopts them as
+`Process.rules` when it is materialised (`Process::join_rule`). A scope with neither keeps `nil`.
+Independent children take E.9's bindings alone: a rule may not create one.
+
+## Amendment: empty input judged as any other, and the place of a transfer collection's result (2026-12-24)
+
+Amends F.2, F.5 and round 3's "An empty operation checks what its plan declares", for the
+Foundation text of 0.10.0: §11.2 "Empty input", §11.9.9, §12.3. No layout, image format or
+primitive row changes. Over a nonempty input nothing new is judged but a transfer collection's
+allocation domain.
+
+**Empty input.** The text decides round 3's question to the administrator the other way: an
+argument that every nonempty input rejects, an empty one rejects. What spoke against it, the
+recursive builder of §4.22.11 whose leaves held leases without depth, went with the delegation
+depth (A9.3): a leaf holds a delegable lease and its descendant request is valid. The judgement of
+the arguments — B.3's step 1: the plan's requests, the children's default allocation domain, the
+block's captures and the leaves — is one function, `judge_operation` in `mt-interp`'s
+`structured.rs`. The admission calls it for its positions, and an operation over empty input for
+one position the input does not have (`BorrowAssignment::judged`), held by pid 0, which no process
+has. So no pid is drawn, and nothing is reserved, installed or accepted; the captures' template is
+garbage. A reduction's `initial` is the leaf of that position. In a closed child's attempt the
+plan's verdict enters the witness, and a transaction-local grant in the way parks the operation, as
+for any input. Then the cancellation point, then the empty answer. Consequences:
+
+- `BorrowRequest exclusive:` is accepted over empty input as over one element; over two it is
+  `InvalidFootprint`, a mismatch with that input and not with every one.
+- `exclusiveEach:` must name exactly no footprint. Such a plan cannot say which storage it would
+  lend, so a capture or an `initial` of the issuer's own storage (`Violation::ProcessOwned`,
+  `ActorOwned`) is accepted under it (`Requests::lends_to_no_position`); any other violation is
+  not. Refused, `items parallelDo: [ :i | buffer at: i put: … ] under: (BorrowRequest
+  exclusiveEach: ranges)` would fail exactly when `items` and `ranges` are empty.
+- The children's default domain is looked at only where something is selected: the invoker's home
+  region and its own default lease refuse nobody, and the look would create them.
+
+**The place of a transfer collection's result.** F.5 made the collection in the home region and
+rejected the refusal under a lease, since a routine cannot see its caller's selection. The text
+decides for the refusal: the collection is allocated where every other result collection is, in the
+selected domain, so a domain that cannot hold the units decides the matter before the first
+callback, whatever the callbacks return and however many there are. The routine that wants units
+whatever its caller selected says so with a region of its own around the operation.
+`refuse_transfer_domain` examines the selection once, after the refusal inside a transaction
+(§11.9.6) and before the receiver is converted: an explicit lease and a shared region, lent or not,
+`BoundaryViolation`; for a region of the invoker's own `Interpreter::selected_target`'s answer to
+an allocation, `RegionSealed`, `OwnershipError` or, where a whole-region grant excludes it,
+`AccessSuspended` (the amendment on lent regions below). `validate_allocations` asks the same for
+the holder of a lease to come, of which it has a pid alone (`growth_excluded`). The home region
+and a structured child's own default lease need no look: the first has no control to lend, seal or
+hand it over with, and the region of the second is neither sealed nor lent whole while the lease
+lives (A9.1, §4.21.6).
+
+A grant of the operation's own plan is not live at the examination. It must have returned when the
+collection is allocated, so `deliver_structured` ends the operation's plan before the handoff
+instead of after it; an operation-held read-only borrow of the whole selected region is the case. A
+domain that refuses the allocation at the handoff (`AllocFault`) is an operation-level failure like
+a heap that does, with every unit discarded.
+
+**Rejected:** examining the domain at the handoff alone, when every callback has run; and a check
+of the roots instead of the domain, which would let the callbacks' results decide.
+
+**Still open.** Children that allocate directly in a selected shared region (§4.21.2) are a change
+of their own; until then a child's default lease under such a selection stands where it did, and
+F-34.3-538, which names such a child, is a known deviation: its explicit lease and its default
+lease are tested. F-34.3-542 waits for the offer channels of transfer callbacks (§11.9.8). F-34.3-409
+waited for answer plans (§19.12.6) and is tested since they are taken (ADR-041 G).
+
+**Tests.** `ConformanceCollectionTest` (F-34.3-405, -406, -408 to -410),
+`ConformanceTransferCollectionTest` (F-34.3-536, -537, -539 to -541), `ConformanceDefaultAllocationTest`
+(F-34.3-532 to -535, -543), `ConformanceStructuredExhaustionTest` (F-34.3-407),
+`StructuredPlanTest` (`testAnEmptyOperationTakesWhatItsPlanWouldCover`,
+`testAnEmptyOperationIsRefusedWhereNoChildWouldBeAccepted`), `SelectedRegionTest`
+(`testChildrenAreNotAcceptedIntoARegionHandedOver`), and `growth_excluded`'s unit test in
+`mt-authority`'s `fresh.rs`.

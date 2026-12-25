@@ -47,7 +47,7 @@ TesseraJournalLoopTest >> testAJournalStartedAgainReplaysWhatItRecorded [
 	self assert: again recipient orderCount equals: 1.
 	self assert: (again journal lookup: 7) equals: (loop journal lookup: 7).
 	self assert: (self call: #deliver: of: #recipient with: { 7. self instruction: 1. #(1 5 0) } token: 4 on: again) first equals: #exists.
-	self assert: (self call: #report:attempt:outcome:evidence: of: #journal with: { 7. 1. #exists. #[5] } token: 5 on: again) equals: #(#resolved).
+	self assert: (self call: #report:attempt:outcome:evidence: of: #journal with: { 7. 1. #exists. #[5] } token: 5 on: again) equals: #(#resolved) asArray.
 	self assert: again recipient orderCount equals: 1.
 	self assert: again notes size equals: 5
 ]
@@ -77,16 +77,16 @@ TesseraJournalLoopTest >> testAnItemGoesThroughTheJournalsLoop [
 	records := TesseraJournalRecords inMemory.
 	loop := TesseraJournalLoop records: records recipient: #idempotent connections: nil.
 	self assert: (self call: #register: of: #journal with: { self registration } token: 1 on: loop) first equals: #registered.
-	self assert: (self call: #authorize: of: #journal with: #(7) token: 2 on: loop) equals: #(#authorized 1).
+	self assert: (self call: #authorize: of: #journal with: #(7) token: 2 on: loop) equals: #(#authorized 1) asArray.
 	self assert: (self call: #deliver: of: #recipient with: { 7. self instruction: 1. #(1 5 0) } token: 3 on: loop) first equals: #created.
-	self assert: (self call: #report:attempt:outcome:evidence: of: #journal with: { 7. 1. #created. #[5] } token: 4 on: loop) equals: #(#resolved).
+	self assert: (self call: #report:attempt:outcome:evidence: of: #journal with: { 7. 1. #created. #[5] } token: 4 on: loop) equals: #(#resolved) asArray.
 	self assert: (self call: #acknowledge: of: #journal with: #(7) token: 5 on: loop) first equals: #acknowledged.
 	self assert: (self call: #lookup: of: #journal with: #(7) token: 6 on: loop) first equals: #acknowledged.
 	self assert: records size equals: 6.
-	self assert: (loop notes collect: [ :each | each at: 4 ]) asArray equals: #(#register: #authorize: #deliver: #report:attempt:outcome:evidence: #acknowledge: #lookup:).
-	self assert: (loop notes collect: [ :each | each at: 3 ]) asArray equals: #(#journal #journal #recipient #journal #journal #journal).
+	self assert: (loop notes collect: [ :each | each at: 4 ]) asArray equals: #(#register: #authorize: #deliver: #report:attempt:outcome:evidence: #acknowledge: #lookup:) asArray.
+	self assert: (loop notes collect: [ :each | each at: 3 ]) asArray equals: #(#journal #journal #recipient #journal #journal #journal) asArray.
 	self assert: (loop notes allSatisfy: [ :each | (each at: 2) = 7 and: [ each first isInteger ] ]).
-	self assert: (loop notes at: 2) last equals: #(#authorized 1).
+	self assert: (loop notes at: 2) last equals: #(#authorized 1) asArray.
 	self assert: loop recipient orderCount equals: 1
 ]
 
@@ -99,7 +99,7 @@ TesseraJournalLoopTest >> testTheNotesAreAnsweredAPageAtATime [
 	self assert: (first at: 2) size equals: TesseraJournalWire notesPerAnswer.
 	self assert: (first at: 3).
 	rest := TesseraJournalWire answerFrom: (loop answerTo: (TesseraJournalWire notesRequest: 65)).
-	self assert: ((rest at: 2) collect: [ :each | (each at: 5) first ]) asArray equals: #(65 66 67 68 69 70).
+	self assert: ((rest at: 2) collect: [ :each | (each at: 5) first ]) asArray equals: #(65 66 67 68 69 70) asArray.
 	self deny: (rest at: 3).
 	past := TesseraJournalWire answerFrom: (loop answerTo: (TesseraJournalWire notesRequest: 71)).
 	self assert: (past at: 2) isEmpty.

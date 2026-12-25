@@ -1,4 +1,4 @@
-"I map ManyTalk's values onto TESSERA's values of edition 17, R2, and back, class side only and pure: nil, false, true and an Integer (of magnitude below 2^4096) are themselves; a Float is itself, the port's float type (T12); a Character is [1, codePoint]; a String [2, its UTF-8 bytes] and a Symbol [3, its UTF-8 bytes]; a ByteArray [4, bytes]; an Array a tuple [5, [value, ...]], answered back read-only, as R2 materializes a tuple frozen; the reference values TesseraStoredReference, TesseraQualifiedReference and TesseraVersionReference and a TesseraBlockValue their structures [6, oid], [7, timeline, oid], [8, timeline, oid, revision] and [9, codeIdentity, inputs]. Anything else has no form in R2 yet: the port's edition adds data types as they are needed (T6). A structure that names no kind, or a kind with the wrong fields, is refused with TesseraEncodingError. Edition 17's String is a byte string; mine are UTF-8, so bytes that are not UTF-8 are refused as a String."
+"I map ManyTalk's values onto TESSERA's values of edition 17, R2, and back, class side only and pure: nil, false, true and an Integer (of magnitude below 2^4096) are themselves; a Float is itself, the port's float type (T12); a Character is [1, codePoint]; a String [2, its UTF-8 bytes] and a Symbol [3, its UTF-8 bytes]; a ByteArray [4, bytes]; an Array a tuple [5, [value, ...]], answered back read-only, as R2 materializes a tuple frozen; a LiteralArray, the value that an array literal is, [64, [value, ...]], a kind of the port's edition (section 7; T74), answered back as itself; the reference values TesseraStoredReference, TesseraQualifiedReference and TesseraVersionReference and a TesseraBlockValue their structures [6, oid], [7, timeline, oid], [8, timeline, oid, revision] and [9, codeIdentity, inputs]. Anything else has no form in R2 yet: the port's edition adds data types as they are needed (T6). A structure that names no kind, or a kind with the wrong fields, is refused with TesseraEncodingError. Edition 17's String is a byte string; mine are UTF-8, so bytes that are not UTF-8 are refused as a String."
 Class {
 	#name : #TesseraValues,
 	#superclass : #ValueObject,
@@ -38,6 +38,16 @@ TesseraValues class >> field: anIndex of: aStructure size: aSize [
 	^ aStructure at: anIndex
 ]
 
+{ #category : #decoding }
+TesseraValues class >> literalOf: aStructure [
+	"The array literal of kind 64 (edition.md, section 7): its elements are what a literal may hold — a tuple, a reference or a block among them is refused."
+	| structures elements |
+	structures := self field: 2 of: aStructure size: 2.
+	structures isArray ifFalse: [ ^ self refuse: 'an array literal without an array' ].
+	elements := (structures collect: [ :each | self valueOf: each ]) asArray.
+	^ [ LiteralArray withAll: elements ] on: ValueConstructionError do: [ :e | e return: (self refuse: 'an array literal that holds what no literal may') ]
+]
+
 { #category : #errors }
 TesseraValues class >> refuse: aString [
 	^ TesseraEncodingError new signal: 'R2 refuses: ' , aString
@@ -66,6 +76,7 @@ TesseraValues class >> structureOf: aValue [
 	aValue isSymbol ifTrue: [ ^ { 3. aValue utf8Encoded } ].
 	aValue isString ifTrue: [ ^ { 2. aValue utf8Encoded } ].
 	aValue class == ByteArray ifTrue: [ ^ { 4. aValue } ].
+	aValue class == LiteralArray ifTrue: [ ^ { 64. (aValue collect: [ :each | self structureOf: each ]) } ].
 	aValue isArray ifTrue: [ ^ { 5. (aValue collect: [ :each | self structureOf: each ]) asArray } ].
 	(aValue respondsTo: #tesseraStructure) ifTrue: [ ^ aValue tesseraStructure ].
 	^ self refuse: 'no form in R2 for a ' , aValue class name
@@ -109,8 +120,9 @@ TesseraValues class >> valueOf: aStructure [
 
 { #category : #decoding }
 TesseraValues class >> valueOfKind: aKind structure: aStructure [
-	"Kind 9, a block by its code identity with its captured inputs; any other kind is refused."
+	"Kind 9, a block by its code identity with its captured inputs, and 64, the port's array literal; any other kind is refused."
 	| inputs |
+	aKind = 64 ifTrue: [ ^ self literalOf: aStructure ].
 	aKind = 9 ifFalse: [ ^ self refuse: 'no value kind ' , aKind printString ].
 	inputs := self field: 3 of: aStructure size: 3.
 	inputs isArray ifFalse: [ ^ self refuse: 'a block without an array of inputs' ].

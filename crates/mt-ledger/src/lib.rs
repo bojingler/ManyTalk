@@ -73,6 +73,9 @@
 //!   transaction-compatible operations use: serial readiness, the owner's establishments in
 //!   logical order and the members' settlement after them (ADR-020 D, H.2–H.3, J.1). The ledger
 //!   still keeps no attempt record (ADR-019 B.3).
+//! - Offer channels (ADR-041 I, §19.12.8–19.12.10; module `offers`): the pending offers of
+//!   supervised children, their one ending and the closing of a channel, under a lock of their own
+//!   that is the last in the lock order.
 //!
 //! # Invariants maintained
 //!
@@ -92,6 +95,7 @@
 
 mod actors;
 mod leases;
+mod offers;
 mod scopes;
 
 use std::cell::Cell;
@@ -103,7 +107,8 @@ use std::sync::{Arc, Mutex, MutexGuard};
 
 use mt_core::{ActorId, ChildIdx, EndpointIdx, ErrorCategory, ObjectId, Oop, Pid, PoolId};
 pub use mt_core::{
-    AllocationClass, FaultOperation, InjectionPoint, LeaseIdx, NoAllocZone, ScopeIdx,
+    AllocationClass, ChannelIdx, FaultOperation, InjectionPoint, LeaseIdx, NoAllocZone, OfferIdx,
+    ScopeIdx,
 };
 
 use actors::ActorTable;
@@ -115,6 +120,9 @@ pub use actors::{
 pub use leases::{
     GrantClass, Holder, Issuer, LeaseInfo, LeaseInit, LeaseKind, LeaseRecord, LeaseState,
     ReturnStep,
+};
+pub use offers::{
+    Answer, Closing, EndedOffer, EndedOffers, OfferInit, OfferState, PendingOffer, Posting, Refusal,
 };
 pub use scopes::{
     AGGREGATE_ENTRIES, Aggregate, CancelInfo, CancelSource, DefaultAllocation, DerivedCancel,
@@ -273,6 +281,44 @@ pub fn check(
     #[cfg(not(feature = "fault-injection"))]
     let _ = (point, class, operation);
     Ok(())
+}
+
+/// The process whose transfer has rolled a scope back and has not been performed yet
+/// ([`set_transferring`]).
+#[cfg(feature = "fault-injection")]
+static TRANSFERRING: Mutex<Option<u64>> = Mutex::new(None);
+
+/// Records that the transfer of `pid` out of a transaction has made its first rollback, or with
+/// `false` that it has arrived where it leads (§18.5; ADR-040 F.3). A no-op without the
+/// `fault-injection` feature, and with it only while a governor is installed, so that one test's
+/// transfer is followed and no other's.
+pub fn set_transferring(pid: u64, transferring: bool) {
+    #[cfg(feature = "fault-injection")]
+    {
+        let mut current = TRANSFERRING.lock().unwrap_or_else(PoisonError::into_inner);
+        if transferring && governor().is_some() {
+            *current = Some(pid);
+        } else if *current == Some(pid) {
+            *current = None;
+        }
+    }
+    #[cfg(not(feature = "fault-injection"))]
+    let _ = (pid, transferring);
+}
+
+/// Asks before an allocation of `pid`, whatever makes it, whether it falls between the two events
+/// of [`set_transferring`] and must fail there ([`FaultOperation::TransferPerform`]).
+#[cfg(feature = "fault-injection")]
+pub fn check_transferring(pid: u64) -> Result<(), InjectedFailure> {
+    let current = *TRANSFERRING.lock().unwrap_or_else(PoisonError::into_inner);
+    if current != Some(pid) {
+        return Ok(());
+    }
+    check(
+        InjectionPoint::DuringFailureEncoding,
+        AllocationClass::Application,
+        FaultOperation::TransferPerform,
+    )
 }
 
 /// Fails the `nth` matching step (1-based) of one class at one point, during one operation (or
@@ -544,6 +590,9 @@ pub mod flags {
     /// first observation materialises as a typed `ResourceExhausted` description, in the
     /// observer's context (`Interpreter::exhaustion_description`).
     pub const OUT_OF_MEMORY: u8 = 8;
+    /// The failing process or transaction offered restarts, and the offer could not be described
+    /// (§19.12.15, §27.6.4; ADR-041 H.3): the record says that it is missing.
+    pub const OFFER_OMITTED: u8 = 16;
 }
 
 /// The no-allocation failure record of §27.6.4 (ADR-011 C.3): 24 bytes, no references.
@@ -881,6 +930,10 @@ pub struct ChildRecord {
     pub position: u32,
     /// The next record of a scope's fork chain (ADR-018 E.2).
     pub settle_next: Option<ChildIdx>,
+    /// The channel on which the child may offer restarts to its supervising process (§19.12.8;
+    /// ADR-041 I.1): its own for a supervised future or task, its scope's for a supervised fork,
+    /// `None` for an unsupervised child. Set by [`Ledger::supervise_child`].
+    pub channel: Option<ChannelIdx>,
     /// The actor this record is a message of (ADR-017 A.2): the init message, a one-way send
     /// or a request; `None` for an independent child.
     pub actor: Option<ActorId>,
@@ -1030,6 +1083,11 @@ pub struct EndpointRecord {
     /// record no longer waits for it (§4.20.4) and the side that makes the endpoint terminal
     /// frees it (slice WS-K11). `producer` stays, so the endpoint stays bound (ADR-011 C.6).
     pub producer_settled: bool,
+    /// The offer channel of a supervised producer (§19.12.12; ADR-041 K), which is the producer's
+    /// child record's: it goes with that record, and a stale index has no effect. Here, because the
+    /// abandonment of a `Pending` endpoint closes it under the endpoints' lock, before which no child
+    /// record may be read.
+    pub channel: Option<ChannelIdx>,
     /// The transfer unit in escrow (`mt_authority::UnitId` as a raw id).
     pub unit: Option<u32>,
     /// The unit's region (`mt_authority::RegionId` as a raw id).
@@ -1755,6 +1813,10 @@ pub struct LedgerCounts {
     pub leases_capacity: u32,
     /// Lease capacity reserved but not accepted.
     pub reserved_leases: u32,
+    /// Offer channels of supervised children and operations (ADR-041 I.1).
+    pub offer_channels: u32,
+    /// Offers reserved, pending or ended and not yet read by their processes (ADR-041 I.1).
+    pub offers: u32,
 }
 
 /// The admission ledger (ADR-011 C.3, G).
@@ -1786,6 +1848,12 @@ pub struct Ledger {
     committed_scopes: AtomicU32,
     /// The scope records (ADR-018 E.2; module `scopes`).
     scopes: Mutex<scopes::ScopeSlab>,
+    /// The offer channels and the posted offers (ADR-041 I; module `offers`): the last lock in the
+    /// lock order.
+    offers: Mutex<offers::OfferTable>,
+    /// The supervising processes of the live channels by bucket of pids: a process that supervised
+    /// nothing terminates without the offers' lock.
+    offer_supervisors: leases::HolderFilter,
     attempts: Mutex<AttemptLog>,
     /// Whether [`Ledger::check`] logs attempts (the `fault-injection` build, or a test).
     attempt_logging: AtomicBool,
@@ -1826,6 +1894,8 @@ impl Ledger {
             committed_leases: AtomicU32::new(0),
             committed_scopes: AtomicU32::new(0),
             scopes: Mutex::new(scopes::ScopeSlab::default()),
+            offers: Mutex::new(offers::OfferTable::default()),
+            offer_supervisors: leases::HolderFilter::default(),
             attempts: Mutex::new(AttemptLog {
                 entries: Vec::with_capacity(ATTEMPT_LOG_LIMIT),
                 next: 0,
@@ -1844,6 +1914,7 @@ impl Ledger {
         drop(lock(&ledger.endpoints));
         drop(lock(&ledger.scopes));
         drop(lock(&ledger.leases));
+        drop(lock(&ledger.offers));
         drop(lock(&ledger.attempts));
         ledger
     }
@@ -2079,6 +2150,7 @@ impl Ledger {
             scope: None,
             position: 0,
             settle_next: None,
+            channel: None,
             actor: init.actor,
         };
         let shard = reservation.shard;
@@ -2112,6 +2184,7 @@ impl Ledger {
             recipient: init.recipient,
             producer: None,
             producer_settled: false,
+            channel: None,
             unit: None,
             region: None,
             root: Oop::NULL,
@@ -2202,15 +2275,37 @@ impl Ledger {
         });
     }
 
+    /// Connects child `idx`, accepted and not yet scheduled, to `channel`: it is supervised
+    /// (§19.12.8). Without effect on a stale index.
+    pub fn supervise_child(&self, idx: ChildIdx, channel: ChannelIdx) {
+        self.with_child_mut(idx, |r| r.channel = Some(channel));
+    }
+
+    /// The channel of child `idx`; `None` for an unsupervised child and a stale index.
+    pub fn channel_of(&self, idx: ChildIdx) -> Option<ChannelIdx> {
+        self.with_child(idx, |r| r.channel).flatten()
+    }
+
+    /// Records a request for the cancellation of the child of `r`, under its shard's lock, and then
+    /// ends its pending offer (ADR-041 I.3): no answer is accepted after a request. The caller
+    /// wakes the process afterwards; woken before, it would find its offer pending and park again.
+    fn request_of(&self, r: &ChildRecord) {
+        r.cancel_recorded.store(true, Ordering::Release);
+        r.requested.store(true, Ordering::Release);
+        if let Some(channel) = r.channel {
+            self.withdraw_offer_of(channel, r.pid);
+        }
+    }
+
     /// `Task >> cancel` / `CancellationCapability >> cancel` (B.4): sets the shared request
-    /// word; the caller wakes the pid so the request is delivered at its park.
+    /// word and ends the child's pending offer; the caller wakes the pid so the request is
+    /// delivered at its park.
     pub fn request_cancel(&self, idx: ChildIdx) -> CancelOutcome {
         self.with_child(idx, |r| {
             if r.state() == ChildState::Terminal {
                 return CancelOutcome::NoOpTerminal;
             }
-            r.cancel_recorded.store(true, Ordering::Release);
-            r.requested.store(true, Ordering::Release);
+            self.request_of(r);
             CancelOutcome::Requested(r.pid)
         })
         .unwrap_or(CancelOutcome::NoOpTerminal)
@@ -2225,8 +2320,7 @@ impl Ledger {
         for shard in self.children.iter() {
             lock(shard).slab.sweep(|_, _, r| {
                 if r.pid >= first && r.actor.is_none() && r.state() != ChildState::Terminal {
-                    r.cancel_recorded.store(true, Ordering::Release);
-                    r.requested.store(true, Ordering::Release);
+                    self.request_of(r);
                     pids.push(r.pid);
                 }
                 false
@@ -2252,8 +2346,7 @@ impl Ledger {
                     && r.actor.is_none()
                     && r.state() != ChildState::Terminal
                 {
-                    r.cancel_recorded.store(true, Ordering::Release);
-                    r.requested.store(true, Ordering::Release);
+                    self.request_of(r);
                     pids.push(r.pid);
                 }
                 false
@@ -2270,9 +2363,17 @@ impl Ledger {
     /// Settlement (ADR-011 C.3, §27.6.8): writes the outcome once, hands the handle, the
     /// outcome and the record's pid to `publish` (which writes `STATE`, `OUTCOME` and, for a
     /// packed minimal record, `ORIGIN` into the handle — the pid is the origin of a packed
-    /// cancellation, ADR-018 A.1), drains the waiters through `wake`, frees the record.
+    /// cancellation, ADR-018 A.1), drains the waiters through `wake`, frees the record and with it
+    /// the offer channel of a supervised future or task (§19.12.10).
     /// Allocation-free: the whole call runs inside a [`NoAllocZone`]. Answers `false` for a stale
     /// index (already settled).
+    ///
+    /// A task scope's fork that failed or was cancelled is published only once its scope carries
+    /// the scope-cancellation condition (§10.5; ADR-018 D.3 as amended;
+    /// [`cancel_for_member`](Self::cancel_for_member)): asserted here, in builds with debug
+    /// assertions, for every such settlement. The record shares the scope's word
+    /// ([`accept_fork`](Self::accept_fork)), so the look takes no lock of the scope's, which comes
+    /// before this shard's (D.1).
     pub fn settle_child(
         &self,
         idx: ChildIdx,
@@ -2280,6 +2381,15 @@ impl Ledger {
         publish: impl FnOnce(Oop, &Settled, Pid),
         wake: impl FnOnce(&mut WaitList),
     ) -> bool {
+        // Before the zone and the shard's lock: a panic allocates its message.
+        debug_assert!(
+            matches!(outcome, Settled::Succeeded(_))
+                || self.with_child(idx, |r| {
+                    r.scope.is_none() || r.requested.load(Ordering::Acquire)
+                }) != Some(false),
+            "the outcome of a fork that did not succeed is published before its scope carries the \
+             scope-cancellation condition (§10.5; ADR-018 D.3)"
+        );
         let _zone = NoAllocZone::enter();
         let (mut children, local) = self.child_shard(idx.slot);
         let Some(record) = children.slab.get_mut(local, idx.generation) else {
@@ -2291,12 +2401,17 @@ impl Ledger {
         record.outcome.write(&outcome);
         publish(record.handle, &outcome, record.pid);
         let mut waiters = std::mem::take(&mut record.waiters);
+        // A fork's channel is its scope's, and goes with it.
+        let channel = record.channel.filter(|_| record.scope.is_none());
         record
             .state
             .store(ChildState::Terminal as u8, Ordering::Release);
         children.slab.remove(local, idx.generation);
         drop(children);
         self.committed_children.fetch_sub(1, Ordering::AcqRel);
+        if let Some(channel) = channel {
+            self.free_channel(channel);
+        }
         wake(&mut waiters);
         true
     }
@@ -2313,12 +2428,18 @@ impl Ledger {
     /// [`settle_endpoint`](Self::settle_endpoint)). Allocation-free; runs inside a
     /// [`NoAllocZone`].
     ///
+    /// The termination has the effects of an explicit abandonment (§4.20.4, §4.20.2; ADR-041 K): the
+    /// cancellation of every producer that had not published is requested
+    /// ([`request_cancel`](Self::request_cancel)) and its pid handed to `wake`, both in the second
+    /// pass below, with no ledger lock held. The endpoint is `Abandoned` before its producer can
+    /// notice the request, and nothing here waits for a producer.
+    ///
     /// ADR-018 D.1's lock order (actor → scope → child shard → lease → endpoint; slice WS-K12,
     /// ADR-028 O.4 item 1): `producer_settled` — the executor's reads a child shard — never runs
     /// under the slab lock. The sweep decides what the records say alone and keeps those bound
     /// to a producer that has not taken its endpoint step; only if it kept one does a second
-    /// pass ask `producer_settled` about them with no ledger lock held, a batch of at most
-    /// sixteen at a time, and free, under the lock again, each whose producer has
+    /// pass request the cancellations and ask `producer_settled` with no ledger lock held, a batch
+    /// of at most sixteen at a time, and free, under the lock again, each whose producer has
     /// settled and whose record is still the one it read. A producer that takes its step
     /// between the two passes finds the record terminal and frees it itself, and the second
     /// pass then finds a stale index: the record is freed exactly once.
@@ -2327,6 +2448,7 @@ impl Ledger {
         pid: Pid,
         producer_settled: impl Fn(ChildIdx) -> bool,
         mut on_abandoned: impl FnMut(&mut EndpointRecord, bool),
+        mut wake: impl FnMut(Pid),
     ) -> usize {
         let _zone = NoAllocZone::enter();
         // No endpoint record lives or is reserved, or none names `pid` (its bucket counts none):
@@ -2350,6 +2472,11 @@ impl Ledger {
                         record
                             .state
                             .store(EndpointState::Abandoned as u8, Ordering::Release);
+                        // §19.12.12: no state shows an abandoned endpoint with a pending offer. The
+                        // second pass requests the cancellation, which wakes the producer.
+                        if let Some(channel) = record.channel.filter(|_| !was_ready) {
+                            drop(self.close_channel(channel, Closing::Withdraw));
+                        }
                         abandoned += 1;
                         on_abandoned(record, was_ready);
                     }
@@ -2367,7 +2494,7 @@ impl Ledger {
             });
         }
         if waiting > 0 {
-            self.free_endpoints_whose_producers_settled(pid, &producer_settled);
+            self.cancel_or_free_after_producers(pid, &producer_settled, &mut wake);
         }
         abandoned
     }
@@ -2375,18 +2502,26 @@ impl Ledger {
     /// The termination sweep's second pass ([`abandon_endpoints_of`](Self::abandon_endpoints_of);
     /// ADR-018 D.1, slice WS-K12): the terminal records of `pid` still bound to a producer that
     /// has not taken its endpoint step are read under the slab lock in batches of
-    /// `PRODUCER_BATCH`, `producer_settled` is asked about each batch with the lock released,
-    /// and each record whose producer has settled is freed under the lock again if it is still
-    /// the record read — same generation, same producer, still waiting. Allocation-free: the
-    /// batch lives on the stack.
-    fn free_endpoints_whose_producers_settled(
+    /// `PRODUCER_BATCH`. With the lock released, the producers of a batch whose endpoints were
+    /// abandoned before a publication are asked to cancel, the word first and then `wake`
+    /// (§4.20.4, §4.20.2; ADR-041 K), and `producer_settled` is asked about every one. Each record
+    /// whose producer has settled is freed under the lock again if it is still the record read —
+    /// same generation, same producer, still waiting. Allocation-free: the batch lives on the
+    /// stack.
+    ///
+    /// A record that names a region was published: its producer is past its offer and is not asked
+    /// (a hold right after the publication shows such a record). Nor is the producer of a claimed
+    /// endpoint. One whose endpoint the process had abandoned itself is asked a second time, which
+    /// changes nothing (§8.4).
+    fn cancel_or_free_after_producers(
         &self,
         pid: Pid,
         producer_settled: &impl Fn(ChildIdx) -> bool,
+        wake: &mut impl FnMut(Pid),
     ) {
         let mut from = 0u32;
         loop {
-            let mut batch = [None::<(u32, u32, ChildIdx)>; PRODUCER_BATCH];
+            let mut batch = [None::<(u32, u32, ChildIdx, bool)>; PRODUCER_BATCH];
             let mut taken = 0;
             let mut next = None;
             {
@@ -2408,22 +2543,29 @@ impl Ledger {
                         next = Some(slot);
                         break;
                     }
-                    batch[taken] = Some((slot, generation, producer));
+                    let unpublished =
+                        record.state() == EndpointState::Abandoned && record.region.is_none();
+                    batch[taken] = Some((slot, generation, producer, unpublished));
                     taken += 1;
                 }
             }
-            // The producers, read with no ledger lock held (D.1: a child shard before the
-            // endpoints).
+            // The producers, asked and read with no ledger lock held (D.1: a child shard before
+            // the endpoints). A producer that settled meanwhile is a stale index: a no-op.
             let mut settled = [false; PRODUCER_BATCH];
             for (answer, entry) in settled.iter_mut().zip(&batch) {
-                if let Some((_, _, producer)) = *entry {
+                if let Some((_, _, producer, unpublished)) = *entry {
+                    if unpublished
+                        && let CancelOutcome::Requested(producer) = self.request_cancel(producer)
+                    {
+                        wake(producer);
+                    }
                     *answer = producer_settled(producer);
                 }
             }
             if settled.contains(&true) {
                 let mut endpoints = lock(&self.endpoints);
                 for (entry, _) in batch.iter().zip(settled).filter(|(_, settled)| *settled) {
-                    let Some((slot, generation, producer)) = *entry else {
+                    let Some((slot, generation, producer, _)) = *entry else {
                         continue;
                     };
                     let still_waiting = endpoints
@@ -2459,14 +2601,36 @@ impl Ledger {
         .unwrap_or(false)
     }
 
+    /// [`push_endpoint_waiter`](Self::push_endpoint_waiter) of a process that may be on the list
+    /// already: a wait that a posted offer ended leaves it there.
+    pub fn push_endpoint_waiter_once(&self, idx: EndpointIdx, pid: Pid) -> bool {
+        self.with_endpoint_mut(idx, |r| {
+            if r.state() != EndpointState::Pending {
+                return false;
+            }
+            if !r.waiters.as_slice().contains(&pid) {
+                r.waiters.push(pid);
+            }
+            true
+        })
+        .unwrap_or(false)
+    }
+
     /// Binds producer `child` to endpoint `idx` (one producer per endpoint, ADR-011 C.6): `true`
-    /// when the endpoint was `Pending` and unbound, `false` otherwise or for a stale index.
-    pub fn bind_producer(&self, idx: EndpointIdx, child: ChildIdx) -> bool {
+    /// when the endpoint was `Pending` and unbound, `false` otherwise or for a stale index. `channel`
+    /// is the offer channel of a supervised producer (§19.12.12).
+    pub fn bind_producer(
+        &self,
+        idx: EndpointIdx,
+        child: ChildIdx,
+        channel: Option<ChannelIdx>,
+    ) -> bool {
         self.with_endpoint_mut(idx, |r| {
             if r.state() != EndpointState::Pending || r.producer.is_some() {
                 return false;
             }
             r.producer = Some(child);
+            r.channel = channel;
             true
         })
         .unwrap_or(false)
@@ -2616,6 +2780,7 @@ impl Ledger {
             let table = lock(&self.leases);
             (table.slab.len() as u32, table.reserved)
         };
+        let (offer_channels, offers) = self.offer_counts();
         let endpoints = lock(&self.endpoints);
         let count_state =
             |s: EndpointState| endpoints.iter().filter(|e| e.state() == s).count() as u32;
@@ -2634,6 +2799,8 @@ impl Ledger {
             leases,
             leases_capacity: self.capacities.leases,
             reserved_leases,
+            offer_channels: offer_channels as u32,
+            offers: offers as u32,
         }
     }
 
@@ -2664,6 +2831,7 @@ impl Ledger {
         for record in lock(&self.leases).slab.iter_mut() {
             record.trace(visitor);
         }
+        lock(&self.offers).trace(visitor);
         self.trace_actors(visitor, ephemerons);
     }
 }
@@ -3038,7 +3206,7 @@ mod tests {
             !ledger.endpoint_recipients.may_hold(member),
             "another bucket"
         );
-        let abandon = |pid| ledger.abandon_endpoints_of(pid, |_| true, |_, _| {});
+        let abandon = |pid| ledger.abandon_endpoints_of(pid, |_| true, |_, _| {}, |_| {});
         assert_eq!(walk_steps(|| assert_eq!(abandon(member), 0)), 0);
         assert_eq!(walk_steps(|| assert_eq!(abandon(owner), 1000)), 1000);
         assert_eq!(ledger.counts().endpoints, 0);
@@ -3385,6 +3553,68 @@ mod tests {
     }
 
     #[test]
+    fn a_request_for_one_child_ends_its_offer_and_no_other() {
+        // ADR-041 I.3 (F-34.3-684, F-34.3-738): the request of a task or a capability and the two
+        // clean-ups of a host. The offer has ended when the caller learns whom to wake.
+        type Request = fn(&Ledger, ChildIdx) -> Vec<Pid>;
+        let requests: [Request; 3] = [
+            |ledger, child| match ledger.request_cancel(child) {
+                CancelOutcome::Requested(pid) => vec![pid],
+                CancelOutcome::NoOpTerminal => Vec::new(),
+            },
+            |ledger, _| ledger.request_cancel_since(Pid(5)),
+            |ledger, _| ledger.request_cancel_descendants(Pid(2)),
+        ];
+        for request in requests {
+            for (in_cleanup, state) in [
+                (false, OfferState::Withdrawn),
+                (true, OfferState::Abandoned),
+            ] {
+                let ledger = Ledger::default();
+                let mut r = ledger
+                    .reserve(Plan {
+                        children: 2,
+                        ..Plan::default()
+                    })
+                    .unwrap();
+                let post = |pid: u64, child: ChildIdx| {
+                    let channel = ledger.open_channel(Pid(1));
+                    ledger.supervise_child(child, channel);
+                    assert_eq!(ledger.channel_of(child), Some(channel));
+                    let word = (ledger.with_child(child, |r| Arc::clone(&r.requested))).unwrap();
+                    let offer = (ledger.reserve_offer(channel, &word, in_cleanup)).unwrap();
+                    let init = OfferInit {
+                        process: Pid(pid),
+                        in_cleanup,
+                        description: Oop::NULL,
+                    };
+                    let posting = ledger.post_offer(channel, offer, init, &word);
+                    assert_eq!(posting, Posting::Posted { wake: None });
+                    offer
+                };
+                let other = ledger.accept_child(&mut r, init(4, 40));
+                let child = ledger.accept_child(
+                    &mut r,
+                    ChildInit {
+                        origin: Pid(2),
+                        ..init(5, 50)
+                    },
+                );
+                let (others, offer) = (post(4, other), post(5, child));
+                assert_eq!(request(&ledger, child), [Pid(5)]);
+                assert_eq!(ledger.offer_state(offer), Some(state));
+                assert_eq!(ledger.offer_state(others), Some(OfferState::Pending));
+                // The child ends, and its channel with it.
+                assert!(ledger.take_ended_offer(offer).is_some());
+                let outcome = Settled::Cancelled(Oop::NULL);
+                assert!(ledger.settle_child(child, outcome, |_, _, _| {}, |_| {}));
+                assert_eq!(ledger.offer_counts(), (1, 1));
+                assert_eq!(ledger.channel_of(child), None);
+            }
+        }
+    }
+
+    #[test]
     fn endpoints_are_accepted_abandoned_by_termination_and_freed() {
         let ledger = Ledger::default();
         let mut r = ledger
@@ -3436,12 +3666,12 @@ mod tests {
         // terminal already. Both have a live producer bound, so both records stay (a late
         // offer must still find `Abandoned`); the callback sees `a` once, not ready.
         let producer = ChildIdx::new(5, 1);
-        assert!(ledger.bind_producer(a, producer));
+        assert!(ledger.bind_producer(a, producer, None));
         assert!(
-            !ledger.bind_producer(a, producer),
+            !ledger.bind_producer(a, producer, None),
             "one producer per endpoint"
         );
-        assert!(!ledger.bind_producer(b, producer), "b is not pending");
+        assert!(!ledger.bind_producer(b, producer, None), "b is not pending");
         ledger.with_endpoint_mut(b, |e| e.producer = Some(producer));
         let mut seen = Vec::new();
         assert_eq!(
@@ -3449,6 +3679,7 @@ mod tests {
                 Pid(2),
                 |_| false,
                 |record, was_ready| seen.push((record.state(), was_ready)),
+                |_| panic!("no child record behind the producer"),
             ),
             1,
             "pending a; claimed b stays"
@@ -3466,7 +3697,12 @@ mod tests {
         assert_eq!(ledger.counts().endpoints, 3);
         // Once the producer has settled, the terminal records of the dead recipient go.
         assert_eq!(
-            ledger.abandon_endpoints_of(Pid(2), |_| true, |_, _| panic!("nothing to abandon")),
+            ledger.abandon_endpoints_of(
+                Pid(2),
+                |_| true,
+                |_, _| panic!("nothing to abandon"),
+                |_| panic!("nobody to ask"),
+            ),
             0
         );
         assert!(!ledger.free_endpoint(a), "already freed");
@@ -3512,7 +3748,7 @@ mod tests {
                 ..init(producer.0, 1)
             },
         );
-        assert!(ledger.bind_producer(endpoint, child));
+        assert!(ledger.bind_producer(endpoint, child, None));
         (endpoint, child)
     }
 
@@ -3537,7 +3773,7 @@ mod tests {
     /// The recipient's termination as the executor sweeps it (§4.20.4): the producer has settled
     /// once its child record is gone.
     fn terminate(ledger: &Ledger, recipient: Pid) -> usize {
-        ledger.abandon_endpoints_of(recipient, |p| !ledger.child_lives(p), |_, _| {})
+        ledger.abandon_endpoints_of(recipient, |p| !ledger.child_lives(p), |_, _| {}, |_| {})
     }
 
     #[test]
@@ -3572,6 +3808,63 @@ mod tests {
         assert_eq!(ledger.settle_endpoint(endpoint, |_| ()), None);
         assert!(ledger.free_endpoint_once_settled(endpoint));
         assert_eq!(ledger.committed_endpoints.load(Ordering::Acquire), 0);
+    }
+
+    #[test]
+    fn a_receiving_process_that_ends_withdraws_the_offer_with_the_endpoint_and_then_asks() {
+        // §19.12.12, ADR-041 K: the sweep's first pass ends the producer's offer in the event that
+        // abandons the endpoint; its second sets the word and wakes. Nothing is posted afterwards.
+        for (in_cleanup, ending) in [
+            (false, OfferState::Withdrawn),
+            (true, OfferState::Abandoned),
+        ] {
+            let (recipient, producer) = (Pid(2), Pid(3));
+            let ledger = Ledger::default();
+            let (endpoint, child) = bound_endpoint(&ledger, recipient, producer);
+            let channel = ledger.open_channel(recipient);
+            ledger.supervise_child(child, channel);
+            ledger.with_endpoint_mut(endpoint, |r| r.channel = Some(channel));
+            let word = ledger
+                .with_child(child, |r| Arc::clone(&r.requested))
+                .expect("the child lives");
+            let init = OfferInit {
+                process: producer,
+                in_cleanup,
+                description: Oop::NULL,
+            };
+            let offer =
+                (ledger.reserve_offer(channel, &word, in_cleanup)).expect("the channel is open");
+            let posting = ledger.post_offer(channel, offer, init, &word);
+            assert!(matches!(posting, Posting::Posted { .. }));
+            let woken = Cell::new(None);
+            let abandoned = ledger.abandon_endpoints_of(
+                recipient,
+                |p| !ledger.child_lives(p),
+                |record, _| {
+                    assert_eq!(record.state(), EndpointState::Abandoned);
+                    assert_eq!(ledger.offer_state(offer), Some(ending), "one event");
+                    assert!(!word.load(Ordering::Acquire), "the word follows");
+                    // A producer that arrives here is cancelled as one that waited is.
+                    let refused = if in_cleanup {
+                        Refusal::Lapsed
+                    } else {
+                        Refusal::Cancelled
+                    };
+                    let look = ledger.offer_refusal(channel, &word, in_cleanup);
+                    assert_eq!(look, Some(refused));
+                },
+                |pid| {
+                    assert!(
+                        word.load(Ordering::Acquire),
+                        "the word is there when it wakes"
+                    );
+                    woken.set(Some(pid));
+                },
+            );
+            assert_eq!((abandoned, woken.get()), (1, Some(producer)));
+            assert!(!ledger.channel_is_open(channel));
+            assert!(ledger.reserve_offer(channel, &word, in_cleanup).is_err());
+        }
     }
 
     #[test]
@@ -3735,6 +4028,7 @@ mod tests {
                 !ledger.child_lives(p)
             },
             |_, _| {},
+            |_| {},
         );
         assert_eq!(abandoned, 2, "both pending endpoints are abandoned");
         assert_eq!(
@@ -3816,7 +4110,63 @@ mod tests {
                 !ledger.child_lives(p)
             },
             |_, _| {},
+            |_| {},
         )
+    }
+
+    #[test]
+    fn a_termination_asks_every_producer_that_has_not_published_to_cancel() {
+        // §4.20.4 with §4.20.2 (ADR-041 K): the recipient's termination requests what an explicit
+        // abandonment requests, for more producers than one batch holds. Each is woken once, with
+        // its word set and its endpoint abandoned by then and no ledger lock held. A producer that
+        // is past its publication is not asked: neither the one whose unit the sweep discards nor
+        // the one whose unit was claimed, both before their endpoint step.
+        let recipient = Pid(2);
+        let ledger = Ledger::default();
+        let mut at_work = Vec::new();
+        let mut published = Vec::new();
+        for i in 0..(3 * PRODUCER_BATCH as u64 + 5) {
+            let pid = Pid(100 + i);
+            let bound = bound_endpoint(&ledger, recipient, pid);
+            if i % 11 == 4 {
+                offer(&ledger, bound.0);
+                ledger.with_endpoint_mut(bound.0, |r| {
+                    r.region = Some(9);
+                    if i % 2 == 0 {
+                        r.state
+                            .store(EndpointState::Claimed as u8, Ordering::Release);
+                    }
+                });
+                published.push(bound.1);
+            } else {
+                at_work.push((pid, bound));
+            }
+        }
+        let asked = |child| ledger.with_child(child, |r| r.requested.load(Ordering::Acquire));
+        let woken = std::cell::RefCell::new(Vec::with_capacity(at_work.len()));
+        ledger.abandon_endpoints_of(
+            recipient,
+            |p| !ledger.child_lives(p),
+            |_, _| {},
+            |pid| {
+                let &(_, (endpoint, child)) = at_work
+                    .iter()
+                    .find(|(p, _)| *p == pid)
+                    .expect("a producer at work");
+                assert_eq!(
+                    ledger.with_endpoint(endpoint, |r| r.state()),
+                    Some(EndpointState::Abandoned)
+                );
+                assert_eq!(asked(child), Some(true), "the word, then the wake");
+                woken.borrow_mut().push(pid);
+            },
+        );
+        let expected: Vec<Pid> = at_work.iter().map(|&(pid, _)| pid).collect();
+        assert_eq!(*woken.borrow(), expected);
+        assert_eq!(published.len(), 5);
+        for child in published {
+            assert_eq!(asked(child), Some(false));
+        }
     }
 
     #[test]

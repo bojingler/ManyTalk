@@ -40,7 +40,9 @@ use std::sync::Arc;
 
 use mt_authority::{AccessFault, Recipient};
 use mt_bytecode::layout::{block, method};
-use mt_core::layout::{process_object, task_object, transfer_receiver, well_known_classes};
+use mt_core::layout::{
+    future_object, process_object, task_object, transfer_receiver, well_known_classes,
+};
 use mt_core::{
     AllocationClass, ChildIdx, EndpointIdx, FaultOperation, InjectionPoint, Oop, Pid, PoolId, Tag,
 };
@@ -54,8 +56,10 @@ use mt_sched::{FrameContext, Reach, ScheduleScript};
 
 use super::blocks::{activate_safe_callable_for, allocate_safe_callable};
 use super::{PrimCall, PrimResult, authorize_reads, fault, int_arg, read_arguments};
+use crate::answer_plans::{self, ChildEntry};
 use crate::capture::{self, CaptureSite, PlanError, TemplateError};
 use crate::placeholders::global_names;
+use crate::plans;
 use crate::runtime::{rt_bytes, rt_int, rt_set_slot, rt_slot, small, symbol_is};
 use crate::{Interpreter, VmError};
 
@@ -296,7 +300,7 @@ fn script_elements(
     if oop == interp.nil || oop.is_null() {
         return Ok(Some(Vec::new()));
     }
-    if !interp.is_instance_of_well_known(heap, oop, well_known_classes::ARRAY) {
+    if !interp.is_array(heap, oop) {
         return Ok(None);
     }
     read_arguments(interp, heap, process, oop, interp.logical_len(heap, oop)).map(Some)
@@ -840,13 +844,14 @@ fn build_workers_record(
     ret(record)
 }
 
-/// `RuntimeDiagnostics class >> ledgerCounts`: a read-only Array of fifteen SmallIntegers
+/// `RuntimeDiagnostics class >> ledgerCounts`: a read-only Array of seventeen SmallIntegers
 /// `{ children. childrenCapacity. endpoints. endpointsCapacity. pendingEndpoints.
 /// readyEndpoints. abandonedEndpoints. discardedUnits. regions. sharedStorages. leases.
-/// leasesCapacity. scopes. aggregatesCapacity. temporaryFootprints }` (ADR-018 J: the last five
-/// appended in M4, so earlier indices keep their meaning; `scopes` counts the live scope records
-/// — task scopes, collections and reductions —, `temporaryFootprints` the live temporary
-/// footprints of every allocation lease, WS-A8).
+/// leasesCapacity. scopes. aggregatesCapacity. temporaryFootprints. offerChannels. offers }`
+/// (ADR-018 J: elements 11 to 15 appended in M4, so earlier indices keep their meaning; `scopes`
+/// counts the live scope records — task scopes, collections and reductions —,
+/// `temporaryFootprints` the live temporary footprints of every allocation lease, WS-A8; ADR-041
+/// I.1: the last two, the offer channels and the offers that lie in the ledger).
 pub fn ledger_counts(
     interp: &mut Interpreter,
     heap: &mut Heap,
@@ -872,6 +877,8 @@ pub fn ledger_counts(
         interp.ledger.capacities().aggregates,
         // The live temporary footprints (ADR-018 C.7, J; WS-A8).
         interp.authority.read().temporary_footprint_count() as u32,
+        counts.offer_channels,
+        counts.offers,
     ];
     let array = interp.new_array(heap, process, values.len())?;
     for (i, v) in values.iter().enumerate() {
@@ -1123,7 +1130,23 @@ pub fn child_create(
         {
             return Ok(PrimResult::Fail);
         }
-        if rt_int(heap, transfer, transfer_receiver::RECIPIENT)? != Pid(process.pid).as_small() {
+        let mine =
+            rt_int(heap, transfer, transfer_receiver::RECIPIENT)? == Pid(process.pid).as_small();
+        // §19.12.12: the supervising execution and the receiving domain are one process. What a turn
+        // receives is its actor's.
+        if (!mine || process.authority.actor.is_some())
+            && plans::supervises(interp, heap, call.arg(process, 0))
+        {
+            return interp.signal_from_primitive(
+                heap,
+                process,
+                call,
+                global_names::INVALID_ARGUMENT,
+                "a producer with an offer channel takes a transfer receiver of the process that \
+                 creates it, and none of an actor (§19.12.12)",
+            );
+        }
+        if !mine {
             return interp.signal_well_known_from_primitive(
                 heap,
                 process,
@@ -1197,28 +1220,31 @@ pub fn child_create(
             "the pid space is exhausted",
         );
     };
-    let plan = match capture::resolve_plan(interp, heap, closure, call.arg(process, 0))? {
-        Ok(plan) => plan,
-        Err(PlanError::Borrowing | PlanError::Allocating) => {
-            return interp.signal_well_known_from_primitive(
-                heap,
-                process,
-                call,
-                well_known_classes::INVALID_CAPTURE,
-                "borrowing and allocating capture plans arrive with structured execution",
-            );
-        }
-        Err(error) => {
-            let text = capture::plan_failure_text(heap, CaptureSite::Spawn, error);
-            return interp.signal_well_known_from_primitive(
-                heap,
-                process,
-                call,
-                well_known_classes::INVALID_CAPTURE,
-                &text,
-            );
-        }
-    };
+    let plan = call.arg(process, 0);
+    let plan =
+        match capture::resolve_plan(interp, heap, process, closure, plan, CaptureSite::Spawn)? {
+            Ok(plan) => plan,
+            Err(PlanError::Borrowing | PlanError::Allocating) => {
+                return interp.signal_well_known_from_primitive(
+                    heap,
+                    process,
+                    call,
+                    well_known_classes::INVALID_CAPTURE,
+                    "borrowing and allocating capture plans arrive with structured execution",
+                );
+            }
+            Err(error) => {
+                let text = capture::plan_failure_text(heap, CaptureSite::Spawn, error);
+                return interp.signal_well_known_from_primitive(
+                    heap,
+                    process,
+                    call,
+                    well_known_classes::INVALID_CAPTURE,
+                    &text,
+                );
+            }
+        };
+    let supervised = plan.supervised;
     let built = match capture::build_template(
         interp,
         heap,
@@ -1325,6 +1351,15 @@ pub fn child_create(
         };
         interp.scratch.push(handle);
         let principal = Pid(process.pid);
+        // The offers of a transfer-result producer are delivered on its receiver alone (§19.12.12).
+        if supervised && endpoint.is_none() {
+            rt_set_slot(
+                heap,
+                handle,
+                future_object::SUPERVISOR,
+                small(principal.as_small()),
+            )?;
+        }
         if controlled {
             let mut roots: [&mut dyn Roots; 1] = [process];
             let task = interp.new_task_handle(heap, &mut roots, handle, principal, priority)?;
@@ -1357,10 +1392,20 @@ pub fn child_create(
         },
     );
     drop(reservation);
+    let channel = supervised.then(|| {
+        let channel = ledger.open_channel(Pid(process.pid));
+        ledger.supervise_child(idx, channel);
+        channel
+    });
     if let Some(ep) = endpoint {
         // Checked bindable above; nothing ran in between (one acceptance, ADR-011 C.6).
-        let bound = ledger.bind_producer(ep, idx);
+        let bound = ledger.bind_producer(ep, idx, channel);
         debug_assert!(bound, "the endpoint was pending and unbound a moment ago");
+        if channel.is_some() {
+            let supervisor = small(Pid(process.pid).as_small());
+            let receiver = call.arg(process, 1);
+            rt_set_slot(heap, receiver, transfer_receiver::SUPERVISOR, supervisor)?;
+        }
     }
     interp.bind_handle_child(heap, handle, idx)?;
     if controlled {
@@ -1416,8 +1461,15 @@ pub fn child_create(
     interp.inherit_creator_bindings(heap, &mut child, process);
     let callable = interp.scratch[mark];
     child.stack.push(callable);
-    // The creator (the running process) stays rooted while the child's environment is built.
-    activate_safe_callable_for(interp, heap, &mut child, 0, Some(process))?;
+    let answering = answer_plans::answering(interp, heap, call.arg(process, 0));
+    if answering != interp.nil {
+        // §19.12.6: the child begins in the activation that carries the answer plan.
+        child.stack.push(answering);
+        interp.activate_governed(heap, &mut child, 1, ChildEntry::Body)?;
+    } else {
+        // The creator (the running process) stays rooted while the child's environment is built.
+        activate_safe_callable_for(interp, heap, &mut child, 0, Some(process))?;
+    }
     // ADR-037 G (slice WS-Y3b): what the child starts with escapes, the row a creation.
     Interpreter::local_escape_process(heap, &mut child);
     interp.sched.spawn(Box::new(child), priority, pool);

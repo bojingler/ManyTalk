@@ -84,13 +84,13 @@ TesseraLookupTest >> testAnAttemptAwaitingItsLookupWaitsWhileTheAuthorityCannotB
 	queued := self deliver: (self atSecond: #labelOf: with: { unheld } reading: { unheld } testing: #() token: 'w1' attempt: 1) toSecondGroupHome: second home.
 	self runFor: 3000.
 	self assert: (self responseOn: queued) isNil description: 'answered while the authority could not be reached'.
-	self assert: #(#awaitingPublication) equals: ((self askSecondGroupHome: second home selector: #placeHolds) collect: [ :each | each at: 6 ]) asArray.
+	self assert: #(#awaitingPublication) asArray equals: ((self askSecondGroupHome: second home selector: #placeHolds) collect: [ :each | each at: 6 ]) asArray.
 	self assert: 0 equals: self lookupsAnswered.
 	self fault: { #withholdLookups. false } asReadOnlyCopy.
 	self runFor: 1000.
 	response := self responseOn: queued.
 	self assert: response isRecordedAs: (self unpublished: #NotYetPublished oid: unheld oid home: second home position: (self readRevisionOf: response)).
-	self assert: #(#awaitingPublication #staged) equals: ((self askSecondGroupHome: second home selector: #placeHolds) collect: [ :each | each at: 6 ]) asArray.
+	self assert: #(#awaitingPublication #staged) asArray equals: ((self askSecondGroupHome: second home selector: #placeHolds) collect: [ :each | each at: 6 ]) asArray.
 	self assert: 1 equals: self lookupsAnswered
 ]
 
@@ -141,7 +141,7 @@ TesseraLookupTest >> testALookupAnsweredLateIsKeptAndStagedAgain [
 	self runFor: 3000.
 	response := self responseOn: queued.
 	self assert: (response notNil and: [ response isCommitted ]) description: 'not committed: ' , response printString.
-	self assert: #(#answerKept #staged) equals: ((self askSecondGroupHome: second home selector: #placeHolds) collect: [ :each | each at: 6 ]) asArray.
+	self assert: #(#answerKept #staged) asArray equals: ((self askSecondGroupHome: second home selector: #placeHolds) collect: [ :each | each at: 6 ]) asArray.
 	self assert: 1 equals: self lookupsAnswered
 ]
 
@@ -172,7 +172,7 @@ TesseraLookupTest >> testOnlyTheAuthorityAnswersALookup [
 	self runFor: 1200.
 	self assert: self lookupsAnswered > 1 description: 'the answer of another machine was not asked for again'.
 	self assert: (self responseOn: queued) isNil description: 'decided on the answer of a machine not in the role of identity authority'.
-	self assert: #(#awaitingPublication) equals: ((self askSecondGroupHome: second home selector: #placeHolds) collect: [ :each | each at: 6 ]) asArray.
+	self assert: #(#awaitingPublication) asArray equals: ((self askSecondGroupHome: second home selector: #placeHolds) collect: [ :each | each at: 6 ]) asArray.
 	self fault: { #lookupAnsweredBy. nil } asReadOnlyCopy.
 	self runFor: 200.
 	response := self responseOn: queued.
@@ -291,7 +291,7 @@ TesseraLookupTest >> testAnAnswerTheFloorRefusesInAPlaceIsDroppedAndAskedForAgai
 	self runFor: 150.
 	records := self answerRecordsAtA.
 	self assert: { #authority. configuration home } equals: (records collect: [ :each | each at: 2 ]) asArray.
-	self assert: #(1 1) equals: (records collect: [ :each | each at: 4 ]) asArray.
+	self assert: #(1 1) asArray equals: (records collect: [ :each | each at: 4 ]) asArray.
 	self assert: (records first at: 5) isNil description: 'a lookup gave a position'.
 	self assert: (self publicationRevisionsOf: configuration home) last equals: (records last at: 5).
 	self assert: ((self responseOn: one) isNil and: [ (self responseOn: two) isNil ]) description: 'decided before the floor rose'.
@@ -300,7 +300,7 @@ TesseraLookupTest >> testAnAnswerTheFloorRefusesInAPlaceIsDroppedAndAskedForAgai
 	self raiseFloorRevoking: (records collect: [ :each | each at: 3 ]).
 	self runFor: 150.
 	self assert: ((self responseOn: one) isNil and: [ (self responseOn: two) isNil ]) description: 'an attempt ended, or was evaluated, on a dropped answer'.
-	self assert: #(#answerDropped #answerDropped) equals: self holdsAtA.
+	self assert: #(#answerDropped #answerDropped) asArray equals: self holdsAtA.
 	afterRise := self answerRecordsAtA.
 	self assert: 3 equals: afterRise size.
 	self assert: { configuration home. 2 } equals: { afterRise last at: 2. afterRise last at: 4 }.
@@ -312,7 +312,7 @@ TesseraLookupTest >> testAnAnswerTheFloorRefusesInAPlaceIsDroppedAndAskedForAgai
 	responseTwo := self responseOn: two.
 	self assert: responseTwo isRecordedAs: (self unpublished: #NotYetPublished oid: unused oid home: configuration home position: (self publicationRevisionsOf: configuration home) last).
 	self assert: { #authority. 2 } equals: { self answerRecordsAtA last at: 2. self answerRecordsAtA last at: 4 }.
-	self assert: #(#answerDropped #answerDropped #staged #staged) equals: self holdsAtA
+	self assert: #(#answerDropped #answerDropped #staged #staged) asArray equals: self holdsAtA
 ]
 
 { #category : #tests }
@@ -327,7 +327,7 @@ TesseraLookupTest >> testAnAnswerTheFloorRefusesWhileParkedIsDroppedAndAskedForA
 	followers do: [ :each | self fault: { #slowAcks. each. 2500 } asReadOnlyCopy ].
 	waiting := self deliver: (self atSecond: #isImmutable: with: { unheld } reading: #() testing: { unheld. unused } token: 'p1' attempt: 1) toSecondGroupHome: second home.
 	self runFor: 1500.
-	self assert: #(#awaitingPublication) equals: self holdsAtA.
+	self assert: #(#awaitingPublication) asArray equals: self holdsAtA.
 	records := self answerRecordsAtA.
 	self assert: 1 equals: records size.
 	self assert: #authority equals: (records first at: 2).
@@ -335,7 +335,7 @@ TesseraLookupTest >> testAnAnswerTheFloorRefusesWhileParkedIsDroppedAndAskedForA
 	self fault: #(#renew #authority) asReadOnlyCopy.
 	self raiseFloorRevoking: { records first at: 3 }.
 	self runFor: 50.
-	self assert: #(2 1 0) equals: (self askSecondGroupHome: second home selector: #lookupReport).
+	self assert: #(2 1 0) asArray equals: (self askSecondGroupHome: second home selector: #lookupReport).
 	followers do: [ :each | self fault: { #slowAcks. each. 0 } asReadOnlyCopy ].
 	self runFor: 3000.
 	records := self answerRecordsAtA.
@@ -353,8 +353,8 @@ TesseraLookupTest >> testAnAnswerTheFloorRefusesWhileParkedIsDroppedAndAskedForA
 	response := self responseOn: waiting.
 	self assert: response isRecordedAs: (self unpublished: #NotYetPublished oid: unheld oid home: second home position: (self readRevisionOf: response)).
 	self assert: { #authority. 2 } equals: { self answerRecordsAtA last at: 2. self answerRecordsAtA last at: 4 }.
-	self assert: #(2 2 0) equals: (self askSecondGroupHome: second home selector: #requesterReport).
-	self assert: #(#awaitingPublication #staged) equals: self holdsAtA
+	self assert: #(2 2 0) asArray equals: (self askSecondGroupHome: second home selector: #requesterReport).
+	self assert: #(#awaitingPublication #staged) asArray equals: self holdsAtA
 ]
 
 { #category : #tests }
@@ -410,8 +410,8 @@ TesseraLookupTest >> ownStateFirstPublishingFirst: aBoolean [
 	aBoolean ifFalse: [ published := self publishMarkedAtA ].
 	self assert: marked oid equals: published result oid.
 	self assert: 0 equals: self lookupsAnswered.
-	self assert: #(0 0 0) equals: (self askSecondGroupHome: second home selector: #requesterReport).
-	self assert: #(0 0 0) equals: (self askSecondGroupHome: second home selector: #lookupReport).
+	self assert: #(0 0 0) asArray equals: (self askSecondGroupHome: second home selector: #requesterReport).
+	self assert: #(0 0 0) asArray equals: (self askSecondGroupHome: second home selector: #lookupReport).
 	self assert: ((self ask: #fetchLog) anySatisfy: [ :each | (each at: 2) = #fetch and: [ (each at: 5) = marked oid ] ]) not description: 'X was fetched'.
 	^ response
 ]

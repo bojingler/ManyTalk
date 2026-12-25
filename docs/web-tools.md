@@ -1367,7 +1367,7 @@ looped.
   ![The JIT: the code region and the exits to the interpreter by
   cause](images/web-tools/system-jit.png)
 
-- **Counts**: the admission ledger's fifteen counts with their capacities, the actors' counts, the
+- **Counts**: the admission ledger's seventeen counts with their capacities, the actors' counts, the
   weak references the collections cleared and, under a Level 0 form, Level 0's counts.
 
   ![Counts: the admission ledger's counts, the actors and the weak
@@ -1810,7 +1810,7 @@ front process, an evaluation running or not.
                         "families": 0, "members": 0, "byMember": {},
                         "attempts": [ { "pid": 133, "name": "attempt 1", "retries": 0,
                                         "state": "parked", "waitKind": "checkpoint",
-                                        "reads": 1, "redo": 1, "undo": 0, "grants": 0, "layers": 0,
+                                        "reads": 2, "redo": 1, "undo": 0, "grants": 0, "layers": 0,
                                         "parent": null,
                                         "position": null, "mode": null, "member": null,
                                         "outcome": null,
@@ -2165,7 +2165,8 @@ operation.*
                                                    "cancelled": false } ] },
                         "ledger": { "leases": 1, "leasesCapacity": 16384, "temporaryFootprints": 0,
                                     "scopes": 1,
-                                    "aggregatesCapacity": 4096, "regions": 31 } } }
+                                    "aggregatesCapacity": 4096, "offerChannels": 0, "offers": 0,
+                                    "regions": 31 } } }
 ```
 
 `lifecycle.regions` answers `{ kept, limit, regions }` for the regions the session keeps — every
@@ -2301,7 +2302,7 @@ for a package the registry holds without a class.
 instanceVariableNames, classVariableNames, classInstanceVariableNames, definition, retired, version
 }` (`identityHash` for a retired class) plus `fields`, `equalityKey`, `constraints` (field →
 constraint, declared ones only) and `domain` (`numeric`, `text`, …, or `nominal`) for a value class
-with a descriptor, and `escapeSchema` `{ tag, delivery, version, fields, omissions, causalLimit }`
+with a descriptor, and `escapeSchema` `{ tag, delivery, version, fields, omissions, causalLimit, resumption, summary }`
 for an exception class with one.
 
 `definition` is the Tonel class header as `code.export` renders it from the image — since slice
@@ -2474,7 +2475,9 @@ protocol }] }`:
   a literal block's `value` family and `valueWithArguments:`, and since slice WS-K90 `ifNil:`,
   `ifNotNil:`, `ifNil:ifNotNil:` and `ifNotNil:ifNil:`; `ToolSession class >> inlinedSelectors`),
   `ordinary` otherwise;
-- `note` the sentence the browser shows over the list for the first two and `null` for the third;
+- `note` the sentence the browser shows over the list for the first two and `null` for the third; for
+  the implementors of a protected selector (§1.7.4) it says that no class defines `==`, `~~`, `~=` or
+  `identityHash`, and that `=` and `hash` are methods of identity classes alone;
 - `total` is how many methods there are and `methods` at most `limit` of them (100 when absent, 1
   to 1000) from the 1-based position `from` on (1 when absent; none past the last);
 - each of `methods` is the browser's address of the method: its class, side and selector, the
@@ -2632,8 +2635,8 @@ Its error tags, each refusing before any effect:
 - `stale { epoch }` (the method changed since the page loaded it; `epoch` is the epoch of that
   change, with which a second save overwrites deliberately);
 - `refused { reason, properties }` (the refusing exception's class name and the selectors it
-  concerns: `ProtectedSemanticsError` for `=`, `==`, `hash` or `identityHash` of a value class,
-  §1.10; `TransactionEffectError` inside a transaction, §28.3; since slice WS-E8.2 `reason` `null`
+  concerns: `ProtectedSemanticsError` for `=` or `hash` of a value class, §1.10 (`==`, `~~`, `~=` and
+  `identityHash` do not compile in any class, §1.7.4); `TransactionEffectError` inside a transaction, §28.3; since slice WS-E8.2 `reason` `null`
   with `properties` `["initializeDeclaredBindings"]` for the class side's generated method, which
   the header derives, and `["retired"]` for a method of a retired version — addressed by its
   `identityHash`, or a removed class whose name the class enumeration still finds: the browser edits
@@ -2964,8 +2967,8 @@ The refusals of `code.defineClass`:
   - with `reason` `null` for the manager's own rules — a kernel package (`package`), a bound name
     without `newVersion` (`name`), the subclasses that keep a class from a new version (named as the
     properties), a header change's properties with its `classification`;
-  - or with the refusing exception's name: `ProtectedSemanticsError` for `=`, `==`, `hash` or
-    `identityHash` among a value class's methods, `BoundaryViolation` for a definition whose
+  - or with the refusing exception's name: `ProtectedSemanticsError` for `=` or `hash` among a
+    value class's methods, `BoundaryViolation` for a definition whose
     class-side `initialize` stored a fresh identity object (ADR-011 E.3, abandoned: the text adds
     that a class defined at run time holds only shareable data in its class-side bindings, C.8),
     `InvalidDeclaration` for a header the class-definition primitives refuse,
@@ -3288,7 +3291,7 @@ and `jit`, and since slice WS-M2 `methodCache` — and `Actor defaultMailboxCapa
   `lowSpaceCriticals` and `lowestRoomWords` (`RuntimeDiagnostics lowSpace`; ADR-032 E.11).
 
 `collections`, `compactions`, `copyThreads` (its `steps` as `{ threads, words, nanos }` records),
-`ledger` (the fifteen counts of `ledgerCounts` under their names), `actors` (`{ existing, reclaimed,
+`ledger` (the seventeen counts of `ledgerCounts` under their names), `actors` (`{ existing, reclaimed,
 capacity }`), `weakReferences` and `levelZero` (`null` without a Level 0 form) are those readers'
 records under their names, read generically like `diag.collections` (an element a later runtime
 appends as `field<n>`).

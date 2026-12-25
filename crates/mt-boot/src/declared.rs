@@ -15,7 +15,8 @@
 //! **into region 0** (`IMAGE_SHARED_TAG`) and stored into the binding before the class is
 //! answered — from the binding's rule:
 //!
-//! - no rule: `ProcessLocal default: nil`, `DynamicBinding default: nil`;
+//! - no rule: `ProcessLocal default: nil`, `DynamicBinding default: nil`, `WriteOnce rule: nil`,
+//!   whose read before the first store signals `UnboundBinding` (§4.9.4);
 //! - a literal rule (`7`, `#none`, `'text'`, `#(1 2)`, `nil`): the default is the literal the
 //!   generated method's literal frame holds, the very object the method would have passed;
 //! - a block rule (`local Cache := [ Dictionary new ]`): `ProcessLocal fresh:` with the
@@ -27,7 +28,7 @@
 //! - a parenthesised expression (`(Transcript)`): **refused** — the boot evaluates it once the
 //!   class's code exists, while a run-time class's facilities are built when it is defined, before
 //!   any of its code can run;
-//! - `once` (always a block rule): a `WriteOnce` exactly as `WriteOnce rule:` builds it (slice
+//! - `once` (a rule is always a block): a `WriteOnce` exactly as `WriteOnce rule:` builds it (slice
 //!   WS-C8.1, `Kernel-Shared`) — its `cell` a read-write `SharedReference` to a fresh one-cell
 //!   `SharedStorage` holding the private region-0 marker `WriteOnce unbound`, its `rule` the safe
 //!   callable of the block, which takes no argument (`InvalidArgument` there, refused here).
@@ -326,6 +327,7 @@ fn read_statement(raw: &str) -> Option<(String, ClassSideForm, Option<DeclaredRu
     let (facility, rest) = rest.split_once(' ')?;
     let (selector, argument) = rest.split_once(' ')?;
     let (form, rule) = match (facility, selector) {
+        ("WriteOnce", "rule:") if argument == "nil" => (ClassSideForm::Once, None),
         ("ProcessLocal", "fresh:") | ("WriteOnce", "rule:") => {
             let block = argument.strip_suffix(" asSafeCallable")?;
             let form = if facility == "WriteOnce" {

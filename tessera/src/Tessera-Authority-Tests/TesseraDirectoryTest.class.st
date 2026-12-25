@@ -16,8 +16,8 @@ TesseraDirectoryTest >> testAHomeIsRecordedOnceInItsGroupAtGenerationOne [
 	self assert: (directory groupOf: 7) equals: group.
 	self assert: (directory generationOf: 7) equals: 1.
 	self assert: (directory generationOf: 9) isNil.
-	self assert: directory homes asArray equals: #(7 3).
-	self assert: (directory homesOf: group) asArray equals: #(7).
+	self assert: directory homes asArray equals: #(7 3) asArray.
+	self assert: (directory homesOf: group) asArray equals: #(7) asArray.
 	self should: [ directory record: 7 group: 'group-b' utf8Encoded ] raise: TesseraDirectoryRefused.
 	self assert: (directory groupOf: 7) equals: group.
 	self assert: directory entries first asArray equals: { 7. group. 1 }

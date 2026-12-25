@@ -117,11 +117,11 @@ Example14PartialProgress >> testAFailedBuilderLeavesWhatItInstalled [
 			under: (BorrowRequest exclusive: slot) , (AllocationRequest into: region named: #growth).
 		scope join ].
 	"The collection named the failed builder's input position."
-	self assert: #(2) equals: (log at: 1).
+	self assert: #(2) asArray equals: (log at: 1).
 	self assert: 'the builder of #b fails after installing its first child' equals: (log at: 2).
 	"After the outermost return the owner finds every node that was installed: the successful
 	builders' and the failed builder's own, #b with #b1 — nothing was rolled back."
-	self assert: #(#holder #root #a #b #b1 #c) equals: holder payloads.
+	self assert: #(#holder #root #a #b #b1 #c) asArray equals: holder payloads.
 	self assert: 3 equals: (holder childAt: 1) slotCount.
 	self assert: (((holder childAt: 1) childAt: 2) childAt: 2) isNil.
 	self assert: leases equals: (RuntimeDiagnostics ledgerCounts at: 11)

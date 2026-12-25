@@ -1,17 +1,14 @@
 "Suspended and waiting shared-storage access (spec §4.11.4, §4.14.2, §4.15.6, §31; ADR-019 I.1,
-I.2, I.4; WS-A9.1, WS-A9.2). An access whose authority a live ordinary grant suspends signals
-AccessSuspended, the refinement of OwnershipError that every OwnershipError handler receives,
-and an access without authority signals OwnershipError itself (F-34.3-215's assertions). The
-waiting forms awaitAt: and awaitAt:put: are validated as at: and at:put: are and performed at once
-when nothing suspends them; under a suspending borrow they queue in the order they began waiting
-(RuntimeDiagnostics processes reports #access), and the borrow's return lets the first one
-revalidate and perform, which passes the turn on (F-34.3-216's two orders); the borrower and its
-own fork are refused at once (F-34.3-217); a waiter cancelled while it waits leaves the cell, the
-borrow and the order of the others alone (F-34.3-218); an access waits for the grants that suspend
-it and behind an earlier access only when none suspends that one either, so a holder that waits for
-what it lent on never waits for a stranger; waitChains follows a waiting access to the
-borrower and names the cycle a borrower waiting for the waiter closes (I.4). The rows' tests are
-Conformance-SharedAccess's (WS-D5); these cover their assertions until they run. Inside
+I.2, I.4; WS-A9.1, WS-A9.2), beside the rows' tests in ConformanceSuspendedAccessTest: the kinds of
+error, the order of the waiting writes, the renewed wait and the borrower's own access are tested
+there alone (F-34.3-215 to F-34.3-217, F-34.3-435). The waiting forms awaitAt: and awaitAt:put: are
+validated as at: and at:put: are and performed at once when nothing suspends them. Waiters that are
+cancelled once they have parked, the first in the queue and one behind it, leave the cell, the
+borrow and the order of the others alone; F-34.3-218's is cancelled before it parks. waitChains
+follows a waiting access to the borrower and names the cycle a borrower waiting for the waiter
+closes (I.4). An access waits for the grants that suspend it and behind an earlier access only when
+none suspends that one either (§4.14.2, 'Waiting order'), so a holder that waits for what it lent on
+never waits for a stranger. Inside
 Transaction atomic: (I.3, WS-A9.2b; §4.14.2: 'a waiting access follows the transaction's
 coordination and recovery rules'): at: and at:put: under a borrow signal AccessSuspended inside
 the attempt; the waiting forms are performed in the attempt when nothing suspends them,
@@ -52,6 +49,18 @@ AwaitAccessTest >> isProcessNamed: aString waitingOn: aKind [
 	processes rows { pid. name. band. state. waitKind. steps. pool })."
 	^ RuntimeDiagnostics processes anySatisfy: [ :row |
 		(row at: 2) = aString and: [ (row at: 4) == #waiting and: [ (row at: 5) == aKind ] ] ]
+]
+
+{ #category : #diagnostics }
+AwaitAccessTest >> stepsOfProcessNamed: aString [
+	"How many steps the live process named aString has taken, while it waits on #access; 0 while it
+	does not."
+	^ RuntimeDiagnostics processes
+		inject: 0
+		into: [ :steps :row |
+			((row at: 2) = aString and: [ (row at: 4) == #waiting and: [ (row at: 5) == #access ] ])
+				ifTrue: [ row at: 6 ]
+				ifFalse: [ steps ] ]
 ]
 
 { #category : #diagnostics }
@@ -129,59 +138,6 @@ AwaitAccessTest >> arrivalsAt: aSymbol [
 ]
 
 { #category : #tests }
-AwaitAccessTest >> testSuspendedAuthorityIsAccessSuspendedAndMissingAuthorityOwnershipError [
-	"F-34.3-215 (§4.11.4, §4.15.4–4.15.6; ADR-019 I.1): while a child holds an exclusive borrow of
-	a subregion and a read-only borrow of a shared storage, the owner's alias into the subregion
-	and a write through the manager's read-write SharedReference signal AccessSuspended — the
-	authority is present and the grants suspend it — and an on: OwnershipError do: handler
-	receives it; reads of the storage proceed. A sibling that reaches the subregion's object
-	through a footprint it borrowed has no authority there, and a write through a read-only
-	SharedReference never had any: both are OwnershipError, not AccessSuspended. After the join
-	the owner reaches both again."
-	| region data holder part held control writer log flag |
-	self assert: (AccessSuspended inheritsFrom: OwnershipError).
-	region := OwnedRegion create.
-	data := region allocateDuring: [ Array with: 1 with: 2 ].
-	holder := region allocateDuring: [ Array with: data ].
-	part := region registerSubregionContaining: (Array with: data).
-	held := region registerSubregionContaining: (Array with: holder).
-	control := SharedStorage managedSize: 1 initial: 0.
-	writer := control readWrite.
-	log := SharedStorage size: 2 initial: nil.
-	flag := SharedStorage size: 1 initial: 0.
-	TaskScope run: [ :scope |
-		scope
-			fork: [
-				log at: 1 put: #holding.
-				[ (flag at: 1) = 1 ] whileFalse: [ Processor yield ].
-				#held ]
-			under: (CapturePlan
-				snapshotting: nil
-				borrowing: { BorrowRequest exclusive: part. BorrowRequest readOnly: control footprint }
-				allocating: nil).
-		self waitUntil: [ (log at: 1) = #holding ].
-		self assert: #AccessSuspended equals: (AwaitAccessTest faultOf: [ data at: 1 ]).
-		self
-			assert: AccessSuspended
-			equals: ([ data at: 2 put: #owner. nil ] on: OwnershipError do: [ :e | e return: e class ]).
-		self assert: #AccessSuspended equals: (AwaitAccessTest faultOf: [ writer at: 1 put: 5 ]).
-		self assert: 0 equals: (writer at: 1).
-		self assert: #OwnershipError equals: (AwaitAccessTest faultOf: [ writer readOnly at: 1 put: 6 ]).
-		scope
-			fork: [ log at: 2 put: (AwaitAccessTest faultOf: [ (holder at: 1) at: 1 ]) ]
-			under: (BorrowRequest readOnly: held).
-		self waitUntil: [ (log at: 2) notNil ].
-		self assert: #OwnershipError equals: (log at: 2).
-		flag at: 1 put: 1.
-		scope join ].
-	self assert: 1 equals: (data at: 1).
-	data at: 2 put: #owner.
-	self assert: #owner equals: (data at: 2).
-	writer at: 1 put: 7.
-	self assert: 7 equals: (writer at: 1)
-]
-
-{ #category : #tests }
 AwaitAccessTest >> testTheWaitingFormsAreCheckedAndPerformedAtOnceWithoutABorrow [
 	"§4.14.2; ADR-019 I.2's first two bullets: the waiting forms are validated as at: and at:put:
 	are — a read-only reference's write OwnershipError, then the bounds (SubscriptOutOfBounds),
@@ -199,107 +155,6 @@ AwaitAccessTest >> testTheWaitingFormsAreCheckedAndPerformedAtOnceWithoutABorrow
 	self should: [ ref awaitAt: 2 put: OrderedCollection new ] raise: BoundaryViolation.
 	self assert: 5 equals: (ref at: 1).
 	self assert: 0 equals: (ref at: 2)
-]
-
-{ #category : #tests }
-AwaitAccessTest >> testWaitingWritersProceedInTheOrderTheyBeganWaiting [
-	"F-34.3-216's order waitingWritersInOrder (§4.14.2; ADR-019 I.2, I.4): two writers W1 and W2
-	wait, in that order, while a child holds a read-only borrow of the storage — RuntimeDiagnostics
-	processes reports both waiting on #access, the cell unchanged, and a read, which no read-only
-	borrow suspends, is performed at once though writers wait —; at the borrow's return W1 writes,
-	then W2, whose value stays."
-	| control ref flag |
-	control := SharedStorage managedSize: 1 initial: 0.
-	ref := control readWrite.
-	flag := SharedStorage size: 2 initial: false.
-	TaskScope run: [ :scope |
-		| first second |
-		self holdBorrowOf: control in: scope until: flag.
-		first := Task execute: [ Processor activeProcess name: 'awaitW1'. ref awaitAt: 1 put: #w1 ].
-		self waitUntil: [ self isProcessNamed: 'awaitW1' waitingOn: #access ].
-		second := Task execute: [ Processor activeProcess name: 'awaitW2'. ref awaitAt: 1 put: #w2 ].
-		self waitUntil: [ self isProcessNamed: 'awaitW2' waitingOn: #access ].
-		self assert: 0 equals: (ref at: 1).
-		self assert: 0 equals: (ref awaitAt: 1).
-		flag at: 1 put: true.
-		scope join.
-		self assert: #w1 equals: first value.
-		self assert: #w2 equals: second value ].
-	self assert: #w2 equals: (ref at: 1)
-]
-
-{ #category : #tests }
-AwaitAccessTest >> testAWokenWaiterRevalidatesAndWaitsForASecondBorrow [
-	"F-34.3-216's order waiterRevalidates (§4.14.2: 'before its linearization point, the access
-	revalidates ... the grants then live'; ADR-019 I.2, P): W waits under a read-only borrow, which
-	returns and wakes it; a second read-only borrow is accepted before W performs — the script
-	holds W's first arrival at #awaitBeforeAccess until the test has forked the second borrower —,
-	so W revalidates, finds the second grant and waits again, the cell unchanged; at the second
-	return it writes."
-	| control ref flags script |
-	control := SharedStorage managedSize: 1 initial: 0.
-	ref := control readWrite.
-	flags := SharedStorage size: 4 initial: false.
-	script := ScheduleScript named: #waiterRevalidates.
-	script checkpoint: #awaitBeforeAccess for: 'awaitW' occurrence: 1.
-	script checkpoint: #secondBorrowAccepted.
-	script order: #secondBorrowAccepted before: #awaitBeforeAccess.
-	self runSchedule: script during: [
-		TaskScope run: [ :scope |
-			| first w |
-			first := scope
-				fork: [
-					flags at: 2 put: true.
-					[ flags at: 1 ] whileFalse: [ Processor yield ].
-					#first ]
-				under: (BorrowRequest readOnly: control footprint).
-			self waitUntil: [ flags at: 2 ].
-			w := Task execute: [ Processor activeProcess name: 'awaitW'. ref awaitAt: 1 put: #w ].
-			self waitUntil: [ self isProcessNamed: 'awaitW' waitingOn: #access ].
-			flags at: 1 put: true.
-			self assert: #first equals: first value.
-			scope
-				fork: [
-					flags at: 4 put: true.
-					[ flags at: 3 ] whileFalse: [ Processor yield ].
-					#second ]
-				under: (BorrowRequest readOnly: control footprint).
-			self waitUntil: [ flags at: 4 ].
-			Checkpoint reach: #secondBorrowAccepted.
-			self waitUntil: [ self isProcessNamed: 'awaitW' waitingOn: #access ].
-			self assert: 0 equals: (ref at: 1).
-			flags at: 3 put: true.
-			scope join.
-			self assert: #w equals: w value ] ].
-	self assert: #w equals: (ref at: 1)
-]
-
-{ #category : #tests }
-AwaitAccessTest >> testTheBorrowerAndItsOwnForkAreSuspendedAtOnce [
-	"F-34.3-217 (§4.14.2: 'an access whose suspending grant is held by the waiting execution or by
-	one of its structured ancestors signals AccessSuspended at once'; ADR-019 I.2): a child holding
-	a read-only borrow of the storage, and then a fork of its own scope, try awaitAt:put: — each
-	gets AccessSuspended at once, nothing waits and the cell is unchanged —, while the borrower's
-	awaitAt: reads at once, a read-only borrow suspending no read."
-	| control ref log |
-	control := SharedStorage managedSize: 1 initial: 0.
-	ref := control readWrite.
-	log := SharedStorage size: 3 initial: nil.
-	TaskScope run: [ :scope |
-		scope
-			fork: [
-				log at: 1 put: (AwaitAccessTest faultOf: [ ref awaitAt: 1 put: #borrower ]).
-				log at: 2 put: (ref awaitAt: 1).
-				TaskScope run: [ :inner |
-					inner fork: [ log at: 3 put: (AwaitAccessTest faultOf: [ ref awaitAt: 1 put: #fork ]) ].
-					inner join ].
-				#done ]
-			under: (BorrowRequest readOnly: control footprint).
-		scope join ].
-	self assert: #AccessSuspended equals: (log at: 1).
-	self assert: 0 equals: (log at: 2).
-	self assert: #AccessSuspended equals: (log at: 3).
-	self assert: 0 equals: (ref at: 1)
 ]
 
 { #category : #tests }
@@ -333,6 +188,62 @@ AwaitAccessTest >> testACancelledWaiterLeavesTheCellAndTheBorrowAndPassesTheTurn
 		scope join.
 		self assert: #c2 equals: second value ].
 	self assert: #c2 equals: (ref at: 1)
+]
+
+{ #category : #fixtures }
+AwaitAccessTest >> traceOfACleanupAwaitingAccessIn: aSymbol [
+	"A task whose cleanup writes into a cell that a child of the test borrows, asked for its
+	cancellation while it waits: the cleanup of a block that completed (#normal), or the first of two
+	of a cancellation the task had accepted (#transfer). The borrow returns once the request has
+	been made; answer { whether the task ended as cancelled. the cell. the places it passed }."
+	| control ref flag log var task var steps var passed var outcome |
+	control := SharedStorage managedSize: 1 initial: 0.
+	ref := control readWrite.
+	flag := SharedStorage size: 2 initial: false.
+	log := SharedStorage size: 1 initial: 0.
+	TaskScope run: [ :scope |
+		self holdBorrowOf: control in: scope until: flag.
+		task := Task execute: [
+			Processor activeProcess name: 'awaitCleanup'.
+			[ [ aSymbol == #transfer ifTrue: [
+					log at: 1 put: 1.
+					[ true ] whileTrue: [ Processor yield ] ] ]
+				ensure: [
+					ref awaitAt: 1 put: aSymbol.
+					log at: 1 put: (log at: 1) * 10 + 2 ] ]
+				ensure: [ log at: 1 put: (log at: 1) * 10 + 3 ].
+			Processor checkCancellation.
+			log at: 1 put: (log at: 1) * 10 + 4 ].
+		aSymbol == #transfer ifTrue: [
+			self waitUntil: [ (log at: 1) = 1 ].
+			task cancel ].
+		self waitUntil: [ (steps := self stepsOfProcessNamed: 'awaitCleanup') > 0 ].
+		passed := log at: 1.
+		task cancel.
+		"The request wakes the process, which finds the slot still lent and waits again. If the request
+		ended the wait, the process would go on to its next place."
+		self waitUntil: [
+			(self stepsOfProcessNamed: 'awaitCleanup') > steps or: [ (log at: 1) ~= passed ] ].
+		self assert: 0 equals: (ref at: 1).
+		flag at: 1 put: true.
+		outcome := task observation awaitOutcome.
+		scope join ].
+	^ { outcome isCancelled. ref at: 1. log at: 1 }
+]
+
+{ #category : #tests }
+AwaitAccessTest >> testARequestDoesNotEndTheWaitOfACleanup [
+	<conforms: 'F-34.3-678'>
+	"§8.4: the wait lasts until the borrow returns, the access is performed, the cleanup and the one
+	around it complete, and the request is delivered at the check that follows."
+	self assert: #(true #normal 23) asArray equals: (self traceOfACleanupAwaitingAccessIn: #normal)
+]
+
+{ #category : #tests }
+AwaitAccessTest >> testASecondRequestDoesNotEndTheWaitOfACancellationsCleanup [
+	<conforms: 'F-34.3-679'>
+	"§8.4: the same for a second request while the transfer is under way: it changes nothing."
+	self assert: #(true #transfer 123) asArray equals: (self traceOfACleanupAwaitingAccessIn: #transfer)
 ]
 
 { #category : #rounds }
@@ -422,7 +333,7 @@ AwaitAccessTest class >> chainWithOuterFirst: aBoolean [
 
 { #category : #tests }
 AwaitAccessTest >> testAHolderWaitsForWhatItLentOnAndNotForAStrangerBeforeIt [
-	"§4.14.2: 'The wait ends when the ordinary grants that suspend the access have returned.' The
+	"§4.14.2, Waiting order: 'An access waits for grants, never for another access.' The
 	grant that suspends the holder is the one it issued; the one that suspends the stranger is the
 	holder's own, which returns only when the holder is done. So the stranger, though it began to wait
 	first, must not hold the holder up: they would wait for each other for ever."
@@ -514,7 +425,8 @@ AwaitAccessTest >> whileTurnOneIsHeld: aBlock [
 
 { #category : #tests }
 AwaitAccessTest >> testAnAdmittedWaiterWaitsBehindAnEarlierAdmittedOne [
-	"§4.14.2: 'waiting accesses to the same storage proceed in the order in which they began waiting'.
+	"§4.14.2, Waiting order: 'a waiting access does not proceed while an access to the same slot that
+	began waiting earlier is able to proceed and has not proceeded'.
 	Nothing suspends the second write any more, and the first has not been made: the second waits, its
 	wait-chain edge the known one to the first, and follows it."
 	| ref |
@@ -577,8 +489,8 @@ AwaitAccessTest >> whileAWriteIsSuspendedAgain: script do: aBlock [
 
 { #category : #tests }
 AwaitAccessTest >> testReadsPassAWriteThatASecondBorrowSuspends [
-	"§4.14.2: the reads began to wait after the write, but their wait has ended: a read-only borrow
-	suspends no read. The write was woken for its turn; it passes the turn on when it finds itself
+	"§4.14.2, Waiting order: 'a waiting read proceeds under a read-only borrow that keeps an earlier
+	waiting write suspended'. The write was woken for its turn; it passes the turn on when it finds itself
 	suspended again. The borrower could wait for the readers, so they must not wait for its return."
 	self
 		whileAWriteIsSuspendedAgain: (ScheduleScript named: #readsPass)
@@ -1134,6 +1046,7 @@ AwaitAccessTest >> testARetriedAttemptThatNoLongerAwaitsStrandsNothing [
 
 { #category : #'tests - transactions' }
 AwaitAccessTest >> testCancellationWhileWaitingAtTheRetryPointEndsTheTransactionAtItsEntryState [
+	<conforms: 'F-34.3-447'>
 	"ADR-019 I.3, B.6 (§8.7, §16.5, §16.7.2): a transaction waiting at its retry point for a
 	borrow's return is cancelled there: the request wakes it and the retry point delivers it, so
 	the task ends cancelled, no further attempt begins (#atomicEntered once), and the outer

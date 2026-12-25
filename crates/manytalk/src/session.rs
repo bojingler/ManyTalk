@@ -2176,7 +2176,9 @@ impl Session {
                 self.booted = true;
                 Ok(())
             }
-            Outcome::Step(Step::Terminated(mt_process::Termination::Unhandled(exception))) => {
+            Outcome::Step(Step::Terminated(mt_process::Termination::Unhandled(
+                mt_process::Failed { exception, .. },
+            ))) => {
                 let report = self
                     .reports
                     .last
@@ -2244,7 +2246,9 @@ impl Session {
     pub fn settled(&self, what: &str, pid: Pid, outcome: Outcome) -> Result<Oop, String> {
         match outcome {
             Outcome::Step(Step::Done(value)) => Ok(value),
-            Outcome::Step(Step::Terminated(mt_process::Termination::Unhandled(exception))) => {
+            Outcome::Step(Step::Terminated(mt_process::Termination::Unhandled(
+                mt_process::Failed { exception, .. },
+            ))) => {
                 let report = self
                     .reports
                     .last

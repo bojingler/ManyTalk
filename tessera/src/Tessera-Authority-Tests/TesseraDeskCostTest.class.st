@@ -39,8 +39,8 @@ TesseraDeskCostTest >> testAWrongCodeCostsNoSignature [
 	wrong do: [ :secret |
 		{ (self asking: trust number: 2 secret: secret on: 2) rotateFrom: 'node-1' to: 'node-1b' order: order.
 		  (self asking: trust number: 2 secret: secret on: 2) enroll: 'node-1' } do: [ :message |
-			self assert: (self costOfRefusing: (self bodyOf: message) because: 'a code that does not verify') = #(0 0) ] ].
-	self assert: (self costOfRefusing: (self bodyOf: ((self asking: trust number: 1 secret: (self secretOf: 'node-1' number: 1) on: 2) rotateFrom: 'node-1' to: 'node-1b' order: order)) because: 'no enabled record of that machine and number') = #(0 0).
+			self assert: (self costOfRefusing: (self bodyOf: message) because: 'a code that does not verify') = #(0 0) asArray ] ].
+	self assert: (self costOfRefusing: (self bodyOf: ((self asking: trust number: 1 secret: (self secretOf: 'node-1' number: 1) on: 2) rotateFrom: 'node-1' to: 'node-1b' order: order)) because: 'no enabled record of that machine and number') = #(0 0) asArray.
 	self assert: journal size equals: count.
 	self assert: records contestedMachines isEmpty.
 	self assert: (records ordersOf: 'node-1' utf8Encoded) asArray equals: { order }.

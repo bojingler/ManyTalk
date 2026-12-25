@@ -7,11 +7,11 @@ capture template with a private cell per callback, inputs and results judged at 
 a callback failure delivered as a CollectionFailure by position, a callback's ^ as CannotReturn,
 distinct callback processes, the inherited bindings, a cancelled observation cancelling the
 operation and the owner's cancellation reaching the callbacks, the runtime-internal checkpoints,
-transfer collections — the all-or-none handoff into the invoker's domain, the discard of every
-escrowed unit after a failure or a cancellation (§11.9) —, and the injection rows 1, 2 and 4 of
-§27.6.10 (skipped without the cargo feature fault-injection).
+the TransferResult a transfer collection's callback must answer, and the injection rows 1, 2 and 4
+of §27.6.10 (skipped without the cargo feature fault-injection).
 The conformance rows these shapes serve live in Conformance-Structured and
-Conformance-Exhaustion."
+Conformance-Exhaustion; the handoff of a transfer collection and its discards after a failure or a
+cancellation (§11.9) are tested there alone, by ConformanceTransferCollectionTest."
 Class {
 	#name : #ParallelCollectionTest,
 	#superclass : #TestCase,
@@ -40,9 +40,9 @@ ParallelCollectionTest >> waitForALiveCollection [
 { #category : #tests }
 ParallelCollectionTest >> testCollectAnswersTheResultsInInputOrder [
 	"§11.4: results by input position, whatever the callbacks' order."
-	self assert: #(1 4 9 16 25) equals: ((1 to: 5) parallelCollect: [ :i | i * i ]).
-	self assert: #(2 4 6) equals: (#(1 2 3) parallelCollect: [ :i | i * 2 ]).
-	self assert: #(11 12) equals: ((OrderedCollection with: 1 with: 2) parallelCollect: [ :i | i + 10 ])
+	self assert: #(1 4 9 16 25) asArray equals: ((1 to: 5) parallelCollect: [ :i | i * i ]).
+	self assert: #(2 4 6) asArray equals: (#(1 2 3) parallelCollect: [ :i | i * 2 ]).
+	self assert: #(11 12) asArray equals: ((OrderedCollection with: 1 with: 2) parallelCollect: [ :i | i + 10 ])
 ]
 
 { #category : #tests }
@@ -61,7 +61,7 @@ ParallelCollectionTest >> testDoAnswersTheReceiverAfterEveryInvocation [
 	log := SharedStorage size: 3 initial: nil.
 	receiver := #(1 2 3).
 	self assert: receiver == (receiver parallelDo: [ :i | log at: i put: i * 10 ]).
-	self assert: #(10 20 30) equals: ((1 to: 3) collect: [ :i | log at: i ])
+	self assert: #(10 20 30) asArray equals: ((1 to: 3) collect: [ :i | log at: i ])
 ]
 
 { #category : #tests }
@@ -70,9 +70,9 @@ ParallelCollectionTest >> testAnIntervalIsEnumeratedInItsDoOrder [
 	itself, as its do: would; any other Interval is snapshot by asArray first. The positions,
 	the results and a reduction's order are the same either way."
 	self assert: ((1 to: 7) collect: [ :i | i * i ]) equals: ((1 to: 7) parallelCollect: [ :i | i * i ]).
-	self assert: #(10 7 4 1) equals: ((10 to: 1 by: -3) parallelCollect: [ :i | i ]).
-	self assert: #(1 4) equals: ((1 to: 6 by: 3) parallelCollect: [ :i | i ]).
-	self assert: #() equals: ((5 to: 1) parallelCollect: [ :i | i ]).
+	self assert: #(10 7 4 1) asArray equals: ((10 to: 1 by: -3) parallelCollect: [ :i | i ]).
+	self assert: #(1 4) asArray equals: ((1 to: 6 by: 3) parallelCollect: [ :i | i ]).
+	self assert: #() asArray equals: ((5 to: 1) parallelCollect: [ :i | i ]).
 	self assert: { 1. 3 / 2. 2 } equals: ((1 to: 2 by: 1 / 2) parallelCollect: [ :i | i ]).
 	self assert: 210 equals: ((1 to: 20) parallelReduceFixed: [ :a :b | a + b ] initial: 0)
 ]
@@ -108,7 +108,7 @@ ParallelCollectionTest >> testAnInvocationThatWaitsLetsTheRestOfItsClaimStart [
 { #category : #tests }
 ParallelCollectionTest >> testEmptyInputInvokesNothing [
 	"§11.6 'Empty input': the empty result collection, the receiver."
-	self assert: #() equals: (#() parallelCollect: [ :i | 1 / 0 ]).
+	self assert: #() asArray equals: (#() parallelCollect: [ :i | 1 / 0 ]).
 	self assert: #() equals: (#() parallelDo: [ :i | 1 / 0 ])
 ]
 
@@ -135,7 +135,7 @@ ParallelCollectionTest >> testACallbackFailureIsACollectionFailureByPosition [
 		on: CollectionFailure
 		do: [ :f | f return: f ].
 	self assert: #collect equals: failure kind.
-	self assert: #(4) equals: failure positions.
+	self assert: #(4) asArray equals: failure positions.
 	self assert: #ZeroDivide equals: failure failures first className.
 	self assert: failure operationFailures isEmpty
 ]
@@ -166,9 +166,9 @@ ParallelCollectionTest >> testMutableResultsReturnUnderTheDefaultLease [
 	settlement, without a transfer, and the invoker mutates them."
 	| results |
 	results := #(1 2 3) parallelCollect: [ :i | OrderedCollection new add: i; add: i * 10; yourself ].
-	self assert: #(#(1 10) #(2 20) #(3 30)) equals: (results collect: [ :each | each asArray ]) asArray.
+	self assert: { #(1 10) asArray. #(2 20) asArray. #(3 30) asArray } equals: (results collect: [ :each | each asArray ]) asArray.
 	(results at: 1) add: 100.
-	self assert: #(1 10 100) equals: (results at: 1) asArray
+	self assert: #(1 10 100) asArray equals: (results at: 1) asArray
 ]
 
 { #category : #tests }
@@ -187,7 +187,7 @@ ParallelCollectionTest >> testEachCallbackGetsItsOwnCellsFromOneSnapshot [
 	| var total results |
 	total := 100.
 	results := (1 to: 3) parallelCollect: [ :i | total := total + i. total ] under: #(total).
-	self assert: #(101 102 103) equals: results.
+	self assert: #(101 102 103) asArray equals: results.
 	self assert: 100 equals: total
 ]
 
@@ -204,20 +204,20 @@ ParallelCollectionTest >> testEveryInvocationIsADistinctStableProcess [
 		before := Processor activeProcess.
 		Processor yield.
 		before == Processor activeProcess ].
-	self assert: #(true true true true) equals: stable
+	self assert: #(true true true true) asArray equals: stable
 ]
 
 { #category : #tests }
 ParallelCollectionTest >> testInvocationsStartFromTheInheritableBindings [
 	"§11.3, E.9: dynamic bindings derived from the operation's one snapshot."
-	self assert: #(6 7 8) equals: (StructuredTestFixture binding value: 5 during: [
+	self assert: #(6 7 8) asArray equals: (StructuredTestFixture binding value: 5 during: [
 		(1 to: 3) parallelCollect: [ :i | StructuredTestFixture binding value + i ] ])
 ]
 
 { #category : #tests }
 ParallelCollectionTest >> testACallbackMayTakeItsChildAuthority [
 	"F.1: a callback takes its ChildAuthority as one more argument; without a plan it is empty."
-	self assert: #(0 0) equals: (#(1 2) parallelCollect: [ :i :authority | authority leases size ])
+	self assert: #(0 0) asArray equals: (#(1 2) parallelCollect: [ :i :authority | authority leases size ])
 ]
 
 { #category : #tests }
@@ -318,68 +318,13 @@ ParallelCollectionTest >> assertNoEndpointRecordIsLeft [
 ]
 
 { #category : #tests }
-ParallelCollectionTest >> testCollectTransferHandsEveryUnitToTheInvoker [
-	"F-34.3-044's shape (§11.9.1–11.9.3, F.5): the roots in input order, every unit the
-	invoker's and writable, the endpoints claimed and freed."
-	| roots |
-	roots := (1 to: 3) parallelCollectTransfer: [ :i | TransferResult build: [ Array with: i with: i * 10 ] ].
-	self assert: 3 equals: roots size.
-	self assert: #(1 2 3) equals: (roots collect: [ :root | root first ]).
-	(roots at: 2) at: 1 put: 99.
-	self assert: 99 equals: (roots at: 2) first.
-	self assertNoEndpointRecordIsLeft.
-	self assert: #() equals: (#() parallelCollectTransfer: [ :i | 1 / 0 ])
-]
-
-{ #category : #tests }
-ParallelCollectionTest >> testAFailedTransferCollectionDiscardsEverySuccessfulUnit [
-	"F-34.3-045's shape (§11.9.4): one callback fails; every unit already in escrow goes to
-	managed discard before the CollectionFailure naming its position is delivered."
-	| before failure |
-	before := self discardedUnits.
-	failure := [ (1 to: 4) parallelCollectTransfer: [ :i |
-			i = 3 ifTrue: [
-				"The failure waits until the three other units are in escrow (ready endpoints)."
-				[ (RuntimeDiagnostics ledgerCounts at: 6) < 3 ] whileTrue: [ Processor yield ].
-				1 / 0 ].
-			TransferResult build: [ Array with: i ] ] ]
-		on: CollectionFailure
-		do: [ :f | f return: f ].
-	self assert: #collectTransfer equals: failure kind.
-	self assert: #(3) equals: failure positions.
-	self assert: before + 3 equals: self discardedUnits.
-	self assertNoEndpointRecordIsLeft
-]
-
-{ #category : #tests }
-ParallelCollectionTest >> testACancelledTransferCallbackDiscardsEveryUnit [
-	"F-34.3-077's shape (§11.9.7): a callback cancelled with its invoker, the others successful:
-	cancellation is delivered and every escrowed unit discarded."
-	| holding before task outcome |
-	holding := SharedStorage size: 1 initial: 0.
-	before := self discardedUnits.
-	task := Task execute: [
-		(1 to: 3) parallelCollectTransfer: [ :i |
-			i = 2 ifTrue: [
-				[ (RuntimeDiagnostics ledgerCounts at: 6) < 2 ] whileTrue: [ Processor yield ].
-				holding at: 1 put: 1.
-				[ true ] whileTrue: [ Processor yield ] ].
-			TransferResult build: [ Array with: i ] ] ].
-	[ (holding at: 1) = 0 ] whileTrue: [ Processor yield ].
-	task cancel.
-	outcome := task observation awaitOutcome.
-	self assert: outcome isCancelled.
-	self assert: before + 2 equals: self discardedUnits
-]
-
-{ #category : #tests }
 ParallelCollectionTest >> testATransferResultIsRequired [
 	"§11.9.2: a callback of a transfer collection answers a TransferResult; anything else fails it."
 	| failure |
 	failure := [ #(1) parallelCollectTransfer: [ :i | i ] ]
 		on: CollectionFailure
 		do: [ :f | f return: f ].
-	self assert: #(1) equals: failure positions.
+	self assert: #(1) asArray equals: failure positions.
 	self assert: #BoundaryViolation equals: failure failures first className
 ]
 

@@ -132,7 +132,7 @@ SystemChangeNotifierTest >> testActorSubscribersReceiveChanges [
 	(subscriber request: #yourself) value.
 	entries := (1 to: (log at: 1)) collect: [ :i | log at: i + 1 ].
 	self assert: 2 equals: entries size.
-	self assert: #(#methodAdded #methodRemoved) equals: (entries collect: [ :each | each kind ]) asArray
+	self assert: #(#methodAdded #methodRemoved) asArray equals: (entries collect: [ :each | each kind ]) asArray
 ]
 
 { #category : #tests }
@@ -173,7 +173,7 @@ SystemChangeNotifierTest >> testRecordsAreNumberedInAcceptanceOrder [
 	replayed := SystemChangeNotifier changesSince: (changes at: 1) seq - 1.
 	self assert: latest equals: (replayed at: 1).
 	self assert: (changes collect: [ :each | each seq ]) asArray equals: (((replayed at: 2) copyFrom: 1 to: 3) collect: [ :each | each seq ]) asArray.
-	self assert: #(#methodAdded #methodRemoved #globalBound) equals: (((replayed at: 2) copyFrom: 1 to: 3) collect: [ :each | each kind ]) asArray
+	self assert: #(#methodAdded #methodRemoved #globalBound) asArray equals: (((replayed at: 2) copyFrom: 1 to: 3) collect: [ :each | each kind ]) asArray
 ]
 
 { #category : #'tests - stream' }
@@ -184,21 +184,21 @@ SystemChangeNotifierTest >> testTheRingReplaysWhatItKeepsAndTellsWhatItLost [
 	1 to: 5 do: [ :i | notifier changed: (SystemChange kind: #globalBound className: #SystemChangeRingProbe side: nil selector: nil epoch: i) ].
 	answer := notifier changesSince: 3.
 	self assert: 5 equals: (answer at: 1).
-	self assert: #(4 5) equals: ((answer at: 2) collect: [ :each | each seq ]) asArray.
+	self assert: #(4 5) asArray equals: ((answer at: 2) collect: [ :each | each seq ]) asArray.
 	answer := notifier changesSince: 2.
-	self assert: #(3 4 5) equals: ((answer at: 2) collect: [ :each | each seq ]) asArray.
+	self assert: #(3 4 5) asArray equals: ((answer at: 2) collect: [ :each | each seq ]) asArray.
 	answer := notifier changesSince: 1.
 	self assert: (answer at: 2) isNil.
 	self assert: 1 equals: (answer at: 3).
-	self assert: #() equals: ((notifier changesSince: 5) at: 2).
+	self assert: #() asArray equals: ((notifier changesSince: 5) at: 2).
 	queue := SharedQueue new: 8.
 	self assert: 5 equals: (notifier subscribeCountingGaps: queue reference since: 0).
 	items := self drain: queue.
 	self assert: 2 equals: items first.
-	self assert: #(3 4 5) equals: ((items copyFrom: 2 to: items size) collect: [ :each | each seq ]) asArray.
+	self assert: #(3 4 5) asArray equals: ((items copyFrom: 2 to: items size) collect: [ :each | each seq ]) asArray.
 	notifier changed: (SystemChange kind: #globalBound className: #SystemChangeRingProbe side: nil selector: nil epoch: 6).
 	items := self drain: queue.
-	self assert: #(6) equals: (items collect: [ :each | each seq ]) asArray
+	self assert: #(6) asArray equals: (items collect: [ :each | each seq ]) asArray
 ]
 
 { #category : #'tests - stream' }
@@ -305,7 +305,7 @@ SystemChangeNotifierTest >> testAPackagesNameComesFromTheManagersRecordsAlone [
 	[ changes := self changesDuring: [
 		SystemChangeFixture addSelector: #k46Packaged withMethod: (Compiler compile: 'k46Packaged ^ 1' in: SystemChangeFixture classified: ('*' , forged , '-probes') asSymbol).
 		SystemChangeFixture addSelector: #k46Packaged withMethod: (Compiler compile: 'k46Packaged ^ 2' in: SystemChangeFixture classified: #'*SUnit-probes') ].
-	self assert: #(#'Kernel-Tests' #SUnit) equals: (changes collect: [ :each | each package ]) asArray.
+	self assert: #(#'Kernel-Tests' #SUnit) asArray equals: (changes collect: [ :each | each package ]) asArray.
 	PackageManager apply: (PackageDefinition name: real requires: #() comment: nil).
 	changes := self changesDuring: [
 		SystemChangeFixture addSelector: #k46Packaged withMethod: (Compiler compile: 'k46Packaged ^ 3' in: SystemChangeFixture classified: ('*' , real , '-probes') asSymbol) ].
@@ -313,7 +313,7 @@ SystemChangeNotifierTest >> testAPackagesNameComesFromTheManagersRecordsAlone [
 	PackageManager apply: (PackageRemoval name: real).
 	changes := self changesDuring: [
 		SystemChangeFixture addSelector: #k46Packaged withMethod: (Compiler compile: 'k46Packaged ^ 4' in: SystemChangeFixture classified: ('*' , real) asSymbol) ].
-	self assert: #(#'Kernel-Tests') equals: (changes collect: [ :each | each package ]) asArray ]
+	self assert: #(#'Kernel-Tests') asArray equals: (changes collect: [ :each | each package ]) asArray ]
 		ensure: [
 			(SystemChangeFixture includesSelector: #k46Packaged) ifTrue: [ SystemChangeFixture removeSelector: #k46Packaged ].
 			PackageManager apply: (PackageRemoval name: real) ifRefused: [ :refusal | nil ] ]
@@ -336,16 +336,16 @@ SystemChangeNotifierTest >> testAnEvaluationClaimsNoImageCodeByARecord [
 		class := (pair at: 1) isSymbol ifTrue: [ Smalltalk at: (pair at: 1) ifAbsent: [ nil ] ] ifFalse: [ pair at: 1 ].
 		class isNil or: [ class includesSelector: (pair at: 2) ] ]).
 	plain := SystemChangeNotifier new.
-	key := #(#SystemChangeNotifier #instance #changed:).
+	key := { #SystemChangeNotifier. #instance. #changed: }.
 	plain remember: 'evaluation in workspace w00000000000000mv' at: key kind: #methodChanged.
 	self assert: (plain lastWriterOf: #SystemChangeNotifier side: #instance selector: #changed:) isNil.
 	self assert: (plain isImageMethod: #SystemChangeNotifier side: #instance selector: #changed:).
-	plain remember: 'evaluation in workspace w00000000000000mv' at: #(#SystemChangeNotifier nil nil) kind: #classChanged.
+	plain remember: 'evaluation in workspace w00000000000000mv' at: { #SystemChangeNotifier. nil. nil } kind: #classChanged.
 	self assert: (plain isImageName: #SystemChangeNotifier).
 	"The review's M1: no kind claims what exists — a #classDefined of the image's class (as
 	PackageManager >> publishClass:of:… announces it), a #methodAdded of its method sent to the
 	service directly."
-	plain remember: 'evaluation in workspace w00000000000000mv' at: #(#SystemChangeNotifier nil nil) kind: #classDefined.
+	plain remember: 'evaluation in workspace w00000000000000mv' at: { #SystemChangeNotifier. nil. nil } kind: #classDefined.
 	self assert: (plain isImageName: #SystemChangeNotifier).
 	self assert: (plain isImageMethod: #SystemChangeNotifier side: #instance selector: #changed:).
 	plain remember: 'evaluation in workspace w00000000000000mv' at: key kind: #methodAdded.
@@ -354,9 +354,9 @@ SystemChangeNotifierTest >> testAnEvaluationClaimsNoImageCodeByARecord [
 	self assert: (plain isImageMethod: #SystemChangeNotifier side: #instance selector: #changed:).
 	"What the install point found absent is the evaluation's once its record comes."
 	self deny: (plain isImageMethod: #SystemChangeNotifier side: #instance selector: #mv6Absent).
-	self assert: (plain takeAbsent: #(#SystemChangeNotifier #instance #mv6Absent)).
-	self deny: (plain takeAbsent: #(#SystemChangeNotifier #instance #mv6Absent)).
-	added := #(#SystemChangeNotifier #instance #mv6Added).
+	self assert: (plain takeAbsent: { #SystemChangeNotifier. #instance. #mv6Absent }).
+	self deny: (plain takeAbsent: { #SystemChangeNotifier. #instance. #mv6Absent }).
+	added := { #SystemChangeNotifier. #instance. #mv6Added }.
 	plain remember: 'evaluation in workspace w00000000000000mv' at: added kind: #methodAdded.
 	self assert: 'evaluation in workspace w00000000000000mv' equals: (plain lastWriterOf: #SystemChangeNotifier side: #instance selector: #mv6Added).
 	self assert: true equals: (plain applicationPackages: #(#'Kernel-Tests') asReadOnlyCopy).
@@ -391,7 +391,7 @@ SystemChangeNotifierTest >> testTheServiceTakesItsProtocolAndPlainDataAlone [
 	self assert: ((service request: #changesSince: with: odd basicNew complete) value isKindOf: Array).
 	self assert: false equals: (service request: #isImageName: with: odd basicNew complete) value.
 	self assert: nil equals: (service request: #lastWriterOf:side:selector: withArguments: { odd basicNew complete. #instance. #changed: }) value.
-	self assert: #() equals: (service request: #aspectsWithOwnersBeginning: with: odd basicNew complete) value.
+	self assert: #() asArray equals: (service request: #aspectsWithOwnersBeginning: with: odd basicNew complete) value.
 	self assert: false equals: (service request: #isSameWriter:as: with: odd basicNew complete with: 'workspace w1') value.
 	self deny: (ServiceSubscribers isSubscriber: odd basicNew complete).
 	"The control: the class side's requests."
@@ -416,7 +416,7 @@ SystemChangeNotifierTest >> testThePrimitivesOwnSelectorsAnnounce [
 		class primBind.
 		ValueClass primNamed: valueName fields: #(#x) equalityKey: #(#x) constraints: nil.
 		Smalltalk primRemoveKey: name ].
-	self assert: #(#methodAdded #methodChanged #methodRemoved #globalBound #classDeclared #classChanged #classDefined #classDeclared #classRemoved) equals: (changes collect: [ :each | each kind ]) asArray.
+	self assert: #(#methodAdded #methodChanged #methodRemoved #globalBound #classDeclared #classChanged #classDefined #classDeclared #classRemoved) asArray equals: (changes collect: [ :each | each kind ]) asArray.
 	self assert: (SystemChangeFixture >> #original) == (changes at: 1) method.
 	self deny: (changes at: 1) hasPrevious.
 	self assert: (SystemChangeFixture >> #original) sourceCode equals: (changes at: 2) previousSourceText.
@@ -458,7 +458,7 @@ SystemChangeNotifierTest >> testAChangeNoRecordAnnouncesIsAGapAtTheFirstFlush [
 	  self sneakInstall: #unannounced.
 	  SystemChangeNotifier flush.
 	  items := self drain: queue.
-	  self assert: #(1) equals: items asArray ]
+	  self assert: #(1) asArray equals: items asArray ]
 		ensure: [
 			SystemChangeNotifier unsubscribe: queue reference.
 			self removeSneak.
@@ -478,12 +478,12 @@ SystemChangeNotifierTest >> testALateRecordDoesNotHideALaterSilentChange [
 	  self sneakInstall: #unannounced.
 	  self sneakInstall: #unannounced.
 	  notifier flush.
-	  self assert: #(3) equals: (self drain: queue) asArray.
+	  self assert: #(3) asArray equals: (self drain: queue) asArray.
 	  notifier changed: (SystemChange kind: #classDefined className: #SystemChangeFixture side: nil selector: nil epoch: RuntimeDiagnostics codeModificationEpoch method: nil replacing: nil package: nil since: before advances: 3).
 	  self drain: queue.
 	  self sneakInstall: #unannounced.
 	  notifier flush.
-	  self assert: #(1) equals: (self drain: queue) asArray ]
+	  self assert: #(1) asArray equals: (self drain: queue) asArray ]
 		ensure: [ self removeSneak ]
 ]
 
@@ -519,7 +519,7 @@ SystemChangeNotifierTest >> testAProgramsPrivateSendIsAnnounced [
 		SystemChangeFixture privateRemoveSelector: #privatelySent.
 		Smalltalk privateAt: #SystemChangeNotifierTestScratch put: 6.
 		Behavior privateDefine: { #name -> name. #superclass -> #IdentityObject. #category -> #'Kernel-Tests'. #package -> #'Kernel-Tests' } ].
-	self assert: #(#methodAdded #methodRemoved #globalBound #classDeclared) equals: (changes collect: [ :each | each kind ]) asArray.
+	self assert: #(#methodAdded #methodRemoved #globalBound #classDeclared) asArray equals: (changes collect: [ :each | each kind ]) asArray.
 	self assert: (changes allSatisfy: [ :each | each advances = 1 ]).
 	self deny: (Behavior isCodeModifyingCaller: thisContext).
 	self deny: (SystemChangeFixture includesSelector: #privatelySent)
@@ -535,10 +535,10 @@ SystemChangeNotifierTest >> testAFullCountingQueueIsMarkedAtOnce [
 	1 to: 5 do: [ :i | notifier changed: (SystemChange kind: #globalBound className: #SystemChangeRingProbe side: nil selector: nil epoch: i) ].
 	items := self drain: queue.
 	self assert: 3 equals: items size.
-	self assert: #(1 2) equals: ((items copyFrom: 1 to: 2) collect: [ :each | each seq ]) asArray.
+	self assert: #(1 2) asArray equals: ((items copyFrom: 1 to: 2) collect: [ :each | each seq ]) asArray.
 	self assert: 1 equals: items last.
 	notifier flush.
-	self assert: #(2) equals: (self drain: queue) asArray
+	self assert: #(2) asArray equals: (self drain: queue) asArray
 ]
 
 { #category : #'tests - stream' }
@@ -551,13 +551,13 @@ SystemChangeNotifierTest >> testTheStreamHasALifeAndRecordsTheirTime [
 	self assert: life isInteger.
 	queue := SharedQueue new: 8.
 	self assert: { 1. life } equals: (notifier subscribeCountingGaps: queue reference since: 1 life: life) asArray.
-	self assert: #() equals: (self drain: queue) asArray.
+	self assert: #() asArray equals: (self drain: queue) asArray.
 	notifier unsubscribe: queue reference.
 	self assert: life equals: notifier life.
 	notifier subscribeCountingGaps: queue reference since: 1 life: life - 1.
 	items := self drain: queue.
 	self assert: 1 equals: items first.
-	self assert: #(1) equals: ((items copyFrom: 2 to: items size) collect: [ :each | each seq ]) asArray.
+	self assert: #(1) asArray equals: ((items copyFrom: 2 to: items size) collect: [ :each | each seq ]) asArray.
 	first := SystemChange kind: #globalBound className: #SystemChangeRingProbe side: nil selector: nil epoch: 1.
 	self assert: first time isInteger.
 	other := SystemChange kind: #globalBound className: #SystemChangeRingProbe side: nil selector: nil epoch: 1.
@@ -574,7 +574,7 @@ SystemChangeNotifierTest >> testTheStreamHoldsNoCodeObject [
 		SystemChangeFixture removeSelector: #lightProbe ].
 	self assert: (SystemChangeFixture >> #alternative) == (changes at: 2) method.
 	self assert: (SystemChangeFixture >> #original) sourceCode equals: (changes at: 2) previousSourceText.
-	self assert: #(#original) equals: ((changes at: 2) previousNames at: 1) asArray.
+	self assert: #(#original) asArray equals: ((changes at: 2) previousNames at: 1) asArray.
 	replayed := ((SystemChangeNotifier changesSince: (changes at: 1) seq - 1) at: 2) select: [ :each | each selector == #lightProbe ].
 	self assert: 3 equals: replayed size.
 	self assert: (replayed allSatisfy: [ :each | each isLight and: [ each method isNil ] ]).

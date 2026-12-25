@@ -338,7 +338,15 @@ transition and never run the method again (§1.3, §2.1). TESSERA defines its ow
    reads an arguments array outside the barrier (`RemoteStandInTest >>
    testPerformSendsTheSelectorAgain`, `mt-interp`'s
    `a_send_to_a_stand_in_hits_the_protocol_or_forwards_in_every_mode`).
-4. **Identity.** Two stand-ins of one OID are `==` (the `identityEqual` primitive compares their
+   *Amended 2026-12-25 (the merge of main's changes to the Foundation, §1.7.4):* `=` with a value on
+   either side is the runtime's: `false`, and `~=` `true`, before any lookup, so nothing goes to the
+   home. Between a stand-in and an identity object, another stand-in among them, `=` is forwarded as
+   before; `~=` is no message of its own any more, but sends that `=` and negates its answer here.
+   `identityHash` is the runtime's for every receiver, from the header, so the protocol no longer
+   defines it; its `hash` stays, since a lookup that found none would be forwarded. `RemoteObject`
+   defines the defaults of `=` and `hash` for residents, as `IdentityObject` does, since `Object` has
+   neither.
+4. **Identity.** Two stand-ins of one OID are `==` (the runtime compares their
    OIDs when both have the bit; equal words stay true on the fast path; since D190 the runtime
    answers every send of `==` and `~~` with that computation, D.3), and their identity hash
    is the OID's, as their resident's is (B.4). A stand-in of the home's own resident that arrives
@@ -559,7 +567,7 @@ its own with its ADR amendment, kept as a separate commit on `TESSERA` until the
 
 | # | Change | First needed | Size |
 |---|---|---|---|
-| H1 | The third root and the stand-in (B.1, D.1 to D.4; T10). `RemoteObject` under `Object`: the Foundation §1 and the glossary, the boot planner's name test, `isAbstract` and the refusal's text, the receiver kind of both compilers, `PackageManager`'s text, row R-1-01 with its test and documents. The stand-in: H0.6 named `REMOTE` (ADR-001 amended), the test and the protocol's lookup with the forward in `send_at`, a primitive that makes a stand-in, `identityEqual` and `identityHash` by OID (and a resident's identity hash from its OID at allocation), the boundary engine's admission by the bit, runtime layout version 13 (11 before main's 0.9.0) | early in TM1, after a spike in a hood worktree | M |
+| H1 | The third root and the stand-in (B.1, D.1 to D.4; T10). `RemoteObject` under `Object`: the Foundation §1 and the glossary, the boot planner's name test, `isAbstract` and the refusal's text, the receiver kind of both compilers, `PackageManager`'s text, row R-1-01 with its test and documents. The stand-in: H0.6 named `REMOTE` (ADR-001 amended), the test and the protocol's lookup with the forward in `send_at`, a primitive that makes a stand-in, `identityEqual` and `identityHash` by OID (and a resident's identity hash from its OID at allocation), the boundary engine's admission by the bit, runtime layout version 15 (11 and then 13 before the merges of main) | early in TM1, after a spike in a hood worktree | M |
 | H2 | `Transaction class >> writtenObjects`: the distinct objects of the current attempt's undo log and redo targets, kept already for rollback (ADR-006) | TM1 | S |
 | H3 | A work budget on an attempt that ends it at the boundary with a typed failure: `Transaction class >> stepLimit: aCount during: aBlock` in Kernel-Transactions over the row `transactionStepLimit` (process state, transactional), `aBlock` run with at most `aCount` further interpreter steps of the attempt's process; at the limit the whole attempt ends on ADR-020 F.6's path — its frames dropped without their cleanups, rolled back, no retry — and the reserved `TransactionFailure` is delivered at the `atomic:` send with the reason `#stepLimit` (`mt_ledger::Reason::StepLimit`, code 7), the tag `#StepLimitExceeded`; an inner limit only lowers an outer one; a cancellation already unwinding wins; inside the limit `parallelCollect:` and its kin are refused (`TransactionEffectError`), and so is the message outside a transaction and inside a member (ADR-019 B.12 as amended); built by slice tessera-hood-steplimit. Its second part (T47; ADR-019 B.12 as amended again; slice tessera-hood-stepcharge): `stepLimit: aCount key: aKey during: aBlock` opens a limit only the holder of `aKey` can pause, `uncounted: aBlock key: aKey` running `aBlock` without the limits of the key counting its steps (rows `transactionStepPause`, `transactionStepResume`), or charge, `chargeSteps: aCount key: aKey` counting further steps against them (row `transactionStepCharge`), which ends the attempt at the charge when it reaches a limit | TM4 | S–M |
 | H4 | `netConnect`, an outgoing connection, loopback only: `NetSocket class >> connectToPort:timeoutMillis:` in Web-Server over the row `netConnect` (external effect, submitted to the blocking pool as `netAccept` is), to `127.0.0.1` at a port of 1 to 65535 and nowhere else (ADR-008 amended), the connection held and served as an accepted one, `nil` when refused or not made in time; built by slice tessera-hood-connect. Since the branch's decision T32 only to a granted port — one the process's own open listeners are bound to, or one `manytalk run --connect <port>` names —, every other refused with `NetError` before any attempt; built by slice tessera-hood-grant. Since T70 also to an address beyond loopback that `manytalk run --connect <address>:<port>` names, `connectToAddress:port:timeoutMillis:`, and by `beginConnectToAddress:port:timeoutMillis:` over the row `netConnectBegin`, which answers at once and lets `netReady` say when the connection is made; built by slice tessera-network | TM3 | S |
@@ -817,11 +825,11 @@ the stand-in's runtime layout version record the header and the layout.
 - **The header** (`mt_core::Header0`): bit 6 is `REMOTE`; bit 7, the one reserved bit left
   then, is `RESIZED` since main's 0.9.0 (D205). `mt_core::layout::stand_in` is the body: the
   OID (bytes 0–15), the timeline (16–23, big-endian), `oid_hash` the identity hash (TESSERA
-  edition 16 R5.4: the OID's last four bytes, big-endian, modulo 2^30). Runtime layout version 13
-  (the branch's own 11 until it merged main's 0.9.0, whose layouts 11 and 12 are others);
-  the well-known classes 76–77 are `RemoteObject` and `RemoteStandIn`.
+  edition 16 R5.4: the OID's last four bytes, big-endian, modulo 2^30). Runtime layout version 15
+  (the branch's own 11 and then 13 until it merged main, whose layouts 11, 12 and 14 are others);
+  the well-known classes 80–81 are `RemoteObject` and `RemoteStandIn`.
 - **How the VM finds the protocol**: as `MessageNotUnderstood` is, by its position among the
-  well-known classes (77), filled by name when the image is built; `RemoteObject` is 76.
+  well-known classes (81), filled by name when the image is built; `RemoteObject` is 80.
 - **The maker** `standInNew` (`RemoteStandIn class >> for:oid:timeline:`;
   `mt_interp::primitives::remote`): refuses — into the body, which signals `InvalidArgument` — a
   receiver other than `RemoteStandIn`, a class the table does not record or that is not a strict
@@ -846,7 +854,7 @@ the stand-in's runtime layout version record the header and the layout.
   it: the miss goes to the class side's `remoteForward:arguments:to:` with the stand-in, not to a
   protocol method `forward:arguments:`; so the protocol holds only what a stand-in answers itself,
   and the route is the remote class's, which TESSERA's classes and the tests' fixture define.
-- **Identity** (`mt_values`): `representation_identical`, behind `identityEqual`, answers two
+- **Identity** (`mt_values`): `representation_identical`, behind the runtime's `==`, answers two
   stand-ins identical when their 24-byte bodies are equal and a stand-in identical to nothing else;
   `semantic_equal` answers the same for two identity components of a value's key, so that `==`
   implies `=` for a value holding a stand-in too (`stand_ins_identical`). The `sendSpecial` fast
@@ -940,7 +948,7 @@ go-ahead and its answers to part A's questions — the first closed by its amend
   (section "Decided", T10): the boot planner's name test and its Branch messages
   (`mt_boot::plan`); `Behavior primDefine:`'s refusal (`classDefine`, "three direct subclasses");
   `PackageManager`'s refusal; `isAbstract` and `basicNew`, which know `RemoteObject` and
-  `RemoteStandIn` (well-known classes 76–77); both compilers' receiver kinds; the class
+  `RemoteStandIn` (well-known classes 80–81); both compilers' receiver kinds; the class
   `RemoteObject` itself, a third direct subclass of `Object`, with `Object`'s and Kernel-Objects'
   comments; R-1-01's test (`testObjectHasExactlyTheThreeRoots`) and its matrix text.
 - **Checks** (23:44 to 23:48): `mt-compiler`'s, `mt-boot`'s and `mt-interp`'s primitive-table
@@ -7067,3 +7075,30 @@ Open, and with the administrator:
 
 The twelfth draft answered all four (L1845, L1926, L1946, L3084), and the model follows it: the first is a
 rule with a case of its own now (L3085), and the test that had found it shows what the SHOULD of L1926 is for.
+
+## Implementation notes of the merge of main's changes to the Foundation (2026-12-25)
+
+Main's 811aee640 holds the revision of the Foundation that 0.10.0 brings. What it asked of the branch:
+
+- **Numbers.** Main came first with runtime layout 14 and the well-known classes 76 to 79, so the
+  stand-in's layout is 15 and its classes are 80 and 81 (ADR-005's notes). The image format is 3.
+- **Equality** (§1.7.4): D.3 as amended above.
+- **Array literals are values** (§1.11; ADR-042). `#(1 2)` is a `LiteralArray` and equals no `Array`.
+  Before, a literal in a home's field was an object of the home, an `Array` with an OID; now it is a
+  value. R2 knows the tuple alone, which comes back as a read-only `Array`, so a field would not have held
+  what was stored into it. By the rule of T6 the port's edition has a kind of its own for it, 64 (**T74**;
+  [edition.md](../../tessera/docs/edition.md), section 7). A request's argument, a result and an
+  instruction cross in the same way: a literal arrives as the literal, an `Array` as a tuple. The vectors
+  of edition 17 are tuples, so the tests write them with braces. No code of the extension stored into a
+  literal or asked for its class.
+- **The search for a handler** (§18.4, §18.5; ADR-040, ADR-041) goes over more kinds of frame now. It ends
+  a step meter's pause (H3, T47) where it did before: when it asks a handler, crosses a boundary or
+  reaches the bottom. An answer plan that is asked runs nothing of the program's, and ends none.
+- **A cancellation that began in an attempt** is on the attempt's record (ADR-020 E.5). The abort at a
+  step limit reads it there, and gives back the precedence that the transaction may hold (§16.8.2), as the
+  abort at an exhaustion does. An error that escapes the cleanup of a cancelled process asks no handler
+  outside it (§8.3, D219), so the case in which a transaction handled one and then met its limit is gone.
+- **A failure summary holds no stand-in** (§19.12.3): it tells and gives no access, and what is sent to a
+  stand-in reaches its home. An `ActorReference` is refused there for the same reason.
+- **Compiled code inside a transaction** forwards a stand-in's message in the transaction's mode, as the
+  interpreter does; it had used the plain one.

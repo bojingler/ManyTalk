@@ -1594,6 +1594,8 @@ impl Host for CliHost {
                         })
                         .collect(),
                     causal_limit,
+                    resumption: schema.resumption.clone(),
+                    summary: schema.summary.clone(),
                     extra: Vec::new(),
                 })
             }

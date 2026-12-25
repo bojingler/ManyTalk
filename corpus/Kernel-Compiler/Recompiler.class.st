@@ -8,7 +8,7 @@ Characters and Booleans by =, Floats by IEEE bit pattern with the sign of zero, 
 representation identity (==: the class, the value and the scale; slice WS-L1a2), Strings, Symbols
 and ByteArrays by = — Strings and ByteArrays with their format kind, the ASCII kind of ADR-021
 E.4 b that both compilers' completions give literals of ASCII bytes (sameKind:as:, slice
-WS-A11.3) —, read-only literal Arrays structurally and recursively, the CapturePlans of literal
+WS-A11.3) —, LiteralArrays structurally and recursively, the CapturePlans of literal
 under: plans field by field (ADR-022 J row 3; slice WS-B8.1), the image's binding
 objects by name and declaring class — by identity once WS-A11.1's bindingAt: exists —,
 CompiledBlocks recursively with their headers, temps, literals and manifests: every entry's name,
@@ -370,7 +370,8 @@ Recompiler >> literal: imageLiteral equals: modelLiteral [
 	Booleans and nil by identity, Strings, Symbols and ByteArrays by =
 	— Strings and ByteArrays with the same format kind as well, the ASCII kind of ADR-021 E.4 b
 	that completion gives both compilers' literals of ASCII bytes (slice WS-A11.3; a Symbol is
-	the image's one by identity) —, read-only Arrays structurally and recursively."
+	the image's one by identity) —, array literals (and a pragma's read-only argument Array)
+	structurally and recursively, both of one class."
 	modelLiteral isNil ifTrue: [ ^ imageLiteral isNil ].
 	(modelLiteral == true or: [ modelLiteral == false ]) ifTrue: [ ^ imageLiteral == modelLiteral ].
 	(modelLiteral isNumber and: [ modelLiteral isFloat ]) ifTrue: [
@@ -383,7 +384,7 @@ Recompiler >> literal: imageLiteral equals: modelLiteral [
 	modelLiteral isString ifTrue: [ ^ imageLiteral isString and: [ imageLiteral isSymbol not and: [ imageLiteral = modelLiteral and: [ self sameKind: imageLiteral as: modelLiteral ] ] ] ].
 	(modelLiteral isKindOf: ByteArray) ifTrue: [ ^ (imageLiteral isKindOf: ByteArray) and: [ imageLiteral = modelLiteral and: [ self sameKind: imageLiteral as: modelLiteral ] ] ].
 	modelLiteral isArray ifTrue: [
-		(imageLiteral isArray and: [ imageLiteral isReadOnly and: [ imageLiteral size = modelLiteral size ] ]) ifFalse: [ ^ false ].
+		(imageLiteral class == modelLiteral class and: [ imageLiteral isReadOnly and: [ imageLiteral size = modelLiteral size ] ]) ifFalse: [ ^ false ].
 		imageLiteral doWithIndex: [ :each :index | (self literal: each equals: (modelLiteral at: index)) ifFalse: [ ^ false ] ].
 		^ true ].
 	(modelLiteral isKindOf: CapturePlan) ifTrue: [ ^ self plan: imageLiteral equals: modelLiteral ].
@@ -394,8 +395,8 @@ Recompiler >> literal: imageLiteral equals: modelLiteral [
 Recompiler >> plan: imageLiteral equals: aCapturePlan [
 	"A capture-plan literal (ADR-022 J row 3; slice WS-B8.1), field by field: the image's is a
 	CapturePlan, a completed value, whose every field equals the model's by B.4's equalities —
-	the snapshot Array read-only with the same names in the same order, the two request facets
-	empty read-only Arrays, the snapshot key String by = and its format kind, the request key
+	the snapshot LiteralArray with the same names in the same order, the two request facets
+	empty LiteralArrays, the snapshot key String by = and its format kind, the request key
 	nil —, so the Rust lowering and CapturePlan snapshotting: built the same plan."
 	((imageLiteral isKindOf: CapturePlan) and: [ imageLiteral isReadOnly ]) ifFalse: [ ^ false ].
 	1 to: CapturePlan allInstanceVariableNames size do: [ :index |
@@ -419,7 +420,7 @@ Recompiler >> isBinding: imageLiteral of: aBindingReference [
 	declaring class declares — compared by identity through bindingAt: once WS-A11.1 provides it."
 	| name |
 	name := aBindingReference name.
-	(imageLiteral isArray and: [ imageLiteral size = 3 and: [ (imageLiteral at: 1) == name ] ]) ifFalse: [ ^ false ].
+	((imageLiteral isKindOf: Array) and: [ imageLiteral size = 3 and: [ (imageLiteral at: 1) == name ] ]) ifFalse: [ ^ false ].
 	aBindingReference isGlobal ifTrue: [
 		(Smalltalk respondsTo: #bindingAt:) ifTrue: [ ^ (Smalltalk bindingAt: name) == imageLiteral ].
 		^ Smalltalk includesKey: name ].

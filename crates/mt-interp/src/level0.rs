@@ -347,6 +347,13 @@ pub const LEVEL0_CHAIN_ENTRIES: usize = 4096;
 /// times as many, so that a buffered write reaches a polling peer.
 pub const LEVEL0_CHAIN_STEPS: u64 = 65_536;
 
+/// The owner's steps after which a live attempt is resolved though nothing has observed it (§26.3):
+/// under restricted Level 0 counted from the issue of the earliest one (ADR-022 H.3 as amended;
+/// `Interpreter::level0_bound`), under broader Level 0 from the opening of the chain (ADR-028 B.7;
+/// `Interpreter::level0_chain_bound`). A loop that observes nothing ends only by what a send before
+/// it does, so without the bound it would run for ever.
+pub const LEVEL0_LIVE_STEPS: u64 = 4 * LEVEL0_CHAIN_STEPS;
+
 /// The records of a worker's predictor at the least (H.2): [`PREDICTOR_WAYS`] per set, the set
 /// chosen by the class index and the selector as the method cache's entry is. Since slice WS-K82
 /// (the size audit's F3) the floor of [`crate::level0_predictor::Level0Sizes::records`], a
@@ -397,11 +404,11 @@ pub(crate) const SHELL_PRINCIPAL: u64 = Pid::LIMIT;
 /// the program's (§21.6). Counted since WS-L1.1: the candidates considered, the attempts issued,
 /// their acceptances and drops by cause, the helped and the waited-for observations, the rewinds,
 /// the predictor's suppressions and the attempts live (a gauge whose per-worker parts wrap; their
-/// sum is exact). Since slice M9.0 (ADR-028 R.1) broader Level 0's chain counters follow — the
-/// segments opened, released and recovered, the recoveries by cause, the owned stores logged, the
-/// shared reads recorded and writes buffered, the writes released and the chains B.7's bound
-/// resolved, since slice WS-K13 (ADR-029 K row 10) its two cases apart —, counted since slice
-/// WS-L2.1 (`crate::level0_chain`).
+/// sum is exact while no worker counts). Since slice M9.0 (ADR-028 R.1) broader Level 0's chain
+/// counters follow — the segments opened, released and recovered, the recoveries by cause, the
+/// owned stores logged, the shared reads recorded and writes buffered, the writes released and the
+/// chains B.7's bound resolved, since slice WS-K13 (ADR-029 K row 10) its two cases apart —,
+/// counted since slice WS-L2.1 (`crate::level0_chain`).
 #[derive(Debug, Default)]
 pub struct Level0Counters {
     /// Sends considered for an attempt (C.1): the summary says `MAY_SPECULATE` and the cost hint
@@ -514,6 +521,10 @@ impl Level0Counters {
         "resolvedAtPickEnd",
     ];
 
+    /// Where `liveAttempts`, the only count that is ever lowered, stands in a
+    /// [`snapshot`](Self::snapshot).
+    const LIVE_ATTEMPTS: usize = 13;
+
     fn all(&self) -> [&AtomicU64; Self::COUNTS] {
         [
             &self.candidates,
@@ -573,7 +584,9 @@ fn bump(counter: &AtomicU64) {
     counter.fetch_add(1, Ordering::Relaxed);
 }
 
-/// One relaxed decrement (the live gauge's per-worker parts wrap; their sum is exact).
+/// One relaxed decrement, of the live gauge alone: its per-worker parts wrap. Their sum is exact
+/// while no worker counts; read beside workers that do, it may even be below 0
+/// ([`SessionCounters::reading`]).
 #[inline]
 fn unbump(counter: &AtomicU64) {
     counter.fetch_sub(1, Ordering::Relaxed);
@@ -612,16 +625,43 @@ impl SessionCounters {
 
     /// The session's counts in the record's order after the mode: the workers' records summed
     /// (wrapping, so that the live gauge, raised on one worker and lowered on another, sums
-    /// exactly).
+    /// exactly while no worker counts). A program is answered a [`reading`](Self::reading).
     pub fn snapshot(&self) -> [u64; Level0Counters::COUNTS] {
-        let mut sum = [0u64; Level0Counters::COUNTS];
-        for record in self.workers.iter() {
-            for (total, count) in sum.iter_mut().zip(record.0.snapshot()) {
-                *total = total.wrapping_add(count);
-            }
-        }
-        sum
+        summed(self.workers.iter().map(|record| record.0.snapshot()))
     }
+
+    /// The session's counts as `RuntimeDiagnostics levelZero` answers them, taken while the workers
+    /// count on: the live gauge may be off by the attempts that began or ended meanwhile, and is
+    /// never below 0 (`reading_of`).
+    pub fn reading(&self) -> [u64; Level0Counters::COUNTS] {
+        reading_of(self.workers.iter().map(|record| record.0.snapshot()))
+    }
+}
+
+/// The sum of the workers' `parts`, wrapping.
+fn summed(
+    parts: impl Iterator<Item = [u64; Level0Counters::COUNTS]>,
+) -> [u64; Level0Counters::COUNTS] {
+    let mut sum = [0u64; Level0Counters::COUNTS];
+    for part in parts {
+        for (total, count) in sum.iter_mut().zip(part) {
+            *total = total.wrapping_add(count);
+        }
+    }
+    sum
+}
+
+/// The sum of `parts`, read one after the other while the workers count on. The live gauge is
+/// raised on one worker and lowered on another: of an attempt that is issued on a worker already
+/// read and ends on one read later, the reading has the end alone. So the gauge may be off by the
+/// attempts that began or ended meanwhile, and is never answered below 0.
+fn reading_of(
+    parts: impl Iterator<Item = [u64; Level0Counters::COUNTS]>,
+) -> [u64; Level0Counters::COUNTS] {
+    let mut sum = summed(parts);
+    let live = &mut sum[Level0Counters::LIVE_ATTEMPTS];
+    *live = live.cast_signed().max(0).cast_unsigned();
+    sum
 }
 
 /// The session's Level 0 form (ADR-028 A.2, A.6; ADR-022 A.1; declared by slice M9.0): off by
@@ -707,8 +747,8 @@ pub fn prim_level0_mode(
 /// Integers, never a value or a location. Built over zero counters in slice M8.0; counted since
 /// WS-L1.1. Since slice M9.0 the record goes on with ADR-028 R.1's chain counters, `segments` to
 /// `resolvedAtPickEnd` (B.7's two cases apart since slice WS-K13, ADR-029 K row 10), 30 fields in
-/// all, counted since slice WS-L2.1.
-/// A diagnostic: never signals.
+/// all, counted since slice WS-L2.1. A reading while other workers count
+/// ([`SessionCounters::reading`]). A diagnostic: never signals.
 pub fn prim_level0_stats(
     interp: &mut Interpreter,
     heap: &mut Heap,
@@ -717,7 +757,7 @@ pub fn prim_level0_stats(
 ) -> Result<PrimResult, VmError> {
     let name = mode_name(interp.world.level0_form());
     let mode = interp.intern(heap, process, name.as_bytes())?;
-    let counts = interp.world.level0_counters().snapshot();
+    let counts = interp.world.level0_counters().reading();
     let mut values = [Oop::NULL; Level0Counters::FIELDS.len()];
     values[0] = mode;
     for (value, count) in values[1..].iter_mut().zip(counts) {
@@ -1375,6 +1415,7 @@ impl Interpreter {
             issue.operands.extend_from_slice(&process.stack[height..]);
             issue.method = method;
             issue.issued_ns = issued_ns;
+            issue.steps = process.steps;
             issue.attempt = id.0;
             issue.code_epoch = epoch;
             issue.class_key = key.class;
@@ -1850,8 +1891,14 @@ impl Interpreter {
     /// Drops `slot`, whose send the owner no longer wants (C.7's later slots, C.8): the drop
     /// request stored first (H10 step 6), then an attempt no worker runs — `Issued`, `Preempted`,
     /// `Done` — dropped at once, its shell emptied and its chunks discarded, and the slot freed;
-    /// a running or held one stops at the request and is freed once its shell is back
+    /// a running one stops at the request and is freed once its shell is back
     /// ([`level0_settle_abandoned`](Self::level0_settle_abandoned)).
+    ///
+    /// A running one gives up its rewind point here. Nobody reads it any more: the caller has
+    /// restored the owner from it, where it did, before it abandoned the slot, and the attempt
+    /// has its receiver and arguments on its shell's stack. Left in the table, which the owner's
+    /// collections trace, it would keep alive what the replay lets go, until the next candidacy's
+    /// sweep, and the replay after an error issues none.
     ///
     /// The order is C.8's ("first marks every live slot dropped"), which `level0_model.rs` checks:
     /// the request and the compare-and-swaps are the Dekker pair of the helper's publication and
@@ -1886,6 +1933,11 @@ impl Interpreter {
             table.empty_shell(slot);
             let _ = heap.discard_attempt(AttemptId(attempt));
             table.free(slot);
+        } else {
+            table.with_issue(slot, |issue| {
+                issue.temps.clear();
+                issue.operands.clear();
+            });
         }
     }
 
@@ -2468,6 +2520,190 @@ impl Interpreter {
         for &slot in &wanted {
             self.level0_abandon(heap, &table, slot, DropCause::Cancelled);
         }
+    }
+
+    /// The bound of a live attempt under restricted Level 0 (§26.3: "If speculation prevents
+    /// advancement, the runtime eventually suppresses or constrains it and supplies a
+    /// progress-capable path"; ADR-022 H.3 as amended), asked where a quantum of the `Level0` mode
+    /// ends with a slot live. Once the owner has run [`LEVEL0_LIVE_STEPS`] steps since the earliest
+    /// issue, every live slot is resolved as a barrier resolves it: a loop that observes nothing
+    /// would else never come to the signal, or the acceptance, of a send before it.
+    ///
+    /// Answers the step that ends the run when the process must wait: for an attempt that nobody
+    /// runs, which the executor then runs in its place, or at a checkpoint a script holds. An
+    /// attempt that runs elsewhere, or that a script holds, is not waited for: it comes to an
+    /// outcome without the owner, which goes on beside it and looks again where its next quantum
+    /// ends.
+    #[inline(never)]
+    pub(crate) fn level0_bound(&mut self, heap: &mut Heap, process: &mut Process) -> Option<Step> {
+        let table = process.level0.clone()?;
+        let earliest = table.earliest()?;
+        let issued = table.with_issue(earliest, |issue| issue.steps);
+        if process.steps.saturating_sub(issued) < LEVEL0_LIVE_STEPS {
+            return None;
+        }
+        let elsewhere =
+            |slot| matches!(table.state(slot), Level0State::Running | Level0State::Held);
+        if elsewhere(earliest) {
+            return None;
+        }
+        match self.level0_resolve(heap, process, 0) {
+            Resolution::Wait(slot) if !elsewhere(slot) => Some(self.level0_park(process, slot)),
+            Resolution::Hold(id) => Some(self.level0_park_checkpoint(process, id)),
+            Resolution::Rewound => {
+                // An operation that had registered in a pending count and then waited for this
+                // attempt in its place ([`level0_wait_met`](Self::level0_wait_met)) is not issued
+                // again: its frame went with the rewind, and its registration goes too.
+                self.release_pending(process);
+                None
+            }
+            Resolution::Proceed | Resolution::Wait(_) => None,
+        }
+    }
+
+    /// `step`, the end of a run of the continuation, but for a wait met while attempts live or a
+    /// chain is open: then these are resolved first ([`level0_wait_met`](Self::level0_wait_met);
+    /// §26.3, ADR-022 H.3 as amended). Whatever the process is about to wait for, and whoever makes
+    /// it wait: a park ends the run here. The two reasons left out are Level 0's own: the wait for
+    /// an attempt, which the resolution asks for, and a script's hold at a checkpoint, which leaves
+    /// the attempts as they are (N.2).
+    ///
+    /// The condition is an attempt that the owner has not abandoned. [`Level0Table::live`] counts
+    /// an abandoned one too, for as long as a worker runs it, and a barrier goes on beside it. So a
+    /// wait behind a barrier never comes here, and its operation is not issued again: that is
+    /// needed where it knows its second execution by `last_wait` alone
+    /// ([`WaitReason::known_by_last_wait`]), which the wait has not set yet.
+    #[inline]
+    pub(crate) fn level0_before_wait(
+        &mut self,
+        heap: &mut Heap,
+        process: &mut Process,
+        step: Step,
+    ) -> Step {
+        if let Step::Parked(reason) = step
+            && !matches!(reason, WaitReason::Level0(_) | WaitReason::Checkpoint(_))
+            && (process.level0_chain_open() || Self::level0_attempt_wanted(process))
+        {
+            debug_assert!(
+                !reason.known_by_last_wait(),
+                "a wait of kind {} met beside an attempt: its operation is a barrier (ADR-022 E.1)",
+                reason.kind()
+            );
+            return self.level0_wait_met(heap, process);
+        }
+        step
+    }
+
+    /// The continuation is about to wait while attempts of its sends live, or with a chain open
+    /// (ADR-022 H.3 as amended; §26.3). It takes no steps while it waits, so that no bound of steps
+    /// would come, and what it waits for may depend on it: on the signal of a send before the wait,
+    /// whose handler sets free what holds it up, or on a write that the chain has buffered. So a
+    /// wait is a barrier like any other (E.1, ADR-028 I.1): every live slot is resolved, the chain
+    /// released or recovered, and the process waits with neither.
+    ///
+    /// The frame on top is the one that issues the waiting operation again, a `Resend` or a
+    /// `ReExecute`, and the process is registered where it waits. With every slot accepted the
+    /// operation is issued again at once: it finds its registration and waits on it, or finds that
+    /// it need not wait. A rewind drops those frames, whose hooks withdraw the registration, and
+    /// with them the pending count's (ADR-020 I.5), as a cancellation of the wait does. An attempt
+    /// without an outcome is waited for in the operation's place, a hold on its checkpoint.
+    #[cold]
+    #[inline(never)]
+    fn level0_wait_met(&mut self, heap: &mut Heap, process: &mut Process) -> Step {
+        use crate::level0_chain::ChainResolution as C;
+        let resolution = if process.level0_chain_open() {
+            match self.level0_chain_resolve(heap, process) {
+                C::Closed | C::Again => Resolution::Proceed,
+                C::Recovered => Resolution::Rewound,
+                C::Wait(slot) => Resolution::Wait(slot),
+                C::Hold(id) => Resolution::Hold(id),
+            }
+        } else {
+            self.level0_resolve(heap, process, 0)
+        };
+        let wait = match resolution {
+            Resolution::Proceed => return Step::ModeSwitch,
+            Resolution::Rewound => {
+                self.release_pending(process);
+                return Step::ModeSwitch;
+            }
+            Resolution::Wait(slot) => WaitReason::Level0(slot),
+            Resolution::Hold(id) => WaitReason::Checkpoint(id),
+        };
+        match park_or_deliver(process, wait) {
+            Step::Continue => Step::ModeSwitch,
+            parked => parked,
+        }
+    }
+
+    /// `step`, the end of a run of the continuation, but for an error met while attempts live:
+    /// then `Step::ModeSwitch`, the frame rewound to the earliest live send
+    /// ([`level0_error_met`](Self::level0_error_met); ADR-022 C.8 as amended). One test of the
+    /// step at the end of a run.
+    #[inline]
+    pub(crate) fn level0_past_error(
+        &mut self,
+        heap: &mut Heap,
+        process: &mut Process,
+        step: Step,
+    ) -> Step {
+        if matches!(step, Step::Error(_)) && self.level0_error_met(heap, process) {
+            return Step::ModeSwitch;
+        }
+        step
+    }
+
+    /// Whether an attempt lives in the table of `process` that it has not abandoned.
+    pub(crate) fn level0_attempt_wanted(process: &Process) -> bool {
+        (process.level0.as_ref()).is_some_and(|table| table.has_wanted())
+    }
+
+    /// Whether an error that `process` meets now goes back to the send of a live attempt
+    /// ([`level0_error_met`](Self::level0_error_met)), so that it does not end the process.
+    pub(crate) fn level0_error_goes_back(process: &Process) -> bool {
+        !process.kind.is_shell() && Self::level0_attempt_wanted(process)
+    }
+
+    /// An error of the continuation — a `Step::Error`, which ends its process — met while attempts
+    /// live (ADR-022 C.8 as amended; §21.4, §25.4). A live send may still signal, so that the
+    /// reference execution never comes to the instruction that failed, or the error may be
+    /// speculation's own: a rewind point keeps alive what the program has let go. So no error is
+    /// told from another. The continuation goes back to the earliest live send as an accepted
+    /// cancellation does, and from there runs without attempts until the frame that issued it
+    /// returns, by the suppression of ADR-028 F.2. No attempt lives where the error is met again,
+    /// and then it stands: one replay at the most. Answers whether an attempt lived.
+    ///
+    /// The instruction that failed leaves nothing behind. The issuing frame's temporaries and
+    /// operands are those of the issue ([`level0_restore`](Self::level0_restore)) and the frames
+    /// above it are gone; what it allocated is garbage, or under a chain discarded with the
+    /// segment, whose stores are undone. No quota was charged: a process issues only while it
+    /// allocates in its home domain with no lease (C.1 item 3), and selecting another is a barrier.
+    /// An effect that cannot be taken back is a barrier too, so an operation that has one meets its
+    /// error with no attempt live.
+    ///
+    /// Under an open chain the frontier's segment is recovered as for a barrier inside a primitive
+    /// ([`level0_chain_recover_frontier`](Self::level0_chain_recover_frontier)): the released
+    /// prefix stays, and the result of a finished callee stands. The step budget, a termination
+    /// and a cancellation are no errors of a step and do not come here.
+    #[cold]
+    #[inline(never)]
+    fn level0_error_met(&mut self, heap: &mut Heap, process: &mut Process) -> bool {
+        let Some(table) = process.level0.clone() else {
+            return false;
+        };
+        let Some(earliest) = table.earliest() else {
+            return false;
+        };
+        let frame = table.with_issue(earliest, |issue| issue.frame);
+        if process.level0_chain_open() {
+            let _ = self.level0_chain_recover_frontier(heap, process);
+        } else {
+            self.level0_cancel(heap, process);
+        }
+        if table.set_exhaustion_frame(Some(frame)).is_none() {
+            process.level0_off = process.level0_off.saturating_add(1);
+        }
+        true
     }
 
     /// C.8's termination: a process that ends — settled, terminated, failed — drops its live
@@ -3058,6 +3294,104 @@ mod tests {
         );
     }
 
+    /// A process of pid 7, a shell of its slot 0 and its table, over a small heap.
+    fn owner_and_shell() -> (Heap, Interpreter, Process, Process, Level0Table) {
+        let heap = Heap::new(mt_heap::HeapConfig {
+            initial_words: 1 << 12,
+            max_words: 1 << 16,
+            ..mt_heap::HeapConfig::default()
+        });
+        let interp = Interpreter::new(&heap);
+        let [owner, mut shell] = [(); 2].map(|()| {
+            Process::new(
+                7,
+                Oop::NULL,
+                mt_authority::AuthorityContext::new(
+                    7,
+                    mt_authority::RegionId(1),
+                    mt_authority::SubdivisionId(3),
+                ),
+            )
+        });
+        shell.kind = mt_process::ProcessKind::Shell { owner: 7, slot: 0 };
+        (heap, interp, owner, shell, Level0Table::new(7))
+    }
+
+    #[test]
+    fn a_wait_beside_an_abandoned_attempt_that_still_runs_is_no_wait_beside_an_attempt() {
+        // ADR-022 H.3 as amended (the slice's second review): a barrier goes on beside an
+        // attempt that the owner has abandoned and a worker still runs. The operation behind it
+        // waits as it asked; issued again, a host call would be submitted twice.
+        let (mut heap, mut interp, mut owner, shell, table) = owner_and_shell();
+        let reference = table.issue(0, Box::new(shell), |_| {});
+        let running = table.claim(reference, false).expect("a worker claims it");
+        let counters = interp.world.level0_counters().worker(interp.worker);
+        counters.live_attempts.fetch_add(1, Ordering::Relaxed);
+        owner.level0 = Some(Arc::new(table));
+        let table = owner.level0.clone().expect("just set");
+        let low_space = Step::Parked(WaitReason::LowSpace);
+        assert_eq!(
+            interp.level0_before_wait(&mut heap, &mut owner, low_space),
+            Step::Parked(WaitReason::Level0(0)),
+            "an attempt that is wanted is waited for first"
+        );
+        assert_eq!((table.live(), table.has_wanted()), (1, true));
+        interp.level0_abandon(&mut heap, &table, 0, DropCause::Cancelled);
+        assert_eq!(table.state(0), Level0State::Running);
+        assert_eq!((table.live(), table.has_wanted()), (1, false));
+        for reason in [
+            WaitReason::LowSpace,
+            WaitReason::Service(mt_core::ServiceId(1)),
+            WaitReason::Sleep(mt_core::Deadline(1)),
+            WaitReason::Lease(mt_core::LeaseIdx::new(0, 1)),
+        ] {
+            assert_eq!(
+                interp.level0_before_wait(&mut heap, &mut owner, Step::Parked(reason)),
+                Step::Parked(reason)
+            );
+        }
+        // The shell comes back in the end.
+        table.drop_attempt(reference, running, DropCause::Cancelled);
+        interp.level0_settle_abandoned(&mut heap, &table, 0);
+        assert_eq!(table.live(), 0);
+    }
+
+    #[test]
+    fn an_abandoned_attempt_that_still_runs_keeps_no_rewind_point_alive() {
+        // ADR-022 C.8 as amended (the slice's review, finding 1): the owner abandons an
+        // attempt that a worker runs. The slot stays until the shell is back, and nothing sweeps
+        // it while the replay after an error issues nothing; the owner's collections trace it.
+        let (mut heap, mut interp, _, shell, table) = owner_and_shell();
+        let kept = Oop::small_integer(41).expect("small");
+        let reference = table.issue(0, Box::new(shell), |issue| {
+            issue.temps.push(kept);
+            issue.operands.push(kept);
+        });
+        let running = table.claim(reference, false).expect("a worker claims it");
+        // The issue raised the live gauge.
+        let counters = interp.world.level0_counters().worker(interp.worker);
+        counters.live_attempts.fetch_add(1, Ordering::Relaxed);
+        let traced = |table: &Level0Table| {
+            let mut seen = 0;
+            table.trace(mt_heap::Visit::Mark, &mut |_| seen += 1);
+            seen
+        };
+        assert_eq!(traced(&table), 2, "the rewind point of a live attempt");
+        interp.level0_abandon(&mut heap, &table, 0, DropCause::Cancelled);
+        assert_eq!(table.state(0), Level0State::Running);
+        assert_eq!(table.drop_requested(0), Some(DropCause::Cancelled));
+        assert_eq!(traced(&table), 0, "nothing of an abandoned one");
+        // Its shell is back: the owner's next look frees the slot.
+        table.drop_attempt(reference, running, DropCause::Cancelled);
+        interp.level0_settle_abandoned(&mut heap, &table, 0);
+        assert_eq!(table.state(0), Level0State::Free);
+        assert_eq!(
+            interp.world.level0_counters().snapshot()[13],
+            0,
+            "liveAttempts"
+        );
+    }
+
     #[test]
     fn the_vocabulary_of_adr_028_is_declared_and_inert() {
         // ADR-028 A.2, B.4, B.5, B.7, R.1, R.2 (slice M9.0): the session's three forms and their
@@ -3205,6 +3539,31 @@ mod tests {
             "liveAttempts: one issued, one resolved elsewhere"
         );
         assert_eq!(std::mem::align_of::<PaddedCounters>(), 128);
+    }
+
+    #[test]
+    fn a_reading_that_misses_an_attempts_issue_has_no_live_gauge_below_zero() {
+        // N.3 (§31): the workers' parts are read one after the other. An attempt is issued on worker
+        // 0 when that part has been read, and ends on worker 3 before its part is: the parts say -1,
+        // which is no count to answer. Once nobody counts, both sums are exact.
+        let session = SessionCounters::default();
+        let parts = || {
+            (0..COUNTER_WORKERS).map(|w| {
+                let part = session.workers[w].0.snapshot();
+                if w == 0 {
+                    bump(&session.worker(WorkerId(0)).live_attempts);
+                    unbump(&session.worker(WorkerId(3)).live_attempts);
+                }
+                part
+            })
+        };
+        let live = Level0Counters::LIVE_ATTEMPTS;
+        assert_eq!(Level0Counters::FIELDS[live + 1], "liveAttempts");
+        assert_eq!(summed(parts())[live], u64::MAX, "an end without its issue");
+        assert_eq!(reading_of(parts())[live], 0, "the same, answered");
+        assert_eq!((session.snapshot()[live], session.reading()[live]), (0, 0));
+        bump(&session.worker(WorkerId(5)).live_attempts);
+        assert_eq!((session.snapshot()[live], session.reading()[live]), (1, 1));
     }
 
     #[test]

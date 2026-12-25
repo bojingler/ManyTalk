@@ -61,7 +61,7 @@ TesseraPausedNodeLoopTest >> testAProposalWaitsForTheLease [
 	self stepAt: 1120.
 	self stepAt: 1180.
 	answers := { first next. second next }.
-	self assert: ((answers collect: [ :each | each first ]) asSortedCollection: [ :a :b | a <= b ]) asArray equals: #(1 2).
+	self assert: ((answers collect: [ :each | each first ]) asSortedCollection: [ :a :b | a <= b ]) asArray equals: #(1 2) asArray.
 	self assert: (answers allSatisfy: [ :each | each last = term ]).
 	self assert: loop raft store lastIndex equals: 2.
 	self assert: (first isEmpty and: [ second isEmpty ])

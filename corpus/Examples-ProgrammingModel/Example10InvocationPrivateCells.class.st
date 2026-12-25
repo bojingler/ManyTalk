@@ -17,7 +17,7 @@ when the callable answers closures. Snapshot capture is shallow: it records a re
 immediate, it copies nothing.
 
 This is the model behind passing a callable to another process, a parallel collection or an actor
-(examples 8, 9 and 11, later stages): the template carries no live binding, so there is nothing
+(examples 8, 9 and 11): the template carries no live binding, so there is nothing
 to race on. See docs/programming-model/10-invocation-private-cells.md for the narrative."
 Class {
 	#name : #Example10InvocationPrivateCells,

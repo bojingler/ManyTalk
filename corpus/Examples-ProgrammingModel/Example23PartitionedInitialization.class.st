@@ -101,16 +101,16 @@ Example23PartitionedInitialization >> testPartitionedInitializationThroughTempor
 					parallelDo: [ :first | first to: first + 3 do: [ :index | buffer at: index put: index * 10 ] ]
 					under: (BorrowRequest exclusiveEach: ranges).
 				"4. Every range has returned: the builder reads the complete buffer."
-				log at: 2 put: buffer = #(10 20 30 40 50 60 70 80).
+				log at: 2 put: buffer = #(10 20 30 40 50 60 70 80) asArray.
 				log at: 3 put: (ranges allSatisfy: [ :each | each isValid ]).
 				"5. It returns the buffer, with the descriptors, as its result."
 				growth allocateDuring: [ Array with: buffer with: ranges first with: ranges last ] ]
 			under: (AllocationRequest into: region named: #growth).
 		scope join.
 		builder value ].
-	self assert: #(true true true nil) equals: (ExampleFault cells: log).
+	self assert: #(true true true nil) asArray equals: (ExampleFault cells: log).
 	"The buffer belongs to the owner's region; the descriptors died with the builder's lease."
-	self assert: #(10 20 30 40 50 60 70 80) equals: (handed at: 1).
+	self assert: #(10 20 30 40 50 60 70 80) asArray equals: (handed at: 1).
 	(handed at: 1) at: 1 put: 0.
 	self deny: (handed at: 2) isValid.
 	self deny: (handed at: 3) isValid
@@ -142,9 +142,9 @@ Example23PartitionedInitialization >> testTheRequiredPartitionedInitializationEx
 		scope join.
 		Array with: plain value with: intruded value ].
 	"The buffer equals the input, built range by range by distinct callbacks."
-	self assert: input equals: (copies at: 1).
+	self assert: input asArray equals: (copies at: 1).
 	"Callback 1's write one index beyond its range was refused — the slot is lent to callback 2 —
 	and every callback completed: the buffer equals the input again."
 	self assert: #OwnershipError equals: (probe at: 1).
-	self assert: input equals: (copies at: 2)
+	self assert: input asArray equals: (copies at: 2)
 ]

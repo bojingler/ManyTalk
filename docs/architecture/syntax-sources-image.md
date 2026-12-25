@@ -34,11 +34,35 @@ x]`, `x` evaluated once. The form allocates nothing: before the slice each such 
 closure and materialised its frame's context, a third of the suite's allocated words under the
 reference executor and about two thirds of an idle MCP endpoint's polling. Since slice WS-K93
 (the administrator's decision D190, ADR-004's amendment) identity is the VM's: the runtime answers
-`==` and `~~` before any lookup for every receiver, no class but `Object` may define either (both
-compilers and the install primitive refuse it), and nil, true and false are the one instance of
-their class each, which take no subclass. So the special selector's fast path, in the interpreter
+`==` and `~~` before any lookup for every receiver, no class may define either (next section), and
+nil, true and false are the one instance of their class each, which take no subclass. So the special selector's fast path, in the interpreter
 and in both JIT templates, answers the nil test of every immediate and reference without a send;
-two different references, neither nil, ask `identityEqual`.
+two different references, neither nil, ask `Interpreter::identical`.
+
+## Protected selectors: equality and hashes
+
+`==`, `~~`, `~=` and `identityHash` are operations of the runtime for every object, and so are `=` and
+`hash` of a value (§1.7.4; ADR-004's last amendment). A send of one is answered before any lookup,
+through `super` and `perform:` too, and no class defines one.
+
+- **Who decides `a = b`.** The branches of the two objects, read from the header's branch bit
+  (`Interpreter::equality_send`, `mt_interp::send`). A value receiver: value equality. An identity
+  receiver and a value: false. Two identity objects: the receiver's `=` method, found by an ordinary
+  lookup. `IdentityObject` holds the default, identity.
+- **`a ~= b`** is the negation of that answer. Between two identity objects a native frame below the
+  send of `=` negates whatever answers it (`FaultCompletion::Negate`), and signals an `Error` in the
+  sender when the answer is no Boolean.
+- **`hash` and `identityHash`** are recognised on a miss of the method cache, whose entry then says so
+  (`Resolved::ProtectedHash`).
+- **Compiled code** has a fast path for two SmallIntegers and asks the send helper for every other
+  pair. No inline cache holds an `=` method, since a hit would not look at the argument.
+- **Definitions** are refused before effect: the four by both compilers, in every class, and by the
+  install primitive; `=` and `hash` in `Object` and the value branch by the install primitive and the
+  boot planner.
+- **Reflection.** `canUnderstand:` and `respondsTo:` answer true for a protected selector.
+  `includesSelector:`, `selectors`, `lookupSelector:` and `compiledMethodAt:` find nothing, since no
+  method dictionary holds one. A tool recognises a protected selector by the two answers together, or
+  asks `Behavior class >> protects:in:`.
 
 ## Immutable temporaries
 
@@ -67,7 +91,7 @@ from M4 `fork:under:` and the parallel collection operations. The corpus passes 
 
 - **Building a plan.** The argument is a `CapturePlan` composed with `,` from snapshot names,
   `BorrowRequest`s and `AllocationRequest`s, or built with a cascade (`CapturePlan build:`).
-- **The snapshot shorthand.** A literal Symbol array is resolved against the compiler's capture
+- **The snapshot shorthand.** An array literal of Symbols is resolved against the compiler's capture
   manifest at compile time. Both compilers compile such a literal in the `under:` position to a
   capture-plan literal (`mt_bytecode::Literal::CapturePlan`, pushed by `pushLiteral`; no
   bytecode, verifier or image format change): the completed plan that its standard form
@@ -75,7 +99,11 @@ from M4 `fork:under:` and the parallel collection operations. The corpus passes 
   as it is. No plan is built at the establishment (ADR-022 J row 3; WS-B8.1).
 - **Properties.** A plan is inert, validated whole before acceptance, determines the ledger
   reservation, and is never read from a scope or a process.
-- **Independent operations** take snapshot names only (since M2): futures, tasks, generators and
+- **Restart offers** (§19.12; ADR-041 G) add two facets: `answering`, the `AnswerPlan` that governs each
+  child of the operation, and `supervised`, which no operation takes yet: `InvalidCapture`, before
+  acceptance. The arguments of an answer plan are judged with the captures (`capture::build_template`).
+  A safe callable and a generator take no answer plan (`InvalidCapture`).
+- **Independent operations** take no requests (since M2): futures, tasks, generators and
   safe callables reject borrow and allocation requests with `InvalidCapture` before acceptance
   (§4.21.2). The runtime resolves the `CapturePlan` value itself
   (`mt_interp::capture::resolve_plan`).
@@ -168,7 +196,8 @@ class variables: `Transcript` and `SystemChangeNotifier` (WS-E4), `PackageManage
 markers before the name in `#classVars`, `#classInstVars` and the classic definition string, with an
 optional `:= rule`: a block, a literal or a parenthesised expression (`'local Cache := [ Dictionary
 new ]'`, `'dynamic Current := nil'`, `'once Default := [ self new ]'`; `mt_syntax::tonel`'s
-grammar). Each is a constant binding holding a facility:
+grammar). A `once` rule is a block; without one (`'once Settings'`, `WriteOnce rule: nil`) the
+program makes the first store. Each form is a constant binding holding a facility:
 
 | Form | Facility |
 |---|---|
@@ -197,6 +226,30 @@ its source to the same bytecode.
 
 **Reflection** respects the forms: `classVarNamed:` and `classVarNamed:put:` compile in the
 class's scope, whose forms the image's record supplies (`mt_boot::live::class_context`).
+`classVarIsBound:` answers whether a class variable has a value and evaluates no rule.
+
+## Initialization rules
+
+A write-once binding's rule runs under two demands: a read of the binding by its own rule signals
+`RecursiveInitialization` (§4.9.4), and the rule may do no more than a transaction may, whoever reads
+first (§4.9.5). The rule of a process-local binding is held to the first alone (§6.4): each process
+evaluates it for itself. Both follow from one frame (`mt_process::rules`, `mt_interp::rules`; ADR-021 F.1's
+amendment for 0.10.0):
+
+- **The extent.** `WriteOnce >> valueOfRule:` and `ProcessLocal >> valueOfRule:` push
+  `NativeKind::RuleExtent` over their send and send `value` to the rule above it. The frame names the facility, so a nested read finds the evaluation in
+  progress and its primitive fails into the body that signals. Whatever ends the evaluation drops the
+  frame: the rule's answer, an exception, a retry, an abort, a cancellation.
+- **The restriction.** For the extent of a write-once rule the process is of kind `ProcessKind::Rule`, and outside a
+  transaction it runs in the mode `InRule` ([part 3](ownership-and-authority.md#attempt-modes)),
+  whose send asks the effect gate's own table (`TxClass`) what an attempt asks it. A row that an
+  attempt admits and refuses in part asks `Process::rule_restricts`.
+- **What the rule does not hold.** A handler established outside the rule and the `handles:` test of
+  one, and a block given to `Transaction afterCommit:`, which outside a transaction runs at once.
+- **Structured children.** The binding snapshot a structured operation hands its members (ADR-018
+  E.9) carries the evaluations in progress, and a member begins as part of them (`Process.rules`).
+  An independent process is refused in a rule, and one that existed before evaluates the rule
+  itself.
 
 ## Shared facilities
 
@@ -206,7 +259,9 @@ Beside the manager, `Kernel-Shared` holds the facilities of D19's forms (ADR-021
   `Transaction atomic:` of read-check-store; the rule is evaluated in the reading process, inside
   the attempt when there is one; a later store fails with `ImmutableError`. A private region-0
   marker makes `nil` bindable (ADR-019 K.1 realised in the facility; the untracked bound read
-  deferred).
+  deferred). A read of an unbound cell without a rule signals `UnboundBinding` (§4.9.4). The rule is
+  evaluated by the primitive `writeOnceRuleValue` in an extent of its own
+  ([Initialization rules](#initialization-rules)).
 - **`SharedCache`**, a cache over buckets of immutable chains with any number of writers. A fill
   is one linearizable write that may be lost but never leaves a bucket inconsistent; inside a
   transaction it is deferred to the commit (K.2).
@@ -221,7 +276,9 @@ Beside the manager, `Kernel-Shared` holds the facilities of D19's forms (ADR-021
   TESSERA a fourth, `RemoteObject` being the third root (ADR-T01 B.1, the decision T10) —
   (`BootErrorKind::Branch`, F.7) and a second class without a superclass (WS-K10).
 - **Declarations** (value classes, escape schemas) are data in the Tonel class header, loaded
-  through privileged primitives.
+  through privileged primitives. An escape schema says two things for restart offers (§19.12; ADR-041):
+  `#resumption`, the kind of the value that the exception is resumed with, and `#summary`, what an
+  offer shows of a field that not everybody may have.
 
 The image format carries:
 
@@ -230,6 +287,11 @@ The image format carries:
   state, value descriptors, equality domains, escape-schema descriptors, code-modification epoch;
 - the heap, the symbol table among its objects: special object 5, `{ SYMBOLS. SIZE. TOMBSTONES }`,
   hashed ([part 4](processes-and-scheduler.md#hand-overs-shared-state-and-code-modification)).
+
+**Image format 3**, with runtime layout 14 (ADR-042 B), is format 2 with other literals: an array
+literal, a capture plan's names and an array literal among a pragma's arguments are completed
+`LiteralArray`s (§1.11), where format 2 has read-only Arrays. The same layout has the slots and the
+three well-known classes of the restart offers (ADR-041 M).
 
 **Image format 2** (ADR-038, ADR-039 G; the administrator's decision D201; WS-S1) is the hashed
 symbol table and the hashed method dictionaries, with runtime layout 12. The builder places the
@@ -270,7 +332,7 @@ hashed by the selectors:
   every method a CompiledMethod, every selector a completed Symbol reachable from its home, `SIZE`
   the count. An image that fails is refused as corrupt.
 
-On the branch TESSERA (runtime layout version 13; ADR-005's notes, ADR-T01 D.1) the loader also
+On the branch TESSERA (runtime layout version 15; ADR-005's notes, ADR-T01 D.1) the loader also
 refuses H0's `REMOTE` on any object that is not a stand-in — an identity byte object of 24 bytes,
 neither completed nor resized, of tag 1 —, as it refuses a mark its object does not support
 ([part 2](object-header.md#formats)). Under `manytalk run --project … --build-dir <dir>` a

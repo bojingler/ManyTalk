@@ -166,7 +166,10 @@ pub fn run(image: &Path, args: &FixpointArgs) -> ExitCode {
                 }
             }
         }
-        Outcome::Step(Step::Terminated(Termination::Unhandled(exception))) => {
+        Outcome::Step(Step::Terminated(Termination::Unhandled(mt_process::Failed {
+            exception,
+            ..
+        }))) => {
             if !session.reports.reported.get() {
                 errln!("{}", session.describe_exception(pid, exception));
             }

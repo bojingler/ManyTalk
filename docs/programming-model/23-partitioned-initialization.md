@@ -69,7 +69,7 @@ adjustments:
 The pattern's conditions hold as §4.23.9 lists them: each partition corresponds to one range;
 every callback has its own logical process; the complete plan is validated before callbacks
 begin; capturing `buffer` copies its reference only; the accepted borrow authorizes the
-callback's range; `input` satisfies its own boundary rules — a literal Array (and the partitions'
+callback's range; `input` satisfies its own boundary rules — an array literal (and the partitions'
 Array made read-only with `asReadOnlyCopy`) crosses into every callback; all range borrows return
 before the builder resumes access to the complete buffer.
 

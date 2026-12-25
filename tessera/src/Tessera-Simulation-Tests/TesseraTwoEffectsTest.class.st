@@ -64,7 +64,7 @@ TesseraTwoEffectsTest >> testTwoEffectsAreRegisteredWholeAfterRetirementCompacti
 	self assert: (self runUntil: [ (self codesOf: 74) > retirements and: [ (self codesOf: 76) > compactions ] ] within: 150000) description: 'the result retired and the session compacted'.
 	self assert: (self submit: (self attempt: #replenish: with: #(1) token: 'r1' session: alice attempt: 1) at: self leader) isCommitted.
 	self assert: (self runUntil: [ (self bases count: [ :each | (each at: 2) > index ]) >= 2 ] within: 30000) description: 'a later checkpoint replaced the one that included it, and the logs were compacted past it'.
-	self assert: ((self statesAt: self leader) collect: [ :each | each at: 2 ]) asArray equals: #(#pending #pending).
+	self assert: ((self statesAt: self leader) collect: [ :each | each at: 2 ]) asArray equals: #(#pending #pending) asArray.
 	old := self leader.
 	self fault: { #crash. old } asReadOnlyCopy.
 	self runFor: 8000.
@@ -75,7 +75,7 @@ TesseraTwoEffectsTest >> testTwoEffectsAreRegisteredWholeAfterRetirementCompacti
 	self assert: bytes notNil.
 	association := TesseraTce decode: bytes.
 	self assert: ((association at: 6) collect: [ :each | each at: 2 ]) asArray equals: ids asArray.
-	self assert: ((association at: 6) collect: [ :each | each first ]) asArray equals: #(1 2).
+	self assert: ((association at: 6) collect: [ :each | each first ]) asArray equals: #(1 2) asArray.
 	self assert: (TesseraTce encode: (association at: 3)) equals: attempt binding.
 	ids do: [ :each |
 		self assert: (self ordersOf: each) size equals: 1.

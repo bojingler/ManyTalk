@@ -6,7 +6,7 @@
 //! [`LiveHeap`] is the [`ImageBuilder`] over a heap restored from an image. It uses the same
 //! [`CodeLowerer`] as the boot, so a method compiled at run time has exactly the layout of a
 //! method of the image: the `CompiledMethod`/`CompiledBlock` slots of `mt_bytecode::layout`,
-//! read-only literal arrays and manifests, binding literals that are the image's own binding
+//! array literals, read-only manifests, binding literals that are the image's own binding
 //! objects. What differs from the boot:
 //!
 //! - **Symbols** are interned into the image's symbol table, which is **hashed** by the Symbols'
@@ -755,6 +755,7 @@ pub fn code_classes(view: &ImageView<'_>, values: &Values) -> Result<CodeClasses
     };
     Ok(CodeClasses {
         array: required("Array")?,
+        literal_array: index("LiteralArray"),
         byte_array: required("ByteArray")?,
         string: index("String"),
         large_integer: index("LargeInteger"),
@@ -2128,7 +2129,8 @@ pub fn define_class(
 /// The `ExceptionEscapeSchema` instance of a class defined at run time (§19.11; ADR-011 F.2):
 /// exactly what the boot's `Lowerer::escape_schema` builds for a header's `#escapeSchema` —
 /// the exception class, the tag, the schema version, the delivery, the fields and the omissions
-/// as read-only pairs, the causal limit —, frozen.
+/// as read-only pairs, the causal limit, the resumption kind and the summary's alternatives —,
+/// frozen.
 fn lower_escape_schema(
     live: &mut LiveHeap<'_>,
     schema_class: ClassIndex,
@@ -2170,21 +2172,26 @@ fn lower_escape_schema(
             live.freeze(pair).map_err(lower)?;
             Ok(pair)
         };
-    let fields = live
-        .allocate(
-            live.array_class,
-            Format::Pointers,
-            schema.fields.len(),
-            Tag::RUNTIME,
-        )
-        .map_err(lower)?;
-    for (i, (field, kind)) in schema.fields.iter().enumerate() {
-        let field = live.intern_symbol(field).map_err(lower)?;
-        let kind = live.intern_symbol(kind).map_err(lower)?;
-        let pair = frozen_pair(live, field, kind)?;
-        live.set_slot(fields, i, pair).map_err(lower)?;
-    }
-    live.freeze(fields).map_err(lower)?;
+    let symbol_pairs =
+        |live: &mut LiveHeap<'_>, pairs: &[(String, String)]| -> Result<Handle, LiveError> {
+            let lowered = live
+                .allocate(
+                    live.array_class,
+                    Format::Pointers,
+                    pairs.len(),
+                    Tag::RUNTIME,
+                )
+                .map_err(lower)?;
+            for (i, (name, value)) in pairs.iter().enumerate() {
+                let name = live.intern_symbol(name).map_err(lower)?;
+                let value = live.intern_symbol(value).map_err(lower)?;
+                let pair = frozen_pair(live, name, value)?;
+                live.set_slot(lowered, i, pair).map_err(lower)?;
+            }
+            live.freeze(lowered).map_err(lower)?;
+            Ok(lowered)
+        };
+    let fields = symbol_pairs(live, &schema.fields)?;
     live.set_slot(object, slots.fields, fields).map_err(lower)?;
     let omissions = live
         .allocate(
@@ -2230,6 +2237,15 @@ fn lower_escape_schema(
         None => nil,
     };
     live.set_slot(object, slots.causal_limit, value)
+        .map_err(lower)?;
+    let value = match &schema.resumption {
+        Some(kind) => live.intern_symbol(kind).map_err(lower)?,
+        None => nil,
+    };
+    live.set_slot(object, slots.resumption, value)
+        .map_err(lower)?;
+    let summary = symbol_pairs(live, &schema.summary)?;
+    live.set_slot(object, slots.summary, summary)
         .map_err(lower)?;
     live.freeze(object).map_err(lower)?;
     Ok(object)

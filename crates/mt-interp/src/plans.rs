@@ -53,7 +53,7 @@
 use mt_authority::boundary::CoveredFootprint;
 use mt_authority::{
     AllocationGrantRequest, AllocationRefusal, AllocationRefusalKind, AuthorityContext, Coverage,
-    GrantRefusal, GrantRequest, LocalConflict,
+    GrantRefusal, GrantRequest, Ground, LocalConflict,
 };
 use mt_core::layout::{
     allocation_lease as al, allocation_request as ar, borrow_lease as bl, borrow_request as br,
@@ -91,6 +91,13 @@ pub(crate) enum Refusal {
     /// admitting attempt, which retries and waits for the count (`RetryWait::Pending`); a member
     /// that would wait dooms its transaction instead (I.4).
     Pending(mt_authority::PendingKey),
+    /// No refusal either (§4.14.2, §16.3; ADR-019's amendment "Refusals and grants in an attempt's
+    /// view"): the admitting attempt has read something that no longer holds where the plan is
+    /// refused, and begins again.
+    Conflict(mt_authority::tm::Conflict),
+    /// Nor is this (§16.8.2; [`crate::progress`]): a transaction that conflicts keep discarding holds
+    /// the establishment back, which parks before acceptance until its pause ends.
+    HeldBack(mt_authority::precedence::Mark),
 }
 
 impl From<BorrowRefusal> for Refusal {
@@ -102,6 +109,7 @@ impl From<BorrowRefusal> for Refusal {
                 Refusal::Category(ErrorCategory::InvalidFootprint, reason)
             }
             BorrowRefusal::Grant(refusal) => refusal.into(),
+            BorrowRefusal::HeldBack(mark) => Refusal::HeldBack(mark),
         }
     }
 }
@@ -154,6 +162,8 @@ pub(crate) fn signal_refusal(
 ) -> Result<PrimResult, VmError> {
     match refusal {
         Refusal::Coordinate(lease) => Ok(interp.park_on_local_grant(heap, process, lease)),
+        Refusal::Conflict(conflict) => Ok(interp.retry_for(heap, process, conflict)),
+        Refusal::HeldBack(mark) => Ok(interp.park_held_back(process, mark)),
         // ADR-020 I.5: only a transaction-local request meets a count, and only inside an attempt,
         // which retries and waits for it — a member dooms its transaction (`retry_attempt_for`).
         Refusal::Pending(key) if process.attempt.is_some() => Ok(PrimResult::Control(
@@ -179,33 +189,55 @@ pub(crate) fn signal_refusal(
     }
 }
 
+/// The slots `wanted` (`capture::capture_plan`) of a plan, each `nil` when absent or when `plan` is no
+/// `CapturePlan` (an Array of Symbols, `nil`).
+pub(crate) fn facets<const N: usize>(
+    interp: &Interpreter,
+    heap: &Heap,
+    plan: Oop,
+    wanted: [usize; N],
+) -> [Oop; N] {
+    let nil = interp.nil();
+    if plan == nil || !plan.is_reference() {
+        return [nil; N];
+    }
+    let class = interp.global_class(heap, "CapturePlan");
+    if class.is_none()
+        || heap.class_index_of(plan) != class
+        || heap.len(plan) <= crate::capture::capture_plan::SUPERVISED
+    {
+        return [nil; N];
+    }
+    wanted.map(|i| rt_slot(heap, plan, i).unwrap_or(nil))
+}
+
 /// The request facets of a plan (ADR-013, ADR-018 B.1): its `borrowing` and `allocating`
 /// Arrays, `nil` when absent or when `plan` is no `CapturePlan` (an Array of Symbols, `nil`).
 pub(crate) fn request_facets(interp: &Interpreter, heap: &Heap, plan: Oop) -> (Oop, Oop) {
-    let nil = interp.nil();
-    let Some(class) = interp.global_class(heap, "CapturePlan") else {
-        return (nil, nil);
-    };
-    if !plan.is_reference()
-        || heap.class_index_of(plan) != Some(class)
-        || heap.len(plan) <= crate::capture::capture_plan::ALLOCATING
-    {
-        return (nil, nil);
-    }
-    let field = |i| rt_slot(heap, plan, i).unwrap_or(nil);
-    (
-        field(crate::capture::capture_plan::BORROWING),
-        field(crate::capture::capture_plan::ALLOCATING),
-    )
+    use crate::capture::capture_plan::{ALLOCATING, BORROWING};
+    let [borrowing, allocating] = facets(interp, heap, plan, [BORROWING, ALLOCATING]);
+    (borrowing, allocating)
 }
 
 /// Whether `plan` carries a borrow or allocation request (a `CapturePlan` with a non-empty
 /// `borrowing` or `allocating` facet). Allocates nothing.
 pub(crate) fn has_requests(interp: &Interpreter, heap: &Heap, plan: Oop) -> bool {
     let (borrowing, allocating) = request_facets(interp, heap, plan);
-    [borrowing, allocating].iter().any(|&facet| {
-        interp.is_instance_of_well_known(heap, facet, w::ARRAY) && heap.len(facet) > 0
-    })
+    [borrowing, allocating]
+        .iter()
+        .any(|&facet| interp.is_array(heap, facet) && heap.len(facet) > 0)
+}
+
+/// Whether `plan` asks its operation to supervise the children (§19.12.8; ADR-041 G). Allocates
+/// nothing.
+pub(crate) fn supervises(interp: &Interpreter, heap: &Heap, plan: Oop) -> bool {
+    let [supervised] = facets(
+        interp,
+        heap,
+        plan,
+        [crate::capture::capture_plan::SUPERVISED],
+    );
+    supervised == interp.true_object()
 }
 
 /// The index of `plan`'s sequential borrow request in its borrowing facet (B.7), if any.
@@ -224,7 +256,7 @@ pub(crate) fn sequential_request(interp: &Interpreter, heap: &Heap, plan: Oop) -
 
 /// The elements of an Array facet (none for `nil` or anything that is not an Array).
 fn elements(interp: &Interpreter, heap: &Heap, facet: Oop) -> Vec<Oop> {
-    if !interp.is_instance_of_well_known(heap, facet, w::ARRAY) {
+    if !interp.is_array(heap, facet) {
         return Vec::new();
     }
     (0..heap.len(facet))
@@ -267,8 +299,12 @@ pub(crate) struct Requests {
     /// Whether the plan carries `AllocationRequest private` (§4.21.2; ADR-018 A9.2): the
     /// operation's children receive no default allocation lease.
     pub private: bool,
-    /// How many children or positions.
+    /// How many children or positions the requests are resolved for: the operation's, or one for
+    /// an operation over empty input.
     pub width: u32,
+    /// An operation over empty input whose plan lends one footprint to each position
+    /// (`exclusiveEach:`), hence none: which storage it would lend a position is not known.
+    pub lends_to_no_position: bool,
 }
 
 impl Requests {
@@ -405,9 +441,9 @@ fn collect_targets(coverage: &Coverage, out: &mut Vec<Oop>) {
 /// the borrows by WS-A6's resolver, a collection's read-only `#single` footprint kept as one grant
 /// of the operation, the allocation requests resolved per holder and validated against the
 /// borrows. No effect; a refusal leaves nothing behind. `BorrowAssignment::Collection(0)`, an
-/// operation over empty input, lends and issues nothing: its borrow requests are checked for
-/// their form and its allocation requests not resolved — a lease's quota and destination matter
-/// only to a holder (§11.2; WS-C5's question 1, round 3). `AllocationRequest private` requests no
+/// operation over empty input, lends and issues nothing: its requests are resolved and validated
+/// for one position it does not have, held by `pid_of(0)`, and the answer is never installed
+/// (§11.2 "Empty input"; `BorrowAssignment::judged`). `AllocationRequest private` requests no
 /// lease: it marks the plan [`Requests::private`] (A9.2), once at most (`InvalidArgument`).
 ///
 /// Inside a transaction — `issuer.family` set — every request is of class
@@ -428,7 +464,8 @@ pub(crate) fn resolve_requests(
         plan,
         assignment,
         pid_of,
-        &mut |_, _| {},
+        &mut |_, _, _| {},
+        &mut Ground::default(),
     )
 }
 
@@ -436,7 +473,9 @@ pub(crate) fn resolve_requests(
 /// WS-A10.2): when it runs a closed child's attempt — a member admitting a nested operation —
 /// the validation of the plan's borrows enters its witness, one entry per admitted request or
 /// the refused request's, each with the plan's decider (`local_grants::record_plan_verdict`, as
-/// `Interpreter::validate_borrows_recorded` records an establishment's).
+/// `Interpreter::validate_borrows_recorded` records an establishment's). What an attempt's plan was
+/// decided by is placed in its view before the program learns of it (§3.4.1, §4.14.2;
+/// `mt_authority::Ground`): a refusal, and an admission that a return made possible.
 pub(crate) fn resolve_requests_of(
     interp: &Interpreter,
     heap: &Heap,
@@ -445,14 +484,13 @@ pub(crate) fn resolve_requests_of(
     assignment: BorrowAssignment,
     pid_of: impl Fn(u32) -> Pid,
 ) -> Result<Requests, Refusal> {
-    let member = process
-        .attempt
-        .as_deref()
-        .is_some_and(|attempt| attempt.member.is_some());
-    if !member {
+    let Some(attempt) = process.attempt.as_deref() else {
         return resolve_requests(interp, heap, &process.authority, plan, assignment, pid_of);
-    }
+    };
+    let member = attempt.member.is_some();
     let mut verdict: Option<(Vec<GrantRequest>, PlanVerdict)> = None;
+    let mut ground = Ground::default();
+    let mut ground_of_allocations = Ground::default();
     let resolved = resolve_requests_with(
         interp,
         heap,
@@ -460,16 +498,27 @@ pub(crate) fn resolve_requests_of(
         plan,
         assignment,
         pid_of,
-        &mut |requests, decided| verdict = Some((requests.to_vec(), decided)),
+        &mut |requests, decided, refused_on| {
+            if member {
+                verdict = Some((requests.to_vec(), decided));
+            }
+            ground = refused_on;
+        },
+        &mut ground_of_allocations,
     );
     if let Some((requests, decided)) = verdict {
         crate::local_grants::record_plan_verdict(process, &requests, decided);
+    }
+    for ground in [&ground, &ground_of_allocations] {
+        crate::local_grants::place(interp, heap, process, ground).map_err(Refusal::Conflict)?;
     }
     resolved
 }
 
 /// [`resolve_requests`] handing the borrows' validation to `decided` (see
-/// `Interpreter::resolve_borrows_decided`).
+/// `Interpreter::resolve_borrows_decided`), and what a refusal of the allocation requests rests on
+/// to `ground`.
+#[allow(clippy::too_many_arguments)]
 fn resolve_requests_with(
     interp: &Interpreter,
     heap: &Heap,
@@ -477,12 +526,10 @@ fn resolve_requests_with(
     plan: Oop,
     assignment: BorrowAssignment,
     pid_of: impl Fn(u32) -> Pid,
-    decided: &mut dyn FnMut(&[GrantRequest], PlanVerdict),
+    decided: &mut dyn FnMut(&[GrantRequest], PlanVerdict, Ground),
+    ground: &mut Ground,
 ) -> Result<Requests, Refusal> {
-    let width = match assignment {
-        BorrowAssignment::Fork => 1,
-        BorrowAssignment::ForkAll(n) | BorrowAssignment::Collection(n) => n,
-    };
+    let width = assignment.judged();
     let mut requests = Requests {
         width,
         ..Requests::default()
@@ -507,6 +554,8 @@ fn resolve_requests_with(
             symbol_is(heap, assigned, b"each")
         })
     };
+    requests.lends_to_no_position =
+        assignment == BorrowAssignment::Collection(0) && (0..borrow_requests.len()).any(each);
     // The operation's own grants first: a collection's read-only `#single` footprint, one grant
     // for every position, held by the pid block from its first pid (B.7).
     let mut per_holder = Vec::new();
@@ -570,7 +619,13 @@ fn resolve_requests_with(
     if !requests.allocations.is_empty() {
         let mut borrows = requests.borrows.clone();
         borrows.extend(requests.sequential.iter().cloned());
-        interp.validate_allocations(issuer, &mut requests.allocations, &borrows)?;
+        interp.validate_allocations_on(
+            heap,
+            issuer,
+            &mut requests.allocations,
+            &borrows,
+            ground,
+        )?;
     }
     Ok(requests)
 }

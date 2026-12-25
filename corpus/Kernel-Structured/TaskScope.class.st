@@ -18,8 +18,28 @@ under: plan (ADR-013): snapshots, BorrowRequests and AllocationRequests (ADR-018
 accepted with the child all or none (§4.15.3, §4.21.3) and held in its ChildAuthority.
 Every child runs in my owner's band and pool and starts from the dynamic bindings my owner had
 when I was created, those whose values may cross to it (§6.2, §10.4); it polls my cancellation
-word (§8.6, §10.5): a child failure or cancellation, an accepted cancellation of my owner and a
-failure of the body cancel the unfinished children.
+word (§8.6, §10.5): a child failure or cancellation, an accepted cancellation of my owner, a
+failure of the body and my owner's cancel request cancel the unfinished children. From then on I
+carry the scope-cancellation condition (isCancelled), which is no state of mine: while I am open
+I still accept forks, and never refuse one on that account; such a child settles cancelled
+without its body having begun, since the start of a body is a cancellation point (§8.2).
+
+cancel is how my owner stops the children it no longer needs and goes on (§10.5):
+
+	answer := TaskScope run: [ :scope |
+		| first second result |
+		first := scope fork: [ self searchQuickly ].
+		second := scope fork: [ self searchThoroughly ].
+		result := first value.
+		scope cancel.
+		scope join.
+		result ]
+
+It requests, waits for nothing and answers me; the join, or the exit, waits for the children's
+cleanup. The cancellation is contained in me: I record #cancelledByOwner, join answers me, a body
+that returns completes that return, and my owner is not cancelled. What it does not contain: a
+child whose cleanup fails still fails me, and a cancellation of my owner itself still ends it.
+A child that had completed keeps its result; asking a cancelled one for its value is NoResult.
 
 Each child settles when it ends, its authority returned before its outcome is visible: its
 ScopedResult answers then, waiting for it before, while I stay open — the owner may consume one
@@ -27,23 +47,30 @@ child's result while its siblings run and fork more children afterwards (§10.3 
 2026-10-19). Such an early observation changes nothing of my arbitration.
 
 join closes me and waits until every child has settled, then delivers the recorded outcome —
-failure over cancellation over success (§8.9, §10.5): myself, a ScopeFailure, or
-outcome-mediated cancellation (§8.8). An unmasked owner's cancellation arriving meanwhile is
-accepted by the join and propagated, and the join keeps waiting (§10.7); a join inside an ensure:
-cleanup leaves it pending. Repeated joins re-observe the recorded outcome: a fresh ScopeFailure
-each time over the identical failures Array, no child run again. An Error escaping the body
-reaches the boundary below it: the children are cancelled and settled, and a ScopeFailure whose
-cause is the error is signalled from below the boundary, carrying the child failures no join has
-delivered (§10.8); a Notification or a Warning passes the boundary as usual. After exit, fork:,
-join and the other control operations signal ScopeStateError; state and isSettled read the
-recorded outcome (§10.9).
+failure over my owner's cancellation of me over cancellation over success (§8.9, §10.5): a
+ScopeFailure for the first, outcome-mediated cancellation (§8.8) for the third, and myself for
+the two others. An unmasked owner's cancellation arriving meanwhile is accepted by the join and
+propagated, and the join keeps waiting (§10.7); a join inside an ensure: cleanup leaves it
+pending. Repeated joins re-observe the recorded outcome: a fresh ScopeFailure each time over the
+identical failures Array, no child run again. An Error escaping the body reaches the boundary
+below it: the children are cancelled and settled, and a ScopeFailure whose cause is the error is
+signalled from below the boundary, carrying the child failures no join has delivered (§10.8); a
+Notification or a Warning passes the boundary as usual. After exit, fork:, join, cancel and the
+other control operations signal ScopeStateError; state, isSettled, isCancelled and
+recordedOutcome still answer (§10.9).
+
+A fork may be supervised (forkSupervised:; §19.12.8): when nobody handles an exception in it and
+restarts are on offer, it waits for my owner to choose one instead of failing. My owner is asked while
+it waits in join, or for a result: RestartOffered is signalled there, for one offer after the other.
+The exit asks nobody: a body that ends without join leaves the pending offers unanswered, and their
+forks fail; one that fails or is cancelled cancels them.
 
 I am runtime-protected (mt_core::layout::task_scope; the slots are reached by the scope*
 primitives) and owner-bound (§8.11.2): every control operation checks the owner before
-inspecting anything (OwnershipError, F-34.3-076) and no boundary passes me. No cancel is exposed
-(§10.9 says if exposed). The runtime-internal checkpoints are #scopeForkBeforeAcceptance (inside
-the fork, before acceptance), #scopeForkAccepted (my fork methods, after it) and #scopeJoinParked
-(before each park of a join or of the exit)."
+inspecting anything (OwnershipError, F-34.3-076) and no boundary passes me. The runtime-internal
+checkpoints are #scopeForkBeforeAcceptance (inside the fork, before acceptance),
+#scopeForkAccepted (my fork methods, after it) and #scopeJoinParked (before each park of a join
+or of the exit)."
 Class {
 	#name : #TaskScope,
 	#superclass : #IdentityObject,
@@ -106,6 +133,24 @@ TaskScope >> fork: aBlock under: aPlan [
 ]
 
 { #category : #forking }
+TaskScope >> fork: aBlock answering: anAnswerPlan [
+	"As fork:, the child governed by anAnswerPlan (spec §19.12.6; BlockClosure >> futureAnswering:): an
+	answered exception fails neither the child nor the scope. forkAll:under: gives a plan to several
+	children, each of which it governs on its own."
+	<boundaryBlock: 1 kind: #structured>
+	^ self fork: aBlock under: (CapturePlan answering: anAnswerPlan)
+]
+
+{ #category : #forking }
+TaskScope >> forkSupervised: aBlock [
+	"As fork:, supervised by my owner (§19.12.8): when nobody handles an exception in the child and
+	restarts are on offer, the child waits, and join and the requests for results signal
+	RestartOffered here."
+	<boundaryBlock: 1 kind: #structured>
+	^ self fork: aBlock under: CapturePlan supervised
+]
+
+{ #category : #forking }
 TaskScope >> forkAll: blocks [
 	"Admit one child per block of the Array blocks atomically, all or none, and answer an Array
 	of their ScopedResults in order (§4.16.3)."
@@ -149,14 +194,44 @@ TaskScope >> privateForkAll: blocks plan: aPlanOrNil [
 { #category : #joining }
 TaskScope >> join [
 	"Close the scope, wait until every child has settled and deliver the recorded outcome:
-	the receiver, a ScopeFailure, or outcome-mediated cancellation (§10.5, §10.7, §8.8)."
+	the receiver, a ScopeFailure, or outcome-mediated cancellation (§10.5, §10.7, §8.8). The offers
+	of supervised children are signalled meanwhile (RestartOffered, §19.12.12)."
 	<primitive: #scopeJoin>
+	^ self primitiveFailed
+]
+
+{ #category : #cancelling }
+TaskScope >> cancel [
+	"Cancel the children that have not finished and go on: a request, which waits for nothing and
+	answers the receiver. The cancellation is contained in the scope: without a failure it records
+	#cancelledByOwner, and the join and the exit return (§10.5, §10.7, §10.8). No effect once the
+	scope has settled; ScopeStateError after its exit (§10.9). For the owner only; refused inside
+	a transaction (§10.6)."
+	<primitive: #scopeCancel>
+	^ self primitiveFailed
+]
+
+{ #category : #accessing }
+TaskScope >> recordedOutcome [
+	"The recorded child settlement outcome (§10.5): #successful, #failed, #cancelled or
+	#cancelledByOwner, or nil before the scope has settled (§10.9), for the owner only. Asking
+	delivers nothing (§10.7)."
+	<primitive: #scopeState>
 	^ self primitiveFailed
 ]
 
 { #category : #accessing }
 TaskScope >> state [
 	"#open, #settling, #settled or #exited (§10.9), for the owner only."
+	<primitive: #scopeState>
+	^ self primitiveFailed
+]
+
+{ #category : #testing }
+TaskScope >> isCancelled [
+	"Whether the scope carries the scope-cancellation condition (§10.5, §10.9), whatever
+	established it: a child's failure or cancellation, a failure or an accepted cancellation of
+	the owner, or cancel. For the owner only."
 	<primitive: #scopeState>
 	^ self primitiveFailed
 ]

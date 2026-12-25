@@ -86,6 +86,15 @@ AuthorityReturnTest class >> borrowRound: aString of: anObject footprint: aFootp
 		aBlock value: flag ]
 ]
 
+{ #category : #rounds }
+AuthorityReturnTest class >> exceptionIn: aRegion [
+	"An exception that belongs to aRegion and is lent with it: one that a structured child, whose
+	default allocation lease led there, made and left when it settled (§4.17.1). The region's owner
+	makes none there itself, whatever it has selected (§4.12.2, §4.14.5)."
+	^ (aRegion allocateDuring: [
+		#(1) parallelCollect: [ :each | Error new messageText: 'entry'; yourself ] ]) first
+]
+
 { #category : #accesses }
 AuthorityReturnTest class >> writeSlot: anArray [
 	anArray at: 1 put: 1
@@ -334,7 +343,7 @@ AuthorityReturnTest >> assertSubLeaseRound: aKind attempting: aSelector [
 	"The attempt that read the flag before the return and reached the storage after it ran again and
 	saw both from after it."
 	self
-		assert: #(1 1)
+		assert: #(1 1) asArray
 		equals: (AuthorityReturnTest subLeaseRound: aKind attempting: aSelector).
 	self assert: 2 equals: (self arrivalsAt: #attemptRead round: aSelector).
 	self assert: 0 equals: (self arrivalsAt: #mixed round: aSelector)
@@ -362,7 +371,7 @@ AuthorityReturnTest >> testAnExclusiveBorrowReturnedInAnAttempt [
 	#(#readSlot: #readCopy: #readReplaced: #readArguments:) do: [ :reading |
 		| round |
 		round := reading asString.
-		self assert: #(1 1) equals: (self borrowRound: round setting: 1 reading: reading).
+		self assert: #(1 1) asArray equals: (self borrowRound: round setting: 1 reading: reading).
 		self assert: 2 equals: (self arrivalsAt: #attemptRead round: round).
 		self assert: 0 equals: (self arrivalsAt: #mixed round: round) ]
 ]
@@ -374,7 +383,7 @@ AuthorityReturnTest >> testAnAttemptWhoseReadsStillHoldGoesOn [
 	#(#readSlot: #readCopy: #readReplaced: #readArguments:) do: [ :reading |
 		| round |
 		round := reading asString.
-		self assert: #(0 1) equals: (self borrowRound: round setting: 0 reading: reading).
+		self assert: #(0 1) asArray equals: (self borrowRound: round setting: 0 reading: reading).
 		self assert: 1 equals: (self arrivalsAt: #attemptRead round: round) ]
 ]
 
@@ -388,7 +397,7 @@ AuthorityReturnTest >> testARangeBorrowReturnedInAnAttempt [
 		region := OwnedRegion create.
 		array := region allocateDuring: [ (Array new: 2) at: 1 put: 0; at: 2 put: 0; yourself ].
 		footprint := region registerRangeOf: array from: 1 length: 1.
-		self assert: #(1 1) equals: (AuthorityReturnTest
+		self assert: #(1 1) asArray equals: (AuthorityReturnTest
 			borrowRound: round of: array footprint: footprint setting: 1 changing: #writeSlot: reading: reading).
 		self assert: 2 equals: (self arrivalsAt: #attemptRead round: round).
 		self assert: 0 equals: (self arrivalsAt: #mixed round: round) ]
@@ -400,14 +409,14 @@ AuthorityReturnTest >> testAReturnedByteBufferIsReadUnderAViewWithTheReturn [
 	| region bytes texts builder |
 	region := OwnedRegion create.
 	bytes := region allocateDuring: [ ByteBuffer new: 4 ].
-	self assert: #(1 1) equals: (AuthorityReturnTest
+	self assert: #(1 1) asArray equals: (AuthorityReturnTest
 		borrowRound: 'bytes' of: bytes
 		footprint: (region registerSubregionContaining: (Array with: bytes))
 		setting: 1 changing: #writeSlot: reading: #readSlot:).
 	self assert: 2 equals: (self arrivalsAt: #attemptRead round: 'bytes').
 	texts := OwnedRegion create.
 	builder := texts allocateDuring: [ StringBuilder new nextPutAll: 'abcdefgh'; yourself ].
-	self assert: #(1 1) equals: (AuthorityReturnTest
+	self assert: #(1 1) asArray equals: (AuthorityReturnTest
 		borrowRound: 'builder' of: builder
 		footprint: texts control wholeRegionFootprint
 		setting: 1 changing: #appendTo: reading: #readContents:).
@@ -443,7 +452,7 @@ AuthorityReturnTest >> testAReadOnlyBorrowReturnedInAnAttemptGivesBackTheRightTo
 			array at: 1 put: 1.
 			first ].
 		{ attempt. reader value } ].
-	self assert: #(1 0) equals: seen.
+	self assert: #(1 0) asArray equals: seen.
 	self assert: 1 equals: (array at: 1).
 	self assert: 2 equals: (self arrivalsAt: #attemptRead round: 'Only')
 ]
@@ -455,7 +464,7 @@ AuthorityReturnTest >> testAnAllocationLeaseEndedInAnAttempt [
 	| flag |
 	flag := SharedStorage size: 1 initial: 0.
 	self
-		assert: #(1 1)
+		assert: #(1 1) asArray
 		equals: (AuthorityReturnTest nodeGrownIn: OwnedRegion create explicitly: true flag: flag).
 	self assert: 2 equals: (self arrivalsAt: #attemptRead round: 'Grown').
 	self assert: 0 equals: (self arrivalsAt: #mixed round: 'Grown')
@@ -468,7 +477,7 @@ AuthorityReturnTest >> testADefaultAllocationLeaseEndedInAnAttempt [
 	| flag |
 	flag := SharedStorage size: 1 initial: 0.
 	self
-		assert: #(1 1)
+		assert: #(1 1) asArray
 		equals: (AuthorityReturnTest nodeGrownIn: OwnedRegion create explicitly: false flag: flag).
 	self assert: 2 equals: (self arrivalsAt: #attemptRead round: 'Grown').
 	self assert: 0 equals: (self arrivalsAt: #mixed round: 'Grown')
@@ -483,7 +492,7 @@ AuthorityReturnTest >> testAClosedChildTakesReturnedAuthorityUnderTheTransaction
 	region := OwnedRegion create.
 	array := region allocateDuring: [ (Array new: 2) at: 1 put: 0; yourself ].
 	footprint := region registerSubregionContaining: (Array with: array).
-	self assert: #(1 1) equals: (AuthorityReturnTest
+	self assert: #(1 1) asArray equals: (AuthorityReturnTest
 		borrowRound: 'member' of: array footprint: footprint setting: 1 changing: #writeSlot:
 		readingWith: [ AuthorityReturnTest readThroughAMember: array footprint: footprint ]).
 	self assert: 2 equals: (self arrivalsAt: #attemptRead round: 'member').
@@ -496,7 +505,7 @@ AuthorityReturnTest >> testALayerTakesReturnedAuthorityUnderTheTransactionsView 
 	| region array |
 	region := OwnedRegion create.
 	array := region allocateDuring: [ (Array new: 2) at: 1 put: 0; yourself ].
-	self assert: #(1 1) equals: (AuthorityReturnTest
+	self assert: #(1 1) asArray equals: (AuthorityReturnTest
 		borrowRound: 'layer' of: array
 		footprint: (region registerSubregionContaining: (Array with: array))
 		setting: 1 changing: #writeSlot:
@@ -520,7 +529,7 @@ AuthorityReturnTest >> testAUnitAcceptedByTheActorWhoseTurnRunsTheAttempt [
 		with: (ActorSpec build: [ :spec | spec name: 'second'; arguments: log ])) reference.
 	first send: #keepAliasAndSendTo: with: second.
 	(first request: #yourself) value.
-	self assert: #(1 1) equals: { log at: 2. log at: 3 }.
+	self assert: #(1 1) asArray equals: { log at: 2. log at: 3 }.
 	self assert: 2 equals: (self arrivalsAt: #attemptRead round: 'message').
 	self assert: 0 equals: (self arrivalsAt: #mixed round: 'message')
 ]
@@ -533,10 +542,10 @@ AuthorityReturnTest >> testADescriptionOfAReturnedExceptionHoldsTheReturn [
 		| round region exception |
 		round := reading asString.
 		region := OwnedRegion create.
-		exception := region allocateDuring: [ Error new messageText: 'entry'; yourself ].
-		self assert: #(1 1) equals: (AuthorityReturnTest
+		exception := AuthorityReturnTest exceptionIn: region.
+		self assert: #(1 1) asArray equals: (AuthorityReturnTest
 			borrowRound: round of: exception
-			footprint: (region registerSubregionContaining: (Array with: exception))
+			footprint: region control wholeRegionFootprint
 			setting: 1 changing: #changeText: reading: reading).
 		self assert: 2 equals: (self arrivalsAt: #attemptRead round: round).
 		self assert: 0 equals: (self arrivalsAt: #mixed round: round) ]
@@ -562,7 +571,7 @@ AuthorityReturnTest >> testAFailureLeavesTheAttemptWithOneView [
 				(ProjectionFailureFixture report: report) signal: first printString ] ]
 				on: ProjectionFailureFixture
 				do: [ :e | e return: { e messageText. e report fieldAt: #source } ] ].
-	self assert: #('1' 'changed') equals: seen.
+	self assert: #('1' 'changed') asArray equals: seen.
 	self assert: 2 equals: (self arrivalsAt: #attemptRead round: 'failure')
 ]
 
@@ -576,9 +585,9 @@ AuthorityReturnTest >> testAClosedChildsExportOfAReturnedCauseRetriesTheTransact
 		| round region exception footprint |
 		round := reading asString.
 		region := OwnedRegion create.
-		exception := region allocateDuring: [ Error new messageText: 'entry'; yourself ].
-		footprint := region registerSubregionContaining: (Array with: exception).
-		self assert: #(1 1) equals: (AuthorityReturnTest
+		exception := AuthorityReturnTest exceptionIn: region.
+		footprint := region control wholeRegionFootprint.
+		self assert: #(1 1) asArray equals: (AuthorityReturnTest
 			borrowRound: round of: exception footprint: footprint setting: 1 changing: #changeText:
 			readingWith: [
 				AuthorityReturnTest perform: reading with: exception with: footprint ]).
@@ -607,7 +616,7 @@ AuthorityReturnTest >> testAClosedChildsExportOfAChangedSharedObjectRetriesTheTr
 				attemptRound: round
 				flag: flag
 				reading: [ AuthorityReturnTest perform: reading with: report ] ].
-		self assert: #(1 1) equals: seen.
+		self assert: #(1 1) asArray equals: seen.
 		self assert: 2 equals: (self arrivalsAt: #attemptRead round: round) ]
 ]
 
@@ -643,14 +652,14 @@ AuthorityReturnTest >> testAChangedArrayOfRangeSpecificationsRetriesTheTransacti
 	"A closed child reads the specifications of temporary footprints (§4.23.4) in its transaction's
 	view: a stale Array of them is the transaction's retry, not an OwnershipError the child could
 	handle."
-	self assert: #(1 1) equals: (self specificationRound: #replaceFirstOf:by:).
+	self assert: #(1 1) asArray equals: (self specificationRound: #replaceFirstOf:by:).
 	self assert: 2 equals: (self arrivalsAt: #attemptRead round: 'replaceFirstOf:by:')
 ]
 
 { #category : #tests }
 AuthorityReturnTest >> testAChangedRangeSpecificationRetriesTheTransaction [
 	"As above, where only the pair { first. count } changed: no InvalidFootprint."
-	self assert: #(1 1) equals: (self specificationRound: #changeFirstOf:to:).
+	self assert: #(1 1) asArray equals: (self specificationRound: #changeFirstOf:to:).
 	self assert: 2 equals: (self arrivalsAt: #attemptRead round: 'changeFirstOf:to:')
 ]
 
@@ -662,7 +671,7 @@ AuthorityReturnTest >> testAWriteAfterTheReturnIsRolledBackToWhatCameBack [
 	region := OwnedRegion create.
 	array := region allocateDuring: [ (Array new: 2) at: 1 put: 0; yourself ].
 	footprint := region registerSubregionContaining: (Array with: array).
-	self assert: #(1 102) equals: (AuthorityReturnTest
+	self assert: #(1 102) asArray equals: (AuthorityReturnTest
 		borrowRound: 'write' of: array footprint: footprint setting: 1 changing: #writeSlot:
 		attempting: [ :flag |
 			Transaction atomic: [ | first |
@@ -698,7 +707,7 @@ AuthorityReturnTest >> testAChildThatFailsGivesItsBorrowBack [
 			{ first. array at: 1 } ] ] ]
 		on: ScopeFailure
 		do: [ :e | e return: nil ].
-	self assert: #(1 1) equals: seen.
+	self assert: #(1 1) asArray equals: seen.
 	self assert: 2 equals: (self arrivalsAt: #attemptRead round: 'failing')
 ]
 
@@ -726,7 +735,7 @@ AuthorityReturnTest >> testACancelledChildsCleanupWritesBeforeItsBorrowComesBack
 			{ first. array at: 1 } ] ] ]
 		on: ScopeFailure
 		do: [ :e | e return: nil ].
-	self assert: #(1 1) equals: seen
+	self assert: #(1 1) asArray equals: seen
 ]
 
 { #category : #tests }
@@ -755,7 +764,7 @@ AuthorityReturnTest >> testALeaseTreeReturnedInAnAttempt [
 			Checkpoint reach: #attemptReadtree.
 			AuthorityReturnTest awaitLeaseReturns: 2.
 			{ first. array at: 1 } ] ].
-	self assert: #(1 1) equals: seen.
+	self assert: #(1 1) asArray equals: seen.
 	self assert: 2 equals: (self arrivalsAt: #attemptRead round: 'tree')
 ]
 
@@ -890,7 +899,7 @@ AuthorityReturnTest >> testCompiledAccessesTakeReturnedAuthorityUnderAViewWithTh
 		| round |
 		round := 'compiled' , reading asString.
 		Transaction atomic: [ 1 to: 5000 do: [ :i | AuthorityReturnTest perform: reading with: own ] ].
-		self assert: #(1 1) equals: (self borrowRound: round setting: 1 reading: reading).
+		self assert: #(1 1) asArray equals: (self borrowRound: round setting: 1 reading: reading).
 		self assert: 2 equals: (self arrivalsAt: #attemptRead round: round).
 		self assert: 0 equals: (self arrivalsAt: #mixed round: round) ]
 ]

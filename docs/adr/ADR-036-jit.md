@@ -4537,7 +4537,7 @@ identical in different words, and so may two of a branch's stand-ins.
 
 **The general rule** for every identity fast path, template or interpreter: identical for equal
 words; not identical for two different immediates, or for nil against another immediate or
-reference; anything else asks `identityEqual`. A fast path that answers false for two different
+reference; anything else asks `Interpreter::identical`. A fast path that answers false for two different
 references, neither of them nil, would contradict representation identity (§1.1–1.2).
 
 `tests/jit.rs`' differential gained three doits, which answer alike with the JIT off, on and under
@@ -4547,6 +4547,32 @@ the exit stress:
 - separately built Fractions;
 - nil against references, SmallIntegers, a Character, a Float, a Fraction and `true` on either
   side, with the inlined `ifNil:ifNotNil:`.
+
+## Implementation notes (`=` and `~=` of the Foundation 0.10.0, 2026-12-24)
+
+§1.7.4; ADR-004's amendment of the same date. No template changes on either architecture:
+`special_fast` answers `sendSpecial =` and `~=` for two SmallIntegers alone and sends every other pair
+to the helper, whose `send_for_jit` now decides `=` and `~=` before the prelude and the lookup
+(`Interpreter::equality_send`), as `send_at` does.
+
+**No inline cache holds an `=` method.** A hit enters the callee without a look at the argument. A
+literal send of `=` whose site met an identity argument first would then activate the method for a
+value; a compiled `super = x` even more so, since its site has one key for every receiver
+(`SUPER_KEY`). `send_for_jit` therefore answers "not cacheable" for `=`. A `~=` between two identity
+objects pushes two frames, the negating one and the `=` method's, so the helper answers
+`EXIT_REENTER` and `run_jit` goes on with the frames as it finds them.
+
+**A site that never fills its cache has no other effect.** `helper_sends` counts the call and
+`ic_fills` does not move; both are read by the reports alone. Nothing recompiles, evicts or flushes on
+misses: the payback rule counts a worker's steps (slice WS-K80), and Level 0's candidacy is asked in
+the `Level0` mode, which runs no compiled code. `sendSpecial` sites never had a cache.
+
+The cost and its unbuilt remedy — compiled code tests the argument's branch bit first and uses the
+cache when both operands are identity objects — are in ADR-004's amendment.
+
+`tests/jit.rs`' differential has two doits for it: a compiled `super =` site warm with an identity
+argument that then meets values, with every other form beside it and the activations counted; and `~=`,
+`hash` and `identityHash` in a compiled loop.
 
 ## Implementation notes (slice WS-Y2: B.5's `emit_ref_store` with ADR-037's predicate, 2026-12-16)
 

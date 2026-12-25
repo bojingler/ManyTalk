@@ -18,6 +18,7 @@ Class {
 { #category : #tests }
 ConformanceAuthorityPlanTest >> testTransactionOrderDoesNotOverrideTheAcceptedPlan [
 	<conforms: 'R-20.13.2-01'>
+	<conforms: 'F-34.3-254'>
 	| fixture storage disjointPlan answers |
 	"§20.13.2 'Required executable counterexample' (§20.13.1: 'Transaction order determines which
 	tentative state may contribute. It does not override the accepted authority plan.'; ADR-020
@@ -43,6 +44,6 @@ ConformanceAuthorityPlanTest >> testTransactionOrderDoesNotOverrideTheAcceptedPl
 						storage at: 2 put: 99.
 						#updated ] ]
 			under: disjointPlan ].
-	self assert: answers = #(#denied #updated).
+	self assert: answers = #(#denied #updated) asArray.
 	self assert: (storage at: 2) = 99
 ]

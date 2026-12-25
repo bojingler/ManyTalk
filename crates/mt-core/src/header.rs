@@ -145,7 +145,7 @@ impl ClassIndex {
 /// The 32-bit ownership tag in H1 (ADR-001 LEAF_SUBDIVISION, ADR-002).
 ///
 /// `0` is runtime-protected storage; `1` marks immutable contents — a completed value (no mutable
-/// domain, §4.3) or a read-only identity object such as a literal array, a value descriptor or a
+/// domain, §4.3) or a read-only identity object such as an `asReadOnlyCopy`, a value descriptor or a
 /// capture manifest (equality semantics come from the BRANCH bit, not from the tag); any other
 /// value is an index into the subdivision table of `mt-authority`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -156,7 +156,7 @@ impl Tag {
     pub const RUNTIME: Tag = Tag(0);
     /// Immutable contents: reads succeed for every execution, writes fail with `ImmutableError`.
     /// Completed values carry it (set by `complete_value`), and so do read-only identity objects
-    /// (literal arrays, descriptors, manifests), whose BRANCH bit still says identity.
+    /// (read-only Arrays, descriptors, manifests), whose BRANCH bit still says identity.
     pub const VALUE: Tag = Tag(1);
     /// Alias of [`Tag::VALUE`] naming the general meaning of tag 1.
     pub const IMMUTABLE: Tag = Tag(1);
@@ -244,7 +244,7 @@ impl Tag {
 /// by `String >> at:` and `size` only.
 ///
 /// **REMOTE** (bit 6; ADR-T01 B.1, D.1, the decision T10, the ADR-001 amendment of slice
-/// tessera-hood-standin; runtime layout version 13) marks a **stand-in**: the form a remote
+/// tessera-hood-standin; runtime layout version 15) marks a **stand-in**: the form a remote
 /// object has outside its home. Its CLASS_INDEX names the remote object's own class (a subclass
 /// of `RemoteObject`), its branch is identity, its format `Bytes` and its body its own 24 bytes,
 /// the OID (16) and the timeline (8, big-endian; `crate::layout::stand_in`); its H1 holds the
@@ -252,7 +252,7 @@ impl Tag {
 /// primitive alone sets it (`mt_heap::SharedHeap::seal_stand_in`), the collector and the image
 /// copy it with the header, and the image loader refuses it on any other shape. A send whose
 /// receiver has it looks its selector up in the stand-ins' protocol, `RemoteStandIn`'s own
-/// method dictionary, and forwards a miss (`mt_interp`'s `send_at`); `identityEqual` compares
+/// method dictionary, and forwards a miss (`mt_interp`'s `send_at`); the runtime's `==` compares
 /// two stand-ins by their bodies and the boundary engine admits one without a walk.
 ///
 /// [`format`]: Header0::format

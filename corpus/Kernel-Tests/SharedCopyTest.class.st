@@ -15,7 +15,8 @@ ones keep the path without a transaction.
 - The scripted interleaving: a copier held between its two reads (SharedCopyFixture's postCopy)
   while another execution commits; the copy runs again and answers the collection after the commit,
   where before it answered the removed element's nil beside the old indices. Inside the caller's
-  transaction the copy joins it and the whole transaction retries.
+  transaction the copy joins it and the whole transaction retries. Under an allocation lease with a
+  quota the copy that met the conflict is charged nothing and the copy of the second attempt once.
 - The cheap path, counted by #atomicEntered arrivals: owned collections, a literal array and an
   owned graph's deep copy enter no transaction; a shared receiver's copy enters one, and none of
   its own inside the caller's — the inner collections of a Bag and a Stack included.
@@ -242,6 +243,47 @@ SharedCopyTest >> testACopyInsideATransactionJoinsItAndRetriesWithIt [
 	self assert: 3 equals: (self arrivalsAt: #atomicEntered)
 ]
 
+{ #category : #'tests - interleaving' }
+SharedCopyTest >> testACopyThatMeetsAConflictChargesItsLeaseOnce [
+	"§28.2, §16.5 (ADR-018 C.6, ADR-019 C.6), scripted: under an allocation lease with a quota of 100
+	words the copier copies a shared Array of 8 elements in its transaction. Between its read of the
+	first element and the copy another execution writes that element, so the copy meets the conflict
+	after it has allocated. It gives its 10 words back, and the attempt, which runs again, does not
+	give them back a second time. The copy of the second attempt is charged: 90 words are left, and
+	not a word more."
+	| region original destination script var seen |
+	region := SharedRegion create.
+	original := region allocateDuring: [ Array new: 8 ].
+	destination := OwnedRegion create.
+	script := ScheduleScript named: #copyRetriedUnderAQuota.
+	script checkpoint: #elementRead for: 'copier' occurrence: 1.
+	script checkpoint: #elementWritten.
+	script order: #elementWritten before: #elementRead.
+	self runSchedule: script during: [
+		TaskScope run: [ :scope |
+			| copier |
+			copier := scope
+				fork: [ :authority | | lease copy |
+					Processor activeProcess name: 'copier'.
+					lease := authority allocationNamed: #growth.
+					copy := Transaction atomic: [
+						original at: 1.
+						Checkpoint reach: #elementRead.
+						lease allocateDuring: [ original shallowCopy ] ].
+					((Array with: (copy at: 1)) , (#(88 0) collect: [ :size |
+						[ lease allocateDuring: [ Array new: size ]. #made ]
+							on: ResourceExhausted
+							do: [ :e | e return: #exhausted ] ])) asLiteralArray ]
+				under: ((AllocationRequest into: destination named: #growth) withQuota: 100).
+			Checkpoint await: #elementRead.
+			original at: 1 put: 7.
+			Checkpoint reach: #elementWritten.
+			seen := copier value ] ].
+	self assert: #(7 #made #exhausted) equals: seen.
+	self assert: 2 equals: (self arrivalsAt: #elementRead).
+	self assert: 1 equals: (self arrivalsAt: #atomicRetrying)
+]
+
 { #category : #tests }
 SharedCopyTest >> testBasicIsSharedAnswersWhetherAnotherExecutionMayWrite [
 	"basicIsShared (objectIsShared): true for an object of a shared region or of region 0, whose
@@ -274,7 +316,7 @@ SharedCopyTest >> testOwnedAndReadOnlyReceiversAreCopiedWithoutATransaction [
 	dictionary := Dictionary new.
 	dictionary at: #a put: 1.
 	self assert: literal copy == literal.
-	self assert: #(1 2 3) equals: ordered copy asArray.
+	self assert: #(1 2 3) asArray equals: ordered copy asArray.
 	self assert: 10 equals: set copy size.
 	self assert: 1 equals: (dictionary copy at: #a).
 	graph := OrderedCollection with: ordered with: set with: dictionary.
@@ -290,12 +332,12 @@ SharedCopyTest >> testASharedReceiverIsCopiedInOneTransaction [
 	shared := SharedRegion create allocateDuring: [ OrderedCollection withAll: #(1 2 3) ].
 	copy := shared copy.
 	self assert: 1 equals: (self arrivalsAt: #atomicEntered).
-	self assert: #(1 2 3) equals: copy asArray.
+	self assert: #(1 2 3) asArray equals: copy asArray.
 	self assert: (self isCallersOwn: copy).
 	copy addLast: 4.
 	Transaction atomic: [ shared at: 1 put: 9 ].
-	self assert: #(1 2 3 4) equals: copy asArray.
-	self assert: #(9 2 3) equals: shared asArray
+	self assert: #(1 2 3 4) asArray equals: copy asArray.
+	self assert: #(9 2 3) asArray equals: shared asArray
 ]
 
 { #category : #tests }
@@ -307,7 +349,7 @@ SharedCopyTest >> testACopyInsideATransactionIsPartOfIt [
 	copy := Transaction atomic: [
 		shared at: 1 put: 9.
 		shared copy ].
-	self assert: #(9 2 3) equals: copy asArray.
+	self assert: #(9 2 3) asArray equals: copy asArray.
 	self assert: 1 equals: (self arrivalsAt: #atomicEntered)
 ]
 
@@ -326,7 +368,7 @@ SharedCopyTest >> testTheCopyIsAllocatedWhereCopyAllocates [
 	self assert: selected basicIsShared.
 	self assert: (selected instVarNamed: 'array') basicIsShared.
 	self deny: (selected instVarNamed: 'array') == (shared instVarNamed: 'array').
-	self assert: #(1 2 3) equals: selected asArray
+	self assert: #(1 2 3) asArray equals: selected asArray
 ]
 
 { #category : #'tests - contexts' }
@@ -348,13 +390,13 @@ SharedCopyTest >> testCopiesInTheMembersOfAParallelCollect [
 	| shared outside before inside nested |
 	shared := SharedRegion create allocateDuring: [ OrderedCollection withAll: #(1 2 3) ].
 	outside := #(1 2 3) parallelCollect: [ :each | shared copy size + each ].
-	self assert: #(4 5 6) equals: outside asArray.
+	self assert: #(4 5 6) asArray equals: outside asArray.
 	self assert: 3 equals: (self arrivalsAt: #atomicEntered).
 	before := self arrivalsAt: #atomicEntered.
 	inside := Transaction atomic: [ #(1 2 3) parallelCollect: [ :each | shared copy size + each ] ].
-	self assert: #(4 5 6) equals: inside asArray.
+	self assert: #(4 5 6) asArray equals: inside asArray.
 	nested := Transaction atomic: [ Transaction atomicNested: [ shared copy asArray ] ].
-	self assert: #(1 2 3) equals: nested.
+	self assert: #(1 2 3) asArray equals: nested.
 	self assert: before + 2 equals: (self arrivalsAt: #atomicEntered)
 ]
 
@@ -665,7 +707,7 @@ SharedCopyTest >> testSharingAndCyclesAcrossTheOwnedAndTheSharedObjects [
 	self assert: (copy at: 3) first == copiedOuter.
 	self assert: (copiedOuter at: 2) == copiedOuter.
 	self deny: copiedOuter first == inner.
-	self assert: #(1) equals: copiedOuter first asArray.
+	self assert: #(1) asArray equals: copiedOuter first asArray.
 	self deny: (copy at: 4) == zero.
 	self assert: ((Array with: copiedOuter with: copiedOuter first with: (copy at: 3) with: (copy at: 4))
 		allSatisfy: [ :each | self isCallersOwn: each ]).
@@ -694,12 +736,12 @@ SharedCopyTest >> testTheDeepCopyIsAllocatedWhereTheCallerAllocates [
 	self assert: selected basicIsShared.
 	self deny: selected first == shared first.
 	self assert: selected first basicIsShared.
-	self assert: #(1) equals: (Transaction atomic: [ selected first asArray ]).
+	self assert: #(1) asArray equals: (Transaction atomic: [ selected first asArray ]).
 	owned := OwnedRegion create.
 	placed := owned allocateDuring: [ (Array with: (OrderedCollection with: 2)) deepCopy ].
 	self assert: 3 equals: (self arrivalsAt: #atomicEntered).
 	self deny: placed basicIsShared.
-	self assert: #(2) equals: placed first asArray.
+	self assert: #(2) asArray equals: placed first asArray.
 	self
 		should: [ other allocateDuring: [ root deepCopy ] ]
 		raise: BoundaryViolation

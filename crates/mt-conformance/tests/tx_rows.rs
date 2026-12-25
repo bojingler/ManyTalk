@@ -14,8 +14,8 @@
 //! The probe's script holds the child at `#atomicBeforeCommit`, where the harness reads
 //! `Attempt::census()` from the held process (`Scheduler::with_process`) and expects undo entries
 //! for the owned slot (logged once) and the `Granted` cell only, none for the attempt's own
-//! object, read-set entries for the three shared reads only and redo entries for the three shared
-//! writes only ([`expected_census`]). Released, the child commits and is held at
+//! object, read-set entries for the three shared reads and for the grants over what the shared
+//! accesses touch only, and redo entries for the three shared writes only ([`expected_census`]). Released, the child commits and is held at
 //! `#atomicCommitted` without a record; released again, it makes the same accesses outside the
 //! transaction and is held at `#outsideAttempt341`, still without one. Each seed runs the
 //! scenario under the reference executor (seeded) and under the parallel executor (four workers,
@@ -392,6 +392,11 @@ enum Legs {
 /// `var` binding and the shared region's slot (a stripe), and one redo entry each for their
 /// writes — the cell's, the binding's and the slot's. The cell legs have the cell's alone, the
 /// binding legs the cell's and the binding's.
+///
+/// Beside them stands the state of the grants the shared accesses were admitted under (§4.14.2;
+/// ADR-019's amendment "Refusals and grants in an attempt's view"), each a stripe: over the
+/// storage for the write of its cell, and over the region's subdivision for the read and for the
+/// write of its object. The owner-only accesses add none.
 fn expected_census(legs: Legs) -> Census {
     let binding = usize::from(legs != Legs::Cells);
     let region = usize::from(legs == Legs::All);
@@ -401,7 +406,7 @@ fn expected_census(legs: Legs) -> Census {
         reads: ReadCounts {
             cells: 1,
             bindings: binding,
-            stripes: region,
+            stripes: 1 + 3 * region,
         },
         redo: RedoCounts {
             cells: 1,

@@ -11,14 +11,15 @@ Stage 2 (ADR-011 A.1, C.4): processes answers one read-only record { pid. name. 
 waitKind. steps. pool. inTransaction } per process the scheduler knows — pids, never worker
 identities or ledger record indices; state is #runnable, #running, #waiting or #terminal,
 waitKind the logical kind of a wait (#future, #checkpoint, #service, #sleep, #access, ...; from
-M6 #turn, a closed child waiting for its establishment, ADR-020 A.2, declared by slice M6.0) or
-nil, pool the pool the process is eligible for, #default or #secondary (the logical association
+M6 #turn, a closed child waiting for its establishment, ADR-020 A.2, declared by slice M6.0;
+#precedence, a process that a transaction holds back which conflicts kept discarding, or one that
+waits for its turn to do so, §16.8.2) or nil, pool the pool the process is eligible for, #default or #secondary (the logical association
 of §6.6, not a worker; ADR-011 H.1), and inTransaction whether the process runs a transaction —
 inside one of its attempts or at its retry point — as attempts lists it (ADR-019 N, appended in
 M5 so that the earlier indices keep their meaning). ledgerCounts answers the footprint
-snapshot of the admission ledger as ten Integers { children. childrenCapacity. endpoints.
+snapshot of the admission ledger as Integers, ten of M2 { children. childrenCapacity. endpoints.
 endpointsCapacity. pendingEndpoints. readyEndpoints. abandonedEndpoints. discardedUnits. regions.
-sharedStorages }, comparable before and after an operation (X-27.6.10-01 is one equality).
+sharedStorages } and seven after them (its comment), comparable before and after an operation (X-27.6.10-01 is one equality).
 checkpointTrace answers the checkpoint names passed since the last script install (or clear), in
 pass order: the oracle a seed replays. collectGarbage runs a stop-the-world collection led by the
 calling worker and answers the collection count (M2 slice 2, ADR-011 A.2). classTableIncludes:
@@ -40,7 +41,8 @@ oldest first, at most 1024 of them (attempts: aLimit asks for fewer), one read-o
 name. retries. state. waitKind. reads. redo. undo ... } each: retries the attempts the transaction
 discarded so far, state #running, #parked, #committing (held before its commit) or #retrying (at
 its retry point between two attempts, no log), waitKind the kind of a parked process's wait or
-nil, and the sizes of the read set, the redo buffer and the undo log — counts and pids, never
+nil, and the sizes of the read set, the redo buffer and the undo log — the read set holds the state
+of the grants too, over what the attempt wrote or was refused; counts and pids, never
 contents, locations or versions. A process another worker runs at that moment (the parallel
 executor) is not listed. Built by WS-T1.3; the web tools' provisional-attempts view (WS-E6)
 reads it.
@@ -369,6 +371,8 @@ RuntimeDiagnostics class >> levelZero [
 	slice WS-L2.1
 	(recoveredByExhaustion since WS-L2.4: the fault-injection build's exhaustion after a release,
 	ADR-028 F.2), each 0 without manytalk --level0=broad.
+	Read while other processes go on: liveAttempts may be off by the attempts that began or ended
+	meanwhile, and is never below 0.
 	Outside the Level 0 refinement guarantee (§21.6)."
 	<primitive: #level0Stats>
 	self primitiveFailed
@@ -416,9 +420,10 @@ RuntimeDiagnostics class >> ledgerCounts [
 	"The footprint snapshot of the admission ledger: { children. childrenCapacity. endpoints.
 	endpointsCapacity. pendingEndpoints. readyEndpoints. abandonedEndpoints. discardedUnits.
 	regions. sharedStorages. leases. leasesCapacity. scopes. aggregatesCapacity.
-	temporaryFootprints } (harness requirement 10; X-27.6.10-01/02, C-6-004; the last five are
-	ADR-018 J's: the live leases and the lease capacity, the live structured operations and the
-	aggregate capacity, the temporary footprints)."
+	temporaryFootprints. offerChannels. offers } (harness requirement 10; X-27.6.10-01/02, C-6-004;
+	the elements 11 to 15 are ADR-018 J's: the live leases and the lease capacity, the live structured
+	operations and the aggregate capacity, the temporary footprints; the last two ADR-041 I.1's: the
+	channels of the children and operations that a process supervises, and their offers)."
 	<primitive: #ledgerCounts>
 	self primitiveFailed
 ]
@@ -580,7 +585,8 @@ RuntimeDiagnostics class >> attempts [
 	transaction and one per closed-child family member, oldest first by the transaction's age,
 	then by pid, at most 1024 — the process's pid and name, the attempts the transaction discarded
 	so far, the state (#running, #parked, #committing, #retrying), the wait kind of a parked
-	process or nil, the sizes of the read set, the redo buffer and the undo log, the
+	process or nil, the sizes of the read set (the shared locations read, and one entry more for each
+	storage written, the state of its grants), the redo buffer and the undo log, the
 	transaction-local grants held, the open atomicNested: layers; a member's parent pid,
 	position, mode (#head, #candidate), state (#running, #complete, #awaitingTurn, #reexecuting,
 	#abandoning), candidate outcome kind (provisional until established) and re-executions, nil
@@ -618,7 +624,7 @@ RuntimeDiagnostics class >> ownerOf: anObject [
 	identity hash of the owning actor's reference (what actors shows as referenceHash), #image for
 	the boot's shared storage (region 0: the sealed bindings, the forms' facilities), #shared for
 	a shared region of ordinary objects (§4.14.5), #runtime for runtime-protected metadata (a
-	class, a method), #readOnly for a read-only identity object (a literal Array, a descriptor),
+	class, a method), #readOnly for a read-only identity object (a read-only Array, a descriptor),
 	#escrow or #discarded for a unit in escrow or discarded, #retired for an object whose region
 	went with its owner; never a tag, an address, a record index or a worker. referenceFree is
 	isReferenceFree:. Reading the domain reads none of the object's contents. The inspector's

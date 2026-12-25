@@ -85,7 +85,7 @@ Example26TransactionOrderIsNotAuthority >> testTheLaterChildsGrantDeniesTheEarli
 						storage at: 2 put: 99.
 						#updated ] ]
 			under: disjointPlan ].
-	self assert: answers = #(#denied #updated).
+	self assert: answers = #(#denied #updated) asArray.
 	self assert: (storage at: 2) = 99
 ]
 
@@ -111,7 +111,7 @@ Example26TransactionOrderIsNotAuthority >> testAReturnedGrantNoLongerExcludes [
 							on: OwnershipError
 							do: [ :failure | #denied ] ] ]
 			under: disjointPlan ].
-	self assert: answers = #(#written 7).
+	self assert: answers = #(#written 7) asArray.
 	self assert: (storage at: 1) = 7
 ]
 
@@ -134,6 +134,6 @@ Example26TransactionOrderIsNotAuthority >> testSequentialLendingGivesEachChildTh
 						storage at: 2 put: 99.
 						#updated ] ]
 			under: sequentialPlan ].
-	self assert: answers = #(1 #updated).
+	self assert: answers = #(1 #updated) asArray.
 	self assert: (storage at: 2) = 99
 ]

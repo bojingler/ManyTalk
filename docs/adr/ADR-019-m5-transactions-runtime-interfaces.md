@@ -444,7 +444,8 @@ none. No heap or image layout changes.
 The checkpoint of §17.1 is thus `{ boundary frame, operand height, log marks (zero for an outer
 attempt), rv, per-process snapshot }`, ADR-003's "never a stack copy".
 
-**B.5 Exit and commit (§16.1, §18.4).** An attempt commits when its block returns to the boundary
+**B.5 Exit and commit (§16.1, §18.4).** *Of the transfers named here only the non-local return still
+commits; the amendment of slice NF1 below has the others.* An attempt commits when its block returns to the boundary
 frame (`Body` becomes `Exit { Normal }`) and when the unwinder hands the boundary a control
 transfer whose target lies below it — a non-local return to a home below, or the `return:`,
 `retry`, `retryUsing:` or `resume:` of an exception whose handler is below (an attempt entered in
@@ -488,7 +489,9 @@ transaction-local conflict with an older attempt (F.3, M6). The transition,
    point — a pending request is delivered there, the boundary pops and `Pending::Terminate(
    Cancelled)` continues below it, so the discarded attempt's cleanups never run (§16.5) — then
    backs off (B.9), waits when `wait` asks (I.3, F.3), and begins a new attempt with steps 2 and
-   4–6 of B.4: a fresh id, the same age, `retries + 1`, no new reservation.
+   4–6 of B.4: a fresh id, the same age, `retries + 1`, no new reservation. *From the 16th discard
+   on it asks for the session's token before that; see the amendment "A bound on the discards of a
+   transaction" below.*
 
 External cancellation requests are not snapshot data (§16.7.2, §17.3): the request word is never
 part of the checkpoint, so a request recorded before or during a retry is delivered at the next
@@ -543,13 +546,17 @@ cancellation point (F-34.3-009, F-34.3-195).
   the event (amended by slice WS-RA, below).
 - **Older wins.** A commit that meets an orec another commit holds reads the holder's age from it
   (`TxLocked(age)`, A.1) and compares: the older spins (a commit is one allocation-free step,
-  D.6), the younger releases what it locked and retries. No commit waits for a younger one, so no
-  cycle forms.
+  D.6), the younger releases what it locked and retries. *Amended below ("Who gives way waits for the
+  end of that hold"):* before it retries, it waits until the hold it met has ended. The older one waits
+  for a younger one's hold with its own locks in its hands, the younger one for an older one's with no
+  location in its hands. So no cycle forms.
 - **Backoff.** The k-th consecutive retry yields its worker min(2ᵏ, 64) times before the new
   attempt — seeded decisions under the reference executor, requeues under the parallel one; no
   timer, no sleep.
 - No progress promise under indefinite contention (§36); `RuntimeDiagnostics attempts` reports
-  retries (N). No serial mode after repeated retries (open question 11).
+  retries (N). ~~No serial mode after repeated retries (open question 11).~~ *Replaced by the
+  amendment "A bound on the discards of a transaction" below: §16.8.2 promises progress to a
+  transaction that no event of §16.8.1 disturbs.*
 
 **B.10 Code modification (§28.3).** Code modification is refused inside attempts (H). Another
 process may modify code while an attempt runs, behind H7's world stop, and the method caches
@@ -1213,8 +1220,8 @@ one commit step, and neither allocates, parks nor reaches a safepoint (debug bui
   lock a preempted process holds;
 - under the parallel executor a waiter spins and then yields its thread for a transactional hold
   as for an ordinary one — the holder is a commit running on another worker, which no ManyTalk
-  preemption can stop — instead of answering `CellError::Locked` after spinning, as
-  `wait_for_hold` does today;
+  preemption can stop —, without a bound: a hold grows with the commit's writes, and every hold
+  ends (amended 2026-12-24, "A hold is waited for without a bound");
 - a `Granted` orec (an exclusive borrow; from M6 a transaction-local grant) is never spun on: the
   authority verdict suspends the access before the orec is read — `AccessSuspended`, a waiting
   access's managed wait (I.2), or §4.16.6's transparent wait (F.3).
@@ -1474,7 +1481,7 @@ the receiver's identity, before effect. The Context's ad hoc checks stay as asse
 | External (12) | Forbidden (§16.6; clocks and entropy, §30.4) | no default action reaches `unhandledException` inside an attempt: an `Error`, `TestFailure` or `TestSkipped` unhandled in scope crosses (L.1) |
 | ReflectiveModification (6) | Forbidden (§28.3; schema establishment, §19.11.12, F-34.3-187) | — |
 | Diagnostics (17) | Diagnostic | — |
-| Unclassified (8) | Transactional: their effect is the code they run, which the gate sees | Forbidden: `actorMessageRun`, the entry send of a turn (ADR-017 C.5): a turn never begins inside an attempt; `exceptionOuter` refuses an exception handled below the boundary (L.1) |
+| Unclassified (8) | Transactional: their effect is the code they run, which the gate sees | Forbidden: `actorMessageRun`, the entry send of a turn (ADR-017 C.5): a turn never begins inside an attempt. (`exceptionOuter` refused an exception handled below the boundary, L.1, until slice NF1) |
 | M5's own (O) | `atomicRun`, `transactionIsActive`, `afterCommit`, `sharedAwaitAt`, `sharedAwaitAtPut`: Transactional; `sharedRegionCreate`: Forbidden; `attemptsSnapshot`: Diagnostic | — |
 
 **H.3 The other facilities.** §16.6's classifications of the minimum ownership protocol hold
@@ -1502,11 +1509,11 @@ abandonment and an explicit lease return are forbidden. The rest:
 establishment and return, allocation delegation and temporary footprints through collections are
 no longer `Staged` — a plan admitted inside an attempt installs transaction-local grants of the
 transaction, held by the invocations (ADR-020 H.2, I) —, and no row of `mt-tx`'s registry is
-staged any more. `leaseReturn` is `Transactional`, its attempt function deciding: a family member's
-return of one of its transaction-local leases is a deferred return, completed at the member's
-establishment (ADR-020 H.7; D35, question 9); an explicit return of an ordinary lease, held from
-outside the transaction, stays refused with `TransactionEffectError` before effect, for the reason
-above (a holder's in-place writes rely on its ordinary grant outliving the attempt).
+staged any more. `leaseReturn` stays `Forbidden`: an explicit return of any lease inside a
+transaction is refused with `TransactionEffectError` before effect (§4.16.1) — of an ordinary one for
+the reason above (a holder's in-place writes rely on its ordinary grant outliving the attempt), of a
+member's transaction-local one since the Foundation's 0.10.0 (ADR-020 H.7 as amended; a deferred return
+until then).
 `leaseTemporaryFootprints` is `Transactional` over an allocation lease of the current transaction
 only, and `TransactionEffectError` over an ordinary one (ADR-020 H.5; D35, question 8).
 
@@ -1771,31 +1778,42 @@ to a concurrent writer costs a recomputation, which the cache's contract allows.
 **L.1 Interception (§18.1–18.2 as revised on 2026-10-20; hook 3's remainder).** Inside an attempt
 `step_handler_search` ends the in-scope search at the abort boundary (its break at
 `Marker::AbortBoundary`, `unwind.rs`). What happens there is §18.1's rule, which the administrator's
-decision on open question 9 added to the Foundation (roadmap D33):
+decision on open question 9 added to the Foundation (roadmap D33) and their decision of 2026-12-25 on
+`signal` amended:
 
 - **A `Warning` or `Notification` stays inside unless forwarded.** The search reaches the marker
   for an instance of `Warning`, `Notification` or a subclass — a class test like
   `Interpreter::is_error`'s, since the boundary runs no application method, `isResumable`
-  included —, and no handler inside the attempt is handling that exception. Then the search ends
-  there unhandled, as at the bottom of any search (`native_fail_into_body`): `defaultAction` runs
+  included —, and `signal` began it. Then the search ends there unhandled, as at the bottom of any search (`native_fail_into_body`): `defaultAction` runs
   at the signal point, inside the attempt and in the `InAttempt` mode. A `Warning` prints through
   the `Transcript`, which defers to the commit (H.4), and `signal` answers nil; a `Notification`
   answers nil; the transaction goes on, and no outside handler, predicate or `ensure:` block runs.
 - **Forwarded, it crosses.** A handler inside the attempt forwards the exception it handles by
-  sending it `pass`, `outer` (which `pass` reaches) or `signal`. The search then continues from the
-  handler's `on:do:` frame, or from the top of the stack for `signal`, and when it reaches the
-  marker with no further inside handler accepting, the exception still has its handler activation
-  above the boundary: `Process::find_handler` answers one whose handler frame lies above the
-  marker. That is the test, and the boundary begins the final abort as for an `Error` below. A new
-  exception signalled inside a handler block is not forwarded: it is treated like any other
-  exception signalled inside the attempt, so a handler that reports a warning and carries on does
-  not abort its transaction. *Amended after 0.9.2:* the abort of an `atomicNested:` block takes the
-  forwarding handler's activation with it, and its reconstruction crossed no further boundary: the
-  enclosing transaction ran the default action and committed without the layer's part. A handler in
-  a layer is within the enclosing transaction (§18.1), so the reconstruction a layer's abort signals
-  is a forwarded exception there. The test is the record of the boundary (L.5) and the abort's own
-  continuation (`AfterFault`) under the running `signal` (`Interpreter::signalled_by_an_abort`); the
-  same exception signalled again by the program, once that signal has ended, is not forwarded.
+  sending it `pass` or `outer`. The search then continues from the handler's `on:do:` frame, and when
+  it reaches the marker with no further inside handler accepting, the boundary begins the final abort
+  as for an `Error` below. A new exception signalled inside a handler block is not forwarded: it is
+  treated like any other exception signalled inside the attempt, so a handler that reports a warning
+  and carries on does not abort its transaction.
+- **`signal` forwards nothing** (*amended for 0.10.0*, §18.1 as revised on 2026-12-25). A handler that
+  sends `signal` to the exception it handles begins a new signal of the transaction. When no other
+  handler inside takes a `Warning` or `Notification` signalled so, its default action runs at that
+  expression, the handler goes on with the value, and the transaction can commit. It was a third way to
+  forward, for a handler established inside the attempt alone; for one established beyond the boundary
+  that had entered the transaction it was none. Every other exception crosses, signalled again or not.
+
+  So the test is how the search was begun, and not whether a handler of the exception is running above
+  the marker: `NativeKind::HandlerSearch` records it (`SearchBy`: `Signal`, `Outer`, `Pass`), and
+  `Interpreter::stays_inside_attempt` reads it. Where in the handler the signal is sent makes no
+  difference: twice in a row, in a cleanup block, or by the predicate of another handler that the
+  search asks. The test also decides at a flattened block with an answer plan, which is asked for what
+  `pass` or `outer` forwards and not for what stays inside (ADR-041, question 4).
+- **What crosses a layer goes on crossing** (*amended after 0.9.2*). A handler in an `atomicNested:`
+  block is within the enclosing transaction too (§18.1), so what it forwards out of the block crosses the
+  transaction's boundary as well when no handler between takes it. The layer's abort delivers the
+  reconstruction with a `signal` of its own, which no program sent. `Interpreter::delivers_a_crossing`
+  tells that one: it is the first search for the reconstruction above the continuation that the delivery
+  pushed, `Forwarded`, or `AfterFault` with the boundary's record (L.5). A handler of the transaction that
+  receives the reconstruction and signals it again begins another search, which stays inside.
 - **Every other exception crosses.** An `Error`, SUnit's `TestFailure` and `TestSkipped`, a plain
   `Exception` — any exception but a `Warning` or `Notification` — that no in-scope handler accepted
   is intercepted before any handler-selection predicate of the receiving domain runs (§18.2: "when
@@ -1820,7 +1838,8 @@ decision on open question 9 added to the Foundation (roadmap D33):
 - **The scope boundary differs.** It lets non-`Error` exceptions pass (ADR-018 E.6): it guards no
   tentative state, and an abort boundary does, so there an outer handler can see an exception only
   after the rollback.
-- **`outer` and `pass` from below the boundary** (question 9's second half, its default kept). An
+- **`outer` and `pass` from below the boundary** (question 9's second half, its default kept until the
+  amendment of slice NF1 below, which takes the alternative named here). An
   attempt entered in a handler block can send `outer` or `pass` to the exception being handled.
   Its search continues from the handler's `on:do:` frame, below the boundary, never meets the
   marker, and would run outside handlers' predicates and blocks in the `InAttempt` mode on the
@@ -2130,7 +2149,7 @@ interleaving row names its orders, one test method each.
 | F-34.3-198 | shared-memory | interleaving `otherWriterBeforeAbort` | T2 | an attempt reads and writes a cell and holds; another process writes the cell; the attempt aborts: the other value stands. Lexical leg: a child's snapshot of a `var` cell, written by the child, is untouched by the parent's abort |
 | R-17.2-01 | rollback-coverage | interleaving `retryRestartsFromZero` | T1 | §17.2's example: every forced retry starts from 0, success leaves 1, a final abort 0 |
 | F-34.3-229 | attempts | sunit | T1 | inside `Transaction atomic:` a `Warning` and a `Notification` that no inner handler accepts: the transaction continues and commits, `signal` answers nil, the warning's text appears on the `Transcript` at the commit and not at all after a forced abort, and the outer `on: Warning do:` and `on: Notification do:` never run; a new `Warning` signalled inside an inner `on: ZeroDivide do:` block also stays inside |
-| F-34.3-230 | attempts | sunit | T1 (with X1) | an inner `on: Warning do:` forwards with `pass`, `outer` and `signal` in turn: each aborts the transaction (owned and shared writes back at their entry values), the outer `on: Warning do:` receives a fresh `Warning` with the message text, resuming it signals `TransactionBoundaryError`, and `retry` in the outer handler runs a new transaction that commits |
+| F-34.3-230 | attempts | sunit | T1 (with X1) | an inner `on: Warning do:` forwards with `pass` and `outer` in turn (until 0.10.0 with `signal` too, L.1): each aborts the transaction (owned and shared writes back at their entry values), the outer `on: Warning do:` receives a fresh `Warning` with the message text, resuming it signals `TransactionBoundaryError`, and `retry` in the outer handler runs a new transaction that commits |
 
 **Conformance-SharedAccess** (new, 9):
 
@@ -2508,8 +2527,8 @@ CHANGELOG line and the roadmap's progress.
   and cannot be resumed; code that caught the original class outside keeps working for typed
   schemas. A `Warning` or `Notification` unhandled inside leaves the transaction running — its
   default action runs there, a warning's text printed at the commit — and outer handlers see it
-  only when a handler inside forwards it with `pass`, `outer` or `signal`, which aborts the
-  transaction. A forwarded subclass without its own schema arrives as a `TransactionFailure`,
+  only when a handler inside forwards it with `pass` or `outer` (until 0.9.3 also with `signal`,
+  which raises it anew inside since 0.10.0, §18.1), which aborts the transaction. A forwarded subclass without its own schema arrives as a `TransactionFailure`,
   which answers nil unhandled. `outer` and `pass` of an exception handled below the attempt are
   refused inside it.
 - Inside a transaction every effect without a transactional variant is refused before effect, the
@@ -2786,7 +2805,7 @@ accessors (L.6).
      accepts does not cross: its default action runs at the signal point within the
      transaction. A handler within the transaction may forward the exception it handles with
      `pass`, `outer` or `signal`, and a forwarded exception crosses under §18.2. Every other
-     exception crosses.
+     exception crosses. (0.10.0 takes `signal` out: it is a new signal inside the transaction.)
    - §34.3 gains F-34.3-229 and F-34.3-230, both at stage 5, which now has 39 rows.
    - The assessment's refinement holds: a new exception signalled inside a handler block is not
      forwarded.
@@ -3115,8 +3134,10 @@ Where D left room:
   only advances faster, which no rule relies on; the clock-sensitive Rust tests take a lock.
 - `wait_for_hold` waits for an ordinary writer's hold and a commit's alike — 2¹² spins, then up to
   2²⁰ yields of the thread —, so `CellError::Locked` now means a hold that outlasted that budget,
-  which only a corrupt image produces. Its debug assertion that the reference executor never meets
-  a hold keys on `heap.worker_count() <= 1`, since `mt-authority` cannot see the executor.
+  which only a corrupt image produces (a commit of many writes did, too: no bound since the
+  amendment "A hold is waited for without a bound"). Its debug assertion that the reference executor
+  never meets a hold keys on `heap.worker_count() <= 1`, since `mt-authority` cannot see the
+  executor.
 - B.10's code-epoch comparison is the caller's, in the commit's step before `Tx::commit`.
 - `commit` empties both logs whatever it answers; a retry starts from empty logs.
 - A log longer than 4 096 entries is freed whole when it is cleared, since shrinking it would
@@ -3445,7 +3466,8 @@ fails with the new `Violation::DiscardedAllocation`, a completed value from the 
 into, and outside the chunks the receiving domain's own storage passes as for `Recipient::Owner`,
 without the walk descending and without marking an escape. `mt-facilities`' encoder places every
 allocation of an export outside the attempt's chunks (`Placement`), copies values the attempt
-built out of them (bounded by `payload_nodes` and `MAX_DEPTH`, descriptive past the bound), reads
+built out of them (bounded by `payload_nodes` and `MAX_DEPTH`, descriptive past the bound; since
+2026-12-24 each once, whatever its nesting, under the limits of every export: ADR-016), reads
 the fields of an exception in region 0 through the attempt's mode (`Encoded::Retry` on a
 conflict), and `reconstruct_in` tells descriptive, unsupported and exhausted deliveries apart.
 `TransactionFailure` gains its escape schema, `messageText`, `isExhaustion` and `defaultAction`
@@ -4136,7 +4158,8 @@ completed values. The producer's authority check (`readable`) reads no location.
 Where the record left room:
 
 - **A hold that outlasted the wait budget** (D.6's `CellError::Locked`: only a holder whose thread
-  the operating system starved for the whole budget, or a corrupt image) retries the attempt inside
+  the operating system starved for the whole budget, or a corrupt image; there is none since the
+  amendment "A hold is waited for without a bound") retries the attempt inside
   one, like a failed extension, the retry point backing off before the next attempt reads again;
   outside an attempt, where nothing can retry, the field reads as unreadable — a violation that
   makes the delivery descriptive, or a projection's `#unreadable` —, where both were the fatal
@@ -5256,7 +5279,8 @@ Broader Level 0's chain is ordinary execution, not one view, and takes authority
 *Not covered.*
 
 - An attempt that handles `AccessSuspended` and then repeats the access in the same attempt can see
-  the refusal beside the storage given back: the refusal enters no view.
+  the refusal beside the storage given back: the refusal enters no view. (Covered since the amendment
+  "Refusals and grants in an attempt's view".)
 - The return of a read-only sub-lease of a `SharedStorage` whose cells the issuer itself holds under
   an ordinary exclusive grant (C.2). The holder's cells are `Granted`, a state without a version, so
   the return leaves nothing for the holder's attempt to compare: having read other shared storage
@@ -5283,26 +5307,139 @@ that lent ones are waited for or signal `AccessSuspended`. In `mt-interp`
 `an_ended_allocation_lease_records_the_clock_position_of_its_fresh_storage` and
 `a_slot_keeps_the_clock_position_of_its_leases_end_through_its_promotion`.
 
+## Amendment (0.10.0: the mode of a write-once rule, 2026-12-24)
+
+- **A seventh mode, `InRule<M>`** (C.1, H.1; `mt_interp::rules`). The rule of a write-once binding may
+  do what a transaction may do, outside a transaction too (§4.9.5). The process is of kind
+  `ProcessKind::Rule` for the evaluation; `run_for`, whose first test was for a shell and is now for
+  any kind but `Logical`, runs it in `InRule` over `Plain` or `PlainLowLatency`. The mode's access,
+  store form and compiled code are `M`'s. `Mode::IN_RULE` is a constant, tested in one place: the
+  gate of `send_found`, which asks `Interpreter::rule_refuses`, that is `TxClass::Forbidden` and
+  `Staged` of the row and `Process::rule_restricts`. Compiled code sends to a primitive through the
+  mode's own send, so it meets the gate. Every other mode compiles without the test.
+- **Rows an attempt refuses in part**: `leaseTemporaryFootprints`, `processName`, `processPriority`
+  and `processIsTerminated` run their `fun_in_attempt` in a rule and ask there whether the process is
+  in an attempt or `rule_restricts`. `collectTransfer` asks the same (§11.9.6). `leaseReturn` is
+  `Forbidden`, so the gate refuses it.
+- **`Transaction restrictsEffects`** (`effectsRestricted`, `E::ProcessState`, safe) answers what the
+  gate would: inside a transaction, or in a rule. Library code that refuses for the runtime, as
+  `MethodCompiler compile:in:classified:` does, asks it instead of `isActive`.
+- **`afterCommit:`** (H.4) during a rule outside a transaction evaluates its block at once and free of
+  the restriction.
+- **K.1** for an unbound cell without a rule: the read is `UnboundBinding`, and what it saw is an
+  entry of the read set like any other, so that a transaction that wrote what it concluded from the
+  signal is validated against a later first store (F-34.3-490).
+
+## Amendment (a handler that has entered a transaction; slice NF1, 2026-12-24)
+
+B.5 let every transfer out of an attempt commit, and L.1 refused `outer` and `pass` of an exception
+handled below the boundary. The Foundation of 2026-12-24 decides both otherwise (§18.5): "A handler
+completes outside the transactions that it has entered. A handler-completion operation that leaves a
+transaction scope abandons that scope." ADR-040 F has the design, which the transfers of restarts share;
+this slice builds it for completions and for forwarding (its stage R3a). A layer behaves as an attempt
+does (ADR-020 G.3, G.4).
+
+| What reaches the boundary | An attempt | A layer |
+|---|---|---|
+| The block's value, a non-local return | commits | merges |
+| `return:`, `retry`, `retryUsing:`, `resume:`, `resignalAs:` of an exception handled below | validated, then rolled back; an invalid one retries, and the transfer goes with its frames | discarded; its reads stay in the record's read set |
+| An exception that crosses, forwarded ones included | as L.2 to L.4 | as ADR-020 G.4 |
+| A cancellation | as B.7 | as ADR-020 G.5 |
+
+- **Extraction.** `Interpreter::extract_operand` finds the outermost scope the transfer leaves, by the
+  boundary frames above its target, and the label of the scope that goes on. The hook `TxHooks::extract`
+  (`mt_tx::transfer`) answers what may leave: an object that no abandoned scope allocated as itself, a
+  completed value that one allocated as a copy, each component once. It looks at everything before it
+  allocates, so a refusal, `TransactionBoundaryError` at the send, has done nothing. A transfer that
+  leaves no scope costs a look at one field of the process record.
+- **Validation without a commit.** `Interpreter::abort_transfer` compares the code epoch and the read
+  set (`tm::revalidate`) as a commit does, with no lock and no tick, before the rollback. §16.7.13 asks
+  for it: the completion is the visible consequence of what the attempt read. An exception's crossing
+  has it from its export (L.3).
+- **Forwarding.** The crossing carries the `on:do:` frame of the forwarding handler
+  (`Pending::Forward`). The reconstruction is signalled at the scope's entry above a native frame that
+  names it (`NativeKind::Forwarded`), and when the search of that signal comes to the frame it goes on
+  below the handler. A search that whoever received the reconstruction begins later, with `signal`,
+  passes over the frame and asks the handlers above it: its signal point lies there (§5.5.5).
+  `Interpreter::step_handler_search` looks for an open boundary between itself and
+  the frame below which it searches before it asks anybody, so an exception forwarded through several
+  scopes crosses them one after another.
+- **In a cleanup of an abortive exit** (ADR-003's amendment of the slice) such an operation takes the
+  exit's place: its target lies beyond the boundary, and the frames of the pending exit go with those
+  above it. The cleanups that a completion's unwinding runs in a scope it abandons are cleanups of an
+  abortive exit themselves (`Marker::AbortCleanup`): a `^` out of one is not performed.
+- **Counters.** `TransactionStats` counts an attempt that a completion abandons with the aborts by an
+  exception.
+
+**Blocks.** A block made inside a scope that the transfer abandons is rebuilt (ADR-040 F.2): new
+contexts for the activations of the scope that it closes over, with the slots its manifest names. What
+those hold must be able to leave as an operand must. So `retryUsing:` takes a literal, and
+`resignalAs:`, whose block holds the replacement, a replacement made before the transaction.
+
+**What it means for a program.** A handler that enters a transaction and sends `return:` inside its block
+loses what the block wrote, and nothing says so. The transaction completes first, and the handler returns
+after it: `[ … ] on: LedgerBusy do: [ :e | e return: (Transaction atomic: [ … ]) ]`.
+
+**Tests.** `ConformanceHandlerTransferTest`; `ConformanceAbortiveExitTest` for a completion that is
+pending. They take the place of `TransactionTest`'s and `NestedTransactionTest`'s tests of the old rule.
+
+## Amendment (a `TransactionFailure` at a later boundary; slice restarts, 2026-12-24)
+
+L.6 says that the schema of `TransactionFailure` lets it cross later boundaries. It did not: its
+`description`, a `#survivingReference`, lies in the chunks of the scope that received the first
+crossing, and the next boundary discards that scope. The encoder left the field out and made the
+delivery descriptive, so a second `TransactionFailure` described the first. The tag and the origin of
+the exception that had failed were lost, and a further boundary lost its name.
+
+**The description is made again.** `mt_facilities`' module `children` does so already for the
+descriptions that an aggregate retains (ADR-020's amendment of slice values); `carried_description`
+applies it to a field. It is for the two classes whose instances the runtime delivers in the place of
+another failure, `TransactionFailure` and `IndependentFailure`, by the class that the schema names, and
+for a read-only `FailureDescription` that the recipient may not have as it is. The copy belongs to the
+exporting description's payload, limits included; its references are judged for the new recipient, and
+its causes and its lapsed offer come along. A schema of the program has no such field: §19.5 refuses the
+reference to a discarded description there as to any other object (`ChildFailureExportTest`).
+The runtime nests no such description in another. A program can, and the encoder follows
+`Limits::causal_depth` of them; the last one is then truncated and omitted.
+
+**The arming.** `Export`'s `Arming` has the tag and the origin of a crossing `TransactionFailure` from
+its own fields, so that a delivery under exhaustion at a later boundary (L.7) names the exception that
+crossed first, too, and so does a descriptive one.
+
+**The offer** (§19.12.11). `lapsedOffer` of the failure is the one made at the boundary it crossed last,
+or nil. The offer made at the first crossing is in `description lapsedOffer`.
+
+No layout changes, and an exception that crosses one boundary takes no other path than before.
+
+**Tests.** `ChildFailureExportTest`'s tests of several boundaries: an `Error` and a forwarded
+`Notification` through up to three children, the failures below an aggregate, references, a future and a
+parallel callback between two boundaries, `IndependentFailure`, the limit, and every allocation for
+reporting made to fail in turn; `ConformanceRestartOfferTest >>
+testTheOfferOfADescribedFailureAtALaterBoundary`.
+
 ## Amendment (the waiting accesses' turn, 2026-12-24)
 
 I.2 let only the head of a storage's queue proceed: a return woke the head, and every other access
-parked behind it, whether a grant suspended it or not. §4.14.2 says two things of a wait: "waiting
-accesses to the same storage proceed in the order in which they began waiting", and "the wait ends
-when the ordinary grants that suspend the access have returned". While one grant suspends every
-waiter, the head keeps both. A storage that is lent on has nested grants (ADR-018's amendment on
-sub-leases of a shared storage), and each suspends other accesses: the inner one everybody's but its
-holder's, the outer one not its own holder's. A holder that waits to write until the storage it lent
-on comes back waits for the inner grant. A stranger waits for the outer one too, which returns only
-when that holder has ended. With the stranger ahead in the queue the head could not proceed, the
-holder parked behind it although nothing suspended its write any more, and neither ever went on. The
-same happened to two holders of one chain when the outer one began to wait first.
+parked behind it, whether a grant suspended it or not. §4.14.2, "Waiting order", has it otherwise:
+"An access waits for grants, never for another access." An access that no grant suspends does not
+wait although an earlier one is still waiting, and an access does not proceed while an earlier one
+"is able to proceed and has not proceeded". A storage that is lent on has nested grants (ADR-018's
+amendment on sub-leases of a shared storage), and each suspends other accesses: the inner one
+everybody's but its holder's, the outer one not its own holder's. A holder that waits to write until
+the storage it lent on comes back waits for the inner grant. A stranger waits for the outer one too,
+which returns only when that holder has ended. With the stranger ahead in the queue the head could
+not proceed, the holder parked behind it although nothing suspended its write any more, and neither
+ever went on. The same happened to two holders of one chain when the outer one began to wait first.
 
 **The rule.** An access is woken when what it waits for is gone, and then looks again. The turn is
 the first access's in the queue whose wait has ended (`AuthorityTables::next_access_to_wake`), each
 judged by the grants its own process holds, not by those of whoever asks. Among the accesses that the
 live grants admit the order is kept: one of them parks only behind an earlier one that they admit too
 (`waits_its_turn`). A later access may pass an earlier one that a grant still suspends. The queue, its
-tickets and their order stay, one queue for each storage.
+tickets and their order stay, one queue for each storage. The text orders the accesses to
+one slot and leaves those to different slots unordered. The queue still orders them all: two accesses
+to different slots that no grant suspends any more proceed one after the other. Neither waits for a
+grant of the other's, so this delays the second and holds up nobody.
 
 **What a ticket waits for.** One of two kinds of grant, recorded at each look (`AccessTicket::local`):
 
@@ -5413,6 +5550,299 @@ woken for it. `testFreeOrdinaryStrangers` forces no schedule. In `mt-authority`
 `mt-conformance` `an_independent_authority_change_is_caught_at_revalidation` and
 `a_waiting_write_goes_on_to_wait_for_the_transaction_local_grant_that_is_left`.
 
+## Amendment (what a transaction offered leaves with its failure, 2026-12-24)
+
+Foundation 0.10.0, §19.12.3, §19.12.11; [ADR-041](ADR-041-restart-offers.md) A, H.
+
+- **Before the unwinding.** Where the handler search meets the abort boundary, the offer point records the
+  restarts on offer (`mt_interp::offers`), since their frames go with the unwinding. The record travels
+  with the exception (`mt_process::Failed`) in `Termination::Unhandled` and `Pending::Forward`, and
+  `TxHooks::export` receives both.
+- **L.3, L.4.** The export describes the offer beside the exception, outside the attempt's chunks, and the
+  description holds it (`LAPSED_OFFER`). The reconstruction, or the `TransactionFailure`, gets it from
+  there. The boundary verdicts of the summary join the witness entries as the others do.
+- **L.7.** A delivery under exhaustion has no description. The minimal record's flag `OFFER_OMITTED` says
+  that an offer is missing, and the reservation's slot `lapsedOffer` becomes `true`, with no allocation.
+- **The record is the runtime's.** It is charged to no lease and may lie in the chunks that the rollback
+  discards; the encoder copies what it holds.
+
+## Amendment (refusals and grants in an attempt's view, 2026-12-24)
+
+Slice WS-RA placed the storage an attempt is given back; it left a refusal without a place. An
+attempt that met `AccessSuspended`, handled it and tried again succeeded once the borrow had
+returned, and committed both: an access refused and the same access made, at one point of the history
+(§3.4.1, §4.14.2, §16.3). For storage that carries versions there was a second gap. The slots of a
+shared region's object do not know who has borrowed them, so a transaction that read one before an
+exclusive borrow could be established while the borrow was live.
+
+**The rule.** An established transaction stands at one point P of the committed history, and every
+decision of an ordinary grant about its accesses holds at P: where an access proceeded, no such grant
+suspends it at P; where it was refused, the refusal stands at P. The establishment and the return of
+an ordinary grant, the end of an allocation lease and the acceptance of a unit are events of that
+history, as shared writes are.
+
+**The state of the grants is a versioned location** (`mt_authority::grant_versions`). Each *subject*
+of a grant, a `SharedStorage` or a subdivision, has two: its read location changes with everything
+that suspends or restores reads, its write location with everything that suspends or restores writes.
+Both are stripes of the session's orec table (D.1), at units of their own under the storage's
+identity hash or the tag. Whether default allocation leases live with a region as their destination is
+a subject too, with one location under the tag of the root (`GrantSubject::Growth`), since a borrow of
+the whole region is refused while one does (§4.21.6). Nothing is allocated or freed for them, no
+object, image or bytecode changes its layout, and they start at version 0 with the session, as all
+stripes do.
+
+- *An event* is a versioned write without contents (D.2): it holds its stripes, reads the clock and
+  releases above the clock and the old version, without a tick. An establishment makes it inside its
+  world stop, a return under the tables' write lock before the grant leaves the tables and before a
+  storage's marks go. The end of a default allocation lease has the tables' read lock alone, and the
+  lease ends while the event holds both stripes (`change_with`); under the write lock and in a world
+  stop, where nobody takes a verdict meanwhile, one stripe changes after the other (`change`). An
+  event may wait for a commit that holds a stripe for a neighbour. That order, lock and then orec, is
+  safe: a commit takes no lock of the tables while it holds an orec, and reaches no safepoint (D.6).
+- *An event waits with no stripe in its hands.* A commit takes its stripes in the order of its writes
+  and waits for an ordinary hold while it has some of them (D.5), so an event that did the same could
+  wait for the commit and the commit for it, for ever. If an event finds its second stripe held, it
+  gives the first one its old version back, which is right
+  because nothing has changed yet, waits until the hold has ended and begins again. So a commit finds
+  an event's hold for one step only, as D.6 has it, and the other holds end without the event: a
+  commit's by B.9 and D.6, another event's because each begins with its lower stripe, so that the one
+  with the highest goes on. Each new beginning means that somebody else got on; no budget is set.
+- *An access* records the version as a read-set entry through D.3's acceptance, the extension
+  included. Nothing else validates it, retains it, folds it or compares it in an export than what
+  does so for every shared read (D.5; ADR-020 C, D, F).
+
+| Access of an attempt | Entry |
+|---|---|
+| a cell, read | none: an exclusive grant marks the cell's own orec, and the return gives it a new version |
+| a cell, written | the storage's write location |
+| an object of a shared region | the read or write location of its subdivision |
+| owner-only storage, admitted | none: WS-RA's comparison |
+| an allocation into a selected shared region, admitted | the write location of its root |
+| a plan of `under:` or of a borrow, admitted or refused | the locations of its footprints: of all requests, or of the refused one; for a whole region also that of its default allocation leases |
+| an `AllocationRequest` of a plan, admitted or refused | the write locations of its destination region |
+| any of them, refused by an ordinary grant or for want of authority | the location of the storage; or of the object's subdivision and each one above it |
+
+`RuntimeDiagnostics attempts` counts them under `reads`: a transaction that has read a cell and
+written it shows two. The second changes with a lending or a return alone, never with a write to
+another cell, so two transactions on different cells of one storage do not meet in it.
+
+*Which entries an event reaches.* A grant over a shared region changes the locations of every
+subdivision it covers, because an admitted access names only its own. The registration of a
+subregion there changes its parent's two, since its members were the parent's. A refusal names the
+way to the root, so an event over owner-only storage changes only the subdivision it is about.
+
+*Owner-only storage has no event when it is lent*: its issuer has no transaction open, and nobody
+else was admitted. An allocation into a selected owned region, a structural operation and a value's
+completion inside an attempt take authority as an access does, so they extend the view past the
+position that WS-RA records. Without that a refused allocation and the same allocation after the
+return were one attempt.
+
+**A refusal and its versions are one observation.** `verdict_with_ground` takes an access's verdict,
+`validate_grants_on` a plan's, both with the versions and under one read lock of the tables. Most
+events happen under the write lock or in a world stop and so never between the two. A child that
+settles ends its default allocation lease under the read lock, though, and it may do so between a
+verdict and its versions. The refusal would then rest on the versions of after the end, stand for
+ever, and the same access would succeed beside it. Therefore a refusal is decided again after its
+versions were taken, and kept only if it is refused again. An event whose version was taken has
+changed the state already, since the two are one step; one that comes later makes the entry fail. An
+admission needs no second verdict, because an event under the read lock only gives back. So the entry
+says what the verdict rests on: as long as the version stands, the same access is refused again. The
+attempt accepts the versions before the program learns of the refusal. If no view keeps them together
+with its earlier reads, it runs again.
+
+*The count of a region's default allocation leases* refuses a borrow of the whole region and nothing
+else. Its last end, from 1 to 0, is an event. Its beginning is none: only the region's owner accepts
+such leases, or an execution whose own lease into the region refuses the borrow already. The leases
+of a transaction's own operations are counted apart and make no event, or their end would discard the
+transaction itself (ADR-020 D.3).
+
+**A transaction that wrote nothing** commits at its last read version without a validation (D.5).
+That stays right. Every entry was accepted at or below `rv`, or the view was extended to a sample at
+which all entries were found unchanged. So each refusal stood at `rv`, and `rv` is where the
+transaction is established. The same holds for one that ends with an exception (L).
+
+**Two subjects on one stripe**, or a subject and a slot, cost a retry and nothing else (§16.7.1). A
+neighbour's write raises the version; the entry fails; the attempt runs again and accepts the new
+version. An entry never holds when its own subject changed, because every event raises its stripe.
+The same holds for two objects of one subdivision: each return of a borrow of the one discards an
+attempt that was refused the other, though nothing about its refusal has changed. In a program with five
+such returns a block ran six times in place of once. §16.8.2's bound limits these retries too.
+
+**What takes no entry.** An ordinary access outside a transaction, of any storage; a read or a write
+of unshared storage inside one; a cell's read. Decisions of transaction-local grants, which the
+family's logical order places (ADR-020 D.3): their establishment and return change no location. A
+waiting access that cannot proceed gives its attempt up (I.3), and the entry goes with it. Broader
+Level 0's chain is ordinary execution.
+
+*Cost.* Inside an attempt:
+
+- the write of a cell and an access to a shared region's object load one orec more and look once more
+  in the read set, which keeps each version once (WS-K71);
+- an allocation under a selection does the same for a shared region, and for an owned one reads the
+  position of its last return under the tables' read lock;
+- a refusal takes a load and an entry for each subdivision up to the root and a second verdict, a plan
+  those of its footprints and of the regions that its allocation requests grow.
+
+Every return of an ordinary grant and every end of a default lease writes one or two stripes, over a
+shared region as many for each subdivision beneath the footprint; an establishment does so for a
+storage and in a shared region only. The end of a region's last default allocation lease writes one
+more, once for each time the count returns to 0. Outside a transaction nothing else costs anything: no access to
+storage, shared or not, does more than before. `RuntimeDiagnostics attempts` counts the entries with
+the read set, so it shows one read more for each storage written.
+
+*Layouts.* A live grant over a `SharedStorage` keeps the storage's identity hash
+(`Grant::storage_hash`), since its return allocates nothing and must name the subject. The authority
+tables hold the session's stripe table by reference. A region's entry in them has a second count, for
+the default allocation leases of a transaction's operations. None of them is saved.
+
+*What a program sees.* A transaction that handles `AccessSuspended` and tries the access again no
+longer succeeds in the handler after the return: it runs again from its start and does not meet the
+refusal. To wait, use `awaitAt:` and `awaitAt:put:`, or handle the exception outside `atomic:`.
+
+**A known deviation from §1.3.** "Construction references must not escape into application state",
+and a value's builder under construction is such a reference. The runtime accepts its store into
+another object. Another execution that holds the object can then read the builder's contents once
+they are completed in place, beside an older shared read: WS-RA's third case under "Not covered".
+Without the escape nobody else holds a reference before the completion, and §3.4.1's table is right
+that an immutable object needs no tracking. Refusing the store would test the stored value at every
+store of a reference.
+
+*Tests.* `ConformanceAuthorityViewTest` orders each event by checkpoints between two steps of an
+attempt, over owned regions, ranges, shared regions and cells: what proceeded (F-34.3-245, -246, -249,
+-253), what was refused and then repeated (F-34.3-250 to -252), allocations and plans, a borrow of a
+region that a default allocation lease grows, what a program does after a refusal (F-34.3-453) and a
+closed child's refusal (F-34.3-454).
+`ConformanceWaitingAttemptTest` has the waits that give an attempt up and keep what it met
+(F-34.3-448 to -452, -455, -457). In `mt-authority`: `grants::tests` for the locations that each event
+moves and leaves, `fresh::tests` for the end of a lease, `tm::tests` for what an access and a refusal
+record, and for the end of a default allocation lease between a verdict and its versions, and in the
+middle of its event.
+
+## Amendment (a hold is waited for without a bound, 2026-12-24)
+
+D.6 said that a hold lasts one step, and `wait_for_hold` took a hold that outlasted 2¹² spins and
+2²⁰ yields for the sign of a corrupt image. A commit's step grows with its writes. A transaction
+that wrote 400 000 slots of one Array held them longer than that, and whoever met the hold got the
+answer `CellError::Locked`, which each made an error of its own:
+
+- an ordinary read or write, and an attempt's read, `NoSuchSlot`: a correct `at:put:` failed with
+  `Improper store into indexable object`;
+- a commit that waited for it, being the older transaction (B.9), `VmError::Layout`, which is fatal
+  to its process;
+- the failure encoder, a retry inside an attempt, and outside one a field reported as unreadable;
+- Level 0's release (ADR-028 D.3), a recovery.
+
+**The wait has no bound.** A program that meets a hold did nothing wrong and could only try again,
+so an error of its own would tell it nothing. Every hold ends without the waiter's help:
+
+- A holder waits for nobody but a younger commit, an ordinary writer and an event of the grants.
+  The younger commit gives way to it (B.9), and the other two wait with nothing held.
+- It neither allocates, parks nor reaches a safepoint, as before.
+- An ordinary access holds its orec for two stores. Under `--low-latency` that is longer, since the
+  store may first walk the objects still local to the process that the value refers to (ADR-037
+  C.2). A commit has no such walk: the process's domain froze when the attempt began (ADR-037 H).
+- It takes no lock of the authority tables, which a waiter may have in its hands. Debug builds check
+  that where the tables are locked (`shared::holders::no_commit_here`). So such a wait ends, but it
+  can take as long as the commit locks, validates and writes back, and everything that needs the
+  tables stands meanwhile. The versions of the grants are where it happens: a stripe that a commit
+  holds for a neighbour is waited for under the tables' lock (`grant_versions::current`, `change`).
+- It may panic, which is a defect. The release build unwinds, and until now such a worker ended
+  alone: what it held stayed held, and the others met the used-up bound. Now the process aborts
+  with a line on standard error (`shared::holding`), as for a panic inside a stop of the world
+  (ADR-032 A.3, slice WS-K88). Nothing else would be right. The commit may have written back a part
+  of its values: with the orecs released, others would read half a transaction (§3.4); with the
+  orecs kept, they would wait for ever. A heap with one worker unwinds as before, since no other
+  thread waits there. What that worker runs afterwards meets the orecs held: an access reports it,
+  but an event of the grants would wait for ever, since it asks only whether its stripes are free
+  (`until_free`). No path is known that runs one after such a panic. An event that makes its change
+  with its stripes held (`change_with`) ends the process likewise, with one worker too, since it
+  does not know the heap.
+
+*What the waiter still answers.* A stop of the world and a cancellation, at its next safepoint,
+which comes after the hold. The holder reaches none before its release either, so a stop does not
+come later for the waiter's sake; a cancellation comes later by the rest of the hold at most.
+
+**A corrupt word is told by whose the hold is, not by how long it lasts.** A commit's hold names
+its transaction's age. Every thread that commits has a note (`shared::holders`) with the age it
+commits with, 0 outside a commit, and the number of commits it has begun. A waiter looks every 2¹⁶
+waits. It answers `CellError::Corrupt`, in a release build too, when nobody can hold the word it
+waits for:
+
+1. the word is held with the age *a*;
+2. a first look over all notes finds nobody with *a*, and sums the counts;
+3. the word is held with *a*, read again;
+4. a second look finds nobody with *a* and the same sum.
+
+A transaction keeps its age over its attempts (A.1), so the two readings of the word alone would
+not do: its commit may have given way after the first, and its next attempt may have locked the
+same word before the second. The count shows that a commit began in between. The sum never falls,
+since a thread that ends leaves its count behind.
+
+The orderings:
+
+- The holder stores the age, then the count, then locks (`compare_exchange`, SeqCst). It takes the
+  age back after its last release of an orec. All of its stores are releases, so who reads what the
+  thread stored after a commit sees that commit's orecs released.
+- A look reads each count before the age beside it (both acquire). Who reads a raised count sees
+  the age that was stored before it.
+- Suppose a commit with *a* held the word when it was read in step 3. Its lock has been seen, so
+  step 4 sees its count. If the first look had seen that count already, it saw the age as well, or
+  what the thread stored after the commit's last release, and then the word would not have been
+  held by it in step 3. If it had not, the sums differ. Either way the answer is not `Corrupt`.
+
+The cost is three release stores for a writing commit; an ordinary access pays nothing. A hold
+without an age, `TxLocked(0)`, an ordinary writer's or an event's, names nobody and is never called
+corrupt.
+
+*What else is checked.* A single worker that meets a hold panics in a debug build and answers
+`Corrupt` in a release build, at once: nobody could release it. A hold without an age has no such
+sign, so with several workers a debug build panics after 2²⁶ waits in which every look found one.
+It counts yields and not time, so that a loaded machine trips nothing. The loader refuses an image
+in which a cell of a shared storage is held. A binding's orec, the other one that an image carries,
+it does not look at: a binding is an Array like any other, and to find them all would be a pass of
+its own. So in a damaged image whose `var` binding is held without an age, `TxLocked(0)`, a reader
+of it waits for ever, with several workers and in a release build, where it got an error before. A
+stripe is never in an image.
+
+`CellError::Locked` now means only a writer that met a `Granted` orec, and the encoder no longer
+retries for it.
+
+**Whom a large commit holds up.** Not only those who want what it writes. The slots of all shared
+objects share the stripes (D.1), and 2¹⁸ consecutive slots of one Array lie under every one of them.
+While such a commit holds, each access to a slot of a shared object waits, whichever object it is.
+The cells of a `SharedStorage` and the `var` bindings have orecs of their own.
+
+**What the wait leaves open.** The waiting worker is in its step. The processes in its queue run
+only when another worker has run empty and steals them, so with a hold that is long and met by many
+the session may stand for the rest of it. An access could leave its step and come back instead: an
+attempt's read and a commit easily, the commit after it has given back what it holds; an ordinary
+access only where the primitive has written nothing yet.
+
+An event that makes its change with its stripes held (`change_with`) needs both at once, and gives
+the first back when it finds the second held. Others who keep one of the two busy can make it begin
+again each time. `change` takes them one after the other, and can lose each of them to others again
+and again. No bound covers either.
+
+The same is true of every access that waits for a hold, and of a read that finds its orec changed:
+somebody else may have the location again each time. If that happens to a transaction that holds
+others back by its marks (the amendment on the bound on discards), it stands inside a step. No steps
+are counted, the marks stand as long, and it comes to no discard that would let it run alone. Each
+release leaves a gap in which it can go on. So this is a limit that is practically impossible to meet,
+and not an error.
+
+*Layout.* None changes.
+
+Tests: in `mt-authority`, `every_access_waits_for_a_commits_hold_however_long_it_lasts` (eight
+kinds of access wait for a commit that stops with everything locked until each has waited more
+often than the former bound), `a_hold_is_waited_for_as_long_as_a_commit_has_its_age`,
+`a_transaction_that_commits_again_during_a_look_is_not_taken_for_nobody`,
+`a_commit_that_asks_for_the_tables_is_reported`,
+`a_panic_in_a_commit_others_may_wait_for_ends_the_process` and
+`a_debug_build_reports_a_hold_that_never_ends`; in `mt-boot`,
+`an_image_carrying_a_held_cell_is_refused`; in the corpus,
+`testOthersWaitForTheCommitOfALargeTransaction` and
+`testACancelledProcessThatWaitsForALargeCommitEnds` of `ConformanceRetryTest`.
+
 ## Amendment (a commit does not search its stripes for each write, 2026-12-24)
 
 D.5's step 1 locks each distinct orec once. Slots of ordinary objects lie under stripes, of which
@@ -5502,3 +5932,337 @@ before.
 
 Tests: `the_entries_of_two_large_objects_do_not_meet_in_the_index` and
 `an_index_changes_its_homes_with_its_length_and_loses_no_entry` in `mt-authority`.
+
+## Amendment (a bound on the discards of a transaction, 2026-12-24)
+
+§16.8.2 asks more than B.9 gave: "A quiescent transaction completes. After finitely many further
+attempts, one attempt is established". ManyTalk discards attempts for causes that are its own. The
+versions of a byte or word object cover 64 bits, so a neighbouring byte's write fails a validation,
+for as long as somebody goes on writing it. Two locations may share a stripe. Every change of any
+code moves the one code epoch. A commit or a release of Level 0 may hold an orec at the wrong moment,
+and a grant over another part of a region changes the locations of the way up. B.9's backoff bounds
+none of these.
+
+**The bound.** For a transaction in which nothing of §16.8.1 occurs, ManyTalk discards
+
+- at most 32 attempts,
+- one more for each doubling from 2^16 steps up to the length of its body, its closed children
+  included,
+- one more for each time it waited for another process while the others were paused for it, or a child
+  of its own ended fatally then. If that happens in every attempt, for want of memory say, this has no
+  end: the resources that the body needs do not remain available then, which §16.8.2 presupposes,
+- one more for each process that ended fatally beside it while it ran alone, out of memory say. That
+  is at most one for every other worker until the others go on.
+
+`docs/architecture/transactions.md` publishes it.
+
+**Two stages.** A transaction counts the attempts that conflicts discarded, from its first one on,
+and those discarded in favour of an access that waits for a footprint (below). A wait for another
+execution's grant neither counts nor resets the count. There is one *token* in a session, and it
+gives its holder a *pause* of the others (`mt_authority::precedence`):
+
+| Discards | From the next attempt on |
+|---|---|
+| 16 | **Holding back.** The transaction takes the token. Each further discard leaves a *mark*, what caused it. Whoever is about to change what a mark names waits; everybody else goes on |
+| 32, or a ninth cause, or a cause without a mark | **Alone.** Workers run only this transaction's processes |
+
+Holding back comes first because it touches nobody else: one long transaction that ran alone would
+stop every core, those of processes that never touch its data too. It asks for the token at its retry
+point: rolled back, in no attempt, with no orec and no grant of its own. Whoever finds the token
+taken waits there and can be cancelled; the oldest that asked has it next. So this wait adds no
+discard, and two transactions never hold each other back.
+
+*Nobody waits behind one that waits for something else.* A transaction woken at its retry point
+first looks again at what its attempt waited for. That may have been lent once more, and then it
+waits for the borrow, while a younger transaction may run under that very borrow. So whoever parks
+for anything but the token gives up its place among those that asked, and the next one is woken
+(`Executor::park`, the one way to every wait); it asks again when it comes that far. The other ways
+out of the retry point are the token, a cancellation and a fatal end, and the last two give the
+place up as well. A hold at `#atomicRetrying` cannot come with a place: the arrival there is before
+the transaction asks. A cancelled wait leaves nothing in the process either: `last_wait` is cleared,
+so no commit of a cleanup passes as one that was held back.
+
+**A lending behind which an access waits** (ADR-020 I.5). A transaction that lends a storage to a
+child keeps the accesses of others to it waiting. One that waits when the child's grant returns goes
+before the next lending of the storage, a policy of ManyTalk's for the progress that §4.16.6 asks for.
+The next lending of the same transaction is refused then, under an enclosing grant too, and its
+attempt discarded. A transaction that lends a storage on twice, beside processes that keep writing
+it, lost every attempt that way, for as long as they went on. It accesses none of the cells itself
+and waits for nobody's grant, so nothing of §16.8.1's table has happened to it, and §16.8.2 holds.
+
+- Such a discard counts. It leaves no mark and does not lead to stage 2 by itself: an access that the
+  transaction does not pass goes once, and running alone would not spare it that.
+- *The holder of the token passes the ordinary accesses that began to wait after the transaction
+  began*, in the plan of a lending and at a regrant in input order
+  (`PendingRegistration::holds_back`). It lets one go first that waited before. So does a transaction
+  that asks for the token next, at its retry point after 16 discards: otherwise it would wait there
+  for accesses that others' lendings bring again and again.
+- *One clock.* The transaction began when its first attempt drew its id, which is its age (ADR-020
+  A.1); a retry changes nothing. An access began to wait when its process registered for the
+  footprint, and the registration notes the id that the next attempt would get
+  (`PendingRegistration::since`). It lasts as long as the wait, whatever holds the access back when it
+  is issued again: another lending, a mark, or one after the other. A queued access that meets an
+  ordinary borrow is not registered during that, since the borrower must not wait for it, and registers
+  after it with its first moment (`AccessTicket::since`). A wait after a cancellation, and the next
+  access of the same process, are new ones. An access that meets a mark before any lending waits for
+  the end of one pause and passes the marks then; it is registered from its first lending on.
+- *It passes no older transaction*, not alone either. A lending that an older one holds back is
+  discarded, and the transaction waits for it at its retry point as before.
+
+*The access gets its turn.* Only transactions that had begun when it began to wait may pass it, and
+each has one outermost transaction to end: at most as many as there were processes with one open.
+Whoever begins later goes behind it, with the token or without, however often the token changes hands.
+A policy that passed every waiting access in a pause could not say that: two transactions that take
+the token by turns would keep a third process's write waiting for as long as they go on (§4.16.6).
+
+*The transaction gets its turn too.* A process waits in one place at a time. So at most one access
+of each process waited before the transaction began, and each of them goes once. What such an access
+needs is granted without the holder: a discarded attempt has returned its grants before the
+transaction waits for anyone, and with them the token goes back, so whoever it waits for runs. At a
+regrant, inside the attempt, the holder waits as everybody does, only for an access that no live
+transaction-local grant keeps waiting (ADR-020 I.5, "The rule"); one that waits behind a second grant,
+the holder's or another's, is passed.
+
+So no circle closes. Passing somebody adds no wait, and the holder waits only where the rules without
+a token let it wait. An older transaction that needs one of the holder's grants dooms the holder's
+next lending or waits for its end; it never waits for a holder that waits for it, since the holder
+gave its grants back first.
+
+**A mark** is a stripe, a cell or a binding by its place, or the code epoch. The failing validation
+finds the entry again in the logs, on its failure path, and only for the token's holder; nothing is
+recorded in an access. A mark is advice, not a lock. Who passed the test before the mark stood makes
+its one change, which costs one discard more, and D's protocol alone decides what an attempt saw.
+
+| Who is held back | Where |
+|---|---|
+| an ordinary write to shared storage | `shared::plain_write` and `plain_write_unit`, the only two ways of the plain mode, before the orec is claimed |
+| a primitive that writes several slots of shared objects | before its first write, for all of them (`Interpreter::pass_for`) |
+| the commit of another transaction | after `#atomicBeforeCommit`, before the first lock |
+| a release of broader Level 0 | before the first lock; it answers a conflict, and the segment's writes run as ordinary code |
+| a change of code | the first line of the primitive, before the world stop |
+| the establishment of an ordinary grant | where its plan is decided |
+
+Each waits before any effect, on `WaitReason::Precedence` (kind `#precedence`), a cancellation point,
+and is then issued again from its start. **Who was held back once passes the next time without a
+test.** One pause at most delays each write.
+
+*A mark never holds a primitive back between two of its writes.* Marks are set without a stop of the
+world, so one may be set after a primitive has looked for those that stand. It enters its pass all the
+same, whether a pause stands or not. Without that an append to a shared `StringBuilder` waited before
+its last count and then appended a second time. It is the only primitive that writes more than one
+shared location in ordinary code. Grants cannot come between: they are installed in a stop.
+
+*What could go round the test.* Compiled code stores in place only for a tag in the process's write
+set, which a shared region's tag never enters; every other store is the interpreter's or a primitive's.
+Level 0 writes shared storage through its release alone. The holder of an exclusive borrow stores in
+place and changes no version, so it discards nobody. The return of a grant, the end of a default lease
+and an actor's acceptance are not held back: they run in settlements and cleanups, which do not wait,
+and the transaction may be waiting for them. Each happens once for a grant, and new grants wait.
+
+**Alone** the pick sets aside every process, driver and helper entry that is not of the
+transaction's family, and a foreign run ends with its quantum. The attempt begins only when no
+foreign run is left, so nobody disturbs it from its start on.
+
+*The wait for that* is part of the pause for the others and not for the family. One instruction of
+another worker bounds it from below, a primitive over a large object say, and nothing bounds that.
+So the attempt has all the steps of its pause, however long the wait was, and both are owed. The wait
+has a limit of its own, as many steps as the pause. If it ends there, the others go on, and the next
+pause, wait and attempt, is twice as long, as after a discard; but no attempt was made, so the bound
+above does not count it. An instruction that ends is outlasted in the end.
+
+A commit of many writes is such an instruction, and so is the step of whoever waits for what it holds
+(the amendment "A hold is waited for without a bound"). The wait can last as long as all the commits
+together that the foreign runs still come to. Each of these runs ends with its quantum, and no new one
+begins. The price: a look at the workers counts as one step and yields the thread, and the others are
+owed as many ordinary steps, which pass much faster. So they nearly stand still for the rest of such a
+commit, pause upon pause. That is accepted, because it is rare: a hold costs a transaction one attempt
+(the amendment "Who gives way waits for the end of that hold"), so the large commit itself brings
+nobody there. The transaction must have lost 32 attempts to other causes and ask at that moment.
+
+A worker in a call of the host may wait for as long as the operating system likes: for the reader of
+the command's output, or for a free thread of the service pool. Such a run counts as none
+(`Scheduler::go_away`, `progress::Away`). At the call's return the worker sets its word and then
+reads the state; the token's holder changes the state and then reads the words, all in one order, so
+one of the two sees the other. If a pause stands, the worker counts as away on and the process is set
+aside before its next instruction: the primitive's send ends the step with its answer in place
+(`Interpreter::answer_after_a_call`), and the unwinding of an exception that nobody handles begins with
+the next step after its report (`Process::unwind_next`). It does not wait inside the call: the executor
+alone can tell whether the caller is of the transaction's family. No code of an attempt calls the host.
+The guard lets go when the call panics. A stop of the world does not wait for output
+(`Interpreter::in_host`). *Not cured:* it still waits for a worker in one of the host's synchronous
+services, transaction or not.
+
+*A fatal end beside it.* The report of a fatal end is such a call too, and the process has nothing
+left to run. It is not set aside: its creator and its siblings learn of its end at once (§10.5). Its
+settlement returns grants, which changes versions, and can discard an attempt. That is
+
+- one discard at most: the worker counts as running from there on (`Scheduler::run_on`), and the next
+  attempt waits for the end of that run. It has a pause of its own, as long as this one
+  (`Precedence::excuses`), not what this one left of it: the body may fit into a whole pause only.
+  Only such an end does that. After any other discard the next attempt has what the pause has left, so
+  that a cause nobody knows of cannot hold the others back for good.
+  This rests on a premise. A second report inside a settlement, of a turn's end say, makes the worker
+  away again, and no version changes after it. A change that returns a grant there breaks the bound;
+- one process at most for each worker: its next pick sets aside what it finds, and a driver looks
+  before it starts another position (`Executor::starts_another`).
+
+*A fatal end of its own.* A process of the family that ends fatally ends the pause before the report:
+the report waits for its reader, who may be held back. Whom the pause had set aside is queued on that
+very worker, and the others take it over during the call (`Scheduler::mark_stalled`; ADR-011's amendment
+"A host call and the queue behind its caller").
+
+**When a pause ends:**
+
+1. *The transaction is established or ends otherwise*, by a cancellation too.
+2. *Its steps are used up.* A pause lasts 2^16 steps of the family at first, looked at after each
+   quantum, and twice as many with each further discard. So a body that never ends stops nobody for
+   good (§27.2), and one that is only long gets its time. The attempt runs on beside the others, and
+   the count stays.
+3. *A process of the family waits* for anything but its own family. `Scheduler::park` is the one way
+   to every wait, and `WaitReason::is_for_own_family` classifies each reason in a `match` without a
+   wildcard, so a new reason does not compile until somebody has decided. The token goes back before
+   the process counts as waiting: it may be waiting for a borrow of a process that is held back
+   (§§4.14.2, 16.9). The family's own waits, `#scope` and `#turn`, keep it. Behind them stands a
+   member that runs, or one whose own wait has given the token back.
+
+The token and the marks go back with every end. Then as many steps are owed as the pause took, before
+the next pause begins, whoever asks for it. Steps are counted at the end of each quantum. One in which
+the transaction ends the pause itself pays, so a pause of less than a quantum may leave nothing. Every
+process's steps count, and the scheduler serves all of them by turns, as without a pause (§27.2). The
+former holder's count too: beside a body of its that never ends, and with nobody else to run, a debt of
+the others alone would never be paid, and the next transaction would wait for the token for ever.
+Nothing is owed any more when nothing can run.
+
+*Whether anything can run* an idle worker asks before it ends a pause or cancels a debt
+(`Scheduler::nothing_can_run`). The queues and what the workers publish are not one observation: a
+worker takes a process out of a queue before it publishes the run, and queues it again before it
+publishes the end. The suspicion of a deadlock asks the same and looks a second time in a stopped
+world. That does not fit here, since the stop would wait for a worker in a call of the host, which
+counts as at rest. So each worker's word also counts its runs, and the look reads the words twice,
+the queues and the slots in between: when no word says that its worker runs and none has changed,
+nothing that could run at the first reading has parked since, and what is on its way out of a queue
+shows in its slot. The pause or the debt that ends is the one that stood before the look; a second
+idle worker, late with its answer, ends nothing.
+
+*What lies between two pauses.* The debt, whoever has the second one. The only pauses without it are
+those that follow a discard by a fatal end (above), at once and in the same length. Each such end leaves
+its worker with nothing to run, so others are held back in one go for at most as many pauses as there
+are workers.
+
+*How long a pause may become.* Each discard that counts doubles it, from 16 on in the first stage and
+from 32 on in the second; one by a fatal end beside it does not count. Nothing caps it: a finite body
+that is longer than a cap would never have a whole pause, and §16.8.2 promises its completion. Steps
+are those of all processes of the family together, on whichever worker they run.
+
+**The family is never held back.** Members write into redo buffers and establish only
+transaction-local grants, so they reach none of the points above, and the commit of the token's holder
+passes. While it runs alone, the pick asks a process for its family and a driver for its operation's.
+
+**Members.** A member that runs again because a base read of its own went stale counts as a discard of
+the transaction. Where the count reaches 16 or 32 that way, the outermost attempt is discarded, so
+that the transaction comes to its retry point. A member that runs again because of what its own
+transaction did before it does not count. That happens once to each: n members take at most 2n runs.
+
+**Alone, no cause is left** but the fatal end of a process of others (above), which the bound counts.
+Every site that discards an attempt:
+
+| Site | Why not while the transaction runs alone |
+|---|---|
+| `ReadInvalidated`: an extension, a refusal's ground | needs a version changed after the attempt began. Writers are ordinary writes, commits, releases and events of grants, all of others. The family's own make no version: its writes stay in redo buffers, and transaction-local grants and members' default leases are no events |
+| a hold of a location that it reads | none: it is waited for without a bound (the amendment above), and the read then sees the new version or extends |
+| `ValidationFailed` | as the first. A stripe that the transaction both read and locked is told apart by `locked_version` |
+| `OlderHolder` | no other commit runs |
+| `AuthorityChanged` | needs a grant established since the write. The transaction's own returns and registrations are refused inside an attempt |
+| `CodeChanged` | every site that moves the epoch is refused inside an attempt |
+| `Doomed` by a retained read gone stale | as the first |
+| `Doomed` by another execution's grant (I.4) | possible: an ordinary grant, or one of a paused transaction. The transaction then waits at its retry point and gives the token back. §16.8.1 attributes it: a process "holds a grant behind which an access of the attempt must wait" |
+| `Doomed` in favour of whoever waits for a footprint (I.5) | possible, for an access that waited before the transaction began, or for an older transaction. It then waits at its retry point and gives the token back: one of the times that the bound counts apart |
+| `Doomed` at a fatal end | the transaction ends |
+| `Exhausted` | no retry: an abort with `ResourceExhausted` |
+| a collection between or during attempts | stripes are found by identity hash and other orecs lie in the object, so no version changes |
+| Level 0 of the transaction itself | an attempt issues nothing, and an open chain is resolved before `atomic:` |
+
+A transaction that uses up the session's attempt identifiers ends with `ResourceExhausted`, as before.
+
+**Cost.** One word holds the state. While no pause stands, one relaxed load of it and a branch at
+each ordinary write to shared storage, each commit that writes, each quantum's end, each park and
+each pick of an idle worker. Each pick publishes its run with a sequentially consistent store in
+place of none, loads the state in that order and stores once more at its end; what it stores counts
+on from its own word. Each call of the host adds two such stores and a load. Nothing for unshared
+storage, reads, sends or allocation. The look above costs a pass over the slots, by a worker with
+nothing to do while a pause or a debt stands.
+
+*Layouts.* `AtomicPhase::Retry` and `Attempt` carry the count, `TxRoot` its family's; the phase keeps
+it in one byte, 255 for more, so `NativeKind` stays at 48 bytes. Neither the image nor the bytecode
+changes.
+
+*What a program sees.* A transaction beside a busy writer of a neighbouring byte completes. Now and
+then an ordinary write to shared storage, a method's installation or a borrow waits a moment for a
+transaction. `RuntimeDiagnostics processes` shows such a process waiting on `#precedence`, and
+`waitChains` names the transaction it waits for.
+
+*Rejected.* Running alone at once is the simplest and stops every core for each such transaction.
+Finer versions, one for each byte, cure one cause of five. A lock on what the transaction read would
+need the locations before the attempt, and a lock order across user code.
+
+*Tests.* `ConformanceProgressTest` (F-34.3-429, F-34.3-431): each stage seen, an endless body in
+each, a borrow held by a process that is held back, closed children in each, a body longer than the
+first pause, a cancellation of the one held back, two transactions that both ask.
+`Level0ProgressTest` for speculative accesses (F-34.3-432). `TransactionPrecedenceWaitTest`: a
+storage lent once more while its transaction waits for the token, and a cancellation of that wait;
+who goes first where the token's holder lends a storage behind which somebody waits, an access that
+waited before, one beside two transactions that take the token by turns, an older transaction, and a
+write that a mark holds back behind a lending. In `mt-interp` `tests/transactions.rs` the wait for
+another worker's long step, a call of the host and what follows it, and a mark set in the middle of an
+append; in `mt-sched` the look at whether anything can run, in `mt-authority` `precedence::tests`, in
+`mt-process` the classification of the waits.
+
+## Amendment (who gives way waits for the end of that hold, 2026-12-25)
+
+B.9 lets a commit that meets an older one's hold give everything back and try again. It tried again at
+once, after 64 yields at most, and a large commit lasts longer (the amendment "A hold is waited for
+without a bound"). A small transaction that writes one slot under a stripe of the large one, without
+having read it, lost 32 attempts to one hold that way. Then it ran alone, and all other processes stood
+still until the large commit was over, those too that needed nothing it held.
+
+**Now it waits** (`Tx::outwait`): after it has given back what it locked and has named the cause to the
+token, before it answers the conflict. One hold costs a transaction one attempt, however long it lasts.
+
+- *For one hold.* It is the first location in the order of the writes that an older commit holds. The
+  wait is over as soon as the word names somebody else or nobody. Otherwise short commits, one after the
+  other, could keep it there. A transaction keeps its age over its attempts, so its next commit may be
+  taken for the same hold; it has few of them.
+- *With no location held*, like an ordinary access (D.6). The attempt still has its transaction-local
+  grants, which go back when it is rolled back, so whoever waits for one of them waits for the length
+  of the hold too. No cycle forms: a commit in its step waits for no grant, it answers
+  `AuthorityChanged`. A cancellation is delivered at the retry point after the hold, as it is after an
+  access that waited.
+- *One worker* waits for nobody: no hold outlasts a step there.
+- *A word that no commit stands behind* is corrupt, which the wait finds (D.6). Such a commit was tried
+  again for ever before.
+
+**Who else meets a hold:**
+
+| Who | What happens |
+|---|---|
+| an ordinary read or write, an attempt's read | it waits |
+| the validation of a read, at an extension or a commit | the attempt is lost, once: the next one waits at that read |
+| the events of the grants | they wait, with no stripe in their hands |
+| a release of broader Level 0 | no attempt is lost: the segment's writes run as ordinary code and wait there |
+| an older commit | it waits with its locks, for a younger one that gives way or finishes |
+
+**Beside a transaction that has the token** nobody waits for a holder that the token holds back. A mark
+holds a commit back before its first lock (`#atomicBeforeCommit`), and a commit inside its step is
+neither held back nor set aside. So whoever holds a location comes to its release. The transaction that
+runs alone begins when no other worker is inside a step, so no hold is left to meet; one that holds
+others back by marks waits here as it does at a read.
+
+*Cost.* Nothing where a commit does not give way. One that does looks at the orecs of its writes once
+more, up to the first that is held.
+
+*Layout.* None changes.
+
+Tests: `one_hold_costs_a_transaction_one_attempt_however_long_it_lasts` and
+`a_commit_that_gives_way_waits_with_nothing_held_until_that_hold_has_ended` in `mt-authority`;
+`testASmallTransactionLosesFewAttemptsToALargeCommit` in the corpus's `ConformanceRetryTest`, and
+`testACancelledProcessThatWaitsForALargeCommitEnds` for the cancellation.

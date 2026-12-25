@@ -1,14 +1,13 @@
 "I pin the administrator's decision D190, identity is the VM's (slice WS-K93; ADR-004's and
-ADR-036's notes of the slice). The runtime answers == and ~~ by identityEqual for every receiver
-before any lookup: the special selector, perform: in its forms and a super send alike. No class
-but Object defines either: both compilers refuse the source (MethodCompilerTest; over MCP,
-McpEndpointTest; through the manager, PackageManagerTest) and the install primitive refuses the
-method (here). The == nil fast path of both executors answers nil against every other immediate
-or reference. nil, true and false are the one instance of their class each: basicNew, basicNew:,
-new and fromFields: refuse a second, every copy answers the receiver itself, and their classes
-take no subclass by any route that defines a class. The suite runs me under the reference executor
-and under --parallel --jit on, where each loop compiles its method at the first activation and
-repeats it with the sends' caches warm."
+ADR-036's notes of the slice), in what concerns nil, true and false. That the runtime answers ==
+and ~~ for every receiver before any lookup, and that no class defines either, is the matter of
+Conformance-Values' IdentityEqualityTest (§1.7.4; F-34.3-350, F-34.3-351, F-34.3-356). The == nil
+fast path of both executors answers nil against every other immediate or reference. nil, true and
+false are the one instance of their class each: basicNew, basicNew:, new and fromFields: refuse a
+second, every copy answers the receiver itself, and their classes take no subclass by any route
+that defines a class. The suite runs me under the reference executor and under --parallel --jit
+on, where each loop compiles its method at the first activation and repeats it with the sends'
+caches warm."
 Class {
 	#name : #IdentityTest,
 	#superclass : #TestCase,
@@ -16,51 +15,9 @@ Class {
 }
 
 { #category : #support }
-IdentityTest >> superIdentical: anObject [
-	"A super send of ==, which the runtime answers before any lookup, as every send of it."
-	^ super == anObject
-]
-
-{ #category : #support }
-IdentityTest >> superNotIdentical: anObject [
-	^ super ~~ anObject
-]
-
-{ #category : #support }
 IdentityTest >> refusalOf: aBlock [
 	"The messageText of the Error aBlock signals, or nil."
 	^ [ aBlock value. nil ] on: Error do: [ :e | e return: e messageText ]
-]
-
-{ #category : #tests }
-IdentityTest >> testEveryPerformFormAndSuperAnswerIdentity [
-	"D190 (1): perform: #== and #~~ in every form, and a super send of either, answer identity as
-	the special selector does: for immediates, identity objects, two separately built Fractions
-	(identical by representation, §1.1-1.2), nil and classes."
-	| o p |
-	o := OrderedCollection new.
-	p := OrderedCollection new.
-	1 to: 2000 do: [ :i |
-		| half other |
-		half := i / (2 * i + 1).
-		other := (3 * i) / (6 * i + 3).
-		self assert: (3 perform: #== with: 3).
-		self deny: (3 perform: #== with: 4).
-		self assert: (o perform: #== with: o).
-		self deny: (o perform: #== with: p).
-		self assert: (o perform: #~~ with: p).
-		self deny: (o perform: #~~ with: o).
-		self assert: half == other.
-		self assert: (half perform: #== with: other).
-		self deny: (half perform: #~~ withArguments: { other }).
-		self deny: (nil perform: #== with: o).
-		self assert: (nil perform: #== withArguments: { nil }).
-		self assert: (o perform: #~~ withArguments: { nil }).
-		self assert: (Object perform: #== with: Object).
-		self deny: (Object perform: #== with: Object class).
-		self assert: (self superIdentical: self).
-		self deny: (self superIdentical: o).
-		self deny: (self superNotIdentical: self) ]
 ]
 
 { #category : #tests }
@@ -105,21 +62,6 @@ IdentityTest >> testNilTrueAndFalseHaveOneInstanceEach [
 		self assert: (each perform: #shallowCopy) == each.
 		self assert: { each } deepCopy first == each.
 		self assert: (OrderedCollection with: each) copy first == each ]
-]
-
-{ #category : #tests }
-IdentityTest >> testOnlyObjectInstallsIdentity [
-	"D190 (1): the install primitive refuses == and ~~ on every class but Object — a metaclass,
-	Object class among them, included — with ProtectedSemanticsError before any effect, for a
-	method compiled under another selector, which no compiler refused; Object keeps its own two."
-	| method |
-	method := Object >> #perform:.
-	{ IdentityTest. IdentityTest class. Object class. OrderedCollection } do: [ :behavior |
-		#(#== #~~) do: [ :selector |
-			self should: [ behavior addSelector: selector withMethod: method ] raise: ProtectedSemanticsError.
-			self deny: (behavior includesSelector: selector) ] ].
-	self assert: (Object includesSelector: #==).
-	self assert: (Object includesSelector: #~~)
 ]
 
 { #category : #tests }

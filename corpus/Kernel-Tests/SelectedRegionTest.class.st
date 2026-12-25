@@ -3,10 +3,9 @@ ADR-018's notes of slice WS-RG): every allocation the program makes is refused b
 with RegionSealed while a transfer unit seals the region and with OwnershipError once the region is
 no longer the execution's, the selection stays in force, and an allocation succeeds again after the
 owner's unseal. What is no member of a region is still made: values, blocks, handles and what a
-future answers. So is an exception, which goes to the process's default allocation domain while
-the region refuses, so that the refusal itself can be signalled, reported and handled inside
-allocateDuring:. While the region accepts allocations an exception made there is its member as any
-other object is.
+future answers. So is an exception, which goes to the execution's working domain whatever is
+selected (§4.14.5), so that the refusal itself can be signalled, reported and handled inside
+allocateDuring:.
 
 Before the slice an instantiation in a sealed region never ended, since its failure's own message
 was instantiated there too, a copy was allocated in the sealed region, and after a hand-over every
@@ -168,7 +167,7 @@ SelectedRegionTest >> testEveryAllocationIntoASealedRegionIsRefused [
 		kept at: 2 put: (self outcomesOf: allocations into: unsealed) ].
 	self assert: sealed of: allocations are: #RegionSealed.
 	self assert: unsealed of: self class allocations are: #made.
-	self assert: #(true true) equals: kept
+	self assert: #(true true) asArray equals: kept
 ]
 
 { #category : #'tests - sealed' }
@@ -202,7 +201,7 @@ SelectedRegionTest >> testARefusalPassesAFailingConstructorAndItsHandler [
 			do: [ :e |
 				log at: 4 put: (self class outcomeOf: [ e messageText , '!' ]).
 				e return: e messageText ] ].
-	self assert: #(1 nil #RegionSealed #RegionSealed) equals: log.
+	self assert: #(1 nil #RegionSealed #RegionSealed) asArray equals: log.
 	self assert: (answer includesSubstring: 'seals the selected region')
 ]
 
@@ -239,7 +238,7 @@ SelectedRegionTest >> testChildrenAreNotAcceptedIntoASealedRegion [
 		unit unseal.
 		outcomes at: 4 put: (self class outcomeOf: [
 			array parallelDo: [ :each | SelectedRegionTest startChild: each in: log ] ]) ].
-	self assert: #(#RegionSealed #RegionSealed #RegionSealed #made) equals: outcomes.
+	self assert: #(#RegionSealed #RegionSealed #RegionSealed #made) asArray equals: outcomes.
 	self assert: 1 equals: (log at: 1).
 	self assert: 1 equals: (log at: 2).
 	self assert: 0 equals: (log at: 3)
@@ -273,7 +272,7 @@ SelectedRegionTest >> testACollectionsResultIsRefusedThoughItsChildrenAllocateEl
 		outcomes at: 4 put: (self class outcomeOf: [
 			array parallelCollect: [ :each | SelectedRegionTest startChild: each in: log ] under: plan ]).
 		outcomes at: 5 put: (log at: 1) + (log at: 2) ].
-	self assert: #(#RegionSealed 0 #made #OwnershipError 0) equals: outcomes
+	self assert: #(#RegionSealed 0 #made #OwnershipError 0) asArray equals: outcomes
 ]
 
 { #category : #'tests - sealed' }
@@ -289,7 +288,7 @@ SelectedRegionTest >> testATransactionIsRefusedInASealedRegion [
 		outcomes at: 2 put: AllocationDomain current == region control.
 		unit unseal.
 		outcomes at: 3 put: (self class outcomeOf: [ Transaction atomic: [ Array new: 1 ] ]) ].
-	self assert: #(#RegionSealed true #made) equals: outcomes
+	self assert: #(#RegionSealed true #made) asArray equals: outcomes
 ]
 
 { #category : #'tests - handed over' }
@@ -319,44 +318,72 @@ SelectedRegionTest >> testEveryAllocationIntoARegionHandedOverIsRefused [
 	self assert: atOnce of: allocations are: #OwnershipError.
 	self assert: later of: allocations are: #OwnershipError.
 	self assert: made of: runtime are: #made.
-	self assert: #(true true true) equals: kept.
+	self assert: #(true true true) asArray equals: kept.
 	self assert: AllocationDomain current isNil
+]
+
+{ #category : #'tests - handed over' }
+SelectedRegionTest >> testAUnitOverARegionHandedOverIsRefusedAsNotOwned [
+	"§4.17.5: the region of a unit handed over is its new owner's, sealed or not, and define: says so.
+	A region that its owner has sealed is RegionSealed (§4.17.1)."
+	| region log receiver arguments outcomes |
+	log := SharedStorage size: 8 initial: 0.
+	receiver := self recorder: log.
+	arguments := Array new: 1.
+	outcomes := Array new: 3.
+	region := OwnedRegion create.
+	region allocateDuring: [ | root |
+		root := Array with: #payload.
+		arguments at: 1 put: (TransferResult root: root unit: (TransferUnit define: region)) ].
+	outcomes at: 1 put: (self class outcomeOf: [ TransferUnit define: region ]).
+	receiver send: #receive: withArguments: arguments.
+	outcomes at: 2 put: (self class outcomeOf: [ TransferUnit define: region ]).
+	[ (log at: 1) = 2 ] whileFalse: [ Processor yield ].
+	outcomes at: 3 put: (self class outcomeOf: [ TransferUnit define: region ]).
+	self assert: #(#RegionSealed #OwnershipError #OwnershipError) asArray equals: outcomes
 ]
 
 { #category : #'tests - handed over' }
 SelectedRegionTest >> testChildrenAreNotAcceptedIntoARegionHandedOver [
 	"Children accepted under the sender's stale selection would allocate in the actor's region: none
-	is accepted and none has started, before the turn unsealed the unit and after it."
-	| region log started receiver arguments outcomes array block |
+	is accepted and none has started, before the turn unsealed the unit and after it. Nor has a
+	transfer collection a place for its result there, with private children too (§11.9.9), and an
+	empty input changes nothing (§11.2)."
+	| region log started receiver arguments outcomes array block private |
 	log := SharedStorage size: 8 initial: 0.
 	started := SharedStorage size: 3 initial: 0.
 	receiver := self recorder: log.
 	arguments := Array new: 1.
-	outcomes := Array new: 6.
+	outcomes := Array new: 12.
 	array := Array with: 1 with: 2.
+	private := AllocationRequest private.
 	block := [ SelectedRegionTest startChild: 3 in: started ].
 	region := OwnedRegion create.
 	region allocateDuring: [ | root |
 		root := Array with: #payload.
 		arguments at: 1 put: (TransferResult root: root unit: (TransferUnit define: region)).
 		receiver send: #receive: withArguments: arguments.
-		#(0 3) do: [ :base |
-			base = 3 ifTrue: [ [ (log at: 1) = 2 ] whileFalse: [ Processor yield ] ].
+		#(0 6) do: [ :base |
+			base = 6 ifTrue: [ [ (log at: 1) = 2 ] whileFalse: [ Processor yield ] ].
 			outcomes at: base + 1 put: (self class outcomeOf: [
 				array parallelDo: [ :each | SelectedRegionTest startChild: each in: started ] ]).
 			outcomes at: base + 2 put: (self class outcomeOf: [
 				array parallelCollect: [ :each | SelectedRegionTest startChild: each in: started ] ]).
 			TaskScope run: [ :scope |
-				outcomes at: base + 3 put: (self class outcomeOf: [ scope fork: block ]) ] ] ].
+				outcomes at: base + 3 put: (self class outcomeOf: [ scope fork: block ]) ].
+			outcomes at: base + 4 put: (self class outcomeOf: [
+				array parallelCollectTransfer: [ :each | SelectedRegionTest startChild: each in: started ] under: private ]).
+			outcomes at: base + 5 put: (self class outcomeOf: [
+				#() parallelCollectTransfer: [ :each | each ] under: private ]).
+			outcomes at: base + 6 put: (self class outcomeOf: [ #() parallelDo: [ :each | each ] ]) ] ].
 	outcomes do: [ :each | self assert: #OwnershipError equals: each ].
 	1 to: 3 do: [ :i | self assert: 0 equals: (started at: i) ]
 ]
 
 { #category : #'tests - handed over' }
-SelectedRegionTest >> testAnExceptionIsAMemberOnlyOfARegionThatAcceptsIt [
-	"Made before the seal, an exception and its copy are the region's: one is the root of the unit,
-	and both go to the actor with it. Made after the seal they are the process's own: no root of the
-	unit, and readable after the region went."
+SelectedRegionTest >> testAnExceptionIsNoMemberOfASelectedRegion [
+	"§4.14.5: an exception and its copy are the process's own, made before the seal or after it: no
+	root of the unit, and readable after the region went to the actor."
 	| region log receiver arguments outcomes var before var copyBefore var after var copyAfter |
 	log := SharedStorage size: 8 initial: 0.
 	receiver := self recorder: log.
@@ -380,8 +407,20 @@ SelectedRegionTest >> testAnExceptionIsAMemberOnlyOfARegionThatAcceptsIt [
 	outcomes at: 5 put: after messageText.
 	outcomes at: 6 put: copyAfter messageText.
 	self
-		assert: #(#made #BoundaryViolation #OwnershipError #OwnershipError 'after' 'before')
+		assert: #(#BoundaryViolation #BoundaryViolation #made #made 'after' 'before') asArray
 		equals: outcomes
+]
+
+{ #category : #'tests - reports' }
+SelectedRegionTest >> testAWarningResumesInARegionThatRefuses [
+	"Its default action writes its text, which allocates, with nothing selected."
+	| region |
+	region := OwnedRegion create.
+	region allocateDuring: [ | unit |
+		unit := TransferUnit define: region.
+		self assert: (Warning signal: 'written from a sealed region') isNil.
+		self assert: #RegionSealed equals: (self class outcomeOf: [ Array new: 1 ]).
+		unit unseal ]
 ]
 
 { #category : #fixture }
@@ -449,7 +488,7 @@ SelectedRegionTest >> testReportingLeavesTheSelectedDomainOnlyWhereItRefuses [
 		note value: 13 value: region control ].
 	[ (slots at: 1) = 2 ] whileFalse: [ Processor yield ].
 	self
-		assert: #(true true true true true false false false true true true false false false true)
+		assert: #(true true true true true false false false true true true false false false true) asArray
 		equals: log.
 	shared := SharedRegion create.
 	self assert: (shared allocateDuring: [ AllocationDomain admitsAllocation ]).
@@ -478,7 +517,7 @@ SelectedRegionTest >> testASelectionComesBackWhenItsRegionWasSealedMeanwhile [
 			AllocationDomain select: nil during: [ Array new: 1 ] ]).
 		unit unseal.
 		outcomes at: 5 put: (self class outcomeOf: [ Array new: 1 ]) ].
-	self assert: #(#made true #RegionSealed #made #made) equals: outcomes.
+	self assert: #(#made true #RegionSealed #made #made) asArray equals: outcomes.
 	self assert: AllocationDomain current isNil
 ]
 
@@ -502,7 +541,7 @@ SelectedRegionTest >> testASelectionComesBackWhenItsRegionWasHandedOverMeanwhile
 				Array new: 1 ] ]).
 		outcomes at: 2 put: AllocationDomain current == outer control.
 		outcomes at: 3 put: (self class outcomeOf: [ Array new: 1 ]) ].
-	self assert: #(#made true #OwnershipError) equals: outcomes.
+	self assert: #(#made true #OwnershipError) asArray equals: outcomes.
 	self assert: AllocationDomain current isNil
 ]
 
@@ -525,7 +564,7 @@ SelectedRegionTest >> testAReturnThroughNestedSelectionsRestoresEach [
 	| log |
 	log := Array new: 2.
 	self assert: #returned equals: (self returnFrom: OwnedRegion create sealing: OwnedRegion create noting: log).
-	self assert: #(true #RegionSealed) equals: log.
+	self assert: #(true #RegionSealed) asArray equals: log.
 	self assert: AllocationDomain current isNil
 ]
 
@@ -549,7 +588,7 @@ SelectedRegionTest >> testAnExceptionThroughANestedSelectionRestoresTheOuterOne 
 			on: Error
 			do: [ :e | log at: 1 put: AllocationDomain current == inner control. e retry ].
 		log at: 4 put: runs ].
-	self assert: #(true true #RegionSealed 2) equals: log.
+	self assert: #(true true #RegionSealed 2) asArray equals: log.
 	self assert: AllocationDomain current isNil
 ]
 
@@ -598,7 +637,7 @@ SelectedRegionTest >> testRestoringSelectsNoRegionOfAnotherOwner [
 		outcomes at: 2 put: (self class outcomeOf: [ Array new: 1 ]) ]
 		ensure: [ AllocationDomain privateRestore: nil ].
 	outcomes at: 3 put: (self class outcomeOf: [ AllocationDomain privateRestore: 3 ]).
-	self assert: #(#OwnershipError #OwnershipError #OwnershipError) equals: outcomes
+	self assert: #(#OwnershipError #OwnershipError #OwnershipError) asArray equals: outcomes
 ]
 
 { #category : #'tests - no evaluation' }
@@ -641,7 +680,7 @@ SelectedRegionTest >> testASelectionWithoutAnEvaluationGivesTheOuterOneBack [
 		log at: 3 put: AllocationDomain current == outer control.
 		inner allocateDuring: [ log at: 4 put: AllocationDomain current == inner control ].
 		log at: 5 put: AllocationDomain current == outer control ].
-	self assert: #(true true true true true) equals: log.
+	self assert: #(true true true true true) asArray equals: log.
 	self assert: AllocationDomain current isNil
 ]
 

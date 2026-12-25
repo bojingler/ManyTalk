@@ -49,8 +49,7 @@ What a tool needs (ADR-035 E.3; slice WS-MC2, for ToolSession's test.run):
   under manytalk test's reference executor; aClock's monotonicMillis also times each test.
 - The grace (graceMillis:, 2 s by default; slice WS-LIM). A cleanup of ensure: that has begun is
   never cut off (§8.3; ADR-003's amendment of slice WS-EN), so a cancelled test whose cleanup never
-  ends never ends either, and one goes on that handled the failure of a task scope, a parallel
-  collection or a transaction which took the cancellation's place (§8.7, §8.9). Once the
+  ends never ends either. Once the
   runner cancelled a test — past its limit, or because the run itself is cancelled — it waits
   graceMillis for it, then leaves it: the test is recorded as an error naming the process that
   still runs, stillRunning lists it, and the run goes on beside it.
@@ -463,7 +462,7 @@ TestRunner >> runCaseIsolated: aTestCase named: aQualifiedName [
 	left isNil ifFalse: [
 		result recordError: (self textOfTestLeft: left failure: (cell at: 3)) for: aTestCase.
 		^ TestRunner stackLinesOf: (cell at: 1) ].
-	(outcome isCancelled and: [ passedLimit ]) ifTrue: [
+	(passedLimit and: [ self wasCancelled: outcome ]) ifTrue: [
 		result recordError: 'the test passed its limit of ', limitMillis printString, ' milliseconds and was cancelled' for: aTestCase.
 		^ TestRunner stackLinesOf: (cell at: 1) ].
 	(cell at: 3) isNil
@@ -473,6 +472,17 @@ TestRunner >> runCaseIsolated: aTestCase named: aQualifiedName [
 				for: aTestCase ]
 		ifFalse: [ result recordDescription: (cell at: 3) for: aTestCase ].
 	^ TestRunner stackLinesOf: (cell at: 1)
+]
+
+{ #category : #limits }
+TestRunner >> wasCancelled: anOutcome [
+	"Whether the test that ended with anOutcome had been cancelled: it ended as cancelled, or as the
+	failure of a cleanup of the cancellation (§8.3, §8.9)."
+	| description |
+	anOutcome isCancelled ifTrue: [ ^ true ].
+	anOutcome isFailed ifFalse: [ ^ false ].
+	description := anOutcome failureDescription.
+	^ (description isKindOf: FailureDescription) and: [ description retainsCancellation ]
 ]
 
 { #category : #running }

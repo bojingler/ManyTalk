@@ -87,7 +87,7 @@ ToolEvaluator >> applicationPackagesFor: args [
 	"The application's package names as the front process forwarded them with a test run (ToolSession >> forwardedTestRun:id:): I hold no sources writer to ask."
 	| names |
 	names := args at: 'application' ifAbsent: [ nil ].
-	^ (names isKindOf: Array) ifTrue: [ (names select: [ :each | each isKindOf: String ]) asArray ] ifFalse: [ nil ]
+	^ names isArray ifTrue: [ (names select: [ :each | each isKindOf: String ]) asArray ] ifFalse: [ nil ]
 ]
 
 { #category : #operations }

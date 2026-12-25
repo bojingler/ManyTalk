@@ -3,9 +3,10 @@ H.4, L.1–L.5, Q.1): an ensure: block that signals while the final abort unwind
 replacing the crossing exception (F-34.3-196); a Warning or Notification that no handler inside
 the transaction accepts staying inside — its default action runs there, the transaction goes on
 and commits, a Warning's text reaches the Transcript at the commit and not at all after an abort
-(F-34.3-229) —; and a Warning an inner handler forwards with pass, outer or signal crossing the
-boundary, aborting the transaction and reaching the outside handler as a fresh, non-resumable
-reconstruction, whose retry runs a new transaction (F-34.3-230). Written by WS-D5 in its round
+(F-34.3-229) —; and a Warning an inner handler forwards with pass or outer crossing the boundary,
+aborting the transaction and reaching the outside handler as a fresh, non-resumable
+reconstruction, whose retry runs a new transaction (F-34.3-230), where one that the handler signals
+again with signal stays inside (F-34.3-829; ConformanceResignalTest has more). Written by WS-D5 in its round
 1: F-34.3-196 runs since WS-X1.1 (export and reconstruction), F-34.3-229 and F-34.3-230 since
 WS-T1.3 (the boundary's rule for Warning and Notification with the Transcript's deferral, and the
 forwarding)."
@@ -48,6 +49,7 @@ ConformanceAbortBoundaryTest >> forwardWarningWith: forwardBlock [
 			observations
 				add: e class;
 				add: e messageText;
+				add: e isResumable;
 				add: pair left;
 				add: (shared at: 1);
 				add: runs;
@@ -61,13 +63,13 @@ ConformanceAbortBoundaryTest >> forwardWarningWith: forwardBlock [
 
 { #category : #fixtures }
 ConformanceAbortBoundaryTest >> assertForwardedWarning: aResult [
-	"The common assertions of F-34.3-230's three forwardings: the forwarded Warning aborted the
+	"The common assertions of F-34.3-230's two forwardings: the forwarded Warning aborted the
 	first transaction — the outside handler found the owned pair, the shared cell and the var
 	cell at their entry values —, arrived as a fresh Warning with the message text, which cannot
 	be resumed (TransactionBoundaryError), and the handler's retry ran a new transaction that
 	committed its writes."
 	self assert: #committed equals: (aResult at: 1).
-	self assert: { Warning. 'w230'. #entry. #entry. 0. #boundaryError } equals: (aResult at: 2).
+	self assert: { Warning. 'w230'. false. #entry. #entry. 0. #boundaryError } equals: (aResult at: 2).
 	self assert: #tentative equals: (aResult at: 3).
 	self assert: #tentative equals: (aResult at: 4).
 	self assert: 1 equals: (aResult at: 5)
@@ -76,28 +78,31 @@ ConformanceAbortBoundaryTest >> assertForwardedWarning: aResult [
 { #category : #tests }
 ConformanceAbortBoundaryTest >> testAnExceptionFromAnInScopeEnsureReplacesTheCrossingOne [
 	<conforms: 'F-34.3-196'>
-	| pair var outerSaw caught |
+	| pair var cell var outerSaw caught |
 	"§34.3 '`ensure:` signaling during final-abort unwinding' (§17.5, §18.2 step 2, §8.7's last
-	paragraph; ADR-019 B.7, L.2): the body writes owned state and signals E1, an Error; while the
-	in-scope unwinding runs the body's ensure: block, that block writes too and signals E2, a
-	ConformanceCleanupFailure. E2 reaches the boundary and replaces the transfer: the outside
+	paragraph; ADR-019 B.7, L.2): the body writes owned state and a temporary of this method and
+	signals E1, an Error; while the in-scope unwinding runs the body's ensure: block, that block
+	writes too and signals E2, a ConformanceCleanupFailure. E2 reaches the boundary and replaces the transfer: the outside
 	handler receives E2 reconstructed — its class and its text, never E1's —, every write is
 	discarded, and the outer ensure:, which runs after the rollback, finds the restored state."
 	pair := ConformanceTransactionalPair left: #entry right: #entry.
+	cell := #entry.
 	outerSaw := nil.
 	caught := [ [ Transaction atomic: [
 				pair left: #tentative.
+				cell := #tentative.
 				[ Error signal: 'E1' ]
 					ensure: [
 						pair right: #cleanup.
 						ConformanceCleanupFailure signal: 'E2' ] ] ]
-			ensure: [ outerSaw := { pair left. pair right } ] ]
+			ensure: [ outerSaw := { pair left. pair right. cell } ] ]
 		on: Error
 		do: [ :e | e return: { e class. e messageText } ].
 	self assert: { ConformanceCleanupFailure. 'E2' } equals: caught.
-	self assert: { #entry. #entry } equals: outerSaw.
+	self assert: { #entry. #entry. #entry } equals: outerSaw.
 	self assert: #entry equals: pair left.
-	self assert: #entry equals: pair right
+	self assert: #entry equals: pair right.
+	self assert: #entry equals: cell
 ]
 
 { #category : #tests }
@@ -162,8 +167,8 @@ ConformanceAbortBoundaryTest >> testAnAbortedTransactionPrintsNoWarning [
 { #category : #tests }
 ConformanceAbortBoundaryTest >> testAWarningForwardedWithPassCrossesTheBoundary [
 	<conforms: 'F-34.3-230'>
-	"§34.3 'a Warning forwarded by a handler within a transaction aborting the transaction and
-	reaching an outside handler as a non-resumable reconstruction' (§18.1 as revised, §18.2–18.3;
+	"§34.3 'a Warning forwarded with pass or outer by a handler within a transaction aborting the
+	transaction and reaching an outside handler as a non-resumable reconstruction' (§18.1–18.3;
 	ADR-019 L.1, L.4, L.5), the inner handler forwarding with pass: see assertForwardedWarning:."
 	self assertForwardedWarning: (self forwardWarningWith: [ :w | w pass ])
 ]
@@ -172,17 +177,18 @@ ConformanceAbortBoundaryTest >> testAWarningForwardedWithPassCrossesTheBoundary 
 ConformanceAbortBoundaryTest >> testAWarningForwardedWithOuterCrossesTheBoundary [
 	<conforms: 'F-34.3-230'>
 	"§34.3 the same, the inner handler forwarding with outer (ADR-019 L.1: the search continues
-	from the handler's on:do: frame and reaches the marker with the handler activation above
-	the boundary): see assertForwardedWarning:."
+	from the handler's on:do: frame and reaches the marker as one that outer began): see
+	assertForwardedWarning:."
 	self assertForwardedWarning: (self forwardWarningWith: [ :w | w outer ])
 ]
 
 { #category : #tests }
-ConformanceAbortBoundaryTest >> testAWarningForwardedWithSignalCrossesTheBoundary [
-	<conforms: 'F-34.3-230'>
-	"§34.3 the same, the inner handler forwarding by signalling the exception it handles again
-	(ADR-019 L.1: the search starts from the top of the stack and, finding no other inner
-	handler, reaches the marker with the exception's handler activation above the boundary):
-	see assertForwardedWarning:."
-	self assertForwardedWarning: (self forwardWarningWith: [ :w | w signal ])
+ConformanceAbortBoundaryTest >> testAWarningSignalledAgainStaysInside [
+	<conforms: 'F-34.3-829'>
+	"§18.1: 'A re-signal with signal does not forward. It is a new signal inside the transaction'. The
+	scenario of the forwardings, the inner handler sending signal: the first transaction commits its
+	writes, and the handler outside is not asked."
+	self
+		assert: { #committed. #() asArray. #tentative. #tentative. 1 }
+		equals: (self forwardWarningWith: [ :w | w signal ])
 ]

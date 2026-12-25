@@ -13,6 +13,7 @@ use mt_boot::{
 use mt_core::{Oop, WorkerId};
 use mt_heap::method_dictionary::MethodDictionary;
 use mt_heap::{Heap, HeapConfig, Roots};
+use mt_interp::declarations::satisfies;
 use mt_interp::{
     AllocContext, BigIntegerOps, ClassDefinitionSpec, ClassSideBinding, CompareOp, CompileRequest,
     CompletionFailure, DeclaredBindingsUpdate, Host, HostError, IntegerOp, Interpreter,
@@ -467,7 +468,10 @@ fn run_case(s: &mut Session, class: Oop, selector: &str) -> Outcome {
         match s.interp.step(&mut s.heap, &mut s.process) {
             Step::Continue => {}
             Step::Done(_) => return Outcome::Passed,
-            Step::Terminated(mt_process::Termination::Unhandled(e)) => {
+            Step::Terminated(mt_process::Termination::Unhandled(mt_process::Failed {
+                exception: e,
+                ..
+            })) => {
                 let class_name = s.interp.class_name_of(&s.heap, e);
                 let text = s
                     .heap
@@ -626,8 +630,9 @@ fn sha384_digests_a_byte_array_through_the_kernel_image() {
     );
     let text = s.string("abc");
     match s.send(sha384, "digest:", &[text]) {
-        Step::Terminated(mt_process::Termination::Unhandled(e)) => {
-            assert_eq!(s.interp.class_name_of(&s.heap, e), "InvalidArgument");
+        Step::Terminated(mt_process::Termination::Unhandled(failed)) => {
+            let name = s.interp.class_name_of(&s.heap, failed.exception);
+            assert_eq!(name, "InvalidArgument");
         }
         other => panic!("a String is refused with InvalidArgument: {other:?}"),
     }
@@ -648,8 +653,9 @@ fn a_host_without_the_trust_suite_checks_no_signature() {
         "verify:of:context:key:scheme:",
         &[bytes, bytes, bytes, bytes, scheme],
     ) {
-        Step::Terminated(mt_process::Termination::Unhandled(e)) => {
-            assert_eq!(s.interp.class_name_of(&s.heap, e), "SystemTrustError");
+        Step::Terminated(mt_process::Termination::Unhandled(failed)) => {
+            let name = s.interp.class_name_of(&s.heap, failed.exception);
+            assert_eq!(name, "SystemTrustError");
         }
         other => panic!("no answer without the suite: {other:?}"),
     }
@@ -769,8 +775,9 @@ fn byte_copies_store_what_the_loop_stores_through_the_kernel_image() {
         "replaceFrom:to:with:startingAt:",
         &[small(12), small(14), array, small(1)],
     ) {
-        Step::Terminated(mt_process::Termination::Unhandled(e)) => {
-            assert_eq!(s.interp.class_name_of(&s.heap, e), "SubscriptOutOfBounds");
+        Step::Terminated(mt_process::Termination::Unhandled(failed)) => {
+            let name = s.interp.class_name_of(&s.heap, failed.exception);
+            assert_eq!(name, "SubscriptOutOfBounds");
         }
         step => panic!("a range past the end is the loop's: {step:?}"),
     }
@@ -878,7 +885,10 @@ fn rebinding_a_global_is_code_modification() {
     let refused = s.send(smalltalk, "perform:with:with:", &[at_put, key, three]);
     s.process.txn = None;
     match refused {
-        Step::Terminated(mt_process::Termination::Unhandled(e)) => {
+        Step::Terminated(mt_process::Termination::Unhandled(mt_process::Failed {
+            exception: e,
+            ..
+        })) => {
             assert_eq!(s.interp.class_name_of(&s.heap, e), "TransactionEffectError")
         }
         other => panic!("{other:?}\n{}", s.transcript.lock().unwrap()),
@@ -2418,4 +2428,41 @@ fn the_method_cache_follows_the_images_methods_at_a_collection() {
     s.heap.collect(&mut [&mut s.interp, &mut s.process]);
     assert_eq!(cached(&mut s, some), None);
     assert_eq!(s.interp.method_cache().sets(), grown, "never smaller");
+}
+
+/// §19.12.2, ADR-041 D: `nil`, `true` and `false` are scalars and values, no text and no
+/// reference, and `nil` satisfies every `optional`; a number of any class is a scalar.
+#[test]
+fn nil_the_booleans_and_every_number_as_arguments_of_a_restart() {
+    let mut s = Session::open();
+    let nil = s.interp.nil();
+    let (yes, no) = (s.interp.true_object(), s.interp.false_object());
+    let two = Oop::small_integer(2).unwrap();
+    let scaled = s.eval(two, "asScaledDecimal:", &[two]);
+    let (float, class) = (s.float(1e300), s.global("Array"));
+    let large = s.eval(two, "raisedTo:", &[Oop::small_integer(100).unwrap()]);
+    for (kind, scalars, references) in [
+        ("scalar", true, false),
+        ("completedValue", true, false),
+        ("optional", true, false),
+        ("immutableText", false, false),
+        ("immutableBytes", false, false),
+        ("admissibleReference", false, true),
+        ("boundedSequence", false, false),
+    ] {
+        let kind = interned(&mut s, kind);
+        s.interp.pinned().push(kind);
+        let accepts = |argument| satisfies(&s.interp, &s.heap, kind, argument);
+        for argument in [nil, yes, no, two, scaled, float, large] {
+            assert_eq!(accepts(argument), scalars, "{argument:?} as {kind:?}");
+        }
+        assert_eq!(accepts(class), references, "a class as {kind:?}");
+    }
+    // `#(optional immutableText)`: what the text's kind refuses alone.
+    let array = s.global("Array");
+    let names = ["optional", "immutableText"].map(|name| interned(&mut s, name));
+    let pair = s.eval(array, "with:with:", &names);
+    let kind = s.eval(pair, "asLiteralArray", &[]);
+    assert!(satisfies(&s.interp, &s.heap, kind, nil));
+    assert!(!satisfies(&s.interp, &s.heap, kind, yes));
 }

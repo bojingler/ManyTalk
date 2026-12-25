@@ -40,6 +40,7 @@ The detail, with more examples:
 | `\| x \|` is a mutable cell | `\| x \|` is bound exactly once | `\| var x \|` for a cell, `\| x := (expr) \|` to bind at the start |
 | a block shares its temporaries with any process | bindings cross by copy; a `var` cell only under a plan | bind the value first, or `futureUnder: #(x)` |
 | `=` and `hash` methods on an immutable class | a value class: the runtime compares the declared fields | `#kind : #value` with `#fields`; no `=`, `hash` or `new` |
+| `#(1 2) = { 1. 2 }`, `(x collect: […]) = #(1 2)` are true | false, without an error: `#( )` is a value, never equal to a mutable Array | `… = { 1. 2 }`, `… = #(1 2) asArray`, or `… asLiteralArray = #(1 2)` |
 | class variables assignable anywhere, lazy `ifNil:` | constants, sealed after the class-side `initialize` | compute in `initialize`, or declare `var`, `local`, `dynamic`, `once` |
 | `Smalltalk at: #Foo put: x`, assignable globals | every global is sealed | a constant, a `var` class variable, or a service (an actor) |
 | redefining a class changes it in place | a layout change is a new version; old instances keep the old class | `classify_class`, then `define_class` with `newVersion` |
@@ -52,6 +53,9 @@ one of them:
 - **`IdentityObject`**: objects with identity and, usually, state that changes: an account, a
   connection, a builder, a cache, a test fixture. `new` answers `self basicNew initialize`, as in
   Pharo; `=` is identity unless the class overrides `=` and `hash`, which an identity class may.
+  Such a method decides between two identity objects alone: `=` with a value (a number, a String,
+  `nil`) is false, whatever the class defines. `~=` negates `=`, and `==`, `~~`, `~=` and
+  `identityHash` cannot be defined in any class.
   A class with only class-side methods that have effects (writing a file, mutating their
   arguments) is an identity class too.
 - **`ValueObject` with `#kind : #value`**: immutable objects compared by content: an amount of
@@ -71,6 +75,22 @@ stand-in outside it (ADR-T01) —, for the extension's classes, not an ordinary 
 Object subclasses
 "=> #(IdentityObject RemoteObject ValueObject)"
 ```
+
+**`#( )` is a value, `{ }` makes an Array.** An array literal is a `LiteralArray`: any two with the same
+elements are `=` and `==`, nothing stores into one, and it crosses into every process. A brace
+expression, and what `collect:`, `select:`, `,` or `asArray` answers, is a new mutable `Array`. The two
+print alike and are **never equal**, and nothing signals when they are compared:
+
+```smalltalk run
+| doubled |
+doubled := #(1 2) collect: [ :each | each * 2 ].
+{ #(2 4) == #(2 4). doubled = #(2 4). doubled = { 2. 4 }. doubled asLiteralArray = #(2 4) }
+"=> #(true false true true)"
+```
+
+So a test compares an Array with an Array: `self assert: #(2 4) asArray equals: doubled`. For a literal
+of literals write `{ #(1 2) asArray. #(3 4) asArray }`. Ask `isArray` (true of both), not `isKindOf:
+Array`.
 
 A header naming `Object` as the superclass is refused everywhere: `manytalk build` reports
 "`Basket` is a direct subclass of `Object`; §1 allows only `ValueObject`, `IdentityObject` and
@@ -196,8 +216,8 @@ f := [ total := total + 1. total ] futureUnder: #(total).
 The snapshot is the child's own cell: its store never reaches the parent's `total`. Every
 operation that starts work elsewhere has a plain form and **one** form whose last keyword is
 `under:` (`futureUnder:`, `Task execute:under:`, `asSafeCallableUnder:`, `Generator on:under:`,
-`scope fork:under:`, `parallelCollect:under:`). Its argument is one plan: a `CapturePlan`, or a
-literal Array of Symbols as the snapshot shorthand; borrows and allocation requests compose with
+`scope fork:under:`, `parallelCollect:under:`). Its argument is one plan: a `CapturePlan`, or an
+array literal of Symbols as the snapshot shorthand; borrows and allocation requests compose with
 `,`. Never put a facet in the selector (`futureSnapshotting:` is the specification's illustration;
 `manytalk lint --fix` rewrites it) and never name a binding in a plan (redundant: the lint reports
 it). Which construct fits which job, borrows and leases: `manytalk:concurrency`.
@@ -251,8 +271,8 @@ Money >> printOn: aStream [
   freezes the value (`ValueConstructionError` when a constraint fails). There is no `new`
   (`shouldNotImplement`), and the setter fails with `ImmutableError` once the value is complete.
 - **Equality** is the runtime's: same class declaration, equal key fields; an identity object in a
-  field counts by its identity. `=`, `==`, `hash` and `identityHash` are protected: a value class
-  that defines one is refused before effect (`ProtectedSemanticsError`). Accessors, arithmetic,
+  field counts by its identity. `=` and `hash` are protected: a value class that defines one is
+  refused before effect (`ProtectedSemanticsError`). Accessors, arithmetic,
   `printOn:` and other comparisons (`<`, `closeTo:`) are ordinary methods.
 - Every class declaration is an equality domain of its own: values of two declarations never
   compare equal, whatever their fields, and that includes a new version of the same class.
@@ -287,6 +307,7 @@ Anything else is one of four other forms, declared by a word before the name in 
 |---|---|---|---|
 | `'Limit'` | constant | read; a store fails | defaults, tables, configuration |
 | `'once Default := [ … ]'` | write-once | the first read runs the rule in the reading process; a later store fails | a shareable value computed lazily |
+| `'once Settings'` | write-once, no rule | the program makes the first store; a read before it signals `UnboundBinding` | a value whose computation has an effect |
 | `'var Hits'` | shared cell | each read and store is one shared access | a counter or flag with a named writer |
 | `'local Cache := [ Dictionary new ]'` | process-local | each process reads and stores its own value | per-process caches and settings |
 | `'dynamic Mode := #normal'` | dynamic | `Mode value: x during: [ … ]` binds it; a store is a compile error | context for the work a process starts |
@@ -299,7 +320,8 @@ to `value:`, the same code. In an application **declare the form in the header**
 the facility before the class-side `initialize` runs; building one by hand in `initialize` is
 refused, the facility being a fresh object of an ordinary process. A `once` rule answers shareable
 data, such as a value from a factory; an identity object fails at the first read
-(`BoundaryViolation`). A `var` cell takes shareable values only, and a compound update such as
+(`BoundaryViolation`); it has no external effect (`TransactionEffectError`: no file, clock, send or
+`future`), so such a value is stored by ordinary code instead. A `var` cell takes shareable values only, and a compound update such as
 `Hits := Hits + 1` is atomic only inside `Transaction atomic:`. Name the writers of a `var` in the
 class comment. State with several writers or with effects belongs to an actor reached through a
 constant (`manytalk:concurrency`). A class with every form, the demonstrations and how to choose:

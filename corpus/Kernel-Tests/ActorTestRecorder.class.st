@@ -195,49 +195,6 @@ ActorTestRecorder >> newCollection [
 	^ OrderedCollection new
 ]
 
-{ #category : #isolation }
-ActorTestRecorder >> captureSelfInFuture [
-	"F-34.3-116: a future created in a turn cannot capture the behaviour (actor-owned)."
-	<expectsBoundaryRejection>
-	^ [ [ log size ] future.
-	    #accepted ] on: BoundaryViolation do: [ :e | e return: #rejected ]
-]
-
-{ #category : #isolation }
-ActorTestRecorder >> captureOwnedInFuture [
-	"F-34.3-116: nor an actor-owned object a binding names."
-	| notes |
-	notes := OrderedCollection new.
-	^ [ [ notes size ] future.
-	    #accepted ] on: BoundaryViolation do: [ :e | e return: #rejected ]
-]
-
-{ #category : #isolation }
-ActorTestRecorder >> captureCellInFuture [
-	"F-34.3-116: nor a mutable cell without a plan (InvalidCapture, F-34.3-036)."
-	<expectsBoundaryRejection>
-	| var count |
-	count := 0.
-	count := count + 1.
-	^ [ [ count ] future.
-	    #accepted ] on: InvalidCapture do: [ :e | e return: #invalid ]
-]
-
-{ #category : #coordination }
-ActorTestRecorder >> coordinateWith: anActorReference [
-	"The independent coordinator of §15.9.3 (F-34.3-116): the turn hands an independent task
-	the actor references and shareable data, and ends without waiting; the task makes the
-	request, observes its outcome as data and sends the result back as a later message. The
-	task receives no actor-exclusive authority: it captures references, never the behaviour."
-	| me |
-	me := Actor current.
-	self note: #coordinationStarted.
-	Task execute: [ | outcome |
-		outcome := (anActorReference request: #yourself) awaitOutcome.
-		me send: #coordinated: with: (outcome isSucceeded ifTrue: [ #succeeded ] ifFalse: [ #failed ]) ].
-	self note: #coordinationTurnEnded
-]
-
 { #category : #transfer }
 ActorTestRecorder >> receive: anEnvelope [
 	"A turn that takes a transfer envelope (ADR-017 B.4): the unit's region is the actor's now,
@@ -271,21 +228,6 @@ ActorTestRecorder >> buildReply [
 	^ TransferResult build: [ Array with: #builtByTheActor ]
 ]
 
-{ #category : #transfer }
-ActorTestRecorder >> coordinateTransferTo: anActorReference [
-	"F-34.3-116's retained alias: an independent coordinator created in this turn builds a unit
-	of its own and sends it to anActorReference in an envelope; afterwards the coordinator's
-	alias into the transferred unit faults — the coordinator gains no actor authority — and it
-	reports the outcome as a later message."
-	| me |
-	me := Actor current.
-	Task execute: [ | envelope outcome |
-		envelope := TransferResult build: [ Array with: #fromCoordinator ].
-		anActorReference send: #receive: with: envelope.
-		outcome := [ envelope root at: 1. #readable ] on: OwnershipError do: [ :e | e return: #ownershipError ].
-		me send: #coordinated: with: outcome ]
-]
-
 { #category : #lifecycle }
 ActorTestRecorder >> closeSelf [
 	"A turn that closes its own actor (§15.7; ADR-017 E.2): its own cancellation is requested
@@ -293,11 +235,4 @@ ActorTestRecorder >> closeSelf [
 	self note: #closing.
 	Actor currentControl close.
 	self note: #afterClose
-]
-
-{ #category : #coordination }
-ActorTestRecorder >> coordinated: aSymbol [
-	"The later message carrying the coordinator's result (§15.9.3 step 4)."
-	self note: #coordinated.
-	self note: aSymbol
 ]

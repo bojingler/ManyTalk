@@ -22,10 +22,15 @@
 //! - `scopeJoin` closes the scope and pushes a `NativeKind::StructuredJoin` frame, masked from
 //!   its push to its pop: it accepts the owner's cancellation as C when the owner was unmasked as
 //!   the join began, parks on `WaitReason::Scope` after `#scopeJoinParked`, and once the scope has
-//!   settled delivers the recorded outcome by §8.9 — the scope, a fresh `ScopeFailure` over the
-//!   identical failures Array (§10.7, F-34.3-074), or outcome-mediated cancellation (§8.8). A
-//!   delivered failure names its retained failures by 1-based position and presents a minimal
-//!   record (§27.6.4) as a `#minimal` `FailureDescription`, as a `Future`'s observation does.
+//!   settled delivers the recorded outcome by §8.9 — the scope, also where its owner cancelled it
+//!   (§10.7), a fresh `ScopeFailure` over the identical failures Array (§10.7, F-34.3-074), or
+//!   outcome-mediated cancellation (§8.8), as which the owner's own accepted cancellation is
+//!   delivered whatever the scope recorded but a failure. A delivered failure names its retained
+//!   failures by 1-based position and presents a minimal record (§27.6.4) as a `#minimal`
+//!   `FailureDescription`, as a `Future`'s observation does.
+//! - `scopeCancel` is the owner's cancellation of the scope itself (§10.5): it establishes the
+//!   scope-cancellation condition and answers at once, the owner going on. It is contained in the
+//!   scope: a join or an exit that finds it recorded returns.
 //! - The exit frame (E.6): a normal return, a valid non-local exit, an accepted cancellation and
 //!   a body failure all reach it — the unwinder stops there as at an `ensure:` activation, and
 //!   handler search for an `Error` stops at the boundary — and it runs the exit protocol masked:
@@ -79,8 +84,8 @@
 //! # Transactions (ADR-019 C.11; ADR-020 H)
 //!
 //! Little here runs inside a transaction's attempt, so the trusted stores keep `rt_set_slot`,
-//! whose debug check holds them to that (§16.6, §16.7.2): `scopeRun`, `scopeFork`, `scopeJoin`
-//! and the observations of scopes and scoped results are `Forbidden`, and the gate of
+//! whose debug check holds them to that (§16.6, §16.7.2): `scopeRun`, `scopeFork`, `scopeJoin`,
+//! `scopeCancel` and the observations of scopes and scoped results are `Forbidden`, and the gate of
 //! `Interpreter::send_in::<InAttempt>` refuses them before their functions run (with §10.6's
 //! reason, ADR-020 H.7), so no scope's exit frame is pushed inside an attempt. Since slice
 //! WS-F4.1 `collectionRun` and `reductionRun` are `Transactional` (ADR-020 H.1): inside an
@@ -100,7 +105,7 @@
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use mt_authority::boundary::{validate_result, validate_structured};
+use mt_authority::boundary::{Violation, validate_result, validate_structured};
 use mt_authority::shared as cells;
 use mt_authority::{Coverage, Principal, RegionId, UnitId};
 use mt_core::layout::{
@@ -118,12 +123,14 @@ use mt_ledger::{
     Settled, Topology, flags,
 };
 use mt_process::{
-    Cancellation, ExitTransfer, FrameKind, Marker, NativeKind, Pending, Process, ScopePhase,
-    Termination, WaitReason,
+    Cancellation, ExitTransfer, FrameKind, JoinDelivery, Marker, NativeKind, Pending, Process,
+    ProcessKind, ScopePhase, Termination, WaitReason,
 };
 use mt_sched::Reach;
 
+use crate::answer_plans::{self, ChildEntry};
 use crate::capture::{self, CaptureSite, TemplateError};
+use crate::defaults::ChildDefault;
 use crate::placeholders::global_names;
 use crate::plans;
 use crate::primitives::{
@@ -182,32 +189,47 @@ fn failure_class(kind: ScopeKind) -> usize {
 // ---------------------------------------------------------------------------------------------
 
 impl Interpreter {
-    /// The owner's dynamic bindings as a runtime-protected Array of key/value pairs (ADR-018
-    /// E.9: the scope snapshots them once, every child starts from the snapshot), or `nil` when
-    /// it has none.
+    /// What every structured child of the owner starts from (ADR-018 E.9: the scope snapshots it
+    /// once), as a runtime-protected Array: the number of the owner's dynamic bindings, their
+    /// key/value pairs, then the write-once facilities whose rules create the children (§4.9.4).
+    /// `nil` when there is neither.
     fn binding_snapshot(&mut self, heap: &mut Heap, process: &mut Process) -> Result<Oop, VmError> {
         let n = process.dyn_bindings.len();
-        if n == 0 {
+        let mut rules = 0;
+        if process.kind == ProcessKind::Rule {
+            process.rules_in_progress(&mut |_| rules += 1);
+        }
+        if n + rules == 0 {
             return Ok(self.nil);
         }
         let class = self.require_class(w::ARRAY)?;
         let snapshot = self.alloc(
             heap,
             process,
-            AllocRequest::pointers(class, 2 * n)
+            AllocRequest::pointers(class, 1 + 2 * n + rules)
                 .with_tag(Tag::RUNTIME)
                 .in_class(AllocationClass::Admission),
         )?;
+        rt_set_slot(heap, snapshot, 0, small(n as i64))?;
         for (i, &(key, value)) in process.dyn_bindings.iter().enumerate() {
-            rt_set_slot(heap, snapshot, 2 * i, key)?;
-            rt_set_slot(heap, snapshot, 2 * i + 1, value)?;
+            rt_set_slot(heap, snapshot, 1 + 2 * i, key)?;
+            rt_set_slot(heap, snapshot, 2 + 2 * i, value)?;
+        }
+        if rules != 0 {
+            // The allocation may have moved the facilities: read them again.
+            let mut facilities = Vec::with_capacity(rules);
+            process.rules_in_progress(&mut |facility| facilities.push(facility));
+            for (i, facility) in facilities.into_iter().enumerate() {
+                rt_set_slot(heap, snapshot, 1 + 2 * n + i, facility)?;
+            }
         }
         Ok(snapshot)
     }
 
     /// Adopts the inheritable bindings of `snapshot` for `child` (ADR-018 E.9, §6.2): a binding
     /// whose value passes the child's structured boundary rule is inherited; another is left
-    /// out, so its default shows. Allocates nothing.
+    /// out, so its default shows. The rules of the snapshot make the child part of their
+    /// evaluations (§4.9.4). Allocates nothing in the heap.
     fn inherit_bindings(
         &self,
         heap: &Heap,
@@ -218,15 +240,22 @@ impl Interpreter {
             return Ok(());
         }
         let pid = Pid(child.pid);
-        for i in 0..heap.len(snapshot) / 2 {
-            let key = rt_slot(heap, snapshot, 2 * i)?;
-            let value = rt_slot(heap, snapshot, 2 * i + 1)?;
+        let n = rt_slot(heap, snapshot, 0)?
+            .small_integer_value()
+            .and_then(|n| usize::try_from(n).ok())
+            .ok_or(VmError::Layout("a binding snapshot without its count"))?;
+        for i in 0..n {
+            let key = rt_slot(heap, snapshot, 1 + 2 * i)?;
+            let value = rt_slot(heap, snapshot, 2 + 2 * i)?;
             if validate_structured(heap, &self.authority, value, pid, &[])
                 .verdict
                 .is_ok()
             {
                 child.bind(key, value);
             }
+        }
+        for i in 1 + 2 * n..heap.len(snapshot) {
+            child.join_rule(rt_slot(heap, snapshot, i)?);
         }
         Ok(())
     }
@@ -396,9 +425,10 @@ impl Interpreter {
     /// The `#minimal` `FailureDescription` of a minimal record (§27.6.4), as a `Future`'s
     /// observation materialises one (`mt_facilities::futures`, §9.8.4): `TAG` and `REASON` the
     /// reason Symbol, `DELIVERY` `#minimal`, the payload slots `nil`, `OMITTED` whether detail
-    /// was omitted, `ORIGIN` the failing process's pid. Allocated in the Reporting class. A record
-    /// of a process out of memory is a typed `ResourceExhausted` instead
-    /// ([`exhaustion_description`](Self::exhaustion_description); D199, slice WS-K96).
+    /// was omitted, `LAPSED_OFFER` `true` when an offer was, `ORIGIN` the failing process's pid.
+    /// Allocated in the Reporting class. A record of a process out of memory is a typed
+    /// `ResourceExhausted` instead ([`exhaustion_description`](Self::exhaustion_description); D199,
+    /// slice WS-K96).
     fn minimal_description(
         &mut self,
         heap: &mut Heap,
@@ -435,7 +465,13 @@ impl Interpreter {
         let nil = self.nil;
         let omitted = self.boolean(minimal.flags & flags::DETAIL_OMITTED != 0);
         let truncated = self.false_object;
+        let lapsed = if minimal.flags & flags::OFFER_OMITTED != 0 {
+            self.true_object
+        } else {
+            nil
+        };
         for (slot, value) in [
+            (failure_description::LAPSED_OFFER, lapsed),
             (failure_description::TAG, reason_symbol),
             (failure_description::SCHEMA, nil),
             (failure_description::CLASS_NAME, nil),
@@ -745,7 +781,7 @@ pub fn prim_scope_fork(
     // The blocks, rooted in the scratch holder: one, or the Array of forkAll: read through the
     // barrier with the owner's authority.
     let target = call.arg(process, 0);
-    let all = interp.is_instance_of_well_known(heap, target, w::ARRAY);
+    let all = interp.is_array(heap, target);
     let blocks = if all {
         let n = interp.logical_len(heap, target);
         match read_arguments(interp, heap, process, target, n) {
@@ -846,29 +882,39 @@ fn fork_blocks(
     // The children's default allocation lease (§4.3, §4.21.2; ADR-018 A9.1): the owner's
     // selected allocation domain, validated with the plan's requests before any effect.
     let child_default = interp.children_default(process, requests.private)?;
-    if let Err(refusal) = interp.validate_children_default(child_default, &pids, &requests.borrows)
+    if let Err(refusal) =
+        interp.validate_children_default(heap, process, child_default, &pids, &requests.borrows)
     {
-        return plans::signal_refusal(interp, heap, process, call, refusal.into());
+        return plans::signal_refusal(interp, heap, process, call, refusal);
     }
     let roots = requests.root(interp);
     let callables = interp.scratch.len();
+    let mut supervised = false;
     for (i, &pid) in pids.iter().enumerate().take(n) {
         requests.refresh(interp, roots);
         let closure = interp.scratch[mark + i];
-        let snapshot =
-            match capture::resolve_structured_plan(interp, heap, closure, call.arg(process, 1))? {
-                Ok(snapshot) => snapshot,
-                Err(error) => {
-                    let text = capture::plan_failure_text(heap, CaptureSite::Fork, error);
-                    return interp.signal_well_known_from_primitive(
-                        heap,
-                        process,
-                        call,
-                        w::INVALID_CAPTURE,
-                        &text,
-                    );
-                }
-            };
+        let snapshot = match capture::resolve_plan(
+            interp,
+            heap,
+            process,
+            closure,
+            call.arg(process, 1),
+            CaptureSite::Fork,
+        )? {
+            Ok(snapshot) => snapshot,
+            Err(error) => {
+                let text = capture::plan_failure_text(heap, CaptureSite::Fork, error);
+                return interp.signal_well_known_from_primitive(
+                    heap,
+                    process,
+                    call,
+                    w::INVALID_CAPTURE,
+                    &text,
+                );
+            }
+        };
+        // One plan for the whole operation: it supervises all of them or none.
+        supervised = snapshot.supervised;
         let coverage = requests.coverage_of(Some(i as u32));
         let verdict = |interp: &Interpreter, heap: &Heap, value: Oop| {
             validate_structured(heap, &interp.authority, value, pid, &coverage).verdict
@@ -1059,10 +1105,21 @@ fn fork_blocks(
         };
         accepted.push((idx, position));
     }
+    if supervised {
+        // The scope's one channel, for this fork and every later supervised one (§19.12.12).
+        let channel = ledger.channel_of_scope(scope).unwrap_or_else(|| {
+            let channel = ledger.open_channel(owner);
+            ledger.supervise_scope(scope, channel);
+            channel
+        });
+        for &(idx, _) in &accepted {
+            ledger.supervise_child(idx, channel);
+        }
+    }
     // One default allocation lease per accepted fork (A9.1), each discounted when its child
     // settles.
     if let Some(lease) = child_default.lease() {
-        interp.begin_default_group(lease, n as u32);
+        interp.begin_default_group(lease, n as u32, false);
     }
     if !requests.is_empty() {
         let holders = &requests.borrow_holders;
@@ -1115,8 +1172,10 @@ fn fork_blocks(
     //    application exhaustion for a heap that refused it — and its leases return; after a fatal
     //    error, every fork not started yet settles so before the error is reported, so no
     //    accepted member is left unsettled.
-    interp.scratch.push(call.arg(process, 1));
-    let plan_slot = interp.scratch.len() - 1;
+    let plan = call.arg(process, 1);
+    let answering = answer_plans::answering(interp, heap, plan);
+    interp.scratch.extend([plan, answering]);
+    let plan_slot = interp.scratch.len() - 2;
     let mut fatal = None;
     for (i, &(idx, position)) in accepted.iter().enumerate() {
         let reason = if fatal.is_some() {
@@ -1179,9 +1238,10 @@ fn fork_blocks(
 }
 
 impl Interpreter {
-    /// Settles an accepted fork that never ran (row 2 of §27.6.10, §27.6.7): its record with
-    /// `outcome` into its `ScopedResult`, then its membership of the scope (D.3); its default
-    /// allocation lease, never materialised, leaves its group (A9.1).
+    /// Settles an accepted fork that never ran (row 2 of §27.6.10, §27.6.7) with `outcome`, a
+    /// failure: the scope's condition first, as for a fork that ran (§10.5), then its record into
+    /// its `ScopedResult`, then its membership of the scope (D.3); its default allocation lease,
+    /// never materialised, leaves its group (A9.1).
     fn settle_fork_without_running(
         &mut self,
         heap: &mut Heap,
@@ -1193,11 +1253,14 @@ impl Interpreter {
     ) {
         self.return_all(Holder::Child(idx));
         if let Some(lease) = default {
-            self.end_default_group(lease.region, lease.lease);
+            self.end_default_group(lease.region, lease.lease, false);
         }
         let ledger = Arc::clone(&self.ledger);
         let sched = Arc::clone(&self.sched);
         let this: &Interpreter = self;
+        ledger.cancel_for_member(scope, position, |pid| {
+            sched.wake(pid);
+        });
         ledger.settle_child(
             idx,
             outcome,
@@ -1217,7 +1280,8 @@ impl Interpreter {
 
     /// Materialises an accepted fork (E.3, E.9): its process polls the scope's word as its own,
     /// sticky (E.4), runs in the owner's band and pool, holds the leases its plan granted it
-    /// (`plan`: its position, its leases and the scratch slot of the plan; B.2: its
+    /// (`plan`: its position, its leases and the scratch slot of the plan, its answer plan or `nil`
+    /// in the next one; B.2: its
     /// `AuthorityContext.leases`), starts from the inheritable bindings of the scope's snapshot,
     /// and enters its one-shot callable (`self.scratch[callable_slot]`), with its
     /// `ChildAuthority` — its leases' handles — when the block takes one, and allocates under its
@@ -1273,14 +1337,24 @@ impl Interpreter {
                 .unwrap_or(Oop::NULL);
             self.inherit_bindings(heap, &mut child, bindings)?;
             child.stack.push(self.scratch[callable_slot]);
-            let nargs = if with_authority {
+            let mut nargs = 0;
+            // §19.12.6: the answer plan that governs the fork, before what its block takes.
+            let answering = self.scratch[plan_slot + 1];
+            let governed = answering != self.nil;
+            if governed {
+                child.stack.push(answering);
+                nargs += 1;
+            }
+            if with_authority {
                 child.stack.push(self.scratch[mark]);
-                1
-            } else {
-                0
-            };
+                nargs += 1;
+            }
             self.scratch.truncate(mark);
-            activate_safe_callable_for(self, heap, &mut child, nargs, Some(&mut *owner))
+            if governed {
+                self.activate_governed(heap, &mut child, nargs, ChildEntry::Body)
+            } else {
+                activate_safe_callable_for(self, heap, &mut child, nargs, Some(&mut *owner))
+            }
         })();
         self.scratch.truncate(mark);
         if let Err(error) = started {
@@ -1319,15 +1393,43 @@ fn push_join(interp: &Interpreter, process: &mut Process, call: &PrimCall, scope
     let accepts = process.cancel.mask_depth == 0;
     process.cancel.mask_depth += 1;
     process.push_native(
-        NativeKind::StructuredJoin { scope, accepts },
+        NativeKind::StructuredJoin {
+            scope,
+            accepts,
+            delivery: JoinDelivery::None,
+        },
         Marker::RuntimeCleanup,
         call.arity,
     );
     process.frames.last_mut().expect("just pushed").code = call.method(interp);
 }
 
-/// `TaskScope >> state` (`scopeState`, ADR-018 E.2, §10.9): the owner only; `#open`,
-/// `#settling`, `#settled` or `#exited`.
+/// `TaskScope >> cancel` (`scopeCancel`, §10.5; ADR-018's amendment "a scope's cancellation by its
+/// owner, and the start of a child's body"): the owner only, before the scope has exited. The scope carries the scope-cancellation
+/// condition from here on: its unfinished children are requested to cancel, a later fork is
+/// accepted and does not begin, and without a failure the scope records that its owner cancelled
+/// it. No effect once the outcome is recorded. It transfers no control and answers the scope: the
+/// owner's own cancellation state is not touched.
+pub fn prim_scope_cancel(
+    interp: &mut Interpreter,
+    heap: &mut Heap,
+    process: &mut Process,
+    call: &PrimCall,
+) -> Out {
+    let scope = match checked_scope(interp, heap, process, call, "cancel")? {
+        Ok(scope) => scope,
+        Err(out) => return Ok(out),
+    };
+    interp.cancel_structured(scope, CancelSource::Scope);
+    ret(call.receiver(process))
+}
+
+/// `TaskScope >> state`, `isCancelled` and `recordedOutcome` (`scopeState`, ADR-018 E.2, §10.9):
+/// the owner only, without waiting. `state` is `#open`, `#settling`, `#settled` or `#exited`;
+/// `isCancelled` whether the scope carries the scope-cancellation condition (§10.5);
+/// `recordedOutcome` the recorded outcome's Symbol, `nil` before the scope has settled. After the
+/// exit the last two answer from the outcome the handle keeps: a scope that carried the condition
+/// recorded anything but success.
 pub fn prim_scope_state(
     interp: &mut Interpreter,
     heap: &mut Heap,
@@ -1347,9 +1449,36 @@ pub fn prim_scope_state(
             "only the scope's owner may inspect it (§10.9)",
         );
     }
-    let state = scope_index(heap, handle)
-        .and_then(|idx| interp.ledger.scope_state(idx))
-        .unwrap_or(ScopeState::Exited);
+    let record = scope_index(heap, handle).and_then(|idx| {
+        interp
+            .ledger
+            .with_scope(idx, |r| (r.state(), r.recorded, r.is_cancelled()))
+    });
+    let selector = call.selector(interp);
+    if symbol_is(heap, selector, b"isCancelled") {
+        let cancelled = match record {
+            Some((_, _, cancelled)) => cancelled,
+            None => {
+                let recorded = rt_slot(heap, handle, task_scope::RECORDED)?;
+                !symbol_is(
+                    heap,
+                    recorded,
+                    RecordedOutcome::Successful.symbol().as_bytes(),
+                )
+            }
+        };
+        return ret(interp.boolean(cancelled));
+    }
+    if symbol_is(heap, selector, b"recordedOutcome") {
+        return match record {
+            Some((_, Some(recorded), _)) => {
+                ret(interp.intern(heap, process, recorded.symbol().as_bytes())?)
+            }
+            Some((_, None, _)) => ret(interp.nil),
+            None => ret(rt_slot(heap, handle, task_scope::RECORDED)?),
+        };
+    }
+    let state = record.map_or(ScopeState::Exited, |(state, _, _)| state);
     ret(interp.intern(heap, process, state.symbol().as_bytes())?)
 }
 
@@ -1367,9 +1496,10 @@ enum ExitAction {
     Cancel,
 }
 
-/// The innermost boundary frame at or above `floor`: where an unwind stops (E.6). Three kinds — a
-/// scope exit frame whose body still runs, a transaction's boundary frame while its attempt is
-/// open, which keeps `Marker::AbortBoundary` from the entry to the commit or the rollback
+/// The innermost boundary frame at or above `floor`: where an unwind stops (E.6). Four kinds — a
+/// scope exit frame whose body still runs, the join of a collection or a reduction whose invoker
+/// handles an offer above it (§19.12.9; ADR-041 J.3), a transaction's boundary frame while its
+/// attempt is open, which keeps `Marker::AbortBoundary` from the entry to the commit or the rollback
 /// (ADR-019 B.5, B.7), and an `atomicNested:` layer's boundary frame while its layer is open, which
 /// keeps the marker from the layer's entry to its merge or discard (ADR-020 B.2, G.3–G.5; WS-T3.1):
 /// `Interpreter::unwind` hands each one the transfer.
@@ -1379,6 +1509,10 @@ pub(crate) fn innermost_boundary(process: &Process, floor: usize) -> Option<usiz
         match frame.kind {
             FrameKind::Native(NativeKind::ScopeExit {
                 phase: ScopePhase::Body,
+                ..
+            })
+            | FrameKind::Native(NativeKind::StructuredJoin {
+                delivery: JoinDelivery::Operation,
                 ..
             }) => true,
             FrameKind::Native(
@@ -1392,23 +1526,44 @@ pub(crate) fn innermost_boundary(process: &Process, floor: usize) -> Option<usiz
 }
 
 impl Interpreter {
-    /// Begins the exit protocol of the scope exit frame at `index` (E.6): the transfer that
-    /// reached it is recorded in the frame, the mask raised (the frame's drop hook releases it),
-    /// the scope closed, and for a body failure or an accepted cancellation the unfinished
-    /// children's cancellation requested. The frame is no longer a boundary. `replaced` says that
-    /// the transfer is a failure which took the place of a cancellation the body had accepted, an
-    /// exception that escaped its cleanup: F with C, so the failure retains the cancellation
-    /// (§8.9; slice WS-CX).
+    /// Begins the exit protocol of the frame at `index` (E.6), that of a task scope's exit, or the
+    /// join of a collection or a reduction which the invoker leaves from the handler of an offer
+    /// (§19.12.9; ADR-041 J.3) and which becomes such a frame. The transfer that reached it is
+    /// recorded in the frame and the mask raised (the frame's drop hook releases it); the frame is
+    /// no longer a boundary.
+    ///
+    /// Then in this order: the cancellation of the unfinished children is requested, for a body
+    /// that failed or was cancelled and for every exit from an operation; the channel closes; the
+    /// scope closes, which may record its outcome. A child that waits for an answer is therefore
+    /// cancelled and its offer withdrawn, where the channel's closing would abandon the offer and
+    /// the child fail (§19.12.10).
+    ///
+    /// A failure that took the place of the owner's cancellation — an exception that escaped a
+    /// cleanup of it — is F with C, so the scope's failure retains the cancellation (§8.9; slices
+    /// WS-CX and NF1).
     pub(crate) fn begin_scope_exit(
         &mut self,
         process: &mut Process,
         index: usize,
         transfer: ExitTransfer,
-        replaced: bool,
     ) {
-        let FrameKind::Native(NativeKind::ScopeExit { scope, .. }) = process.frames[index].kind
-        else {
-            return;
+        let (scope, operation) = match process.frames[index].kind {
+            FrameKind::Native(NativeKind::ScopeExit { scope, .. }) => (scope, false),
+            FrameKind::Native(NativeKind::StructuredJoin { scope, .. }) => (scope, true),
+            _ => return,
+        };
+        let request = match transfer {
+            ExitTransfer::Pending(Pending::Terminate(Termination::Cancelled)) => {
+                Some(CancelSource::Body { cancelled: true })
+            }
+            // The invoker's exit cancels the operation and nothing else, as an owner its scope.
+            _ if operation => Some(CancelSource::Scope),
+            ExitTransfer::Pending(Pending::Terminate(Termination::Unhandled(_))) => {
+                Some(CancelSource::Body {
+                    cancelled: process.is_cancelling(),
+                })
+            }
+            _ => None,
         };
         let accepts = process.cancel.mask_depth == 0;
         process.cancel.mask_depth += 1;
@@ -1417,20 +1572,17 @@ impl Interpreter {
             phase: ScopePhase::Exit { transfer, accepts },
         });
         process.frames[index].marker = Marker::RuntimeCleanup;
-        if replaced {
-            // Before the close, which may record the outcome.
-            self.cancel_structured(scope, CancelSource::Body { cancelled: true });
+        if let Some(source) = request {
+            self.cancel_structured(scope, source);
+        }
+        // §19.12.10: a task scope's channel closes with its body, an operation's when it settles. An
+        // invocation that reaches its offer point meanwhile finds the channel open and its request
+        // set, and ends as cancelled: a closed one would make it fail, and the failure would take the
+        // place of the transfer that leaves.
+        if !operation {
+            self.close_scope_channel(scope);
         }
         self.ledger.close_scope(scope);
-        match transfer {
-            ExitTransfer::Pending(Pending::Terminate(Termination::Cancelled)) => {
-                self.cancel_structured(scope, CancelSource::Body { cancelled: true });
-            }
-            ExitTransfer::Pending(Pending::Terminate(Termination::Unhandled(_))) => {
-                self.cancel_structured(scope, CancelSource::Body { cancelled: false });
-            }
-            _ => {}
-        }
     }
 
     /// An `Error` signalled inside a scope's body found no handler above the scope's boundary
@@ -1453,7 +1605,7 @@ impl Interpreter {
         self.unwind(
             heap,
             process,
-            Pending::Terminate(Termination::Unhandled(exception)),
+            Pending::Terminate(Termination::Unhandled(exception.into())),
         )
     }
 
@@ -1494,12 +1646,12 @@ impl Interpreter {
         let accepts = match phase {
             ScopePhase::Body => {
                 // The block returned: its value is on the frame's operand stack.
-                self.begin_scope_exit(process, index, ExitTransfer::Normal, false);
+                self.begin_scope_exit(process, index, ExitTransfer::Normal);
                 return Step::Continue;
             }
             ScopePhase::Exit { accepts, .. } => accepts,
         };
-        match self.await_settled(heap, process, scope, accepts) {
+        match self.await_settled(heap, process, scope, accepts, None) {
             Ok(c_now) => self.finish_scope_exit(heap, process, index, scope, c_now),
             Err(step) => step,
         }
@@ -1508,17 +1660,22 @@ impl Interpreter {
     /// The wait of a join or an exit (E.5): accepts the owner's cancellation as C when the owner
     /// was unmasked as the wait began (`accepts`) — incorporated into the record while the scope
     /// settles, or this observation's alone once its outcome is recorded (`Ok(true)`) — and parks
-    /// until the scope has settled, after `#scopeJoinParked`. `Ok(c_now)` once settled.
+    /// until the scope has settled, after `#scopeJoinParked`. `Ok(c_now)` once settled. The wait of
+    /// the join whose frame is at `join` is a delivery point for the children's offers (§19.12.12),
+    /// that of an exit is none (§19.12.9).
     fn await_settled(
         &mut self,
         heap: &mut Heap,
         process: &mut Process,
         scope: ScopeIdx,
         accepts: bool,
+        join: Option<usize>,
     ) -> Result<bool, Step> {
         let mut c_now = false;
         let accepted = accepts && process.cancel.is_requested() && process.cancel.accept_in_join();
         if accepted {
+            // §8.3, §8.9: the owner's own transfer begins here; the settlement is its first part.
+            process.begin_cancellation();
             c_now = !self.cancel_structured(scope, CancelSource::OwnerAccepted);
         }
         if let Some(step) = self.resume_join_hold(process, accepted) {
@@ -1529,6 +1686,11 @@ impl Interpreter {
             Some(ScopeState::Settled) => return Ok(c_now),
             None => return Err(Step::Error(VmError::Layout("a join without its scope"))),
             Some(_) => {}
+        }
+        if let Some(index) = join
+            && let Some(step) = self.deliver_from_join(heap, process, index, scope)
+        {
+            return Err(step);
         }
         if let Some(step) = self.frame_checkpoint(heap, process, "scopeJoinParked") {
             return Err(step);
@@ -1576,6 +1738,11 @@ impl Interpreter {
     /// frame and completes, replaces or delivers. The symbols of the scope's last states come
     /// first: making one may collect, so the transfer is read from the frame and the failure
     /// allocated after them, and nothing allocates between the failure and its signal.
+    ///
+    /// The exit from a collection or a reduction (§19.12.9; ADR-041 J.3) ends the same way, with the
+    /// authority of its plan returned and its endpoints disposed of first (§11.9.8): the handler's
+    /// transfer completes unless the operation has failed, whose failure then replaces it. An error
+    /// that leaves the handler is a transfer like the others, not a failure of the operation.
     fn finish_scope_exit(
         &mut self,
         heap: &mut Heap,
@@ -1585,10 +1752,15 @@ impl Interpreter {
         c_now: bool,
     ) -> Step {
         let ledger = Arc::clone(&self.ledger);
-        let Some(recorded) = ledger.with_scope(scope, |r| r.recorded) else {
+        let Some((recorded, kind)) = ledger.with_scope(scope, |r| (r.recorded, r.kind)) else {
             return Step::Error(VmError::Layout("a scope exit without its scope"));
         };
         let recorded = recorded.unwrap_or(RecordedOutcome::Failed);
+        if kind != ScopeKind::Forks {
+            // Before the outcome becomes visible, as in `deliver_structured`.
+            self.end_operation_plan(scope);
+            self.dispose_endpoints(heap, process, scope);
+        }
         // The record's last words into the handle, below; on the scratch list over the failure's
         // allocation.
         let mark = self.scratch.len();
@@ -1609,22 +1781,32 @@ impl Interpreter {
             self.scratch.truncate(mark);
             return Step::Error(VmError::Layout("a scope exit without its frame"));
         };
-        let Some((delivered, delivered_failure, aggregate_c)) = ledger.with_scope(scope, |r| {
-            (
-                r.delivered,
-                r.delivered_failure,
-                r.aggregate.cancellation.any(),
-            )
-        }) else {
+        let Some((delivered, delivered_failure, aggregate_c, accepted)) =
+            ledger.with_scope(scope, |r| {
+                (
+                    r.delivered,
+                    r.delivered_failure,
+                    r.aggregate.cancellation.any(),
+                    r.observed_acceptance(),
+                )
+            })
+        else {
             self.scratch.truncate(mark);
             return Step::Error(VmError::Layout("a scope exit without its scope"));
         };
         let undelivered = (!delivered).then_some(recorded);
         let body_failure = match transfer {
-            ExitTransfer::Pending(Pending::Terminate(Termination::Unhandled(b))) => Some(b),
+            ExitTransfer::Pending(Pending::Terminate(Termination::Unhandled(failed)))
+                if kind == ScopeKind::Forks =>
+            {
+                Some(failed.exception)
+            }
             _ => None,
         };
+        // The owner's own cancellation is delivered whatever the scope recorded: one its owner
+        // had cancelled contains that cancellation and no other (§10.5, §10.8).
         let cancelled = c_now
+            || accepted
             || matches!(
                 transfer,
                 ExitTransfer::Pending(Pending::Terminate(Termination::Cancelled))
@@ -1694,12 +1876,7 @@ impl Interpreter {
             }
             (ExitAction::Signal(failure), _) => {
                 pop_frame(process);
-                self.signal_existing(
-                    heap,
-                    process,
-                    failure,
-                    mt_process::FaultCompletion::PushValue,
-                )
+                self.signal_failure(heap, process, failure)
             }
         }
     }
@@ -1729,7 +1906,9 @@ fn pop_frame(process: &mut Process) {
 impl Interpreter {
     /// Steps a `StructuredJoin` frame (E.5): a collection's arrives at `#collectionAdmitted` on
     /// its first step; every step accepts the owner's cancellation as C when the owner was
-    /// unmasked as the join began, parks until the operation has settled, and then delivers.
+    /// unmasked as the join began, parks until the operation has settled, and then delivers. An
+    /// offer of a child met on the way is handled above the frame (`delivery`), which is stepped
+    /// again when the handler has returned (§19.12.9).
     pub(crate) fn step_structured_join(
         &mut self,
         heap: &mut Heap,
@@ -1737,7 +1916,11 @@ impl Interpreter {
         index: usize,
         scope: ScopeIdx,
         accepts: bool,
+        delivery: JoinDelivery,
     ) -> Step {
+        if delivery != JoinDelivery::None {
+            self.resume_join_after_delivery(process, index, scope, accepts);
+        }
         let ledger = Arc::clone(&self.ledger);
         let Some((kind, arrived)) = ledger.with_scope(scope, |r| (r.kind, r.arrived)) else {
             return Step::Error(VmError::Layout("a join without its scope"));
@@ -1754,7 +1937,7 @@ impl Interpreter {
         if ledger.with_scope(scope, |r| r.transactional) == Some(true) {
             return self.run_acceptor(heap, process, index, scope, accepts);
         }
-        match self.await_settled(heap, process, scope, accepts) {
+        match self.await_settled(heap, process, scope, accepts, Some(index)) {
             Ok(c_now) => self.deliver_structured(heap, process, index, scope, kind, c_now),
             Err(step) => step,
         }
@@ -1762,10 +1945,13 @@ impl Interpreter {
 
     /// Delivers a settled operation's outcome from its join frame at `index` (E.5, §8.9, §10.7,
     /// §11.6, §12.7): a recorded failure as a fresh failure over the recorded entries (the
-    /// cancellation incorporated), a recorded cancellation — or a success observed with a
-    /// cancellation `c_now` this join accepted — as outcome-mediated cancellation (§8.8), a success
-    /// as the operation's answer. A task scope's outcome is marked delivered and stays for
-    /// repeated joins; a collection's record is freed.
+    /// cancellation incorporated), signalled to the owner's handlers unless its own cancellation is
+    /// under way ([`signal_failure`](Self::signal_failure)), a recorded cancellation — or any other
+    /// outcome observed with a cancellation of the owner this join accepted — as outcome-mediated
+    /// cancellation (§8.8), a success as the operation's answer. A task scope its owner cancelled
+    /// answers as a successful one: that cancellation is contained in the scope (§8.9, §10.5,
+    /// §10.7). A task scope's outcome is marked delivered and stays for repeated joins; a
+    /// collection's record is freed.
     pub(crate) fn deliver_structured(
         &mut self,
         heap: &mut Heap,
@@ -1776,12 +1962,22 @@ impl Interpreter {
         c_now: bool,
     ) -> Step {
         let ledger = Arc::clone(&self.ledger);
-        let Some((recorded, aggregate_c)) =
-            ledger.with_scope(scope, |r| (r.recorded, r.aggregate.cancellation.any()))
-        else {
+        let Some((recorded, aggregate_c, accepted)) = ledger.with_scope(scope, |r| {
+            (
+                r.recorded,
+                r.aggregate.cancellation.any(),
+                r.observed_acceptance(),
+            )
+        }) else {
             return Step::Error(VmError::Layout("a delivery without its scope"));
         };
         let mut recorded = recorded.unwrap_or(RecordedOutcome::Failed);
+        // Authority returns before the outcome becomes visible (D.3): the operation's own grants,
+        // a sequential lending's record, and the leases of positions that never started
+        // (§4.16.2) — for a transfer collection before its handoff, which allocates in the
+        // invoker's selected region: a grant of the operation's plan over it has returned by then
+        // (§11.9.9). Idempotent, for a handoff that re-steps.
+        self.end_operation_plan(scope);
         // A transfer collection (F.5, §11.9.3–11.9.4): after every callback succeeded, the
         // handoff; otherwise — or once it cannot be prepared — every endpoint is abandoned and
         // every escrowed unit discarded before the outcome is delivered.
@@ -1798,11 +1994,7 @@ impl Interpreter {
                 self.dispose_endpoints(heap, process, scope);
             }
         }
-        // Authority returns before the outcome becomes visible (D.3): the operation's own grants,
-        // a sequential lending's record, and the leases of positions that never started
-        // (§4.16.2).
-        self.end_operation_plan(scope);
-        match (recorded, c_now) {
+        match (recorded, c_now || accepted) {
             (RecordedOutcome::Failed, _) => {
                 let failure = match self.structured_failure(
                     heap,
@@ -1822,21 +2014,17 @@ impl Interpreter {
                 self.mark_scope_delivered(heap, scope);
                 self.release_operation(scope, kind);
                 pop_frame(process);
-                self.signal_existing(
-                    heap,
-                    process,
-                    failure,
-                    mt_process::FaultCompletion::PushValue,
-                )
+                self.signal_failure(heap, process, failure)
             }
-            (RecordedOutcome::Cancelled, _) | (RecordedOutcome::Successful, true) => {
+            (RecordedOutcome::Cancelled, _)
+            | (RecordedOutcome::Successful | RecordedOutcome::CancelledByOwner, true) => {
                 ledger.with_scope_mut(scope, |r| r.delivered = true);
                 self.mark_scope_delivered(heap, scope);
                 self.release_operation(scope, kind);
                 pop_frame(process);
                 self.unwind(heap, process, Pending::Terminate(Termination::Cancelled))
             }
-            (RecordedOutcome::Successful, false) => {
+            (RecordedOutcome::Successful | RecordedOutcome::CancelledByOwner, false) => {
                 let answer = match self.successful_answer(heap, process, index, scope, kind) {
                     Ok(answer) => answer,
                     Err(e) => return Step::Error(e),
@@ -1851,8 +2039,9 @@ impl Interpreter {
 
     /// The handoff of a transfer collection whose callbacks all succeeded (F.5, §11.9.3): row 4
     /// of §27.6.10 (`DuringTransferCollectionAssembly`, `Application`, `CollectionHandoff`)
-    /// before the result collection is allocated — in the invoker's home region, whatever
-    /// allocation domain is selected, since the units are claimed into the invoking domain —,
+    /// before the result collection is allocated — in the invoker's selected allocation domain,
+    /// which the admission examined (§11.9.9: a region of its own, or its default) and which can
+    /// refuse now only if its state has changed since —,
     /// `#collectionHandoffBeforeAcceptance`, then in one world stop every unit leaves escrow for
     /// the invoking domain, every endpoint becomes `Claimed` and the roots are installed in input
     /// order, all or none; `#collectionHandoffAccepted` follows, and a hold there re-steps into
@@ -1876,16 +2065,10 @@ impl Interpreter {
                     FaultOperation::CollectionHandoff,
                 )
                 .is_ok()
-                && let Ok(tag) = self.home_tag(process)
             {
-                let array = self.require_class(w::ARRAY)?;
-                match self.alloc(
-                    heap,
-                    process,
-                    AllocRequest::pointers(array, count as usize).with_tag(tag),
-                ) {
+                match self.new_array(heap, process, count as usize) {
                     Ok(collection) => Some(collection),
-                    Err(VmError::Allocation(_)) => None,
+                    Err(VmError::Allocation(_) | VmError::AllocFault(_)) => None,
                     Err(e) => return Err(e),
                 }
             } else {
@@ -2081,7 +2264,7 @@ impl Interpreter {
     /// lending's active grant returns and its record is freed, and the positions that never
     /// started return their leases. Idempotent; allocation-free.
     pub(crate) fn end_operation_plan(&self, scope: ScopeIdx) {
-        let Some((operation, stride, count, default)) = self.ledger.with_scope_mut(scope, |r| {
+        let ended = self.ledger.with_scope_mut(scope, |r| {
             let stride = r.lease_stride;
             r.lease_stride = 0;
             r.position_leases = Arc::default();
@@ -2090,14 +2273,17 @@ impl Interpreter {
                 stride,
                 r.count,
                 r.default_allocation.take(),
+                r.transactional,
             )
-        }) else {
+        });
+        let Some((operation, stride, count, default, transactional)) = ended else {
             return;
         };
         // The positions' default allocation leases leave their group (ADR-018 A9.1): every
         // position has settled.
         if let Some(default) = default {
-            self.end_default_group(mt_authority::RegionId(default.region), default.lease);
+            let region = mt_authority::RegionId(default.region);
+            self.end_default_group(region, default.lease, transactional);
         }
         for &lease in operation.iter() {
             self.return_lease(lease);
@@ -2413,10 +2599,9 @@ pub(crate) fn collection_run(
     call: &PrimCall,
     transactional: bool,
 ) -> Out {
-    let receiver = call.receiver(process);
-    if !interp.is_instance_of_well_known(heap, receiver, w::ARRAY)
-        && !is_interval(interp, heap, receiver)
-    {
+    // The kind is read before the receiver is looked at, so a method of another arity that names
+    // this primitive fails into its body here.
+    if call.arity != 3 {
         return Ok(PrimResult::Fail);
     }
     let selector = call.arg(process, 1);
@@ -2435,18 +2620,79 @@ pub(crate) fn collection_run(
             "a parallel collection operation is #collect, #do or #collectTransfer",
         );
     };
-    if transactional && kind == ScopeKind::CollectTransfer {
+    if kind == ScopeKind::CollectTransfer
+        && (transactional || process.txn.is_some() || process.rule_restricts())
+    {
         // ADR-020 H.7 (§11.9.6): region construction, escrow publication and handoff are no
-        // closed-child merge — refused before effect, empty input included.
+        // closed-child merge — refused before effect, empty input included, and before the
+        // selected domain is examined (§11.9.9).
         return interp.signal_from_primitive(
             heap,
             process,
             call,
             global_names::TRANSACTION_EFFECT_ERROR,
-            "parallelCollectTransfer: inside a transaction: region construction, escrow publication and the handoff of a transfer collection are no closed-child merge, so it is not transaction-compatible (§11.9.6; ADR-020 H.7)",
+            "parallelCollectTransfer: inside a transaction or the initialization rule of a write-once binding (§4.9.5): region construction, escrow publication and the handoff of a transfer collection are no closed-child merge, so it is not transaction-compatible (§11.9.6; ADR-020 H.7)",
         );
     }
+    // Before the receiver is converted: a refused operation allocates nothing.
+    if kind == ScopeKind::CollectTransfer
+        && let Some(refusal) = refuse_transfer_domain(interp, heap, process, call)
+    {
+        return refusal;
+    }
+    let receiver = call.receiver(process);
+    if !interp.is_array(heap, receiver) && !is_interval(interp, heap, receiver) {
+        return Ok(PrimResult::Fail);
+    }
     admit_operation(interp, heap, process, call, kind, None, 2, transactional)
+}
+
+/// The examination of the invoker's selected allocation domain by which a transfer collection is
+/// admitted (§11.9.9; ADR-018 F.5), once, before anything of the operation exists and for every
+/// input: the domain must be able to hold the claimed units and accept an allocation now.
+/// `Some` answers the refusal, signalled.
+///
+/// Admitted without a look are the domains nobody can refuse: the invoker's home region, which
+/// has no control to lend, seal or give it away with, and a structured child's default allocation
+/// lease (§4.21.5, §4.23.5), selected again or not. An explicit lease and a shared region hold no
+/// unit (`BoundaryViolation`); a region of the invoker's own must be held and unsealed
+/// (`Interpreter::selected_target`: `OwnershipError`, `RegionSealed`) and not lent whole
+/// (`AccessSuspended`). A grant of the operation's own plan is no part of it: it is not yet
+/// live, and has returned when the collection is allocated (`Interpreter::deliver_structured`).
+fn refuse_transfer_domain(
+    interp: &mut Interpreter,
+    heap: &mut Heap,
+    process: &mut Process,
+    call: &PrimCall,
+) -> Option<Out> {
+    let selection = process.authority.alloc_stack.last().copied()?;
+    if process.authority.is_own_default(selection) {
+        return None;
+    }
+    let message = if selection.lease.is_some() {
+        "parallelCollectTransfer: under a selected allocation lease, whose fresh storage cannot hold the claimed units: select a region of the invoking execution around the operation, or use parallelCollect: (§11.9.9)"
+    } else {
+        // What the region is decides before whether it is lent: a shared one holds no unit either
+        // way.
+        let shared = match interp.selected_domain(process, selection) {
+            Ok((target, _)) => target.is_shared(),
+            Err(fault) => return Some(Err(fault.into())),
+        };
+        if !shared {
+            return match interp.selected_target(heap, process, selection) {
+                Ok(_) => None,
+                Err(fault) => Some(Err(fault.into())),
+            };
+        }
+        "parallelCollectTransfer: under a selected shared region, which cannot hold the claimed units: select a region of the invoking execution around the operation, or use parallelCollect: (§11.9.9)"
+    };
+    Some(interp.signal_well_known_from_primitive(
+        heap,
+        process,
+        call,
+        w::BOUNDARY_VIOLATION,
+        message,
+    ))
 }
 
 /// `Collection >> privateReduce: aBlock initial: anObject structure: aSymbol plan: aPlanOrNil`
@@ -2473,9 +2719,7 @@ pub(crate) fn reduction_run(
     transactional: bool,
 ) -> Out {
     let receiver = call.receiver(process);
-    if !interp.is_instance_of_well_known(heap, receiver, w::ARRAY)
-        && !is_interval(interp, heap, receiver)
-    {
+    if !interp.is_array(heap, receiver) && !is_interval(interp, heap, receiver) {
         return Ok(PrimResult::Fail);
     }
     let structure = call.arg(process, 2);
@@ -2598,7 +2842,7 @@ fn admit_operation(
     // Array's, or an Interval's of small integers, which this snapshot enumerates as its do:
     // does (G.5) —; any other Interval fails into the method body, which converts it.
     let receiver = call.receiver(process);
-    let elements = if interp.is_instance_of_well_known(heap, receiver, w::ARRAY) {
+    let elements = if interp.is_array(heap, receiver) {
         let n = interp.logical_len(heap, receiver);
         read_arguments(interp, heap, process, receiver, n)
     } else {
@@ -2613,10 +2857,11 @@ fn admit_operation(
     };
     let n = elements.len();
     if n == 0 {
-        // Empty input invokes nothing, once its plan and captures are validated as for input of
-        // any size (§11.2), and after the operation's own cancellation point (F.2, F-34.3-079):
-        // a deliverable request is delivered, a masked one stays pending.
-        if let Some(refusal) = refuse_plan_without_positions(interp, heap, process, call, plan_arg)
+        // Empty input invokes nothing, once everything it declares is validated as for any other
+        // input (§11.2 "Empty input"), and after the operation's own cancellation point (F.2,
+        // F-34.3-079): a deliverable request is delivered, a masked one stays pending.
+        if let Some(refusal) =
+            refuse_without_positions(interp, heap, process, call, initial_arg, plan_arg)
         {
             return refusal;
         }
@@ -2666,60 +2911,213 @@ fn admit_operation(
     out
 }
 
-/// The checks of an operation over empty input (§11.2: the declared authority plan and the
-/// captured callback inputs are established before callbacks begin, whatever the input's size;
-/// WS-C5's question 1, round 3): what the plan *declares* fails alike over empty and non-empty
-/// input — a malformed request, `exclusiveEach:` with a footprint more than there are positions
-/// (`BorrowAssignment::Collection(0)`), a mutable capture without a snapshot or a plan name that
-/// resolves to no binding, as [`admit_positions`] resolves them —, while what it would *lend or
-/// issue* is not judged: with no invocation the operation lends no footprint and issues no lease,
-/// so the issuer's authority, a footprint's validity, whether a lease is delegable, its quota and
-/// a sealed destination never arise (§4.15.3 step 1). Nothing crosses either, so the captures'
-/// admissibility is not judged. No effect:
-/// nothing is reserved, granted or accepted, and the resolution is dropped. `Some` answers the
-/// refusal, signalled as a non-empty operation signals it.
-fn refuse_plan_without_positions(
+/// The validation of an operation over empty input (§11.2 "Empty input"): what every other input
+/// rejects before admission this one rejects too, by the same judgement ([`judge_operation`]) for
+/// one position the input does not have. Its holder is pid 0, which no process has, so no pid is
+/// drawn; nothing is reserved, granted or accepted, and the judgement is dropped. A reduction's
+/// `initial` is the leaf operand of that position (§12.3). `Some` answers the refusal, signalled as
+/// a non-empty operation signals it.
+fn refuse_without_positions(
+    interp: &mut Interpreter,
+    heap: &mut Heap,
+    process: &mut Process,
+    call: &PrimCall,
+    initial_arg: Option<usize>,
+    plan_arg: usize,
+) -> Option<Out> {
+    let mark = interp.scratch.len();
+    if let Some(initial) = initial_arg {
+        interp.scratch.push(call.arg(process, initial));
+    }
+    let consumers = vec![0; interp.scratch.len() - mark];
+    let judged = judge_operation(
+        interp,
+        heap,
+        process,
+        call,
+        plan_arg,
+        BorrowAssignment::Collection(0),
+        Pid(0),
+        mark,
+        &consumers,
+    );
+    interp.scratch.truncate(mark);
+    judged.err()
+}
+
+/// What an operation's arguments were judged to be before its admission ([`judge_operation`]).
+struct Judged {
+    /// The plan's requests, resolved for the positions; their oops are rooted at `roots`
+    /// (`Requests::refresh`).
+    requests: plans::Requests,
+    /// Where the requests' oops start in the scratch holder.
+    roots: usize,
+    /// The positions' default allocation lease (ADR-018 A9.1).
+    child_default: ChildDefault,
+    /// The scratch slot of the block, for `Interpreter::structured_callable`.
+    closure_slot: usize,
+    /// The captures' plan and the template built from it.
+    captures: capture::ResolvedPlan,
+    built: capture::BuiltTemplate,
+}
+
+/// Step 1 of ADR-018 B.3 for a collection or reduction, the one judgement of its arguments, which
+/// an operation over empty input takes as well (§11.2): the plan's requests for `assignment`, the
+/// children's default allocation domain, the block's captures and the leaves rooted at
+/// `interp.scratch[mark..]`, leaf `i` crossing to position `consumers[i]`. Position `p` is held
+/// by the pid `base + p`. Establishes nothing. `Err` answers the refusal, signalled in the
+/// invoker, or the parking of an establishment that meets a transaction-local grant
+/// (`plans::signal_refusal`). What it pushes on the scratch holder is the caller's to truncate.
+#[allow(clippy::too_many_arguments)]
+fn judge_operation(
     interp: &mut Interpreter,
     heap: &mut Heap,
     process: &mut Process,
     call: &PrimCall,
     plan_arg: usize,
-) -> Option<Out> {
-    if plans::has_requests(interp, heap, call.arg(process, plan_arg))
-        && let Err(e) = interp.intern_handle_symbols(heap, process)
-    {
-        return Some(Err(e));
+    assignment: BorrowAssignment,
+    base: Pid,
+    mark: usize,
+    consumers: &[u32],
+) -> Result<Judged, Out> {
+    let count = assignment.judged();
+    let empty = assignment == BorrowAssignment::Collection(0);
+    // §19.12.7, §19.12.8: no channel crosses an abort boundary, and creating one is an effect that
+    // no transaction rolls back.
+    if process.txn.is_some() && plans::supervises(interp, heap, call.arg(process, plan_arg)) {
+        return Err(interp.signal_from_primitive(
+            heap,
+            process,
+            call,
+            global_names::TRANSACTION_EFFECT_ERROR,
+            "a supervised collection or reduction inside a transaction (§19.12.8, §16.6)",
+        ));
     }
-    // No position, so no holder: the resolution never asks for one.
-    if let Err(refusal) = plans::resolve_requests(
+    // The plan's requests, resolved for the positions without effect (B.3 step 1, B.7, C.1): a
+    // read-only footprint lent to every invocation one grant the operation holds, a lease per
+    // invocation for an allocation request, a sequential lending validated whole.
+    if plans::has_requests(interp, heap, call.arg(process, plan_arg)) {
+        interp.intern_handle_symbols(heap, process).map_err(Err)?;
+    }
+    // ADR-020 H.2, I, D.3 (slice WS-A10.2): inside an attempt the plan's requests become
+    // transaction-local grants of the transaction, held by the invocations, and a closed child's
+    // admission records the plan's verdict in its witness.
+    let plan = call.arg(process, plan_arg);
+    let mut requests = plans::resolve_requests_of(interp, heap, process, plan, assignment, |i| {
+        Pid(base.0 + u64::from(i))
+    })
+    .map_err(|refusal| plans::signal_refusal(interp, heap, process, call, refusal))?;
+    // The positions' default allocation lease (§4.3, §4.21.2; ADR-018 A9.1): the invoker's
+    // selected allocation domain, validated with the plan's requests before any effect; one
+    // group for the whole operation, ended with its plan. An empty operation with nothing
+    // selected needs no look, which would create the invoker's own storage: its home region and
+    // its default lease refuse nobody.
+    let private = requests.private || (empty && process.authority.alloc_stack.is_empty());
+    let child_default = interp
+        .children_default(process, private)
+        .map_err(|fault| Err(fault.into()))?;
+    let holders: Vec<Pid> = (0..count.min(2))
+        .map(|i| Pid(base.0 + u64::from(i)))
+        .collect();
+    interp
+        .validate_children_default(heap, process, child_default, &holders, &requests.borrows)
+        .map_err(|refusal| plans::signal_refusal(interp, heap, process, call, refusal))?;
+    let roots = requests.root(interp);
+    // The common template, built once for every invocation and judged for each (F.2, B.4).
+    let closure_slot = interp.scratch.len();
+    interp.scratch.push(call.arg(process, 0));
+    let captures = capture::resolve_plan(
         interp,
         heap,
-        &process.authority,
-        call.arg(process, plan_arg),
-        BorrowAssignment::Collection(0),
-        |_| Pid(0),
-    ) {
-        return Some(plans::signal_refusal(interp, heap, process, call, refusal));
-    }
-    match capture::resolve_structured_plan(
-        interp,
-        heap,
+        process,
         call.arg(process, 0),
         call.arg(process, plan_arg),
-    ) {
-        Err(e) => Some(Err(e)),
-        Ok(Ok(_)) => None,
-        Ok(Err(error)) => {
-            let text = capture::plan_failure_text(heap, CaptureSite::Callback, error);
-            Some(interp.signal_well_known_from_primitive(
+        CaptureSite::Callback,
+    )
+    .map_err(Err)?
+    .map_err(|error| {
+        let text = capture::plan_failure_text(heap, CaptureSite::Callback, error);
+        interp.signal_well_known_from_primitive(heap, process, call, w::INVALID_CAPTURE, &text)
+    })?;
+    let closure = call.arg(process, 0);
+    requests.refresh(interp, roots);
+    // A capture covered by what every invocation is granted — the operation's footprints and a
+    // sequential lending's — passes for all of them; one that is not must lie in each
+    // invocation's own footprints (`exclusiveEach:` ranges of one Array, say), checked position
+    // by position.
+    let common = requests.coverage_of(None);
+    let per_position = !requests.borrow_holders.is_empty();
+    // `exclusiveEach:` with no footprint, as empty input asks for it, does not say which storage
+    // it would lend: a capture or a leaf of the issuer's own storage is what such a plan covers
+    // for every other input, so it is not refused here. Every other violation is.
+    let coverable = requests.lends_to_no_position;
+    let judge = |interp: &Interpreter, heap: &Heap, value: Oop, pid: Pid, coverage: &[_]| {
+        match validate_structured(heap, &interp.authority, value, pid, coverage).verdict {
+            Err(Violation::ProcessOwned { .. } | Violation::ActorOwned) if coverable => Ok(()),
+            verdict => verdict,
+        }
+    };
+    let verdict = |interp: &Interpreter, heap: &Heap, value: Oop| {
+        let shared = judge(interp, heap, value, base, &common);
+        if shared.is_ok() || !per_position {
+            return shared;
+        }
+        (0..count).try_for_each(|p| {
+            let pid = Pid(base.0 + u64::from(p));
+            judge(interp, heap, value, pid, &requests.coverage_of(Some(p)))
+        })
+    };
+    let built =
+        capture::build_template_structured(interp, heap, process, closure, &captures, &verdict)
+            .map_err(Err)?;
+    let built = match built {
+        Ok(built) => built,
+        Err(TemplateError::Boundary(violation, captured)) => {
+            let text = capture::boundary_failure_text(
+                interp,
+                heap,
+                CaptureSite::Callback,
+                violation,
+                captured,
+            );
+            return Err(interp.signal_well_known_from_primitive(
                 heap,
                 process,
                 call,
-                w::INVALID_CAPTURE,
+                w::BOUNDARY_VIOLATION,
                 &text,
-            ))
+            ));
+        }
+        Err(TemplateError::NonLocalReturn) => {
+            return Err(Err(VmError::Layout(
+                "a structured template rejected a return",
+            )));
+        }
+    };
+    // Each leaf is crossing data for the invocation that takes it (§7.1, F.2).
+    requests.refresh(interp, roots);
+    for (leaf, &consumer) in consumers.iter().enumerate() {
+        let value = interp.scratch[mark + leaf];
+        let coverage = requests.coverage_of(Some(consumer));
+        let pid = Pid(base.0 + u64::from(consumer));
+        if let Err(violation) = judge(interp, heap, value, pid, &coverage) {
+            return Err(interp.signal_well_known_from_primitive(
+                heap,
+                process,
+                call,
+                w::BOUNDARY_VIOLATION,
+                violation.describe(),
+            ));
         }
     }
+    Ok(Judged {
+        requests,
+        roots,
+        child_default,
+        closure_slot,
+        captures,
+        built,
+    })
 }
 
 /// The admission proper over the leaves rooted at `interp.scratch[mark..mark + leaves]`.
@@ -2762,119 +3160,6 @@ fn admit_positions(
             "the pid space is exhausted",
         );
     };
-    // The plan's requests, resolved for the positions without effect (B.3 step 1, B.7, C.1): a
-    // read-only footprint lent to every invocation one grant the operation holds, a lease per
-    // invocation for an allocation request, a sequential lending validated whole.
-    if plans::has_requests(interp, heap, call.arg(process, plan_arg)) {
-        interp.intern_handle_symbols(heap, process)?;
-    }
-    // ADR-020 H.2, I, D.3 (slice WS-A10.2): inside an attempt the plan's requests become
-    // transaction-local grants of the transaction, held by the invocations, and a closed child's
-    // admission records the plan's verdict in its witness.
-    let plan = call.arg(process, plan_arg);
-    let mut requests = match plans::resolve_requests_of(
-        interp,
-        heap,
-        process,
-        plan,
-        BorrowAssignment::Collection(count),
-        |i| Pid(base.0 + u64::from(i)),
-    ) {
-        Ok(requests) => requests,
-        Err(refusal) => return plans::signal_refusal(interp, heap, process, call, refusal),
-    };
-    // The positions' default allocation lease (§4.3, §4.21.2; ADR-018 A9.1): the invoker's
-    // selected allocation domain, validated with the plan's requests before any effect; one
-    // group for the whole operation, ended with its plan.
-    let child_default = interp.children_default(process, requests.private)?;
-    let holders: Vec<Pid> = (0..count.min(2))
-        .map(|i| Pid(base.0 + u64::from(i)))
-        .collect();
-    if let Err(refusal) =
-        interp.validate_children_default(child_default, &holders, &requests.borrows)
-    {
-        return plans::signal_refusal(interp, heap, process, call, refusal.into());
-    }
-    let roots = requests.root(interp);
-    // A sequential lending runs the invocations one at a time in position order (B.7).
-    let topology = if requests.sequential.is_some() {
-        topology.chained()
-    } else {
-        topology
-    };
-    // The common template, built once for every invocation and judged for each (F.2, B.4).
-    let closure_slot = interp.scratch.len();
-    interp.scratch.push(call.arg(process, 0));
-    let plan = match capture::resolve_structured_plan(
-        interp,
-        heap,
-        call.arg(process, 0),
-        call.arg(process, plan_arg),
-    )? {
-        Ok(plan) => plan,
-        Err(error) => {
-            let text = capture::plan_failure_text(heap, CaptureSite::Callback, error);
-            return interp.signal_well_known_from_primitive(
-                heap,
-                process,
-                call,
-                w::INVALID_CAPTURE,
-                &text,
-            );
-        }
-    };
-    let closure = call.arg(process, 0);
-    requests.refresh(interp, roots);
-    // A capture covered by what every invocation is granted — the operation's footprints and a
-    // sequential lending's — passes for all of them; one that is not must lie in each
-    // invocation's own footprints (`exclusiveEach:` ranges of one Array, say), checked position
-    // by position.
-    let common = requests.coverage_of(None);
-    let per_position = !requests.borrow_holders.is_empty();
-    let verdict = |interp: &Interpreter, heap: &Heap, value: Oop| {
-        let shared = validate_structured(heap, &interp.authority, value, base, &common).verdict;
-        if shared.is_ok() || !per_position {
-            return shared;
-        }
-        (0..count).try_for_each(|p| {
-            let coverage = requests.coverage_of(Some(p));
-            let pid = Pid(base.0 + u64::from(p));
-            validate_structured(heap, &interp.authority, value, pid, &coverage).verdict
-        })
-    };
-    let built = match capture::build_template_structured(
-        interp, heap, process, closure, &plan, &verdict,
-    )? {
-        Ok(built) => built,
-        Err(TemplateError::Boundary(violation, captured)) => {
-            let text = capture::boundary_failure_text(
-                interp,
-                heap,
-                CaptureSite::Callback,
-                violation,
-                captured,
-            );
-            return interp.signal_well_known_from_primitive(
-                heap,
-                process,
-                call,
-                w::BOUNDARY_VIOLATION,
-                &text,
-            );
-        }
-        Err(TemplateError::NonLocalReturn) => {
-            return Err(VmError::Layout("a structured template rejected a return"));
-        }
-    };
-    let callable = interp.structured_callable(
-        heap,
-        process,
-        closure_slot,
-        built,
-        plan.shares_environment(),
-    )?;
-    interp.scratch.push(callable);
-    let callable_slot = interp.scratch.len() - 1;
     // Each leaf is crossing data for the invocation that takes it (§7.1, F.2).
     let mut consumers = vec![0u32; leaves];
     for (position, operands) in topology.operands.iter().enumerate() {
@@ -2884,28 +3169,43 @@ fn admit_positions(
             }
         }
     }
-    requests.refresh(interp, roots);
-    for (leaf, &consumer) in consumers.iter().enumerate() {
-        let value = interp.scratch[mark + leaf];
-        let coverage = requests.coverage_of(Some(consumer));
-        if let Err(violation) = validate_structured(
-            heap,
-            &interp.authority,
-            value,
-            Pid(base.0 + u64::from(consumer)),
-            &coverage,
-        )
-        .verdict
-        {
-            return interp.signal_well_known_from_primitive(
-                heap,
-                process,
-                call,
-                w::BOUNDARY_VIOLATION,
-                violation.describe(),
-            );
-        }
-    }
+    let judged = judge_operation(
+        interp,
+        heap,
+        process,
+        call,
+        plan_arg,
+        BorrowAssignment::Collection(count),
+        base,
+        mark,
+        &consumers,
+    );
+    let Judged {
+        mut requests,
+        roots,
+        child_default,
+        closure_slot,
+        captures,
+        built,
+    } = match judged {
+        Ok(judged) => judged,
+        Err(refusal) => return refusal,
+    };
+    // A sequential lending runs the invocations one at a time in position order (B.7).
+    let topology = if requests.sequential.is_some() {
+        topology.chained()
+    } else {
+        topology
+    };
+    let callable = interp.structured_callable(
+        heap,
+        process,
+        closure_slot,
+        built,
+        captures.shares_environment(),
+    )?;
+    interp.scratch.push(callable);
+    let callable_slot = interp.scratch.len() - 1;
     let bindings = interp.binding_snapshot(heap, process)?;
     interp.scratch.push(bindings);
     let bindings_slot = interp.scratch.len() - 1;
@@ -3151,9 +3451,20 @@ fn admit_positions(
             receiver: call.receiver(process),
         },
     );
+    // The plan stays with the operation where its positions take something from it: a lease's handle,
+    // or the answers that govern them (§19.12.6).
+    let plan = call.arg(process, plan_arg);
+    if !requests.is_empty() || answer_plans::answering(interp, heap, plan) != interp.nil {
+        ledger.with_scope_mut(scope, |r| r.plan = plan);
+    }
     // ADR-037 C.4, G (slice WS-Y3): the record's oops entered the ledger.
     if heap.low_latency() {
         ledger.with_scope_mut(scope, |r| r.trace(&mut |o| heap.local_escape(*o)));
+    }
+    let transactional = frozen.is_some();
+    if captures.supervised {
+        // §19.12.12: one channel for all invocations, which find it through their operation.
+        ledger.supervise_scope(scope, ledger.open_channel(Pid(process.pid)));
     }
     if let Some(frozen) = frozen {
         // ADR-020 J.2 (slice WS-F4.2): the session's window, 0 for a chained operation (H.5).
@@ -3165,7 +3476,7 @@ fn admit_positions(
         plans::hold_for_positions(interp, scope, &requests, &lease_indices);
     }
     if let Some(lease) = child_default.lease() {
-        interp.begin_default_group(lease, 1);
+        interp.begin_default_group(lease, 1, transactional);
         ledger.with_scope_mut(scope, |r| {
             r.default_allocation = Some(crate::defaults::to_raw(lease));
         });
@@ -3179,7 +3490,6 @@ fn admit_positions(
             &lease_indices,
             &mut reservation,
         );
-        let plan = call.arg(process, plan_arg);
         let stride = requests.leases_of(0, &lease_indices).len() as u32;
         let mut position_leases = Vec::with_capacity((stride * count) as usize);
         let mut stride_kinds = Vec::new();
@@ -3192,7 +3502,6 @@ fn admit_positions(
         }
         let operation = lease_indices[..requests.operation].to_vec();
         ledger.with_scope_mut(scope, |r| {
-            r.plan = plan;
             r.lease_stride = stride;
             r.stride_kinds = stride_kinds.into();
             r.position_leases = position_leases.into();
@@ -3617,15 +3926,23 @@ impl Interpreter {
             self.scratch.truncate(mark);
             return Ok(None);
         };
-        let (callable, inputs, results, bindings) = (
+        let (callable, inputs, results, bindings, plan) = (
             op.view.callable,
             op.view.inputs,
             op.view.results,
             op.view.bindings,
+            op.view.plan,
         );
         self.inherit_bindings(heap, &mut child, bindings)?;
         child.stack.push(callable);
         let mut nargs = 0;
+        // §19.12.6: the answer plan that governs the invocation, before what its callback takes.
+        let answering = answer_plans::of_operation(self, heap, plan);
+        let governed = answering != self.nil;
+        if governed {
+            child.stack.push(answering);
+            nargs += 1;
+        }
         for operand in operands {
             if operand == NO_POSITION {
                 continue;
@@ -3649,6 +3966,10 @@ impl Interpreter {
             self.recycle_process(child);
             self.settle_unstarted(scope, position);
             return Ok(None);
+        }
+        if governed {
+            self.activate_governed(heap, &mut child, nargs, ChildEntry::Callback)?;
+            return Ok(Some(child));
         }
         // The corpus entry method (I: `#callbackStarted` first), through the method cache; a
         // hand-built image without it enters the callable directly.
@@ -4088,7 +4409,7 @@ pub fn prim_scoped_result_outcome(
 }
 
 /// `Array >> asReadOnlyCopy` (`arrayAsReadOnlyCopy`, ADR-018 F.7; WS-C5): a fresh read-only
-/// identity Array — tag 1, like a literal array — holding the receiver's elements, the kernel's
+/// identity Array (tag 1) holding the receiver's elements, the kernel's
 /// slices for `parallelSort:` and the read-only Arrays a composed `CapturePlan` or a value may
 /// hold (ADR-013 open question 4). The receiver is read through the barrier as a whole
 /// (`resolve_object`, range-aware: `OwnershipError` before any effect when the process may not

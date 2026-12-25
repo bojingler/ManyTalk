@@ -64,19 +64,26 @@ fn statements_after_return() {
 }
 
 #[test]
-fn identity_is_defined_by_object_alone() {
-    // The administrator's decision D190 (slice WS-K93): the runtime answers `==` and `~~` before
-    // any lookup, so a method of either selector is refused in every class but `Object` — its
-    // metaclass and every other metaclass included —, first among the method's errors, at the
-    // pattern; `Kernel-Compiler`'s `CodeGenerator` refuses it with the same text
-    // (`MethodCompilerTest >> testNoClassButObjectDefinesIdentity`). A send of either, and a
-    // longer binary selector, stay what they were.
+fn no_class_defines_a_protected_selector() {
+    // §1.7.4 (F-34.3-350; first the administrator's decision D190, slice WS-K93): the runtime
+    // answers `==`, `~~`, `~=` and `identityHash` before any lookup, so a method of one of them is
+    // refused in every class — `Object` and the metaclasses included —, first among the method's
+    // errors, at the pattern; `Kernel-Compiler`'s `CodeGenerator` refuses it with the same text
+    // (`MethodCompilerTest >> testNoClassDefinesAProtectedSelector`). A send of one, and a longer
+    // binary selector, stay what they were.
     let rule = PolicyRule::IdentityDefinition;
-    for source in ["== anObject ^ true", "~~ anObject ^ false"] {
+    for (selector, pattern, source) in [
+        ("==", "== anObject", "== anObject ^ true"),
+        ("~~", "~~ anObject", "~~ anObject ^ false"),
+        ("~=", "~= anObject", "~= anObject ^ false"),
+        ("identityHash", "identityHash", "identityHash ^ 7"),
+    ] {
         for (name, meta) in [
             ("Point", false),
             ("Point", true),
+            ("Object", false),
             ("Object", true),
+            ("IdentityObject", false),
             ("UndefinedObject", false),
             ("ProtoObject", false),
         ] {
@@ -87,7 +94,7 @@ fn identity_is_defined_by_object_alone() {
                 CompileErrorKind::Policy(rule),
                 "{source} {name}"
             );
-            assert_eq!(error.span.slice(source), &source[..11]);
+            assert_eq!(error.span.slice(source), pattern);
             let class = if meta {
                 format!("{name} class")
             } else {
@@ -96,28 +103,24 @@ fn identity_is_defined_by_object_alone() {
             assert_eq!(
                 error.message,
                 format!(
-                    "{} cannot be defined in {class}: == and ~~ are the runtime's identity, \
-                     answered before any lookup, and only Object defines them (D190)",
-                    &source[..2]
+                    "{selector} cannot be defined in {class}: ==, ~~, ~= and identityHash are \
+                     operations of the runtime, answered before any lookup, and no class defines \
+                     them (§1.7.4)"
                 )
             );
         }
-        compile_method_source(
-            source,
-            &ClassContext::empty("Object", false),
-            &PermissiveGlobals,
-        )
-        .unwrap();
     }
     policy("== x ^ 1. 2", rule, "== x");
     policy("~~ x <primitive: 60> ^ 1", rule, "~~ x");
+    policy("identityHash <primitive: 60> ^ 1", rule, "identityHash");
     assert_eq!(rule.name(), "identity definition");
-    compile_method_source(
-        "same: x ^ self == x | (x ~~ self)",
-        &class(),
-        &PermissiveGlobals,
-    )
-    .unwrap();
+    for source in [
+        "same: x ^ self == x | (x ~~ self) | (self ~= x) | (x identityHash = 3)",
+        "= x ^ self == x",
+        "hash ^ self identityHash",
+    ] {
+        compile_method_source(source, &class(), &PermissiveGlobals).unwrap();
+    }
 }
 
 #[test]

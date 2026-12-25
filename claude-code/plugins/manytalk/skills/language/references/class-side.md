@@ -61,11 +61,11 @@ PackageManager apply: (ClassSave
 ## What a constant may hold
 
 A class-side binding is reachable from every process, so it holds only data every process may
-share: numbers, Characters, Strings, Symbols, completed values, classes, literal Arrays, an Array
+share: numbers, Characters, Strings, Symbols, completed values, array literals among them, classes, an Array
 of such made read-only (`(… collect: […]) asReadOnlyCopy`), shared references, actor references.
 An application's `initialize` runs in an ordinary process, so a fresh identity object it makes
 (`OrderedCollection new`, `Dictionary new`, an instance of an identity class) is refused at the
-store with `BoundaryViolation`, and the build fails naming the method. A table is a literal Array
+store with `BoundaryViolation`, and the build fails naming the method. A table is an array literal
 or a read-only Array of values; a registry with writers is an actor (`manytalk:concurrency`).
 
 ```smalltalk refused
@@ -117,6 +117,7 @@ Transcript := nil
 |---|---|---|---|---|---|
 | constant | `'Limit'` | a plain load | fails (`ImmutableError`) | shareable data | the same value |
 | write-once | `'once Answer := [ … ]'` | the first read evaluates the rule, later reads the value | the first store wins, later ones fail | shareable data | the same value |
+| write-once, no rule | `'once Settings'` | the value; before the first store `UnboundBinding` | as above | shareable data | the same value |
 | shared cell | `'var Hits'` | one shared access | one shared access | shareable data | the same cell |
 | process-local | `'local Unit := 1'` | this process's value | this process's value | anything the process may hold | its own value, from the rule |
 | dynamic | `'dynamic Mode := #normal'` | the innermost binding of this extent, else the default | a compile error | a value of the extent | inherits the extent |
@@ -224,13 +225,22 @@ settings answer: 7
   shareable data: a value from a factory (`'once Zero := [ self amount: 0 currency: ''EUR'' ]'`
   in a value class), a String, a number. An identity object, such as `[ self new ]` of an identity
   class, fails at the first read with `BoundaryViolation`; a value class has no `new`. If the rule
-  fails, the binding stays unbound and the reader gets the error.
+  fails, the binding stays unbound and the reader gets the error. The rule may do what a transaction
+  may do, whoever reads first: a file, a socket, the clock, a random number, an actor send, a
+  `future` or a new region in it signals `TransactionEffectError`, and so does a task scope. A
+  rule that reads its own unbound binding gets `RecursiveInitialization`.
+- **once without a rule** (`'once Settings'`): a value that needs such an effect, or that the start
+  of the program provides: ordinary code computes it and makes the first store,
+  `Settings := self readSettings`. A read before that signals `UnboundBinding`;
+  `self classVarIsBound: 'Settings'` asks without reading.
 - **var**: a small piece of shared mutable state with a named writer, written in the class comment.
   Each read or store is atomic; `Hits := Hits + 1` is a read and a store, atomic only inside
   `Transaction atomic:` (`manytalk:concurrency`). Stores accept shareable values only.
 - **local**: per-process caches and settings. Each process that reads it first gets the rule's
   value (`[ Dictionary new ]` makes one Dictionary per process); a store changes only the storing
-  process's value.
+  process's value. The rule is ordinary code of the reading process and may perform any effect
+  outside a transaction; one that reads its own binding before storing into it gets
+  `RecursiveInitialization`.
 - **dynamic**: context for a piece of work and everything it starts (a current request, a mode):
   `Mode value: x during: [ … ]`, never a store.
 - **A service**: several writers, or effects (a registry, a log, a connection pool): an actor that

@@ -4,7 +4,9 @@
 `crates/mt-conformance` · `crates/mt-net` · `crates/mt-authority/src/watch.rs` ·
 `crates/mt-interp/src/actor*.rs` · `crates/mt-interp/src/executor.rs` ·
 `crates/mt-interp/src/structured.rs` · `crates/mt-interp/src/invocations.rs` ·
-`crates/mt-interp/src/plans.rs` · `crates/mt-interp/src/allocation.rs` ·
+`crates/mt-interp/src/plans.rs` · `crates/mt-interp/src/declarations.rs` ·
+`crates/mt-interp/src/answer_plans.rs` · `crates/mt-interp/src/offers.rs` ·
+`crates/mt-interp/src/allocation.rs` ·
 `crates/mt-interp/src/defaults.rs` · `crates/mt-interp/src/retirement.rs` ·
 `crates/mt-interp/src/families.rs` · `crates/mt-process/src/family.rs` ·
 `crates/mt-interp/src/primitives/concurrency.rs` · `crates/mt-interp/src/primitives/processes.rs` ·
@@ -50,12 +52,58 @@ masked from its protected block's end until it leaves, on both paths: the unwind
 in its `UnwindContinue` frame, and an `ensure:` activation whose receiver completed holds it itself
 (`Marker::MaskedCleanup`, released by `Process::run_drop_hook`). So a cleanup that began runs whole,
 and one that never ends cannot be cancelled (ADR-003's amendment of slice WS-EN).
-An accepted cancellation goes on past every handler outside its cleanups: the `UnwindContinue` frame
-of such a cleanup carries `Marker::CancellationCleanup`, and `Interpreter::unwind` lets no transfer
-but a termination leave it. A handler's return or retry, or a `^`, ends the cleanup, and the
-cancellation goes on. Only a failure takes its place: one nothing handles, or one a scope's or a
-transaction's boundary establishes from the cleanup's error (§8.5, §8.7, §8.9; ADR-003's amendment
-of slice WS-CX).
+
+An accepted cancellation begins a transfer that lasts as long as the process
+(`Process::begin_cancellation`, `Cancellation::is_under_way`), and **a cleanup of an exit is a floor
+for handlers**. The `UnwindContinue` frame of a cancellation's cleanup carries
+`Marker::CancellationCleanup`, that of a cleanup of a transaction's or a closed child's abortive exit
+`Marker::AbortCleanup`. A transfer that leaves such a cleanup and takes the exit's place marks the
+cleanups that it runs inside it as well (`Process::exit_mark`), so what the left cleanup block had
+established ends with it. `Process::live_frames_below` is the one walk every search for a handler reads:
+it ends at the first mark and jumps from the second to the boundary of the scope that is left. So an
+error in a cancellation's cleanup asks no handler outside the cleanup; it takes the cancelled
+outcome's place, the cleanups that remain run, and the process ends as failed with the cancellation
+retained in its description. A failure that a scope, a parallel operation or a transaction delivers to
+a cancelled owner goes the same way (`Interpreter::signal_failure`). A `^` out of either cleanup ends
+the cleanup, and the exit goes on (§8.3, §8.9, §18.4; ADR-003's amendment of slice NF1).
+
+**Handlers, signals and restarts are frames** ([ADR-040](../adr/ADR-040-restarts-and-their-transfers.md)
+A, B). An activation of `on:do:` carries `Marker::Handler`, one that establishes a restart
+(`withRestart:do:`, §5.5) `Marker::Restart`, with the name, the text and the block in its argument
+slots. The signal of an exception is the frame of its search or of its running handler, or the
+activation that runs its default action (`Marker::DefaultAction`). `pass` pushes such a frame too, with
+a flag that says it is no signal. `Process::signal_of` answers the innermost live one without the
+flag. From it follow the restarts an exception sees (`Process::restarts_below`), where a resumption
+returns to, and whether it is signalled in this process at all. Nothing is kept beside the stack, so a
+rollback, a retry and a new process need no rule for restarts. Choosing one is an unwind like a
+handler's `return:` (`Pending::Restart`): down to the establishing activation, whose marker goes, and the
+restart's block runs above it. On its way it abandons the transactions it leaves
+([transactions](transactions.md)).
+
+A restart that may be offered outside its process (`withRestart:offering:do:`, §19.12.2;
+[ADR-041](../adr/ADR-041-restart-offers.md) D) is the same frame with a declaration in the slot where a
+local one has `nil`. `mt-interp/src/declarations.rs` checks what the program wrote and copies it into an
+array literal of pairs before the frame exists, and says whether an argument is an instance of a
+declared kind. It compares representations and asks no authority: whether the argument may cross is the
+boundary engine's question. Every place that takes an answer asks both.
+
+**An answer plan** (`AnswerPlan`, §19.12.6; [ADR-041](../adr/ADR-041-restart-offers.md) E, F) is a
+read-only object that `mt-interp/src/answer_plans.rs` alone makes: rows of selector, restart, arguments
+and bound, checked when it is constructed. The selectors are class objects and schemas, never names.
+Whether its arguments may enter another process is the boundary engine's question when it goes there. An
+activation of `privateGovernedBy:` carries `Marker::Governed`; its temporary holds how often each entry
+has been applied. An exit ends handlers and restarts and no plan, so `live_frames_below` yields such a
+frame from the part it passes over too. No walk begins there: it would not know of the exit. A child that
+an operation creates under a plan begins in such an activation, a method of its safe callable
+(`Interpreter::activate_governed`): the marker says `body: true` where the child's own base is below it,
+and `false` for a closed child, whose base is an abort boundary.
+`Transaction atomic:answering:` governs the block it evaluates.
+
+The offer point (`mt-interp/src/offers.rs`) asks the plan of a process body or of a transaction's scope;
+the search for a handler (`step_handler_search`) asks that of an inner `atomic:`, which has no boundary.
+`apply_plan` compares classes by their superclass slots and arguments by the declared kinds, sends
+nothing, raises the entry's count by a logged store, and unwinds to the restart as a handler's choice
+does, or resumes the signal.
 
 **Step limits** (branch TESSERA; ADR-T01 F row H3; ADR-019 B.12 as amended, the branch's decision
 T47). `Process.steps`, the count a quantum spends, also bounds a transaction's attempt.
@@ -93,6 +141,11 @@ a stop. `--reference` replaces this with one deterministic seedable worker and n
 See: ADR-011, "Implementation notes (M2 exit)".
 
 - **Batch stealing.** A thief takes the front half of a victim's deque in one steal.
+- **Stalled workers** (§27.2; ADR-011's amendment "A host call and the queue behind its caller"). A
+  worker is marked while it waits in a host call (`Scheduler::mark_stalled`), and on every eighth pick
+  the pool's other workers take the front process of a marked one's deque and run it, so what is queued
+  behind the caller runs although nobody is idle. A long primitive marks nothing: the processes behind it
+  wait until a worker runs out of work.
 - **Spawning into idle workers.** A spawn goes into a polling idle worker's deque, or into the
   pool's injection queue.
 - **Idle workers.** An idle worker polls for a few tens of µs, then sleeps on its own thread until
@@ -156,6 +209,33 @@ See: ADR-011, "Implementation notes (M2 exit)".
   for low space") as any wait but a service's or a sleep's, and the report's confirmation polls the
   counts first (`Executor::deadlock`), so that a waiter whose wake is still due — the collection's
   leader held between its run's end and its next decision — is not reported.
+
+### A transaction that runs alone
+
+See: §16.8.2; ADR-019's amendment "A bound on the discards of a transaction"; ADR-011's of the same
+date.
+
+A transaction that conflicts keep discarding first holds back those who cause it
+([part 6](transactions.md#the-bound-on-discards)) and then runs alone:
+
+- **The pick** (`Executor::run_one`) publishes the worker's run, then reads the state of
+  `mt_authority::precedence`. While a transaction runs alone, a process, a driver or a helper entry
+  that is not of its family is set aside (`Scheduler::put_aside`). A foreign run ends with its quantum.
+- **The beginning.** The transaction begins its attempt when every other worker rests or is *away*
+  (`Scheduler::others_rest`): in a call of the host that may wait in the operating system
+  (`progress::Away`). The same calls mark it as stalled for the others' steals (above). A worker that
+  comes back while the pause stands counts as away on until its run
+  ends, which it does before its process's next instruction. A process that ended fatally, whose report
+  was the call, settles at once, and the worker counts as running for that (`Scheduler::run_on`); a
+  driver that ran it looks again before it starts another position (`Executor::starts_another`).
+- **The end.** After each quantum the family's steps are counted. A park of the family for anything
+  but the family ends the pause, before the process is published as waiting. What was set aside is
+  queued again, who was held back is woken, and the steps of all processes pay the debt before the
+  next pause.
+- **Nobody left to run.** An idle worker ends a pause whose family waits, and cancels a debt that
+  nobody can pay, when nothing can run (`Scheduler::nothing_can_run`). It reads the workers' words
+  twice and the queues and the slots in between, so that a process on its way into a run or out of
+  it is not missed.
 
 ### Hand-overs, shared state and code modification
 
@@ -275,6 +355,13 @@ See: ADR-011 C.3–C.4; WS-F2.
   reached from the executor through `Interpreter::set_failure_encoder`, since the encoder lives
   above `mt-interp`. `futureValue` delivers it typed or as `IndependentFailure`; it lives in
   `mt-facilities` with `futureException` and `futureAwaitOutcome`.
+- **The offer point** ([ADR-041](../adr/ADR-041-restart-offers.md) A to C, H.3; `mt_interp::offers`). Where a
+  default action gives up, and where the handler search meets an abort boundary, no frame has gone yet.
+  `Interpreter::offer_point` walks the restarts that the signal sees, up to the base of the block that the
+  failure is about to leave, and records those that were declared for the outside: the innermost of each
+  name, at most 32. `#resume` comes first when the class's `isResumable` answers a constant `true` and
+  its escape schema names a kind of value; no method is evaluated. The record goes with the exception
+  (`mt_process::Failed`) to the encoder. Without such a restart nothing is allocated.
 - **Fatal ends.** A process no host admitted that ends in a fatal VM error has it reported on the
   session's reporter as its settlement begins (`Executor::settle`; ADR-011 A.1, slice WS-K96) and
   settles the minimal `VmFault`; out of memory outside a lease settles an `ApplicationExhaustion`
@@ -287,8 +374,10 @@ See: ADR-011 C.3–C.4; WS-F2.
 - **Escrow.** A transfer-mode child's `TransferResult` is published into escrow by a resumable
   settlement that parks at `#escrowPublishBeforeAcceptance`/`#escrowPublished`, and parks there
   again when any wake but the release picks it (WS-K28). It is claimed through `TransferReceiver`
-  (`claim_escrow`), abandoned into managed discard (`discard`), or abandoned with its unit
-  discarded when the recipient terminates.
+  (`claim_escrow`) or abandoned: a published unit goes to managed discard (`discard`), and a producer
+  still at work is asked to cancel. The recipient's termination does the same for every unclaimed
+  endpoint (`Ledger::abandon_endpoints_of`; ADR-011's amendment of slice R7a) and waits for no
+  producer.
 - **No allocation.** Settlement proper allocates nothing.
 
 ### Observing a cancelled producer
@@ -302,7 +391,8 @@ not (ADR-011 amendment; Foundation §8.8, §9.3 as revised on 2026-10-19; A11):
   is pending, which wins.
 - Structured joins and cancellation-only settlement keep delivering cancellation as control: a
   structured child is cancelled only through its operation's propagation, so that cancellation is
-  the invoker's own.
+  the invoker's own. The exception is a task scope that its owner cancelled: that cancellation is
+  contained in the scope (§8.9, §10.5).
 
 ## Actors
 
@@ -389,7 +479,7 @@ The boot phase spawns the `Transcript` service (`TranscriptService`) and the
   (`Session::drain_transcript`: `run` before the result, `test` after every test).
 - A write that meets a full pipe waits in the operating system. The worker lends its roots for the
   call (`Interpreter::in_host`, a managed wait), as for the report of an unhandled exception, so a
-  collection of another process goes on beside it (ADR-011).
+  collection of another process goes on beside it, and so do the processes queued on it (ADR-011).
 - The service keeps a bounded buffer of recent output (`contents`, `TranscriptService bufferLimit`
   characters) in an `OrderedCollection` used as a queue, whose Array stays within four times its
   largest size (WS-K2).
@@ -594,7 +684,8 @@ An allocation lease is a fresh subdivision of its destination region (ADR-018 C;
   on to the issuing lease's, or to the region and its owner — consolidation without relabelling an
   object.
 - **Quota.** A tree's quota is one counter in its root lease, charged in `Interpreter::alloc`;
-  exhaustion under a lease is `ResourceExhausted` in the allocating process.
+  exhaustion under a lease is `ResourceExhausted` in the allocating process. A primitive refused
+  after its allocation gives the charge back (`Interpreter::refund_refused`).
 
 **Temporary footprints** are range records over slots of a lease's fresh storage — named slots
 numbered from `NAMED_SLOTS` — that its holder lends through the borrow plans and that end with the
@@ -720,19 +811,31 @@ A structured operation is a scope record in the ledger (`mt_ledger::scopes`; WS-
 - its members by position and the unsettled count;
 - the inline aggregate: the earliest 16 failures by position whatever their arrival order, the rest
   counted, operation-level failures apart;
-- the recorded outcome of §8.9 and the owner's waiters.
+- the recorded outcome of §10.5 — failure over the owner's cancellation of the scope over
+  cancellation over success — and the owner's waiters.
+
+**The scope-cancellation condition** (§10.5; ADR-018's amendment of 0.10.0) is that word, set once,
+in `ScopeRecord::cancel_members` under the scope slab's lock: by a child's failure or cancellation,
+the owner's accepted cancellation, a failure of the body, or the owner's `cancel`. It is no state of
+the scope: an open scope that carries it stays open and accepts forks. The first dispatch of a fork
+(`Executor::run_one`) is a cancellation point, so such a fork settles cancelled without its body
+having begun. `cancel` is contained in the scope: the join answers the scope and the exit completes
+its return, unless a child failed or the owner itself was cancelled.
 
 A delivered failure names the members by 1-based position and presents a minimal record as a
 `#minimal` `FailureDescription`.
 
 **A fork's settlement.** A task scope's forks are child records that name the scope and their
 position. Each fork's settlement (`Executor::settle_from`, D.3) returns its leases, hands back an
-unspent tag credit, publishes its outcome into its `ScopedResult` and then records it in the scope;
-a failure or a cancellation sets the word, which wakes the running members.
+unspent tag credit, publishes its outcome into its `ScopedResult` and then records it in the scope.
+A failure or a cancellation sets the word before the publication (`Ledger::cancel_for_member`), so
+that an owner that has observed it forks into a cancelled scope; setting it ends the members'
+pending offers and wakes the running members.
 
 **The owner's join.** The owner joins in a `StructuredJoin` native frame, masked from its push to
 its pop, that accepts the owner's own cancellation as C (`Cancellation::accept_in_join`) and parks
-on `WaitReason::Scope` until the scope has settled.
+on `WaitReason::Scope` until the scope has settled. That acceptance is delivered whatever the scope
+records (`ScopeRecord::observed_acceptance`), a failure excepted.
 
 **The scope's exit.** `TaskScope run:` runs its block above a `ScopeExit` frame
 (`mt_interp::structured`):
@@ -752,6 +855,67 @@ first four slots are a future's), and the fork's settlement — authority return
 The scope stays open meanwhile, its arbitration unchanged, so an owner consumes results while
 siblings run and forks more children with them; `state` and `isSettled` answer without waiting.
 
+### Offer channels
+
+See: ADR-041 I; spec §19.12.8 to §19.12.10.
+
+A supervised child whose failure finds no handler asks its supervising process what to do and waits.
+What the two share is in the ledger (`mt_ledger::offers`), behind one lock, the last of the lock
+order:
+
+- An `OfferChannel` names the supervising process and queues the pending offers in posting order. A
+  supervised future or task has one of its own; a scope or a parallel operation has one for all its
+  supervised members. The child's record and the scope's record name it.
+- An `OfferRecord` is one offer. It is `Pending` and then ends once, as `Answered`, `Declined`,
+  `Abandoned` or `Withdrawn`. The offering process reads the ending and frees the record.
+
+Two rules hold for everything that ends an offer:
+
+- **Whoever ends it wakes its process.** The functions of the module answer whom to wake.
+- **A request for cancellation sets the word, ends the offer, then wakes**, whatever its source
+  (`ScopeRecord::cancel_members`, `Ledger::request_cancel` and the two clean-ups of a host). Posting
+  reads the word under the offers' lock, so no answer is accepted after a request.
+
+A channel opens with the acceptance of what it serves and goes with the child's record or the
+scope's. One that closes before keeps how (`Closing`): by a withdrawal where the cancellation of its
+children goes with the closing, an abandoned endpoint's or a cancelled scope's. A child that arrives
+afterwards asks one question at each look, `OfferTable::refusal`: such a closing or its own word ends it
+as cancelled outside every cleanup block, and any other closing lets its offer lapse. `RuntimeDiagnostics ledgerCounts` counts channels and offers.
+
+**Posting** (`mt_interp::channels`). The offer point's second step pushes an `OfferWait` frame above
+the signal. The frame has the offer described, posts it, parks on `WaitReason::Offer` (kind `#offer`) and
+reads how the offer ended. Nothing has unwound until then, so an answer is a transfer to a restart that
+is still there. A checkpoint stands before the first look at the channel (`#offerPoint`), one before the
+posting (`#offerPosting`) and one after it (`#offerPosted`). A script's error there ends the offer and is
+not offered itself. It is allocated while the frame waits, so a step keeps no reference across it.
+
+**Delivery.** The supervising process is given an offer where it waits for the child, as an ordinary
+send of `LiveOffer >> privateDeliver`, which signals `RestartOffered`. The activation of that method is
+marked `Marker::Delivery`; while it is live its offer is not delivered again.
+
+- **A future, a task, a scoped result.** The observing primitive never parks in a process that
+  supervises. It fails into its method, which loops over the primitive `offerAwait`: an offer or the
+  outcome, whichever is first. `awaitOutcomeOrOffer` answers the same as data.
+- **A claim** (§19.12.12). `TransferReceiver >> claim` does the same over `endpointAwaitOffer`, which
+  parks on the endpoint. The handle names the supervising process, who must be the recipient. The
+  receiver's `awaitOutcomeOrOffer` answers the `LiveOffer` or an `EndpointOutcome`.
+- **A join, a collection, a reduction.** The `StructuredJoin` frame looks for an offer before it parks
+  and sends from there (`deliver_from_join`). It gives its cancellation mask up while the handler runs
+  (`JoinDelivery`) and takes it again when it is stepped next.
+- **Leaving a collection from the handler.** The unwinder stops at the collection's frame, which
+  becomes a `ScopeExit` frame. Its exit protocol cancels the operation as an owner cancels a scope,
+  settles the invocations, returns the plan's authority, disposes of the endpoints, and completes the
+  handler's transfer or signals the failure that was established.
+
+**Closing.** `begin_scope_exit` requests the cancellation of the children first, where the body has
+failed or was cancelled, and then closes the channel: their offers end as withdrawn, not as abandoned.
+The channel of a collection or reduction stays open until the operation has settled, so that a callback just
+before its offer point ends as cancelled too when a handler leaves.
+A process that supervised closes its channels in its settlement, before its outcome is published
+(`close_channels_of`). The endpoint of a supervised producer names the producer's channel, and the
+abandonment of a `Pending` endpoint, explicit or by the end of its recipient, closes it in the same
+event, under the endpoints' lock.
+
 ### Parallel collections and reductions
 
 A parallel collection is one scope record admitted at once (Companion §4.4): a runtime-protected
@@ -762,7 +926,11 @@ invocation takes (`mt_ledger::Topology`).
   claimed (`Ledger::claim_positions`, `Interpreter::materialise_invocation`, by the operation's
   drivers), carries `Process.invocation`, enters at `SafeCallable >> privateCallback:` and settles
   into its position: its result judged for the invoker and written into the result Array, its
-  failure into the aggregate.
+  failure into the aggregate. The entry method is no part of the child's logical stack: `Context >>
+  sender` ends the chain at the callback's body (`Interpreter::is_callback_entry`, §28.1), as it
+  ends at the body of a future, a task or a fork, which has no entry method. The frame itself stays:
+  what reads frames, as the report of an unhandled exception does
+  (`Interpreter::describe_exception`), still shows it.
 - **The join.** The invoker joins in the same `StructuredJoin` frame as a task scope's owner.
 - **Reductions** are the same operation with readiness. A fixed tree's node takes its two operands'
   results (leaves from the input snapshot, `initial` first), and the settlement that brings a node
@@ -770,7 +938,15 @@ invocation takes (`mt_ledger::Topology`).
 - **Transfer collections** give each position a private endpoint received by the invoking domain.
   Its callbacks publish into escrow at their settlement, and the join hands every unit to the
   invoker in one world stop, all or none, or discards every escrowed unit before it delivers a
-  failure or a cancellation (§11.9).
+  failure or a cancellation (§11.9). The collection of the roots is allocated in the invoker's
+  selected domain at the handoff, once the operation's plan has ended. Whether that domain can hold
+  the units is examined before admission (`refuse_transfer_domain`, §11.9.9): a region of the
+  invoker's own or a child's default lease can, a shared region and an explicit lease cannot, and
+  a sealed, lent or lost region refuses as it refuses an allocation.
+- **Empty input** invokes nothing, and is judged all the same (§11.2). `judge_operation` is the one
+  judgement of an operation's arguments before its admission: the plan's requests, the children's
+  default allocation domain, the captures, the leaves. The admission takes it for its positions, an
+  empty operation for one position held by pid 0, whose requests are never installed.
 
 **No parallel sequential fold** (ADR-018 amendment; Foundation §12.2 as revised on 2026-10-19; A12).
 A fold whose every step depends on its predecessor's result has no parallelism. The baseline's
@@ -989,9 +1165,9 @@ step or by a member for its hand-in, so establishments stay one at a time and in
   lock), takes the role when it is free, and establishes its own contribution at the frontier and
   the complete successes after it (`accept_as_member`).
 - **What stays the owner's**, which the member wakes: a success that would touch the parent's record
-  or a grant (undo entries, `afterCommit:` blocks, quota charges, deferred returns, temporaries,
-  local grants, layers, a report label, a lease its member holds), an invalid contribution, a
-  failure, a cancellation, an exhaustion and a doom.
+  or a grant (undo entries, `afterCommit:` blocks, quota charges, temporaries, local grants, layers,
+  a report label, a lease its member holds), an invalid contribution, a failure, a cancellation, an
+  exhaustion and a doom.
 - **Leaving the role.** When the frontier's member has not completed, the holder leaves the role and
   looks at the frontier once more, so a hand-in that found the role taken is never left waiting.
 - **The owner** is woken only for what is its own, the last settlement or a frontier to pass, and

@@ -145,7 +145,7 @@ TesseraRaftNodeTest >> testAStoreThatFailsItsChecksumSilencesItsNode [
 	self propose: #[2] at: 1.
 	self deliverAll.
 	self assert: (nodes at: 2) isStopped.
-	self assert: (notices includes: #(2 #stopped)).
+	self assert: (notices includes: #(2 #stopped) asArray).
 	pending removeAll.
 	self timeout: 2.
 	self assert: pending isEmpty description: 'a stopped node sends nothing'
@@ -181,18 +181,18 @@ TesseraRaftNodeTest >> testAnElectionMakesOneLeaderOfItsTerm [
 	self assert: (nodes at: 1) term equals: 1.
 	self assert: ((nodes at: 2) role = #follower and: [ (nodes at: 3) role = #follower ]).
 	self assert: ((nodes at: 2) leader = 1 and: [ (nodes at: 3) leader = 1 ]).
-	self assert: (notices includes: #(1 #leader 1))
+	self assert: (notices includes: #(1 #leader 1) asArray)
 ]
 
 { #category : #tests }
 TesseraRaftNodeTest >> testAnEntryCommitsOnAMajorityAndReachesTheFollowers [
 	self elect: 1.
-	self assert: (self propose: #[1 2] at: 1) equals: #(1 1).
+	self assert: (self propose: #[1 2] at: 1) equals: #(1 1) asArray.
 	self deliverAll.
 	self assert: (nodes at: 1) commitIndex equals: 1.
 	self timeout: 1.
 	self deliverAll.
-	self assert: ((nodes collect: [ :each | each commitIndex ]) asArray) equals: #(1 1 1).
+	self assert: ((nodes collect: [ :each | each commitIndex ]) asArray) equals: #(1 1 1) asArray.
 	self assert: ((nodes collect: [ :each | (each committedEntriesFrom: 1) first payload ]) asArray) equals: { #[1 2]. #[1 2]. #[1 2] }
 ]
 
@@ -336,7 +336,7 @@ TesseraRaftNodeTest >> testALeaderThatHearsNobodyStepsDown [
 	self deliverAll.
 	self deny: first isLeader.
 	self assert: first term equals: 1.
-	self assert: (notices includes: #(1 #follower 1)).
+	self assert: (notices includes: #(1 #follower 1) asArray).
 	self elect: 2.
 	self propose: #[7] at: 2.
 	self deliverAll.
@@ -361,7 +361,7 @@ TesseraRaftNodeTest >> testAVoterThatHearsALeaderLeavesAnElectionUnread [
 	actions := OrderedCollection new.
 	#(1 2) do: [ :each | (nodes at: each) receive: { #requestVote. 9. 3. 0. 0 } from: 3 at: time random: random into: actions ].
 	self assert: actions isEmpty.
-	self assert: ((nodes collect: [ :each | each term ]) asArray) equals: #(1 1 1).
+	self assert: ((nodes collect: [ :each | each term ]) asArray) equals: #(1 1 1) asArray.
 	self assert: (nodes at: 1) isLeader.
 	self propose: #[7] at: 1.
 	self deliverAll.
@@ -434,7 +434,7 @@ TesseraRaftNodeTest >> testAVoterThatWasAwayDeposesNobody [
 	self deliverAll.
 	down remove: 3.
 	2 timesRepeat: [ self timeout: 1. self deliverAll ].
-	self assert: ((nodes collect: [ :each | each term ]) asArray) equals: #(1 1 1).
+	self assert: ((nodes collect: [ :each | each term ]) asArray) equals: #(1 1 1) asArray.
 	self assert: (nodes at: 1) isLeader.
 	self assert: (nodes at: 3) leader equals: 1.
 	self assert: (nodes at: 3) commitIndex equals: 1
@@ -449,18 +449,18 @@ TesseraRaftNodeTest >> testAnAnswerToAnEarlierQuestionCountsForNothing [
 	answer value: #(#preVoted 0 2 1 true).
 	self assert: third term equals: 0.
 	self timeout: 3.
-	self assert: ((pending collect: [ :each | each at: 3 ]) asArray) equals: #(#(#preVote 1 3 0 0) #(#preVote 1 3 0 0)).
+	self assert: ((pending collect: [ :each | each at: 3 ]) asArray) equals: { #(#preVote 1 3 0 0) asArray. #(#preVote 1 3 0 0) asArray }.
 	answer value: #(#preVoted 0 2 2 true); value: #(#preVoted 0 2 1 false).
-	self assert: { third role. third term } equals: #(#follower 0).
+	self assert: { third role. third term } equals: #(#follower 0) asArray.
 	answer value: #(#preVoted 4 1 1 false).
-	self assert: { third role. third term } equals: #(#follower 4).
+	self assert: { third role. third term } equals: #(#follower 4) asArray.
 	answer value: #(#preVoted 0 2 1 true).
 	self assert: third role equals: #follower.
 	pending removeAll.
 	self timeout: 3.
-	self assert: (pending first at: 3) equals: #(#preVote 5 3 0 0).
+	self assert: (pending first at: 3) equals: #(#preVote 5 3 0 0) asArray.
 	answer value: #(#preVoted 0 2 5 true).
-	self assert: { third role. third term. third votedFor } equals: #(#candidate 5 3)
+	self assert: { third role. third term. third votedFor } equals: #(#candidate 5 3) asArray
 ]
 
 { #category : #tests }
@@ -478,24 +478,24 @@ TesseraRaftNodeTest >> testOneCheckpointAtATimeIsOnItsWay [
 	self timeout: 1.
 	self deliverAllBut: 3.
 	self letThreeRefuse.
-	self assert: ((self takeSentTo: 3) collect: [ :each | each first ]) asArray equals: #(#snapshot).
+	self assert: ((self takeSentTo: 3) collect: [ :each | each first ]) asArray equals: #(#snapshot) asArray.
 	copies := ((1 to: 25) collect: [ :round |
 		self timeout: 1.
 		round = 3 ifTrue: [ self propose: #[7] at: 1 ].
 		self deliverAllBut: 3.
 		sent := self takeSentTo: 3.
 		self assert: sent size equals: 1.
-		sent first first = #append ifTrue: [ self assert: sent first equals: #(#append 1 1 0 0 #() 0) ].
+		sent first first = #append ifTrue: [ self assert: sent first equals: #(#append 1 1 0 0 #() 0) asArray ].
 		sent first first ]) asArray.
 	self assert: ((1 to: 25) select: [ :round | (copies at: round) = #snapshot ]) asArray equals: self roundsOfFurtherCopies.
 	(nodes at: 1) checkpointLostTo: 3.
 	self timeout: 1.
-	self assert: ((self takeSentTo: 3) collect: [ :each | each first ]) asArray equals: #(#snapshot).
+	self assert: ((self takeSentTo: 3) collect: [ :each | each first ]) asArray equals: #(#snapshot) asArray.
 	(nodes at: 1) checkpointLostTo: 3.
 	3 timesRepeat: [ self timeout: 1. self deliverAll ].
 	self assert: (stores at: 3) base equals: 4.
 	self assert: (nodes at: 3) commitIndex equals: 7.
-	self assert: ((nodes collect: [ :each | each term ]) asArray) equals: #(1 1 1)
+	self assert: ((nodes collect: [ :each | each term ]) asArray) equals: #(1 1 1) asArray
 ]
 
 { #category : #helpers }
@@ -532,5 +532,5 @@ TesseraRaftNodeTest >> letThreeRefuse [
 { #category : #helpers }
 TesseraRaftNodeTest >> roundsOfFurtherCopies [
 	"Of the 25 heartbeats after a checkpoint went that nobody acknowledges, those with which it goes again."
-	^ #(7 21)
+	^ #(7 21) asArray
 ]

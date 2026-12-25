@@ -24,6 +24,10 @@
 //! reservation kept; a layer's unspent reservation reused by the next layer; and layers migrating
 //! between the parallel executor's workers with their chunks, under collector stress too.
 //!
+//! The wait of a transaction that is to run alone for another worker's long step (§16.8.2;
+//! ADR-019's amendment "A bound on the discards of a transaction"): the attempt after it has its
+//! whole pause, and a pause that ends in the wait doubles the next one.
+//!
 //! TESSERA's slice tessera-hood-tx-float (ADR-T01 F row H2, decision T11): `Transaction
 //! writtenObjects` answers the attempt's undo and redo targets each once, in order, without the
 //! runtime-protected objects of its logs, rooted across its allocation under collector stress.
@@ -31,6 +35,7 @@
 use std::path::Path;
 use std::sync::{Arc, Mutex, OnceLock};
 
+use mt_authority::precedence::FIRST_PAUSE;
 use mt_boot::{
     BootOptions, ValuesCompleter, build_image_bytes, compile_doit_into_image, open_image_bytes,
     plan_corpus,
@@ -164,12 +169,17 @@ fn interpreter(heap: &Heap, values: &Arc<Values>, sched: &Arc<Scheduler>) -> Int
 
 impl Session {
     fn open(seed: u64) -> Session {
+        Session::over(Scheduler::new(Mode::Reference { seed }).with_quantum(64))
+    }
+
+    /// A session over `sched` whose one thread is worker 0.
+    fn over(sched: Scheduler) -> Session {
         let opened =
             open_image_bytes(image_bytes(), HeapConfig::default().base).expect("the image opens");
         let persisted = opened.roots.clone();
         let heap = opened.heap;
         let values = Arc::new(opened.values);
-        let sched = Arc::new(Scheduler::new(Mode::Reference { seed }).with_quantum(64));
+        let sched = Arc::new(sched);
         let mut interp = interpreter(&heap, &values, &sched);
         let transcript = Arc::new(Mutex::new(String::new()));
         interp.set_host(Box::new(TestHost {
@@ -234,6 +244,12 @@ impl Session {
     /// Runs the executor until `pid` settles, the budget is spent or nothing can run.
     fn run(&mut self, pid: Pid) -> Run {
         Executor::new(&mut self.interp, &mut self.heap).run_until(pid, Some(50_000_000), None)
+    }
+
+    /// Runs the executor for `steps`; `pid` has not settled then.
+    fn run_for(&mut self, pid: Pid, steps: u64) {
+        let run = Executor::new(&mut self.interp, &mut self.heap).run_until(pid, Some(steps), None);
+        assert!(matches!(run, Run::Looped), "{run:?}");
     }
 
     fn int(&mut self, source: &str) -> i64 {
@@ -474,7 +490,7 @@ fn a_return_through_an_activation_the_abort_discarded_is_cannot_return() {
     };
     s.interp.pinned().truncate(pin);
     match outcome {
-        Run::Terminated(Termination::Unhandled(e)) => {
+        Run::Terminated(Termination::Unhandled(mt_process::Failed { exception: e, .. })) => {
             assert_eq!(s.interp.class_name_of(&s.heap, e), "CannotReturn")
         }
         other => panic!("{other:?}\n{}", s.transcript.lock().unwrap()),
@@ -557,6 +573,7 @@ fn a_retry_drops_the_frames_above_the_boundary_without_their_cleanups() {
                 wait: RetryWait::None,
                 age,
                 retries: 1,
+                discards: 1,
                 yields: None,
             },
         })
@@ -732,6 +749,18 @@ impl Drop for WorkerPool {
 
 /// A session under the parallel executor with `workers` workers, the test thread among them.
 fn open_parallel(workers: u32) -> (Session, WorkerPool) {
+    open_parallel_with(workers, |_, transcript| {
+        Box::new(TestHost {
+            transcript: Arc::clone(transcript),
+        })
+    })
+}
+
+/// [`open_parallel`], every worker with a host that `host` makes.
+fn open_parallel_with(
+    workers: u32,
+    host: impl Fn(&Arc<Scheduler>, &Arc<Mutex<String>>) -> Box<dyn Host + Send>,
+) -> (Session, WorkerPool) {
     let opened =
         open_image_bytes(image_bytes(), HeapConfig::default().base).expect("the image opens");
     let persisted = opened.roots.clone();
@@ -740,9 +769,7 @@ fn open_parallel(workers: u32) -> (Session, WorkerPool) {
     let sched = Arc::new(Scheduler::new(Mode::Parallel { workers }));
     let mut interp = interpreter(&heap, &values, &sched);
     let transcript = Arc::new(Mutex::new(String::new()));
-    interp.set_host(Box::new(TestHost {
-        transcript: Arc::clone(&transcript),
-    }));
+    interp.set_host(host(&sched, &transcript));
     interp
         .restore_actors(&heap, &persisted)
         .expect("the image's actors restore");
@@ -757,7 +784,7 @@ fn open_parallel(workers: u32) -> (Session, WorkerPool) {
                 &worker_heap,
                 Box::new(Semantics(Arc::clone(&values))),
                 Box::new(mt_interp::StubBigIntegers),
-                Box::new(mt_interp::NullHost::default()),
+                host(&sched, &transcript),
             );
             (worker_interp, worker_heap)
         })
@@ -2017,24 +2044,25 @@ fn an_outer_witness_exhaustion_delivers_the_reservation_armed_at_its_delivery() 
 }
 
 #[test]
-fn a_witness_exhaustion_re_arms_the_cancellation_a_layers_failure_replaced() {
-    // ADR-020 E.5 as amended, F.6 (slice WS-CX): a layer accepts a cancellation, its cleanup fails
-    // and the transaction handles the layer's failure; then its read set cannot grow. The abort
-    // discards that failure, so the request is recorded again. Without the cancellation none is.
+fn a_witness_exhaustion_after_a_layers_failure_ends_no_cancellation() {
+    // ADR-020 E.5 as amended, F.6 (slice NF1): a layer accepts a cancellation, its cleanup fails,
+    // and a cleanup of the transaction runs for the layer's failure; there the read set cannot grow.
+    // The exhaustion takes that failure's place and not the transfer's: no handler is asked, and the
+    // process ends as the exhaustion's failure. Without the cancellation the handler outside is.
     for cancelled in [true, false] {
         let mut s = Session::open(1);
         let mut process = s.spawn(
             "| owned | owned := Array with: #entry. \
              [ Transaction atomic: [ \
-                 [ Transaction atomicNested: [ \
+                 [ [ Transaction atomicNested: [ \
                      [ (owned at: 1) == #entry ifTrue: [ Processor checkCancellation ] ] \
                          ensure: [ Error signal ] ] ] \
-                     on: Error do: [ :e | e return: nil ]. \
-                 owned at: 1 put: #tentative. 7 ] ] \
-                 on: TransactionFailure do: [ :e | e return: nil ]",
+                     ensure: [ owned at: 1 put: #tentative. 7 ] ] \
+                     on: Error do: [ :e | e return: nil ] ] ] \
+                 on: TransactionFailure do: [ :e | e return: 5 ]",
         );
         step_until(&mut s, &mut process, |p| {
-            p.attempt.as_ref().is_some_and(|a| !a.layers.is_empty()) && pending_cleanups(p) == 1
+            p.attempt.as_ref().is_some_and(|a| !a.layers.is_empty()) && pending_cleanups(p) == 2
         });
         if cancelled {
             process.cancel.request();
@@ -2045,6 +2073,7 @@ fn a_witness_exhaustion_re_arms_the_cancellation_a_layers_failure_replaced() {
                 .is_some_and(|a| a.layers.is_empty() && !a.undo.is_empty())
         });
         assert!(!process.cancel.is_requested(), "accepted in the layer");
+        assert_eq!(process.cancel.is_under_way(), cancelled);
         let _ = s.interp.retry_attempt_for(
             &mut s.heap,
             &mut process,
@@ -2052,7 +2081,18 @@ fn a_witness_exhaustion_re_arms_the_cancellation_a_layers_failure_replaced() {
             Some(mt_authority::tm::Conflict::Exhausted),
         );
         assert!(process.attempt.is_none(), "aborted");
-        assert_eq!(process.cancel.is_requested(), cancelled);
+        assert!(!process.cancel.is_requested(), "never recorded again");
+        assert_eq!(process.cancel.is_under_way(), cancelled);
+        let pid = s.admit_process(process);
+        let end = s.run(pid);
+        if cancelled {
+            assert!(
+                matches!(end, Run::Terminated(Termination::Unhandled(_))),
+                "{end:?}"
+            );
+        } else {
+            assert_eq!(end, Run::Done(int(5)));
+        }
     }
 }
 
@@ -3527,7 +3567,7 @@ fn a_cancellation_and_a_doom_end_a_candidates_wait_after_a_wake_for_nothing() {
                      position = 1 \
                        ifTrue: [ Checkpoint reach: #wkHeld. seen + (WkLog at: 4) ] \
                        ifFalse: [ (#(5) parallelCollect: [ :x | x ]) first ] ]) asArray ]. \
-             answers = #(4 5) ifTrue: [ #done ] ifFalse: [ #stale ]",
+             answers = #(4 5) asArray ifTrue: [ #done ] ifFalse: [ #stale ]",
         );
         wake_for_nothing(&mut s, candidate, &format!("seed {seed}"));
         assert_eq!(
@@ -3541,5 +3581,555 @@ fn a_cancellation_and_a_doom_end_a_candidates_wait_after_a_wake_for_nothing() {
         assert!(arrivals(&s, "familyDoomed") > 0, "seed {seed}");
         assert_eq!(arrivals(&s, "started C1"), 2, "seed {seed}");
         assert_eq!(s.sched.uninstall_script(), Some(true), "seed {seed}");
+    }
+}
+
+/// A host whose output waits, as one whose reader does not read: a piece that begins with `waits`, and
+/// a report, returns once the checkpoint `until` was passed. It passes `hostWaits` and `hostReturns`
+/// itself, at the beginning and at the end of the wait.
+struct WaitingHost {
+    sched: Arc<Scheduler>,
+    transcript: Arc<Mutex<String>>,
+    until: &'static str,
+}
+
+impl WaitingHost {
+    fn wait(&self) {
+        let begun = std::time::Instant::now();
+        self.sched.pass_if_unscripted("hostWaits");
+        let passed = || {
+            let trace = self.sched.script_status().trace;
+            trace.iter().any(|name| name == self.until)
+        };
+        while !passed() {
+            if begun.elapsed() > std::time::Duration::from_secs(60) {
+                self.transcript.lock().unwrap().push_str("for ever");
+                return;
+            }
+            std::thread::yield_now();
+        }
+        self.sched.pass_if_unscripted("hostReturns");
+    }
+}
+
+impl Host for WaitingHost {
+    fn transcript_write(&mut self, bytes: &[u8]) {
+        if bytes.starts_with(b"waits") {
+            self.wait();
+        }
+        self.transcript
+            .lock()
+            .unwrap()
+            .push_str(&String::from_utf8_lossy(bytes));
+    }
+
+    fn report_unhandled(&mut self, report: &str) {
+        self.wait();
+        self.transcript.lock().unwrap().push_str(report);
+    }
+
+    fn compile_and_install(
+        &mut self,
+        _heap: &mut Heap,
+        _roots: &mut dyn Roots,
+        _source: &str,
+        _request: CompileRequest,
+    ) -> Result<Oop, HostError> {
+        Err(HostError::Unsupported)
+    }
+
+    fn net_operation(
+        &mut self,
+        _heap: &mut Heap,
+        _roots: &mut dyn Roots,
+        _op: &str,
+        _args: &[Oop],
+    ) -> Result<Oop, HostError> {
+        Err(HostError::Unsupported)
+    }
+}
+
+/// Two workers, one of them in a call of the host that returns once `until` was passed: `caller`, the
+/// body of a task, makes it and passes `returned` when it is back. A transaction is discarded 32 times
+/// and then runs alone (`ConformanceProgressTest`), does what `reads` says, passes `alone`, goes on for
+/// 2000 yields, which is less than a pause, passes `aloneEnds` and is established. Both can use the
+/// storage `shared`. Answers the number of the attempt that was published, the checkpoints in the
+/// order of their passes, and the transcript.
+///
+/// It did run alone: the disturber, which is ready all the time, changes nothing in attempt 33 until
+/// `aloneEnds`.
+fn alone_beside_a_waiting_call(
+    until: &'static str,
+    caller: &str,
+    reads: &str,
+) -> (i64, Vec<String>, String) {
+    let (mut s, pool) = open_parallel_with(2, move |sched, transcript| {
+        Box::new(WaitingHost {
+            sched: Arc::clone(sched),
+            transcript: Arc::clone(transcript),
+            until,
+        })
+    });
+    // The processes and the host read the trace, which the parallel executor keeps once it is asked
+    // for. The image is not booted, so the writer hands its text to the host itself.
+    s.sched.clear_trace();
+    let program = format!(
+        "| bytes done shared writer disturber published | \
+         shared := SharedStorage size: 1 initial: nil. \
+         bytes := SharedRegion create allocateDuring: [ ByteBuffer new: 384 ]. \
+         done := SharedStorage size: 1 initial: 0. \
+         writer := Task execute: [ {caller} ]. \
+         ConformanceProgressTest waitForPass: #hostWaits. \
+         disturber := Task execute: [ ConformanceProgressTest scatterOver: bytes until: done ]. \
+         published := ConformanceProgressTest increment: bytes whenAlone: [ \
+           {reads}. \
+           ConformanceProgressTest note: #alone. \
+           2000 timesRepeat: [ Processor yield ]. \
+           ConformanceProgressTest note: #aloneEnds ]. \
+         ConformanceProgressTest note: #established. \
+         done at: 1 put: 1. \
+         writer observation value. \
+         disturber observation value. \
+         published"
+    );
+    let published = s.int(&program);
+    drop(pool);
+    let transcript = s.transcript.lock().unwrap().clone();
+    let trace: Vec<String> = s.sched.script_status().trace.to_vec();
+    let changes = trace[..passed_at(&trace, "aloneEnds")]
+        .iter()
+        .filter(|name| *name == "disturbed");
+    assert_eq!(changes.count(), 32, "{trace:?}");
+    (published, trace, transcript)
+}
+
+/// A process that writes to the reader that does not read.
+const WRITES: &str = "Transcript primWrite: 'waits'. ConformanceProgressTest note: #returned";
+
+/// Where in `trace` the checkpoint `name` was passed first.
+fn passed_at(trace: &[String], name: &str) -> usize {
+    let at = trace.iter().position(|passed| passed == name);
+    at.unwrap_or_else(|| panic!("{name} was not passed: {trace:?}"))
+}
+
+/// §16.8.2, §27.2 (ADR-019's amendment "A bound on the discards of a transaction"): a worker whose
+/// process waits in the operating system, for a reader that does not read, counts as running nothing.
+/// The transaction that has to run alone begins and is established while the call lasts.
+#[test]
+fn a_transaction_runs_alone_beside_a_call_that_waits_in_the_operating_system() {
+    let (published, trace, transcript) = alone_beside_a_waiting_call("established", WRITES, "nil");
+    assert_eq!(published, 33, "{trace:?}");
+    assert!(transcript.contains("waits"), "{transcript}");
+    let order = [
+        "hostWaits",
+        "alone",
+        "aloneEnds",
+        "established",
+        "hostReturns",
+        "returned",
+    ];
+    assert!(
+        order.map(|name| passed_at(&trace, name)).is_sorted(),
+        "{trace:?}"
+    );
+}
+
+/// The call returns while the transaction runs alone: the process that made it goes on only when that
+/// is over.
+///
+/// No checkpoint holds a thread that is in the operating system, so the call may also return after
+/// the 2000 yields. Such a round shows nothing, and there is another one.
+#[test]
+fn a_call_that_returns_beside_a_transaction_running_alone_waits_for_its_end() {
+    let (published, trace, transcript) = returning_while_it_runs_alone(WRITES, "nil");
+    assert_eq!(published, 33, "{trace:?}");
+    assert!(passed_at(&trace, "aloneEnds") < passed_at(&trace, "returned"));
+    assert!(transcript.contains("waits"), "{transcript}");
+}
+
+/// The same for a send that follows the call with no instruction between them: a write whose value is
+/// the call's answer. It would discard the attempt, which has read the storage.
+#[test]
+fn a_send_after_a_call_that_returns_beside_a_transaction_running_alone_waits() {
+    let writes = "shared at: 1 put: (Transcript primWrite: 'waits') basicSize";
+    let (published, trace, _) = returning_while_it_runs_alone(writes, "shared at: 1");
+    assert_eq!(published, 33, "{trace:?}");
+}
+
+/// The same for the unwinding of an exception that nobody handles, whose report is the call: it ends a
+/// child and returns what the child has borrowed, on whose suspension the transaction has relied.
+#[test]
+fn the_unwinding_after_a_report_beside_a_transaction_running_alone_waits() {
+    let caller = ends_with_a_borrow("1 / 0");
+    let (published, trace, transcript) = returning_while_it_runs_alone(&caller, FINDS_IT_LENT);
+    assert!(transcript.contains("Unhandled ZeroDivide"), "{transcript}");
+    assert!(
+        passed_at(&trace, "aloneEnds") < passed_at(&trace, "leaseReturned"),
+        "{trace:?}"
+    );
+    assert_eq!(published, 33, "{trace:?}");
+}
+
+/// A read of the object that `shared` names. While it is lent the read is refused, and the refusal
+/// belongs to the attempt's view as a value would (§3.4.1): the object's return makes it stale.
+const FINDS_IT_LENT: &str = "[ (shared at: 1) at: 1 ] on: AccessSuspended do: [ :e | e return: 1 ]";
+
+/// The body of a task whose child borrows the object that `shared` names and evaluates `end`, which
+/// ends it.
+fn ends_with_a_borrow(end: &str) -> String {
+    format!(
+        "| region lent request | \
+         region := SharedRegion create. \
+         lent := region allocateDuring: [ Array with: 0 ]. \
+         shared at: 1 put: lent. \
+         request := BorrowRequest exclusive: (region registerSubregionContaining: {{ lent }}). \
+         [ TaskScope run: [ :scope | scope fork: [ {end} ] under: request ] ] \
+           on: Error do: [ :e | ConformanceProgressTest note: #failed ]"
+    )
+}
+
+/// §16.8.2, §10.5: a child that ends fatally, whose report is the call, settles at once, and its borrow
+/// returns. It discards one attempt of the transaction at most, which has found the object lent.
+#[test]
+fn a_process_that_ends_beside_a_transaction_running_alone_discards_one_attempt_at_most() {
+    let caller = ends_with_a_borrow("Array new: 300000000");
+    let mut discarded = false;
+    for _ in 0..10 {
+        let (published, trace, transcript) = returning_while_it_runs_alone(&caller, FINDS_IT_LENT);
+        assert!(matches!(published, 33 | 34), "{published} {trace:?}");
+        let report = "fatal interpreter error";
+        assert!(transcript.contains(report), "{transcript}");
+        if published == 34 {
+            let returned = passed_at(&trace, "leaseReturned");
+            assert!(returned < passed_at(&trace, "established"), "{trace:?}");
+            discarded = true;
+        }
+    }
+    assert!(
+        discarded,
+        "the object's return discards the attempt that found it lent"
+    );
+}
+
+/// §16.8.2, §27.2: the transaction itself ends fatally while it runs alone. The report waits for its
+/// reader, who may be held back, so the others go on before it. The disturber plays the reader: it is
+/// the only one that could run.
+#[test]
+fn the_others_go_on_when_a_transaction_that_runs_alone_reports_its_fatal_end() {
+    let (mut s, pool) = open_parallel_with(2, move |sched, transcript| {
+        Box::new(WaitingHost {
+            sched: Arc::clone(sched),
+            transcript: Arc::clone(transcript),
+            until: "otherRan",
+        })
+    });
+    s.sched.clear_trace();
+    let attempts = s.int(
+        "| bytes disturber transaction | \
+         bytes := SharedRegion create allocateDuring: [ ByteBuffer new: 384 ]. \
+         disturber := Task execute: [ \
+           Processor activeProcess name: 'disturber'. \
+           1 to: 32 do: [ :k | \
+             [ (ConformanceProgressTest passesOf: #attempt) >= k ] \
+               whileFalse: [ Processor yield ]. \
+             bytes at: 8 * k + 2 put: k. \
+             ConformanceProgressTest note: #disturbed ]. \
+           ConformanceProgressTest waitForPass: #hostWaits. \
+           ConformanceProgressTest note: #otherRan ]. \
+         transaction := Task execute: [ \
+           ConformanceProgressTest increment: bytes whenAlone: [ \
+             ConformanceProgressTest note: #alone. \
+             Array new: 300000000 ] ]. \
+         transaction awaitOutcome. \
+         disturber awaitOutcome. \
+         ConformanceProgressTest passesOf: #attempt",
+    );
+    drop(pool);
+    let transcript = s.transcript.lock().unwrap().clone();
+    let trace: Vec<String> = s.sched.script_status().trace.to_vec();
+    assert_eq!(attempts, 33, "{trace:?}");
+    assert!(!transcript.contains("for ever"), "{transcript}");
+    let report = "fatal interpreter error";
+    assert!(transcript.contains(report), "{transcript}");
+    let order = ["alone", "hostWaits", "otherRan", "hostReturns"];
+    assert!(
+        order.map(|name| passed_at(&trace, name)).is_sorted(),
+        "{trace:?}"
+    );
+}
+
+/// The same beside a process that never stops: the reader waits with it in the queue of the worker
+/// that makes the report, and the other worker, busy with the one, takes over the other too.
+#[test]
+fn the_reader_of_a_fatal_report_is_not_held_up_when_the_transaction_ran_alone() {
+    for _ in 0..5 {
+        let (mut s, pool) = open_parallel_with(2, move |sched, transcript| {
+            Box::new(WaitingHost {
+                sched: Arc::clone(sched),
+                transcript: Arc::clone(transcript),
+                until: "otherRan",
+            })
+        });
+        s.sched.clear_trace();
+        let attempts = s.int(
+            "| bytes done disturber transaction reader | \
+             bytes := SharedRegion create allocateDuring: [ ByteBuffer new: 384 ]. \
+             done := SharedStorage size: 1 initial: 0. \
+             disturber := Task execute: [ ConformanceProgressTest scatterOver: bytes until: done ]. \
+             reader := Task execute: [ \
+               ConformanceProgressTest waitForPass: #hostWaits. \
+               ConformanceProgressTest note: #otherRan ]. \
+             transaction := Task execute: [ \
+               ConformanceProgressTest increment: bytes whenAlone: [ Array new: 300000000 ] ]. \
+             transaction awaitOutcome. \
+             done at: 1 put: 1. \
+             disturber awaitOutcome. \
+             reader awaitOutcome. \
+             ConformanceProgressTest passesOf: #attempt",
+        );
+        drop(pool);
+        assert_eq!(attempts, 33);
+        let transcript = s.transcript.lock().unwrap();
+        assert!(!transcript.contains("for ever"), "{transcript}");
+    }
+}
+
+/// §16.8.2: the first element of a `parallelDo:` ends fatally, and what settles it waits for its own
+/// child. The driver that ran it starts none of the other elements beside the transaction.
+#[test]
+fn a_driver_starts_nothing_beside_a_transaction_that_runs_alone() {
+    let (published, trace, _) = returning_while_it_runs_alone(
+        "[ #(1 2 3 4) parallelDo: [ :i | \
+             i = 1 ifTrue: [ TaskScope run: [ :scope | \
+               scope fork: [ SystemClock sleepMillis: 600000 ]. \
+               Array new: 300000000 ] ]. \
+             ConformanceProgressTest note: #sibling ] ] \
+           on: Error do: [ :e | ConformanceProgressTest note: #failed ]",
+        "nil",
+    );
+    assert_eq!(published, 33, "{trace:?}");
+    let alone = passed_at(&trace, "alone")..passed_at(&trace, "aloneEnds");
+    assert!(
+        !trace[alone].iter().any(|name| name == "sibling"),
+        "{trace:?}"
+    );
+    assert!(passed_at(&trace, "aloneEnds") < passed_at(&trace, "failed"));
+}
+
+/// §16.8.2: which ends beside a transaction that runs alone are put down as the cause of its next
+/// discard: a fatal one of a process of others, and neither another end nor one of its own family. The
+/// worker counts as running for the settlement, though it was away for the report, so that the next
+/// attempt waits for it.
+#[test]
+fn only_a_fatal_end_of_others_excuses_a_discard_of_a_transaction_that_runs_alone() {
+    use mt_authority::precedence::{ALONE_AFTER, Answer};
+    for (fatal, of_others, excuses) in [
+        (true, true, true),
+        (false, true, false),
+        (true, false, false),
+        (false, false, false),
+    ] {
+        let mut s = Session::over(Scheduler::new(Mode::Parallel { workers: 2 }));
+        let owner = s.admit("Task execute: [ Checkpoint await: #never ]. Checkpoint await: #never");
+        assert!(matches!(s.run(owner), Run::Deadlock(_)));
+        let task = Pid(owner.0 + 1);
+        let precedence = Arc::clone(s.interp.authority.precedence());
+        let age = AttemptId(1 << 40);
+        let holder = if of_others { Pid(u64::MAX) } else { task };
+        s.sched.begin_run(WorkerId(0));
+        assert_eq!(precedence.ask(age, holder, ALONE_AFTER), Answer::Alone);
+        assert!(precedence.begins(age));
+        let raw = if fatal {
+            Step::Error(VmError::Layout("injected"))
+        } else {
+            Step::Done(s.interp.nil())
+        };
+        let mut executor = Executor::new(&mut s.interp, &mut s.heap);
+        let process = executor.sched().take(task).expect("parked in its slot");
+        assert!(!process.hosted, "a task, whose fatal end is reported");
+        executor.settle(task, process, raw);
+        assert!(!s.sched.others_rest(WorkerId(1)), "{fatal} {of_others}");
+        assert_eq!(precedence.excuses(age), excuses, "{fatal} {of_others}");
+    }
+}
+
+/// §16.8.2, §27.2: a cause without a mark discards every attempt of a transaction that runs alone, here
+/// the code epoch, which the test moves once in each. The others go on after one pause all the same,
+/// also when a child of the transaction ends in each attempt.
+#[test]
+fn an_unknown_cause_holds_the_others_back_for_one_pause_of_a_transaction_that_runs_alone() {
+    for child in ["nil", "(1 to: 2) asArray parallelDo: [ :i | i ]"] {
+        let mut s = Session::open(1);
+        let pid = s.admit(&format!(
+            "| bytes done disturber published | \
+             bytes := SharedRegion create allocateDuring: [ ByteBuffer new: 384 ]. \
+             done := SharedStorage size: 1 initial: 0. \
+             disturber := Task execute: [ ConformanceProgressTest scatterOver: bytes until: done ]. \
+             published := ConformanceProgressTest increment: bytes whenAlone: [ \
+               {child}. \
+               ConformanceProgressTest note: #alone. \
+               ConformanceProgressTest work: 3000 ]. \
+             done at: 1 put: 1. \
+             disturber observation value. \
+             published"
+        ));
+        let begun = |s: &Session| {
+            let trace = s.sched.script_status().trace;
+            trace.iter().filter(|name| *name == "alone").count()
+        };
+        while begun(&s) == 0 {
+            s.run_for(pid, 200);
+        }
+        assert!(runs_alone(&s), "{child}");
+        let (mut steps, mut attempts) = (0, 0);
+        while runs_alone(&s) && steps <= FIRST_PAUSE {
+            s.run_for(pid, 200);
+            steps += 200;
+            if begun(&s) > attempts {
+                attempts += 1;
+                s.interp.bump_code_epoch();
+            }
+        }
+        assert!(attempts > 1, "{child}: the epoch discards an attempt");
+        assert!(
+            !runs_alone(&s),
+            "{child}: {steps} steps, {attempts} attempts"
+        );
+    }
+}
+
+/// [`alone_beside_a_waiting_call`] with a call that returns while the transaction runs alone.
+fn returning_while_it_runs_alone(caller: &str, reads: &str) -> (i64, Vec<String>, String) {
+    for _ in 0..50 {
+        let round = alone_beside_a_waiting_call("alone", caller, reads);
+        let trace = &round.1;
+        assert!(passed_at(trace, "hostWaits") < passed_at(trace, "alone"));
+        if passed_at(trace, "hostReturns") < passed_at(trace, "aloneEnds") {
+            return round;
+        }
+    }
+    panic!("the call never returned while the transaction ran alone");
+}
+
+/// §16.8.2: an append to a shared `StringBuilder` writes its bytes and two counts, and a transaction
+/// on another worker may leave its first mark between any two of them. The append goes on, since it
+/// could not wait there: it would be issued again from its start, and append twice.
+#[cfg(debug_assertions)]
+#[test]
+fn a_mark_that_is_set_in_the_middle_of_an_append_does_not_hold_it_back() {
+    use mt_authority::precedence::{Answer, HOLD_AFTER, Mark};
+    use mt_core::layout::string_builder_object as sb;
+    use mt_interp::in_appends;
+    for slot in [sb::BYTE_COUNT, sb::CHARACTER_COUNT] {
+        let mut s = Session::over(Scheduler::new(Mode::Reference { seed: 1 }));
+        let marked = std::rc::Rc::new(std::cell::Cell::new(false));
+        let once = std::rc::Rc::clone(&marked);
+        in_appends(Some(Box::new(move |interp, heap, object, written| {
+            if written != slot || !mt_authority::shares(&interp.authority, heap, object) {
+                return;
+            }
+            if once.replace(true) {
+                return;
+            }
+            let precedence = interp.authority.precedence();
+            let age = mt_core::AttemptId(1 << 40);
+            assert_eq!(
+                precedence.ask(age, Pid(u64::MAX), HOLD_AFTER),
+                Answer::Holds
+            );
+            let location = mt_authority::tm::Location::Slot { object, slot };
+            let mark = Mark::of_location(&interp.authority, heap, location);
+            precedence.blame(age, Some(mark));
+            assert!(precedence.pauses().holds(), "the mark stands");
+        })));
+        let sizes = s.int(
+            "| builder | \
+             builder := SharedRegion create allocateDuring: [ StringBuilder new ]. \
+             builder nextPutAll: 'abc'. \
+             builder size * 10 + builder contents size",
+        );
+        in_appends(None);
+        assert!(marked.get(), "an append to a shared builder");
+        assert_eq!(sizes, 33, "slot {slot}");
+    }
+}
+
+/// A transaction that adds one to a byte while a process writes a neighbour of another byte it
+/// read, once in each attempt: 32 attempts are discarded, and the 33rd runs alone, with a body that
+/// takes a large part of the steps of a pause, and not all. Answers the number of the attempt that
+/// was published. The process would discard that attempt too, had it a chance to run.
+const PUBLISHED_ALONE: &str = "| bytes done disturber published |
+    bytes := SharedRegion create allocateDuring: [ ByteBuffer new: 8 * 48 ].
+    done := SharedStorage size: 1 initial: 0.
+    disturber := Task execute: [ ConformanceProgressTest scatterOver: bytes until: done ].
+    published := ConformanceProgressTest increment: bytes whenAlone: [
+        ConformanceProgressTest work: 3600 ].
+    done at: 1 put: 1.
+    disturber observation value.
+    ^ published";
+
+/// A session of two workers over [`PUBLISHED_ALONE`]. Nobody drives the second one: the test
+/// publishes that it is inside one long step.
+fn beside_a_long_step() -> (Session, Pid) {
+    let mut s = Session::over(Scheduler::new(Mode::Parallel { workers: 2 }));
+    // The two processes read the trace, which the parallel executor keeps once it is asked for.
+    s.sched.clear_trace();
+    let pid = s.admit(PUBLISHED_ALONE);
+    s.sched.begin_run(WorkerId(1));
+    while !runs_alone(&s) {
+        s.run_for(pid, 200);
+    }
+    (s, pid)
+}
+
+/// Whether a transaction runs alone, or waits to.
+fn runs_alone(s: &Session) -> bool {
+    s.interp.authority.precedence().pauses().alone()
+}
+
+#[test]
+fn a_transaction_that_waited_to_run_alone_has_its_whole_pause() {
+    // §16.8.2: nearly all steps of the pause go by before the other worker's step ends. The attempt
+    // that follows takes most of a pause itself, and nobody disturbs it.
+    let (mut s, pid) = beside_a_long_step();
+    s.run_for(pid, FIRST_PAUSE * 9 / 10);
+    assert!(runs_alone(&s), "the pause stands");
+    s.sched.rest(WorkerId(1));
+    match s.run(pid) {
+        Run::Done(published) => assert_eq!(published.small_integer_value(), Some(33)),
+        other => panic!("{other:?}\n{}", s.transcript.lock().unwrap()),
+    }
+}
+
+#[test]
+fn a_step_that_outlasts_the_wait_to_run_alone_is_waited_for_twice_as_long() {
+    // §16.8.2, §27.2: the others go on between two pauses, no attempt is discarded meanwhile, and
+    // the second wait is twice as long as the first, so that one of them outlasts the step at last.
+    let (mut s, pid) = beside_a_long_step();
+    let mut lasted = Vec::new();
+    for _ in 0..2 {
+        let mut slices = 0;
+        while runs_alone(&s) {
+            s.run_for(pid, 1_000);
+            slices += 1;
+        }
+        lasted.push(slices);
+        while !runs_alone(&s) {
+            s.run_for(pid, 1_000);
+        }
+    }
+    // A slice's end may count a few steps to the pause that the slice does not count.
+    let first = FIRST_PAUSE / 1_000;
+    for (k, slices) in lasted.iter().enumerate() {
+        let expected = first << k;
+        assert!(
+            (expected * 9 / 10..=expected + 2).contains(slices),
+            "pauses of {lasted:?} slices"
+        );
+    }
+    s.sched.rest(WorkerId(1));
+    match s.run(pid) {
+        Run::Done(published) => assert_eq!(published.small_integer_value(), Some(33)),
+        other => panic!("{other:?}\n{}", s.transcript.lock().unwrap()),
     }
 }

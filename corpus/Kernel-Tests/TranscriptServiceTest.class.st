@@ -73,7 +73,7 @@ TranscriptServiceTest >> testUnsubscribedQueuesReceiveNothingMore [
 	Transcript show: 'heard'.
 	Transcript unsubscribe: queue reference.
 	Transcript show: 'not heard'; flush.
-	self assert: (self drain: queue) asArray equals: #('heard')
+	self assert: (self drain: queue) asArray equals: #('heard') asArray
 ]
 
 { #category : #tests }
@@ -83,7 +83,7 @@ TranscriptServiceTest >> testAFullQueueMissesPiecesInsteadOfBlockingTheService [
 	queue := SharedQueue new: 1.
 	Transcript subscribe: queue reference.
 	[ Transcript show: 'kept'; show: 'missed'; flush ] ensure: [ Transcript unsubscribe: queue reference ].
-	self assert: (self drain: queue) asArray equals: #('kept').
+	self assert: (self drain: queue) asArray equals: #('kept') asArray.
 	self assert: (Transcript service request: #droppedCount) value > 0
 ]
 
@@ -96,7 +96,7 @@ TranscriptServiceTest >> testActorSubscribersReceiveTranscriptOutput [
 	Transcript subscribe: subscriber.
 	[ Transcript show: 'to an actor'; flush ] ensure: [ Transcript unsubscribe: subscriber ].
 	(subscriber request: #yourself) value.
-	self assert: (self entriesOf: log) asArray equals: #('to an actor')
+	self assert: (self entriesOf: log) asArray equals: #('to an actor') asArray
 ]
 
 { #category : #tests }

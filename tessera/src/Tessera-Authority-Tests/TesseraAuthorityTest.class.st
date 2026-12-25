@@ -44,7 +44,7 @@ TesseraAuthorityTest >> testHomesAreNeverReused [
 	| authority homes |
 	authority := self newAuthority.
 	homes := (1 to: 3) collect: [ :i | self ask: authority to: #createHome with: #() ].
-	self assert: homes asArray equals: #(1 2 3)
+	self assert: homes asArray equals: #(1 2 3) asArray
 ]
 
 { #category : #tests }
@@ -57,10 +57,10 @@ TesseraAuthorityTest >> testReservationsAreMonotone [
 	second := self ask: authority to: #reserveOidsFor:incarnation: with: { home. 1 }.
 	effects := self ask: authority to: #reserveEffectIdsFor:incarnation: with: { home. 1 }.
 	foreign := self ask: authority to: #reserveOidsFor:incarnation: with: { other. 1 }.
-	self assert: first equals: #(1 1048576).
+	self assert: first equals: #(1 1048576) asArray.
 	self assert: second first = (first last + 1) description: 'the next range follows, never overlapping'.
-	self assert: effects = #(1 65536) description: 'effect IDs are a series of their own'.
-	self assert: foreign = #(1 1048576) description: 'another home''s serials are its own'.
+	self assert: effects = #(1 65536) asArray description: 'effect IDs are a series of their own'.
+	self assert: foreign = #(1 1048576) asArray description: 'another home''s serials are its own'.
 	self assert: (self ask: authority to: #reservationCount with: #()) equals: 4
 ]
 
@@ -152,8 +152,8 @@ TesseraAuthorityTest >> testATransitionGrantsAtMostThreeOnePerScope [
 	| authority |
 	authority := self authorityOn: self memoryStore incarnation: 1 machines: 5.
 	#(#(1 1) #(2 2) #(1 3) #(3 4) #(4 5)) do: [ :each | self assert: (authority requestLease: (self request: each first id: each last) at: 0) equals: #waiting ].
-	self assert: (self grantedOf: authority at: 10) equals: #(1 2 4).
-	self assert: (self grantedOf: authority at: 20) equals: #(3 5).
+	self assert: (self grantedOf: authority at: 10) equals: #(1 2 4) asArray.
+	self assert: (self grantedOf: authority at: 20) equals: #(3 5) asArray.
 	self assert: authority waitingCount equals: 0.
 	self assert: (authority proposeGrantsAt: 30) isNil
 ]
@@ -170,9 +170,9 @@ TesseraAuthorityTest >> testARequestDuringAnOutstandingTransitionWaitsForTheNext
 	authority requestLease: (self request: 2 id: 2) at: 12.
 	self assert: (authority proposeGrantsAt: 12) isNil description: 'one transition outstanding at a time'.
 	granted := authority commitGrants: token at: 13.
-	self assert: (granted collect: [ :each | (each at: 2) last ]) asArray equals: #(1).
+	self assert: (granted collect: [ :each | (each at: 2) last ]) asArray equals: #(1) asArray.
 	self assert: authority waitingCount equals: 2.
-	self assert: (self grantedOf: authority at: 14) equals: #(2 3)
+	self assert: (self grantedOf: authority at: 14) equals: #(2 3) asArray
 ]
 
 { #category : #tests }
@@ -190,7 +190,7 @@ TesseraAuthorityTest >> testACrashBetweenProposalAndCommitGivesNothingOut [
 	self should: [ again commitGrants: token at: 20 ] raise: TesseraAuthorityRefused.
 	self assert: again waitingCount equals: 0.
 	self assert: (again requestLease: (self request: 1 id: 1) at: 30) equals: #waiting.
-	self assert: (self grantedOf: again at: 40) equals: #(1)
+	self assert: (self grantedOf: again at: 40) equals: #(1) asArray
 ]
 
 { #category : #tests }
@@ -456,19 +456,19 @@ TesseraAuthorityTest >> testFurtherRangesAreKeyedByTheirNumber [
 	authority rangeSizes: #(100 10).
 	home := authority createHome.
 	first := authority reserveOidsFor: home incarnation: 1.
-	self assert: first equals: #(1 100).
+	self assert: first equals: #(1 100) asArray.
 	self assert: (authority range: 1 of: #oids for: home incarnation: 1) equals: first.
 	second := authority range: 2 of: #oids for: home incarnation: 1.
-	self assert: second equals: #(101 200).
+	self assert: second equals: #(101 200) asArray.
 	self assert: (authority range: 2 of: #oids for: home incarnation: 1) equals: second.
 	self assert: authority reservationCount equals: 2.
 	self should: [ authority range: 4 of: #oids for: home incarnation: 1 ] raise: TesseraAuthorityRefused.
-	self assert: (authority range: 1 of: #effectIds for: home incarnation: 1) equals: #(1 10).
+	self assert: (authority range: 1 of: #effectIds for: home incarnation: 1) equals: #(1 10) asArray.
 	self should: [ authority range: 1 of: #oids for: home incarnation: 2 ] raise: TesseraAuthorityRefused.
 	authority crash.
 	authority restart.
 	self assert: (authority range: 2 of: #oids for: home incarnation: 1) equals: second.
-	self assert: (authority range: 3 of: #oids for: home incarnation: 1) equals: #(201 300).
+	self assert: (authority range: 3 of: #oids for: home incarnation: 1) equals: #(201 300) asArray.
 	self assert: (authority homeOfOid: (TesseraOids oidOfHome: home serial: 250)) equals: home
 ]
 
@@ -592,11 +592,11 @@ TesseraAuthorityTest >> testTheAuthoritysRangeCertificationHasTheFormOfTSSTMT01 
 	1001 to: 2000 do: [ :each | authority closeSession: each requestedBy: 'caller-A' utf8Encoded ].
 	statement := TesseraStatement fromSigned: (authority certificationFrom: 1001 to: 2000).
 	self assert: statement statementType equals: 3.
-	self assert: statement fence asArray equals: #(2 2000).
-	self assert: statement body asArray equals: #(1001 2000).
+	self assert: statement fence asArray equals: #(2 2000) asArray.
+	self assert: statement body asArray equals: #(1001 2000) asArray.
 	runs := authority closedRunsFrom: 1001 limit: 64.
 	self assert: runs first size equals: 1.
-	self assert: (TesseraStatement fromSigned: runs first first) body asArray equals: #(1001 2000).
+	self assert: (TesseraStatement fromSigned: runs first first) body asArray equals: #(1001 2000) asArray.
 	self deny: runs last
 ]
 

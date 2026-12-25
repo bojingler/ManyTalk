@@ -81,7 +81,13 @@ reservation class.    "ExampleReservation"
 reservation picks.    "'an OrderedCollection(#bin1 -> 1 #bin2 -> 1)'"
 ```
 
-It crosses typed, its non-key field included (F-34.3-055).
+It crosses typed, its non-key field included (F-34.3-055). So does an array literal, which is a value
+unlike the read-only Array (§1.11), where the elements are ones that a literal can hold:
+
+```smalltalk
+reservation := ... recording: [ :picks | (picks collect: [ :each | each key ]) asArray asLiteralArray ] ...
+reservation picks.    "#(#bin1 #bin2)"
+```
 
 ## Why this matters
 
