@@ -473,7 +473,8 @@ process or by `TaskScope run:answering:`.
   then the slot would show what an earlier signal had on offer. `begin_signal` clears it, by a store that an
   abort takes back. It leaves alone what a boundary has put into an exception that it made. The two are told
   apart by the description, which names this process and no abort boundary
-  (`Interpreter::holds_offer_of_a_body`).
+  (`Interpreter::holds_offer_of_a_body`). The older `ScopeFailure` then shows the new offer in its cause, or
+  none, because the two share the exception.
 - *No store into shared storage*, or where the process may not write the exception any more: the offer is
   lost there.
 - The failure of the scope's own `join` leaves the body as the `ScopeFailure` that it is, and gets nothing.
@@ -700,10 +701,12 @@ the operation contains. An error that leaves the handler is one of these transfe
 the operation: its own handlers were asked before anything unwound.
 
 The exit frame requests it once the handler's cleanups have run, since a cleanup of a return or a `retry` can
-still choose another way. Two exits are certain and request it before (0.10.0): the invoker's own
-cancellation, accepted in the handler (§8.6; `Interpreter::cancel_bodies_above`), and a failure that nobody
-handles, on its way to the end of the body or the process around (`Interpreter::cancel_failing_body`). Until
-then a cleanup of the handler that waited for another invocation waited for ever.
+still choose another way. Two exits are certain and request it where they begin (0.10.0; ADR-018 E.6): the
+invoker's own cancellation, accepted in the handler (§8.6; `Interpreter::cancel_bodies_above`), and a failure
+that nobody handles, on its way to the end of the body or the process around
+(`Interpreter::cancel_failing_body`). Until then a cleanup of the handler that waited for another invocation
+waited for ever. Both ask for everything that they leave, the operations around this one and the children of
+the scope: the cleanup of an invocation here may wait for one of those, and the exit waits for the invocation.
 
 Neither of the two is undone by the exit: a failure of another invocation takes the place of what was leaving
 and is found by no handler of the body, which has failed or been cancelled (ADR-003's amendment on the end of

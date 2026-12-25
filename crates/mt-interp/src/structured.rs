@@ -1533,15 +1533,17 @@ impl Interpreter {
     /// recorded in the frame and the mask raised (the frame's drop hook releases it); the frame is
     /// no longer a boundary.
     ///
-    /// Then in this order: the cancellation of the unfinished children is requested, for a body
-    /// that failed or was cancelled and for every exit from an operation; the channel closes; the
-    /// scope closes, which may record its outcome. A child that waits for an answer is therefore
-    /// cancelled and its offer withdrawn, where the channel's closing would abandon the offer and
-    /// the child fail (§19.12.10).
+    /// Then in this order: the cancellation of the unfinished children has been requested, for a
+    /// body that failed or was cancelled, or is requested here, for every other exit from an
+    /// operation; the channel closes; the scope closes, which may record its outcome. A child that
+    /// waits for an answer is therefore cancelled and its offer withdrawn, where the channel's closing
+    /// would abandon the offer and the child fail (§19.12.10).
     ///
-    /// A failure that took the place of the owner's cancellation — an exception that escaped a
-    /// cleanup of it — is F with C, so the scope's failure retains the cancellation (§8.9; slices
-    /// WS-CX and NF1).
+    /// The end of a body asks where it begins, not here: a failure in `Interpreter::end_signal` and
+    /// `Interpreter::end_unhandled`, the owner's cancellation where it is accepted
+    /// ([`cancel_bodies_above`](Self::cancel_bodies_above)). What the unwinding meets on its way here
+    /// may wait for a child, a cleanup as the exit of an operation. A failure that took the place of
+    /// the owner's cancellation is F with C, so the scope's failure retains the cancellation (§8.9).
     ///
     /// `mark` is that of a cleanup in the frame's place (`Process::cleanup_mark`), taken while the
     /// frames above were there. The exit of an operation keeps it where the body around is ending, by a
@@ -1560,19 +1562,14 @@ impl Interpreter {
             FrameKind::Native(NativeKind::StructuredJoin { scope, .. }) => (scope, true),
             _ => return,
         };
-        let request = match transfer {
-            ExitTransfer::Pending(Pending::Terminate(Termination::Cancelled)) => {
-                Some(CancelSource::Body { cancelled: true })
-            }
-            // The invoker's exit cancels the operation and nothing else, as an owner its scope.
-            _ if operation => Some(CancelSource::Scope),
-            ExitTransfer::Pending(Pending::Terminate(Termination::Unhandled(_))) => {
-                Some(CancelSource::Body {
-                    cancelled: process.is_cancelling(),
-                })
-            }
-            _ => None,
-        };
+        let ending = matches!(transfer, ExitTransfer::Pending(Pending::Terminate(_)));
+        debug_assert!(
+            !ending
+                || (self.ledger)
+                    .with_scope(scope, |r| r.is_cancelled() || r.recorded.is_some())
+                    .unwrap_or(true),
+            "a body ends whose children nobody has asked: {transfer:?}"
+        );
         let accepts = process.cancel.mask_depth == 0;
         process.cancel.mask_depth += 1;
         process.frames[index].kind = FrameKind::Native(NativeKind::ScopeExit {
@@ -1584,8 +1581,9 @@ impl Interpreter {
         } else {
             Marker::RuntimeCleanup
         };
-        if let Some(source) = request {
-            self.cancel_structured(scope, source);
+        // The invoker's exit cancels the operation and nothing else, as an owner its scope.
+        if operation && !ending {
+            self.cancel_structured(scope, CancelSource::Scope);
         }
         // §19.12.10: a task scope's channel closes with its body, an operation's when it settles. An
         // invocation that reaches its offer point meanwhile finds the channel open and its request
@@ -1597,13 +1595,12 @@ impl Interpreter {
         self.ledger.close_scope(scope);
     }
 
-    /// A failure that nobody has handled unwinds from the top of the stack and ends the body of the
-    /// first task scope that it leaves. The cancellation of the scope's unfinished children is
-    /// requested here, before the first cleanup of the body: one may wait for a child to end. The
-    /// scopes around it are not asked yet, for a handler between may take the `ScopeFailure` (§10.8;
-    /// E.6). A collection or a reduction on the way, whose offer the handler that fails has handled, is
-    /// left for certain, and its exit asks its children, so they are asked here too (§19.12.9; J.3).
-    /// Asked again before each of the body's cleanups, which changes nothing.
+    /// A failure that nobody has handled begins to unwind from the top of the stack and ends the body
+    /// of the first task scope that it leaves. The cancellation of the scope's unfinished children is
+    /// requested here, before anything on the way runs that may wait for one to end. The scopes around
+    /// it are not asked, for a handler between may take the `ScopeFailure` (§10.8; E.6). Every collection
+    /// and reduction on the way, whose offer a handler that is left has handled, is left for certain, and
+    /// its invocations are asked as well (§19.12.9; J.3).
     pub(crate) fn cancel_failing_body(&self, process: &Process) {
         for frame in process.frames.iter().rev() {
             match frame.kind {

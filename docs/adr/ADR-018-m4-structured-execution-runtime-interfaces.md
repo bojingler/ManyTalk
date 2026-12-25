@@ -884,10 +884,19 @@ unwinds first. A handler of a body can open a scope and forward its exception fr
 inner one, whose `ScopeFailure` the outer body may take. The outer scope's children were then cancelled
 although its body went on, and the inner scope's were not asked before the inner body's cleanups ran. Nor
 were those of a scope whose body ends by an exception that is no `Error` and that nobody handles, whose
-search passes the boundary; a cleanup that waited for such a child waited for ever. Now the unwinder asks,
-before each cleanup that an unhandled failure runs, for the next scope whose body it leaves
-(`Interpreter::cancel_failing_body`), and an exit frame that it reaches without a cleanup asks for
-itself, as before. For an `Error` that the body signals this is the same step as before.
+search passes the boundary; a cleanup that waited for such a child waited for ever.
+
+Now the failure asks in one place, where its unwinding begins (`Interpreter::begin_failure`): nobody has
+handled the signal, its offer point is over, and the process goes on with `Termination::Unhandled`. An `Error`
+comes there from its search, which has met the scope's boundary (`end_signal`), every other exception from
+its default action (`end_unhandled`). The next scope that the failure leaves is asked, and the operations
+before it (`Interpreter::cancel_failing_body`), whatever the unwinding meets first: a cleanup, the exit of an
+operation in whose handler the body has failed (ADR-041 J.3), the scope's own exit. Each of them may wait for a
+child: an operation's exit for an invocation, and that one's cleanup for a child of the scope around. So neither
+the unwinder nor the exit frame of a scope asks on the way; a debug assertion at the exit says that somebody
+has. What leaves a transaction is another signal outside it (§18.2), and begins there if nobody takes it. An
+offer that waits asks nobody. An operation that is left by a return, a `retry` or a restart asks at its exit,
+since a cleanup can still choose another way.
 
 The owner's cancellation differs in one point: nobody can stop it, so it ends the body of every scope that the
 owner is in. Where it is accepted, at a cancellation point or by a join, the unfinished children of all of

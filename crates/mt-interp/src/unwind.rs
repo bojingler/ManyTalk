@@ -284,13 +284,6 @@ impl Interpreter {
             return Step::Continue;
         }
         if let Some(i) = cleanup {
-            // §10.8 (ADR-018 E.6): a failure ends the body of the scope that it leaves first, and that
-            // one's children are asked to end before the body's cleanups run.
-            if boundary.is_some()
-                && matches!(pending, Pending::Terminate(Termination::Unhandled(_)))
-            {
-                self.cancel_failing_body(process);
-            }
             let location = process.arm_cleanup(i, pending, self.nil, context::NAMED_SLOTS);
             let block = match self.read_location(heap, process, location) {
                 Ok(b) => b,
@@ -1751,10 +1744,20 @@ impl Interpreter {
                 if exception == failed.exception)
         };
         if process.frames.last().is_some_and(searching) {
-            let failure = Termination::Unhandled(failed);
-            return self.unwind(heap, process, Pending::Terminate(failure));
+            let failure = self.begin_failure(process, failed);
+            return self.unwind(heap, process, failure);
         }
         self.end_unhandled(heap, process, failed)
+    }
+
+    /// A failure begins to unwind: nobody has handled `failed`, and its offer point is over. That is
+    /// where the body fails that it ends, of a task scope or of the process (§10.8, §5.4), whatever the
+    /// unwinding meets first: a cleanup, the exit of an operation or the scope's own. So the children
+    /// are asked to end here, and nowhere on the way. A failure that takes the place of this one is a
+    /// signal of its own and comes here in its turn. Answers the transfer.
+    fn begin_failure(&self, process: &Process, failed: Failed) -> Pending {
+        self.cancel_failing_body(process);
+        Pending::Terminate(Termination::Unhandled(failed))
     }
 
     /// Reports the unhandled exception through the host and terminates the process after its cleanups
@@ -1778,7 +1781,7 @@ impl Interpreter {
             offer: self.scratch[mark + 1],
         };
         self.scratch.truncate(mark);
-        let pending = Pending::Terminate(Termination::Unhandled(failed));
+        let pending = self.begin_failure(process, failed);
         if std::mem::take(&mut self.yield_requested) {
             // §16.8.2: a transaction runs alone since the report. The unwinding, which may return
             // grants, begins with the process's next step.

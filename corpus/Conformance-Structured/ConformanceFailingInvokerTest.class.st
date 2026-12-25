@@ -215,3 +215,158 @@ ConformanceFailingInvokerTest >> testAFailureInTheCancellationsPlaceThroughTheOp
 	self assert: #ZeroDivide equals: failure causes first className.
 	self assert: #(#cleanedUp) asArray equals: (self entriesOf: log)
 ]
+
+{ #category : #fixtures }
+ConformanceFailingInvokerTest class >> twoFlags [
+	^ { SharedStorage size: 1 initial: 0. SharedStorage size: 1 initial: 0 } asReadOnlyCopy
+]
+
+{ #category : #fixtures }
+ConformanceFailingInvokerTest class >> invocation: isAsking flags: flags seeing: seen log: aLog failing: aBoolean [
+	"One of two: it asks once the other has begun, or it is the other and runs until it is cancelled, between its
+	two flags. Its cleanup block tells in aLog which of the flags seen are set within many turns, and then fails
+	if aBoolean."
+	isAsking ifTrue: [
+		self waitForFlag: (flags at: 1).
+		^ [ Error signal: 'asking' ] withRestart: #skip offering: #() do: [ 0 ] ].
+	^ [ (flags at: 1) at: 1 put: 1. self spinUntilCancelled ] ensure: [
+		(flags at: 2) at: 1 put: 1.
+		seen do: [ :each | self logEntry: (ConformanceOfferEndingTest sees: each) in: aLog ].
+		aBoolean ifTrue: [ KeyNotFound signal ] ]
+]
+
+{ #category : #fixtures }
+ConformanceFailingInvokerTest class >> run: anOperation flags: flags seeing: seen log: aLog failing: aBoolean [
+	| plan |
+	plan := CapturePlan supervised.
+	anOperation == #reduction ifTrue: [ ^ #(1 2 3)
+		parallelReduceFixed: [ :left :right |
+			self invocation: left = 0 flags: flags seeing: seen log: aLog failing: aBoolean ]
+		initial: 0
+		under: plan ].
+	anOperation == #transfers ifTrue: [ ^ #(0 1)
+		parallelCollectTransfer: [ :each |
+			self invocation: each = 0 flags: flags seeing: seen log: aLog failing: aBoolean ]
+		under: plan ].
+	^ #(0 1)
+		parallelCollect: [ :each |
+			self invocation: each = 0 flags: flags seeing: seen log: aLog failing: aBoolean ]
+		under: plan
+]
+
+{ #category : #fixtures }
+ConformanceFailingInvokerTest class >> failInTheHandlerOf: anOperation by: aWay nested: isNested failing: aBoolean log: aLog child: childLog [
+	"The body of a scope with a running child. The invoker of the operation fails in the handler of its offer,
+	which has no cleanup block but with #errorWithCleanup. The operation's other invocation looks whether the scope's child ends. With
+	isNested all that is in the handler of another collection's offer, and the invocation looks for the other
+	one of that as well. The child would give up after many turns, and childLog says so."
+	^ TaskScope run: [ :scope | | child around |
+		child := self twoFlags.
+		around := self twoFlags.
+		scope fork: [
+			[ (child at: 1) at: 1 put: 1.
+			60000 timesRepeat: [ Processor yield ].
+			self logEntry: #gaveUp in: childLog ] ensure: [ (child at: 2) at: 1 put: 1 ] ].
+		self waitForFlag: (child at: 1).
+		isNested
+			ifFalse: [ self failInTheHandlerOf: anOperation by: aWay seeing: { child at: 2 } failing: aBoolean log: aLog ]
+			ifTrue: [
+				[ self run: #collection flags: around seeing: #() log: aLog failing: false ]
+					on: RestartOffered
+					do: [ :offered | self
+						failInTheHandlerOf: anOperation
+						by: aWay
+						seeing: { child at: 2. around at: 2 }
+						failing: aBoolean
+						log: aLog ] ] ]
+]
+
+{ #category : #fixtures }
+ConformanceFailingInvokerTest class >> failInTheHandlerOf: anOperation by: aWay seeing: seen failing: aBoolean log: aLog [
+	^ [ self run: anOperation flags: self twoFlags seeing: seen asReadOnlyCopy log: aLog failing: aBoolean ]
+		on: RestartOffered
+		do: [ :offered |
+			aWay == #noError ifTrue: [ TestFailure new signal ].
+			aWay == #errorWithCleanup ifTrue: [ [ ZeroDivide signal ] ensure: [ nil ] ].
+			ZeroDivide signal ]
+]
+
+{ #category : #tests }
+ConformanceFailingInvokerTest >> testEverythingThatTheFailureLeavesIsAskedAsItBegins [
+	"§10.8: 'A body failure ... requests cancellation of unfinished children', as the unwinding begins and
+	whatever it meets first. Here that is the exit of an operation, which waits for an invocation, and that one
+	for a child of the scope, or for an invocation of the operation around."
+	#(#collection #reduction #transfers) do: [ :operation |
+		#(#error #noError #errorWithCleanup) do: [ :way |
+			#(false true) do: [ :nested | | log childLog outcome |
+				log := self newLog.
+				childLog := self newLog.
+				outcome := [ ConformanceFailingInvokerTest
+					failInTheHandlerOf: operation by: way nested: nested failing: false log: log child: childLog ]
+						future awaitOutcome.
+				self assert: #ScopeFailure equals: outcome failureDescription className.
+				self
+					assert: (nested ifTrue: [ #(true true) ] ifFalse: [ #(true) ]) asArray
+					equals: (self entriesOf: log).
+				self assert: 0 equals: (childLog at: 1) ] ] ]
+]
+
+{ #category : #tests }
+ConformanceFailingInvokerTest >> testTheScopeAroundTheFailingOneIsNotAsked [
+	"A handler between the two scopes takes the ScopeFailure, and the outer body goes on with its child."
+	| log childLog |
+	log := self newLog.
+	childLog := self newLog.
+	self assert: #(#taken false 42) asArray equals: (TaskScope run: [ :outer | | go child taken |
+		go := self newFlag.
+		child := outer fork: [ ConformanceFailingInvokerTest waitForFlag: go. 42 ].
+		taken := [ self class
+			failInTheHandlerOf: #collection by: #error nested: true failing: true log: log child: childLog ]
+				on: ScopeFailure
+				do: [ :e | e return: #taken ].
+		go at: 1 put: 1.
+		{ taken. outer isCancelled. child value } ]).
+	self assert: #(true true) asArray equals: (self entriesOf: log).
+	self assert: 0 equals: (childLog at: 1)
+]
+
+{ #category : #tests }
+ConformanceFailingInvokerTest >> testAnAnswerForTheOperationsFailureFindsTheChildrenAsked [
+	"The failure of an invocation takes the place of the invoker's and has an offer point of its own in the
+	body, which has failed before (§10.8, §19.12.4). The supervisor chooses a restart around the scope for it,
+	and the children have been asked all the same."
+	| log childLog task var offer |
+	log := self newLog.
+	childLog := self newLog.
+	task := Task executeSupervised: [
+		[ ConformanceFailingInvokerTest
+			failInTheHandlerOf: #collection by: #error nested: false failing: true log: log child: childLog ]
+				withRestart: #outside offering: #() do: [ #outside ] ].
+	offer := task awaitOutcomeOrOffer.
+	self assert: #ZeroDivide equals: offer description summary className.
+	offer decline.
+	offer := task awaitOutcomeOrOffer.
+	self assert: #CollectionFailure equals: offer description summary className.
+	offer answer: #outside.
+	self assert: #outside equals: task awaitOutcome value.
+	self assert: #(true) asArray equals: (self entriesOf: log).
+	self assert: 0 equals: (childLog at: 1)
+]
+
+{ #category : #tests }
+ConformanceFailingInvokerTest >> testAPlanOfAnOuterScopeForTheOperationsFailureFindsThemAskedToo [
+	"The same where the plan of a scope around chooses that restart (§19.12.4): its entry is for the operation's
+	failure alone. The outer body goes on, its own scope not cancelled."
+	| log childLog |
+	log := self newLog.
+	childLog := self newLog.
+	self assert: #(#around false) asArray equals: (TaskScope
+		run: [ :outer | | chosen |
+			chosen := [ self class
+				failInTheHandlerOf: #collection by: #error nested: false failing: true log: log child: childLog ]
+					withRestart: #around offering: #() do: [ #around ].
+			{ chosen. outer isCancelled } ]
+		answering: (AnswerPlan on: CollectionFailure choose: #around with: #())).
+	self assert: #(true) asArray equals: (self entriesOf: log).
+	self assert: 0 equals: (childLog at: 1)
+]

@@ -788,10 +788,10 @@ records (`ScopeRecord::observed_acceptance`), a failure excepted.
 
 - the unwinder stops there as at an `ensure:` (`structured::innermost_boundary`);
 - handler search for an `Error` stops at its `ScopeBoundary` marker;
-- the unfinished children are asked to end before a cleanup of the body runs: by a failure, those of the
-  scope that the unwinding meets next (`Interpreter::cancel_failing_body`), by the owner's accepted
+- the unfinished children are asked to end where the end of the body begins, before anything unwinds: by a
+  failure, those of the next scope that it leaves (`Interpreter::begin_failure`), by the owner's accepted
   cancellation, those of every scope it is in (`Interpreter::cancel_bodies_above`); so are the invocations of
-  an operation, where either begins in the handler of its offer;
+  every operation on the way, where either begins in the handler of an offer;
 - the frame's exit protocol settles the children and completes, replaces or delivers the transfer
   by §10.8.
 
