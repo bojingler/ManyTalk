@@ -782,7 +782,7 @@ The branch of a class is fixed when the class is established, and no instance ch
 | Immutable byte sequences | The byte-sequence domain | A sequence of bytes |
 | Numbers | The baseline numeric domain (§1.8.4) | As defined there |
 
-A literal for a number, a character, a symbol, a string, or a byte sequence denotes a value of this table, and so do `nil`, `true`, and `false`. An array literal denotes a value as well, of a domain of its own (“Array literals”, below).
+A literal for a number, a character, a symbol, a string, or a byte sequence denotes a value of this table, and so do `nil`, `true`, and `false`. An array literal denotes a value as well, of a domain of its own (“Array literals”, below). An integer literal may carry an exponent, a power of its radix. Its magnitude is at most an implementation-defined bound of at least 1000; a literal with a greater one is refused.
 
 The runtime establishes the value descriptors of these classes (§1.2). They are not declared through §1.7, and an application can neither redeclare them nor add fields to them or members to their domains (§1.8.1, §1.10).
 

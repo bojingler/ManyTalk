@@ -87,6 +87,26 @@ ScannerTest >> testNumbers [
 ]
 
 { #category : #tests }
+ScannerTest >> testAnIntegersExponentHasALimit [
+	"§1.11: a literal's text is short, and its value is exact. The limit is the exponent's magnitude,
+	whatever the radix and the digits; a Float needs none, and a computed Integer has none."
+	| zeros |
+	self assert: (NumberParts parse: '1e10000') integerValue equals: (10 raisedTo: 10000).
+	self assert: (NumberParts parse: '2r1e4096') integerValue equals: (2 raisedTo: 4096).
+	#('1e10001' '0e10001' '2r1e2147483647' '-7d99999') do: [ :text |
+		self assertError: text contains: 'at most 10000'.
+		self assert: (NumberParts parse: text) isNil.
+		self assert: text asNumber isNil.
+		self should: [ Number readFrom: text ] raise: InvalidArgument ].
+	zeros := String new: 10001 withAll: $0.
+	self assert: (NumberParts parse: '1' , zeros , 'e-10000') integerValue equals: 10.
+	self assertError: '1' , zeros , 'e-10001' contains: 'at most 10000'.
+	self assert: '1.0e10001' asNumber equals: Float infinity.
+	self assert: '1e-10001' asNumber equals: 0.0.
+	self assert: (10 raisedTo: 10001) equals: (10 raisedTo: 10000) * 10
+]
+
+{ #category : #tests }
 ScannerTest >> testNumberPartsValues [
 	| parts scaled |
 	parts := NumberParts parse: '16rFF'.

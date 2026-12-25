@@ -9627,3 +9627,24 @@ abort, a retry or a discarded layer took the value back. Two points change.
 A read of a bound variable does what it did. The first read is evaluated by a primitive now and no
 longer by a plain send, so it is a barrier for Level 0. Tests: `ConformanceProcessLocalTest`
 (F-34.3-491 to -501).
+
+## Amendment (the exponent of an integer literal, 2026-12-25)
+
+§1.11 gives the exponent of an integer literal a bound. ManyTalk takes 10 000, for its magnitude
+(`mt_syntax::lexer::MAX_INTEGER_EXPONENT`, `NumberParts class >> maxIntegerExponent`). An Integer is
+exact, so `1e2147483647`, twelve characters, named a number of two billion digits: 890 MB, and more
+work than anybody waits for. Both lexers refuse a greater one with `exponent too large (at most 10000
+in an Integer)`, before any power is computed. So a method and a doit get their `CompilationError`,
+`Number readFrom:` signals `InvalidArgument`, and `asNumber` answers nil.
+
+- **Why not 1000**, the scale's bound and the least that §1.11 allows: the exponent counts in the
+  literal's radix, so `2r1e4096` is 2⁴⁰⁹⁶, a number that programs write. With 10 000 the slowest way to
+  read a literal, one multiplication by the radix after the other, takes some ten million steps.
+- **A Float literal has none.** Beyond the range it is infinity or 0, and no power is computed for it
+  (ADR-008). An integer mantissa with a negative exponent that leaves a remainder is such a literal:
+  `1e-20000` is 0.0.
+- **A computed Integer has none** (§1.8.4): `10 raisedTo: 50000` answers what it did. JSON's numbers are
+  Floats where they have an exponent.
+
+Tests: `an_integer_literals_exponent_has_a_limit` in `mt-syntax`, `ScannerTest >>
+testAnIntegersExponentHasALimit`.

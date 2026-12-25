@@ -2,7 +2,7 @@
 the literal's text, whether it is negative (a leading - or a - after r), its radix (2 to 36, 10
 unless written with r), the integer digits, the digits after the point when there are any, the
 exponent when written (a power of the radix applied to the mantissa, 2r1.1e2 = 6.0, read after e, d
-or q) and the scale when an s suffix is present (its explicit digits, or the number of fraction
+or q; in an Integer 10000 at most, maxIntegerExponent) and the scale when an s suffix is present (its explicit digits, or the number of fraction
 digits when omitted: 1.5s2, 1.25s, 3s). end is the byte offset after the literal in the source the
 parts were scanned from.
 
@@ -48,7 +48,7 @@ NumberParts class >> scanBytes: aByteArray from: anOffset ifInvalid: aBlock [
 	optional - followed by a digit) as NumberParts::scan does, and answer the parts with the end
 	offset; on a malformed literal answer the value of aBlock with the lexer's message and the
 	error's start and end offsets."
-	| intStart var pos var negative var radix var integerDigits var fractionDigits var exponent var scale |
+	| intStart var pos var negative var radix var integerDigits var fractionDigits var exponent var scale parts |
 	pos := anOffset.
 	negative := (self byte: pos of: aByteArray) = 45.
 	negative ifTrue: [ pos := pos + 1 ].
@@ -101,7 +101,7 @@ NumberParts class >> scanBytes: aByteArray from: anOffset ifInvalid: aBlock [
 				(Scanner isLetterAt: digitsStart inBytes: aByteArray) ifFalse: [
 					scale := fractionDigits isNil ifTrue: [ 0 ] ifFalse: [ fractionDigits size ].
 					pos := digitsStart ] ] ].
-	^ self basicNew
+	parts := self basicNew
 		setText: (aByteArray decodeUtf8From: anOffset + 1 to: pos)
 			negative: negative
 			radix: radix
@@ -110,7 +110,22 @@ NumberParts class >> scanBytes: aByteArray from: anOffset ifInvalid: aBlock [
 			exponent: exponent
 			scale: scale
 			end: pos;
-		complete
+		complete.
+	(exponent notNil and: [ exponent abs > self maxIntegerExponent and: [ parts kind == #integer ] ]) ifTrue: [
+		^ aBlock
+			value: 'exponent too large (at most ' , self maxIntegerExponent printString , ' in an Integer)'
+			value: anOffset
+			value: pos ].
+	^ parts
+]
+
+{ #category : #scanning }
+NumberParts class >> maxIntegerExponent [
+	"The greatest magnitude of an integer literal's exponent (§1.11, which asks for 1000 at least;
+	mt_syntax::lexer::MAX_INTEGER_EXPONENT). The value is exact, so a short text could name a number
+	of two billion digits. The exponent counts in the literal's radix: 2r1e4096 is 2 raisedTo: 4096.
+	A computed Integer has no such limit."
+	^ 10000
 ]
 
 { #category : #scanning }

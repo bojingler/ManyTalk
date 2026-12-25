@@ -167,6 +167,12 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
 ### Changed
 
 - **0.9.3 accepted** (D218) and released; the roadmap moves to 0.10.0.
+- **The exponent of an Integer literal is 10,000 at most** (§1.11). `1e2147483647` names a number of two
+  billion digits, and whoever read it, a compiler or `asNumber` on a text from outside, was busy
+  practically without end; 0.9.3 named this as a known limit. A greater exponent is refused now: a
+  `CompilationError` in source text, `InvalidArgument` from `Number readFrom:`, nil from `asNumber`.
+  It counts in the literal's radix, so `2r1e4096` is 2 to the power of 4096. A Float literal and a
+  computed number have no such limit: in place of `1e20000` write `10 raisedTo: 20000`.
 - **A cancellation may end a transaction between two of its attempts** (§8.4; F-34.3-688). The text
   spoke of the new attempt alone. ManyTalk does as before: a request that was made while a cleanup block
   of the discarded attempt ran is delivered once that attempt is undone, and no further attempt begins.
@@ -697,10 +703,6 @@ In 0.9.3 and before too:
   change journal or to a file under a sources root: if one comes while such a call hangs, every process
   stands still until the call returns. Ordinary network traffic, accepting, reading and writing, holds up
   no worker and no collection.
-- **An Integer written with an exponent of many millions still keeps the process that reads it busy
-  practically without end**: `1e2147483647` in source text, in `Compiler evaluate:`, `asNumber` or
-  `Number readFrom:`. Its value is exact, so all its digits are computed. Check a text from outside
-  before you make it a number.
 
 ## [0.9.3] - 2026-12-25
 
