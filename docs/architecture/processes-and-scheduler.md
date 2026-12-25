@@ -213,7 +213,8 @@ A transaction that conflicts keep discarding first holds back those who cause it
   that is not of its family is set aside (`Scheduler::put_aside`). A foreign run ends with its quantum.
 - **The beginning.** The transaction begins its attempt when every other worker rests or is *away*
   (`Scheduler::others_rest`): in a call of the host that may wait in the operating system
-  (`progress::Away`). A worker that comes back while the pause stands counts as away on until its run
+  (`progress::Away`). The same calls mark it as stalled for the others' steals (above). A worker that
+  comes back while the pause stands counts as away on until its run
   ends, which it does before its process's next instruction. A process that ended fatally, whose report
   was the call, settles at once, and the worker counts as running for that (`Scheduler::run_on`); a
   driver that ran it looks again before it starts another position (`Executor::starts_another`).

@@ -1083,7 +1083,7 @@ fn host_arguments(
 /// handed over as a copy read through the mode ([`host_arguments`]). Every one of them may wait —
 /// for the disk, or for a free thread of the service pool, which even the clock's go through —, and
 /// a stop waits for it; what is queued behind the process runs on other workers meanwhile
-/// (`Scheduler::mark_stalled`, §27.2).
+/// (`Interpreter::in_operating_system`, §27.2).
 pub fn host_operation(
     interp: &mut Interpreter,
     heap: &mut Heap,
@@ -1099,16 +1099,12 @@ pub fn host_operation(
     let args = host_arguments(interp, heap, process, call)?;
     let name = call.name;
     let caller = host_caller(interp, process);
-    let sched = std::sync::Arc::clone(&interp.sched);
-    let result = {
-        let _stalled = sched.mark_stalled();
-        interp.in_operating_system(|interp| {
-            with_host(interp, heap, process, |host, heap, roots| {
-                host.caller(caller);
-                host.net_operation(heap, roots, name, &args)
-            })
+    let result = interp.in_operating_system(|interp| {
+        with_host(interp, heap, process, |host, heap, roots| {
+            host.caller(caller);
+            host.net_operation(heap, roots, name, &args)
         })
-    };
+    });
     Ok(match result {
         Ok(v) => interp.answer_after_a_call(process, call, v),
         // The method's body begins with a push, after which the loop looks for a requested yield.

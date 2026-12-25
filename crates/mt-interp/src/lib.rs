@@ -2283,7 +2283,7 @@ impl Interpreter {
     /// (`Scheduler::publish_parked`): a wait outlasts rounds, and a collection moves the object
     /// before a later round would read it, so the diagnostics list the process without a name.
     /// The processes queued behind this one on the worker run on the pool's other workers meanwhile
-    /// (`Scheduler::mark_stalled`, §27.2).
+    /// ([`in_operating_system`](Self::in_operating_system), §27.2).
     pub(crate) fn in_host<T>(
         &mut self,
         heap: &mut Heap,
@@ -2313,8 +2313,6 @@ impl Interpreter {
                 self.1.trace(visit, visitor);
             }
         }
-        let sched = Arc::clone(&self.sched);
-        let _stalled = sched.mark_stalled();
         self.in_operating_system(|interp| {
             let mut host = std::mem::replace(
                 &mut interp.host,

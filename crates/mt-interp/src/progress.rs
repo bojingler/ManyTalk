@@ -44,9 +44,9 @@ use crate::{Interpreter, PrimResult, Step};
 /// likes: it counts as running nothing for a transaction that wants to run alone.
 ///
 /// Dropped without it, by a call that panics, it lets go: the worker counts as before.
-pub(crate) struct Away {
-    sched: Arc<Scheduler>,
-    precedence: Arc<Precedence>,
+struct Away<'a> {
+    sched: &'a Scheduler,
+    precedence: &'a Precedence,
     worker: WorkerId,
     /// Whether it was in a run.
     ran: bool,
@@ -54,14 +54,14 @@ pub(crate) struct Away {
     settled: bool,
 }
 
-impl Away {
-    /// From here on until [`back`](Self::back).
-    pub(crate) fn new(interp: &Interpreter) -> Away {
+impl<'a> Away<'a> {
+    /// `worker` is, from here on until [`back`](Self::back).
+    fn new(sched: &'a Scheduler, precedence: &'a Precedence, worker: WorkerId) -> Away<'a> {
         Away {
-            ran: interp.sched.go_away(interp.worker),
-            sched: Arc::clone(&interp.sched),
-            precedence: Arc::clone(interp.authority.precedence()),
-            worker: interp.worker,
+            ran: sched.go_away(worker),
+            sched,
+            precedence,
+            worker,
             settled: false,
         }
     }
@@ -69,7 +69,7 @@ impl Away {
     /// The call has returned. Whether the worker may go on with its process: `false` while a
     /// transaction runs alone; the worker then stays away until its run ends, which it does before
     /// the process's next instruction.
-    pub(crate) fn back(mut self) -> bool {
+    fn back(mut self) -> bool {
         self.settled = true;
         self.sched.come_back(self.worker, self.ran);
         // The worker's word first and the state then, each in the one order: the transaction, which
@@ -82,7 +82,7 @@ impl Away {
     }
 }
 
-impl Drop for Away {
+impl Drop for Away<'_> {
     fn drop(&mut self) {
         if !self.settled {
             self.sched.come_back(self.worker, self.ran);
@@ -98,12 +98,21 @@ impl Interpreter {
     /// [`answer_after_a_call`](Self::answer_after_a_call), since a send that follows a send does not
     /// look for the request.
     ///
+    /// What is queued behind the process runs on other workers during the call
+    /// (`Scheduler::mark_stalled`, §27.2), and no longer: the mark ends with it, also where the worker
+    /// stays away.
+    ///
     /// It does not wait for the end of the pause here: the caller may be of that transaction's
     /// family, and only the executor can tell. No code of an attempt calls the host, but a process
     /// that ends fatally reports that before its attempt is undone (`Executor::settle`).
     pub(crate) fn in_operating_system<T>(&mut self, call: impl FnOnce(&mut Interpreter) -> T) -> T {
-        let away = Away::new(self);
-        let answer = call(self);
+        let sched = Arc::clone(&self.sched);
+        let precedence = Arc::clone(self.authority.precedence());
+        let away = Away::new(&sched, &precedence, self.worker);
+        let answer = {
+            let _stalled = sched.mark_stalled();
+            call(self)
+        };
         if !away.back() {
             self.yield_requested = true;
         }

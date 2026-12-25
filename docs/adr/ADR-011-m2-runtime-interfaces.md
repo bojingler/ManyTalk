@@ -2229,7 +2229,8 @@ it. Filtering by affected principal is not done.
   allocate through the heap in the same call —, and the executor's four reports of an internal
   error (an invocation, a reduction step or a turn's end that could not run).
   What is queued behind the calling process runs on other workers meanwhile, in both groups (0.10.0;
-  the amendment "A host call and the queue behind its caller").
+  the amendment "A host call and the queue behind its caller"), and a transaction that runs alone does
+  not wait for either (`Interpreter::in_operating_system`, which all of them go through).
 - *Migration and parking.* Migration is the `Box<Process>` move through the slot; any worker may
   run any process of its pool. `park()` releases the worker. A worker without work idles in
   `Heap::idle` (roots lent, slot `IDLE`) on the scheduler's condition variable, in 2 ms slices
@@ -4879,7 +4880,11 @@ of work takes half as before.
 of `host_operation`: `fileAppend`, the `sources…` and `journal…` calls, the synchronous net calls, which
 listen, close and shut down, and the clock and the entropy too, since each of them waits for a free thread
 of the service pool. `netAccept`, `netRead`, `netWrite`, `fileRead` and `fileWrite` park their process and
-keep no worker, but for a `fileWrite` under a sources root, which takes this path as well. Not the
+keep no worker, but for a `fileWrite` under a sources root, which takes this path as well. And the
+executor's four reports of an internal error. One function takes the guard for all of them,
+`Interpreter::in_operating_system`, which also tells a transaction that runs alone that the worker is
+away (the amendment on the wait kind `#precedence`). The mark ends with the call, also where the worker
+stays away because such a transaction runs by then. Not the
 compiler and the class definitions: they compute, as a long primitive does. No host call is made within
 another (`in_host` leaves the interpreter without a host, and a host has no interpreter); if one were,
 the inner guard would leave the mark to the outer.
@@ -4931,8 +4936,7 @@ out of work:
   compilation. A look into other deques whether marked or not would cure it; its price has to be
   measured first;
 - a call in a pool of one worker, or one whose workers are all in such calls;
-- the host's own work on worker 0's thread between two slices of `serve` and `mcp`, and the four reports
-  of an internal error named under "A host call that waits".
+- the host's own work on worker 0's thread between two slices of `serve` and `mcp`.
 
 And a collection waits for every call of `host_operation`. From the next collection on all processes stand
 still until such a call returns, those behind the caller among them, whatever the mark says. The calls of

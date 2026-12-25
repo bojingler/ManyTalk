@@ -5618,7 +5618,9 @@ settlement returns grants, which changes versions, and can discard an attempt. T
   before it starts another position (`Executor::starts_another`).
 
 *A fatal end of its own.* A process of the family that ends fatally ends the pause before the report:
-the report waits for its reader, who may be held back.
+the report waits for its reader, who may be held back. Whom the pause had set aside is queued on that
+very worker, and the others take it over during the call (`Scheduler::mark_stalled`; ADR-011's amendment
+"A host call and the queue behind its caller").
 
 **When a pause ends:**
 
