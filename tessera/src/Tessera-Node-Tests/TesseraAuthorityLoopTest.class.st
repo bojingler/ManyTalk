@@ -69,7 +69,7 @@ TesseraAuthorityLoopTest >> tearDown [
 
 { #category : #tests }
 TesseraAuthorityLoopTest >> testACrashKeepsWhatWasRecorded [
-	"The authority's process ends and starts again over the same journal (L3361): nobody is answered while it is down; afterwards the sessions it issued are replayed, so that the next is a new one, and a grant it recorded is answered again to its request's repeat (L1714)."
+	"The authority's process ends and starts again over the same journal (L3362): nobody is answered while it is down; afterwards the sessions it issued are replayed, so that the next is a new one, and a grant it recorded is answered again to its request's repeat (L1714)."
 	| facts first request granted |
 	facts := (self clientAs: 'alice') facts.
 	first := (TesseraStatement fromSigned: ((self clientAs: 'alice') sessionFor: 'alice')) body first.
@@ -162,7 +162,7 @@ TesseraAuthorityLoopTest >> testEverySessionIsANewOne [
 
 { #category : #tests }
 TesseraAuthorityLoopTest >> testRequestsThatArriveTogetherAreGrantedInOneTransition [
-	"Three voters' requests, each on its own channel, that one pass of the loop finds: one transition grants all three (L3359: at most 3 a transition), each answered on its channel. The loop is this test's own, passed by hand, so that the pass comes once all three wait."
+	"Three voters' requests, each on its own channel, that one pass of the loop finds: one transition grants all three (L3360: at most 3 a transition), each answered on its channel. The loop is this test's own, passed by hand, so that the pass comes once all three wait."
 	| authority loop port voters links facts answers |
 	authority := TesseraTestDeployment authorityOf: 'tessera-loop' leaseMillis: 4000 homes: 1.
 	loop := TesseraAuthorityLoop authority: authority home: 1 inbox: nil connections: (TesseraConnections trust: authority trust).

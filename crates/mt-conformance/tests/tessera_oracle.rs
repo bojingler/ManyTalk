@@ -308,7 +308,7 @@ accept! {
     v12_equal_times: "a-v12-equal-times.jsonl",
     v12_attempt_by_lookup: "a-v12-attempt-by-lookup.jsonl",
     v12_loss_unknown_to_the_sender: "a-v12-loss-unknown-to-the-sender.jsonl",
-    // Version 12's requests of `shop-2` (the format; Appendix A L3329), and the objects of a price
+    // Version 12's requests of `shop-2` (the format; Appendix A L3330), and the objects of a price
     // list, `c` through version 11 and `c + 1` from version 12.
     v12_count_of: "a-v12-count-of.jsonl",
     v12_sixteen_effects: "a-v12-sixteen-effects.jsonl",
@@ -499,7 +499,7 @@ reject! {
     // under which nothing is published named; an object named twice, and out of order; a version
     // that differs with no change between; a sale that reads the count naming nothing; shop-2's
     // labelOf: not naming its own blob; and LimitExceeded(dependencySet) at a home of one object
-    // (Appendix A L3325, §2.5 row 1).
+    // (Appendix A L3326, §2.5 row 1).
     v5_changed_not_a_dependency: "r-v5-changed-not-a-dependency.jsonl" => Dependencies at 4,
     v5_dependency_it_publishes: "r-v5-dependency-it-publishes.jsonl" => Dependencies at 4,
     v5_dependency_of_another_home:
@@ -2576,7 +2576,7 @@ fn dependency_set_of(listed: u64, named: u64) -> (String, u64, u64) {
     (lines.join("\n") + "\n", 6, 8)
 }
 
-/// Appendix A L3325 (a dependency set of at most 10,000 objects), §7.2 L2201 (a turn with its
+/// Appendix A L3326 (a dependency set of at most 10,000 objects), §7.2 L2201 (a turn with its
 /// dependency set at its bound commits), §2.5 row 1 (a refusal names a bound the request passes):
 /// at a home that publishes 10,003 objects, a completion naming 10,000 of them is accepted, one
 /// naming 10,001 is rejected; and the refusal `LimitExceeded(dependencySet)` there is accepted,

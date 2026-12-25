@@ -76,8 +76,8 @@ hood slice, and the decisions T1 onward. What comes next is [ROADMAP.md](ROADMAP
   credential where it must not or names none where it must, and floors that a faulty issuer signs:
   the epoch lowered, a revocation withdrawn, a retired suite accepted again.
 - **The model of machine trust follows the tenth draft** (slice 7o; §6.5.3, §6.5.4, §7.10). What it
-  had left open is a rule now, with a variant that breaks it: all but one of the variants of L3215
-  to L3224, that one being a test of the port's. New are the opening of a channel at a first contact
+  had left open is a rule now, with a variant that breaks it: all but one of the variants of L3216
+  to L3225, that one being a test of the port's. New are the opening of a channel at a first contact
   and after a renewal, and that no credential serves past two rotation periods
   ([docs/checker.md](docs/checker.md)).
 - **A new secret says whether the machine keeps its key pair** (slice 7r; §6.5.3). `<machine>.prov` says
@@ -95,8 +95,10 @@ hood slice, and the decisions T1 onward. What comes next is [ROADMAP.md](ROADMAP
 - **The program for several machines asks again where an enrollment's opening was late** (slice 7r), as a
   node does by itself, and its report counts it. A network filter that judges each program was seen to hold up the
   first opening of a new `manytalk` file for 5 to 11 seconds ([deploying.md](docs/deploying.md)).
-- **TESSERA v1.6's eleventh draft** (2026-12-25), in which the administrator answers the ten findings that
-  TM7 had against the tenth. No value, encoding or edition changes; ADR-T01 lists what each finding became.
+- **TESSERA v1.6's eleventh and twelfth draft** (2026-12-25), in which the administrator answers the ten
+  findings that TM7 had against the tenth, and six against the eleventh. No value, encoding or edition
+  changes; ADR-T01 lists what each finding became. A machine whose key rotation waits should renew
+  meanwhile, as the port's does.
 - **TESSERA v1.6's tenth draft, with edition 17 of its reproducibility part and `P0-default-23`**
   (2026-12-24). The administrator agreed with TM7's nineteen findings; ADR-T01 lists what each became.
   The port sent edition 17's bytes already, so that its vectors changed in the tests alone. What the
@@ -823,7 +825,7 @@ What follows TM5's close-out, toward the slices that ROADMAP.md lists under 'Lef
   both stores: a voter that votes and then has its log corrupted keeps its vote and grants no
   second in its term; one whose record of its term and vote is corrupted is not rebuilt, and the
   other two elect and commit without it.
-- **The dependency set** (slice 5q; §1.3 L579, L580, §2.1 L920, L922, Appendix A L3325, §7.2
+- **The dependency set** (slice 5q; §1.3 L579, L580, §2.1 L920, L922, Appendix A L3326, §7.2
   L2201): a turn records its dependency set, each published object of its own home that it read,
   tested or stored into, once, in the order of their OIDs, with the version it read
   (`C(TCE(OBJ))`), as its transition's expected versions; a rejection records its set as a commit
@@ -1943,7 +1945,7 @@ in the conformance report [docs/conformance-0a.md](docs/conformance-0a.md).
   on but reports nothing beyond what was eligible before; a truncation lowers what is eligible.
   A lease holder replaces a request unanswered for a whole lease and says when it next needs to
   be woken. `TesseraLeasedRaftNodeTest` and `TesseraLeaseHolderTest` cover them.
-- **The simulated group holds leases** (TM4's slice 4f3, third step; §6.4.3, Appendix A L3359):
+- **The simulated group holds leases** (TM4's slice 4f3, third step; §6.4.3, Appendix A L3360):
   a simulated world can hold its voters' leases from an identity authority, each voter fenced by
   its own lease holder from its boot, the authority's requests, transitions and grants carried
   as events of the world, and a run's oracle checking that every validation falls under a

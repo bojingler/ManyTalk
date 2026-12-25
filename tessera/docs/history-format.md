@@ -99,7 +99,7 @@ TESSERA v1.6 §1.3 L579, §2.1 L920; and slice 5o's entry type, L915):
   prefix gave it: two dependencies on one object with no completion between them that changed it
   name the same `version`.
 - **A refusal**: `notAdmitted` with `"LimitExceeded(dependencySet)"`, a dependency set past its
-  bound of 10,000 objects (Appendix A L3325; the reason's spelling is the port's, as for the other
+  bound of 10,000 objects (Appendix A L3326; the reason's spelling is the port's, as for the other
   bounds), nothing recorded.
 - **An observation of publication** is an entry of type `publicationObservation` (TESSERA v1.6
   L915: the type `PublicationObservation`), its record `{"observation": "publication"}` as in
@@ -175,7 +175,7 @@ closed sessions to retired ranges):
   the oldest record goes first, and a record that alone passes the bound is not kept.
 - **A refusal** (TM6's slice 6e): `notAdmitted` with `"LimitExceeded(openSessions)"`, the first
   use of a session the home has not recorded while it holds as many recorded open sessions as the
-  profile allows (§1.4 L624, L1101; Appendix A L3354). It is never the answer for a recorded
+  profile allows (§1.4 L624, L1101; Appendix A L3355). It is never the answer for a recorded
   session, nor to a close, and it records nothing.
 - `"version": 8`. Everything else is version 7's. A version 7 history writes a compaction of a run
   whose range and run are one session as that session's `compact`, with its disposition, and cannot
@@ -425,8 +425,8 @@ answered `outcomeUnknown` (§1.4, rule 5: "`Unavailable(reason)` ... is not a su
   session at a home', and for a `close`, §1.5); in version 3 also `"UnstagedDependency"` (§1.2
   rules 3 and 6: a declared dependency not staged, an attempt shed early among them) and
   `"LimitExceeded(stagedBytes)"` (§1.2 rule 6: the declared dependencies do not fit the staged-byte
-  bound); in version 5 also `"LimitExceeded(dependencySet)"` (Appendix A L3325); in version 8
-  also `"LimitExceeded(openSessions)"` (§1.4 L624, L1101; Appendix A L3354: the first use of a
+  bound); in version 5 also `"LimitExceeded(dependencySet)"` (Appendix A L3326); in version 8
+  also `"LimitExceeded(openSessions)"` (§1.4 L624, L1101; Appendix A L3355: the first use of a
   session while the home holds as many recorded open sessions as the profile allows, never for a
   recorded session; TM6's slice 6e); in version 9 also `"OutboxBacklogExceeded"` (§2.4 L1030:
   an effect-producing request whose items do not fit what is left of the outbox quota, refused

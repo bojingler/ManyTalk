@@ -39,7 +39,7 @@
 //! completion's own home with the checksum `C(TCE(OBJ))` (edition 17 R0, R3) of the version its
 //! evaluation read, `[]` where it read none; an observation of publication is an entry of type
 //! `publicationObservation` (L915), and a `strictObservation` is a status lookup or a read; and
-//! `notAdmitted` may carry `"LimitExceeded(dependencySet)"` (Appendix A L3325). Versions 1 to 4
+//! `notAdmitted` may carry `"LimitExceeded(dependencySet)"` (Appendix A L3326). Versions 1 to 4
 //! know none of these. Everything else is version 4's.
 //!
 //! Version 6 (slice tessera-checker-gaps) adds the event `reservation`: every range numbered 2 or
@@ -1368,7 +1368,7 @@ fn response(r: &Json, version: u64) -> R<Response> {
                      know"
                 ));
             }
-            // Version 5's refusal for the bound of the dependency set (Appendix A L3325).
+            // Version 5's refusal for the bound of the dependency set (Appendix A L3326).
             if reason == DEPENDENCY_SET_REFUSAL && version < 5 {
                 return Err(format!(
                     "notAdmitted with {reason:?}, which version {version} of the format does not \
@@ -1501,7 +1501,7 @@ const V3_TYPE: &str = "placementControl";
 /// versions 3 and 4 write as a `strictObservation`.
 const V5_TYPE: &str = "publicationObservation";
 
-/// Version 5's refusal of a delivery whose dependency set passes its bound (Appendix A L3325),
+/// Version 5's refusal of a delivery whose dependency set passes its bound (Appendix A L3326),
 /// as the format spells it.
 pub const DEPENDENCY_SET_REFUSAL: &str = "LimitExceeded(dependencySet)";
 
