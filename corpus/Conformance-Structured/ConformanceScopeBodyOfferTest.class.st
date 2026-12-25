@@ -486,7 +486,8 @@ ConformanceScopeBodyOfferTest >> testAnErrorInTheHandlerOfAChildsOffer [
 ConformanceScopeBodyOfferTest >> testAnErrorOfTheScriptAtTheOfferPointEndsTheBody [
 	"An error at a checkpoint of the offer ends it and is not offered in its turn, as at the end of a process: the body
 	fails with it. Where a handler in the body puts a signal in its place that goes on, the body fails with its own
-	error."
+	error. Nobody observes the process before it has ended: that would decline the offer, and a process that finds
+	its offer declined as soon as it has posted it does not come to #offerPosted."
 	#(#offerPoint #offerPosting #offerPosted) do: [ :point | | log script |
 		log := self newLog.
 		script := ScheduleScript named: point.
@@ -497,6 +498,7 @@ ConformanceScopeBodyOfferTest >> testAnErrorOfTheScriptAtTheOfferPointEndsTheBod
 			{ false -> #InvalidSchedule. true -> #ZeroDivide } do: [ :row | | handled second |
 				handled := row key.
 				second := [ ConformanceScopeBodyOfferTest failHandlingTheScript: handled ] futureSupervised.
+				self settle: second.
 				self assert: row value equals: second value ].
 			first awaitOutcomeOrOffer answer: #skip.
 			self assert: #skipped equals: first value ] ]
