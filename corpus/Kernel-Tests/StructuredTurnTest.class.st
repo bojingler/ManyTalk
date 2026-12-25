@@ -31,10 +31,17 @@ StructuredTurnTest >> spawnOn: aLog named: aString [
 
 { #category : #support }
 StructuredTurnTest >> waitUntil: aBlock [
-	"Yield until aBlock answers true (another worker or process makes progress meanwhile)."
-	1 to: 200000 do: [ :i |
+	"Yield until aBlock answers true (another worker or process makes progress meanwhile). A worker's
+	thread can be off its processor for longer than many looks take, so after 20000 of them this
+	sleeps between two, for up to five seconds."
+	| deadline |
+	1 to: 20000 do: [ :i |
 		aBlock value ifTrue: [ ^ self ].
 		Processor yield ].
+	deadline := SystemClock monotonicMillis + 5000.
+	[ SystemClock monotonicMillis < deadline ] whileTrue: [
+		aBlock value ifTrue: [ ^ self ].
+		SystemClock sleepMillis: 1 ].
 	self fail: 'the awaited condition never held'
 ]
 
