@@ -989,7 +989,7 @@ fn a_caller_that_does_not_read_delays_nobody() {
 }
 
 /// The harness's own: a port that a case drew is nobody else's until the case ends, though nothing
-/// listens on it, and is free again then.
+/// listens on it, and is free again soon after.
 #[test]
 fn a_port_drawn_is_kept_until_its_case_ends() {
     let ports = std::thread::spawn(|| {
@@ -1002,7 +1002,15 @@ fn a_port_drawn_is_kept_until_its_case_ends() {
     })
     .join()
     .expect("the case ends");
-    assert!(ports.iter().any(|port| reserve(*port).is_some()));
+    // A process that another case starts at this moment has a copy of the sockets until it runs.
+    let ended = Instant::now();
+    while !ports.iter().any(|port| reserve(*port).is_some()) {
+        assert!(
+            ended.elapsed() < Duration::from_secs(10),
+            "{ports:?} are free once their case has ended"
+        );
+        std::thread::sleep(Duration::from_millis(5));
+    }
 }
 
 /// §7.10, 'The issuer off the commit path' and 'A missed rotation': three rotation periods, the
