@@ -296,8 +296,9 @@ access of another process that waits for a storage the transaction lends more th
 **The published bound** (§16.8.2): when nothing that §16.8.1 lists happens to a transaction, at most 32
 of its attempts are discarded; one more for each doubling from 2^16 steps up to the length of its body
 with its closed children; one more for each time it waited for another process during a pause, or a
-child of its own ended fatally then; and one more for each process that ended fatally beside it while
-it ran alone, out of memory say, which is at most one for every other worker until the others go on.
+child of its own ended fatally then (in every attempt, if the memory it needs is not there: §16.8.2
+presupposes that it is); and one more for each process that ended fatally beside it while it ran
+alone, out of memory say, which is at most one for every other worker until the others go on.
 
 1. **From 16 discards on** the transaction has the session's one token. Each cause of a further discard
    is marked, 8 at most. Whoever is about to change something marked waits before any effect

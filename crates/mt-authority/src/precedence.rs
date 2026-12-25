@@ -16,7 +16,7 @@
 //! **A pause ends** with the transaction, when a process of the transaction parks for anything but its
 //! own family, and after a number of steps of the family that doubles with each further discard. The
 //! token goes back then, and the marks with it. The oldest transaction that asked has it next, once
-//! as many steps have run outside any pause as the pause took, one quantum at least (the *debt*), or
+//! as many steps have run outside any pause as the pause took (the *debt*), or
 //! when nothing can run. Every process pays, the former holder too: beside a body of its that never
 //! ends, and with nobody else to run, a debt of the others alone would never be paid. Whoever waits
 //! for anything but the token has asked for nothing.
@@ -468,17 +468,27 @@ impl Precedence {
     }
 
     /// The transaction `age`, which has the token in stage 2, begins its attempt: no other worker
-    /// is inside a step any more. Its steps count from here on.
-    pub fn begins(&self, age: AttemptId) {
+    /// is inside a step any more. Its steps count from here on. `false` when a
+    /// [`fatal_end`](Self::fatal_end) came since the attempt before: its settlement may have begun just
+    /// after the look at the workers, so the transaction looks again. It discards nothing of this
+    /// attempt then.
+    pub fn begins(&self, age: AttemptId) -> bool {
         let mut inner = self.lock();
-        if let Some(holder) = inner.holder.as_mut().filter(|h| h.age == age && h.waits) {
-            holder.waits = false;
+        let Some(holder) = inner.holder.as_mut().filter(|h| h.age == age) else {
+            return true;
+        };
+        if std::mem::take(&mut holder.disturbed) {
+            return false;
+        }
+        if std::mem::take(&mut holder.waits) {
             holder.before += std::mem::take(&mut holder.spent);
         }
+        true
     }
 
     /// A process outside the family has ended fatally while a transaction runs alone, and its
-    /// settlement begins. That may discard the attempt ([`excuses`](Self::excuses)).
+    /// settlement begins. That may discard the attempt ([`excuses`](Self::excuses)). No other end
+    /// may: a process of others that ends in any other way runs beside no such transaction.
     pub fn fatal_end(&self) {
         let mut inner = self.lock();
         if let Some(holder) = inner.holder.as_mut().filter(|holder| holder.alone) {
@@ -645,7 +655,8 @@ impl Precedence {
         for place in &self.marks {
             place.store(0, Ordering::Relaxed);
         }
-        // One at least: whoever can run gets a quantum between two pauses.
+        // One at least, so that whoever asks next waits for the end of a quantum. The one in which
+        // the transaction ends the pause itself is counted afterwards and pays, too.
         inner.debt = spent.max(1);
         self.publish(inner);
         Ended {
@@ -864,7 +875,10 @@ mod tests {
         p.fatal_end();
         assert_eq!(p.ask(A, Pid(1), ALONE_AFTER), Answer::Alone);
         assert!(!p.excuses(A), "it has not begun");
-        p.begins(A);
+        p.fatal_end();
+        assert!(!p.begins(A), "it looks at the workers again");
+        assert!(p.begins(A));
+        assert!(!p.excuses(A), "an end from before the attempt");
         assert!(p.spend(FIRST_PAUSE - 1).is_none());
         p.fatal_end();
         assert!(!p.excuses(B));
@@ -884,7 +898,10 @@ mod tests {
         p.begins(A);
         assert!(p.spend(2 * FIRST_PAUSE - 1).is_none());
         assert!(!p.excuses(A));
+        p.fatal_end();
         assert_eq!(p.ask(A, Pid(1), ALONE_AFTER + 2), Answer::Alone);
+        assert!(!p.begins(A), "an end between the two attempts");
+        assert!(p.begins(A) && !p.excuses(A));
         assert!(p.spend(1).is_some());
     }
 

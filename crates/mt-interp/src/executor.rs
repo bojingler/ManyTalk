@@ -1917,7 +1917,10 @@ impl<'vm> Executor<'vm> {
         // from there on.
         self.sched.run_on(self.worker);
         let precedence = self.interp.authority.precedence();
-        if precedence.pauses_ordered().alone() {
+        if matches!(raw, Step::Error(_))
+            && precedence.pauses_ordered().alone()
+            && !precedence.is_family(pid, self.family_of(&process))
+        {
             precedence.fatal_end();
         }
         self.interp

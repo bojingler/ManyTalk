@@ -2764,6 +2764,88 @@ fn a_driver_starts_nothing_beside_a_transaction_that_runs_alone() {
     assert!(passed_at(&trace, "aloneEnds") < passed_at(&trace, "failed"));
 }
 
+/// §16.8.2: which ends beside a transaction that runs alone are put down as the cause of its next
+/// discard: a fatal one of a process of others, and neither another end nor one of its own family. The
+/// worker counts as running for the settlement, though it was away for the report, so that the next
+/// attempt waits for it.
+#[test]
+fn only_a_fatal_end_of_others_excuses_a_discard_of_a_transaction_that_runs_alone() {
+    use mt_authority::precedence::{ALONE_AFTER, Answer};
+    for (fatal, of_others, excuses) in [
+        (true, true, true),
+        (false, true, false),
+        (true, false, false),
+        (false, false, false),
+    ] {
+        let mut s = Session::over(Scheduler::new(Mode::Parallel { workers: 2 }));
+        let owner = s.admit("Task execute: [ Checkpoint await: #never ]. Checkpoint await: #never");
+        assert!(matches!(s.run(owner), Run::Deadlock(_)));
+        let task = Pid(owner.0 + 1);
+        let precedence = Arc::clone(s.interp.authority.precedence());
+        let age = AttemptId(1 << 40);
+        let holder = if of_others { Pid(u64::MAX) } else { task };
+        s.sched.begin_run(WorkerId(0));
+        assert_eq!(precedence.ask(age, holder, ALONE_AFTER), Answer::Alone);
+        assert!(precedence.begins(age));
+        let raw = if fatal {
+            Step::Error(VmError::Layout("injected"))
+        } else {
+            Step::Done(s.interp.nil())
+        };
+        let mut executor = Executor::new(&mut s.interp, &mut s.heap);
+        let process = executor.sched().take(task).expect("parked in its slot");
+        assert!(!process.hosted, "a task, whose fatal end is reported");
+        executor.settle(task, process, raw);
+        assert!(!s.sched.others_rest(WorkerId(1)), "{fatal} {of_others}");
+        assert_eq!(precedence.excuses(age), excuses, "{fatal} {of_others}");
+    }
+}
+
+/// §16.8.2, §27.2: a cause without a mark discards every attempt of a transaction that runs alone, here
+/// the code epoch, which the test moves once in each. The others go on after one pause all the same,
+/// also when a child of the transaction ends in each attempt.
+#[test]
+fn an_unknown_cause_holds_the_others_back_for_one_pause_of_a_transaction_that_runs_alone() {
+    for child in ["nil", "(1 to: 2) asArray parallelDo: [ :i | i ]"] {
+        let mut s = Session::open(1);
+        let pid = s.admit(&format!(
+            "| bytes done disturber published | \
+             bytes := SharedRegion create allocateDuring: [ ByteBuffer new: 384 ]. \
+             done := SharedStorage size: 1 initial: 0. \
+             disturber := Task execute: [ ConformanceProgressTest scatterOver: bytes until: done ]. \
+             published := ConformanceProgressTest increment: bytes whenAlone: [ \
+               {child}. \
+               ConformanceProgressTest note: #alone. \
+               ConformanceProgressTest work: 3000 ]. \
+             done at: 1 put: 1. \
+             disturber observation value. \
+             published"
+        ));
+        let begun = |s: &Session| {
+            let trace = s.sched.script_status().trace;
+            trace.iter().filter(|name| *name == "alone").count()
+        };
+        while begun(&s) == 0 {
+            s.run_for(pid, 200);
+        }
+        assert!(runs_alone(&s), "{child}");
+        let (mut steps, mut attempts) = (0, 0);
+        while runs_alone(&s) && steps <= FIRST_PAUSE {
+            s.run_for(pid, 200);
+            steps += 200;
+            if begun(&s) > attempts {
+                attempts += 1;
+                s.interp.bump_code_epoch();
+            }
+        }
+        assert!(attempts > 1, "{child}: the epoch discards an attempt");
+        assert!(
+            !runs_alone(&s),
+            "{child}: {steps} steps, {attempts} attempts"
+        );
+    }
+}
+
 /// [`alone_beside_a_waiting_call`] with a call that returns while the transaction runs alone.
 fn returning_while_it_runs_alone(caller: &str, reads: &str) -> (i64, Vec<String>, String) {
     for _ in 0..50 {

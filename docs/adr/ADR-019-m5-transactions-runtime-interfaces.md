@@ -5472,7 +5472,8 @@ none of these.
 - one more for each doubling from 2^16 steps up to the length of its body, its closed children
   included,
 - one more for each time it waited for another process while the others were paused for it, or a child
-  of its own ended fatally then,
+  of its own ended fatally then. If that happens in every attempt, for want of memory say, this has no
+  end: the resources that the body needs do not remain available then, which §16.8.2 presupposes,
 - one more for each process that ended fatally beside it while it ran alone, out of memory say. That
   is at most one for every other worker until the others go on.
 
@@ -5612,6 +5613,8 @@ settlement returns grants, which changes versions, and can discard an attempt. T
 - one discard at most: the worker counts as running from there on (`Scheduler::run_on`), and the next
   attempt waits for the end of that run. It has a pause of its own, as long as this one
   (`Precedence::excuses`), not what this one left of it: the body may fit into a whole pause only.
+  Only such an end does that. After any other discard the next attempt has what the pause has left, so
+  that a cause nobody knows of cannot hold the others back for good.
   This rests on a premise. A second report inside a settlement, of a turn's end say, makes the worker
   away again, and no version changes after it. A change that returns a grant there breaks the bound;
 - one process at most for each worker: its next pick sets aside what it finds, and a driver looks
@@ -5636,12 +5639,13 @@ very worker, and the others take it over during the call (`Scheduler::mark_stall
    (§§4.14.2, 16.9). The family's own waits, `#scope` and `#turn`, keep it. Behind them stands a
    member that runs, or one whose own wait has given the token back.
 
-The token and the marks go back with every end. Then as many steps are owed as the pause took, one
-quantum at least, before the next pause begins, whoever asks for it. Every process's steps count, and
-the scheduler serves all of them by turns, as without a pause (§27.2). The former holder's count too:
-beside a body of its that never ends, and with nobody else to run, a debt of the others alone would
-never be paid, and the next transaction would wait for the token for ever. Nothing is owed any more
-when nothing can run.
+The token and the marks go back with every end. Then as many steps are owed as the pause took, before
+the next pause begins, whoever asks for it. Steps are counted at the end of each quantum. One in which
+the transaction ends the pause itself pays, so a pause of less than a quantum may leave nothing. Every
+process's steps count, and the scheduler serves all of them by turns, as without a pause (§27.2). The
+former holder's count too: beside a body of its that never ends, and with nobody else to run, a debt of
+the others alone would never be paid, and the next transaction would wait for the token for ever.
+Nothing is owed any more when nothing can run.
 
 *Whether anything can run* an idle worker asks before it ends a pause or cancels a debt
 (`Scheduler::nothing_can_run`). The queues and what the workers publish are not one observation: a

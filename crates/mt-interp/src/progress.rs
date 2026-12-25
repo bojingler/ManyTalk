@@ -322,10 +322,7 @@ impl Interpreter {
         let precedence = self.authority.precedence();
         match precedence.ask(age, Pid(process.pid), discards) {
             Answer::Holds => None,
-            Answer::Alone if self.sched.others_rest(self.worker) => {
-                precedence.begins(age);
-                None
-            }
+            Answer::Alone if self.sched.others_rest(self.worker) && precedence.begins(age) => None,
             Answer::Alone => {
                 std::thread::yield_now();
                 Some(Step::Yield)
