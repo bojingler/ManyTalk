@@ -106,7 +106,8 @@ an operation creates under a plan begins in such an activation, a method of its 
 and `false` for a closed child, whose base is an abort boundary.
 `Transaction atomic:answering:` governs the block it evaluates.
 
-The offer point (`mt-interp/src/offers.rs`) asks the plan of a process body or of a transaction's scope;
+The offer point (`mt-interp/src/offers.rs`) asks the plan of a process body, for an `Error` that is about to
+end the body of a task scope in it too, or of a transaction's scope;
 the search for a handler (`step_handler_search`) asks that of an inner `atomic:`, which has no boundary.
 Both ask for a signal raised in the block: once a handler has forwarded with `pass`, the frame of the
 signal that is passed decides (`Process::signal_passed_by`).
@@ -352,7 +353,8 @@ See: ADR-011 C.3–C.4; WS-F2.
   above `mt-interp`. `futureValue` delivers it typed or as `IndependentFailure`; it lives in
   `mt-facilities` with `futureException` and `futureAwaitOutcome`.
 - **The offer point** ([ADR-041](../adr/ADR-041-restart-offers.md) A to C, H.3; `mt_interp::offers`). Where a
-  default action gives up, and where the handler search meets an abort boundary, no frame has gone yet.
+  default action gives up, and where the handler search meets an abort boundary or, for an `Error`, the
+  boundary of a task scope, no frame has gone yet.
   `Interpreter::offer_point` walks the restarts that the signal sees, up to the base of the block that the
   failure is about to leave, and records those that were declared for the outside: the innermost of each
   name, at most 32. An answer plan that governs the block is asked before that, and finds the others

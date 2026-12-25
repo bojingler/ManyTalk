@@ -328,7 +328,7 @@ impl Interpreter {
             pop_wait(process);
             let failed = Failed { exception, offer };
             return match self.make_offer(heap, process, failed) {
-                Ok(failed) => self.end_unhandled(heap, process, failed),
+                Ok(failed) => self.end_signal(heap, process, failed),
                 Err(step) => step,
             };
         }
@@ -343,7 +343,7 @@ impl Interpreter {
                 return self.leave_offer_wait(heap, process, outcome);
             }
             pop_wait(process);
-            return self.end_unhandled(heap, process, Failed { exception, offer });
+            return self.end_signal(heap, process, Failed { exception, offer });
         }
         let Some(offer) = offer else {
             return Step::Error(VmError::Layout("an offer wait without its offer"));
@@ -454,7 +454,7 @@ impl Interpreter {
                 disposition,
                 description,
             } => match self.lapse(heap, process, exception, description, disposition) {
-                Ok(failed) => self.end_unhandled(heap, process, failed),
+                Ok(failed) => self.end_signal(heap, process, failed),
                 Err(error) => Step::Error(error),
             },
         }

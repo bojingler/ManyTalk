@@ -134,6 +134,11 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
   fit is `InvalidAnswer`, another process gets `OwnershipError`. A scope whose body ends without `join`
   asks nobody, and the waiting child fails, or ends as cancelled where the scope was cancelled before.
   Without supervision nothing changes.
+  - **An error that is about to end the body of a `TaskScope` is asked about as well** (§10.8, §19.12.4). In a
+    supervised child, or one under an answer plan, `TaskScope run: [ :scope | [ self parse: line ] withRestart:
+    #skip offering: #() do: [ nil ] ]` waits, or takes the plan's answer, before the body fails and its
+    children are cancelled. A restart around the scope is on offer too. A handler around the scope is asked
+    later: it takes the `ScopeFailure`, which exists only when nobody has answered.
 - **The producer of a transfer result asks as well** (§19.12.12, §11.9.8; ADR-041 K). Give
   `futureTransferTo:under:`, `Task execute:transferTo:under:` or `parallelCollectTransfer:under:` the plan
   `CapturePlan supervised`. `claim` signals `RestartOffered` while it waits, and the restart builds the

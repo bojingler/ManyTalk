@@ -831,8 +831,9 @@ cancellation (§8.3) and in an abortive exit (§18.4).
   other boundary the end of the body is over or has not begun: a task scope contains the failure of its body,
   and an exception that crosses a transaction's boundary is signalled anew outside, where it may be handled.
 
-*A scope's body.* An `Error` that no handler in the body takes is offered to nobody outside: the search ends
-at the boundary, the children of the scope that the unwinding meets first are cancelled (ADR-018 E.6), and once
+*A scope's body.* An `Error` that no handler in the body takes is offered to no handler outside: the search ends
+at the boundary. The signal has its offer point there, and an answer lets the body go on (ADR-041 A). Without
+one the children of the scope that the unwinding meets first are cancelled (ADR-018 E.6), and once
 they have settled the `ScopeFailure` that contains it is
 signalled at `TaskScope run:`, where the owner's handlers are asked. Any other exception is offered outside as
 it was signalled. If a handler there takes it, the body is left by a transfer, which is no failure. If nobody

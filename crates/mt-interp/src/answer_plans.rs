@@ -14,7 +14,8 @@
 //! nothing is sent, so none of the program's code decides (§19.12.6). The counts belong to the
 //! activation of the governed block, so a retry, which enters the block again, has new ones; a count is
 //! raised by the ordinary store of the attempt all the same. Two callers: `Interpreter::offer_point`,
-//! for the plan of a process body or of a transaction's scope ([`governing`]), and the search for a
+//! for the plan of a process body, which is asked for the body of a task scope too (§10.8), or of a
+//! transaction's scope ([`governing`]), and the search for a
 //! handler, for the plan of an inner `atomic:`, which has no boundary ([`Interpreter::ask_flattened`]).
 //!
 //! **The selectors** are kept as class objects and schemas, never as names and never as the

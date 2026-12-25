@@ -55,7 +55,9 @@ the two others. An unmasked owner's cancellation arriving meanwhile is accepted 
 propagated, and the join keeps waiting (§10.7); a join inside an ensure: cleanup leaves it
 pending. Repeated joins re-observe the recorded outcome: a fresh ScopeFailure each time over the
 identical failures Array, no child run again. An Error escaping the body reaches the boundary
-below it: the children are cancelled and settled, and a ScopeFailure whose cause is the error is
+below it. Where my owner's process is supervised or runs under an answer plan and a restart is on offer,
+in the body or around it, whoever answers is asked first, and the body may go on. Otherwise
+the children are cancelled and settled, and a ScopeFailure whose cause is the error is
 signalled from below the boundary, carrying the child failures no join has delivered (§10.8). That
 cancels me and not my owner, as cancel does: a join in a cleanup block of the body returns. A
 Notification or a Warning passes the boundary as usual. After exit, fork:, join, cancel and the

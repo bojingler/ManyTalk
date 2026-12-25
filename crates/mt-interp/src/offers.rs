@@ -5,8 +5,13 @@
 //! point where a signal raised in it has found no handler and is about to end it. It lies before
 //! anything is unwound: where the default action gives up (`Interpreter::unhandled`), and where the
 //! handler search meets an abort boundary (`Interpreter::abort_boundary_crossing`). A cancellation
-//! has none, nor an `Error` that leaves the body of a task scope: the `ScopeFailure` signalled for it
-//! below the scope has its own.
+//! has none.
+//!
+//! An `Error` that is about to end the body of a task scope has the offer point that it would have if
+//! it ended the process (§10.8): where the search meets the scope's boundary, and before the children
+//! are cancelled. The block is the process, with its plan and its channel, and the restarts around the
+//! scope are on offer too. The `ScopeFailure` that is signalled when the body has failed all the same is
+//! another signal, with an offer point of its own.
 //!
 //! **The offered restarts** (`Interpreter::offered_restarts`) are those that the signal sees,
 //! innermost first, the first of each name; of them those that declare their parameters and were
@@ -74,7 +79,8 @@ impl Offered {
 
 impl Interpreter {
     /// The offer point for `exception`, whose signal is about to end the innermost governed block
-    /// (§19.12.4): the scope of the innermost transaction or layer, else the body of the process.
+    /// (§19.12.4): the scope of the innermost transaction or layer, else the body of the process, or that
+    /// of a task scope in it, for which the process's plan and channel answer (§10.8).
     /// Answers the failure that leaves the block, with its offer; `Err` with the step that the
     /// process goes on with when nothing leaves it: at the body of a supervised process the offer is
     /// posted and waits for an answer ([`offer_live`](Self::offer_live)). No channel reaches into a

@@ -842,10 +842,13 @@ impl Interpreter {
             // ADR-018 E.6: an `Error` no handler inside a scope's body accepted does not
             // reach the handlers below the scope. It ends the body that it unwinds first, that of this
             // scope or of one inside it, which a handler of this body has opened and forwards from
-            // (§10.8): that scope settles and signals its failure.
+            // (§10.8): that scope settles and signals its failure. The signal has the offer point first
+            // that it would have if it ended the process; an answer lets the body go on.
             Marker::ScopeBoundary => {
-                let failure = Termination::Unhandled(exception.into());
-                return self.unwind(heap, process, Pending::Terminate(failure));
+                return match self.offer_point(heap, process, exception) {
+                    Ok(failed) => self.end_signal(heap, process, failed),
+                    Err(step) => step,
+                };
             }
             _ => {}
         }
@@ -1706,6 +1709,27 @@ impl Interpreter {
             Ok(failed) => failed,
             Err(step) => return step,
         };
+        self.end_signal(heap, process, failed)
+    }
+
+    /// The signal of `failed`, whose offer point is over without an answer, ends the block that it was
+    /// about to leave (§19.12.4). On top is the frame of its search where that is the body of a task
+    /// scope: a failure of its own follows, and the process, which goes on with that, reports nothing
+    /// (§10.8). Else it is the activation of its default action, and the process ends.
+    pub(crate) fn end_signal(
+        &mut self,
+        heap: &mut Heap,
+        process: &mut Process,
+        failed: Failed,
+    ) -> Step {
+        let searching = |f: &mt_process::Frame| {
+            matches!(f.kind, FrameKind::Native(NativeKind::HandlerSearch { exception, .. })
+                if exception == failed.exception)
+        };
+        if process.frames.last().is_some_and(searching) {
+            let failure = Termination::Unhandled(failed);
+            return self.unwind(heap, process, Pending::Terminate(failure));
+        }
         self.end_unhandled(heap, process, failed)
     }
 

@@ -44,11 +44,12 @@ has gone when the outside handler runs. §19.12 lets the choice cross as data, i
 ### A. The offer point
 
 One function of the interpreter, `offer_point`, runs the steps of §19.12.4: the plan, the live
-offer, the lapse. It is called at three places:
+offer, the lapse. It is called at four places:
 
 | Governed block | Called | Steps |
 |---|---|---|
 | Body of a process | In `Interpreter::unhandled`, before the report to the host and before the unwinding | Plan, live offer, lapse |
+| The same, for an `Error` in the body of a task scope | Where the search meets the scope's boundary, before the unwinding and before the children are cancelled | Plan, live offer |
 | Transaction, layer, closed child | Where the search meets the abort boundary, before the in-scope unwinding | Plan, lapse |
 | Flattened `atomic:` with a plan | Where the search meets the plan's activation (section E) | Plan |
 
@@ -64,8 +65,23 @@ offer, the lapse. It is called at three places:
   that signal's frame lies above the block's base. A `pass` from inside of a signal raised outside
   therefore has none, and an `outer` has one (§18.5, F-34.3-400 to F-34.3-403). The base is the
   abort boundary, the plan's activation, or the bottom of the stack.
-- **The body of a task scope is no governed block.** Its error becomes a `ScopeFailure`, signalled
-  below the scope (§10.8), and that signal has the offer point of the process.
+- **An `Error` that is about to end the body of a task scope** has the offer point that it would have if
+  it ended the process (§10.8, decided on 2026-12-25). The body is no governed block of its own: the
+  plan and the channel are the process's, and offered is what the signal sees in the process. A restart
+  around the scope is among that. Choosing it leaves the scope as every transfer does, and the children
+  settle first.
+  - *Where:* the search ends at `Marker::ScopeBoundary` (ADR-018 E.6) and asks there. No default action
+    runs, before the offer or after it. An exception that is no `Error` passes the boundary and has the
+    offer point of the first row, and no second one.
+  - *When:* nothing has unwound and no child is cancelled while the offer waits. A child that fails
+    meanwhile ends the scope, not the wait. Whoever supervises is asked before a handler around the scope
+    is, for that one takes the `ScopeFailure`.
+  - *Afterwards:* the end of the wait finds the frame of the search on top, where it finds the activation
+    of the default action at the end of a process (`Interpreter::end_signal`). The body fails and nothing
+    is reported as unhandled. The `ScopeFailure` is another signal with its own offer point, and so is that
+    of every scope around, and an error of a cleanup block on the way.
+  - *The offer that lapses* goes no further than the scope's exit. The `ScopeFailure` holds the exception
+    itself as its cause, and no description is made of that here.
 - An applied entry or an accepted answer makes no unhandled report. A lapse goes on as today.
 
 ### B. The offered restarts
@@ -443,8 +459,8 @@ for all its supervised children; an independent future or task has its own.
 
 **I.2 Posting** (§19.12.8):
 
-1. At a process body with an open channel, a restart on offer, and no cancellation under way or
-   deferred in a cleanup block (§8.4). Else the step is left out.
+1. At a process body, or that of a task scope in it, with an open channel, a restart on offer, and no
+   cancellation under way or deferred in a cleanup block (§8.4). Else the step is left out.
 2. Level 0 settles what is speculative.
 3. The description is built and a record reserved. A failure of either is a lapse with the omission
    marked. The fault operation `#offerPost` (`BeforeCompoundAcceptance`, `Reporting`) stands before
