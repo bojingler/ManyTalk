@@ -572,13 +572,14 @@ WeakReferencesTest >> testAYieldedReferentIsClearedOnceItsTemporaryIsRebound [
 	reference, its observable counterpart permitting the weak reference to stay uncleared' (§4.12.4
 	'That it was yielded keeps nothing reachable'): while the temporary holds the referent a forced
 	collection keeps it. In the counterpart nothing forces one, and the slot answers the referent or
-	nil."
+	nil. A collection between the store and the read may clear the slot, so the test stores again until
+	the read has yielded something."
 	array := WeakArray new: 2.
-	WeakReferencesTest store: 1 at: 1 in: array.
-	WeakReferencesTest store: 2 at: 2 in: array.
+	[ WeakReferencesTest store: 1 at: 1 in: array.
 	temporary := array at: 1.
+	temporary isNil ] whileTrue.
 	RuntimeDiagnostics collectGarbage.
-	self assert: temporary notNil.
+	self assert: temporary first equals: 1.
 	self assert: (array at: 1) == temporary.
 	temporary := nil.
 	RuntimeDiagnostics collectGarbage.
