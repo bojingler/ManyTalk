@@ -7,6 +7,68 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
 
 ## [Unreleased]
 
+## [0.10.0] - 2026-12-27
+
+ManyTalk 0.10.0 is the first release on the new Foundation Specification of 2026-12-24, which it ships
+as a draft. Code around an error can now offer ways to go on, and whoever handles the error chooses one,
+within a process, out of a transaction, and between a child and the process that made it. Transactions,
+cleanups and cancellations follow stricter rules, and many programs of 0.9 need a look.
+
+**Rebuild your images.** The image format is 3 and the runtime layout 14; an image of 0.9 is refused with
+the command to run, `manytalk build`.
+
+ManyTalk does not meet the whole new specification yet. `docs/conformance.md` names what it leaves out and
+where it deviates; `StagedConformance current` answers the same in the image.
+
+For macOS on Apple Silicon and Windows 11 on x86_64. Built with rustc 1.100.1 (20ddd0171 2026-11-25) on both
+platforms; the archives `manytalk-0.10.0-macos-arm64.tar.gz` and `manytalk-0.10.0-windows-x86_64.zip`, which
+replace 0.9.3's as the supported series' (D45), hold `manytalk` (`manytalk.exe` on Windows),
+`kernel.mtimage`, `corpus/`, `spec/`, `claude-code/`, `THIRD-PARTY-NOTICES.txt` and the documents, each with
+its SHA-256 beside it.
+
+### What to change in a program of 0.9
+
+These changes give another result **without an error**, so look for them first:
+
+1. **An array literal is a value and equals no mutable Array.** `#(1 2) = { 1. 2 }` is false now, and so is
+   `(#(1 2) collect: [ :each | each ]) = #(1 2)`. Compare with `#(1 2) asArray`, or send `asLiteralArray` to
+   the answer. `python3 -B tools/literal_arrays.py <your sources>` in the repository lists the places.
+2. **A handler that enters a transaction and leaves it with `return:`, `retry`, `resume:` or the like
+   discards what the transaction wrote.** It used to be kept. Let the transaction end first:
+   `[ … ] on: LedgerBusy do: [ :e | e return: (Transaction atomic: [ … ]) ]`.
+3. **A cleanup no longer saves what is failing**, be it a process, a transaction or the body of a task
+   scope. `[ … ] ifCurtailed: [ ^ nil ]` and a `^` in an `ensure:` block used to stop an error that nobody
+   handled, and committed a transaction that it was leaving. Now the cleanup runs and the error goes on.
+   Handle the error instead: `[ … ] on: Error do: [ :e | e return: nil ]`.
+4. **A warning that a handler signals again with `signal` stays in its transaction**, which goes on and
+   commits. To give the transaction up send `pass` or `outer`.
+5. **When a cancelled process's cleanup fails, no handler outside the cleanup is asked**, and the process
+   ends as failed. Handle a cleanup's error inside the cleanup. A `join` there ends the cleanup block that
+   waits in it: put what has to run in an `ensure:` of its own, `[ scope join ] ensure: [ file close ]`.
+6. **`=` of an identity object is not asked about a value**: `wrapper = 42` is false, whatever its class
+   defines. Compare the contents, `wrapper contents = 42`.
+7. **A value class that inherits fields compares them too.** Two values that differed only there were equal.
+   Files that the browser or MCP of 0.9 saved may need a line deleted; the entry below says which.
+
+These now signal an error, or another one than before: reading a `once` binding that has no value
+(`UnboundBinding`), a `once` rule with an effect outside (`TransactionEffectError`), an Integer literal with
+an exponent above 10,000, returning a lease that something still depends on, allocating into a region that is
+lent as a whole, `return:` or `retry` of an exception whose handler has ended (`CannotReturn`), and a class of
+yours that defines `~=`. Each has its entry under "Changed", with what to write instead.
+
+### In short: what is new
+
+- **Restarts**: `[ … ] withRestart: #useValue do: [ :value | value ]` offers a way on, and a handler takes it
+  with `invokeRestart: #useValue with: 3`.
+- **Answer plans** choose a restart in advance for what runs in parallel: `lines parallelCollect: [ … ]
+  answering: (AnswerPlan on: ParseError choose: #skip with: #() times: 100)`. `atomic:` and `TaskScope run:`
+  take one too.
+- **Supervised children** wait at an error and ask the process that made them, instead of failing:
+  `parallelCollectSupervised:`, `futureSupervised`, `forkSupervised:`.
+- **`TaskScope >> cancel`** stops the remaining children, and the owner goes on: take the first result and
+  stop the rest.
+- **A failure tells what could have been done**: `lapsedOffer`.
+
 ### Added
 
 - **The owner of a task scope cancels it and goes on: `TaskScope >> cancel`** (§10.5, §10.7, §10.8;
@@ -852,6 +914,9 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
 
 ### Known limits
 
+- **The new specification is not met as a whole**: the 118 known deviations and the facilities left out are in
+  [the staged-conformance statement](docs/conformance.md#the-staged-conformance-statement-of-manytalk-010).
+
 In 0.9.3 and before too:
 - **A worker can still hold up the processes in its queue while every other worker is busy** (§27.2):
   during one long computation in the runtime, such as the product of two very large integers; during
@@ -868,259 +933,41 @@ In 0.9.3 and before too:
   value, `nil`. The program goes on as if nothing had been lost. Put a handler around the transaction,
   `[ Transaction atomic: [ … ] ] on: Warning do: [ :e | … ]`, where a block in it hands warnings out. In
   0.11 `atomic:` will signal a `TransactionFailure` instead.
+- **A value under construction that its owner completes while a transaction of another process already holds
+  a reference to it** is read as completed there, whatever that transaction read before (§3.4.1, §16.3).
+  Pass a value on only when it is complete; one made by its class's constructor always is.
+- 0.9.1's, 0.9.0's and 0.8.2's limits below that still hold. 0.9.3's others are lifted.
+
 
 ## [0.9.3] - 2026-12-25
 
-ManyTalk 0.9.3, the 0.9 series' third patch release (the administrator's decision D217): main since
-0.9.2, below. It fixes defects that go back to earlier releases, found by comparing the
-specification with the code and in the reviews of the fixes. **One of them can change what a program
-does:** a `^` in a nested block of a parallel task, a future or a fork ended that child as if it had
-succeeded, and a transaction committed what was written before it; now it signals `CannotReturn`, as
-the specification has it. The first entry under "Fixed" says what to write instead. Shared storage
-that a borrower lends on returns to its lender alone, where it was open to everybody afterwards.
-Accesses that wait for borrowed storage are woken when they can go on, keep their turn, and no
-longer wait for each other in a circle. A very large transaction no longer makes others fail while
-it commits, and a number with a huge exponent no longer blocks the process that reads it. A copy of
-a range checks the range before it allocates.
-**Images of 0.9.0 to 0.9.2 run as they are**: image format 2, bytecode 2 and runtime layout 12, as
-there; the fixes of the library's own methods come with a rebuilt image (`manytalk build`, or
-`build --project` for an application's). For macOS on Apple Silicon and Windows 11 on x86_64. Built with
-rustc 1.100.1 (20ddd0171 2026-11-25) on both platforms; the archives
-`manytalk-0.9.3-macos-arm64.tar.gz` and `manytalk-0.9.3-windows-x86_64.zip`, which replace 0.9.2's
-as the supported series' (D45), hold `manytalk` (`manytalk.exe` on Windows), `kernel.mtimage`,
-`corpus/`, `spec/`, `claude-code/`, `THIRD-PARTY-NOTICES.txt` and the documents, each with its
-SHA-256 beside it.
-
-### Changed
-
-- **0.9.2 accepted** (D216) and released; the roadmap moves to 0.10.0.
+ManyTalk 0.9.3 fixed defects of earlier releases that the comparison of the specification with the code went
+on to find (the administrator's decision D217). Images of 0.9.0 to 0.9.2 ran as they were: image format 2,
+bytecode 2 and runtime layout 12. For macOS on Apple Silicon and Windows 11 on x86_64; built with rustc
+1.100.1; the archives replaced 0.9.2's (D45).
 
 ### Fixed
 
-- **A `^` in a nested block of a child signals `CannotReturn`** (§5.4, §6.8.8, §11.5, §18.4; ADR-011's
-  amendment on the home of a child's body). In
-  `[ #(1 2) do: [ :x | x > 1 ifTrue: [ ^ x ] ]. 0 ] future value` the `^` ended the future as if it had
-  answered 2. What followed it was skipped without a word, a `parallelDo:` ended normally, and a
-  transaction committed what was written before it. So it was in every kind of child — futures, tasks,
-  forks, parallel collections and reductions, inside a transaction too — wherever the `^` stood in a
-  block that the child's block makes: the block of a `do:`, the receiver or the handler of an `on:do:`,
-  the receiver or the cleanup of an `ensure:`, the block of an `atomic:`. The home of such a block is
-  the method that wrote it, in another process, so the child now signals `CannotReturn`, as it did for
-  a `^` in its own block: it handles the error or fails, and its transaction aborts. A cancelled child
-  whose cleanup performs such a `^` and doesn't handle the error ends failed, no longer cancelled. In
-  0.9.2 and before.
-  - **What to write instead.** End the child's block with the value: `detect:ifNone:` for a search,
-    `ifTrue:ifFalse:` for a choice. Or put the loop with its `^` into a method that the child calls:
-    a `^` returns from the method around it, there as everywhere. A doit, an actor's turn and a block
-    in the process of its method return as before.
-  - `Context >> home` answers `nil` for the body of a child or of a safe callable's invocation and for
-    the blocks made in it, where it answered the body's own context; `isBlockContext` answers true.
-- **A borrow of shared storage that was lent on works, and its return opens the storage to nobody
-  but its lender** (§4.15.2, §4.15.4–4.15.6, §4.16.1; ADR-018's amendment on sub-leases of a
-  storage).
-  A child that holds an exclusive borrow of a `SharedStorage` with `delegation: #partition` can lend
-  the whole storage on to a child of its own. Until now the inner child got `AccessSuspended` for its
-  own reads and writes. When it had returned the storage, everybody could read and write the cells,
-  although the outer borrow was still live. Now the innermost holder reads and writes, everybody
-  else waits or gets `AccessSuspended`, and each return gives the cells back to the next holder
-  outside. The same holds inside a transaction: a closed child that has returned such a storage no
-  longer lets others read what the transaction has not committed. A program that relied on the open
-  storage now gets `AccessSuspended`; it can use `awaitAt:` and `awaitAt:put:`, which wait until every
-  borrow that suspends the access has returned — for a stranger the outer one, too —, or wait for the
-  outer child to end.
-- **A transaction notices when storage it had lent on comes back** (§3.4.1, §16.3; the same
-  amendment). The holder of an exclusive borrow of a `SharedStorage` could read other shared storage
-  in a transaction, get the cells back from a read-only borrow it had issued, write them and commit,
-  although what it had read was no longer current. The transaction now runs again, also when a closed
-  child of it makes the access. 0.9.2's entry on storage that comes back names this case as not
-  covered.
-- **A number with a huge exponent is read at once** (`Json`; `asNumber`, `Number readFrom:` and the
-  compiler in the image for a number with a decimal point; ADR-008). Each computed the power of ten
-  first, which for the JSON text `1e2147483647` or for `'1.5e2147483647' asNumber` took practically
-  for ever. In a server every client that is let in could send such a number, and the long
-  calculation held up the other processes too, for seconds at a time under the parallel executor,
-  and a cancellation as long. No power is computed now that the range of Float doesn't need: the
-  answer is infinity, or 0.0 for a huge negative exponent. In 0.9.2 and before.
-- **Numbers are read as the nearest Float over the whole range.** `Json` read numbers near the lower
-  end of the range as 0.0, `2.2250738585072014e-308` for one, a very long number with a negative
-  exponent as NaN, and others with an error in the last digits. `asNumber` and the compiler in the
-  image read numbers of more than 300 digits near the upper end as infinity, and could miss the last
-  bit below 2.2e-308. The calculation is exact now and rounded once.
-- **A very large transaction no longer makes others fail while it commits** (ADR-019's amendment on a
-  commit's stripes). A transaction that wrote more than about 250 000 slots of shared objects took
-  seconds or longer to commit: for each write that shared its lock with an earlier one it searched
-  the list of its locks, 9.5 billion steps for 400 000 slots of one Array and 92 billion for
-  1 000 000. Others gave up waiting for the locks meanwhile, whatever shared object they used. An
-  ordinary access got a wrong error (`SubscriptOutOfBounds`, or "Improper store into indexable
-  object"). A transaction that committed at that moment got a fatal one that ended its process,
-  without its handlers and cleanups; in the main process that ended the run. The commit no longer
-  searches; the known limits say what remains. In 0.9.2 and before.
-- **Two large shared objects in one transaction no longer get in each other's way** (ADR-019's
-  amendment on the indexes of a large attempt). From some thousand written slots or cells each on,
-  and depending on the objects' identity hashes, an access to the one could walk over all that the
-  transaction had written to the other. The transaction got slow, and a single access could hold up
-  a collection and with it every process. The commit did the same with everything locked: with two
-  `SharedStorage`s of 15 000 cells each, others that used one of these cells meanwhile got
-  `SubscriptOutOfBounds` for a valid index, or `BoundaryViolation` for a value that may be stored.
-  In 0.9.2 and before.
-- **A test of the process list passes with two and three workers**: it took a parallel executor with
-  fewer than four workers for the reference executor, on which no member of a collection runs while
-  the test asks. The test alone was wrong.
-- **Output that nobody reads no longer holds up the other processes** under the parallel executor. A
-  process that wrote to a full pipe held its worker, and the next collection waited for it, one core
-  spinning, until somebody read. The worker now lends its roots during the call; so it does for the
-  report of an unhandled exception. In 0.9.2 and before; nothing was lost.
-- **A save warns of a method whose whole body is one block**, which nothing evaluates: what a source in
-  a Tonel file's brackets, `selector [ … ]`, compiles to. The browser's save and class definition and
-  MCP's `save_method` and `define_class` saved it without a word.
-- **`define_class` on the base `"absent"` says that the class was removed**, where the image still
-  holds a version of it; it said that the class exists, which `find_class` denied. `remove_class` on
-  that base answers `notFound`.
-- **A `#boundedSequence` field takes a read-only Array alone** (ADR-011 F). In an escape schema or
-  an export projection it took any other value with fields for a sequence of them: `1 to: 5 by: 2`
-  arrived as `#(1 5 2)`, `3 @ 4` as `#(3 4)`, without a mark. In a schema such a value now violates
-  the declared kind (§19.11.6: descriptive delivery, the field omitted); in a projection it is
-  described by the projection's own rule, as itself where it may cross. In 0.9.2 and before; to pass
-  an Interval's elements, store `asArray asReadOnlyCopy`.
-- **A `Warning` or `Notification` forwarded inside `atomicNested:` aborts the enclosing transaction**
-  (§18.1; ADR-019 L.1). Forwarded with `pass`, `outer` or `signal` and accepted by no handler of the
-  transaction, it left the nested block alone: the enclosing transaction ran its default action and
-  committed without the nested block's part, and a handler outside was never asked. The member of a
-  parallel collection that forwards one in a nested block of its own fails now, as without the
-  nested block. An `Error` was not concerned, nor a subclass without an escape schema, which crosses
-  as a `TransactionFailure`, nor a transaction without `atomicNested:`. In 0.9.2 and before.
-- **A cancelled test run loses no running test.** A cancel that arrived after `TestRunner` had spawned
-  a test's process and before it held the task ended the run without cancelling the test, which went
-  on unnamed by the run (`stillRunning`). A cancel may be delivered at any scheduling safe point
-  (§8.2); in a cleanup it waits (§8.4), so the runner spawns there. In 0.9.2 and before. A program
-  that must not lose a task does the same (since 0.9.1), within the block whose cleanup cancels the
-  task: `[ [] ensure: [ task := Task execute: [ … ] ]. … ] ensure: [ task ifNotNil: [ task cancel ] ]`.
-- **A selected allocation domain and a dynamic binding no longer outlast a call whose block never
-  runs** (§4.12.2). `region allocateDuring: nil`, or a number in the block's place, left the region
-  selected until the process ended: later objects became its members, and its transfer unit refused
-  every allocation. `DynamicBinding >> value:during:` left its value bound in the same way. A plain
-  cancellation was enough too: accepted just after the selection, or the binding, it ran the cleanup
-  blocks further out with the inner region still selected, or the inner value still bound. In 0.9.2
-  and before.
-- **`awaitAt:` and `awaitAt:put:` on a storage that was lent on no longer wait for each other**
-  (§4.14.2; ADR-019's amendment on the waiting accesses' turn). A child that had lent its borrowed
-  storage on and waited for it to come back could wait for ever: when another process had begun to
-  wait for the same storage before it, the child stood behind that process, which itself waited for
-  the child to end. In 0.9.2 too. Now an access waits for the borrows that suspend it, and behind an
-  earlier access only when no borrow suspends that one any more. The order in which accesses began to
-  wait still holds among those that could go on; one that a borrow still suspends can be passed.
-- **A borrower no longer waits for an access that waits for the borrow** (§4.14.2, §4.16.6; the same
-  amendment). When `awaitAt:put:` had waited for a storage that another transaction had lent to a
-  closed child, and an ordinary borrow was accepted before it went on, it waited on for that borrow
-  but kept holding back every lending of the storage inside a transaction. A borrower that lent the
-  storage on inside a transaction then waited for the access, and the access for the borrower's end.
-  The access now stops holding such lendings back when it waits for an ordinary borrow. In 0.9.2 too.
-- **Nor for a transaction that waits for the borrow** (§4.14.2, §4.16.6; the same amendment). A
-  transaction that had to start again because another one had lent storage to a closed child held back
-  the lendings of that storage by younger transactions until it had committed. When its `awaitAt:` or
-  `awaitAt:put:` then waited for an ordinary borrow, and the borrower lent the storage on inside a
-  transaction of its own, the two waited for each other for ever. The transaction now stops holding
-  them back while it waits for a borrow. In 0.9.2 too.
-- **A lending in input order inside a transaction no longer waits for an access that waits for the
-  transaction** (§4.16.4, §4.16.6; ADR-020's amendment on whom a regrant waits for). Two forms never
-  ended, both in 0.9.2 too:
-  - A member of a transaction had been lent a storage and lent it on to members of its own, one after
-    the other (`assignment: #sequential`). Another process waited to write the storage. The second
-    member waited for the write to be made first, and the write waited for the outer lending to end.
-  - Two transactions each lent one object for a whole operation and one in input order, and two other
-    processes each needed one object of both.
-
-  Now the next member waits for another process's access only if no lending inside a transaction keeps
-  that access waiting. An access that is passed by goes before the next lending of the storage or
-  object, and before the next member as soon as nothing else keeps it waiting.
-  What counts is what the access itself waits for, not what its process waited for before, in a wait
-  that was cancelled.
-- **An access that waits for a member of such a lending keeps its place when it is woken early**
-  (§4.16.6; the same amendment, "When a registration ends"). With several workers a process that waited
-  to write what a member had been lent could be woken while the member still held it, by a second
-  request to cancel its task, for example. If the member ended in the very moment in which the process
-  looked again, its place was lost: the next member went first, once, and did not see the write. The
-  write itself was never lost. In 0.9.2 and before.
-- **A lending in input order to many members no longer allocates where nothing may be allocated**
-  (§27.6.8; ADR-018 B.7). Granting the lease to the next member could enlarge a table of the runtime.
-  A debug build stops there with a panic, seen with five transactions of 40 members each; a release
-  build enlarges the table and goes on, so that a program sees nothing of it. In 0.9.2 and before.
-- **A copy of a range that a sequence does not have signals `SubscriptOutOfBounds`, however far the
-  range reaches** (ANSI `copyFrom:to:`; `first:`, `last:`, `allButFirst:` and `allButLast:` are made
-  with it). An Array, an OrderedCollection, a WeakArray and a ByteBuffer allocated the copy before
-  they looked at an index: `{ 1. 2. 3 } copyFrom: 1 to: SmallInteger maxVal` and `first: SmallInteger
-  maxVal` ended the process, where no handler of it can help, and a start as far below 1 signalled a
-  plain `Error`. A nearer index was refused as it should be, but only after its copy had been
-  allocated and charged to a lease's quota. The bounds are checked first now. A range without an
-  index (`stop < start`) still answers an empty copy. In 0.9.2 and before.
+- **A `^` in a nested block of a child signals `CannotReturn`** (§5.4, §6.8.8, §11.5, §18.4; ADR-011): it had
+  ended the child as if it had succeeded, and a transaction committed what was written before it. End the
+  child's block with the value, or put the loop with its `^` into a method that the child calls.
+- **Shared storage that a borrower lends on returns to its lender alone** (§4.15, §4.16.1; ADR-018), and a
+  transaction notices the return (§3.4.1, §16.3).
+- **Accesses that wait for borrowed storage** (§4.14.2, §4.16.6; ADR-019, ADR-020) are woken when the borrows
+  they wait for have returned, keep their turn, and no longer wait for each other in a circle.
+- **A very large transaction no longer makes others fail while it commits**, and two large shared objects in
+  one transaction no longer get in each other's way (ADR-019).
+- **A number with a huge exponent is read at once, and every number as the nearest Float** (ADR-008).
+- **Output that nobody reads no longer holds up a collection**, a selected domain and a dynamic binding end
+  with their call, a copy of a range checks it before it allocates, a `#boundedSequence` takes an Array
+  alone, a `Warning` forwarded inside `atomicNested:` aborts the enclosing transaction too, a cancelled test
+  run loses no test, and two replies of the tools for removed classes and one-block methods.
 
 ### Known limits
 
-Found while 0.9.2 was being tested, in 0.9.1 as well:
-- **A process that ends without claiming a transfer result does not cancel its producer** (§4.20.2,
-  §4.20.4), which runs to its end. Send the receiver `abandon` before the process ends.
-- **A failure of a parallel collection inside another one is reported without its cause** (§19.11.9):
-  `causes` is empty and `isTruncated` answers `false`.
+0.10.0 lifted them, but for those its own entry names.
 
-Found since, in 0.9.2 as well:
-- **While a transaction that writes ten million slots of shared objects or more commits, another one
-  that commits at that moment can fail** (ADR-019 D.6). It waits for the locks a fixed number of looks
-  and then gets a fatal error that ends its process, without its handlers and cleanups; in the main
-  process that ends the run. In our runs nobody failed beside 8 million slots; beside 16 million, on
-  a busy machine, the main process did, and a slower or busier machine can get there earlier. An
-  ordinary access waits as long at most and would get a wrong error then (`SubscriptOutOfBounds`, or
-  "Improper store into indexable object"); no run showed that. Write in several transactions, or let
-  nobody else use shared objects meanwhile.
-- **An Integer written with an exponent of many millions keeps the process that reads it busy
-  practically without end**: `1e2147483647` in source text, in `Compiler evaluate:`, `asNumber` or
-  `Number readFrom:`. Its value is exact, so all its digits are computed, and another process can
-  wait with it for seconds at a time. Check a text from outside before you make it a number.
-- **An `Outcome` or a `FailureDescription` carries an owned object to another process** (§7.5;
-  ADR-011 D.2), where an Array with the same object is refused with `BoundaryViolation`. The other
-  process learns the object's class and size; every access to its contents signals `OwnershipError`.
-- **A cancellation is lost where a `ScheduleScript` holds the acceptor of a transactional
-  collection** at `#childEstablished` when it is requested: the process ends as succeeded. Without a
-  script there is no such hold.
-- **An exception without an escape schema loses its class's name where it leaves an `atomicNested:`
-  block and the transaction around it** (§18.2, ADR-019 L.1): `tag` of the `TransactionFailure` is
-  `#TransactionFailure` instead of the name, and a `Notification` counts as an error, so that with no
-  handler outside the process ends where `atomic:` alone answers nil. Declare an escape schema.
-- **`temporaryDisjointRangesOf:specifications:` takes any object with two fields for a pair of start
-  and length** (§4.23.3): `2 to: 4` describes four slots from the second, not the second to the
-  fourth. Give Arrays of two integers.
-- **A refused `shallowCopy` stays charged to an allocation lease's quota** (§27.6.3, ADR-018 C.6):
-  the copy of an object that may not enter the region, one that holds a block say, signals
-  `BoundaryViolation` as it should, and enough of them exhaust the quota.
-- **A failure in a cancelled task's cleanup can be recorded as a cancellation** (§8.5). An error the
-  cleanup leaves unhandled runs the inner `ensure:` blocks on its way out; where one of them signals
-  an exception that a handler still inside the cleanup ends with `return:`, the outcome is cancelled
-  instead of failed. The error is reported all the same. Handle the error itself in the cleanup.
-- **A call that holds up a worker can hold up other processes with it** (§27.2). A worker looks into
-  another worker's queue only when it has nothing else to run. If one worker is held up, by output to
-  the Transcript into a pipe that nobody reads, for example, and every other worker has a process that
-  never waits, such as a loop with `Processor yield`, the processes in the queue of the first one wait
-  until its call returns. While a worker is free, it takes them over. Network calls don't hold up a
-  worker.
-- **With `--low-latency`, a quota does not count what a child allocates in its default lease**
-  (§27.6.3; ADR-018 C.6): under a lease made with `withQuota:`, a structured child that allocates
-  without a lease of its own is not refused when the quota is spent. What the lease's holder allocates
-  itself is counted, and without the option, the default, so is the child's.
-- **With `--level0`, what follows a message that signals can take the program with it** (§2.6), since
-  the process goes on while that message is still pending. Under a handler for `SubscriptOutOfBounds`,
-  `'abc' copyFrom: 5 to: 9. Array new: SmallInteger maxVal` ends the process with "allocation failed",
-  with either form of the option, and `'abc' copyFrom: 5 to: 9. [ true ] whileTrue` loops with `--level0`
-  alone until somebody cancels its task. Without the option, the default, both reach the handler.
-- **The full performance baseline was not measured again** (D207, D217): 0.8.0's stands, and the
-  next one comes with 0.10.0. The release gate runs the three scaling checks again; in 0.9.2's they
-  read 10.58 times for G.5, 9.16 for Q.2 and 3.90 for D38's row.
-- 0.9.2's other limits still hold, but for the return of a read-only borrow to a transaction, which
-  is fixed: a transaction that handles `AccessSuspended` and then repeats the access commits having
-  seen both states; a value that another process completes while a transaction holds a reference to
-  it is read as completed; a `^` out of an `ensure:` block commits a transaction that an error was
-  aborting; an owner can allocate into a region it has lent as a whole; an error whose payload
-  shares its parts more than 12 levels deep arrives as `TransactionFailure`; returning an allocation
-  lease inside a nested `select:during:` signals `OwnershipError` at the end of the inner block; and
-  0.9.1's.
+The release's full entry is in its tag: `git show v0.9.3:CHANGELOG.md`.
 
 ## [0.9.2] - 2026-12-24
 
@@ -1148,7 +995,7 @@ the archives replaced 0.9.1's (D45).
 
 ### Known limits
 
-What 0.9.3's entry carries over, as it was:
+What its entry named, all but the one on completed values lifted since, by 0.9.3 or 0.10.0:
 - **Transactions and storage lent to others** (§3.4.1, §16.3): a transaction that handles
   `AccessSuspended` and then makes the same access again, after the borrow returned, commits having
   seen both. A value that another process completes while a transaction already holds a reference to

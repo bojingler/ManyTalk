@@ -122,8 +122,15 @@ cut, the next full §34.4 baseline (D207), about 5½ hours of a quiet machine, a
 - a faster multiplication of large Integers, quadratic today, which also shortens the time in which one
   product holds its worker;
 - for the readings: nested blocks whose answer plans do not apply walk the frames again for each plan,
-  and each offer walks again from the signal, so N nested blocks cost about N²/2 frames; and every
-  signal looks up `isResumable` and takes the locks of two tables (D232).
+  and each offer walks again from the signal, so N nested blocks cost about N²/2 frames;
+- what 0.10.0 costs beside 0.9.3 by instruction counts (217 programs on one worker, half of them within 1 %):
+  - a failure that leaves a task or a transaction, about a fifth more, cause open, and with a payload the
+    count for the size limits (§1.4, §19.8), 1.6 times at 64 elements and 3.2 times at 1,024: its working
+    lists start empty for each failure;
+  - signals sent on through 100 nested handlers and more, up to twice at 1,000: `pass` looks for a signal
+    that it doesn't use, `outer` walks the frames again;
+  - a cleanup that a return runs, which looks for a boundary down to the bottom of the stack;
+  - `awaitOutcome` of a failure and an allocation in a region's `allocateDuring:` with the JIT, a quarter more.
 
 **After 0.10.0** (D211), the readings and the optimizations that wait:
 - **A timed night on the administrator's Windows machine**: ADR-039 H's rows, a park and a wake, a
