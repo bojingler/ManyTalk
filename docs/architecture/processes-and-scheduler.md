@@ -102,7 +102,7 @@ and `false` for a closed child, whose base is an abort boundary.
 The offer point (`mt-interp/src/offers.rs`) asks the plan of a process body or of a transaction's scope;
 the search for a handler (`step_handler_search`) asks that of an inner `atomic:`, which has no boundary.
 Both ask for a signal raised in the block: once a handler has forwarded with `pass`, the frame of the
-signal that it handles decides (`Process::signal_handled_by`), and a boundary has no offer point then.
+signal that is passed decides (`Process::signal_passed_by`).
 `apply_plan` compares classes by their superclass slots and arguments by the declared kinds, sends
 nothing, raises the entry's count by a logged store, and unwinds to the restart as a handler's choice
 does, or resumes the signal.

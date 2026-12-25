@@ -740,7 +740,7 @@ impl Interpreter {
             // The reconstruction is a signal in the blocks between as well: after `outer` in each of
             // them, after `pass` in those in which the signal was raised that the handler forwards.
             let raised = if passed {
-                process.signal_handled_by(process.frame_ref(handler))
+                process.signal_passed_by(process.frame_ref(handler), i)
             } else {
                 Some(i)
             };
@@ -810,14 +810,22 @@ impl Interpreter {
         if let Some(step) = self.abort_intercepted(heap, process) {
             return step;
         }
-        let failed = match forwarder {
-            // The signal that `pass` forwards was raised beyond the boundary, whether or not it has
-            // left a child in the scope first: the scope has no offer point (§18.5, §19.12.4).
-            Some(Forwarder { pass: true, .. }) => exception.into(),
-            _ => match self.offer_point(heap, process, exception) {
+        // A signal that `pass` forwards from beyond the boundary has no offer point in the scope,
+        // whether or not it has left a child there first (§18.5, §19.12.4).
+        let beyond = |signal: usize| {
+            (process.frames[signal..].iter()).any(|f| f.marker == Marker::AbortBoundary)
+        };
+        let from_beyond = forwarder.as_ref().is_some_and(|by| {
+            let signal = process.signal_passed_by(by.handler, process.frames.len());
+            by.pass && signal.is_none_or(beyond)
+        });
+        let failed = if from_beyond {
+            exception.into()
+        } else {
+            match self.offer_point(heap, process, exception) {
                 Ok(failed) => failed,
                 Err(step) => return step,
-            },
+            }
         };
         let pending = match forwarder {
             Some(Forwarder { handler, pass }) => Pending::forward(handler, pass, failed),

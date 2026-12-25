@@ -1430,6 +1430,36 @@ impl Process {
         self.signal_of(activation.exception)
     }
 
+    /// The frame of the signal that the running handler of the `on:do:` frame `handler` forwards with
+    /// `pass`, which raises none itself (§5.5.5, §19.12.4): the innermost signal below the frame
+    /// `below` of the exception it handles. Where that exception is the reconstruction of one that
+    /// another handler took out of a transaction with `pass`, it is the signal forwarded there.
+    pub fn signal_passed_by(&self, mut handler: FrameRef, mut below: usize) -> Option<usize> {
+        loop {
+            let exception = (self.handlers.iter().rev())
+                .find(|h| h.handler == handler)?
+                .exception;
+            let signal = self
+                .live_frames_below(below)
+                .find(|&index| self.signal_frame(index, exception) == Some(false))?;
+            let delivery = self
+                .live_frames_below(signal)
+                .take_while(|&index| self.signal_frame(index, exception).is_none())
+                .find_map(|index| match self.frames[index].kind {
+                    FrameKind::Native(NativeKind::Forwarded {
+                        exception: crossed,
+                        handler,
+                        pass: true,
+                    }) if crossed == exception => Some((handler, index)),
+                    _ => None,
+                });
+            let Some(forwarded) = delivery else {
+                return Some(signal);
+            };
+            (handler, below) = forwarded;
+        }
+    }
+
     /// The establishments of restarts whose extent contains the frame `signal`, innermost first
     /// (§5.5.3; ADR-040 B), each with whether an abort boundary lies between: a restart that
     /// abandons a transaction (§18.5).
@@ -2119,8 +2149,9 @@ mod tests {
         // ADR-040 B (§5.5.5): `outer` and a second `signal` begin a signal of their own, `pass`
         // none; the default action's activation is the signal's frame while it runs.
         let mut p = process();
-        let bottom = marked_frames(&mut p, &[Marker::Handler { active: true }]);
-        let handler = p.frame_ref(bottom);
+        let active = Marker::Handler { active: true };
+        let bottom = marked_frames(&mut p, &[active, active]);
+        let (other_handler, handler) = (p.frame_ref(bottom), p.frame_ref(bottom + 1));
         let e = int(5);
         let search = |p: &mut Process, exception, begun_by| {
             let kind = NativeKind::HandlerSearch {
@@ -2156,6 +2187,32 @@ mod tests {
             run: p.frame_ref(first),
         });
         assert_eq!(p.signal_handled_by(handler), Some(first));
+        // What `pass` took out of a transaction is, handed on by a further handler, still that signal.
+        let height = p.frames.len();
+        for (pass, expected) in [(true, Some(first)), (false, None)] {
+            let delivery = NativeKind::Forwarded {
+                exception: int(7),
+                handler,
+                pass,
+            };
+            p.push_native_fresh(delivery, Marker::None, Oop::NULL);
+            let delivered = search(&mut p, int(7), SearchBy::Signal);
+            p.push_handler(HandlerActivation {
+                exception: int(7),
+                handler: other_handler,
+                run: p.frame_ref(delivered),
+            });
+            let top = p.frames.len();
+            assert_eq!(p.signal_handled_by(other_handler), Some(delivered));
+            assert_eq!(
+                p.signal_passed_by(other_handler, top),
+                expected.or(Some(delivered))
+            );
+            assert_eq!(p.signal_passed_by(handler, height), Some(first));
+            let again = search(&mut p, int(7), SearchBy::Signal);
+            assert_eq!(p.signal_passed_by(other_handler, again + 1), Some(again));
+            p.drop_frames_above(height - 1);
+        }
         let outer = search(&mut p, e, SearchBy::Outer);
         assert_eq!(p.signal_of(e), Some(outer));
         p.drop_frames_above(outer - 1);

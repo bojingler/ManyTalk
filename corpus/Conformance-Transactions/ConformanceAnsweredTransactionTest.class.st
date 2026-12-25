@@ -749,6 +749,63 @@ ConformanceAnsweredTransactionTest >> testAnExceptionPassedFromChildToChildUnder
 		self assert: #byChild equals: (forward value: #signal value: straight value: 2) ]
 ]
 
+{ #category : #'tests - forwarding' }
+ConformanceAnsweredTransactionTest >> testAnExceptionPassedOnByTwoHandlersInAFlattenedBlock [
+	"§19.12.4: 'Forwarding raises none', by one handler or by two. The inner handler hands the exception out
+	of one child, the outer one hands on what it receives, out of another. The plan of the block around both
+	children is asked if the exception was signalled in the block, or if one of the two has raised a signal
+	there: outer, while the exception can be resumed, or signal."
+	| forward |
+	forward := [ :within :first :second | | body |
+		body := [ :aBlock |
+			Transaction
+				atomic: [ Transaction atomicNested: aBlock ]
+				answering: (self planSkipping: ConformanceResumableSignal) ].
+		Transaction atomic: [
+			[ [ | hand |
+				hand := [ :e | self forward: e with: first ].
+				within
+					ifTrue: [ body value: [ [ ConformanceResumableSignal signal. #late ] on: ConformanceResumableSignal do: hand ] ]
+					ifFalse: [
+						[ ConformanceResumableSignal signal. #late ]
+							on: ConformanceResumableSignal
+							do: [ :e | body value: [ hand value: e ] ] ] ]
+								on: ConformanceResumableSignal
+								do: [ :e |
+									[ Transaction atomicNested: [ self forward: e with: second ] ]
+										withRestart: #skip offering: #() do: [ #skipped ] ] ]
+											on: ConformanceResumableSignal
+											do: [ :e | e return: #enclosing ] ] ].
+	#(#(#pass #pass #enclosing) #(#pass #outer #enclosing) #(#pass #signal #skipped)
+		#(#outer #pass #skipped) #(#outer #outer #skipped) #(#signal #pass #skipped))
+		do: [ :row |
+			self assert: (row at: 3) equals: (forward value: false value: (row at: 1) value: (row at: 2)).
+			self assert: #skipped equals: (forward value: true value: (row at: 1) value: (row at: 2)) ]
+]
+
+{ #category : #'tests - forwarding' }
+ConformanceAnsweredTransactionTest >> testAWarningThatItsDefaultActionPassesOutOfAGovernedChild [
+	"§19.12.4: the handler, which has entered the child, signals its warning again there. That signal is
+	raised in the child and finds no handler there; its default action passes it. The plan of the child is
+	asked, and if it does not apply, the failure carries the offer. The first signal was raised outside the
+	child: when the handler passes that one, neither."
+	| leave |
+	leave := [ :how :aPlan |
+		Transaction atomic: [
+			[ [ ConformancePassingWarning signal: 'passed'. #late ]
+				on: ConformancePassingWarning
+				do: [ :e |
+					e return: (Transaction
+						atomicNested: [
+							[ self forward: e with: how ] withRestart: #skip offering: #() do: [ #skipped ] ]
+						answering: aPlan) ] ]
+							on: ConformancePassingWarning
+							do: [ :e | e return: (e lapsedOffer isNil ifTrue: [ #none ] ifFalse: [ e lapsedOffer includes: #skip ]) ] ] ].
+	self assert: #skipped equals: (leave value: #signal value: (self planSkipping: ConformancePassingWarning)).
+	self assert: true equals: (leave value: #signal value: (self planSkipping: ZeroDivide)).
+	self assert: #none equals: (leave value: #pass value: (self planSkipping: ConformancePassingWarning))
+]
+
 { #category : #'tests - re-execution' }
 ConformanceAnsweredTransactionTest >> testATransactionExecutedAgainUnderADerivedPlan [
 	"§19.12.11, 'Answered re-execution': the handler of the failure derives a plan from the lapsed offer and

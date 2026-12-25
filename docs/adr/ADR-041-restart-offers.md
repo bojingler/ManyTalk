@@ -210,9 +210,15 @@ process's default allocation domain.
   child is asked if the exception was signalled in that block, with the restarts visible at that point,
   and not if the handler has entered the block. A closed child that the handler has entered has no offer
   point after `pass` either: it asks no plan, and the failure carries no offer, whether `pass` left it
-  straight or out of a child in it. In the search the frame of the signal that the forwarding handler
-  handles tells the two apart (`Process::signal_handled_by`). At a boundary that `pass` crosses that
-  signal always lies beyond.
+  straight or out of a child in it. It has one for a signal that was raised in it all the same: the
+  handler signals a `Warning` again there, nobody in the child takes it, and its default action sends
+  `pass`. `Process::signal_passed_by` finds the frame of the signal in both places. Where the exception
+  is itself the reconstruction of one that another handler passed out of a transaction, it is the signal
+  forwarded there: two handlers that pass raise as little as one.
+- **What is not covered:** a signal raised in a child, by that second `signal`, ends with the child. The
+  plan of a further block around the child, which the handler has entered as well, is then not asked for
+  the reconstruction, although the signal was raised in that block too. It would take a record in
+  `NativeKind::Forwarded`.
 
 | Operation | Becomes |
 |---|---|
