@@ -182,12 +182,17 @@ Found while 0.9.2 was being tested, in 0.9.1 as well:
   `causes` is empty and `isTruncated` answers `false`.
 
 Found since, in 0.9.2 as well:
-- **While a transaction that writes more than about 250 000 slots commits, others that use one of
-  these slots can fail** (ADR-019 D.6). An ordinary access gets a wrong error
-  (`SubscriptOutOfBounds`, or "Improper store into indexable object"), and a transaction that
-  commits at that moment a fatal one that ends its process. Such a commit takes seconds, which is
-  also why they fail: beyond that number its time grows with the square of the slots. Write in
-  several transactions, or let nobody else use the object meanwhile.
+- **While a transaction that writes more than about 250 000 slots of shared objects commits, other
+  processes can fail, whatever shared object they use** (ADR-019 D.6). An ordinary access gets a
+  wrong error (`SubscriptOutOfBounds`, or "Improper store into indexable object"), and a transaction
+  that commits at that moment a fatal one that ends its process, without its handlers and cleanups;
+  in the main process that ends the run. Such a commit takes seconds, since beyond that number its
+  time grows with the square of the slots. Write in several transactions, or let nobody else use
+  shared objects meanwhile.
+- **An Integer written with an exponent of many millions keeps the process that reads it busy
+  practically without end**: `1e2147483647` in source text, in `Compiler evaluate:`, `asNumber` or
+  `Number readFrom:`. Its value is exact, so all its digits are computed, and another process can
+  wait with it for seconds at a time. Check a text from outside before you make it a number.
 - **An `Outcome` or a `FailureDescription` carries an owned object to another process** (§7.5;
   ADR-011 D.2), where an Array with the same object is refused with `BoundaryViolation`. The other
   process learns the object's class and size; every access to its contents signals `OwnershipError`.
