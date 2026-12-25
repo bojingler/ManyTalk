@@ -301,6 +301,41 @@ ConformanceFailureExitTest class >> forward: aClass by: aWay leaving: aNest with
 ]
 
 { #category : #fixtures }
+ConformanceFailureExitTest class >> signalAgainBy: aWay then: anAction [
+	"The handler of a signal gives the exception on in a cleanup block of a failing scope: with signal or outer,
+	each a signal of its own, or with pass, which is none. A handler further out takes that, lets the scope fail
+	again and evaluates anAction with the exception in a cleanup block of its own."
+	^ [ [ ConformanceResumableSignal signal ] on: ConformanceResumableSignal do: [ :e |
+		TaskScope run: [ :scope | [ ZeroDivide signal ] ensure: [
+			aWay == #signal ifTrue: [ e signal ].
+			aWay == #outer ifTrue: [ e outer ].
+			aWay == #pass ifTrue: [ e pass ] ] ] ] ]
+				on: ConformanceResumableSignal
+				do: [ :e | [ KeyNotFound signal ] ensure: [ anAction value: e. self note: #wentOn ] ]
+]
+
+{ #category : #fixtures }
+ConformanceFailureExitTest class >> signalAgainIn: aBlock then: anAction [
+	"The handler of a signal lets a scope fail whose cleanup block signals the exception again. aBlock handles
+	that outside the scope. When this handler has ended, the first one goes on with anAction."
+	^ [ ConformanceResumableSignal signal ] on: ConformanceResumableSignal do: [ :e |
+		[ [ TaskScope run: [ :scope | [ ZeroDivide signal ] ensure: [ e signal ] ] ]
+			on: ConformanceResumableSignal
+			do: aBlock ]
+				on: ScopeFailure
+				do: [ :failure | failure return: nil ].
+		self note: #firstGoesOn.
+		anAction value: e ]
+]
+
+{ #category : #fixtures }
+ConformanceFailureExitTest class >> failAndTry: aBlock [
+	"What a handler does that lets the body fail again: aBlock in its cleanup block, for a signal that has ended."
+	[ KeyNotFound signal ] ensure: [
+		aBlock on: CannotReturn do: [ :e | self note: #cannotReturn. e return: nil ] ]
+]
+
+{ #category : #fixtures }
 ConformanceFailureExitTest class >> failTheOuterBody [
 	"The body of an outer scope fails. Its cleanup block has a handler around an inner scope, whose body fails as
 	well and signals in its cleanup block. The handler's ^ leaves the inner scope and ends the outer cleanup
@@ -742,6 +777,81 @@ ConformanceFailureExitTest >> testAHandlerOutsideForwardsAfterItsSignalHasEnded 
 	self assert: 24 equals: (self arrivalsAt: #cameBack).
 	self assert: 24 equals: (self arrivalsAt: #caught).
 	self assert: 0 equals: (self arrivalsAt: #wentOn)
+]
+
+{ #category : #'tests - a task scope' }
+ConformanceFailureExitTest >> testAnEarlierSignalDoesNotStandInForTheOneThatHasEnded [
+	"§5.5.5: a resumption and the value of a pass go to 'the signal that the handler handles'. The scope's failure
+	has ended that one. An earlier signal of the same exception, which another handler handles, is still active
+	outside the scope, and does not take its place: the failure is not lost. After pass the handler has that
+	earlier signal, and goes on with it. return: needs no signal."
+	| actions |
+	actions := {
+		[ :e | e pass ].
+		[ :e | e outer ].
+		[ :e | e resume: #back ].
+		[ :e | e invokeRestart: #resume with: #back ].
+		[ :e | e restarts ].
+		[ :e | Transaction atomic: [ e pass ] ].
+		[ :e | Transaction atomic: [ e resume: #back ] ].
+		[ :e | e resignalAs: Warning new ] }.
+	#(#signal #outer) do: [ :way |
+		actions do: [ :each |
+			self
+				assert: #CannotReturn
+				equals: ([ self class signalAgainBy: way then: each ]
+					on: ScopeFailure
+					do: [ :e | e return: e cause class name asSymbol ]) ] ].
+	self assert: 0 equals: (self arrivalsAt: #wentOn).
+	self assert: #left equals: (self class signalAgainBy: #signal then: [ :e | e return: #left ]).
+	#(1 6) do: [ :i | self assert: nil equals: (self class signalAgainBy: #pass then: (actions at: i)) ].
+	#(3 4 7) do: [ :i | self assert: #back equals: (self class signalAgainBy: #pass then: (actions at: i)) ].
+	self assert: 0 equals: (self arrivalsAt: #wentOn)
+]
+
+{ #category : #'tests - a task scope' }
+ConformanceFailureExitTest >> testTheEarlierSignalIsTheExceptionsAgain [
+	"§5.5.5: once the handler of the later signal has ended, however it did, the first handler has its own."
+	| fails laters |
+	fails := [ :e | self class failAndTry: [ e pass ] ].
+	laters := {
+		[ :e | e return: 1 ].
+		[ :e | e resume: 1 ].
+		[ :e | e outer. 1 ].
+		[ :e | e retryUsing: [ 1 ] ].
+		fails.
+		[ :e | [ [ TaskScope run: [ :scope | [ ZeroDivide signal ] ensure: [ e signal ] ] ]
+			on: ConformanceResumableSignal
+			do: [ :third | self class failAndTry: [ third resume: 1 ] ] ]
+				on: ScopeFailure
+				do: [ :failure | failure return: 1 ] ] }.
+	laters do: [ :each |
+		self assert: #first equals: (self class signalAgainIn: each then: [ :e | e resume: #first ]).
+		self assert: #first equals: (self class signalAgainIn: each then: [ :e | e return: #first ]).
+		self assert: #first equals: (self class signalAgainIn: each then: [ :e | e outer. #first ]).
+		self assert: nil equals: (self class signalAgainIn: each then: [ :e | e pass. #late ]) ].
+	self assert: 24 equals: (self arrivalsAt: #firstGoesOn).
+	self assert: 8 equals: (self arrivalsAt: #cannotReturn)
+]
+
+{ #category : #'tests - a task scope' }
+ConformanceFailureExitTest >> testACleanupOfTheFirstHandlerHasTheEarlierSignal [
+	"The handler of the later signal lies in the body and has ended with it, so that its cleanup block completes
+	the first handler (§18.4); or it lies further out and leaves the first one, whose cleanup block then runs."
+	#(#return #resume) do: [ :way |
+		self assert: #first equals: ([ ConformanceResumableSignal signal ]
+			on: ConformanceResumableSignal
+			do: [ :e |
+				TaskScope run: [ :scope | [ e signal ] on: ConformanceResumableSignal do: [ :later |
+					[ KeyNotFound signal ] ifCurtailed: [
+						way == #return ifTrue: [ e return: #first ] ifFalse: [ e resume: #first ] ] ] ].
+				#late ]) ].
+	self assert: #first equals: ([ [ ConformanceResumableSignal signal ]
+		on: ConformanceResumableSignal
+		do: [ :e |
+			[ TaskScope run: [ :scope | [ ZeroDivide signal ] ensure: [ e signal ] ] ] ensure: [ e resume: #first ] ] ]
+				on: ConformanceResumableSignal
+				do: [ :e | e return: #left ])
 ]
 
 { #category : #'tests - a task scope' }

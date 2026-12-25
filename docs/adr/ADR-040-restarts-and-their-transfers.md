@@ -181,8 +181,25 @@ stack while a cleanup block runs. One walk decides for all of them:
 
 The handler search, `enclosingHandlerSelectors`, `signal_of`, the lookup of the active handler and
 the restart walk all use it. The handler floor brings the walk (§8.3, §18.4; ADR-003 amended there);
-this decision only adds readers. The rules on ended signals need nothing further: an ended signal
-has no live frame.
+this decision only adds readers. An ended signal has no live frame.
+
+*A handler that outlives its signal (0.10.0; §5.5.5, §10.8).* A handler from outside a task scope takes a
+signal of a failing body's cleanup, and the body fails again in the handler: the signal ends, the handler goes
+on. If the same exception has an earlier signal outside the scope, that one is live, but it is another handler's.
+`resume:` and the value of a `pass` go to the signal that the handler handles, so the earlier one is not found
+in its place, and the operation is `CannotReturn` (§5.5.6). It was found at first: the resumption left the
+scope, and the failure was lost without a word. The rule: **the innermost handler of the exception that runs
+and has not ended decides.**
+
+- Its own signal has ended: the exception is in no signal. `return:`, `retry` and `retryUsing:` need the
+  handler alone and work.
+- `pass` brought it there: it has the signal that was passed. That one may lie outside the scope and be live.
+- A handler that has ended itself, because it lay in the body or in the abandoned transaction, is passed over,
+  and the one before it decides, with its signal (§18.4, the table on what an exit ends).
+
+`signal_of` sees this on its one walk, at the ended `HandlerRun` frame, which names its handler, and stops
+there. `signal_passed_by` looks for a signal in the same way. `goes_on_with` only counts the signals above a
+delivery and needs no such rule.
 
 ### D. Inspection
 

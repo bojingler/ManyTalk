@@ -77,7 +77,8 @@ A, B). An activation of `on:do:` carries `Marker::Handler`, one that establishes
 (`withRestart:do:`, §5.5) `Marker::Restart`, with the name, the text and the block in its argument
 slots. The signal of an exception is the frame of its search or of its running handler, or the
 activation that runs its default action (`Marker::DefaultAction`). `pass` pushes such a frame too, which
-says that it is no signal. `Process::signal_of` answers the innermost live one that is. The frame also
+says that it is no signal. `Process::signal_of` answers the innermost live one that is, and none where the
+handler that goes on has outlived its own (§10.8): an earlier signal is another handler's. The frame also
 holds whether the signal can be resumed: its first step asks the exception's class, once
 (`Interpreter::ask_resumable`), and every later question is answered from there
 (`Process::signal_resumable`). From the signal follow the restarts an exception sees (`Process::restarts_below`), where a resumption

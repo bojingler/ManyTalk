@@ -1290,6 +1290,12 @@ impl Process {
             self.cancel.mask_depth == 0 || self.exit_running(from) == Marker::None,
             "a walk that begins among frames that have ended"
         );
+        self.frames_seen_from(from)
+    }
+
+    /// The walk of [`frames_below`](Self::frames_below) as it was, or is, while the frame `from` is on
+    /// top: what a cleanup above has ended since is live in it.
+    fn frames_seen_from(&self, from: usize) -> impl Iterator<Item = (usize, bool)> + '_ {
         let mut exit = Marker::None;
         (0..from).rev().map(move |index| {
             let ended;
@@ -1475,10 +1481,42 @@ impl Process {
     /// The frame of the signal `exception` is in (§5.5.5; ADR-040 B): the innermost live one a
     /// search for its handler, a handler of it or its default action runs from, and not one that
     /// `pass` pushed, which signals nothing. None while it is not signalled in this process, or
-    /// when its signal has ended with an exit ([`live_frames_below`](Self::live_frames_below)).
+    /// when its signal has ended with an exit ([`frames_below`](Self::frames_below)).
+    ///
+    /// A handler can outlive the signal that it handles: one from outside a task scope, when the body
+    /// has failed again since (§10.8). While it runs, the exception is in that signal, which has ended,
+    /// and not in an earlier one that is live below: `resume:` and the value of a `pass` go to "the
+    /// signal that the handler handles" (§5.5.5), and to no other.
     pub fn signal_of(&self, exception: Oop) -> Option<usize> {
-        self.live_frames_below(self.frames.len())
-            .find(|&index| self.signals(index, exception))
+        self.signal_seen_from(self.frames.len(), exception)
+    }
+
+    /// [`signal_of`](Self::signal_of) while the frame `from` is on top. The walk ends at the frame of a
+    /// handler that has outlived it. Where a `pass` pushed that frame, the handler has the signal that
+    /// was passed there, which may lie outside the scope and be live.
+    fn signal_seen_from(&self, from: usize, exception: Oop) -> Option<usize> {
+        let live = |frame: usize| {
+            let mut seen = self.frames_seen_from(from);
+            seen.any(|(index, ended)| index == frame && !ended)
+        };
+        for (index, ended) in self.frames_seen_from(from) {
+            let Some(pass) = self.signal_frame(index, exception) else {
+                continue;
+            };
+            if !ended && !pass {
+                return Some(index);
+            }
+            if ended
+                && let FrameKind::Native(NativeKind::HandlerRun { handler, .. }) =
+                    self.frames[index].kind
+                && self.live_index(handler).is_some_and(live)
+            {
+                return (pass.then(|| self.signal_seen_from(index, exception)))
+                    .flatten()
+                    .filter(|&signal| live(signal));
+            }
+        }
+        None
     }
 
     /// Whether the signal that `exception` is in can be resumed: what its `isResumable` answered as the
@@ -1555,9 +1593,7 @@ impl Process {
             let exception = (self.handlers.iter().rev())
                 .find(|h| h.handler == handler)?
                 .exception;
-            let signal = self
-                .live_frames_below(below)
-                .find(|&index| self.signals(index, exception))?;
+            let signal = self.signal_seen_from(below, exception)?;
             let delivery = self
                 .live_frames_below(signal)
                 .take_while(|&index| self.signal_frame(index, exception).is_none())
@@ -2406,6 +2442,56 @@ mod tests {
         // An exit ends the signals below its cleanup.
         marked_frames(&mut p, &[Marker::CancellationCleanup]);
         assert_eq!(p.signal_of(e), None);
+    }
+
+    #[test]
+    fn a_handler_that_outlives_its_signal_does_not_get_an_earlier_one() {
+        // §10.8, §5.5.5. On the stack: a handler outside, the first handler with its signal, a task scope,
+        // the later signal, and a cleanup of the scope's failure.
+        let e = int(5);
+        let run = |p: &mut Process, handler, signal| {
+            let kind = NativeKind::HandlerRun {
+                exception: e,
+                handler,
+                signal,
+            };
+            p.push_native_fresh(kind, Marker::None, e);
+            p.frames.len() - 1
+        };
+        let own = RunsFor::OwnSignal { resumable: true };
+        let (active, scope) = (Marker::Handler { active: true }, Marker::ScopeBoundary);
+        for (later, handled_outside, expected) in [
+            (own, true, None),
+            // The first handler passed its signal, which lies outside the scope.
+            (RunsFor::PassedSignal, true, Some(true)),
+            // The handler of the later signal lies in the body, and has ended with it.
+            (own, false, Some(true)),
+        ] {
+            let mut p = process();
+            let outside = marked_frames(&mut p, &[active, active]);
+            let (outer, inner) = (p.frame_ref(outside), p.frame_ref(outside + 1));
+            let first = run(&mut p, inner, own);
+            let within = marked_frames(&mut p, &[scope, active]) + 1;
+            let handler = if handled_outside {
+                outer
+            } else {
+                p.frame_ref(within)
+            };
+            let second = run(&mut p, handler, later);
+            let live = if later == own { second } else { first };
+            assert_eq!(p.signal_of(e), Some(live));
+            // A second handler further out, which has got the later one through `pass`, is no other case.
+            let passed = run(&mut p, outer, RunsFor::PassedSignal);
+            assert_eq!(p.signal_of(e), Some(live));
+            marked_frames(&mut p, &[Marker::FailureCleanup]);
+            let through_pass = if handled_outside { expected } else { None };
+            assert_eq!(p.signal_of(e), through_pass.map(|_| first));
+            p.drop_frames_above(passed - 1);
+            marked_frames(&mut p, &[Marker::FailureCleanup]);
+            assert_eq!(p.signal_of(e), expected.map(|_| first));
+            p.drop_frames_above(second - 1);
+            assert_eq!(p.signal_of(e), Some(first), "the later handler has ended");
+        }
     }
 
     #[test]
