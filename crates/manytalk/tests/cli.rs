@@ -202,11 +202,11 @@ fn build_inspect_verify_the_corpus() {
     );
     std::fs::remove_file(&format1).unwrap();
 
-    // ADR-023 D.2, G.8 (slice WS-W2.1): an image of another runtime layout than this build's — 12,
-    // the same image with the flags' low sixteen bits saying 12 — is refused by `verify` with the
+    // ADR-023 D.2, G.8 (slice WS-W2.1): an image of another runtime layout than this build's — 14,
+    // the same image with the flags' low sixteen bits saying 14 — is refused by `verify` with the
     // mismatch, which names both versions, while `inspect` still reads it and notes the version
     // this build expects.
-    let old = dir.join("layout12.mtimage");
+    let old = dir.join("layout14.mtimage");
     let mut bytes = std::fs::read(&image).unwrap();
     let flags_at = 8 + 8 + 8 + 8 + 32;
     let flags = u64::from_le_bytes(bytes[flags_at..flags_at + 8].try_into().unwrap());
@@ -225,7 +225,7 @@ fn build_inspect_verify_the_corpus() {
     let inspected = manytalk(&["inspect", old.to_str().unwrap()]);
     assert!(inspected.status.success(), "{}", stderr(&inspected));
     let out = stdout(&inspected);
-    assert!(out.contains("layout version:   12"), "{out}");
+    assert!(out.contains("layout version:   14"), "{out}");
     assert!(
         out.contains("note: this build expects bytecode version 2 and layout version 15"),
         "{out}"
