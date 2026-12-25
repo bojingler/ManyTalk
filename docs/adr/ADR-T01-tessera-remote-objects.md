@@ -7159,7 +7159,8 @@ And in TESSERA itself:
   acknowledged is in that log: under this leader the entry was appended before the question, and a committed
   one of an earlier term is in the log of every leader elected without the voter's vote (finding 37).
 - **A storage's identity.** The file `raft-begun` beside a store's directory holds 16 bytes drawn when the store
-  was begun. A lease request names them, the first grant binds the voter to them in the authority's journal
+  was begun, and a copy inside it (`raft/storage`) heals it, as it heals the copy: only the loss of both is
+  the loss of the storage. A lease request names them, the first grant binds the voter to them in the authority's journal
   (AGRT), and a request with others is refused, whatever credential the machine has. So neither an emptied
   directory nor a new disk makes a voter that begins anew. A deployment begun before has no binding, and gets
   it with the next grant of each voter.

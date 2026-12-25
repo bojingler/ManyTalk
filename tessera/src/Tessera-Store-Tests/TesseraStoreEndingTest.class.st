@@ -220,7 +220,7 @@ TesseraStoreEndingTest >> testALogThatHoldsLessThanItAcknowledgedStops [
 
 { #category : #tests }
 TesseraStoreEndingTest >> testAStorageKeepsItsIdentity [
-	"Drawn once, kept over every start and a rebuild, another one on another disk; a file of it that is damaged stops the voter."
+	"Drawn once, kept over every start and a rebuild, another one on another disk."
 	| disk store id |
 	disk := TesseraMemoryDisk empty.
 	store := self storeOn: disk.
@@ -230,8 +230,27 @@ TesseraStoreEndingTest >> testAStorageKeepsItsIdentity [
 	store attach: #w.
 	store rebuild.
 	self assert: (self storeOn: disk) storageId equals: id.
-	self deny: (self storeOn: TesseraMemoryDisk empty) storageId = id.
-	disk damage: store begunPath at: 20.
+	self deny: (self storeOn: TesseraMemoryDisk empty) storageId = id
+]
+
+{ #category : #tests }
+TesseraStoreEndingTest >> testOneCopyOfTheIdentityIsEnough [
+	"An intact voter is not made a stranger to the identity authority by the loss of a small file: either copy, gone or damaged, is written again from the other. Both damaged stop it, and so does the directory of another storage."
+	| disk store id other |
+	disk := TesseraMemoryDisk empty.
+	store := self storeOn: disk.
+	id := store storageId.
+	{ store begunPath. store innerBegunPath } do: [ :path |
+		disk delete: path.
+		self assert: (self storeOn: disk) storageId equals: id.
+		disk damage: path at: 20.
+		self assert: (self storeOn: disk) storageId equals: id.
+		self assert: (disk read: path from: 0 count: 1000) = (disk read: store begunPath from: 0 count: 1000) ].
+	other := TesseraMemoryDisk empty.
+	self storeOn: other.
+	disk replace: store innerBegunPath bytes: (other read: store innerBegunPath from: 0 count: 1000).
+	self assert: ((self storeOn: disk) fault includesSubstring: 'another storage').
+	{ store begunPath. store innerBegunPath } do: [ :path | disk damage: path at: 20 ].
 	self assert: (self storeOn: disk) isStopped
 ]
 
