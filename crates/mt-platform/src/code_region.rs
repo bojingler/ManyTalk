@@ -1058,17 +1058,40 @@ mod tests {
     /// The region's commit charge on Windows (ADR-036 A.4's memory; slice WS-K80W, on the
     /// administrator's Windows machine): a growth is charged to the system's commit charge by its
     /// size and not to the process's private bytes — the section's pages are shared commit, as a
-    /// paging-file section's are. Read up to five times, so that another process's allocation
-    /// between the two readings fails no run. The reservation's own charge, printed beside and not
-    /// asserted, is its views' page tables (the process's) and the section's page entries.
+    /// paging-file section's are. Both readings see more than the region: the private bytes are the
+    /// whole process's and the commit charge is the whole system's, and this binary's other tests
+    /// reserve and commit gigabytes beside this one. So the test reads in a child process, this
+    /// test binary run again for it alone, and the child reads until one growth shows both at once,
+    /// for up to a minute: the siblings end within seconds. The reservation's own charge, printed
+    /// beside and not asserted, is its views' page tables (the process's) and the section's page
+    /// entries.
     #[test]
     #[cfg(all(windows, target_arch = "x86_64"))]
     fn a_growth_is_charged_to_the_system_by_its_size_and_not_to_private_bytes() {
+        const NAME: &str = "code_region::tests::\
+                            a_growth_is_charged_to_the_system_by_its_size_and_not_to_private_bytes";
+        if std::env::var_os("MT_PLATFORM_CHARGE_CHILD").is_none() {
+            let out = std::process::Command::new(std::env::current_exe().unwrap())
+                .args(["--exact", NAME, "--nocapture", "--test-threads", "1"])
+                .env("MT_PLATFORM_CHARGE_CHILD", "1")
+                .output()
+                .unwrap();
+            let stdout = String::from_utf8_lossy(&out.stdout);
+            assert!(
+                out.status.success() && stdout.contains("1 passed"),
+                "the child: {:?}\n{stdout}\n{}",
+                out.status,
+                String::from_utf8_lossy(&out.stderr)
+            );
+            println!("{stdout}");
+            return;
+        }
         let mib = 1usize << 20;
         let growth = 128 * mib;
         let delta = |a: usize, b: usize| b as isize - a as isize;
         let mut seen = Vec::new();
-        for _ in 0..5 {
+        let start = std::time::Instant::now();
+        while start.elapsed() < std::time::Duration::from_secs(60) {
             let (p0, s0) = state::charges();
             let mut region = CodeRegion::reserve(1 << 30, 64 * mib).expect("1 GiB reserved");
             let (p1, s1) = state::charges();
@@ -1087,6 +1110,8 @@ mod tests {
             if private.unsigned_abs() < mib && system.abs_diff(growth as isize) < 4 * mib {
                 return;
             }
+            drop(region);
+            std::thread::sleep(std::time::Duration::from_millis(100));
         }
         panic!("private bytes and system commit at a growth of {growth} bytes: {seen:?}");
     }
