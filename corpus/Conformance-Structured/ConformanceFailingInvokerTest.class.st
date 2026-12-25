@@ -255,18 +255,16 @@ ConformanceFailingInvokerTest class >> run: anOperation flags: flags seeing: see
 ]
 
 { #category : #fixtures }
-ConformanceFailingInvokerTest class >> failInTheHandlerOf: anOperation by: aWay nested: isNested failing: aBoolean log: aLog child: childLog [
-	"The body of a scope with a running child. The invoker of the operation fails in the handler of its offer,
-	which has no cleanup block but with #errorWithCleanup. The operation's other invocation looks whether the scope's child ends. With
-	isNested all that is in the handler of another collection's offer, and the invocation looks for the other
-	one of that as well. The child would give up after many turns, and childLog says so."
+ConformanceFailingInvokerTest class >> failInTheHandlerOf: anOperation by: aWay nested: isNested failing: aBoolean log: aLog [
+	"The body of a scope with a child that runs until it is cancelled. The invoker of the operation fails in the
+	handler of its offer, which has no cleanup block but with #errorWithCleanup. The operation's other invocation
+	looks whether the scope's child ends. With isNested all that is in the handler of another collection's offer,
+	and the invocation looks for the other one of that as well."
 	^ TaskScope run: [ :scope | | child around |
 		child := self twoFlags.
 		around := self twoFlags.
 		scope fork: [
-			[ (child at: 1) at: 1 put: 1.
-			60000 timesRepeat: [ Processor yield ].
-			self logEntry: #gaveUp in: childLog ] ensure: [ (child at: 2) at: 1 put: 1 ] ].
+			[ (child at: 1) at: 1 put: 1. self spinUntilCancelled ] ensure: [ (child at: 2) at: 1 put: 1 ] ].
 		self waitForFlag: (child at: 1).
 		isNested
 			ifFalse: [ self failInTheHandlerOf: anOperation by: aWay seeing: { child at: 2 } failing: aBoolean log: aLog ]
@@ -298,36 +296,32 @@ ConformanceFailingInvokerTest >> testEverythingThatTheFailureLeavesIsAskedAsItBe
 	for a child of the scope, or for an invocation of the operation around."
 	#(#collection #reduction #transfers) do: [ :operation |
 		#(#error #noError #errorWithCleanup) do: [ :way |
-			#(false true) do: [ :nested | | log childLog outcome |
+			#(false true) do: [ :nested | | log outcome |
 				log := self newLog.
-				childLog := self newLog.
 				outcome := [ ConformanceFailingInvokerTest
-					failInTheHandlerOf: operation by: way nested: nested failing: false log: log child: childLog ]
+					failInTheHandlerOf: operation by: way nested: nested failing: false log: log ]
 						future awaitOutcome.
 				self assert: #ScopeFailure equals: outcome failureDescription className.
 				self
 					assert: (nested ifTrue: [ #(true true) ] ifFalse: [ #(true) ]) asArray
-					equals: (self entriesOf: log).
-				self assert: 0 equals: (childLog at: 1) ] ] ]
+					equals: (self entriesOf: log) ] ] ]
 ]
 
 { #category : #tests }
 ConformanceFailingInvokerTest >> testTheScopeAroundTheFailingOneIsNotAsked [
 	"A handler between the two scopes takes the ScopeFailure, and the outer body goes on with its child."
-	| log childLog |
+	| log |
 	log := self newLog.
-	childLog := self newLog.
 	self assert: #(#taken false 42) asArray equals: (TaskScope run: [ :outer | | go child taken |
 		go := self newFlag.
 		child := outer fork: [ ConformanceFailingInvokerTest waitForFlag: go. 42 ].
 		taken := [ self class
-			failInTheHandlerOf: #collection by: #error nested: true failing: true log: log child: childLog ]
+			failInTheHandlerOf: #collection by: #error nested: true failing: true log: log ]
 				on: ScopeFailure
 				do: [ :e | e return: #taken ].
 		go at: 1 put: 1.
 		{ taken. outer isCancelled. child value } ]).
-	self assert: #(true true) asArray equals: (self entriesOf: log).
-	self assert: 0 equals: (childLog at: 1)
+	self assert: #(true true) asArray equals: (self entriesOf: log)
 ]
 
 { #category : #tests }
@@ -335,12 +329,11 @@ ConformanceFailingInvokerTest >> testAnAnswerForTheOperationsFailureFindsTheChil
 	"The failure of an invocation takes the place of the invoker's and has an offer point of its own in the
 	body, which has failed before (§10.8, §19.12.4). The supervisor chooses a restart around the scope for it,
 	and the children have been asked all the same."
-	| log childLog task var offer |
+	| log task var offer |
 	log := self newLog.
-	childLog := self newLog.
 	task := Task executeSupervised: [
 		[ ConformanceFailingInvokerTest
-			failInTheHandlerOf: #collection by: #error nested: false failing: true log: log child: childLog ]
+			failInTheHandlerOf: #collection by: #error nested: false failing: true log: log ]
 				withRestart: #outside offering: #() do: [ #outside ] ].
 	offer := task awaitOutcomeOrOffer.
 	self assert: #ZeroDivide equals: offer description summary className.
@@ -349,24 +342,21 @@ ConformanceFailingInvokerTest >> testAnAnswerForTheOperationsFailureFindsTheChil
 	self assert: #CollectionFailure equals: offer description summary className.
 	offer answer: #outside.
 	self assert: #outside equals: task awaitOutcome value.
-	self assert: #(true) asArray equals: (self entriesOf: log).
-	self assert: 0 equals: (childLog at: 1)
+	self assert: #(true) asArray equals: (self entriesOf: log)
 ]
 
 { #category : #tests }
 ConformanceFailingInvokerTest >> testAPlanOfAnOuterScopeForTheOperationsFailureFindsThemAskedToo [
 	"The same where the plan of a scope around chooses that restart (§19.12.4): its entry is for the operation's
 	failure alone. The outer body goes on, its own scope not cancelled."
-	| log childLog |
+	| log |
 	log := self newLog.
-	childLog := self newLog.
 	self assert: #(#around false) asArray equals: (TaskScope
 		run: [ :outer | | chosen |
 			chosen := [ self class
-				failInTheHandlerOf: #collection by: #error nested: false failing: true log: log child: childLog ]
+				failInTheHandlerOf: #collection by: #error nested: false failing: true log: log ]
 					withRestart: #around offering: #() do: [ #around ].
 			{ chosen. outer isCancelled } ]
 		answering: (AnswerPlan on: CollectionFailure choose: #around with: #())).
-	self assert: #(true) asArray equals: (self entriesOf: log).
-	self assert: 0 equals: (childLog at: 1)
+	self assert: #(true) asArray equals: (self entriesOf: log)
 ]

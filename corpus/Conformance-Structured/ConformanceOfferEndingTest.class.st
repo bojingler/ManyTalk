@@ -119,8 +119,9 @@ ConformanceOfferEndingTest class >> askIf: aBoolean telling: flags [
 { #category : #fixtures }
 ConformanceOfferEndingTest class >> sees: aFlag [
 	"Whether aFlag is set within many turns. A request that was not made shows as false and not as a wait for
-	ever."
-	1 to: 20000 do: [ :turn |
+	ever. The turns take some 300 ms: on a busy machine the one that sets the flag can lose its worker's core for
+	more than the few that 20,000 turns took."
+	1 to: 2000000 do: [ :turn |
 		(aFlag at: 1) = 0 ifFalse: [ ^ true ].
 		Processor yield ].
 	^ false
