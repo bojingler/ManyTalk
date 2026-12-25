@@ -142,6 +142,8 @@ authority".
   or a `Bag`, a dictionary's key or value), so also after the one transaction in which ManyTalk
   walks a graph that reaches a shared object (D180). Inside an application's own
   `Transaction atomic:` such a copy is refused (`insideTransaction`).
+  The walk begins anew where it meets the first stand-in, as it does at a shared object. So a class's
+  own `deepCopyInto:` or `postCopy` may run twice for one object, and should do nothing beside the copy.
 - **A copy made while `allocateDuring:` selects a shared region** is the region's, whichever kind
   it is (`deepCopy`, `level1Copy`, or a deep copy of a shared graph that holds stand-ins): as
   ManyTalk allocates a deep copy where its caller allocates (D180), TESSERA allocates its own
