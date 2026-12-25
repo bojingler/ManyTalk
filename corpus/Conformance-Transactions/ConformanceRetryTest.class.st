@@ -409,6 +409,22 @@ ConformanceRetryTest class >> writeSlot: aNumber of: anArray times: aCount notin
 ]
 
 { #category : #support }
+ConformanceRetryTest class >> manySlots [
+	"How many slots the large transactions write: so many that others meet the commit while it holds
+	them. Not more, because of the check's leg on the reference executor with --low-latency and the
+	verifier of the local spaces (MANYTALK_LOCAL_VERIFY, ADR-037 H): with a single worker the verifier
+	reads the whole shared space at each collection of a local space, and the longer the large
+	transaction runs, the more collections there are.
+
+	What so few slots do not show: a commit that searches the list of its locks for each write, together
+	with a wait for a hold that ends after some time, made others fail from some 250,000 slots on. Such
+	a bound on the wait alone (2^20 yields) goes unnoticed here, and did with 400,000 slots as well.
+	Tests of their own in mt-authority cover both: many_writes_over_few_stripes_lock_each_once... and
+	every_access_waits_for_a_commits_hold_however_long_it_lasts (ADR-019 D.5, D.6)."
+	^ 25000
+]
+
+{ #category : #support }
 ConformanceRetryTest class >> write: aNumber slotsOf: anArray [
 	"One transaction that writes the first aNumber slots, whose commit takes that long."
 	Transaction atomic: [ 1 to: aNumber do: [ :i | anArray at: i put: 0 ] ].
@@ -435,7 +451,7 @@ ConformanceRetryTest >> testOthersWaitForTheCommitOfALargeTransaction [
 	to their own commit meanwhile, which have to wait for a younger one's. None of them fails (ADR-019
 	D.6)."
 	| size slots done others |
-	size := 400000.
+	size := ConformanceRetryTest manySlots.
 	slots := SharedRegion create allocateDuring: [ Array new: size withAll: 0 ].
 	done := self newFlag.
 	others := OrderedCollection new.
@@ -473,7 +489,7 @@ ConformanceRetryTest >> testACancelledProcessThatWaitsForALargeCommitEnds [
 	Array of the test's own fill the time between two of them, since the large commit holds up every
 	access to a shared one."
 	| size slots workers large own |
-	size := 400000.
+	size := ConformanceRetryTest manySlots.
 	slots := SharedRegion create allocateDuring: [ Array new: size withAll: 0 ].
 	workers := (1 to: 20) collect: [ :k |
 		Task execute: [ ConformanceRetryTest accessForEver: k of: slots ] ].
