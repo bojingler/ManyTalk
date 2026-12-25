@@ -91,7 +91,9 @@ const AWAIT_UNDECLARED: CheckpointId = CheckpointId(u16::MAX);
 
 /// Parallel mode: a worker's every `INJECTOR_EVERY`-th pick looks at its pool's injection queue
 /// before its own deque, so a worker whose own deque never runs empty still serves the injector
-/// (the service guarantee of §27.2 across queues).
+/// (the service guarantee of §27.2 across queues) — and, for the same reason, the deques of the
+/// pool's stalled workers ([`Scheduler::mark_stalled`]). The two take turns at being looked at
+/// first, so that neither can keep the other waiting.
 const INJECTOR_EVERY: u32 = 8;
 
 /// Parallel mode: polls an idle worker makes for work before it sleeps. Waking a sleeping
@@ -816,15 +818,7 @@ impl IdleWorkers {
 
     /// Whether any worker in `range` is announced (one load per 64 workers).
     fn any_in(&self, range: std::ops::Range<usize>) -> bool {
-        if range.is_empty() {
-            return false;
-        }
-        (range.start / 64..=(range.end - 1) / 64).any(|word| {
-            let low = (word * 64).max(range.start);
-            let high = ((word + 1) * 64).min(range.end);
-            let mask = (low..high).fold(0u64, |m, w| m | Self::bit(w).1);
-            self.bits[word].load(Ordering::SeqCst) & mask != 0
-        })
+        any_bit_in(range, |word| self.bits[word].load(Ordering::SeqCst))
     }
 
     /// Claims one announced worker of `range` other than `except`, starting at a rotating
@@ -873,6 +867,83 @@ impl IdleWorkers {
             {
                 thread.unpark();
             }
+        }
+    }
+}
+
+/// Whether the bit of any worker in `range` is set, `load` answering a word of 64 workers' bits
+/// (called once per word the range touches).
+fn any_bit_in(range: std::ops::Range<usize>, load: impl Fn(usize) -> u64) -> bool {
+    if range.is_empty() {
+        return false;
+    }
+    (range.start / 64..=(range.end - 1) / 64).any(|word| {
+        let low = (word * 64).max(range.start);
+        let high = ((word + 1) * 64).min(range.end);
+        let mask = (low..high).fold(0u64, |m, w| m | IdleWorkers::bit(w).1);
+        load(word) & mask != 0
+    })
+}
+
+/// Parallel mode's stalled workers (§27.2; ADR-011, "A host call and the queue behind its caller"):
+/// each waits inside a step with a process in hand, in a host call for example. One bit per worker,
+/// set while its [`Stalled`] lives. Nobody but thieves serves such a worker's deque, and a thief
+/// comes only from an empty deque of its own; so every worker of the pool looks at the marked ones'
+/// deques on each [`INJECTOR_EVERY`]-th pick, whatever they wait for.
+///
+/// Set, cleared and read by a pusher ([`Scheduler::wake_beside`]) in the one order of the
+/// sequentially consistent operations, as the queue lengths are. The look on the pick path is
+/// relaxed: it decides nothing but whether to try a steal, which takes the deque's lock.
+struct StalledWorkers {
+    bits: Box<[Padded<AtomicU64>]>,
+}
+
+impl StalledWorkers {
+    fn new(workers: usize) -> StalledWorkers {
+        StalledWorkers {
+            bits: (0..workers.div_ceil(64).max(1))
+                .map(|_| Padded(AtomicU64::new(0)))
+                .collect(),
+        }
+    }
+
+    /// Marks `w`; `true` when it was not marked before.
+    fn mark(&self, w: usize) -> bool {
+        let (word, bit) = IdleWorkers::bit(w);
+        self.bits[word].fetch_or(bit, Ordering::SeqCst) & bit == 0
+    }
+
+    fn clear(&self, w: usize) {
+        let (word, bit) = IdleWorkers::bit(w);
+        self.bits[word].fetch_and(!bit, Ordering::SeqCst);
+    }
+
+    /// Whether `w` is marked, for a pusher into its deque.
+    fn is_marked(&self, w: usize) -> bool {
+        let (word, bit) = IdleWorkers::bit(w);
+        self.bits[word].load(Ordering::SeqCst) & bit != 0
+    }
+
+    /// Whether any worker in `range` is marked: the look (one relaxed load per 64 workers).
+    fn any_in(&self, range: std::ops::Range<usize>) -> bool {
+        any_bit_in(range, |word| self.bits[word].load(Ordering::Relaxed))
+    }
+}
+
+/// The current worker counts as stalled while this lives ([`Scheduler::mark_stalled`]). Dropping
+/// it — at the wait's end, on an early return, while a panic unwinds — clears the worker's mark; one
+/// made inside another leaves the mark to the outer.
+#[must_use = "the worker counts as stalled only while this lives"]
+pub struct Stalled<'a> {
+    workers: &'a StalledWorkers,
+    /// The worker this one marked, `None` when it was marked already, or is no worker.
+    marked: Option<usize>,
+}
+
+impl Drop for Stalled<'_> {
+    fn drop(&mut self) {
+        if let Some(w) = self.marked {
+            self.workers.clear(w);
         }
     }
 }
@@ -1121,6 +1192,8 @@ pub struct Scheduler {
     deques: Vec<WorkDeque>,
     /// Parallel mode's idle workers.
     idle: IdleWorkers,
+    /// Parallel mode's workers that wait inside a step.
+    stalled: StalledWorkers,
     /// The heap's low-space signals as the executor acts on them (ADR-032 E.11.4 part 2, E.11.10;
     /// slice WS-LS2).
     low_space: LowSpaceWaits,
@@ -1295,6 +1368,7 @@ impl Scheduler {
             secondary: false,
             secondary_workers: 0,
             idle: IdleWorkers::new(deques.len()),
+            stalled: StalledWorkers::new(deques.len()),
             low_space: LowSpaceWaits::default(),
             deques,
             runnable: Condvar::new(),
@@ -1416,6 +1490,7 @@ impl Scheduler {
             self.deques
                 .extend((0..workers).map(|_| WorkDeque::new(PoolId::SECONDARY)));
             self.idle = IdleWorkers::new(self.deques.len());
+            self.stalled = StalledWorkers::new(self.deques.len());
             self.pass_logs = Self::pass_logs_for(self.deques.len());
             self.runs = Self::runs_for(self.deques.len());
             // ADR-032 E.10: the idle trigger's quiet counts the secondary pool's workers too.
@@ -1521,6 +1596,43 @@ impl Scheduler {
         CURRENT_WORKER.with(|w| w.set(Some(worker.0)));
         if let Some(thread) = self.idle.threads.get(worker.0 as usize) {
             let _ = thread.set(std::thread::current());
+        }
+    }
+
+    /// The current worker is about to wait inside a step, with the process it runs in hand: in a
+    /// host call that the operating system or the service pool may keep — output nobody reads, a
+    /// disk, a pool whose threads are all taken. Until the answer is dropped the pool's other
+    /// workers look at this worker's deque on every eighth pick (`INJECTOR_EVERY`), also those whose own
+    /// deque never runs empty, so that what is queued behind the process runs meanwhile (§27.2). The
+    /// deque stays the worker's: what nobody took when the wait ends runs here. A sleeping worker is
+    /// woken when something waits in the deque already; while all are awake that is two loads.
+    ///
+    /// The mark is set before the length is read, both sequentially consistent: this side's half of
+    /// the pair in `wake_beside`. Neither may be weakened or moved.
+    ///
+    /// Reference mode and a thread that is not a worker mark nothing. Nor does this help a pool
+    /// with one worker, or one whose workers are all stalled.
+    pub fn mark_stalled(&self) -> Stalled<'_> {
+        let marked = self.current_worker().filter(|&w| self.stalled.mark(w));
+        if let Some(w) = marked
+            && self.deques[w].queue.len() > 0
+        {
+            self.wake_one(self.deques[w].pool, Some(w));
+        }
+        Stalled {
+            workers: &self.stalled,
+            marked,
+        }
+    }
+
+    /// After a push into the deque of worker `target`, which its pusher had claimed as it polled:
+    /// `target` may have found other work since and be stalled with it. Then another worker of the
+    /// pool has to take the process, and a sleeping one is woken for it. The pusher published the
+    /// deque's length (the lock guard's drop) before it reads the mark here, both sequentially
+    /// consistent; [`mark_stalled`](Self::mark_stalled) sets the mark and then reads the length. So at least one of the two sees what the other wrote, and wakes.
+    fn wake_beside(&self, target: usize, pool: PoolId) {
+        if self.stalled.is_marked(target) {
+            self.wake_one(pool, Some(target));
         }
     }
 
@@ -1672,6 +1784,7 @@ impl Scheduler {
         }
         self.settle_band(pid, slot, band);
         self.idle.rouse(target);
+        self.wake_beside(target, pool);
     }
 
     /// The pusher's half of the band-change protocol ([`Scheduler::set_band`]): a push that
@@ -1744,9 +1857,11 @@ impl Scheduler {
         queues.bands.iter_mut().find_map(VecDeque::pop_front)
     }
 
-    /// Parallel mode: the worker's own deque, its pool's injection queue (first on every
-    /// [`INJECTOR_EVERY`]-th pick), then a batch steal: the front half of another deque of the
-    /// pool (deques hold one pool's processes, so no pid needs an eligibility check).
+    /// Parallel mode: the worker's own deque, its pool's injection queue, then a batch steal: the
+    /// front half of another deque of the pool (deques hold one pool's processes, so no pid needs
+    /// an eligibility check). On every [`INJECTOR_EVERY`]-th pick the injection queue and the
+    /// deques of the stalled workers come before the own deque, each of the two first every other
+    /// time.
     fn pick_parallel(&self, worker: WorkerId) -> Option<Pid> {
         let me = worker.0 as usize;
         let Some(deque) = self.deques.get(me) else {
@@ -1757,11 +1872,19 @@ impl Scheduler {
         let pool = deque.pool;
         let injector = self.injector(pool);
         let tick = deque.ticks.fetch_add(1, Ordering::Relaxed);
-        if tick % INJECTOR_EVERY == 0
-            && injector.len() > 0
-            && let Some(pid) = self.take_injected(injector, me)
-        {
-            return Some(pid);
+        if tick % INJECTOR_EVERY == 0 {
+            let stalled_first = tick / INJECTOR_EVERY % 2 == 1;
+            if stalled_first && let Some(pid) = self.steal_stalled(me, pool, tick) {
+                return Some(pid);
+            }
+            if injector.len() > 0
+                && let Some(pid) = self.take_injected(injector, me)
+            {
+                return Some(pid);
+            }
+            if !stalled_first && let Some(pid) = self.steal_stalled(me, pool, tick) {
+                return Some(pid);
+            }
         }
         if deque.queue.len() > 0 {
             let mut queue = deque.queue.lock();
@@ -1803,23 +1926,57 @@ impl Scheduler {
         Some(share)
     }
 
-    /// Batch stealing (ADR-011 Evidence: "half the victim's queue"): the front half of the
-    /// first non-empty deque of the pool, from a rotating start, highest band first; one stolen
-    /// process runs now, the others join this worker's deque in their order.
+    /// The front process of a stalled worker of the pool, if there is one: one relaxed load per 64
+    /// workers otherwise. It runs now, and nothing else moves. An ordinary steal takes half, for a
+    /// worker whose own deque is empty. This one's is not: the rest of a batch would go behind the
+    /// processes in it, and with a batch at every look some would never come to the front (§27.2).
+    ///
+    /// The mark may be out of date either way. The deque of a worker that is back at work gives up a
+    /// process as well; a mark not yet seen, or a deque whose lock is taken, is met again on a later
+    /// pick, since the mark stays for as long as the wait lasts.
+    ///
+    /// The round over the pool starts one worker further each time this look comes first, and as
+    /// often when it comes second: a worker that is found in one short wait after the other, its
+    /// deque never empty, does not hide one that stands in a long one.
+    fn steal_stalled(&self, me: usize, pool: PoolId, tick: u32) -> Option<Pid> {
+        if !self.stalled.any_in(self.pool_range(pool)) {
+            return None;
+        }
+        let start = (tick / (2 * INJECTOR_EVERY)) as usize;
+        let stalled = |victim| self.stalled.is_marked(victim);
+        self.steal_from(me, pool, start, |_| 1, stalled)
+    }
+
+    /// Batch stealing (ADR-011 Evidence: "half the victim's queue") from any worker of the pool, for
+    /// a worker that has nothing else to run.
     fn steal(&self, me: usize, pool: PoolId) -> Option<Pid> {
+        let start = self.deques[me].ticks.load(Ordering::Relaxed) as usize;
+        self.steal_from(me, pool, start, |len| len.div_ceil(2), |_| true)
+    }
+
+    /// As many processes as `quota` says of the length, from the front of the first non-empty deque
+    /// of the pool's workers that `is_victim` admits, from the `start`-th on round the pool, highest
+    /// band first; one stolen process runs now, the others join this worker's deque in their order.
+    fn steal_from(
+        &self,
+        me: usize,
+        pool: PoolId,
+        start: usize,
+        quota: impl Fn(usize) -> usize,
+        is_victim: impl Fn(usize) -> bool,
+    ) -> Option<Pid> {
         let range = self.pool_range(pool);
         let n = range.len();
-        let start = self.deques[me].ticks.load(Ordering::Relaxed) as usize;
         for k in 0..n {
             let victim = range.start + (start + k) % n;
-            if victim == me || self.deques[victim].queue.len() == 0 {
+            if victim == me || self.deques[victim].queue.len() == 0 || !is_victim(victim) {
                 continue;
             }
             let first = {
                 let Some(mut queue) = self.deques[victim].queue.try_lock() else {
                     continue;
                 };
-                let quota = queue.len().div_ceil(2);
+                let quota = quota(queue.len());
                 STEAL_BUFFER.with(|buffer| {
                     let mut buffer = buffer.borrow_mut();
                     buffer.clear();
@@ -6004,6 +6161,232 @@ mod tests {
             sched.spawn(process(pid), 1, PoolId::DEFAULT);
             waiter.join().unwrap();
         }
+    }
+
+    /// Puts `n` processes into worker `w`'s deque, as that worker's own requeues would.
+    fn queue_at(sched: &Scheduler, w: u32, n: u32) -> Vec<Pid> {
+        let before = CURRENT_WORKER.with(Cell::get);
+        sched.enter_worker(WorkerId(w));
+        let pool = sched.pool_of_worker(WorkerId(w));
+        let pids = (0..n)
+            .map(|_| {
+                let pid = sched.next_pid().expect("a pid");
+                sched.spawn_local(process(pid), 1, pool)
+            })
+            .collect();
+        CURRENT_WORKER.with(|worker| worker.set(before));
+        pids
+    }
+
+    /// Picks `rounds` times as worker `w`, whose process `endless` only yields: every other process
+    /// picked ends at once. Answers those, in the order they ran.
+    fn beside_an_endless(sched: &Scheduler, w: u32, endless: Pid, rounds: u32) -> Vec<Pid> {
+        sched.enter_worker(WorkerId(w));
+        let mut others = Vec::new();
+        for _ in 0..rounds {
+            let pid = sched.pick(WorkerId(w)).expect("the endless process waits");
+            let process = sched.take(pid).expect("in its slot");
+            if pid == endless {
+                sched.requeue(pid, process);
+            } else {
+                sched.terminal(pid, Some(process));
+                others.push(pid);
+            }
+        }
+        CURRENT_WORKER.with(|worker| worker.set(None));
+        others
+    }
+
+    #[test]
+    fn what_waits_behind_a_stalled_worker_runs_beside_a_process_that_never_parks() {
+        // §27.2: worker 0 holds five processes; worker 1's deque never runs empty, so it never
+        // steals on its own account, however often it picks.
+        let sched = parallel(2);
+        let endless = queue_at(&sched, 1, 1)[0];
+        let behind = queue_at(&sched, 0, 5);
+        assert!(beside_an_endless(&sched, 1, endless, 200).is_empty());
+        // Worker 0 is stalled: each eighth pick of worker 1 takes the front one and runs it.
+        sched.enter_worker(WorkerId(0));
+        let stalled = sched.mark_stalled();
+        let ran = beside_an_endless(&sched, 1, endless, 5 * INJECTOR_EVERY);
+        assert_eq!(ran, behind, "all that waited behind it, in their order");
+        // The wait is over: the worker serves its deque itself again.
+        drop(stalled);
+        queue_at(&sched, 0, 5);
+        assert!(beside_an_endless(&sched, 1, endless, 200).is_empty());
+    }
+
+    #[test]
+    fn processes_that_all_make_short_calls_all_go_on_running() {
+        // §27.2: two workers take turns, each with 24 processes that end every turn in a call, so
+        // each look finds the other worker stalled. Were half its deque taken, the processes that do
+        // not run at once would go behind this worker's own, and some of them so for ever.
+        const PROCESSES: usize = 48;
+        let sched = parallel(2);
+        let pids = [0, 1].map(|w| queue_at(&sched, w, 24)).concat();
+        let mut ran: HashMap<Pid, usize> = pids.into_iter().map(|pid| (pid, 0)).collect();
+        let mut in_call = [None, None];
+        let last = 1000 * PROCESSES;
+        for turn in 1..=last {
+            let w = turn % 2;
+            let worker = WorkerId(w as u32);
+            sched.enter_worker(worker);
+            if let Some((stalled, pid, process)) = in_call[w].take() {
+                drop::<Stalled<'_>>(stalled);
+                sched.requeue(pid, process);
+            }
+            let pid = sched.pick(worker).expect("a process waits");
+            let process = sched.take(pid).expect("in its slot");
+            in_call[w] = Some((sched.mark_stalled(), pid, process));
+            ran.insert(pid, turn);
+        }
+        CURRENT_WORKER.with(|worker| worker.set(None));
+        // Nobody can wait longer than for all the others in one deque, but for the looks between.
+        let stood = ran.values().filter(|&&turn| last - turn > 4 * PROCESSES);
+        assert_eq!(stood.count(), 0, "processes that no longer run");
+    }
+
+    #[test]
+    fn the_injection_queue_and_the_stalled_workers_take_turns() {
+        // Neither keeps the other waiting: one is refilled before every pick, the other holds one
+        // process, which runs within two looks.
+        for injector_refilled in [true, false] {
+            let sched = parallel(2);
+            let endless = queue_at(&sched, 1, 1)[0];
+            sched.enter_worker(WorkerId(0));
+            let _stalled = sched.mark_stalled();
+            CURRENT_WORKER.with(|worker| worker.set(None));
+            let refill = |held: bool| {
+                if held {
+                    queue_at(&sched, 0, 1)[0]
+                } else {
+                    spawn_n(&sched, 1, 1)[0]
+                }
+            };
+            let single = refill(injector_refilled);
+            let mut ran = Vec::new();
+            for _ in 0..2 * INJECTOR_EVERY {
+                refill(!injector_refilled);
+                ran.extend(beside_an_endless(&sched, 1, endless, 1));
+            }
+            assert!(ran.contains(&single), "{injector_refilled}");
+        }
+    }
+
+    #[test]
+    fn a_worker_stalled_for_many_short_waits_hides_none_in_a_long_one() {
+        // Whenever worker 7 looks, `short` is stalled with something in its deque, and something
+        // waits in the injection queue; `long` stands in one wait throughout, with one process
+        // behind it. The process runs once the round has started at each of the eight workers.
+        for (short, long) in (0..7).flat_map(|a| (0..7).map(move |b| (a, b))) {
+            if short == long {
+                continue;
+            }
+            let sched = parallel(8);
+            let endless = queue_at(&sched, 7, 1)[0];
+            let behind = queue_at(&sched, long, 1)[0];
+            let stalled = [short, long].map(|w| {
+                sched.enter_worker(WorkerId(w));
+                sched.mark_stalled()
+            });
+            CURRENT_WORKER.with(|worker| worker.set(None));
+            let mut ran = Vec::new();
+            for _ in 0..8 * 2 * INJECTOR_EVERY {
+                queue_at(&sched, short, 1);
+                spawn_n(&sched, 1, 1);
+                ran.extend(beside_an_endless(&sched, 7, endless, 1));
+            }
+            assert!(ran.contains(&behind), "{short} hides {long}");
+            drop(stalled);
+        }
+    }
+
+    #[test]
+    fn a_sleeping_worker_is_woken_for_a_process_behind_a_stalled_one() {
+        // Worker 0 creates a process for worker 1, which it found polling. When the process is in
+        // its deque, worker 1 is stalled already, or is so next; every other worker sleeps. Worker 2
+        // does so here by its record alone, this thread as its thread: the wake has cleared its bit
+        // and left this thread's next park an unpark.
+        for stalled_before in [true, false] {
+            let sched = parallel(3);
+            sched.enter_worker(WorkerId(2));
+            sched.idle.announce(2);
+            sched.idle.sleeping[2].store(true, Ordering::SeqCst);
+            let stall = || {
+                sched.enter_worker(WorkerId(1));
+                sched.mark_stalled()
+            };
+            sched.idle.announce(1);
+            let early = stalled_before.then(stall);
+            assert!(sched.idle.is_announced(2), "nothing to wake it for yet");
+            sched.enter_worker(WorkerId(0));
+            let pid = Pid(sched.next_pid().expect("a pid"));
+            sched.spawn(process(pid.0), 1, PoolId::DEFAULT);
+            assert_eq!(sched.deques[1].queue.len(), 1, "the polling worker's");
+            if !stalled_before {
+                assert!(sched.idle.is_announced(2), "worker 1 is there to take it");
+            }
+            let late = (!stalled_before).then(stall);
+            assert!(!sched.idle.is_announced(2), "claimed: {stalled_before}");
+            let asleep = Instant::now();
+            std::thread::park_timeout(Duration::from_secs(60));
+            assert!(
+                asleep.elapsed() < Duration::from_secs(30),
+                "{stalled_before}"
+            );
+            assert_eq!(sched.pick(WorkerId(2)), Some(pid), "{stalled_before}");
+            drop((early, late));
+            CURRENT_WORKER.with(|worker| worker.set(None));
+        }
+    }
+
+    #[test]
+    fn a_look_at_stalled_workers_stays_in_its_pool_and_knows_every_worker() {
+        // 70 default workers and two secondary ones: worker 66's mark is in the second word, the
+        // secondary pool's worker 71 beside it.
+        let sched = parallel(70).with_secondary_pool(2);
+        let near = queue_at(&sched, 3, 1)[0];
+        let secondary = queue_at(&sched, 70, 1)[0];
+        let (own, other) = (queue_at(&sched, 66, 2), queue_at(&sched, 71, 2));
+        let stalled = [66, 71].map(|w| {
+            sched.enter_worker(WorkerId(w));
+            sched.mark_stalled()
+        });
+        assert_eq!(
+            beside_an_endless(&sched, 3, near, 4 * INJECTOR_EVERY),
+            own,
+            "the default pool's, and only those"
+        );
+        assert_eq!(
+            beside_an_endless(&sched, 70, secondary, 4 * INJECTOR_EVERY),
+            other
+        );
+        drop(stalled);
+    }
+
+    #[test]
+    fn a_stalled_workers_mark_ends_with_the_outermost_wait_also_in_a_panic() {
+        let sched = parallel(2);
+        sched.enter_worker(WorkerId(1));
+        let outer = sched.mark_stalled();
+        drop(sched.mark_stalled());
+        assert!(sched.stalled.is_marked(1), "the outer wait goes on");
+        drop(outer);
+        assert!(!sched.stalled.is_marked(1));
+        let panicked = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            let _stalled = sched.mark_stalled();
+            std::panic::resume_unwind(Box::new("the wait panics"));
+        }));
+        assert!(panicked.is_err());
+        assert!(!sched.stalled.is_marked(1));
+        CURRENT_WORKER.with(|worker| worker.set(None));
+        // A thread that is no worker, and the reference executor, mark nothing.
+        drop(sched.mark_stalled());
+        let reference = reference(1);
+        reference.enter_worker(WorkerId(0));
+        let stalled = reference.mark_stalled();
+        assert!(stalled.marked.is_none());
+        CURRENT_WORKER.with(|worker| worker.set(None));
     }
 
     /// An attempt issued in slot `slot` of `table`, its shell a fresh process of the owner's.

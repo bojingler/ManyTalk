@@ -53,6 +53,11 @@
 //!   nothing is drawn from the seed, an unscripted checkpoint pass is logged per worker without
 //!   a shared lock, and [`Scheduler::deadlock_report`] answers `None` while any process runs or
 //!   waits in a queue (the executor confirms a suspected deadlock with the world stopped).
+//! - **Stalled workers** (§27.2; ADR-011, "A host call and the queue behind its caller"): a worker
+//!   marks itself for as long as it waits inside a step, as in a host call
+//!   ([`Scheduler::mark_stalled`]), and on every eighth pick the pool's other workers look at the
+//!   deques of the marked ones, so that what is queued behind the process it runs gets its turns
+//!   although nobody else is idle.
 //! - **Base priority** (§6.6, §8.11.6): [`Scheduler::set_band`] changes a live process's band
 //!   wherever it is — a queued process moves into the new band of its queue, a waiting one is
 //!   queued in it when woken, a running one when it next yields or parks; a push that read the
@@ -128,5 +133,5 @@ pub use schedule::{
 pub use scheduler::{
     BANDS, Clock, DEFAULT_BAND, DEFAULT_QUANTUM, DEFAULT_WEIGHTS, FrameContext, HELPER_IDS,
     Level0Claim, Level0Reach, Mode, Parked, PoolWorkers, ProcessInfo, ProcessSlot, Reach,
-    Scheduler, ScriptStatus, SlotKind, SlotState, WorkerRunInfo,
+    Scheduler, ScriptStatus, SlotKind, SlotState, Stalled, WorkerRunInfo,
 };

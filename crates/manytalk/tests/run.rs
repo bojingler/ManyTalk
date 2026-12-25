@@ -991,3 +991,37 @@ fn output_nobody_reads_holds_up_no_collection() {
     }
     let _ = std::fs::remove_dir_all(image.parent().unwrap());
 }
+
+#[test]
+fn output_nobody_reads_holds_up_no_process_queued_behind_it() {
+    // §27.2: a write to a full pipe holds up its worker, and beside it eight tasks that only yield
+    // keep the other three from ever running out of work, so that none steals. Every task still
+    // gets its turns: once the writer stands, each of them takes three more, and only then is the
+    // pipe read. Before, those queued on the writer's worker stood until somebody read it.
+    let Some(image) = kernel("behind") else {
+        return;
+    };
+    let program = "| turns over written writer | turns := SharedStorage size: 8 initial: 0. \
+        over := SharedStorage size: 1 initial: false. \
+        written := SharedStorage size: 1 initial: 0. \
+        (1 to: 8) do: [ :k | Task execute: [ [ over at: 1 ] whileFalse: [ \
+            Processor yield. turns at: k put: (turns at: k) + 1 ] ] ]. \
+        writer := [ 1 to: 5000 do: [ :i | Transcript show: 'a line that nobody reads yet, number '; \
+            show: i printString; cr. written at: 1 put: i ] ] future. \
+        [ | var seen before | [ seen := written at: 1. SystemClock sleepMillis: 100. \
+            seen > 0 and: [ seen = (written at: 1) ] ] whileFalse: [ ]. \
+            before := (1 to: 8) collect: [ :k | turns at: k ]. \
+            [ (1 to: 8) allSatisfy: [ :k | (turns at: k) >= ((before at: k) + 3) ] ] \
+                whileFalse: [ SystemClock sleepMillis: 10 ]. \
+            Error signal: 'every task had its turns' ] future. \
+        writer value. over at: 1 put: true. written at: 1";
+    for flags in [
+        &["--parallel", "--workers", "4"][..],
+        &["--parallel", "--workers", "4", "--jit", "off"][..],
+    ] {
+        let out = read_only_after(&image, flags, program, "every task had its turns", true);
+        assert_eq!(out.lines().count(), 5001, "{flags:?}");
+        assert!(out.ends_with("number 5000\n5000\n"), "{flags:?}");
+    }
+    let _ = std::fs::remove_dir_all(image.parent().unwrap());
+}

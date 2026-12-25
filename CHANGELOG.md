@@ -716,6 +716,15 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
   `OwnershipError` instead of the failure of the producer. A test with two threads over the receiver alone
   shows the old state. No program has been seen to meet it: 900,000 claims in 0.9.2, each about the time
   its producer failed, met none. In 0.9.2 and before.
+- **Processes go on running while another one waits for its output to be read** (§27.2; ADR-011's
+  amendment on a host call and the queue behind its caller). With several workers, a program whose
+  output went to a full pipe held up more than the process that wrote. If every other worker had a
+  process that never waits, the processes queued on the writer's worker stood until somebody read the
+  pipe: two of eight tasks that only called `Processor yield` waited 4.6 seconds in a run whose output
+  was not read for 5 seconds. The same held for writing to the change journal and to files under a
+  sources root, for the reports of unhandled errors, and, when every thread for such calls is taken, for
+  the clock, for random bytes and for opening a listener or closing a connection. Now the other workers
+  take those processes over; "Known limits" names what still holds them up. In 0.9.2 and before.
 
 - **`asFloat` of a Fraction and of a ScaledDecimal answers the nearest Float**, as its comment said.
   It divided the numerator's Float by the denominator's, three roundings:
@@ -729,12 +738,14 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
 ### Known limits
 
 In 0.9.2 and before too:
-- **A call that holds up a worker can hold up other processes with it** (§27.2). A worker looks into
-  another worker's queue only when it has nothing else to run. If one worker is held up, by output to
-  the Transcript into a pipe that nobody reads, for example, and every other worker has a process that
-  never waits, such as a loop with `Processor yield`, the processes in the queue of the first one wait
-  until its call returns. While a worker is free, it takes them over. Network calls don't hold up a
-  worker.
+- **A worker can still hold up the processes in its queue while every other worker is busy** (§27.2):
+  during one long computation in the runtime, such as the product of two very large integers; during
+  a call when no other worker is free of such calls, with `--workers 1` for example; and while `serve`
+  and `mcp` do their own work between two turns of the program. And a garbage collection waits for a call
+  that reads the clock, asks for random bytes, opens a listener, closes a connection, or writes to the
+  change journal or to a file under a sources root: if one comes while such a call hangs, every process
+  stands still until the call returns. Ordinary network traffic, accepting, reading and writing, holds up
+  no worker and no collection.
 - **With `--level0`, what follows a message that signals can take the program with it** (§2.6), since
   the process goes on while that message is still pending. Under a handler for `SubscriptOutOfBounds`,
   `'abc' copyFrom: 5 to: 9. Array new: SmallInteger maxVal` ends the process with "allocation failed",

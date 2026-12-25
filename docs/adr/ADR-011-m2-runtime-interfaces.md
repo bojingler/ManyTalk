@@ -2228,6 +2228,8 @@ it. Filtering by affected principal is not done.
   disk, and the synchronous net calls, which may wait for a thread of the service pool — they
   allocate through the heap in the same call —, and the executor's four reports of an internal
   error (an invocation, a reduction step or a turn's end that could not run).
+  What is queued behind the calling process runs on other workers meanwhile, in both groups (0.10.0;
+  the amendment "A host call and the queue behind its caller").
 - *Migration and parking.* Migration is the `Box<Process>` move through the slot; any worker may
   run any process of its pool. `park()` releases the worker. A worker without work idles in
   `Heap::idle` (roots lent, slot `IDLE`) on the scheduler's condition variable, in 2 ms slices
@@ -2643,6 +2645,8 @@ computation at every allocation. The chunk table's lock at every idle wait came 
 - *Injection queues.* One per pool. A worker takes one process and a share of the rest (length
   over the pool's workers), and every eighth pick looks at the injection queue before its own
   deque, so a worker whose deque never empties still serves it (§27.2 across queues).
+  Since 0.10.0 the same pick looks at the deques of the workers that wait in a host call (the
+  amendment "A host call and the queue behind its caller").
 - *Idle protocol.* An idle worker sets its bit and polls for up to 512 rounds, yielding every
   64. At most four workers of a pool poll at once. Then it parks on its own thread for the 2 ms
   slice in which timers fire. A push claims one idle worker and unparks it if it sleeps — one
@@ -4833,3 +4837,116 @@ since its process has ended.
 
 **Tests.** `ChildReturnTest`, and F-34.3-042's test for a nested block; each test of a `^` in a child
 fails without the change.
+
+## Amendment (0.10.0): a host call and the queue behind its caller (2026-12-24)
+
+**The defect.** A worker that waits in the operating system with a process in hand keeps its deque.
+The others steal only when their own deque and the injection queue are empty (A.2). While each of them
+had a process that never parks, what was queued behind the caller did not run for as long as the call
+lasted: with a full pipe, until somebody read it. §27.2 promises runnable work service, whatever
+another process waits for. 0.9.2 and before have the same.
+
+**The mark.** A worker is marked as stalled while it is in a host call that may wait:
+`Scheduler::mark_stalled` answers a guard, `Stalled`, whose end clears the mark — at the return, on an
+early return, while a panic unwinds. One bit per worker, 64 to a word. It says that the worker waits
+inside a step with a process in hand, not for what: another wait of that kind can take the same guard,
+and those who look need to know nothing of it. On every eighth pick, where a worker looks at the
+injection queue before its own deque, it now looks at the marked workers of its pool too. It takes one
+process, the front one of the highest band in the first marked deque that has any, and runs it at once.
+The two looks take turns at being first, since either of them can find work every time. The round over
+the marked workers starts one further each time, so that a worker found in one short call after the
+other does not hide one that stands in a long call; a start at the pick count, as an ordinary steal has
+it, would be the same worker at every look in a pool of four or eight. Queues, counts, priorities and
+`queue_at` are what they were; the caller's deque stays its own, and what nobody took when the call
+returns runs there.
+
+**One process, not half the deque.** An ordinary steal takes half, for a worker whose own deque is empty:
+whoever moves gets nearer to the front. A worker that looks at the marked ones has work of its own.
+What it took beside the process it runs would go behind that work, and where many processes make short
+calls, every look finds a marked worker, so the oldest processes would go to the back again and again. The
+first version did so. Driven step by step, two workers that take turns, with 24 processes each that all
+end their turns in a call, left 14 of the 48 without another turn in 20,000 rounds. In 4,400 such
+arrangements — 2 to 12 workers, 1 to 40 processes each, five orders of the workers, every process or every
+second one making calls — a process had at most two turns in 1,000 rounds in 9 with half a deque, in 3 with
+eight processes at most, and in none with one. A process now leaves its place in a deque only to run.
+
+The price is a slower drain behind a long call: beside one busy worker the last of 40 processes runs at
+that worker's 313th pick, with half a deque at the 41st. The wait has a bound: eight picks for each process
+in front, more where several marked deques or the injection queue share the looks. A worker that runs out
+of work takes half as before.
+
+**Which calls.** All that go through `Interpreter::in_host` — output, its flush, the reports — and all
+of `host_operation`: `fileAppend`, the `sources…` and `journal…` calls, the synchronous net calls, which
+listen, close and shut down, and the clock and the entropy too, since each of them waits for a free thread
+of the service pool. `netAccept`, `netRead`, `netWrite`, `fileRead` and `fileWrite` park their process and
+keep no worker, but for a `fileWrite` under a sources root, which takes this path as well. Not the
+compiler and the class definitions: they compute, as a long primitive does. No host call is made within
+another (`in_host` leaves the interpreter without a host, and a host has no interpreter); if one were,
+the inner guard would leave the mark to the outer.
+
+**A push during the call.** The worker's own thread makes none, and completions come from the pool's
+threads and go to the injection queue. But `spawn_parallel` claims a polling worker first and pushes
+into its deque afterwards, and by then that worker can have found other work and be in a call with it.
+The next look finds the process there. That push wakes nobody, because it counts on the worker it
+claimed; so the pusher reads the mark after it and wakes a sleeping worker when it is set
+(`wake_beside`), and a worker that enters a call with something in its deque wakes one as well. While
+nobody sleeps, that wake is two loads: whether a worker of the pool polls, and the idle bits.
+
+**Memory order.** The wake rests on one pair of accesses, all four sequentially consistent:
+
+| | first | then |
+|---|---|---|
+| the caller, `mark_stalled` | sets its mark (`StalledWorkers::mark`) | reads the length of its deque |
+| the pusher, `spawn_parallel` | publishes the length (`RunQueueGuard`'s drop) | reads the mark (`is_marked` in `wake_beside`) |
+
+Of a call and a push at the same time at least one side sees what the other wrote. Weakened to
+release and acquire, or in the other order, both could miss, and the process would wait for the end of
+a sleeper's idle slice. The look on the pick path is not part of the pair, and a relaxed load: it
+publishes nothing and reads nothing but the mark, and what follows from it is a steal, which takes the
+deque's lock.
+
+- *A mark seen after the call* leads to a process taken from a worker that is back at work. That is
+  allowed at any time: every worker without work does it.
+- *A mark not yet seen*, or a deque whose lock is taken at that moment, costs time and nothing else. The
+  mark stays for as long as the call lasts, a store becomes visible to the other threads in finite time,
+  and each of them looks again on its next eighth pick. A process that computes without a yield runs on
+  for up to 64 quanta between two picks, so a look can be 512 quanta away.
+
+**A stop of the world.** In `in_host` the worker is idle for a stop, in `host_operation` it is not, and
+the stop waits for the call as before ("What remains"). The mark is set before the roots are lent and
+cleared after they are back; in between the worker touches no queue.
+
+**The reference executor** has one worker and no deques: nothing is marked, nothing drawn, no order
+changed.
+
+**Not chosen: handing the deque to the injection queue before the call.** It moves the whole queue, two
+locks and a look-up of the slot for each process, at every call that finds one, and the worker's next
+pick takes a share back: with many processes that each read the clock, work in proportion to the queue
+at every pick. And it misses the push during the call without a check like the one above.
+
+**What remains.** What is queued behind any of these still waits while no other worker of the pool is
+out of work:
+
+- a primitive that computes for long, the product of two very large integers for example, or a
+  compilation. A look into other deques whether marked or not would cure it; its price has to be
+  measured first;
+- a call in a pool of one worker, or one whose workers are all in such calls;
+- the host's own work on worker 0's thread between two slices of `serve` and `mcp`, and the four reports
+  of an internal error named under "A host call that waits".
+
+And a collection waits for every call of `host_operation`. From the next collection on all processes stand
+still until such a call returns, those behind the caller among them, whatever the mark says. The calls of
+`in_host` lend their roots and have no such limit.
+
+**Cost, not measured:** two atomic read-modify-writes and a load per host call, one load per 64 workers
+on every eighth pick, one load at a spawn into a polling worker's deque. Where many processes read the
+clock, workers are marked often, and a look then takes a process whose own worker is back at once.
+
+**Tests.** `mt-sched`: a worker that always has work empties the deque of a marked one, and does not
+without the mark; of two workers whose processes all make short calls every process goes on running; the
+two looks take turns, and so do the marked workers; a sleeping worker is woken by a push during the call
+and by a call after the push; pools, and more than 64 workers; the guard. `mt-interp`,
+`a_process_queued_behind_a_host_call_runs_during_the_call`: a host that lets the call return only once
+the process behind the caller has ended. `manytalk`,
+`output_nobody_reads_holds_up_no_process_queued_behind_it`: a pipe that is read only after every task
+had turns beside the writer.

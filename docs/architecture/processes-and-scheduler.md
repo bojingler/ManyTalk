@@ -131,6 +131,11 @@ a stop. `--reference` replaces this with one deterministic seedable worker and n
 See: ADR-011, "Implementation notes (M2 exit)".
 
 - **Batch stealing.** A thief takes the front half of a victim's deque in one steal.
+- **Stalled workers** (§27.2; ADR-011's amendment "A host call and the queue behind its caller"). A
+  worker is marked while it waits in a host call (`Scheduler::mark_stalled`), and on every eighth pick
+  the pool's other workers take the front process of a marked one's deque and run it, so what is queued
+  behind the caller runs although nobody is idle. A long primitive marks nothing: the processes behind it
+  wait until a worker runs out of work.
 - **Spawning into idle workers.** A spawn goes into a polling idle worker's deque, or into the
   pool's injection queue.
 - **Idle workers.** An idle worker polls for a few tens of µs, then sleeps on its own thread until
@@ -433,7 +438,7 @@ The boot phase spawns the `Transcript` service (`TranscriptService`) and the
   (`Session::drain_transcript`: `run` before the result, `test` after every test).
 - A write that meets a full pipe waits in the operating system. The worker lends its roots for the
   call (`Interpreter::in_host`, a managed wait), as for the report of an unhandled exception, so a
-  collection of another process goes on beside it (ADR-011).
+  collection of another process goes on beside it, and so do the processes queued on it (ADR-011).
 - The service keeps a bounded buffer of recent output (`contents`, `TranscriptService bufferLimit`
   characters) in an `OrderedCollection` used as a queue, whose Array stays within four times its
   largest size (WS-K2).

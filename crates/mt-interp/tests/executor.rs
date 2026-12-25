@@ -3128,6 +3128,113 @@ fn until_parked(s: &mut Session, pid: Pid) {
     }
 }
 
+/// A host whose calls wait: for a reader of the output, for a thread of the service pool. Once the
+/// process `behind` is named, each returns when that process has ended, or after a minute; `ended`
+/// notes which of the two it was.
+struct HeldHost {
+    sched: Arc<Scheduler>,
+    behind: Arc<OnceLock<Pid>>,
+    ended: Arc<Mutex<Vec<bool>>>,
+}
+
+impl HeldHost {
+    fn hold(&self) {
+        let Some(&behind) = self.behind.get() else {
+            return;
+        };
+        let limit = std::time::Instant::now() + Duration::from_secs(60);
+        let ended = || {
+            let state = self.sched.slot(behind).map(|slot| slot.state());
+            matches!(state, None | Some(SlotState::Terminal))
+        };
+        while !ended() && std::time::Instant::now() < limit {
+            std::thread::yield_now();
+        }
+        self.ended.lock().unwrap().push(ended());
+    }
+}
+
+impl Host for HeldHost {
+    fn transcript_write(&mut self, _bytes: &[u8]) {
+        self.hold();
+    }
+
+    fn report_unhandled(&mut self, _report: &str) {
+        self.hold();
+    }
+
+    fn compile_and_install(
+        &mut self,
+        _heap: &mut Heap,
+        _roots: &mut dyn Roots,
+        _source: &str,
+        _request: CompileRequest,
+    ) -> Result<Oop, HostError> {
+        Err(HostError::Unsupported)
+    }
+
+    fn net_operation(
+        &mut self,
+        _heap: &mut Heap,
+        _roots: &mut dyn Roots,
+        op: &str,
+        _args: &[Oop],
+    ) -> Result<Oop, HostError> {
+        assert_eq!(op, "clockMonotonicMillis");
+        self.hold();
+        Ok(Oop::small_integer(0).unwrap())
+    }
+}
+
+/// §27.2: while a worker waits in a host call, the process queued behind the caller runs, although
+/// the only other worker has a process that never parks. Caller and second process wait at a
+/// checkpoint until that worker runs the endless one; released on the test thread, worker 0, they
+/// stand in its deque in this order, and the host holds the call until the second has ended — which
+/// was stolen, so it ended on the other worker, during the call.
+/// Without the mark (`Scheduler::mark_stalled`) nobody takes it: a worker steals only once its
+/// own deque is empty.
+#[test]
+fn a_process_queued_behind_a_host_call_runs_during_the_call() {
+    for call in [
+        "TranscriptStream basicNew primWrite: 'a line'",
+        "SystemClock monotonicMillis",
+        "Error signal: 'a report'",
+    ] {
+        let (mut s, pool) = open_parallel(2);
+        let (behind, ended) = (Arc::new(OnceLock::new()), Arc::new(Mutex::new(Vec::new())));
+        s.interp.set_host(Box::new(HeldHost {
+            sched: Arc::clone(&s.sched),
+            behind: Arc::clone(&behind),
+            ended: Arc::clone(&ended),
+        }));
+        let caller = s.admit(&format!("Checkpoint await: #released. {call}. 1"));
+        until_parked(&mut s, caller);
+        let second = s.admit("Checkpoint await: #released. 2");
+        until_parked(&mut s, second);
+        let endless = s.admit("[ true ] whileTrue: [ Processor yield ]");
+        let sched = Arc::clone(&s.sched);
+        s.heap.idle(&mut [&mut s.interp], || {
+            while sched.worker_runs()[1].pid != Some(endless) {
+                std::thread::yield_now();
+            }
+        });
+        behind.set(second).expect("named once");
+        s.sched
+            .pass(second, "released", None, &mt_sched::FrameContext::none())
+            .expect("no script is installed");
+        let steals = s.sched.steals();
+        let limit = Some(std::time::Instant::now() + Duration::from_secs(120));
+        let run = Executor::new(&mut s.interp, &mut s.heap).run_until(caller, None, limit);
+        assert!(
+            matches!(run, Run::Done(_) | Run::Terminated(_)),
+            "{call}: {run:?}"
+        );
+        assert_eq!(*ended.lock().unwrap(), [true], "{call}");
+        assert!(s.sched.steals() > steals, "{call}: not stolen");
+        drop(pool);
+    }
+}
+
 impl Session {
     /// Runs `pid` to its end within two minutes and answers its small integer.
     fn run_to_its_end(&mut self, pid: Pid) -> i64 {

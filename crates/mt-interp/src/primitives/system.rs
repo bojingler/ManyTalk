@@ -1073,7 +1073,10 @@ fn host_arguments(
 /// operation (`Host::admits`; since slice WS-MC1b `manytalk mcp`'s line channel, its serving
 /// process's alone) fails before anything is read or done. A byte-object argument the process may
 /// not read fails with `OwnershipError` first ([`authorize_host_arguments`]); a shared one is
-/// handed over as a copy read through the mode ([`host_arguments`]).
+/// handed over as a copy read through the mode ([`host_arguments`]). Every one of them may wait —
+/// for the disk, or for a free thread of the service pool, which even the clock's go through —, and
+/// a stop waits for it; what is queued behind the process runs on other workers meanwhile
+/// (`Scheduler::mark_stalled`, §27.2).
 pub fn host_operation(
     interp: &mut Interpreter,
     heap: &mut Heap,
@@ -1089,10 +1092,14 @@ pub fn host_operation(
     let args = host_arguments(interp, heap, process, call)?;
     let name = call.name;
     let caller = host_caller(interp, process);
-    let result = with_host(interp, heap, process, |host, heap, roots| {
-        host.caller(caller);
-        host.net_operation(heap, roots, name, &args)
-    });
+    let sched = std::sync::Arc::clone(&interp.sched);
+    let result = {
+        let _stalled = sched.mark_stalled();
+        with_host(interp, heap, process, |host, heap, roots| {
+            host.caller(caller);
+            host.net_operation(heap, roots, name, &args)
+        })
+    };
     Ok(match result {
         Ok(v) => PrimResult::Return(v),
         Err(_) => PrimResult::Fail,
