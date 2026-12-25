@@ -5406,6 +5406,13 @@ the first back when it finds the second held. Others who keep one of the two bus
 again each time. `change` takes them one after the other, and can lose each of them to others again
 and again. No bound covers either.
 
+The same is true of every access that waits for a hold, and of a read that finds its orec changed:
+somebody else may have the location again each time. If that happens to a transaction that holds
+others back by its marks (the amendment on the bound on discards), it stands inside a step. No steps
+are counted, the marks stand as long, and it comes to no discard that would let it run alone. Each
+release leaves a gap in which it can go on. So this is a limit that is practically impossible to meet,
+and not an error.
+
 *Layout.* None changes.
 
 Tests: in `mt-authority`, `every_access_waits_for_a_commits_hold_however_long_it_lasts` (eight
@@ -5592,6 +5599,13 @@ So the attempt has all the steps of its pause, however long the wait was, and bo
 has a limit of its own, as many steps as the pause. If it ends there, the others go on, and the next
 pause, wait and attempt, is twice as long, as after a discard; but no attempt was made, so the bound
 above does not count it. An instruction that ends is outlasted in the end.
+
+A commit of many writes is such an instruction, and so is the step of whoever waits for what it holds
+(the amendment "A hold is waited for without a bound"). The wait can last as long as all the commits
+together that the foreign runs still come to. Each of these runs ends with its quantum, and no new one
+begins. The price: a look at the workers counts as one step and yields the thread, and the others are
+owed as many ordinary steps, which pass much faster. So they nearly stand still for the rest of such a
+commit, pause upon pause. That comes from the length of the commit and is accepted.
 
 A worker in a call of the host may wait for as long as the operating system likes: for the reader of
 the command's output, or for a free thread of the service pool. Such a run counts as none
