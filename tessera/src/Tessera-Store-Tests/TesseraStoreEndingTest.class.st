@@ -193,3 +193,44 @@ TesseraStoreEndingTest >> testAnEmptiedDirectoryIsNoFirstStart [
 	self assert: (again fault includesSubstring: 'must not begin anew') description: again fault.
 	self should: [ again rebuild ] raise: TesseraStoreRefused
 ]
+
+{ #category : #tests }
+TesseraStoreEndingTest >> testALogThatHoldsLessThanItAcknowledgedStops [
+	"The one file of the log is gone, empty, or cut in its first record, whether the log begins after a checkpoint or not: the record of eligibility says how far the voter acknowledged, and it stops (§2.1), rather than open with less. The second round of the review found that a compacted store opened."
+	| losses |
+	losses := {
+		#gone -> [ :disk :path | disk delete: path ].
+		#empty -> [ :disk :path | disk truncate: path to: 0 ].
+		#cut -> [ :disk :path | disk truncate: path to: 40 ] }.
+	{ true. false } do: [ :compacted |
+		losses do: [ :loss | | disk store |
+			disk := TesseraMemoryDisk empty.
+			store := TesseraFileStore node: 1 disk: disk quota: 1000000.
+			store attach: #w.
+			1 to: 6 do: [ :i | store append: (self entry: i term: 1) by: #w ].
+			compacted ifTrue: [
+				store putCheckpoint: #[1 2 3] home: 1 cut: 6 by: #w.
+				store compactThrough: 6 by: #w ].
+			7 to: 9 do: [ :i | store append: (self entry: i term: 1) by: #w ].
+			store recordEligibility: { 9. 1. 0. nil } by: #w.
+			self assert: store segmentPaths size equals: 1.
+			loss value value: disk value: store segmentPaths first.
+			self assert: (TesseraFileStore node: 1 disk: disk quota: 1000000) isStopped description: loss key asString , (compacted ifTrue: [ ', compacted' ] ifFalse: [ '' ]) ] ]
+]
+
+{ #category : #tests }
+TesseraStoreEndingTest >> testAStorageKeepsItsIdentity [
+	"Drawn once, kept over every start and a rebuild, another one on another disk; a file of it that is damaged stops the voter."
+	| disk store id |
+	disk := TesseraMemoryDisk empty.
+	store := self storeOn: disk.
+	id := store storageId.
+	self assert: id size equals: 16.
+	self assert: (self storeOn: disk) storageId equals: id.
+	store attach: #w.
+	store rebuild.
+	self assert: (self storeOn: disk) storageId equals: id.
+	self deny: (self storeOn: TesseraMemoryDisk empty) storageId = id.
+	disk damage: store begunPath at: 20.
+	self assert: (self storeOn: disk) isStopped
+]

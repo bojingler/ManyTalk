@@ -207,7 +207,7 @@ TesseraNodeMain >> callerChannels: aCountOrNil [
 
 { #category : #'what the node is told' }
 TesseraNodeMain >> tellsEvents: aBoolean [
-	"Whether each event of the node's loop goes on the Transcript as it happens (TesseraNodeLoop telling:), 'tessera node <n> at <milliseconds> ms: <event>': a leader or a follower, a lease, an end of a channel and why, another floor; and the end of a caller's channel. That its voter stopped, and why, a node always says (§2.1): it goes on running, and answers nobody. The end of a caller's channel reads 'tessera node <n>, callers: ended <machine> <why>'. For a harness's run; false unless told."
+	"Whether each event of the node's loop goes on the Transcript as it happens (TesseraNodeLoop telling:), 'tessera node <n> at <milliseconds> ms: <event>': a leader or a follower, a lease, an end of a channel and why, another floor; and the end of a caller's channel. That its voter stopped, or that the authority refuses it leases because its log is on another storage, a node always says, once and with the reason (§2.1): it goes on running, and answers nobody. The end of a caller's channel reads 'tessera node <n>, callers: ended <machine> <why>'. For a harness's run; false unless told."
 	tells := aBoolean
 ]
 
@@ -286,7 +286,7 @@ TesseraNodeMain >> run [
 { #category : #running }
 TesseraNodeMain >> runOn: aDisk suite: aSuite [
 	"Run the node over aDisk under aSuite (my class comment)."
-	| keeper trust connections facts configurations named base replicas served loop shared |
+	| keeper trust connections facts configurations named base replicas served loop shared told |
 	SystemClock continuousMicros.
 	keeper := TesseraCredentialKeeper startOn: aDisk suite: aSuite at: authorityPort staying: true telling: [ :why | Transcript show: 'tessera node ' , id printString , ': ' , why; cr ].
 	trust := keeper trust.
@@ -317,7 +317,10 @@ TesseraNodeMain >> runOn: aDisk suite: aSuite [
 	loop peerPorts: peerPorts.
 	shared := TesseraSharedTrust of: trust.
 	loop sharing: shared.
-	loop telling: [ :event | (tells or: [ (event at: 2) = #stopped ]) ifTrue: [ Transcript show: (self lineOf: event); cr ] ].
+	told := Set new.
+	loop telling: [ :event | (tells or: [ (#(#stopped #otherStorage) includes: (event at: 2)) and: [ (told includes: (event at: 2)) not ] ]) ifTrue: [
+		told add: (event at: 2).
+		Transcript show: (self lineOf: event); cr ] ].
 	self startServing: served group: (facts at: 8) trust: shared suite: aSuite.
 	Transcript show: 'tessera node ' , id printString , ' ready'; cr.
 	^ TesseraNodeLoop run: { loop }

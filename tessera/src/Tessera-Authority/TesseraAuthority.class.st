@@ -12,7 +12,7 @@ A simulated world stops me and starts me again in place, so that the references 
 Class {
 	#name : #TesseraAuthority,
 	#superclass : #IdentityObject,
-	#instVars : [ 'deployment', 'lineage', 'timeline', 'suite', 'issuerKey', 'credential', 'nextHome', 'incarnations', 'reservations', 'nextSerials', 'nextSession', 'openSessions', 'openOrder', 'closedSessions', 'openSessionsBound', 'sessionRate', 'issuedLately', 'issuedTo', 'clock', 'sessionLifetime', 'journal', 'mechanisms', 'servingEpoch', 'groupNumber', 'machines', 'leaseDuration', 'waiting', 'outstanding', 'nextToken', 'grants', 'lastGrantReading', 'clockRecorded', 'stopped', 'addsToOutstanding', 'rangeSizes', 'kept', 'keptUnder' ],
+	#instVars : [ 'deployment', 'lineage', 'timeline', 'suite', 'issuerKey', 'credential', 'nextHome', 'incarnations', 'reservations', 'nextSerials', 'nextSession', 'openSessions', 'openOrder', 'closedSessions', 'openSessionsBound', 'sessionRate', 'issuedLately', 'issuedTo', 'clock', 'sessionLifetime', 'journal', 'mechanisms', 'servingEpoch', 'groupNumber', 'machines', 'leaseDuration', 'waiting', 'outstanding', 'nextToken', 'grants', 'lastGrantReading', 'clockRecorded', 'stopped', 'addsToOutstanding', 'rangeSizes', 'kept', 'keptUnder', 'storages' ],
 	#category : 'Tessera-Authority'
 }
 
@@ -219,6 +219,7 @@ TesseraAuthority >> setDeployment: aDeployment machines: someMachineIds lease: a
 	outstanding := nil.
 	nextToken := 1.
 	grants := Dictionary new.
+	storages := Dictionary new.
 	lastGrantReading := nil.
 	keptUnder := nil.
 	self forgetSigned.
@@ -316,13 +317,14 @@ TesseraAuthority >> applyClose: aRecord [
 
 { #category : #journal }
 TesseraAuthority >> applyGrants: aRecord [
-	"AGRT [86, reading, servingEpoch, grants]: each grant [holder, group, request, leaseMillis] given at reading, its request no longer waiting."
+	"AGRT [86, reading, servingEpoch, grants]: each grant [holder, group, request, leaseMillis] given at reading, its request no longer waiting; a fifth element where the request named the storage of the voter's log, which is the holder's from the first such grant on. What waits for another storage of the same holder is dropped."
 	| reading granted |
 	reading := aRecord at: 2.
 	granted := (aRecord at: 4) collect: [ :each | each at: 3 ].
 	(aRecord at: 4) do: [ :each |
-		grants at: (each at: 3) put: { each at: 1. each at: 2. each at: 3. (each at: 4) * 1000. reading } asReadOnlyCopy ].
-	waiting := (waiting reject: [ :each | granted includes: (each at: 3) ]) asOrderedCollection.
+		grants at: (each at: 3) put: { each at: 1. each at: 2. each at: 3. (each at: 4) * 1000. reading } asReadOnlyCopy.
+		(each size > 4 and: [ (storages includesKey: (each at: 1)) not ]) ifTrue: [ storages at: (each at: 1) put: (each at: 5) ] ].
+	waiting := (waiting reject: [ :each | (granted includes: (each at: 3)) or: [ self isOfAnotherStorage: each ] ]) asOrderedCollection.
 	lastGrantReading := reading.
 	self observe: reading
 ]
@@ -350,7 +352,7 @@ TesseraAuthority >> clock [
 
 { #category : #leases }
 TesseraAuthority >> requestLease: aRequest at: aReading [
-	"A voter's lease request { holder. group. request } (§6.4.3, L1711–1715, L1727), my clock reading aReading: #waiting while it waits for a transition, in one queue in arrival order, a repeat keeping its place; the recorded grant's statement for a request already granted (L1714), unless the grant is older than Δ_guard on my clock (Q1); refused for a holder that is not a voter of my group, another group, or a request ID of another length than 16 bytes (R9.3). Under the broken variant addToOutstanding: a new request that arrives while a transition is outstanding joins it, if its scope is not in it and it has room (L2726's first; L2722 forbids it)."
+	"A voter's lease request { holder. group. request }, with the identity of the storage that holds its log as a fourth element in a node's (TesseraFileStore storageId; a simulated one has none), (§6.4.3, L1711–1715, L1727), my clock reading aReading: #waiting while it waits for a transition, in one queue in arrival order, a repeat keeping its place; the recorded grant's statement for a request already granted (L1714), unless the grant is older than Δ_guard on my clock (Q1); refused for a holder that is not a voter of my group, another group, or a request ID of another length than 16 bytes (R9.3). Under the broken variant addToOutstanding: a new request that arrives while a transition is outstanding joins it, if its scope is not in it and it has room (L2726's first; L2722 forbids it)."
 	| holder group request grant |
 	self checkAvailable.
 	holder := aRequest at: 1.
@@ -365,12 +367,27 @@ TesseraAuthority >> requestLease: aRequest at: aReading [
 		((grant at: 1) = holder and: [ (grant at: 2) = group ]) ifFalse: [ ^ TesseraAuthorityRefused new signal: 'request ' , request printString , ' was granted to another scope' ].
 		clock - (grant at: 5) > self leaseGuard ifTrue: [ ^ TesseraAuthorityRefused new signal: 'request ' , request printString , ' was granted more than Δ_guard ago' ].
 		^ self statementOfGrant: grant ].
+	(self isOfAnotherStorage: aRequest) ifTrue: [ ^ TesseraAuthorityRefused new signal: self class otherStorage , ': ' , holder utf8Decoded , ' had its leases on a storage that holds its log, and asks with one that does not. What it acknowledged there is not here. It must not come back as the same voter' ].
 	(addsToOutstanding == true and: [ outstanding notNil and: [ ((outstanding at: 2) anySatisfy: [ :each | (each at: 1) = holder and: [ (each at: 2) = group ] ]) not and: [ (outstanding at: 2) size < TesseraProfile grantsPerTransition ] ] ])
 		ifTrue: [
 			outstanding := { outstanding first. ((outstanding at: 2) , { { holder. group. request } asReadOnlyCopy }) asReadOnlyCopy } asReadOnlyCopy.
 			^ #waiting ].
-	(waiting anySatisfy: [ :each | (each at: 3) = request ]) ifFalse: [ waiting add: { holder. group. request } asReadOnlyCopy ].
+	(waiting anySatisfy: [ :each | (each at: 3) = request ]) ifFalse: [ waiting add: (aRequest copyFrom: 1 to: aRequest size) asArray asReadOnlyCopy ].
 	^ #waiting
+]
+
+{ #category : #leases }
+TesseraAuthority class >> otherStorage [
+	"How my refusal of a voter that comes back without its log begins (requestLease:at:)."
+	^ 'another storage'
+]
+
+{ #category : #leases }
+TesseraAuthority >> isOfAnotherStorage: aRequest [
+	"Whether the holder of aRequest { holder. group. request } or { holder. group. request. storage } had a lease on another storage than the one it names, or names none now. A voter whose disk is gone has lost what it acknowledged and whom it voted for (§2.1, L901): with an empty log it would help to elect a leader that lacks answered requests."
+	| its |
+	its := storages at: (aRequest at: 1) ifAbsent: [ ^ false ].
+	^ aRequest size < 4 or: [ (aRequest at: 4) ~= its ]
 ]
 
 { #category : #leases }
@@ -398,7 +415,7 @@ TesseraAuthority >> commitGrants: aToken at: aReading [
 	(outstanding notNil and: [ outstanding first = aToken ]) ifFalse: [ ^ TesseraAuthorityRefused new signal: 'no outstanding transition ' , aToken printString ].
 	chosen := outstanding at: 2.
 	self advanceTo: aReading.
-	record := { 86. clock. servingEpoch. (chosen collect: [ :each | { each at: 1. each at: 2. each at: 3. leaseDuration // 1000 } ]) asArray }.
+	record := { 86. clock. servingEpoch. (chosen collect: [ :each | (({ each at: 1. each at: 2. each at: 3. leaseDuration // 1000 }) , (each allButFirst: 3)) asArray ]) asArray }.
 	outstanding := nil.
 	self record: record.
 	self forgetOldGrants.

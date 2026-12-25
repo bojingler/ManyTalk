@@ -65,7 +65,10 @@ does not cover the trusted dependencies (§6.3); each is stated here with its ow
   rebuild is refused and the voter votes no more under its membership (L901, L2495; slice 5p). It
   votes again, and stands for election, only once it holds its leader's log as far as that went after
   the rebuild, which has all that it acknowledged before (the review before the merge, 2026-12-25;
-  finding 37). A store whose directory was emptied does not open as a new one.
+  finding 37). A store whose directory was emptied does not open as a new one, and the authority
+  grants a voter its leases on one storage alone, so that none comes back with an empty disk.
+  Of the group only one voter's storage may be rebuilt at a time: two that restore their logs need
+  the leader that they had, and nobody can be elected if that one starts again before they have them.
   Its budget is the voter's: one voter's storage may fail.
 - **Timers**: the leader's monotonic timer for the ledger of elapsed time, assumed to run at no
   more than 1.01 times real time (Appendix A, an assumption); a lease holder's clock counts through

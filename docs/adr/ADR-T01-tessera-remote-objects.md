@@ -2519,7 +2519,8 @@ conformance report. The administrator decided its open questions on 2026-12-02:
     first start, AHOM `[81, home]`, AINC `[82, home, incarnation]`, ARNG `[83, kind, home,
     incarnation, low, high, requestKey]` (kind 1 OIDs, 2 effect IDs; the key nil until 4f5),
     ASES `[84, session, caller, reading]`, ACLS `[85, session, reading]`, AGRT `[86, reading,
-    servingEpoch, grants]` with grants `[holder, group, request, leaseMillis]`, ACLK `[87,
+    servingEpoch, grants]` with grants `[holder, group, request, leaseMillis]` (since the review before
+    the merge a fifth element, the voter's storage, in a node's), ACLK `[87,
     reading]` and ALIF `[88, sessionLifetimeMicros]`. A restart takes the genesis's deployment,
     voters and lease over, and refuses a journal of another deployment. Waiting requests and an
     outstanding proposal are not recorded: a crash forgets them, and the voters ask again.
@@ -7148,3 +7149,25 @@ Three independent reviewers read the branch before its merge with `main`. What t
   unreachable home left it without an answer. The slot accessors are the home's as before.
 - **A super send tests no receiver** (D.2). Compiled code tested the receiver's header there too, though the
   prelude acts on none: its lookup class is its site's. With the mask 0 the code is `main`'s, byte for byte.
+
+And in TESSERA itself:
+
+- **A rebuilt voter's vote.** The store marks a rebuild in the record of the term and the vote, before the first
+  file goes. While the mark stands the voter votes for nobody and does not campaign. It asks its leader
+  (`#restoring`, with the rebuild's epoch) how far the log goes, and the answer (`#restoreThrough`, with the
+  same epoch) ends the mark once the voter holds that much in the leader's term. Everything it ever
+  acknowledged is in that log: under this leader the entry was appended before the question, and a committed
+  one of an earlier term is in the log of every leader elected without the voter's vote (finding 37).
+- **A storage's identity.** The file `raft-begun` beside a store's directory holds 16 bytes drawn when the store
+  was begun. A lease request names them, the first grant binds the voter to them in the authority's journal
+  (AGRT), and a request with others is refused, whatever credential the machine has. So neither an emptied
+  directory nor a new disk makes a voter that begins anew. A deployment begun before has no binding, and gets
+  it with the next grant of each voter.
+- **An installation that a stop cut short.** The base record says that the segments on the disk are still those
+  of the log that the checkpoint replaces; the next start brings the replacement to its end and lowers the
+  record of eligibility to the base. A record beyond the last entry stops the store in every other case: it
+  says that the voter acknowledged more than it holds.
+- **Bytes before the proof** are read up to a number of elements, by a reader that counts them
+  (`TesseraBoundedReader`), beside the opening's bound of bytes (finding 36 for the nesting).
+- **A checkpoint in pieces.** A message of the voters that is larger than 256 KiB, which only a checkpoint is,
+  goes as pieces on the same channel, each when nothing else waits there (`TesseraPieces`).

@@ -499,7 +499,7 @@ TesseraNodeLoop >> serviceLease [
 	authority isOpen ifFalse: [ ^ self ].
 	holder readTimer < leaseDueAt ifTrue: [ ^ self ].
 	request := holder requestDue.
-	request isNil ifFalse: [ authority write: (TesseraAuthorityWire leaseRequest: request) ].
+	request isNil ifFalse: [ authority write: (TesseraAuthorityWire leaseRequest: (request , { raft store storageId }) asArray) ].
 	leaseDueAt := holder nextDueReading
 ]
 
@@ -783,7 +783,7 @@ TesseraNodeLoop >> authorityAnswered: anAnswer [
 			arguments: { { anAnswer at: 5. anAnswer at: 2. anAnswer at: 3 } asReadOnlyCopy } ].
 	kind = #lookedUp ifTrue: [ self lookedUp: anAnswer ].
 	kind = #refused ifTrue: [
-		self note: { #authorityRefused. anAnswer at: 3 }.
+		self note: { ((anAnswer at: 3) beginsWith: TesseraAuthority otherStorage) ifTrue: [ #otherStorage ] ifFalse: [ #authorityRefused ]. anAnswer at: 3 }.
 		holder isNil ifFalse: [ holder refused: (anAnswer at: 2) ] ]
 ]
 

@@ -198,6 +198,8 @@ that: the authority is one instance, and its history is one of the deployment's 
 
 - **What goes on**: requests, queries and status lookups in sessions that callers have already, until the
   voters' leases end, an hour at most under the profile's values. After that the nodes answer nothing.
+- **Start no node again**, and stop whatever would (`Restart=always`): a node that starts asks for a lease
+  that nobody can give, and answers nothing from then on. When two have started again, nothing is left.
 - **What to do**: stop the authority's process if it still runs, and query the state you need at once.
   Begin a new deployment, with a new name, new keys and new data directories, and enter that state there
   by requests of your own. Keep the old nodes' directories: they hold the record of what was done.
@@ -284,9 +286,15 @@ manytalk run --project tessera --kernel corpus \
 - **To bring a revoked node back**, ask for `expect:roles:`, which writes `node-3.prov` and the new
   secret, `node-3.p2`, into the directories of the authority's machine; stop the node, carry the two
   to it, run `takeIn: 'node-3.prov'` there, and start it. It makes a new key and keeps its log: it is
-  the same voter. The authority's process needs its `--secrets-dir` for this. After `exclude:` the
+  the same voter. **Only with its data directory**: see the next point. The authority's process needs its `--secrets-dir` for this. After `exclude:` the
   authority refuses this while a credential of the machine still stands: revoke it, or wait for the
   floor.
+- **A node whose data directory is lost does not come back.** What it acknowledged is gone, and with an empty
+  log it could help to elect a leader that lacks requests which were answered. The authority knows the
+  storage on which each voter had its leases and refuses any other: the node says `otherStorage another
+  storage: …` and takes no part. Its place stays empty until a change of the group's members is
+  supported. The group goes on with the other two, and bears no further loss: plan the move of its state to
+  a new deployment. A directory that you move to another disk whole is the same storage.
 - **A revoked voter counts as one that is down**: a group of three goes on with two, and stops if
   another one ends. Bring it back soon.
 - **A restored backup or a copied disk** may hold a key that was used elsewhere: revoke the machine.
@@ -415,8 +423,9 @@ a node is told stands before `; run`, the same for every node of the group.
 - **What starts a process again.** Nothing in TESSERA does: a node, the authority or the journal whose
   process ended stays down until somebody starts it with the same command. Have the operating system do
   it: a systemd unit with `Restart=always` and `RestartSec=2`, a launchd job with `KeepAlive`, a service
-  on Windows. It is safe at any time and after any end, since what a process promised is on its disk
-  before it is said. A process that ends again and again needs a person: its standard error says why
+  on Windows. It is safe after any end, since what a process promised is on its disk before it is said,
+  but for one case: while the authority's data are lost no node may start again ("When the authority's
+  data are lost"). A process that ends again and again needs a person: its standard error says why
   ("What survives a node's end").
 - **One process per data directory**, enforced: two nodes over one directory would corrupt each
   other's log and could vote twice in a term (§2.1), so `run` locks its directory, and a second
