@@ -891,8 +891,8 @@ one commit step, and neither allocates, parks nor reaches a safepoint (debug bui
   lock a preempted process holds;
 - under the parallel executor a waiter spins and then yields its thread for a transactional hold
   as for an ordinary one — the holder is a commit running on another worker, which no ManyTalk
-  preemption can stop — instead of answering `CellError::Locked` after spinning, as
-  `wait_for_hold` does today;
+  preemption can stop —, without a bound: a hold grows with the commit's writes, and every hold
+  ends (amended 2026-12-24, "A hold is waited for without a bound");
 - a `Granted` orec (an exclusive borrow; from M6 a transaction-local grant) is never spun on: the
   authority verdict suspends the access before the orec is read — `AccessSuspended`, a waiting
   access's managed wait (I.2), or §4.16.6's transparent wait (F.3).
@@ -2738,8 +2738,10 @@ Where D left room:
   only advances faster, which no rule relies on; the clock-sensitive Rust tests take a lock.
 - `wait_for_hold` waits for an ordinary writer's hold and a commit's alike — 2¹² spins, then up to
   2²⁰ yields of the thread —, so `CellError::Locked` now means a hold that outlasted that budget,
-  which only a corrupt image produces. Its debug assertion that the reference executor never meets
-  a hold keys on `heap.worker_count() <= 1`, since `mt-authority` cannot see the executor.
+  which only a corrupt image produces (a commit of many writes did, too: no bound since the
+  amendment "A hold is waited for without a bound"). Its debug assertion that the reference executor
+  never meets a hold keys on `heap.worker_count() <= 1`, since `mt-authority` cannot see the
+  executor.
 - B.10's code-epoch comparison is the caller's, in the commit's step before `Tx::commit`.
 - `commit` empties both logs whatever it answers; a retry starts from empty logs.
 - A log longer than 4 096 entries is freed whole when it is cleared, since shrinking it would
@@ -3760,7 +3762,8 @@ completed values. The producer's authority check (`readable`) reads no location.
 Where the record left room:
 
 - **A hold that outlasted the wait budget** (D.6's `CellError::Locked`: only a holder whose thread
-  the operating system starved for the whole budget, or a corrupt image) retries the attempt inside
+  the operating system starved for the whole budget, or a corrupt image; there is none since the
+  amendment "A hold is waited for without a bound") retries the attempt inside
   one, like a failed extension, the retry point backing off before the next attempt reads again;
   outside an attempt, where nothing can retry, the field reads as unreadable — a violation that
   makes the delivery descriptive, or a projection's `#unreadable` —, where both were the fatal
@@ -5182,8 +5185,8 @@ stripes do.
   safe: a commit takes no lock of the tables while it holds an orec, and reaches no safepoint (D.6).
 - *An event waits with no stripe in its hands.* A commit takes its stripes in the order of its writes
   and waits for an ordinary hold while it has some of them (D.5), so an event that did the same could
-  wait for the commit and the commit for it, until the commit's wait budget ended the session. If an
-  event finds its second stripe held, it gives the first one its old version back, which is right
+  wait for the commit and the commit for it, for ever. If an event finds its second stripe held, it
+  gives the first one its old version back, which is right
   because nothing has changed yet, waits until the hold has ended and begins again. So a commit finds
   an event's hold for one step only, as D.6 has it, and the other holds end without the event: a
   commit's by B.9 and D.6, another event's because each begins with its lower stripe, so that the one
@@ -5291,3 +5294,121 @@ closed child's refusal (F-34.3-454).
 moves and leaves, `fresh::tests` for the end of a lease, `tm::tests` for what an access and a refusal
 record, and for the end of a default allocation lease between a verdict and its versions, and in the
 middle of its event.
+
+## Amendment (a hold is waited for without a bound, 2026-12-24)
+
+D.6 said that a hold lasts one step, and `wait_for_hold` took a hold that outlasted 2¹² spins and
+2²⁰ yields for the sign of a corrupt image. A commit's step grows with its writes. A transaction
+that wrote 400 000 slots of one Array held them longer than that, and whoever met the hold got the
+answer `CellError::Locked`, which each made an error of its own:
+
+- an ordinary read or write, and an attempt's read, `NoSuchSlot`: a correct `at:put:` failed with
+  `Improper store into indexable object`;
+- a commit that waited for it, being the older transaction (B.9), `VmError::Layout`, which is fatal
+  to its process;
+- the failure encoder, a retry inside an attempt, and outside one a field reported as unreadable;
+- Level 0's release (ADR-028 D.3), a recovery.
+
+**The wait has no bound.** A program that meets a hold did nothing wrong and could only try again,
+so an error of its own would tell it nothing. Every hold ends without the waiter's help:
+
+- A holder waits for nobody but a younger commit, an ordinary writer and an event of the grants.
+  The younger commit gives way to it (B.9), and the other two wait with nothing held.
+- It neither allocates, parks nor reaches a safepoint, as before.
+- An ordinary access holds its orec for two stores. Under `--low-latency` that is longer, since the
+  store may first walk the objects still local to the process that the value refers to (ADR-037
+  C.2). A commit has no such walk: the process's domain froze when the attempt began (ADR-037 H).
+- It takes no lock of the authority tables, which a waiter may have in its hands. Debug builds check
+  that where the tables are locked (`shared::holders::no_commit_here`). So such a wait ends, but it
+  can take as long as the commit locks, validates and writes back, and everything that needs the
+  tables stands meanwhile. The versions of the grants are where it happens: a stripe that a commit
+  holds for a neighbour is waited for under the tables' lock (`grant_versions::current`, `change`).
+- It may panic, which is a defect. The release build unwinds, and until now such a worker ended
+  alone: what it held stayed held, and the others met the used-up bound. Now the process aborts
+  with a line on standard error (`shared::holding`), as for a panic inside a stop of the world
+  (ADR-032 A.3, slice WS-K88). Nothing else would be right. The commit may have written back a part
+  of its values: with the orecs released, others would read half a transaction (§3.4); with the
+  orecs kept, they would wait for ever. A heap with one worker unwinds as before, since no other
+  thread waits there. What that worker runs afterwards meets the orecs held: an access reports it,
+  but an event of the grants would wait for ever, since it asks only whether its stripes are free
+  (`until_free`). No path is known that runs one after such a panic. An event that makes its change
+  with its stripes held (`change_with`) ends the process likewise, with one worker too, since it
+  does not know the heap.
+
+*What the waiter still answers.* A stop of the world and a cancellation, at its next safepoint,
+which comes after the hold. The holder reaches none before its release either, so a stop does not
+come later for the waiter's sake; a cancellation comes later by the rest of the hold at most.
+
+**A corrupt word is told by whose the hold is, not by how long it lasts.** A commit's hold names
+its transaction's age. Every thread that commits has a note (`shared::holders`) with the age it
+commits with, 0 outside a commit, and the number of commits it has begun. A waiter looks every 2¹⁶
+waits. It answers `CellError::Corrupt`, in a release build too, when nobody can hold the word it
+waits for:
+
+1. the word is held with the age *a*;
+2. a first look over all notes finds nobody with *a*, and sums the counts;
+3. the word is held with *a*, read again;
+4. a second look finds nobody with *a* and the same sum.
+
+A transaction keeps its age over its attempts (A.1), so the two readings of the word alone would
+not do: its commit may have given way after the first, and its next attempt may have locked the
+same word before the second. The count shows that a commit began in between. The sum never falls,
+since a thread that ends leaves its count behind.
+
+The orderings:
+
+- The holder stores the age, then the count, then locks (`compare_exchange`, SeqCst). It takes the
+  age back after its last release of an orec. All of its stores are releases, so who reads what the
+  thread stored after a commit sees that commit's orecs released.
+- A look reads each count before the age beside it (both acquire). Who reads a raised count sees
+  the age that was stored before it.
+- Suppose a commit with *a* held the word when it was read in step 3. Its lock has been seen, so
+  step 4 sees its count. If the first look had seen that count already, it saw the age as well, or
+  what the thread stored after the commit's last release, and then the word would not have been
+  held by it in step 3. If it had not, the sums differ. Either way the answer is not `Corrupt`.
+
+The cost is three release stores for a writing commit; an ordinary access pays nothing. A hold
+without an age, `TxLocked(0)`, an ordinary writer's or an event's, names nobody and is never called
+corrupt.
+
+*What else is checked.* A single worker that meets a hold panics in a debug build and answers
+`Corrupt` in a release build, at once: nobody could release it. A hold without an age has no such
+sign, so with several workers a debug build panics after 2²⁶ waits in which every look found one.
+It counts yields and not time, so that a loaded machine trips nothing. The loader refuses an image
+in which a cell of a shared storage is held. A binding's orec, the other one that an image carries,
+it does not look at: a binding is an Array like any other, and to find them all would be a pass of
+its own. So in a damaged image whose `var` binding is held without an age, `TxLocked(0)`, a reader
+of it waits for ever, with several workers and in a release build, where it got an error before. A
+stripe is never in an image.
+
+`CellError::Locked` now means only a writer that met a `Granted` orec, and the encoder no longer
+retries for it.
+
+**Whom a large commit holds up.** Not only those who want what it writes. The slots of all shared
+objects share the stripes (D.1), and 2¹⁸ consecutive slots of one Array lie under every one of them.
+While such a commit holds, each access to a slot of a shared object waits, whichever object it is.
+The cells of a `SharedStorage` and the `var` bindings have orecs of their own.
+
+**What the wait leaves open.** The waiting worker is in its step. The processes in its queue run
+only when another worker has run empty and steals them, so with a hold that is long and met by many
+the session may stand for the rest of it. An access could leave its step and come back instead: an
+attempt's read and a commit easily, the commit after it has given back what it holds; an ordinary
+access only where the primitive has written nothing yet.
+
+An event that makes its change with its stripes held (`change_with`) needs both at once, and gives
+the first back when it finds the second held. Others who keep one of the two busy can make it begin
+again each time. `change` takes them one after the other, and can lose each of them to others again
+and again. No bound covers either.
+
+*Layout.* None changes.
+
+Tests: in `mt-authority`, `every_access_waits_for_a_commits_hold_however_long_it_lasts` (eight
+kinds of access wait for a commit that stops with everything locked until each has waited more
+often than the former bound), `a_hold_is_waited_for_as_long_as_a_commit_has_its_age`,
+`a_transaction_that_commits_again_during_a_look_is_not_taken_for_nobody`,
+`a_commit_that_asks_for_the_tables_is_reported`,
+`a_panic_in_a_commit_others_may_wait_for_ends_the_process` and
+`a_debug_build_reports_a_hold_that_never_ends`; in `mt-boot`,
+`an_image_carrying_a_held_cell_is_refused`; in the corpus,
+`testOthersWaitForTheCommitOfALargeTransaction` and
+`testACancelledProcessThatWaitsForALargeCommitEnds` of `ConformanceRetryTest`.

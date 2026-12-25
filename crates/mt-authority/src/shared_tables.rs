@@ -192,13 +192,16 @@ impl SharedTables {
     }
 
     /// The tables for reading (several readers at once; hold it briefly and never across an
-    /// allocation, which may stop the world).
+    /// allocation, which may stop the world). Never taken by a commit that holds orecs, which debug
+    /// builds check: whoever has the tables may wait for its release (ADR-019 D.6).
     pub fn read(&self) -> RwLockReadGuard<'_, AuthorityTables> {
+        crate::shared::holders::no_commit_here();
         self.inner.read().unwrap_or_else(|e| e.into_inner())
     }
 
     /// The tables for writing (one writer; the same discipline as [`SharedTables::read`]).
     pub fn write(&self) -> RwLockWriteGuard<'_, AuthorityTables> {
+        crate::shared::holders::no_commit_here();
         self.inner.write().unwrap_or_else(|e| e.into_inner())
     }
 

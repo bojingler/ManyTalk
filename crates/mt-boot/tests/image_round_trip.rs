@@ -1026,6 +1026,80 @@ fn an_image_carrying_a_second_nil_true_or_false_is_refused() {
     }
 }
 
+#[test]
+fn an_image_carrying_a_held_cell_is_refused() {
+    // ADR-019 D.6 (§3.4): a hold lasts one step, so a save finds none, and an access that meets one
+    // waits until it ends. The loader refuses an image in which a cell of a shared storage is held,
+    // whichever cell; one whose cells are unlocked at any version loads.
+    use mt_core::layout::{shared_storage_object as so, well_known_classes};
+    let plan = plan_kernel(
+        "held-cell",
+        &[(
+            "SharedStorage",
+            "Class { #name : #SharedStorage, #superclass : #IdentityObject }",
+        )],
+        GLOBALS,
+    );
+    assert!(plan.is_ok(), "{:#?}", plan.errors);
+    let (bytes, _) = build_image_bytes(
+        &plan,
+        &BootOptions::default(),
+        Box::new(ValuesCompleter::new()),
+    )
+    .unwrap();
+    for held in [None, Some(0), Some(2)] {
+        let loaded = Heap::load(&bytes, 0x4000_0000).unwrap();
+        let mut heap = loaded.heap;
+        let mut roots = mt_heap::RootSet {
+            oops: loaded.roots.clone(),
+        };
+        let class = {
+            let classes = ImageView::new(&heap)
+                .unwrap()
+                .special(special_objects::WELL_KNOWN_CLASSES);
+            let class = heap.slot(classes, well_known_classes::SHARED_STORAGE);
+            heap.classes()
+                .iter()
+                .find(|(_, record)| record.class_object == class)
+                .expect("the kernel has the class")
+                .0
+        };
+        let worker = heap.worker();
+        let storage = heap
+            .alloc(
+                worker,
+                &mut roots,
+                mt_heap::AllocRequest::new(class, Format::Pointers, so::slot_count(3)),
+            )
+            .unwrap();
+        let int = |n| Oop::small_integer(n).unwrap();
+        heap.set_slot(storage, so::STATE, int(0));
+        heap.set_slot(storage, so::SIZE, int(3));
+        for i in 0..3 {
+            let state = if held == Some(i) {
+                so::OREC_TX_LOCKED
+            } else {
+                so::OREC_UNLOCKED
+            };
+            heap.set_slot(storage, so::value_slot(i), int(1));
+            heap.set_slot(
+                storage,
+                so::orec_slot(i),
+                int(9 << so::OREC_STATE_BITS | state),
+            );
+        }
+        roots.push(storage);
+        let saved = heap
+            .save(&mut [&mut roots], &image_meta(&plan, true))
+            .unwrap();
+        assert_eq!(
+            Heap::load(&saved, 0x5000_0000).err(),
+            held.map(|_| mt_heap::ImageError::Corrupt("a held cell of a shared storage")),
+            "{held:?}"
+        );
+    }
+}
+
 /// The live compiler's interning (`LiveHeap::intern_symbol`; ADR-038 B) through two rehashes of the
 /// table it shares with the interpreter: it allocates the array the rule asks for, every name is one
 /// Symbol, and the image's own stay found.

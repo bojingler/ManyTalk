@@ -3050,7 +3050,7 @@ impl Interpreter {
                 }
                 Err(_) => {
                     return Step::Error(VmError::Layout(
-                        "a commit met an orec that is no state word, or a hold beyond the wait budget (ADR-019 D.5, D.6)",
+                        "a commit met an orec that is no state word or is held by nobody (ADR-019 D.6)",
                     ));
                 }
             };

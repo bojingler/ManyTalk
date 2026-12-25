@@ -861,8 +861,8 @@ impl Encoder<'_> {
         // plain read, and through the mode for a region-0 or shared region's object
         // (`Encoder::field`, `Encoder::bytes_of`), each slot or unit one shared access, in the
         // attempt's view inside one: the size, the bounds and the elements described are then of
-        // one state, the attempt's. A slot that cannot be read (a conflict or a hold beyond the
-        // wait budget inside an attempt, which marks the export a retry; a refused access) reads
+        // one state, the attempt's. A slot that cannot be read (a conflict
+        // inside an attempt, which marks the export a retry; a refused access) reads
         // as absent.
         let slot_of = |encoder: &mut Self,
                        interp: &Interpreter,

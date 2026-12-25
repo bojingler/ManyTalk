@@ -166,45 +166,331 @@ pub enum CellError {
     /// The storage's `STATE` word records an exclusive grant (§4.16.6; M4).
     ExclusiveActive,
     /// A writer met a lease's `Granted` orec, which it may not write through (§4.16.6; the
-    /// grant's `STATE` refuses first), or a hold (`TxLocked`) outlasted the wait budget, which
-    /// only a corrupt image makes it do: a hold lasts one step (ADR-019 D.6).
+    /// grant's `STATE` refuses first). A hold (`TxLocked`) is no refusal: it is waited for
+    /// (ADR-019 D.6).
     Locked,
-    /// The orec word is not a valid state word.
+    /// The orec word is not a valid state word, or it is held by nobody: it names a commit that no
+    /// thread is in, or the only worker of its heap met a hold (ADR-019 D.6).
     Corrupt,
 }
 
 /// How often a reader or writer spins on a held cell before it starts yielding its thread.
 const SPIN_BUDGET: u32 = 1 << 12;
 
-/// How many more times a waiter yields its thread for a hold before it answers
-/// [`CellError::Locked`].
-const YIELD_BUDGET: u32 = 1 << 20;
+/// How many waits lie between two looks for the commit that a held orec names.
+const LOOK_EVERY: u32 = 1 << 16;
 
-/// Waits once more for a held orec — an ordinary writer's `TxLocked(0)` or a commit's
-/// `TxLocked(age)`, or a release between two loads of one read — or answers
-/// [`CellError::Locked`] (ADR-019 D.6). A hold lasts one ordinary access (two stores) or one
-/// commit step, which never allocates, parks or reaches a safepoint, but under several workers
-/// the operating system may preempt its thread inside it (ADR-011 A.2; the contended-writer test
-/// of `mt-conformance` met it under load), so after [`SPIN_BUDGET`] spins the waiter yields its
-/// thread for up to [`YIELD_BUDGET`] rounds; only a corrupt image exhausts that.
+/// How many waits for ordinary writers' holds, found at every look, a debug build takes for a hold
+/// that never ends. A count of yields and not a time: a loaded machine makes each of them longer
+/// and trips nothing.
+#[cfg(debug_assertions)]
+const ENDLESS_HOLD: u32 = 1 << 26;
+
+/// Waits once more for the orec that `word` loads, which is held — an ordinary writer's
+/// `TxLocked(0)` or a commit's `TxLocked(age)` — or changed between two loads of one read (ADR-019
+/// D.6). A hold lasts one ordinary access — two stores, before which `--low-latency` may walk what
+/// the value refers to (ADR-037) — or one commit's step, which grows with the number of its writes.
+/// It never allocates, parks or reaches a safepoint. The operating system may preempt the holder's
+/// thread inside it (ADR-011 A.2; the contended-writer test of `mt-conformance` met it under load),
+/// so after [`SPIN_BUDGET`] spins the waiter yields its thread.
+///
+/// **The wait has no bound.** Every hold ends without the waiter's help: a holder waits for nobody
+/// but a younger commit, which gives way (B.9), and an ordinary writer or an event of the grants,
+/// which wait with nothing in their hands; a thread that panics while it holds ends the process
+/// ([`holding`]). An error after some number of yields would blame an access that did nothing
+/// wrong. The waiter answers a stop of the world and a cancellation at its next safepoint, which
+/// the hold delays no longer than it delays the stop itself: the holder reaches none before its
+/// release either.
+///
+/// **A hold that is nobody's** is told by what it says and not by how long it lasts: a commit's
+/// names its transaction's age, and every thread notes the age it commits with ([`holders`]). A
+/// waiter looks for it now and then, and answers [`CellError::Corrupt`] when no thread has it. A
+/// hold without an age, `TxLocked(0)`, names nobody, whether it is an ordinary writer's or an
+/// event's, and is never called corrupt; debug builds panic after [`ENDLESS_HOLD`] waits for one.
 ///
 /// A heap with a single worker — the reference executor's — never meets a hold: preemption
-/// falls between steps there, and no orec is held across one. Debug builds assert it, since
-/// such a waiter would spin on a lock no thread can release.
-pub(crate) fn wait_for_hold(heap: &SharedHeap, waits: &mut u32) -> Result<(), CellError> {
-    if cfg!(debug_assertions) && heap.worker_count() <= 1 {
-        a_single_worker_met_a_hold();
+/// falls between steps there, and no orec is held across one. Nobody could release it, so the
+/// answer is `Corrupt` at once; debug builds panic.
+pub(crate) fn wait_for_hold(
+    heap: &SharedHeap,
+    waits: &mut u32,
+    word: impl Fn() -> Option<Orec>,
+) -> Result<(), CellError> {
+    if heap.worker_count() <= 1 {
+        if cfg!(debug_assertions) {
+            a_single_worker_met_a_hold();
+        }
+        return Err(CellError::Corrupt);
     }
-    *waits += 1;
+    *waits = waits.wrapping_add(1);
+    #[cfg(test)]
+    waiting::counted();
     if *waits <= SPIN_BUDGET {
         std::hint::spin_loop();
-        Ok(())
-    } else if *waits <= SPIN_BUDGET + YIELD_BUDGET {
-        std::thread::yield_now();
-        Ok(())
-    } else {
-        Err(CellError::Locked)
+        return Ok(());
     }
+    if waits.is_multiple_of(LOOK_EVERY) {
+        match word() {
+            Some(Orec::TxLocked(0)) =>
+            {
+                #[cfg(debug_assertions)]
+                if *waits >= ENDLESS_HOLD {
+                    a_hold_never_ended();
+                }
+            }
+            Some(Orec::TxLocked(age)) if holders::nobody_holds(age, &word) => {
+                return Err(CellError::Corrupt);
+            }
+            // A commit is in its step, or the hold has ended: the count starts again.
+            _ => *waits = LOOK_EVERY,
+        }
+    }
+    // A million of a test's waits would take a minute on a loaded machine.
+    #[cfg(test)]
+    if waiting::is_counted() {
+        std::hint::spin_loop();
+        return Ok(());
+    }
+    std::thread::yield_now();
+    Ok(())
+}
+
+/// Which commits hold orecs now: every thread that commits notes its transaction's age before its
+/// first lock and takes it back after its last release, so that a waiter can tell a commit's hold
+/// from a word that names nobody ([`wait_for_hold`]; ADR-019 D.6). The threads are the operating
+/// system process's, those of every heap in it: an age that another heap's commit has too makes a
+/// look find somebody, never nobody.
+pub(crate) mod holders {
+    use std::sync::atomic::{AtomicU64, Ordering};
+    use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+
+    use super::Orec;
+
+    /// One thread's note.
+    #[derive(Default)]
+    struct Note {
+        /// The age it commits with, 0 outside a commit.
+        age: AtomicU64,
+        /// How many commits it has begun. A transaction keeps its age over its attempts, so it may
+        /// commit again with the same one; the count tells a look that a commit began meanwhile.
+        begun: AtomicU64,
+    }
+
+    /// The notes of the threads that live, and the commits begun by those that have ended, so that
+    /// the sum of all counts never falls.
+    struct Notes {
+        live: Vec<Arc<Note>>,
+        ended: u64,
+    }
+
+    static NOTES: Mutex<Notes> = Mutex::new(Notes {
+        live: Vec::new(),
+        ended: 0,
+    });
+
+    fn notes() -> MutexGuard<'static, Notes> {
+        NOTES.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// The calling thread's note, among the live ones as long as the thread lives.
+    struct Mine(Arc<Note>);
+
+    impl Drop for Mine {
+        fn drop(&mut self) {
+            let mut notes = notes();
+            notes.live.retain(|note| !Arc::ptr_eq(note, &self.0));
+            notes.ended += self.0.begun.load(Ordering::Relaxed);
+        }
+    }
+
+    thread_local! {
+        static MINE: Mine = {
+            let mine = Mine(Arc::default());
+            notes().live.push(Arc::clone(&mine.0));
+            mine
+        };
+    }
+
+    /// Gives the calling thread its note, which allocates the first time: before a commit's
+    /// allocation-free step.
+    pub(crate) fn prepare() {
+        MINE.with(|_| ());
+    }
+
+    /// The calling thread's note of a commit, taken back when dropped.
+    pub(crate) struct Committing(());
+
+    /// Notes that the calling thread is about to lock orecs with `age`. The age comes before the
+    /// count and both before the first lock. All three are releases: whoever has read the count
+    /// sees the age, whoever has read the held word sees both, and whoever has read the age sees
+    /// every orec of the thread's earlier commits released.
+    pub(crate) fn committing(age: u64) -> Committing {
+        MINE.with(|mine| {
+            mine.0.age.store(age, Ordering::Release);
+            let begun = mine.0.begun.load(Ordering::Relaxed);
+            mine.0.begun.store(begun + 1, Ordering::Release);
+        });
+        #[cfg(debug_assertions)]
+        IN_COMMIT.set(true);
+        Committing(())
+    }
+
+    impl Drop for Committing {
+        /// After the last release, by a release store: whoever sees no age here sees every orec of
+        /// the commit released.
+        fn drop(&mut self) {
+            MINE.with(|mine| mine.0.age.store(0, Ordering::Release));
+            #[cfg(debug_assertions)]
+            IN_COMMIT.set(false);
+        }
+    }
+
+    #[cfg(debug_assertions)]
+    thread_local! {
+        /// Whether the calling thread is in a commit's step; apart from its note, whose first use
+        /// allocates.
+        static IN_COMMIT: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    }
+
+    /// Debug builds panic if the calling thread is in a commit's step. Asked before a lock is taken
+    /// that a waiter for the commit's orecs may have: the two would wait for each other.
+    #[inline]
+    pub(crate) fn no_commit_here() {
+        #[cfg(debug_assertions)]
+        assert!(
+            !IN_COMMIT.get(),
+            "a commit that holds orecs asks for the authority tables (ADR-019 D.6)"
+        );
+    }
+
+    /// The commits begun so far, and whether a thread is in one with `age`; each thread's count is
+    /// read before its age.
+    fn look(age: u64) -> (u64, bool) {
+        let notes = notes();
+        let mut begun = notes.ended;
+        let mut found = false;
+        for note in &notes.live {
+            begun += note.begun.load(Ordering::Acquire);
+            found |= note.age.load(Ordering::Acquire) == age;
+        }
+        (begun, found)
+    }
+
+    /// Whether the orec that `word` loads, read as held with `age` just now, is held by nobody: two
+    /// looks find no thread that commits with the age, the word is held with it in between, and no
+    /// commit began from the first look to the second. If a commit held the word when it was read
+    /// there, it began before the first look, which finds its age, or after it, which the second
+    /// count shows.
+    pub(super) fn nobody_holds(age: u64, word: impl Fn() -> Option<Orec>) -> bool {
+        let (begun, found) = look(age);
+        !found && word() == Some(Orec::TxLocked(age)) && look(age) == (begun, false)
+    }
+}
+
+/// Runs `f`, which holds orecs that others may wait for, and ends the process if it panics: the
+/// unwinding would leave them held, and a waiter has no bound ([`wait_for_hold`]; ADR-019 D.6). To
+/// release them instead would show others a commit that has written a part of its values. The
+/// message of the panic is on standard error already. A heap with a single worker unwinds as
+/// before, since no other thread waits there (ADR-032 A.3's policy for a stop of the world, slice
+/// WS-K88). What that worker runs afterwards meets the orecs held: an access reports it
+/// ([`wait_for_hold`]), but an event of the grants would wait for ever (`grant_versions`). No path
+/// is known that runs one after such a panic. Costs nothing on the way that returns.
+#[inline(always)]
+pub(crate) fn holding<R>(heap: &SharedHeap, f: impl FnOnce() -> R) -> R {
+    let unwinding = Unwinding(Some(heap));
+    let answer = f();
+    std::mem::forget(unwinding);
+    answer
+}
+
+/// [`holding`] for an event of the grants (`grant_versions::change_with`), which does not know the
+/// heap: a panic ends the process with a single worker as well.
+pub(crate) fn holding_for_all<R>(f: impl FnOnce() -> R) -> R {
+    let unwinding = Unwinding(None);
+    let answer = f();
+    std::mem::forget(unwinding);
+    answer
+}
+
+/// What [`holding`] leaves behind when its body panics: dropped by the unwinding alone.
+struct Unwinding<'h>(Option<&'h SharedHeap>);
+
+impl Drop for Unwinding<'_> {
+    #[cold]
+    fn drop(&mut self) {
+        use std::io::Write;
+        if self.0.is_some_and(|heap| heap.worker_count() <= 1) {
+            return;
+        }
+        #[cfg(debug_assertions)]
+        mt_core::no_alloc::disarm();
+        // A write that cannot panic, as `mt-heap`'s abort inside a stop makes it.
+        let _ = writeln!(
+            std::io::stderr(),
+            "mt-authority: a thread panicked while it held shared locations; the others would wait \
+             for ever for their release, so the process aborts (ADR-019 D.6)"
+        );
+        std::process::abort();
+    }
+}
+
+/// How often a thread of a test has waited ([`wait_for_hold`]), so that the test can order its
+/// steps by it.
+#[cfg(test)]
+pub(crate) mod waiting {
+    use std::cell::RefCell;
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicU32, Ordering};
+
+    thread_local! {
+        static COUNT: RefCell<Option<Arc<AtomicU32>>> = const { RefCell::new(None) };
+    }
+
+    /// Has the calling thread count its waits in `count` from here on.
+    pub(crate) fn count_in(count: &Arc<AtomicU32>) {
+        COUNT.set(Some(Arc::clone(count)));
+    }
+
+    /// Whether the calling thread counts its waits; it then keeps its thread at each of them.
+    pub(super) fn is_counted() -> bool {
+        COUNT.with_borrow(Option::is_some)
+    }
+
+    type Pause = Box<dyn FnOnce()>;
+
+    thread_local! {
+        static PAUSE: RefCell<Option<Pause>> = const { RefCell::new(None) };
+    }
+
+    /// Has the calling thread's next commit run `pause`, which may not allocate, when it holds all
+    /// its locations and has written nothing back yet.
+    pub(crate) fn in_next_commit(pause: impl FnOnce() + 'static) {
+        PAUSE.set(Some(Box::new(pause)));
+    }
+
+    pub(crate) fn pause() {
+        if let Some(pause) = PAUSE.take() {
+            pause();
+        }
+    }
+
+    pub(super) fn counted() {
+        COUNT.with_borrow(|count| {
+            if let Some(count) = count {
+                count.fetch_add(1, Ordering::SeqCst);
+            }
+        });
+    }
+}
+
+/// The debug assertion of [`wait_for_hold`] for several workers. As the one below, it may fire
+/// inside a commit's `NoAllocZone`.
+#[cfg(debug_assertions)]
+#[cold]
+#[inline(never)]
+fn a_hold_never_ended() -> ! {
+    mt_core::no_alloc::disarm();
+    panic!("a hold of a shared location never ended: every hold lasts one step (ADR-019 D.6)")
 }
 
 /// The debug assertion of [`wait_for_hold`]. It may fire inside a commit's `NoAllocZone`, so it
@@ -301,7 +587,7 @@ pub(crate) fn load_cell(heap: &SharedHeap, storage: Oop, i: usize) -> Result<Cel
         let before = load_orec(heap, storage, i)?;
         let version = match before {
             Orec::TxLocked(_) => {
-                wait_for_hold(heap, &mut waits)?;
+                wait_for_hold(heap, &mut waits, || load_orec(heap, storage, i).ok())?;
                 continue;
             }
             Orec::Unlocked(v) => Some(v),
@@ -315,7 +601,7 @@ pub(crate) fn load_cell(heap: &SharedHeap, storage: Oop, i: usize) -> Result<Cel
             });
         }
         // A writer took and released the cell in between: contention.
-        wait_for_hold(heap, &mut waits)?;
+        wait_for_hold(heap, &mut waits, || load_orec(heap, storage, i).ok())?;
     }
 }
 
@@ -358,15 +644,18 @@ pub fn write_cell(heap: &Heap, storage: Oop, i: usize, value: Oop) -> Result<u64
             Orec::TxLocked(_) => {}
             Orec::Granted(_) => return Err(CellError::Locked),
         }
-        wait_for_hold(heap, &mut waits)?;
+        wait_for_hold(heap, &mut waits, || load_orec(heap, storage, i).ok())?;
     };
     // D.6: the hold allocates nothing; debug builds assert it.
     #[cfg(debug_assertions)]
     let zone = mt_core::no_alloc::NoAllocZone::enter();
-    store_value(heap, storage, i, value, true);
-    let clock = GVC.load(Ordering::SeqCst);
-    let version = clock.max(old) + 1;
-    heap.set_slot_seqcst(storage, orec_slot, Orec::Unlocked(version).to_oop());
+    let version = holding(heap, || {
+        store_value(heap, storage, i, value, true);
+        let clock = GVC.load(Ordering::SeqCst);
+        let version = clock.max(old) + 1;
+        heap.set_slot_seqcst(storage, orec_slot, Orec::Unlocked(version).to_oop());
+        version
+    });
     // Slice WS-K89: announced once the release made the value visible.
     crate::watch::published(heap, storage, i);
     #[cfg(debug_assertions)]
@@ -534,7 +823,7 @@ fn load_versioned<T>(
         let before = orec.load().ok_or(CellError::Corrupt)?;
         let version = match before {
             Orec::TxLocked(_) => {
-                wait_for_hold(heap, &mut waits)?;
+                wait_for_hold(heap, &mut waits, || orec.load())?;
                 continue;
             }
             Orec::Unlocked(v) => Some(v),
@@ -546,7 +835,7 @@ fn load_versioned<T>(
             return Ok((value, version));
         }
         // A writer took and released the orec in between: contention.
-        wait_for_hold(heap, &mut waits)?;
+        wait_for_hold(heap, &mut waits, || orec.load())?;
     }
 }
 
@@ -673,15 +962,18 @@ fn write_versioned(
             Orec::TxLocked(_) => {}
             Orec::Granted(_) => return Err(CellError::Corrupt),
         }
-        wait_for_hold(heap, &mut waits)?;
+        wait_for_hold(heap, &mut waits, || orec.load())?;
     };
     // D.6: the hold allocates nothing; debug builds assert it.
     #[cfg(debug_assertions)]
     let zone = mt_core::no_alloc::NoAllocZone::enter();
-    store();
-    let clock = GVC.load(Ordering::SeqCst);
-    let version = clock.max(old) + 1;
-    orec.store(Orec::Unlocked(version));
+    let version = holding(heap, || {
+        store();
+        let clock = GVC.load(Ordering::SeqCst);
+        let version = clock.max(old) + 1;
+        orec.store(Orec::Unlocked(version));
+        version
+    });
     #[cfg(debug_assertions)]
     drop(zone);
     Ok(version)
@@ -1181,6 +1473,7 @@ mod tests {
             slot: so::MANAGER,
         };
         let index = tables.stripes().index_of(heap.ident_hash(o), so::MANAGER);
+        let _holder = holders::committing(9);
         tables
             .stripes()
             .orec(index)
@@ -1249,6 +1542,104 @@ mod tests {
                 object: o,
                 slot: so::MANAGER,
             },
+        );
+    }
+
+    /// The wait of a waiter on a heap of two workers that comes to its look for the holder.
+    fn wait_and_look(word: impl Fn() -> Option<Orec>) -> Result<(), CellError> {
+        let heap = Heap::new(HeapConfig {
+            workers: 2,
+            ..HeapConfig::default()
+        });
+        wait_for_hold(&heap, &mut (LOOK_EVERY - 1), word)
+    }
+
+    #[test]
+    fn a_hold_is_waited_for_as_long_as_a_commit_has_its_age() {
+        // D.6: a live hold and a corrupt word are told apart by whose the hold is, not by how long
+        // it lasts. A hold without an age, an ordinary writer's, is never called corrupt.
+        const AGE: u64 = (1 << 50) + 7;
+        let held = || Some(Orec::TxLocked(AGE));
+        // Another test's commit that begins during a look makes it no answer.
+        let called_corrupt = || (0..10_000).any(|_| wait_and_look(held).is_err());
+        let committing = holders::committing(AGE);
+        assert_eq!(wait_and_look(held), Ok(()), "a commit is in its step");
+        drop(committing);
+        assert!(called_corrupt(), "nobody is");
+        let _other = holders::committing(AGE + 1);
+        assert!(called_corrupt(), "another one is");
+        assert_eq!(wait_and_look(|| Some(Orec::TxLocked(0))), Ok(()));
+        assert_eq!(wait_and_look(|| Some(Orec::Unlocked(1))), Ok(()));
+    }
+
+    #[test]
+    fn a_transaction_that_commits_again_during_a_look_is_not_taken_for_nobody() {
+        // D.6, A.1: a transaction keeps its age over its attempts. A waiter reads the word, held by
+        // its commit; the commit gives way, releases and takes its note back; the waiter looks and
+        // finds nobody; the next attempt notes the age and locks the same word; the waiter reads it
+        // again, held with the same age. In the second form that attempt has given way, too, when
+        // the waiter looks again; in the third its thread has ended, too.
+        const AGE: u64 = (1 << 50) + 21;
+        for form in ["still commits", "gave way again", "and its thread ended"] {
+            let reads = std::cell::Cell::new(0);
+            let commit = std::cell::RefCell::new(Some(holders::committing(AGE)));
+            let word = || {
+                reads.set(reads.get() + 1);
+                match reads.get() {
+                    1 => drop(commit.take()),
+                    2 if form == "and its thread ended" => {
+                        std::thread::spawn(|| drop(holders::committing(AGE)))
+                            .join()
+                            .unwrap();
+                    }
+                    2 => {
+                        commit.replace(Some(holders::committing(AGE)));
+                        if form == "gave way again" {
+                            drop(commit.take());
+                        }
+                    }
+                    n => panic!("read {n} times"),
+                }
+                Some(Orec::TxLocked(AGE))
+            };
+            assert_eq!(wait_and_look(word), Ok(()), "{form}");
+            assert_eq!(reads.get(), 2, "{form}");
+        }
+    }
+
+    #[cfg(debug_assertions)]
+    #[test]
+    #[should_panic(expected = "a commit that holds orecs asks for the authority tables")]
+    fn a_commit_that_asks_for_the_tables_is_reported() {
+        // D.6: whoever waits for a commit may have the tables' lock.
+        let tables = SharedTables::new();
+        drop(tables.read());
+        let _committing = holders::committing((1 << 50) + 33);
+        drop(tables.read());
+    }
+
+    #[cfg(debug_assertions)]
+    #[test]
+    #[should_panic(expected = "a hold of a shared location never ended")]
+    fn a_debug_build_reports_a_hold_that_never_ends() {
+        // D.6: the wait itself has no bound; far beyond any hold a debug build says what is wrong.
+        let heap = Heap::new(HeapConfig {
+            workers: 2,
+            ..HeapConfig::default()
+        });
+        let mut waits = ENDLESS_HOLD - 2;
+        let word = || Some(Orec::TxLocked(0));
+        assert_eq!(wait_for_hold(&heap, &mut waits, word), Ok(()));
+        let _ = wait_for_hold(&heap, &mut waits, word);
+    }
+
+    #[cfg(not(debug_assertions))]
+    #[test]
+    fn a_hold_that_the_only_worker_meets_is_a_corrupt_orec() {
+        // D.6: nobody could release it, so the wait would never end.
+        assert_eq!(
+            wait_for_hold(&heap(), &mut 0, || Some(Orec::TxLocked(7))),
+            Err(CellError::Corrupt)
         );
     }
 

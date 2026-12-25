@@ -117,8 +117,8 @@
 //! mode is the attempt's at every export point inside one — the abort boundary, which exports
 //! before the rollback with the record in place, and a `FailureDescription of:` the attempt runs —
 //! and `Plain` everywhere else: a settlement exports after its attempt was rolled back (B.7), and
-//! ordinary execution has no record. A read that cannot be made consistent — a failed extension,
-//! or a hold beyond the wait budget (D.6) — answers [`Encoded::Retry`], and the export reads
+//! ordinary execution has no record. A read that cannot be made consistent — a failed extension —
+//! answers [`Encoded::Retry`] (a commit's hold is waited for, D.6), and the export reads
 //! nothing more: the attempt retries instead of exporting (§19.2: "internal conflict retries do not
 //! export application failure descriptions"), through WS-T1.2's transition, and the next attempt's
 //! export delivers. The code-epoch comparison comes first (B.10; `mt_tx::export`).
@@ -252,12 +252,11 @@ pub enum Encoded {
     /// Inside an attempt only — at its abort boundary, or in a `FailureDescription of:` it runs: a
     /// read of a shared location through the attempt's mode — a field of the exception or of a
     /// cause, a slot or unit a projection reads — could not be made consistent (its extension
-    /// failed, or it met a hold beyond the wait budget), so the attempt retries instead of
+    /// failed), so the attempt retries instead of
     /// exporting (ADR-019 L.3, B.6, D.3, D.6; §19.2). Nothing was delivered, the minimal record
     /// neither. It carries the conflict, which decides how the attempt recovers: a family member's
     /// `Conflict::Doomed`, a stale read its parent's view holds, retries the whole transaction
-    /// (ADR-020 E.1–E.3), since the member running again would only meet it again. A hold beyond
-    /// the wait budget is `Conflict::ReadInvalidated`.
+    /// (ADR-020 E.1–E.3), since the member running again would only meet it again.
     Retry(Conflict),
     /// Inside an attempt only: a read through the attempt's mode could not join its read set —
     /// past the bound of a family member's, or a failed growth: a witness exhaustion (ADR-020 F.6;
@@ -465,8 +464,8 @@ pub(crate) enum Refused {
     Layout,
 }
 
-/// What the mode's refusal `fault` of a shared read means for the export (ADR-019 L.3, D.3, D.6;
-/// §19.2), `in_attempt` telling whether the process reads in an attempt's view:
+/// What the mode's refusal `fault` of a shared read means for the export (ADR-019 L.3, D.3; §19.2).
+/// A commit's hold is none: the read waits for it (D.6).
 ///
 /// - a failed extension (`ModeFault::Conflict`: the read set could not be revalidated, or the
 ///   location changed between the sample and the recheck) retries the attempt for that conflict —
@@ -476,27 +475,18 @@ pub(crate) enum Refused {
 /// - a read the read set could not take (`Conflict::Exhausted`: a family member's bound, or a
 ///   failed growth; ADR-020 F.6) is a witness exhaustion, which no retry recovers: the attempt
 ///   takes F.6's path (slice WS-X2.1);
-/// - a hold that outlasted the wait budget (`CellError::Locked`; D.6: a commit's hold lasts one
-///   step, so only a holder its operating system starved for the whole budget, or a corrupt
-///   image, makes a read give up) retries the attempt as well, which backs off at its retry point
-///   before it reads again — the export cannot wait in place, and a description built without the
-///   location would describe no state of the attempt's view; outside an attempt there is nothing
-///   to retry, so the field is unreadable, explicitly (a descriptive delivery, a projection's
-///   `#unreadable`), never a silent omission (§19.11.6);
 /// - a refusal before effect (`ModeFault::Access`) and the grant states of a cell, which no slot
-///   has, leave the field unreadable;
+///   has, leave the field unreadable, explicitly (a descriptive delivery, a projection's
+///   `#unreadable`), never a silent omission (§19.11.6);
 /// - a slot outside its object (`Bounds`) and an orec that is no state word (`Corrupt`) are a
 ///   broken layout, as they were before;
 /// - a speculative attempt's guard (`ModeFault::Guard`, ADR-022 C.4; slice M8.0) never reaches an
 ///   export — a shell runs outside every transaction, and its every signal is a guard before any
 ///   handler search (B.2) — and is a defect here, reported as a broken layout.
-pub(crate) fn refused(fault: ModeFault, in_attempt: bool) -> Refused {
+pub(crate) fn refused(fault: ModeFault) -> Refused {
     match fault {
         ModeFault::Conflict(Conflict::Exhausted) => Refused::Exhausted,
         ModeFault::Conflict(conflict) => Refused::Retry(conflict),
-        ModeFault::Cell(CellError::Locked) if in_attempt => {
-            Refused::Retry(Conflict::ReadInvalidated)
-        }
         ModeFault::Cell(CellError::Bounds | CellError::Corrupt) | ModeFault::Guard => {
             Refused::Layout
         }
@@ -633,8 +623,8 @@ impl Encoder<'_> {
     /// - **any other slot** — owner-only storage, whose tentative values inside an attempt are what
     ///   a description may report (§19.2, C.1) — with [`rt_slot`]'s plain load.
     ///
-    /// A read that cannot be made consistent — its extension failed, or inside an attempt it met
-    /// a hold that outlasted the wait budget (D.6) — marks the export a retry ([`Encoded::Retry`];
+    /// A read that cannot be made consistent — its extension failed — marks the export
+    /// a retry ([`Encoded::Retry`];
     /// §19.2: "internal conflict retries do not export application failure descriptions"), and
     /// from then on the export reads nothing: a further read would act on a view the attempt
     /// cannot keep (B.9's opacity), and nothing it built is delivered ([`refused`]).
@@ -652,7 +642,6 @@ impl Encoder<'_> {
         if self.conflict.is_some() {
             return Ok(None);
         }
-        let in_attempt = process.attempt.is_some();
         let read = rt_shared_slot(
             &mut InAttempt::access(&mut process.attempt),
             &interp.authority,
@@ -660,7 +649,7 @@ impl Encoder<'_> {
             object,
             slot,
         );
-        self.read_or_refused(read, in_attempt, "slot read")
+        self.read_or_refused(read, "slot read")
     }
 
     /// The bytes of the byte object `object` a projection describes (ADR-019 L.3, J.3, C.11): a
@@ -678,7 +667,6 @@ impl Encoder<'_> {
         if self.conflict.is_some() {
             return Ok(None);
         }
-        let in_attempt = process.attempt.is_some();
         let read = rt_shared_bytes(
             &mut InAttempt::access(&mut process.attempt),
             &interp.authority,
@@ -686,7 +674,7 @@ impl Encoder<'_> {
             object,
         )
         .map(std::borrow::Cow::into_owned);
-        self.read_or_refused(read, in_attempt, "byte read")
+        self.read_or_refused(read, "byte read")
     }
 
     /// `read` as [`field`](Self::field) and [`bytes_of`](Self::bytes_of) answer it: the value, or
@@ -695,12 +683,11 @@ impl Encoder<'_> {
     fn read_or_refused<T>(
         &mut self,
         read: Result<T, ModeFault>,
-        in_attempt: bool,
         what: &'static str,
     ) -> Result<Option<T>, VmError> {
         match read {
             Ok(value) => Ok(Some(value)),
-            Err(fault) => match refused(fault, in_attempt) {
+            Err(fault) => match refused(fault) {
                 Refused::Retry(conflict) => {
                     self.conflicted(conflict);
                     Ok(None)
@@ -2010,13 +1997,11 @@ mod tests {
     }
 
     #[test]
-    fn a_shared_read_the_attempt_cannot_keep_retries_and_only_inside_an_attempt() {
-        // ADR-019 L.3, D.3, D.6 (§19.2; WS-X1.2): a failed extension retries the attempt; a hold
-        // that outlasted the wait budget retries it too inside an attempt and leaves the field
-        // unreadable outside one, where nothing can retry; a refusal before effect and the grant
-        // states, which no slot has, leave it unreadable; a slot outside its object and a corrupt
-        // orec stay a broken layout. ADR-020 F.6 (slice WS-X2.1): a read the read set could not
-        // take is a witness exhaustion, which no retry recovers.
+    fn a_shared_read_the_attempt_cannot_keep_retries() {
+        // ADR-019 L.3, D.3 (§19.2; WS-X1.2): a failed extension retries the attempt; a refusal
+        // before effect and the grant states, which no slot has, leave the field unreadable; a slot
+        // outside its object and a corrupt orec stay a broken layout. ADR-020 F.6 (slice WS-X2.1):
+        // a read the read set could not take is a witness exhaustion, which no retry recovers.
         for conflict in [
             Conflict::ReadInvalidated,
             Conflict::ValidationFailed,
@@ -2024,39 +2009,28 @@ mod tests {
             Conflict::Doomed,
         ] {
             assert_eq!(
-                refused(ModeFault::Conflict(conflict), true),
+                refused(ModeFault::Conflict(conflict)),
                 Refused::Retry(conflict),
                 "the conflict travels: it decides a family member's recovery"
             );
         }
         assert_eq!(
-            refused(ModeFault::Conflict(Conflict::Exhausted), true),
+            refused(ModeFault::Conflict(Conflict::Exhausted)),
             Refused::Exhausted
         );
-        assert_eq!(
-            refused(ModeFault::Cell(CellError::Locked), true),
-            Refused::Retry(Conflict::ReadInvalidated)
-        );
-        assert_eq!(
-            refused(ModeFault::Cell(CellError::Locked), false),
-            Refused::Unreadable
-        );
-        for error in [CellError::ReadOnlyGranted, CellError::ExclusiveActive] {
-            for in_attempt in [true, false] {
-                assert_eq!(
-                    refused(ModeFault::Cell(error), in_attempt),
-                    Refused::Unreadable
-                );
-            }
+        for error in [
+            CellError::ReadOnlyGranted,
+            CellError::ExclusiveActive,
+            CellError::Locked,
+        ] {
+            assert_eq!(refused(ModeFault::Cell(error)), Refused::Unreadable);
         }
         assert_eq!(
-            refused(ModeFault::Access(AccessFault::Suspended), true),
+            refused(ModeFault::Access(AccessFault::Suspended)),
             Refused::Unreadable
         );
         for error in [CellError::Bounds, CellError::Corrupt] {
-            for in_attempt in [true, false] {
-                assert_eq!(refused(ModeFault::Cell(error), in_attempt), Refused::Layout);
-            }
+            assert_eq!(refused(ModeFault::Cell(error)), Refused::Layout);
         }
     }
 }

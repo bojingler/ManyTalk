@@ -127,9 +127,8 @@ pub(crate) fn rt_set_bookkeeping_slot(
 /// `mode`'s `read_shared` — `Plain`'s ordinary protocol (D.2), the attempt's view (D.3) —, any
 /// other slot [`rt_slot`]'s load; `mt_authority::read_shared_slot_trusted` with the mode's
 /// refusal answered as the mode gave it, so that the failure encoder, its one caller, can tell a
-/// read that cannot be made consistent (`ModeFault::Conflict`) and a hold that outlasted the wait
-/// budget (`CellError::Locked`, D.6) from a broken layout. A slot outside a pointer object is
-/// `ModeFault::Cell(CellError::Bounds)`, checked before the mode reads.
+/// read that cannot be made consistent (`ModeFault::Conflict`) from a broken layout. A slot outside
+/// a pointer object is `ModeFault::Cell(CellError::Bounds)`, checked before the mode reads.
 pub(crate) fn rt_shared_slot<A: mt_authority::AccessMode>(
     mode: &mut A,
     tables: &mt_authority::SharedTables,

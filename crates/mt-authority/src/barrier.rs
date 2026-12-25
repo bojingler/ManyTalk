@@ -890,8 +890,8 @@ pub fn validate_store(
 }
 
 /// The barrier's outcome for a mode's refusal (ADR-019 A.5). `Plain` refuses a region-0 access
-/// only for an orec that is no state word or a hold beyond the wait budget (`ModeFault::Cell`,
-/// answered as `NoSuchSlot`), which no sound image produces. A conflict is the attempt's retry
+/// only for an orec that is no state word (`ModeFault::Cell`, answered as `NoSuchSlot`), which no
+/// sound image produces; a hold is waited for (D.6). A conflict is the attempt's retry
 /// ([`AccessFault::Conflict`], which the interpreter's `raise_fault` turns into
 /// `Interpreter::retry_attempt`; ADR-019 B.6, slice WS-T1.2), never [`Denied::Retry`]: that
 /// re-executes the instruction, as an authority refill needs, and would re-read the same

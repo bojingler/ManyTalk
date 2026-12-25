@@ -592,8 +592,8 @@ The failure export reads what the execution that fails sees (§19.2; ADR-019 L.3
   view: its own redo first, every other read a read-set entry, an extension past `rv` revalidating
   the rest. A settlement exports after B.7 rolled the attempt back, and ordinary execution has no
   record, so both read `Plain`'s committed values.
-- **Retry.** A read that cannot be made consistent — a failed extension, or inside an attempt a
-  hold that outlasted the wait budget (D.6) — marks the export a retry (`failure::refused`), and so
+- **Retry.** A read that cannot be made consistent — a failed extension — marks the export a
+  retry (`failure::refused`; a commit's hold is waited for, D.6), and so
   does owner-only storage that came back during the attempt and that no consistent view can take.
   The encoder reads and builds nothing more, `encode` answers `Encoded::Retry` and `mt_tx::export`
   `Export::Retry`, each with the conflict met; the boundary retries for it, and the next attempt's

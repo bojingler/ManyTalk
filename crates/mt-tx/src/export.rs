@@ -93,7 +93,7 @@
 //! unit of a region-0 or shared region's object a projection describes — is the attempt's: its
 //! own redo first, a read-set entry otherwise, validated with the attempt's other reads
 //! (`mt_facilities::failure`, "Reading in the attempt's view"). A read that cannot be made
-//! consistent — a failed extension, a hold beyond the wait budget — answers `Export::Retry`, and
+//! consistent — a failed extension — answers `Export::Retry`, and
 //! the boundary retries the attempt for the conflict the answer carries
 //! (`Interpreter::retry_attempt_for`; `RetryWait::None`; ADR-020 E.1–E.3): nothing of
 //! it is delivered, neither a description nor the minimal record (§19.2), and the next attempt's

@@ -398,3 +398,91 @@ ConformanceRetryTest >> testAChildsSnapshotIsUntouchedByTheParentsAbort [
 	self assert: 5 equals: count.
 	self assert: 6 equals: child value
 ]
+
+{ #category : #support }
+ConformanceRetryTest class >> writeSlot: aNumber of: anArray times: aCount noting: aFlag [
+	"A transaction that is older than whatever begins once aFlag is set, and that comes to its commit
+	after aCount writes to one slot."
+	aFlag at: 1 put: 1.
+	Transaction atomic: [ 1 to: aCount do: [ :i | anArray at: aNumber put: i ] ].
+	^ #ok
+]
+
+{ #category : #support }
+ConformanceRetryTest class >> write: aNumber slotsOf: anArray [
+	"One transaction that writes the first aNumber slots, whose commit takes that long."
+	Transaction atomic: [ 1 to: aNumber do: [ :i | anArray at: i put: 0 ] ].
+	^ #ok
+]
+
+{ #category : #support }
+ConformanceRetryTest class >> accessForEver: aNumber of: anArray [
+	"Read the slot, write it, or write it in a transaction, by what aNumber leaves, until cancelled."
+	[ | kind |
+		kind := aNumber \\ 3.
+		kind = 0 ifTrue: [ anArray at: aNumber put: 0 ].
+		kind = 1 ifTrue: [ anArray at: aNumber ].
+		kind = 2 ifTrue: [ Transaction atomic: [ anArray at: aNumber put: 0 ] ].
+		Processor yield.
+		true ] whileTrue
+]
+
+{ #category : #tests }
+ConformanceRetryTest >> testOthersWaitForTheCommitOfALargeTransaction [
+	"§3.4, §16.3: what a transaction wrote becomes visible in one step, and with many writes the step is
+	long. Whoever meets it goes on afterwards: an ordinary read and an ordinary write of a slot that the
+	transaction wrote, small transactions that read one or write one, and older transactions that come
+	to their own commit meanwhile, which have to wait for a younger one's. None of them fails (ADR-019
+	D.6)."
+	| size slots done others |
+	size := 400000.
+	slots := SharedRegion create allocateDuring: [ Array new: size withAll: 0 ].
+	done := self newFlag.
+	others := OrderedCollection new.
+	others
+		add: (Task execute: [ [ (done at: 1) = 0 ] whileTrue: [ slots at: 1. Processor yield ]. #ok ]);
+		add: (Task execute: [ [ (done at: 1) = 0 ] whileTrue: [ slots at: 2 put: 0. Processor yield ]. #ok ]);
+		add: (Task execute: [
+			[ (done at: 1) = 0 ] whileTrue: [
+				Transaction atomic: [ slots at: 3 ].
+				Processor yield ].
+			#ok ]);
+		add: (Task execute: [
+			[ (done at: 1) = 0 ] whileTrue: [
+				Transaction atomic: [ slots at: 4 put: 0 ].
+				Processor yield ].
+			#ok ]).
+	"The older ones write from an eighth to one and a half times as often as the large one, so that on a
+	machine of any speed some of them end while it commits."
+	11 to: 22 do: [ :k | | began |
+		began := self newFlag.
+		others add: (Task execute: [
+			ConformanceRetryTest writeSlot: k of: slots times: size // 8 * (k - 10) noting: began ]).
+		ConformanceTransactionCase waitForFlag: began ].
+	ConformanceRetryTest write: size slotsOf: slots.
+	done at: 1 put: 1.
+	others do: [ :each | self assert: #ok equals: each observation value ].
+	self assert: 0 equals: (slots at: size)
+]
+
+{ #category : #tests }
+ConformanceRetryTest >> testACancelledProcessThatWaitsForALargeCommitEnds [
+	"§8.2: a process that waits for a large commit is cancelled like any other. The request is delivered
+	at its next scheduling safe point, which comes after the access. Twenty processes read, write or
+	commit without an end, and are cancelled one by one while the large transaction runs. Writes to an
+	Array of the test's own fill the time between two of them, since the large commit holds up every
+	access to a shared one."
+	| size slots workers large own |
+	size := 400000.
+	slots := SharedRegion create allocateDuring: [ Array new: size withAll: 0 ].
+	workers := (1 to: 20) collect: [ :k |
+		Task execute: [ ConformanceRetryTest accessForEver: k of: slots ] ].
+	large := Task execute: [ ConformanceRetryTest write: size slotsOf: slots ].
+	own := Array new: 1.
+	workers do: [ :each |
+		1 to: size // 4 do: [ :i | own at: 1 put: i ].
+		each cancel ].
+	self assert: #ok equals: large observation value.
+	workers do: [ :each | self assert: each awaitOutcome isCancelled ].
+	self assert: 0 equals: (slots at: size)
+]

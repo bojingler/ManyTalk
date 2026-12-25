@@ -723,8 +723,8 @@ would become the administrator's to read (O.6's off-ramp 2).
   (`OwnershipError` after a revocation ordered before it);
 - *mandatory progress and service*: the orecs are held for one step, as a commit holds them, and
   an ordinary access of another process to a held orec waits as it waits for a commit (ADR-019
-  D.6's spin, then yield); a release's own waits are bounded — its lock step waits for an ordinary
-  writer or a younger commit as a commit's does (`tm.rs:1635–1640`, under the TM's wait budget) —
+  D.6's spin, then yield); a release's own waits end with another worker's step — its lock step
+  waits for an ordinary writer or a younger commit as a commit's does (ADR-019 D.6) —
   and it never makes a managed wait while it holds orecs;
 - *the distinction between ordinary execution and explicit transaction rollback*: a released
   segment stays published whatever the continuation does next, while the same code inside

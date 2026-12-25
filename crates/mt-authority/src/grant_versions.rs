@@ -58,7 +58,7 @@ use crate::context::{Access, AuthorityContext};
 use crate::fresh::AllocationGrantRequest;
 use crate::grants::{Coverage, GrantRefusal, GrantRequest, SlotProbe, Verdict, for_each_part};
 use crate::orecs::StripeTable;
-use crate::shared::{CellError, GVC, Orec, OrecAt, stripe_at, wait_for_hold};
+use crate::shared::{CellError, GVC, Orec, OrecAt, holding_for_all, stripe_at, wait_for_hold};
 use crate::shared_tables::SharedTables;
 use crate::tables::{AuthorityTables, SubdivisionId};
 use crate::tm::{Conflict, Decided, Decider, ReadEntry};
@@ -108,7 +108,8 @@ pub(crate) fn location(stripes: &StripeTable, subject: GrantSubject, op: Access)
 
 /// The state of the grants over `subject` for `op` as a read-set entry: the stripe and the version
 /// it carries now. A hold of the stripe is waited for (ADR-019 D.6): it is a commit's over a
-/// neighbour, or an event's, and lasts one step.
+/// neighbour, or an event's, and lasts one step. The caller may have the tables' lock, so whoever
+/// needs the tables waits with it, for a large commit as long as that locks, validates and writes.
 pub fn current(
     stripes: &StripeTable,
     heap: &SharedHeap,
@@ -121,7 +122,7 @@ pub fn current(
     loop {
         match orec.load() {
             Some(Orec::Unlocked(version)) => return Ok(ReadEntry::Stripe { stripe, version }),
-            Some(Orec::TxLocked(_)) => wait_for_hold(heap, &mut waits)?,
+            Some(Orec::TxLocked(_)) => wait_for_hold(heap, &mut waits, || orec.load())?,
             Some(Orec::Granted(_)) | None => return Err(CellError::Corrupt),
         }
     }
@@ -137,7 +138,8 @@ pub fn current(
 /// write holds its orec (D.2, D.3): whoever read the old version did so before that, so the new
 /// version lies above every read version under which the old one was accepted. Waits for a
 /// neighbour's hold, which lasts one step and takes no lock of the tables (D.6), so the caller may
-/// hold theirs; no stripe is held meanwhile. Allocates nothing.
+/// hold theirs, and whoever needs the tables waits with it; no stripe is held meanwhile. Allocates
+/// nothing.
 pub fn change(stripes: &StripeTable, subject: GrantSubject, writes_only: bool) {
     let write = location(stripes, subject, Access::Write);
     let read = (!writes_only).then(|| location(stripes, subject, Access::Read));
@@ -157,7 +159,8 @@ pub fn change(stripes: &StripeTable, subject: GrantSubject, writes_only: bool) {
 /// same, each could wait for the other. When the second stripe is held, the first one gets its old
 /// version back, which is right because nothing has changed yet, and the event begins again once the
 /// other hold has ended. The first is always the lower one: of several events in each other's way
-/// the one with the highest stripe goes on. Allocates nothing.
+/// the one with the highest stripe goes on. Allocates nothing. A panic of `effect` ends the
+/// process, as one in a commit does (`shared::holding_for_all`).
 pub fn change_with<T>(
     stripes: &StripeTable,
     subject: GrantSubject,
@@ -185,7 +188,7 @@ pub fn change_with<T>(
     };
     #[cfg(test)]
     pauses::at(pauses::Place::Held);
-    let done = effect();
+    let done = holding_for_all(effect);
     for (orec, old) in held.into_iter().flatten() {
         release(orec, old);
     }
@@ -286,8 +289,8 @@ pub(crate) mod pauses {
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Ground {
     entries: Vec<ReadEntry>,
-    /// Why the versions could not be taken: no room for them, or a stripe held beyond the wait
-    /// budget. The attempt then begins again instead of keeping a refusal it cannot place.
+    /// Why the versions could not be taken: no room for them, or a stripe whose word is corrupt.
+    /// The attempt then begins again instead of keeping a refusal it cannot place.
     missing: Option<Conflict>,
 }
 
