@@ -4552,6 +4552,10 @@ It does not:
 
 Physical inlining does not change this rule.
 
+#### A process that ends by an unhandled exception
+
+The exit of the process begins when its unwinding begins. From then on no transfer out of a cleanup block keeps the process. A non-local return whose home activation was entered before the cleanup block began is not performed: the cleanup block ends, the value is discarded, and the exit continues. The handlers and restarts that the process established before the exit began have ended. A cleanup block runs with those that it establishes itself. An exception that escapes a cleanup block replaces the failure of the process, which may record the earlier one in its causal description (§19.10).
+
 ### 5.5 Restarts
 
 #### 5.5.1 Purpose and required facility
@@ -5844,7 +5848,7 @@ Repeated requests must not interrupt mandatory settlement indefinitely.
 
 #### Cleanup blocks
 
-A cleanup block is the argument of `ensure:`, or the block of another protocol by which the corpus establishes required cleanup of the application. It runs from its activation until control leaves it. Everything that its execution evaluates in between runs within it: the methods that it calls, the handlers that it establishes, and the protected blocks and cleanup blocks nested in it. Another execution that it starts does not run within it, however that execution is scheduled.
+A cleanup block is the argument of `ensure:` or of `ifCurtailed:`, or the block of another protocol by which the corpus establishes required cleanup of the application. It runs from its activation until control leaves it. Everything that its execution evaluates in between runs within it: the methods that it calls, the handlers that it establishes, and the protected blocks and cleanup blocks nested in it. Another execution that it starts does not run within it, however that execution is scheduled.
 
 > No cancellation request ends a cleanup block. While a cleanup block of an execution runs, delivery to that execution is deferred.
 
@@ -5904,6 +5908,7 @@ A terminal outcome is established only after required cleanup and settlement.
 - A normal computation may complete before cancellation delivery wins.
 - Once cancellation delivery is accepted, ordinary successful return does not override it.
 - An unhandled exception escaping cancellation cleanup produces failure, not a successful cancellation outcome.
+- An unhandled exception ends its process, and nothing in the cleanup of that exit keeps the process (§5.4).
 - A cancellation request does not erase an already established failure.
 - Exactly one terminal outcome is published.
 
@@ -6796,6 +6801,10 @@ Normal return, a valid non-local return, body failure, and accepted body cancell
 If the scope has not settled, exit closes it and settles its children.
 
 A body failure or accepted body cancellation requests cancellation of unfinished children.
+
+**Which handlers are asked:** The search for a handler of an `Error` raised in the body ends at the scope. Where no handler within the body accepts it, the body fails. No handler outside the scope is offered the original exception: after the children have settled, the scope failure that contains it is signaled where the scope was run (table below). An exception that is not an `Error`, such as a `Warning` or a `Notification`, is offered to the handlers outside the scope as it was signaled. A handler that resumes it lets the body continue. One that completes otherwise leaves the body by a transfer (§5.5.5): the body is not failing then, and the paragraph below does not apply.
+
+The exit of a failing body begins when its unwinding begins. From then on a non-local return that leaves a cleanup block of the body is not performed: the cleanup block ends, the value is discarded, and the exit continues with the failure. The handlers and restarts that were established in the body before the exit began have ended. Those that the owner established outside the scope stay in force.
 
 Implicit join delivers no restart offer. Body exit closes the offer channels of the scope’s children. An offer that is still pending is withdrawn where the exit cancels the child, and abandoned otherwise (§19.12.10).
 
@@ -14243,6 +14252,7 @@ The corpus must additionally document, with executable examples:
 57. A handler that enters a transaction and performs `retryUsing:` with a block literal that reads a temporary of the block of the transaction, beside the same handler with that variable declared in the handler block: the replacement block evaluating with what the transaction read in the first, and with the contents from before the transaction in the second (§17.2, §18.5).
 58. Where condition waits are provided: a first block of `orElse:` that writes and then fails, with a handler outside the `orElse:` that completes the exception, beside the same block wrapped in `atomicNested:` inside the first block: the write kept and the exception arriving as signaled in the first, and the write discarded and a reconstruction arriving in the second (§16.9.5, §20.14).
 59. A class that gains an instance variable while one of its instances is lent under an exclusive borrow and another is a member of a unit in escrow: the modification accepted, the borrower and the later claimant finding the new field holding `nil`, and each domain filling the field of its own instances afterwards (§28.3).
+60. A program that survives an error with `on: Error do: [ :e | e return: nil ]`, beside `ifCurtailed: [ ^ nil ]`, which returns when a handler has taken the error and does not save a process that ends by it (§5.4).
 
 #### The wrapped private result
 
@@ -14782,6 +14792,8 @@ Full baseline conformance includes §6.8, §11.9, and the corpus helper of §33.
 - **B** caught explicit scope-join failure not being reported again at implicit exit;
 - **B** repeated explicit joins re-observing the cached settlement outcome;
 - **B** a new body failure after a caught join failure without duplicate child-failure entries;
+- **B** a cleanup block of a failing scope body signaling again, or returning non-locally: no handler of the body asked, the return not performed, and the scope failure signaled outside after the children have settled;
+- **B** a handler outside a scope offered a `Warning` of the body as signaled, and offered an `Error` of the body only as the scope failure;
 - **B** unauthorized scope operations by a child failing before observation or effect;
 - **B** cancellation-only transfer collection settlement discarding unclaimed successful units;
 - **I** (provisional execution) provisional transactional cancellation producing no established sibling-cancellation effect;
@@ -15240,6 +15252,8 @@ Where A aborts, this outcome is a **B** test. Where A retries, it is an **I** te
 - **B** a cleanup block performing `return:` on an exception whose handler was established in the scope and was running when the exit began: `CannotReturn` signaled at the point of call, as by `resume:` through that exception, the exit continuing with the pending failure or transfer where the cleanup block handles that error, and the error replacing the pending exit where it does not;
 - **B** a non-local return from a cleanup block of a closed child whose failure a handler of the enclosing transaction then handles: the child being discarded, and the enclosing transaction continuing and publishing without the child’s changes;
 - **B** an `ensure:` block executing a non-local return during the cancellation control transfer of its process: the transaction not committing, and the cancellation being delivered;
+- **B** a non-local return out of a cleanup block of a process that ends by an unhandled exception: not performed, the remaining cleanup blocks running once each, and the process ending as a failure, for `ensure:` and `ifCurtailed:` alike;
+- **B** the same return performed where a handler has taken the exception and unwinds;
 - **B** a cleanup block signaling during the cancellation control transfer of its process, with a restart that the process established outside the cleanup block: `hasRestart:` answering false for its name in a handler within the cleanup block, its invocation signaling the restart-selection error with nothing unwound, its block not running, and the process ending as cancelled; and a restart established within the cleanup block being visible and its invocation completing there;
 - **B** the same signal with no handler within the cleanup block and a handler for it that the process established before the cancellation: that handler not running, the remaining cleanup blocks running once each, and the process ending as a failure and not as cancelled;
 - **B** a cleanup block resuming, during the cancellation control transfer, an exception whose handler was running when the cancellation was accepted: `CannotReturn`, the signal point not continuing, and the process ending as cancelled when the cleanup block handles that error;

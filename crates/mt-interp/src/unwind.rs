@@ -247,8 +247,9 @@ impl Interpreter {
             },
             Pending::Terminate(_) => within.unwrap_or(0),
         };
-        // §8.3, §18.4 (ADR-003's amendments of slices WS-CX and NF1): a cleanup of a cancellation or
-        // of a scope's abortive exit is as far as a non-local return goes. One whose home lies
+        // §8.3, §18.4, §5.5.3 (ADR-003's amendments of slices WS-CX and NF1): a cleanup of a
+        // cancellation, of a scope's abortive exit or of a failure that ends a body is as far as a
+        // non-local return goes. One whose home lies
         // below it is not performed — it would commit the scope —: it is turned to the frame that
         // continues the cleanup, which `complete_unwind` ends there. Where a failure has left that
         // cleanup, the one the failure runs is marked too and is the innermost. What it meets above

@@ -1,0 +1,379 @@
+"A failure that nobody has handled ends its process, or the body of a task scope as far as the scope (spec
+§5.4, §10.8; ADR-003, slice NF1): once that has begun, nothing in the cleanup brings it back. The handlers
+and restarts from before end as the unwinding begins, as in a cancellation (§8.3) and in a transaction's
+abortive exit (§18.4): a cleanup block that fails, completes one of them or returns does not save the
+process. What a cleanup block sets up itself works, and while a handler takes the failure nothing ends.
+
+endOf: runs a block as the body of a future and tells how it ended: #value and its value, or #failed and
+the class of the failure."
+Class {
+	#name : #ConformanceFailureExitTest,
+	#superclass : #ConformanceTransactionCase,
+	#category : 'Conformance-Transactions'
+}
+
+{ #category : #fixtures }
+ConformanceFailureExitTest class >> endOf: anOutcome [
+	^ anOutcome isSucceeded
+		ifTrue: [ { #value. anOutcome value } ]
+		ifFalse: [ { #failed. anOutcome failureDescription className } ]
+]
+
+{ #category : #fixtures }
+ConformanceFailureExitTest >> endOf: aBlock [
+	^ self class endOf: aBlock future awaitOutcome
+]
+
+{ #category : #fixtures }
+ConformanceFailureExitTest class >> complete: anException by: aSymbol [
+	aSymbol == #return ifTrue: [ ^ anException return: #cameBack ].
+	aSymbol == #retry ifTrue: [ ^ anException retry ].
+	aSymbol == #retryUsing ifTrue: [ ^ anException retryUsing: [ #cameBack ] ].
+	^ anException resume: #cameBack
+]
+
+{ #category : #fixtures }
+ConformanceFailureExitTest class >> returnFrom: aSymbol [
+	"Leave a cleanup block with ^ while ZeroDivide ends the process, or a failure in its place."
+	aSymbol == #ensure ifTrue: [ [ ZeroDivide signal ] ensure: [ ^ #returned ] ].
+	aSymbol == #ifCurtailed ifTrue: [ [ ZeroDivide signal ] ifCurtailed: [ ^ #returned ] ].
+	aSymbol == #second ifTrue: [ [ ZeroDivide signal ] ensure: [ [ KeyNotFound signal ] ensure: [ ^ #returned ] ] ].
+	aSymbol == #handler ifTrue: [
+		[ [ ZeroDivide signal ] ensure: [ KeyNotFound signal ] ] on: KeyNotFound do: [ :e | ^ #returned ] ].
+	aSymbol == #scope ifTrue: [
+		TaskScope run: [ :scope |
+			scope fork: [ [ self note: #childRuns. [ true ] whileTrue: [ Processor yield ] ] ensure: [ self note: #childSettled ] ].
+			Checkpoint await: #childRuns.
+			[ ZeroDivide signal ] ensure: [ ^ #returned ] ] ].
+	aSymbol == #warning ifTrue: [ TaskScope run: [ :scope | [ Warning signal ] ensure: [ ^ #returned ] ] ].
+	^ #late
+]
+
+{ #category : #fixtures }
+ConformanceFailureExitTest class >> firstFailureOf: aBlock [
+	^ [ aBlock value ] on: StructuredFailure do: [ :e | e return: e failures first className ]
+]
+
+{ #category : #fixtures }
+ConformanceFailureExitTest class >> returningBlock [
+	^ [ ^ #returned ]
+]
+
+{ #category : #fixtures }
+ConformanceFailureExitTest class >> found: anObject in: aCollection [
+	aCollection do: [ :each | each == anObject ifTrue: [ ^ each ] ].
+	^ #missing
+]
+
+{ #category : #fixtures }
+ConformanceFailureExitTest class >> commitAndReturn: aCell [
+	[ ZeroDivide signal ] ensure: [ Transaction atomic: [ aCell at: 1 put: #written. ^ #returned ] ].
+	^ #late
+]
+
+{ #category : #'tests - a process' }
+ConformanceFailureExitTest >> testAHandlerFromBeforeDoesNotTakeTheCleanupsFailure [
+	"§5.5.3: the second failure ends the process in place of the first."
+	self assert: { #failed. #KeyNotFound } equals: (self endOf: [
+		[ [ ZeroDivide signal ] ensure: [ KeyNotFound signal ] ]
+			on: KeyNotFound
+			do: [ :e | ConformanceFailureExitTest note: #handlerRan. e return: #cameBack ] ]).
+	self assert: 0 equals: (self arrivalsAt: #handlerRan)
+]
+
+{ #category : #'tests - a process' }
+ConformanceFailureExitTest >> testWhatLeavesACleanupEndsWhatThatHadSetUp [
+	"§8.3, 'A cleanup block runs with those that it establishes itself': the second failure leaves the first
+	cleanup block and runs another one inside it, for which the handler and the restart of the first block
+	have ended too. The third failure is the last."
+	self assert: { #failed. #ConformanceCleanupFailure } equals: (self endOf: [
+		[ ZeroDivide signal ] ensure: [
+			[ [ [ KeyNotFound signal ] ensure: [
+				[ Error signal ] on: Error do: [ :e |
+					ConformanceFailureExitTest note: ((e hasRestart: #ofTheBlock) ifTrue: [ #seen ] ifFalse: [ #notSeen ]).
+					e return: nil ].
+				ConformanceCleanupFailure signal ] ]
+					withRestart: #ofTheBlock do: [ #chosen ] ]
+						on: ConformanceCleanupFailure
+						do: [ :e | ConformanceFailureExitTest note: #handlerRan. e return: nil ] ] ]).
+	self assert: 1 equals: (self arrivalsAt: #notSeen).
+	self assert: 0 equals: (self arrivalsAt: #handlerRan)
+]
+
+{ #category : #'tests - a process' }
+ConformanceFailureExitTest >> testAHandledFailureEndsNothing [
+	"The border of the rule: a handler outside takes the first failure and unwinds to its on:do:. The process
+	does not end, so the handler between the two is asked for the failure of a cleanup block on the way."
+	self assert: #between equals: ([ [ [ ZeroDivide signal ] ensure: [ KeyNotFound signal ] ]
+		on: KeyNotFound
+		do: [ :e | e return: #between ] ]
+			on: ZeroDivide
+			do: [ :e | e return: #outside ])
+]
+
+{ #category : #'tests - a process' }
+ConformanceFailureExitTest >> testARestartFromBeforeIsNoChoice [
+	"§5.5.3: neither for a handler in the cleanup block nor for the plan of the process, and the second
+	failure offers only what the cleanup block has set up."
+	| plan offer |
+	self assert: { #failed. #ZeroDivide } equals: (self endOf: [
+		[ [ ZeroDivide signal ] ensure: [
+			[ KeyNotFound signal ] on: KeyNotFound do: [ :e |
+				ConformanceFailureExitTest note: ((e hasRestart: #use) ifTrue: [ #seen ] ifFalse: [ #notSeen ]).
+				ConformanceFailureExitTest note: (ConformanceFailureExitTest faultOf: [ e invokeRestart: #use with: #cameBack ]).
+				e return: nil ] ] ]
+					withRestart: #use
+					do: [ :given | given ] ]).
+	self assert: 1 equals: (self arrivalsAt: #notSeen).
+	self assert: 1 equals: (self arrivalsAt: #RestartSelectionError).
+	plan := AnswerPlan on: KeyNotFound choose: #use with: #().
+	offer := ([ [ [ ZeroDivide signal ]
+		ensure: [ [ KeyNotFound signal ] withRestart: #inside offering: #() do: [ #inside ] ] ]
+			withRestart: #use offering: #() do: [ #cameBack ] ] futureAnswering: plan) awaitOutcome failureDescription.
+	self assert: #KeyNotFound equals: offer className.
+	self assert: #(#inside) asArray equals: (offer lapsedOffer restarts collect: [ :each | each name ]) asArray
+]
+
+{ #category : #'tests - a process' }
+ConformanceFailureExitTest >> testAPlanStillAnswersACleanupsSignal [
+	"§19.12.7: a plan ends with no exit. The restart is the cleanup block's, so the block goes on, and then
+	the exit does."
+	| plan outcome |
+	plan := AnswerPlan on: KeyNotFound choose: #use with: #().
+	outcome := ([ [ [ ZeroDivide signal ] ensure: [
+		ConformanceFailureExitTest note: ([ KeyNotFound signal ] withRestart: #use offering: #() do: [ #answered ]) ] ]
+			withRestart: #use offering: #() do: [ #cameBack ] ] futureAnswering: plan) awaitOutcome.
+	self assert: { #failed. #ZeroDivide } equals: (self class endOf: outcome).
+	self assert: 1 equals: (self arrivalsAt: #answered)
+]
+
+{ #category : #'tests - a process' }
+ConformanceFailureExitTest >> testACompletionFromBeforeFindsNoHandler [
+	"§5.5.5, §5.5.6: the signal has ended with its handler. The error arises at the send; handled there, the
+	exit goes on, and unhandled it takes the failure's place."
+	#(#return #retry #retryUsing #resume) do: [ :how |
+		self assert: { #failed. #CannotReturn } equals: (self endOf: [
+			[ Warning signal ] on: Warning do: [ :w |
+				[ ZeroDivide signal ] ensure: [ ConformanceFailureExitTest complete: w by: how ] ] ]).
+		self assert: { #failed. #ZeroDivide } equals: (self endOf: [
+			[ Warning signal ] on: Warning do: [ :w |
+				[ ZeroDivide signal ] ensure: [
+					ConformanceFailureExitTest note: (ConformanceFailureExitTest faultOf: [
+						ConformanceFailureExitTest complete: w by: how ]) ] ] ]) ].
+	self assert: 4 equals: (self arrivalsAt: #CannotReturn)
+]
+
+{ #category : #'tests - a process' }
+ConformanceFailureExitTest >> testANonLocalReturnIsNotPerformed [
+	<conforms: 'F-34.3-833'>
+	"§5.4: 'the cleanup block ends, the value is discarded, and the exit continues', with the cleanup blocks
+	that remain, for ensure: and ifCurtailed: alike, and also while a second failure is leaving."
+	{ #ensure -> #ZeroDivide. #ifCurtailed -> #ZeroDivide. #second -> #KeyNotFound } do: [ :row | | how |
+		how := row key.
+		self assert: { #failed. row value } equals: (self endOf: [
+			[ [ ConformanceFailureExitTest returnFrom: how ] ensure: [ ConformanceFailureExitTest note: #inner ] ]
+				ifCurtailed: [ ConformanceFailureExitTest note: #outer ] ]) ].
+	self assert: 3 equals: (self arrivalsAt: #inner).
+	self assert: 3 equals: (self arrivalsAt: #outer)
+]
+
+{ #category : #'tests - a process' }
+ConformanceFailureExitTest >> testTheSameReturnWhereAHandlerTakesTheFailure [
+	<conforms: 'F-34.3-834'>
+	"The handler unwinds to its on:do:. The process is not ending, and the return is performed in the
+	handler's place."
+	#(#ensure #ifCurtailed) do: [ :how |
+		self assert: { #value. #returned } equals: (self endOf: [
+			[ ConformanceFailureExitTest returnFrom: how ] on: Error do: [ :e | e return: #handled ] ]) ]
+]
+
+{ #category : #'tests - a process' }
+ConformanceFailureExitTest >> testWhichReturnsLeaveTheCleanup [
+	"§5.4, 'whose home activation was entered before the cleanup block began': one that an earlier cleanup
+	block of the exit had entered is that too, although it has returned. A return to a method that the
+	cleanup block itself has called is performed. A transaction that the cleanup block has entered is its own
+	work, which the return commits on its way."
+	| cell |
+	cell := SharedStorage size: 1 initial: #entry.
+	self assert: { #failed. #ZeroDivide } equals: (self endOf: [ | var kept |
+		[ [ ZeroDivide signal ] ensure: [ kept := ConformanceFailureExitTest returningBlock ] ]
+			ensure: [ kept value. ConformanceFailureExitTest note: #afterTheReturn ] ]).
+	self assert: 0 equals: (self arrivalsAt: #afterTheReturn).
+	self assert: { #failed. #ZeroDivide } equals: (self endOf: [
+		[ ZeroDivide signal ] ensure: [
+			ConformanceFailureExitTest note: (ConformanceFailureExitTest found: #within in: #(#other #within)) ] ]).
+	self assert: 1 equals: (self arrivalsAt: #within).
+	self assert: { #failed. #ZeroDivide } equals: (self endOf: [ ConformanceFailureExitTest commitAndReturn: cell ]).
+	self assert: #written equals: (cell at: 1)
+]
+
+{ #category : #'tests - a process' }
+ConformanceFailureExitTest >> testWhatTheCleanupSetsUpWorks [
+	self assert: { #failed. #ZeroDivide } equals: (self endOf: [
+		[ ZeroDivide signal ] ensure: [
+			ConformanceFailureExitTest note: ([ KeyNotFound signal ] on: KeyNotFound do: [ :e | e return: #handler ]).
+			ConformanceFailureExitTest note: ([ [ KeyNotFound signal ] withRestart: #inside do: [ #restart ] ]
+				on: KeyNotFound
+				do: [ :e | e invokeRestart: #inside ]).
+			ConformanceFailureExitTest note: ([ Warning signal ] on: Warning do: [ :w | w resume: #resumed ]) ] ]).
+	#(#handler #restart #resumed) do: [ :each | self assert: 1 equals: (self arrivalsAt: each) ]
+]
+
+{ #category : #'tests - a process' }
+ConformanceFailureExitTest >> testEveryKindOfProcessEndsAlike [
+	"§5.4 speaks of the process: a task, a transfer producer, the callbacks of a parallel collection and of a
+	reduction, and an actor's turn, which fails its request and leaves the actor alive (§15.7)."
+	| receiver reference |
+	{ #ifCurtailed -> #ZeroDivide. #handler -> #KeyNotFound } do: [ :row | | how |
+		how := row key.
+		self assert: { #failed. row value } equals: (self class endOf:
+			(Task execute: [ ConformanceFailureExitTest returnFrom: how ]) observation awaitOutcome).
+		self assert: row value equals: (self class firstFailureOf: [
+			#(1) parallelCollect: [ :i | ConformanceFailureExitTest returnFrom: how ] ]).
+		self assert: row value equals: (self class firstFailureOf: [
+			#(1 2) parallelReduce: [ :a :b | ConformanceFailureExitTest returnFrom: how ] initial: 0 ]) ].
+	receiver := TransferReceiver new.
+	[ [ [ ZeroDivide signal ] ensure: [ KeyNotFound signal ] ]
+		on: KeyNotFound
+		do: [ :e | e return: (TransferResult build: [ Array new: 3 ]) ] ] futureTransferTo: receiver.
+	[ receiver isPending ] whileTrue: [ Processor yield ].
+	self assert: receiver isFailed.
+	reference := (Actor spawn: ConformanceFailingActor) reference.
+	self assert: { #failed. #ZeroDivide } equals: (self class endOf: (reference request: #failReturning) awaitOutcome).
+	self assert: { #failed. #KeyNotFound } equals: (self class endOf: (reference request: #failTwice) awaitOutcome).
+	self assert: #alive equals: (reference request: #alive) value
+]
+
+{ #category : #'tests - a task scope' }
+ConformanceFailureExitTest >> testTheBodyOfATaskScopeEndsAsFarAsTheScope [
+	<conforms: 'F-34.3-831'>
+	"§10.8: 'The handlers and restarts that were established in the body before the exit began have ended.
+	Those that the owner established outside the scope stay in force.' The scope's failure contains the last
+	failure of the body."
+	| failure |
+	failure := [ [ TaskScope run: [ :scope |
+		[ [ [ ZeroDivide signal ] ensure: [
+			[ Error signal ] on: Error do: [ :e |
+				self class note: ((e hasRestart: #within) ifTrue: [ #seen ] ifFalse: [ #notSeen ]).
+				self class note: ((e hasRestart: #around) ifTrue: [ #aroundSeen ] ifFalse: [ #aroundNotSeen ]).
+				e return: nil ].
+			KeyNotFound signal ] ]
+				withRestart: #within do: [ #cameBack ] ]
+					on: KeyNotFound
+					do: [ :e | self class note: #handlerRan. e return: #cameBack ] ] ]
+						withRestart: #around do: [ #around ] ]
+							on: ScopeFailure
+							do: [ :e | e return: e ].
+	self assert: failure class == ScopeFailure.
+	self assert: failure cause class == KeyNotFound.
+	self assert: 0 equals: (self arrivalsAt: #handlerRan).
+	self assert: 1 equals: (self arrivalsAt: #notSeen).
+	self assert: 1 equals: (self arrivalsAt: #aroundSeen)
+]
+
+{ #category : #'tests - a task scope' }
+ConformanceFailureExitTest >> testANonLocalReturnFromAFailingBodyIsNotPerformed [
+	<conforms: 'F-34.3-831'>
+	"§10.8, the same words for the return. If a handler outside takes the body's exception itself, which it
+	can for one that is no Error, the body does not fail, and the return is performed."
+	self assert: #scopeFailure equals: ([ self class returnFrom: #scope ]
+		on: ScopeFailure
+		do: [ :e |
+			self assert: 1 equals: (self arrivalsAt: #childSettled).
+			e return: #scopeFailure ]).
+	self assert: #returned equals: ([ self class returnFrom: #warning ] on: Warning do: [ :w | w return: #handled ])
+]
+
+{ #category : #'tests - a task scope' }
+ConformanceFailureExitTest >> testWhatAHandlerOutsideTheScopeIsOffered [
+	<conforms: 'F-34.3-832'>
+	"§10.8, 'Which handlers are asked': an exception that is no Error as it was signalled, so that a
+	resumption lets the body go on; an Error only as the failure of the scope."
+	| offered run |
+	offered := OrderedCollection new.
+	run := [ :aBlock |
+		[ TaskScope run: [ :scope | aBlock value ] ]
+			on: Exception
+			do: [ :e |
+				offered add: e class name asSymbol.
+				(e isKindOf: Warning) ifTrue: [ e resume: #resumed ] ifFalse: [ e return: e cause class name asSymbol ] ] ].
+	self assert: #resumed equals: (run value: [ Warning signal ]).
+	self assert: #ZeroDivide equals: (run value: [ ZeroDivide signal ]).
+	self assert: #(#Warning #ScopeFailure) asArray equals: offered asArray
+]
+
+{ #category : #'tests - a task scope' }
+ConformanceFailureExitTest >> testACleanupOfTheBodyChoosesARestartOutside [
+	"The transfer takes the failure's place and leaves the scope, whose children have settled then. A child
+	that has failed makes the scope fail all the same."
+	| chosen |
+	chosen := [ :child |
+		[ [ TaskScope run: [ :scope |
+			child ifNotNil: [ scope fork: child. Checkpoint await: #childFailing ].
+			[ ZeroDivide signal ] ensure: [
+				[ Error signal ] on: Error do: [ :e | e invokeRestart: #around with: #chosen ] ] ] ]
+					withRestart: #around do: [ :given | given ] ]
+						on: ScopeFailure
+						do: [ :e | e return: (e failures collect: [ :each | each className ]) asArray ] ].
+	self assert: #chosen equals: (chosen value: nil).
+	self assert: #(#KeyNotFound) asArray equals: (chosen value: [
+		[ KeyNotFound signal ] ensure: [ Checkpoint reach: #childFailing ] ])
+]
+
+{ #category : #'tests - a task scope' }
+ConformanceFailureExitTest >> testScopesInScopes [
+	"Each scope has its own exit. The failure of the inner one is an error of the outer body, whose handlers
+	are in force: one takes it, and the outer body goes on. Where none does, the outer body fails, and what it
+	had set up ends for its own cleanup block."
+	| inner |
+	inner := [ TaskScope run: [ :scope |
+		[ [ ZeroDivide signal ] ensure: [ KeyNotFound signal ] ]
+			on: KeyNotFound
+			do: [ :e | self class note: #handlerRan. e return: nil ] ] ].
+	self assert: #outerWentOn equals: (TaskScope run: [ :scope |
+		inner on: ScopeFailure do: [ :e | e return: nil ].
+		#outerWentOn ]).
+	self assert: #outerFailed equals: ([ TaskScope run: [ :scope |
+		[ inner ensure: [ KeyNotFound signal ] ]
+			on: KeyNotFound
+			do: [ :e | self class note: #handlerRan. e return: nil ] ] ]
+				on: ScopeFailure
+				do: [ :e | e return: #outerFailed ]).
+	self assert: 0 equals: (self arrivalsAt: #handlerRan)
+]
+
+{ #category : #'tests - a task scope' }
+ConformanceFailureExitTest >> testAFailureThatAJoinDeliversInTheBody [
+	"The body fails with what the join delivered; its cleanup block cannot go on from there."
+	self assert: #scopeFailure equals: ([ TaskScope run: [ :scope |
+		scope fork: [ ZeroDivide signal ].
+		[ [ scope join ] ensure: [ KeyNotFound signal ] ]
+			on: KeyNotFound
+			do: [ :e | self class note: #handlerRan. e return: nil ] ] ]
+				on: ScopeFailure
+				do: [ :e | e return: #scopeFailure ]).
+	self assert: 0 equals: (self arrivalsAt: #handlerRan)
+]
+
+{ #category : #'tests - a task scope' }
+ConformanceFailureExitTest >> testAFailingBodyInTheCleanupOfACancellation [
+	"§8.3, §10.8: the cleanup block takes the scope's failure, and the cancellation goes on. No handler of the
+	body is asked, and none from before the cancellation."
+	| task outcome |
+	task := Task execute: [
+		[ [ ConformanceFailureExitTest note: #spinning. [ true ] whileTrue: [ Processor yield ] ] ensure: [
+			[ TaskScope run: [ :scope |
+				[ [ ZeroDivide signal ] ensure: [ KeyNotFound signal ] ]
+					on: KeyNotFound
+					do: [ :e | ConformanceFailureExitTest note: #handlerRan. e return: nil ] ] ]
+						on: ScopeFailure
+						do: [ :e | ConformanceFailureExitTest note: #scopeFailure. e return: nil ] ] ]
+							on: Error
+							do: [ :e | ConformanceFailureExitTest note: #handlerRan. e return: nil ] ].
+	Checkpoint await: #spinning.
+	task cancel.
+	outcome := task observation awaitOutcome.
+	self assert: outcome isCancelled.
+	self assert: 1 equals: (self arrivalsAt: #scopeFailure).
+	self assert: 0 equals: (self arrivalsAt: #handlerRan)
+]

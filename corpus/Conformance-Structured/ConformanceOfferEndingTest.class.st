@@ -27,6 +27,17 @@ ConformanceOfferEndingTest class >> cleanUpAskingIn: aLog [
 ]
 
 { #category : #fixtures }
+ConformanceOfferEndingTest class >> curtailAskingIn: aLog [
+	"A body whose ifCurtailed: block signals a failure with #skip on offer, while a handler leaves the body."
+	^ [ [ ZeroDivide signal ] ifCurtailed: [
+		[ self logEntry: #asked in: aLog. Error signal: 'cleanup' ]
+			withRestart: #skip offering: #() do: [ self logEntry: #skipped in: aLog ].
+		self logEntry: #wentOn in: aLog ] ]
+			on: ZeroDivide
+			do: [ :e | e return: #handled ]
+]
+
+{ #category : #fixtures }
 ConformanceOfferEndingTest class >> spinThenCleanUpAskingIn: aLog [
 	"Run until cancelled; the cleanup block then does as cleanUpAskingIn:'s."
 	^ [ self logEntry: #running in: aLog. self spinUntilCancelled ]
@@ -151,6 +162,25 @@ ConformanceOfferEndingTest >> testACancellationAbandonsTheOfferOfACleanupBlock [
 	self assert: #abandoned equals: (self lapsedOfferOf: outcome) disposition.
 	self assert: 'cleanup' equals: outcome failureDescription messageText.
 	self assert: #(#asked #inner #outer) asArray equals: (self entriesOf: log)
+]
+
+{ #category : #'tests - cancellation' }
+ConformanceOfferEndingTest >> testTheBlockOfIfCurtailedOffersAsACleanupBlock [
+	"§8.4: 'A cleanup block is the argument of ensure: or of ifCurtailed:'. Its offer is posted and answered,
+	and a request that is recorded meanwhile abandons it and is not delivered in the block."
+	| log var task offer outcome |
+	log := self newLog.
+	task := Task executeSupervised: [ ConformanceOfferEndingTest curtailAskingIn: log ].
+	task awaitOutcomeOrOffer answer: #skip.
+	self assert: #handled equals: task awaitOutcome value.
+	self assert: #(#asked #skipped #wentOn) asArray equals: (self entriesOf: log).
+	task := Task executeSupervised: [ ConformanceOfferEndingTest curtailAskingIn: log ].
+	offer := task awaitOutcomeOrOffer.
+	task cancel.
+	self assert: #OfferStateError equals: (ConformanceStructuredCase faultOf: [ offer answer: #skip ]).
+	outcome := task awaitOutcome.
+	self assert: #abandoned equals: (self lapsedOfferOf: outcome) disposition.
+	self assert: 'cleanup' equals: outcome failureDescription messageText
 ]
 
 { #category : #fixtures }

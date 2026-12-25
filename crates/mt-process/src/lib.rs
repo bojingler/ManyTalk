@@ -1153,14 +1153,15 @@ impl Process {
             .find(|&i| self.frames[i].marker == Marker::CancellationCleanup)
     }
 
-    /// The innermost frame at or above `floor` that continues a cleanup of a cancellation or of a
-    /// transaction scope's abortive exit ([`Marker::CancellationCleanup`],
-    /// [`Marker::AbortCleanup`]; §8.3, §18.4; slice NF1): as far as a non-local return goes.
+    /// The innermost frame at or above `floor` that continues a cleanup of an exit: of a cancellation,
+    /// of a transaction scope's abortive exit, or of a body that ends by a failure
+    /// ([`Marker::CancellationCleanup`], [`Marker::AbortCleanup`], [`Marker::FailureCleanup`]; §8.3,
+    /// §18.4, §5.4, §10.8; slice NF1). That is as far as a non-local return goes.
     pub fn exit_cleanup_above(&self, floor: usize) -> Option<usize> {
         (floor..self.frames.len()).rev().find(|&i| {
             matches!(
                 self.frames[i].marker,
-                Marker::CancellationCleanup | Marker::AbortCleanup
+                Marker::CancellationCleanup | Marker::AbortCleanup | Marker::FailureCleanup
             )
         })
     }
@@ -1218,7 +1219,9 @@ impl Process {
     /// runs. Below the frame that continues a cancellation's cleanup
     /// ([`Marker::CancellationCleanup`]) every frame has ended; below one of an abortive exit
     /// ([`Marker::AbortCleanup`]) those above the boundary of the scope being left, the innermost
-    /// [`Marker::AbortBoundary`] below, and what lies from there on is live. Every search for an
+    /// [`Marker::AbortBoundary`] below, and what lies from there on is live. Below one of a failure that
+    /// ends the body of a process or of a task scope ([`Marker::FailureCleanup`]) it is every frame, or
+    /// those above the scope's [`Marker::ScopeBoundary`]. Every search for an
     /// establishment reads this walk, so one rule ends them all; what outlives the exit reads the
     /// ended frames too.
     ///
@@ -1243,12 +1246,18 @@ impl Process {
     /// has ended, and the exit that ends what lies below it.
     fn exit_past(&self, index: usize, mut exit: Marker) -> (bool, Marker) {
         let marker = self.frames[index].marker;
-        if marker == Marker::AbortBoundary && exit == Marker::AbortCleanup {
+        if matches!(
+            (marker, exit),
+            (Marker::AbortBoundary, Marker::AbortCleanup)
+                | (Marker::ScopeBoundary, Marker::FailureCleanup)
+        ) {
             exit = Marker::None;
         }
         let ended = exit != Marker::None;
-        if matches!(marker, Marker::CancellationCleanup | Marker::AbortCleanup)
-            && exit != Marker::CancellationCleanup
+        if matches!(
+            marker,
+            Marker::CancellationCleanup | Marker::AbortCleanup | Marker::FailureCleanup
+        ) && exit != Marker::CancellationCleanup
         {
             exit = marker;
         }
@@ -1289,7 +1298,8 @@ impl Process {
     ///   since every handler and restart below has ended;
     /// - the boundary of a transaction or a layer: the transfer abandons that scope if it is a failure
     ///   or goes beyond the boundary;
-    /// - a task scope's boundary: none.
+    /// - a task scope's boundary, or nothing: a failure ends the body of the scope or the process
+    ///   (§10.8, §5.4), and any other transfer leaves none.
     ///
     /// A cleanup of the scope's own abortive exit that lies between is passed over: a transfer that
     /// goes beyond the boundary leaves that cleanup too and takes the pending exit's place (§18.4), and
@@ -1302,10 +1312,14 @@ impl Process {
                 frame.marker,
                 Marker::AbortBoundary | Marker::ScopeBoundary | Marker::CancellationCleanup
             )
-        })?;
+        });
         let target = pending.target();
+        let Some(nearest) = nearest else {
+            return target.is_none().then_some(Marker::FailureCleanup);
+        };
         match self.frames[nearest].marker {
             Marker::CancellationCleanup if target.is_none() => Some(Marker::CancellationCleanup),
+            Marker::ScopeBoundary if target.is_none() => Some(Marker::FailureCleanup),
             Marker::AbortBoundary
                 if pending.abandons()
                     && target
@@ -1326,7 +1340,7 @@ impl Process {
     /// marked above `index`, whose cleanup it left or ran before — the unwinder leaves that frame on
     /// the stack until here —, or it is still inside the cleanup that it leaves. Any other transfer
     /// that abandons the transaction or the layer the frame runs in marks it
-    /// [`Marker::AbortCleanup`]. Answers the location of the frame's first argument, the cleanup
+    /// [`Marker::AbortCleanup`], and any other failure [`Marker::FailureCleanup`]. Answers the location of the frame's first argument, the cleanup
     /// block.
     pub fn arm_cleanup(
         &mut self,
@@ -2037,22 +2051,24 @@ mod tests {
         assert_eq!(p.cancel.mask_depth, 1, "the dropped frames' masks went");
         p.pop_frame().unwrap();
         assert_eq!(p.cancel.mask_depth, 0, "the marked frame holds a mask");
-        for pending in [
-            unhandled,
-            Pending::Return {
-                home: FrameRef {
-                    index: 0,
-                    generation: p.frames[0].generation,
-                },
-                value: int(7),
+        // Without a cancellation: a return is no exit, and a failure ends the process (§5.4).
+        let returning = Pending::Return {
+            home: FrameRef {
+                index: 0,
+                generation: p.frames[0].generation,
             },
+            value: int(7),
+        };
+        for (pending, marker, exit) in [
+            (returning, Marker::RuntimeCleanup, None),
+            (unhandled, Marker::FailureCleanup, Some(1)),
         ] {
             let mut p = process();
             let only = ensure(&mut p);
             p.arm_cleanup(only, pending, Oop::NULL, 10);
-            assert_eq!(p.frames[only + 1].marker, Marker::RuntimeCleanup);
+            assert_eq!(p.frames[only + 1].marker, marker);
             assert_eq!(p.cancellation_cleanup_above(0), None);
-            assert_eq!(p.exit_cleanup_above(0), None);
+            assert_eq!(p.exit_cleanup_above(0), exit.map(|above| only + above));
         }
     }
 
@@ -2148,6 +2164,7 @@ mod tests {
         for (exit, expected) in [
             (Marker::AbortCleanup, vec![6, 4, 2, 1, 0]),
             (Marker::CancellationCleanup, vec![6, 4, 0]),
+            (Marker::FailureCleanup, vec![6, 4, 0]),
         ] {
             let mut p = process();
             let markers = [
@@ -2169,6 +2186,24 @@ mod tests {
                 [exit, exit, Marker::None]
             );
             assert_eq!(p.restarts_below(p.frames.len()).next(), None);
+        }
+    }
+
+    #[test]
+    fn a_failure_ends_what_its_body_established() {
+        // §5.4, §10.8: below the cleanup of a failure that ends the body of a task scope, what the
+        // body established; what lies below the scope lives on. Without a scope everything has ended.
+        let handler = Marker::Handler { active: false };
+        for (scope, expected) in [
+            (Marker::ScopeBoundary, [false, false, true]),
+            (Marker::None, [true, true, true]),
+        ] {
+            let mut p = process();
+            let markers = [handler, scope, handler, Marker::FailureCleanup];
+            let at = marked_frames(&mut p, &markers);
+            p.cancel.mask_depth += 1;
+            assert_eq!([0, 1, 2].map(|i| p.frame_ended(at + i)), expected);
+            assert_eq!(p.exit_cleanup_above(at), Some(at + 3));
         }
     }
 
@@ -2344,11 +2379,23 @@ mod tests {
                 returning,
                 Marker::RuntimeCleanup,
             ),
-            (vec![], unhandled, Marker::RuntimeCleanup),
+            // A failure that ends the process or the body of a task scope (§5.4, §10.8).
+            (vec![], unhandled, Marker::FailureCleanup),
+            (vec![], returning, Marker::RuntimeCleanup),
             (
-                vec![Marker::AbortBoundary, Marker::ScopeBoundary],
+                vec![Marker::ScopeBoundary],
                 unhandled,
+                Marker::FailureCleanup,
+            ),
+            (
+                vec![Marker::ScopeBoundary],
+                returning,
                 Marker::RuntimeCleanup,
+            ),
+            (
+                vec![Marker::FailureCleanup],
+                unhandled,
+                Marker::FailureCleanup,
             ),
             (
                 vec![Marker::AbortBoundary, Marker::AbortCleanup],
@@ -2368,7 +2415,7 @@ mod tests {
             (
                 vec![Marker::CancellationCleanup, Marker::ScopeBoundary],
                 unhandled,
-                Marker::RuntimeCleanup,
+                Marker::FailureCleanup,
             ),
         ] {
             let mut p = process();

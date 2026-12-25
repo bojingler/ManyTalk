@@ -127,6 +127,11 @@ pub enum Marker {
     /// J.2), the live offer its receiver: the offer condition is signalled above it. While it is
     /// live the offer is not delivered again ([`Process::handled_offers`](crate::Process::handled_offers)).
     Delivery,
+    /// The [`NativeKind::UnwindContinue`] frame of a cleanup that a failure runs which nobody has
+    /// handled and which ends the process or the body of a task scope (§5.4, §10.8): what is true
+    /// below a [`Marker::CancellationCleanup`] is true here, for a scope's body down to its
+    /// [`Marker::ScopeBoundary`]. Set by [`Process::arm_cleanup`](crate::Process::arm_cleanup).
+    FailureCleanup,
 }
 
 /// What a runtime-raised fault completion does with the value a resumed exception answers.

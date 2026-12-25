@@ -165,14 +165,16 @@ answers is the value of the signal expression: of `signal`, of a resumable `oute
 
 ### C. Live frames
 
-Handlers, restarts and signals of an execution end when its cancellation transfer begins (§8.3), and
-those of a transaction scope when its abortive exit begins (§18.4). Their frames are still on the
+Handlers, restarts and signals of an execution end when its cancellation transfer begins (§8.3), those of
+a transaction scope when its abortive exit begins (§18.4), and those of a process or of a task scope's body
+when its unwinding by a failure begins that nobody has handled (§5.4, §10.8; ADR-003, amended 2026-12-25).
+Their frames are still on the
 stack while a cleanup block runs. One walk decides for all of them:
 
 > `Process::live_frames_below(from)` answers the indices below `from`, innermost first, without the
 > ended ones. At the `UnwindContinue` frame of a cancellation's cleanup it ends. At that of an
 > abortive exit it goes on at the abort boundary of the scope being left, and what lies beyond stays
-> visible. It begins at the top or at a live frame, since it must pass the frame that tells the exit.
+> visible. At that of a failure it ends, or goes on at the boundary of the task scope whose body fails. It begins at the top or at a live frame, since it must pass the frame that tells the exit.
 
 The handler search, `enclosingHandlerSelectors`, `signal_of`, the lookup of the active handler and
 the restart walk all use it. The handler floor brings the walk (§8.3, §18.4; ADR-003 amended there);

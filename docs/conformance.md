@@ -31,8 +31,9 @@ F-34.3-201: F-34.3-231 to F-34.3-233, stage 1, in `ValueEqualityTest`.
 The revision of 2026-12-24 marks every bullet of §34.3 with its class (B, F or I, with the feature
 or the path that an F or I test belongs to), divides the section under headings, and adds 596
 bullets: F-34.3-234 to F-34.3-827, in document order, F-34.3-828 after F-34.3-681, and, since
-2026-12-25, F-34.3-829 after F-34.3-230. It also adds 29 examples to §33.6 (E-33.6-31 to E-33.6-59)
-and two rows to §27.6.10 (X-27.6.10-09 and X-27.6.10-10). It withdraws F-34.3-194, "nested parallel
+2026-12-25, F-34.3-829 after F-34.3-230, F-34.3-830 after F-34.3-729, F-34.3-831 and F-34.3-832 after
+F-34.3-075, and F-34.3-833 and F-34.3-834 after F-34.3-673. It also adds 30 examples to §33.6 (E-33.6-31
+to E-33.6-59, and E-33.6-60 since 2026-12-25) and two rows to §27.6.10 (X-27.6.10-09 and X-27.6.10-10). It withdraws F-34.3-194, "nested parallel
 collections inside a transaction", for F-34.3-380 to F-34.3-385. Ten rows have a new wording and
 keep their identifiers; `REWORDED` in `tools/spec_matrix.py` holds each with its new text. Three of
 these rows lost their leg on a transaction's retry to an implementation-path row: F-34.3-014 to

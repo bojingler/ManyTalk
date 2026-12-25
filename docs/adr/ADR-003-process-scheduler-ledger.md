@@ -774,6 +774,50 @@ as data (`awaitOutcome`), and `retainsCancellation` tells it from one that nobod
 `ConformanceScopeTest` and `ConformanceCollectionTest` the rows of §34.3; `mt-process` the marks and
 the walk.
 
+## Amendment (a failure that ends a process or a scope's body is an exit like the others, 2026-12-25)
+
+The administrator's decision: once a process is ending, nothing in its cleanup brings it back (§5.4), and
+the same holds for the body of a task scope as far as the scope (§10.8). A process ends by a failure that
+nobody has handled, and a cleanup block that it runs on its way fails too, or completes a handler from
+before, or returns. The handlers and restarts around the block were still live, and the `^` was performed,
+so the process came back to life and its first error was lost. They now end as the exit begins, as in a
+cancellation (§8.3) and in an abortive exit (§18.4).
+
+- **When the exit begins:** with the unwinding, `Interpreter::unwind` for `Termination::Unhandled`. The
+  default action has run then, and an offer has been declined or has lapsed. Until then a restart or an
+  answer still saves the process.
+- **`Marker::FailureCleanup`**, the last marker, so that no tag byte moves, is what `arm_cleanup` gives a
+  cleanup when a failure is pending and what lies nearest below is a task scope's `ScopeBoundary`, or no
+  boundary and no cleanup of a cancellation at all (`Process::exit_mark`). Then the failure ends the body of
+  that scope, or the process.
+- **The walk** ends at it, or goes on at the `ScopeBoundary`: the owner is not ending, and what it has set up
+  around the scope stays in force. The completions and the restarts follow, because they read the walk:
+  `CannotReturn` for `return:` and its kin, no restart from before in `restarts`, in an offer or for a plan.
+  A plan itself ends with no exit (§19.12.7).
+- **A `^` out of the cleanup** is not performed: `Process::exit_cleanup_above` is the one place that says as
+  far as what a return goes. The block ends, its value is discarded, and the exit goes on with the cleanup
+  blocks that remain. That is so for a home that an earlier cleanup block of the exit had entered, and for
+  `ifCurtailed:` as for `ensure:`. A `^` to a method that the cleanup block itself has called is performed.
+- **What leaves a cleanup block** takes the failure's place, as before, and ends what that block had set up:
+  the cleanups on its way carry the mark too. The host has reported the first failure of a process
+  (`Host::report_unhandled`). A cleanup block of a scope's body can choose a restart outside the scope, which
+  leaves the scope; a failed child still makes the scope fail.
+
+*A scope's body.* An `Error` that no handler in the body takes is offered to nobody outside: the search ends
+at the boundary, the children are cancelled, and once they have settled the `ScopeFailure` that contains it is
+signalled at `TaskScope run:`, where the owner's handlers are asked. Any other exception is offered outside as
+it was signalled. If a handler there takes it, the body is left by a transfer, which is no failure. If nobody
+does and its default action ends the process, the failure reaches the scope on its way and becomes a
+`ScopeFailure` like an `Error`: the exit is that of the body, and the process's own begins when nobody takes
+the `ScopeFailure`.
+
+While a *handler* takes the failure nothing of this applies. The unwinding to its `on:do:` is no exit of the
+process: a handler in between is asked, and a `^` in a cleanup on the way is performed.
+
+*Cost.* None outside a cleanup. In one, a comparison more for each frame that the walk passes.
+
+*Tests.* `ConformanceFailureExitTest`; `mt-process`, the marks and the walk.
+
 ## Amendment (the frame that negates an answer of `=`, 2026-12-24)
 
 `FaultCompletion`, what an `AfterFault` frame does with the value that reaches it, has a fourth

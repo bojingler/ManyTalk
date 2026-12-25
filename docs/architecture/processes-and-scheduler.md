@@ -57,15 +57,18 @@ An accepted cancellation begins a transfer that lasts as long as the process
 (`Process::begin_cancellation`, `Cancellation::is_under_way`), and **a cleanup of an exit is a floor
 for handlers**. The `UnwindContinue` frame of a cancellation's cleanup carries
 `Marker::CancellationCleanup`, that of a cleanup of a transaction's or a closed child's abortive exit
-`Marker::AbortCleanup`. A transfer that leaves such a cleanup and takes the exit's place marks the
+`Marker::AbortCleanup`, and that of a cleanup of a failure which nobody has handled and which ends the
+process or the body of a task scope `Marker::FailureCleanup`. A transfer that leaves such a cleanup and takes the exit's place marks the
 cleanups that it runs inside it as well (`Process::exit_mark`), so what the left cleanup block had
 established ends with it. `Process::live_frames_below` is the one walk every search for a handler reads:
-it ends at the first mark and jumps from the second to the boundary of the scope that is left. So an
+it ends at the first mark, jumps from the second to the boundary of the scope that is left, and ends at the
+third or jumps to the boundary of the task scope. So an
 error in a cancellation's cleanup asks no handler outside the cleanup; it takes the cancelled
 outcome's place, the cleanups that remain run, and the process ends as failed with the cancellation
 retained in its description. A failure that a scope, a parallel operation or a transaction delivers to
-a cancelled owner goes the same way (`Interpreter::signal_failure`). A `^` out of either cleanup ends
-the cleanup, and the exit goes on (§8.3, §8.9, §18.4; ADR-003's amendment of slice NF1).
+a cancelled owner goes the same way (`Interpreter::signal_failure`). A `^` out of any of these cleanups ends
+the cleanup, and the exit goes on (§5.4, §8.3, §8.9, §10.8, §18.4; ADR-003's amendments of slice NF1 and of
+2026-12-25).
 
 **Handlers, signals and restarts are frames** ([ADR-040](../adr/ADR-040-restarts-and-their-transfers.md)
 A, B). An activation of `on:do:` carries `Marker::Handler`, one that establishes a restart

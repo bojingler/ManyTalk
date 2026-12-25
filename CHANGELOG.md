@@ -319,6 +319,24 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
   child too** (§8.3, §18.4). In 0.9.3 a cancelled child whose cleanup performed a `^` in a nested block
   ended failed, with `CannotReturn`. It ends cancelled now, or the transaction's failure stays the one
   that was pending.
+- **A process that ends by an error nobody handled does not come back to life in a cleanup** (§5.4; ADR-003's
+  amendment of 2026-12-25; [what a program writes](docs/programming-model/60-surviving-an-error.md)). Such an
+  error runs the `ensure:` and `ifCurtailed:` blocks on its way out.
+  - **A `^` out of such a block is not performed.** The block ends there, the cleanup blocks that remain run,
+    and the process ends with its error. `[ self work ] ifCurtailed: [ ^ nil ]` answered nil and the program
+    went on, though nobody had handled the error of `work`. **What to write instead:** `[ self work ] on:
+    Error do: [ :e | e return: nil ]`. Where somebody does handle the error, the `^` is performed as before,
+    and so is one to a method that the block itself has called.
+  - **A handler from before is not asked** when the block signals an error of its own. `[ [ 1/0 ] ensure: [
+    aDictionary at: #missing ] ] on: KeyNotFound do: [ :e | e return: nil ]` answered nil; now the process ends
+    with that second error, after the first has been reported. A restart from before cannot be chosen, and
+    `return:` and its kin on an exception from before signal `CannotReturn`. What the block sets up itself
+    works.
+- **The body of a `TaskScope` that ends by an error is under the same rule, as far as the scope** (§10.8). A `^`
+  in a cleanup of the body returned from a scope whose children had just been cancelled, and a handler in the
+  body could take a second error and let the body go on without them. The handlers around the scope are in
+  force as before and receive the `ScopeFailure`: **what to write**, `[ TaskScope run: [ … ] ] on:
+  ScopeFailure do: [ :e | e return: nil ]`.
 - **What leaves a cleanup ends the handlers and restarts of that cleanup** (§8.3, §8.5, §18.4; ADR-003's
   amendment of slice NF1). While a cancellation or a failing transaction runs a cleanup block, a second
   failure can escape that block. An `on:do:` that the block had put around it was still asked by an
