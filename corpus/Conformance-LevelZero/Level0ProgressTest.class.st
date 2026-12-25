@@ -323,12 +323,12 @@ Level0ProgressTest >> testOneWorkerAnswersTheOraclesDigestOverTheChainsKinds [
 ]
 
 { #category : #bodies }
-Level0ProgressTest class >> strayInto: aCell until: aStop [
+Level0ProgressTest class >> strayInto: aCell until: aStop noting: aSymbol [
 	"Until aStop's flag is set: a send that signals ZeroDivide after its loop, and behind it accesses
 	of aCell. The signal leaves the block, so the program never makes them; only the continuation that
 	runs ahead of the send does, in a segment that the send's failure drops (§26.4). The predictor
-	starts afresh each time, since it would suppress the site after the first drop. Answers the number
-	of sends."
+	starts afresh each time, since it would suppress the site after the first drop. The first of these
+	sends is noted as aSymbol once it is over. Answers the number of sends."
 	| var sends |
 	sends := 0.
 	[ (aStop at: 1) = 0 ] whileTrue: [
@@ -339,8 +339,21 @@ Level0ProgressTest class >> strayInto: aCell until: aStop [
 		  aCell at: 1 put: -1.
 		  aCell at: 2 put: (aCell at: 1).
 		  quotient + 0 ] on: ZeroDivide do: [ :error | error return: 0 ].
+		sends = 1 ifTrue: [ self note: aSymbol ].
 		Processor yield ].
 	^ sends
+]
+
+{ #category : #waiting }
+Level0ProgressTest >> awaitStraysSince: aRecord [
+	"Yield until two more segments have been dropped than aRecord counts, and two more speculative
+	writes made. Answer false when that has not happened after 200000 looks."
+	1 to: 200000 do: [ :i | | now |
+		now := RuntimeDiagnostics levelZero.
+		((self delta: #recoveredByDrop from: aRecord to: now) >= 2
+			and: [ (self delta: #sharedWrites from: aRecord to: now) >= 2 ]) ifTrue: [ ^ true ].
+		Processor yield ].
+	^ false
 ]
 
 { #category : #tests }
@@ -348,33 +361,37 @@ Level0ProgressTest >> testSpeculativeAccessesDoNotDiscardATransactionForever [
 	<conforms: 'F-34.3-432'>
 	"§34.3 'speculative accesses by candidates to the storage of a quiescent transaction not
 	discarding it indefinitely' (§16.8.2). Two processes read and write the transaction's cell in
-	segments that are always dropped, so in the program nobody but the transaction touches it. Each
-	attempt waits, between its read and its write, until two more segments have been dropped. The
-	transaction publishes within the bound that the runtime states, 33 attempts, and no speculative
-	value is ever seen."
-	| cell stop dropped before var strays var published var after |
+	segments that are always dropped, so in the program nobody but the transaction touches it. It
+	begins when both have done so once. Each attempt waits, between its read and its write, until two
+	more segments have been dropped and two more writes were speculated. The transaction publishes
+	within the bound that the runtime states, 33 attempts, and no speculative value is ever seen."
+	| cell stop strays var before var answer var after sends attempts numbers |
 	self requireBroadLevelZero.
 	self forgetPredictions.
-	dropped := self class fields indexOf: #recoveredByDrop.
 	cell := SharedStorage size: 2 initial: 0.
 	stop := SharedStorage size: 1 initial: 0.
-	before := RuntimeDiagnostics levelZero.
+	strays := #(#strayedA432 #strayedB432) asArray collect: [ :name |
+		Task execute: [ Level0ProgressTest strayInto: cell until: stop noting: name ] ].
 	[
-		strays := (1 to: 2) collect: [ :i |
-			Task execute: [ Level0ProgressTest strayInto: cell until: stop ] ].
-		published := Transaction atomic: [ | old seen |
+		Checkpoint await: #strayedA432.
+		Checkpoint await: #strayedB432.
+		before := RuntimeDiagnostics levelZero.
+		answer := Transaction atomic: [ | old strayed |
 			Level0ProgressTest note: #quiescent432.
 			old := cell at: 1.
-			seen := RuntimeDiagnostics levelZero at: dropped.
-			[ (RuntimeDiagnostics levelZero at: dropped) >= (seen + 2) ]
-				whileFalse: [ Processor yield ].
+			strayed := self awaitStraysSince: RuntimeDiagnostics levelZero.
 			cell at: 1 put: old + 1.
-			self arrivalsAt: #quiescent432 ].
+			{ self arrivalsAt: #quiescent432. strayed } ].
 		after := RuntimeDiagnostics levelZero ] ensure: [ stop at: 1 put: 1 ].
-	strays do: [ :each | self assert: each observation value > 0 ].
-	self assert: published <= 33.
-	self assert: 1 equals: (cell at: 1).
-	self assert: 0 equals: (cell at: 2).
-	self assert: (self delta: #sharedWrites from: before to: after) >= 2.
-	self assert: (self delta: #recoveredByDrop from: before to: after) >= 2
+	attempts := answer at: 1.
+	sends := strays collect: [ :each | each observation value ].
+	numbers := 'sends, attempts, cells, speculative writes, drops: ' , {
+		sends. attempts. cell at: 1. cell at: 2.
+		self delta: #sharedWrites from: before to: after.
+		self delta: #recoveredByDrop from: before to: after } printString.
+	self assert: (answer at: 2) description: 'nobody strayed beside the last attempt; ' , numbers.
+	self assert: (sends allSatisfy: [ :each | each > 0 ]) description: 'a process sent nothing; ' , numbers.
+	self assert: attempts <= 33 description: 'more than 33 attempts; ' , numbers.
+	self assert: (cell at: 1) = 1 description: 'the first cell is not 1; ' , numbers.
+	self assert: (cell at: 2) = 0 description: 'a speculative value was seen; ' , numbers
 ]
