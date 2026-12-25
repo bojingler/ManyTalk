@@ -2890,7 +2890,7 @@ text = "a cleanup block of a failing scope body signaling again, or returning no
 source = "spec/foundation_specification.md:14795"
 class = "B"
 stage = 1
-tests = ["Conformance-Transactions.ConformanceFailureExitTest>>testANonLocalReturnFromAFailingBodyIsNotPerformed", "Conformance-Transactions.ConformanceFailureExitTest>>testTheBodyOfATaskScopeEndsAsFarAsTheScope"]
+tests = ["Conformance-Transactions.ConformanceFailureExitTest>>testANonLocalReturnFromAFailingBodyIsNotPerformed", "Conformance-Transactions.ConformanceFailureExitTest>>testATransferOutOfAFailingBodyBringsNothingBack", "Conformance-Transactions.ConformanceFailureExitTest>>testTheBodyOfATaskScopeEndsAsFarAsTheScope"]
 status = "planned"
 
 [[requirement]]
