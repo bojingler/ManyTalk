@@ -229,3 +229,18 @@ CleanBlockTest >> testBlocksAreCountedDepthFirstInLiteralOrder [
 	blocks do: [ :each | self assert: each method == method ].
 	self assert: 0 equals: (CleanBlockTest >> #standIn) blockCount
 ]
+
+{ #category : #tests }
+CleanBlockTest >> testABlockNestedAsDeepAsTheSourceLikesIsJudged [
+	"The walk over the blocks nested in a block keeps its place in the heap, not on the native stack,
+	and knows no bound: 300 deep, where it once ended the virtual machine at 256."
+	| source parts var block |
+	source := (1 to: 300) inject: '1' into: [ :all :each | '[ ' , all , ' ]' ].
+	block := Compiler evaluate: source.
+	self assert: block cleanRefusal isNil.
+	parts := block cleanParts.
+	self assert: (parts at: 2) equals: 1.
+	self assert: (parts at: 1) blockCount equals: 300.
+	block := Compiler evaluate: ((1 to: 300) inject: 'thisContext' into: [ :all :each | '[ ' , all , ' ]' ]).
+	self assert: block cleanRefusal equals: #thisContext
+]

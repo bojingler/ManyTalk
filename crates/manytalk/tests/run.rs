@@ -1943,3 +1943,27 @@ fn output_nobody_reads_holds_up_no_process_queued_behind_it() {
     }
     let _ = std::fs::remove_dir_all(image.parent().unwrap());
 }
+
+/// `DeepCopies` offers `defersCopyOf:` and `afterWalk` to a class extension of an application
+/// (`docs/architecture/transactions.md`). Every deep copy walks with `RemoteDeepCopies`, which
+/// overrides both (ADR-T01 D.11): it asks the extension's for what is no stand-in and runs its
+/// `afterWalk` last.
+#[test]
+fn an_extension_of_the_deep_copy_goes_on_working() {
+    let Some(image) = kernel("deep-copy-extension") else {
+        return;
+    };
+    expect(
+        &image,
+        "| add original copy | \
+         add := [ :source | | method | \
+             method := Compiler compile: source in: DeepCopies classified: #'*App'. \
+             DeepCopies primAddSelector: method selector withMethod: method ]. \
+         add value: 'defersCopyOf: anObject ^ anObject isKindOf: OrderedCollection'. \
+         add value: 'afterWalk self deferred do: [ :each | (each at: 1) at: (each at: 4) put: #late ]'. \
+         original := { OrderedCollection with: 1. Array with: 2. OrderedCollection with: 3 }. \
+         copy := original deepCopy. \
+         { copy at: 1. (copy at: 2) == (original at: 2). (copy at: 2) at: 1. copy at: 3 }",
+        "#(#late false 2 #late)",
+    );
+}

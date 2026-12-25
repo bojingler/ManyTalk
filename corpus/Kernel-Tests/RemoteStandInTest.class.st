@@ -526,3 +526,76 @@ RemoteStandInTest >> testOnlyRemoteObjectClassesDescribeRemoteObjects [
 	self deny: (RemoteLevel1Copies new defersCopyOf: self standIn).
 	self deny: (RemoteDeepCopies new defersCopyOf: 3)
 ]
+
+{ #category : #tests }
+RemoteStandInTest >> testAnotherExtensionsDeferredReferentsAreItsOwn [
+	"DeepCopies offers defersCopyOf: and afterWalk to an extension: what one defers beside the
+	stand-ins stays in deferred, in its order, for its own afterWalk, which runs after the stand-ins
+	have their copies (RemoteDeepCopies >> afterWalk)."
+	| copies holder standIn other |
+	copies := RemoteDeepCopies new.
+	standIn := self standIn.
+	other := OrderedCollection new.
+	holder := Array with: other with: standIn with: other.
+	copies defer: other as: #slot extra: 1 in: holder.
+	copies defer: standIn as: #slot extra: 2 in: holder.
+	copies defer: other as: #slot extra: 3 in: holder.
+	copies afterWalk.
+	self assert: (holder at: 1) == other.
+	self assert: ((holder at: 2) at: 1) equals: #copied.
+	self assert: (copies deferred collect: [ :each | each at: 4 ]) asArray equals: { 1. 3 }
+]
+
+{ #category : #tests }
+RemoteStandInTest >> testInlinedControlRefusesAStandIn [
+	"The virtual machine sends mustBeBoolean where a conditional's receiver is no Boolean: the
+	stand-ins' protocol answers it, and no home is asked, whose answer would choose a branch."
+	| standIn |
+	standIn := self standIn.
+	self should: [ standIn ifTrue: [ 1 ] ifFalse: [ 2 ] ] raise: Error.
+	self should: [ standIn ifFalse: [ 1 ] ] raise: Error.
+	self should: [ standIn and: [ 5 ] ] raise: Error.
+	self should: [ standIn or: [ 5 ] ] raise: Error.
+	self should: [ [ standIn ] whileTrue: [ self fail ] ] raise: Error
+]
+
+{ #category : #tests }
+RemoteStandInTest >> testAWeakStructureRefusesAStandIn [
+	"Two stand-ins of one object are ==, so the lifetime of one says nothing of the other: a weak slot
+	and an ephemeron's key refuse a stand-in as they refuse a value (ADR-023 A.3, D47), and the
+	structure stays as it was."
+	| standIn set dictionary array |
+	standIn := self standIn.
+	set := WeakIdentitySet new.
+	dictionary := WeakIdentityKeyDictionary new.
+	array := WeakArray new: 1.
+	self should: [ set add: standIn ] raise: InvalidArgument.
+	self should: [ dictionary at: standIn put: 1 ] raise: InvalidArgument.
+	self should: [ array at: 1 put: standIn ] raise: InvalidArgument.
+	self should: [ array basicAt: 1 put: standIn ] raise: InvalidArgument.
+	self should: [ Ephemeron key: standIn value: 1 ] raise: InvalidArgument.
+	self assert: set isEmpty.
+	self assert: dictionary isEmpty.
+	self deny: (set includes: standIn).
+	self assert: (array at: 1) isNil.
+	dictionary at: set put: standIn.
+	self assert: (dictionary at: set) == standIn description: 'a value part holds any object'
+]
+
+{ #category : #tests }
+RemoteStandInTest >> testACopyOfASharedResidentIsMadeInOneTransaction [
+	"A resident that another execution may write is copied as an identity object is (IdentityObject >>
+	copy, D178): in one transaction, so that no copy holds slots of two commits; the caller's own is
+	copied without one."
+	| region shared own arrivals |
+	arrivals := [ RuntimeDiagnostics checkpointTrace count: [ :each | each == #atomicEntered ] ].
+	own := RemoteStandInFixture basicNew balance: 3; yourself.
+	region := SharedRegion create.
+	shared := region allocateDuring: [ RemoteStandInFixture basicNew balance: 4; yourself ].
+	self assert: shared basicIsShared.
+	self assert: own copy balance equals: 3.
+	self assert: arrivals value equals: 0.
+	self assert: shared copy balance equals: 4.
+	self assert: arrivals value equals: 1.
+	self deny: shared copy == shared
+]

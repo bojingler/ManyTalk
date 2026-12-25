@@ -57,10 +57,6 @@ use crate::{Interpreter, VmError};
 
 type Out = Result<PrimResult, VmError>;
 
-/// How deep blocks may nest for [`blocks_of`] and [`refusal`]'s walks: far beyond any source
-/// (the compiler bounds a method's size), so that a walk never exhausts the native stack.
-const MAX_NESTING: usize = 256;
-
 /// Why a block is not clean, in the order [`refusal`] checks: the Symbol the corpus's
 /// `cleanRefusal` answers and `CleanBlockError >> reason` carries.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -138,33 +134,33 @@ fn scan_code(
     interp: &Interpreter,
     heap: &Heap,
     code: Oop,
-    depth: usize,
     uses: &mut CodeUses,
 ) -> Result<(), VmError> {
-    if depth > MAX_NESTING {
-        return Err(VmError::Layout("blocks nested too deeply"));
-    }
-    let bytecodes = rt_slot(heap, code, block::BYTECODES)?;
-    let instructions = Instruction::decode_all(rt_bytes(heap, bytecodes)?)
-        .map_err(|_| VmError::Layout("a block's bytecodes do not decode"))?;
-    for (_, instruction) in instructions {
-        match instruction {
-            Instruction::PushThisContext => uses.this_context = true,
-            Instruction::PushGlobal(i)
-            | Instruction::StoreGlobal(i)
-            | Instruction::PopStoreGlobal(i) => {
-                let literal = rt_slot(heap, code, block::LITERALS_START + usize::from(i))?;
-                if !is_global_binding(interp, heap, literal)? {
-                    uses.class_variable = true;
+    // The blocks still to read, not the native stack: a source may nest them as deep as it likes.
+    let mut waiting = vec![code];
+    while let Some(code) = waiting.pop() {
+        let bytecodes = rt_slot(heap, code, block::BYTECODES)?;
+        let instructions = Instruction::decode_all(rt_bytes(heap, bytecodes)?)
+            .map_err(|_| VmError::Layout("a block's bytecodes do not decode"))?;
+        for (_, instruction) in instructions {
+            match instruction {
+                Instruction::PushThisContext => uses.this_context = true,
+                Instruction::PushGlobal(i)
+                | Instruction::StoreGlobal(i)
+                | Instruction::PopStoreGlobal(i) => {
+                    let literal = rt_slot(heap, code, block::LITERALS_START + usize::from(i))?;
+                    if !is_global_binding(interp, heap, literal)? {
+                        uses.class_variable = true;
+                    }
                 }
+                _ => {}
             }
-            _ => {}
         }
-    }
-    for slot in block::LITERALS_START..heap.len(code) {
-        let literal = rt_slot(heap, code, slot)?;
-        if interp.is_runtime_block(heap, literal) {
-            scan_code(interp, heap, literal, depth + 1, uses)?;
+        for slot in block::LITERALS_START..heap.len(code) {
+            let literal = rt_slot(heap, code, slot)?;
+            if interp.is_runtime_block(heap, literal) {
+                waiting.push(literal);
+            }
         }
     }
     Ok(())
@@ -195,7 +191,7 @@ pub(crate) fn refusal(
         return Ok(Some(Refusal::Receiver));
     }
     let mut uses = CodeUses::default();
-    scan_code(interp, heap, cb, 0, &mut uses)?;
+    scan_code(interp, heap, cb, &mut uses)?;
     if uses.class_variable {
         return Ok(Some(Refusal::ClassVariable));
     }
@@ -220,17 +216,19 @@ fn collect_blocks(
     interp: &Interpreter,
     heap: &Heap,
     code: Oop,
-    depth: usize,
     out: &mut Vec<Oop>,
 ) -> Result<(), VmError> {
-    if depth > MAX_NESTING {
-        return Err(VmError::Layout("blocks nested too deeply"));
-    }
-    for slot in method::LITERALS_START..heap.len(code) {
-        let literal = rt_slot(heap, code, slot)?;
-        if interp.is_runtime_block(heap, literal) {
-            out.push(literal);
-            collect_blocks(interp, heap, literal, depth + 1, out)?;
+    // Each code with the literal to go on at, not the native stack (see `scan_code`).
+    let mut open = vec![(code, method::LITERALS_START)];
+    while let Some((code, from)) = open.pop() {
+        for slot in from..heap.len(code) {
+            let literal = rt_slot(heap, code, slot)?;
+            if interp.is_runtime_block(heap, literal) {
+                out.push(literal);
+                open.push((code, slot + 1));
+                open.push((literal, method::LITERALS_START));
+                break;
+            }
         }
     }
     Ok(())
@@ -245,7 +243,7 @@ pub(crate) fn blocks_of(
     method: Oop,
 ) -> Result<Vec<Oop>, VmError> {
     let mut out = Vec::new();
-    collect_blocks(interp, heap, method, 0, &mut out)?;
+    collect_blocks(interp, heap, method, &mut out)?;
     Ok(out)
 }
 

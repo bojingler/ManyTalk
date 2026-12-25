@@ -102,9 +102,17 @@ RemoteObject >> isRemote [
 
 { #category : #copying }
 RemoteObject >> copy [
-	"Inside its home a resident is copied as an identity object is; a stand-in forwards copy to
-	the home, which alone can make a copy of a remote object (ADR-T01 B.1)."
-	^ self shallowCopy postCopy
+	"Inside its home a resident is copied as an identity object is (IdentityObject >> copy): in one
+	transaction when another execution may write it (basicIsShared, D178), so that the copy is one
+	view of it. A stand-in forwards copy to the home, which alone can make a copy of a remote object
+	(ADR-T01 B.1)."
+	^ self basicIsShared ifTrue: [ self atomicCopy ] ifFalse: [ self shallowCopy postCopy ]
+]
+
+{ #category : #copying }
+RemoteObject >> atomicCopy [
+	"As IdentityObject >> atomicCopy (D178), whose comment states what a copy in a transaction means."
+	^ Transaction atomic: [ self shallowCopy postCopy ]
 ]
 
 { #category : #copying }

@@ -168,6 +168,9 @@ the weak-valued ones (`WeakValueDictionary`, `WeakIdentityValueDictionary`),
   fail as `Set >> add:` does ("nil cannot be an element"), so an ephemeron `isCleared` exactly
   when its key is `nil`. A `WeakArray` slot may hold `nil`, and a cleared slot reads like one
   written `nil` (an array has positions, not a history).
+- *Amended 2026-12-25 (TESSERA; ADR-T01 D.4):* a stand-in of a remote object is refused at the store as
+  a value is, in a weak slot and as an ephemeron's key. Every stand-in of one object is `==` to every
+  other, so the end of one says nothing about the object.
 - *Decided otherwise on 2026-10-30 (D47, question 2): every class refuses a value at the store, for
   the reasons this bullet gives ("The administrator's decisions").* As proposed: **values are held
   strongly**, by every class and in both steps: an immediate, `nil`, `true`, `false`, a String, a

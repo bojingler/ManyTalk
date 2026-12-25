@@ -7117,3 +7117,26 @@ Main's 811aee640 holds the revision of the Foundation that 0.10.0 brings. What i
   to the one that reads first. In 9 of 25 writes of 100 kB the script waited for ever. The program asks
   once which shell it is, and gives such a script to a PowerShell itself (`Windows.given` in
   `tessera/tools/machines.py`).
+
+## Implementation notes of the review before the merge (2026-12-25)
+
+Three independent reviewers read the branch before its merge with `main`. What they found in the hood:
+
+- **Inlined control refuses a stand-in** (D.3). Where a conditional's receiver is no Boolean the virtual
+  machine sends `mustBeBoolean`, which the protocol did not answer: it was forwarded, and a home that
+  answered chose a branch. `RemoteStandIn >> mustBeBoolean` signals now what `Object`'s does.
+- **A weak structure refuses a stand-in** (D.4; ADR-023 A.3). Two stand-ins of one object are `==`, so a
+  `WeakIdentitySet` lost an entry while the program still held a stand-in that it takes for the same. The
+  store into a weak slot and into an ephemeron's key refuses one, as it refuses a value (D47).
+- **A resident is copied as an identity object is** (B.1): in one transaction where another execution may
+  write it (D178). `RemoteObject >> copy` had left that out, and mixed two commits now and then.
+- **An extension of the deep copy goes on working** (D.11). `RemoteDeepCopies` overrode `defersCopyOf:` and
+  `afterWalk` without the kernel's own, so what an application added to `DeepCopies` was never asked. It is
+  asked for every referent that is no stand-in, and its `afterWalk` runs last, with its records.
+- **A clean block may be nested as deep as its source is** (H10). Beyond 256 levels the question whether a
+  block is clean ended the virtual machine. The walk keeps its place in the heap now, and has no bound.
+- **The inspector shows a stand-in without its home** (D.3): as a protocol object, with its OID and its
+  timeline as its fields, no elements and no object ID. It asked for the remote object's slots before, and an
+  unreachable home left it without an answer. The slot accessors are the home's as before.
+- **A super send tests no receiver** (D.2). Compiled code tested the receiver's header there too, though the
+  prelude acts on none: its lookup class is its site's. With the mask 0 the code is `main`'s, byte for byte.

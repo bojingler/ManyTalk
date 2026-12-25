@@ -299,6 +299,15 @@ fn weak_store_refusal(
         mt_core::OopKind::Reference => value != interp.nil && heap.branch(value) == Branch::Value,
         _ => true,
     };
+    // A stand-in (ADR-T01 D.4) is `==` to every other of its OID and timeline, as an equal value is:
+    // the slot would be cleared while the program still holds one that it takes for the same.
+    if !refused && value.is_reference() && heap.is_remote(value) {
+        return Some(format!(
+            "{} refuses a stand-in of a remote object{what} (an instance of {}): another one may stand for the same object, so its lifetime says nothing (ADR-023 A.3, ADR-T01 D.4)",
+            interp.class_name_of(heap, receiver),
+            interp.class_name_of(heap, value)
+        ));
+    }
     refused.then(|| {
         format!(
             "{} refuses a value{what} (an instance of {}): a value has no lifetime to end (ADR-023 A.3, D47)",

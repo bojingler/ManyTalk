@@ -79,6 +79,10 @@ class side, or the home does not open (decision T47); `new` it may.
   itself and forwards everything else (ADR-T01 D.3): outside a turn as a strict query of its home
   (§2.3), inside a turn of another home as a read of what was staged for the turn, where its
   request declared the object, and otherwise as a recorded rejection (§1.1.4, §1.2 rule 7).
+- **`=` between a stand-in and another object asks its home**, even `s = s`: the class of the remote
+  object may define it. So a `Set`, an equality `Dictionary` and `includes:` over stand-ins need the
+  home each time. Use `==`, an `IdentitySet` or an `IdentityDictionary`: two stand-ins of one object are
+  `==`, and nothing is sent. The weak collections refuse a stand-in.
 - **A field may hold a stand-in of another home's object**, stored as its OID. Holding it is
   allowed; a turn that sends to it reads the object only where its request declared it for
   reading and it is deeply immutable, from a read-only copy of what was staged. A declared

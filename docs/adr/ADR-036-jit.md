@@ -2034,6 +2034,10 @@ flushes). Its findings and what became of them:
    must be a bit of `Header0::SEND_PRELUDE_MASK`**; TESSERA sets it to its stand-in bit at its
    merge.
 
+   *Amended 2026-12-25 (TESSERA, the review before its merge):* a super send tests no receiver. Its
+   lookup class is its site's whatever the receiver is, and the prelude acts on none, so its
+   resolution is the same for each and may be cached for each; the test cost 20 to 24 instructions.
+
    *Amended 2026-12-03 (TESSERA, at its merge of main a7221c79; ADR-T01 D.2, T10):* on `TESSERA`
    the mask is `Header0::REMOTE` (bit 6, a single-bit logical immediate, so the hit's test is one
    `tst` and a branch), and `send_prelude` holds the stand-in's check that the interpreter's send

@@ -369,6 +369,13 @@ hood slice, and the decisions T1 onward. What comes next is [ROADMAP.md](ROADMAP
 
 ### Under the hood
 
+- **What the review before the merge found in the hood** (ADR-T01's notes of the review). A conditional
+  whose receiver is a stand-in is refused, and no home is asked. A weak collection refuses a stand-in as it
+  refuses a value. A resident that another execution may write is copied in one transaction. What an
+  application adds to the deep copy (`DeepCopies >> defersCopyOf:`, `afterWalk`) is asked again. A block may
+  be nested as deep as its source is: from 257 levels on `cleanRefusal` ended the virtual machine. The
+  inspector shows a stand-in's OID and timeline without its home. A compiled super send does not test its
+  receiver any more.
 - **Addresses beyond loopback, granted one by one, and no plain byte on them** (TM7's slice 7l; T70;
   hood rows H4 and H8; ADR-008 amended). `manytalk run --listen <address>:<port>` and `--connect
   <address>:<port>` name literal addresses; every other form ends the command before the image loads,

@@ -26,6 +26,10 @@ TESSERA's route refuses (#insideTransaction), as the deep copy of a stand-in doe
 resolves only deeply immutable remote objects, outside a transaction or from a turn's staged copies
 (the administrator's option 1, ADR-T01 D.11). An application that needs more writes its own copy.
 
+An extension of DeepCopies that defers referents of its own (its defersCopyOf: and afterWalk) goes on
+working: I ask it for every referent that is no stand-in, and its afterWalk runs after mine, with its
+own records in deferred.
+
 A deep copy that meets no stand-in is DeepCopies' own: defersCopyOf: sends a referent's class one
 message (describesRemoteObjects, false but for RemoteObject's subclasses) and a remote object one
 more (isRemote, which a stand-in answers from its own protocol). A copy the route answers is put in
@@ -40,6 +44,19 @@ Class {
 
 { #category : #hooks }
 RemoteDeepCopies >> defersCopyOf: anObject [
+	"A stand-in, or what an extension of DeepCopies defers (DeepCopies >> defersCopyOf:)."
+	^ (self defersStandIn: anObject) or: [ super defersCopyOf: anObject ]
+]
+
+{ #category : #hooks }
+RemoteDeepCopies >> defersStandIn: anObject [
+	"Whether anObject is a stand-in, whose copy waits for the end of the walk; my subclass
+	RemoteLevel1Copies keeps each as itself."
+	^ self isStandIn: anObject
+]
+
+{ #category : #testing }
+RemoteDeepCopies >> isStandIn: anObject [
 	"Whether anObject is a stand-in of a remote object: an object of a subclass of RemoteObject,
 	asked of its class without a message to anObject, that answers isRemote true, as a stand-in
 	does from its own protocol and a resident does not (RemoteObject >> isRemote)."
@@ -51,9 +68,12 @@ RemoteDeepCopies >> copyOfMember: anObject occurrences: anInteger of: aCopy [
 	"As DeepCopies': the object to add anInteger times to aCopy, a collection the walk is
 	rebuilding, for anObject, a member of the original. For a stand-in, recorded as { aCopy.
 	#member. anObject. anInteger }, its placeholder, which aCopy hashes and compares as itself."
-	(self defersCopyOf: anObject) ifFalse: [ ^ anObject deepCopyIn: self ].
+	(self defersStandIn: anObject) ifTrue: [
+		self defer: anObject as: #member extra: anInteger in: aCopy.
+		^ self placeholderOf: anObject ].
+	(super defersCopyOf: anObject) ifFalse: [ ^ anObject deepCopyIn: self ].
 	self defer: anObject as: #member extra: anInteger in: aCopy.
-	^ self placeholderOf: anObject
+	^ anObject
 ]
 
 { #category : #walking }
@@ -64,7 +84,7 @@ RemoteDeepCopies >> copyOfKey: aKey value: aValue into: aDictionary [
 	stored }; a value that is a stand-in is stored as itself, recorded as { aDictionary. #value.
 	aValue. the key stored }, its placeholder when the key is a stand-in too."
 	| storedKey valueDeferred storedValue |
-	(self defersCopyOf: aKey) ifFalse: [ ^ super copyOfKey: aKey value: aValue into: aDictionary ].
+	(self defersStandIn: aKey) ifFalse: [ ^ super copyOfKey: aKey value: aValue into: aDictionary ].
 	storedKey := self placeholderOf: aKey.
 	valueDeferred := self defersCopyOf: aValue.
 	storedValue := valueDeferred ifTrue: [ aValue ] ifFalse: [ aValue deepCopyIn: self ].
@@ -78,12 +98,22 @@ RemoteDeepCopies >> afterWalk [
 	"Each deferred stand-in's copy, asked of its route once, put in every place the walk kept the
 	stand-in or its placeholder, in the order the walk met them. A copy the route answers inside a
 	TESSERA turn is walked with me too (the staged copy's deepCopyIn:), and what that walk defers is
-	put in place after."
+	put in place after. What else was deferred is an extension's of DeepCopies: its records stay in
+	deferred, in their order, for its own afterWalk, which runs last."
+	| var others |
+	others := nil.
 	[ self deferred notNil ] whileTrue: [
 		| records |
 		records := self deferred.
 		deferred := nil.
-		records do: [ :record | self replace: record ] ]
+		records do: [ :record |
+			(self isStandIn: (record at: 3))
+				ifTrue: [ self replace: record ]
+				ifFalse: [
+					others isNil ifTrue: [ others := OrderedCollection new ].
+					others add: record ] ] ].
+	deferred := others.
+	super afterWalk
 ]
 
 { #category : #private }

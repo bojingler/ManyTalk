@@ -5835,3 +5835,22 @@ ToolSessionTest >> testThePumpPushesEachLowSpaceChangeOnceAndAttachTellsAStateNo
 	self assert: 2 equals: (self events: 'system.lowSpace' on: connection) size ]
 		ensure: [ session finish ]
 ]
+
+{ #category : #tests }
+ToolSessionTest >> testInspectsAStandInWithoutItsHome [
+	"A stand-in of a remote object is shown as what it is here, a protocol object with its OID and its timeline, and its home is asked for nothing (ADR-T01 D.3): the class of this one has no route, so any message forwarded would signal RemoteRouteMissing."
+	| session object fields var elements var ref |
+	session := ToolSession on: connection.
+	ref := (self evaluate: 'RemoteStandIn for: RemoteStandInUnroutedFixture oid: (ByteArray new: 16) timeline: 5' in: session) at: 'object'.
+	object := (self ask: session op: 'inspect.object' ref: ref) at: 'result'.
+	self assert: { 'RemoteStandInUnroutedFixture'. 'protocol'. false } equals: { object at: 'className'. object at: 'kind'. object at: 'isValue' }.
+	fields := (self ask: session op: 'inspect.fields' ref: ref) at: 'result'.
+	self assert: #('oid' 'timeline') asArray equals: (fields collect: [ :each | each at: 'name' ]).
+	self assert: '5' equals: (fields last at: 'printString').
+	elements := (self ask: session op: 'inspect.elements' ref: ref) at: 'result'.
+	self assert: 0 equals: (elements at: 'size').
+	self assert: 'refused' equals: (((self ask: session op: 'inspect.id' ref: ref) at: 'error') at: 'tag').
+	ref := (self evaluate: 'Array with: (RemoteStandIn for: RemoteStandInUnroutedFixture oid: (ByteArray new: 16) timeline: 5)' in: session) at: 'object'.
+	elements := (self ask: session op: 'inspect.elements' ref: ref) at: 'result'.
+	self assert: ((elements at: 'elements') first at: 'readable')
+]

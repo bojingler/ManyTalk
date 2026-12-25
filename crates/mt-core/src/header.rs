@@ -288,8 +288,8 @@ impl Header0 {
     /// The receiver's header bits a send acts on before its lookup (`mt-interp`'s
     /// `send_prelude`; ADR-036's notes of slice WS-J1b): on `TESSERA` the stand-in's
     /// [`REMOTE`](Self::REMOTE) (ADR-T01 D.2), none on main before the branch's merge. A receiver
-    /// with any of them set is never served by an inline cache — every compiled hit tests its
-    /// receiver's H0 against this mask (a test emitted only while the mask is not 0), and the
+    /// with any of them set is never served by an inline cache — every compiled hit but a super
+    /// send's, whose lookup class is its site's, tests its receiver's H0 against this mask (a test emitted only while the mask is not 0), and the
     /// cache's fill records no such receiver —, so that whatever `send_prelude` does with it (a
     /// stand-in's lookup in the stand-ins' protocol, its forwarding) is never bypassed. Any
     /// receiver property `send_prelude` acts on must be a bit of this mask.

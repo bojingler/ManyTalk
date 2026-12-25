@@ -8,7 +8,8 @@ object, a region-0 object, a class, a protocol object such as an ActorReference 
 SharedReference — or nil. A value is refused at the store: at:put:, with:... and withAll: signal
 InvalidArgument before any change for an immediate, true, false, a String, a Symbol or any other
 value, one that embeds identity objects included (store the identity object itself), since a value
-has no allocation lifetime to end (§1.2; the owner's decision D47). nil is stored and empties the
+has no allocation lifetime to end (§1.2; the owner's decision D47); so is a stand-in of a remote
+object, since another one may stand for the same object (ADR-T01 D.4). nil is stored and empties the
 slot. A lookup takes any object: includes:, indexOf: and indexOf:ifAbsent: compare by identity
 (==), so a value other than nil is never found.
 

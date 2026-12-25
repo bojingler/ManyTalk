@@ -546,6 +546,15 @@ is such a caller, and it keeps what it sends and receives as the checker's histo
 - **Why a node ended** is on its standard error: an error nothing handled ends the process with
   a line `Unhandled <class>: <text>`. Keep each node's standard error in a file.
 
+## Whom TESSERA trusts
+
+TESSERA keeps its promises when machines crash, stop, sleep, lose their network or their messages, and
+against anybody on the network who holds none of their keys (§6.5.1). **It does not keep them against a
+machine of the deployment that lies.** A machine that holds a credential which stands and does not follow the
+protocol is outside the fault model, as is one whose private key somebody else has: if it is a voter, requests
+that were answered may be lost or run twice. Give a credential only to machines you run yourself, keep their
+keys where nobody else can read them, and exclude a machine as soon as you doubt it ("Excluding a machine").
+
 ## Limits on this branch
 
 - Where a path forgets its connections, only the side that made a channel finds it out by the
