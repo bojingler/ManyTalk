@@ -1064,6 +1064,9 @@ pub fn encode_placed(
         let mut encoder = Encoder::new(interp, recipient, limits, placement);
         let offer = offer.filter(|_| position == 0);
         let encoded = match offer {
+            None if position > 0 => {
+                encode_cause(interp, heap, process, &pins, &mut encoder, current)
+            }
             None => encode_one(interp, heap, process, &mut encoder, current_oop),
             Some(offer) => encode_offering(
                 interp,
@@ -1177,6 +1180,53 @@ pub fn encode_placed(
     *interp.exported_mut() = mt_interp::ExportedValues::default();
     pins.release(interp);
     result
+}
+
+/// [`encode_one`] of the cause behind `exception`, with the lapsed offer that the exception holds: the
+/// one it brought from a transaction, or the one the failure of a task scope's body has left in it
+/// (§10.8). The failure itself has the offer made at the boundary that it crosses; an earlier one
+/// survives with a cause (§19.12.11, §19.11.9).
+fn encode_cause(
+    interp: &mut Interpreter,
+    heap: &mut Heap,
+    process: &mut Process,
+    pins: &Pins,
+    encoder: &mut Encoder<'_>,
+    exception: usize,
+) -> Attempt<(Oop, Option<usize>)> {
+    let source = pins.get(interp, exception);
+    let (description, causal_limit) = attempt!(encode_one(interp, heap, process, encoder, source));
+    if encoder.conflict.is_some() {
+        return Ok(Ok((description, causal_limit)));
+    }
+    let description = pins.hold(interp, description);
+    let source = pins.get(interp, exception);
+    let class = interp.class_of(heap, source)?;
+    let held = if named_slot_count(heap, class)? > exception_object::LAPSED_OFFER {
+        encoder.field(
+            interp,
+            heap,
+            process,
+            source,
+            exception_object::LAPSED_OFFER,
+        )?
+    } else {
+        None
+    };
+    // The mark of an omitted offer, or a description that the runtime has made: the field can hold
+    // anything that reflection has put there.
+    let made = |offer: &Oop| {
+        *offer == interp.true_object()
+            || is_well_known(interp, heap, *offer, w::OFFER_DESCRIPTION)
+                && heap.tag(*offer) == Tag::VALUE
+    };
+    if let Some(offer) = held.filter(made) {
+        let offer = pins.hold(interp, offer);
+        let offer = attempt!(offers::again(interp, heap, process, encoder, offer));
+        let description = pins.get(interp, description);
+        (encoder.placement()).fill(heap, description, fd::LAPSED_OFFER, offer)?;
+    }
+    Ok(Ok((pins.get(interp, description), causal_limit)))
 }
 
 /// [`encode_one`] of the exception behind `exception`, with the offer behind `offer` described in the

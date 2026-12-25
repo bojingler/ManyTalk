@@ -38,7 +38,8 @@ runtime-handled exception-control field (§19.11.1) that escape schemas do not d
 trusted encoder encodes the chain into a FailureDescription under the schema's causalLimit,
 cutting cycles by identity (ADR-011 F.2, F-34.3-183). lapsedOffer, the third such field, is the
 runtime's: an exception that was reconstructed beyond a boundary answers the offer that lapsed there
-(OfferDescription, §19.12.11).
+(OfferDescription, §19.12.11), and the cause of a ScopeFailure the one with which the scope's body failed,
+until it is signalled again (§10.8).
 
 Since slice WS-L1a also ANSI's tag (tag: sets it; else messageText), kept in a table of the current
 process's beside the exception rather than in a slot, so that the layout and the escape schemas
@@ -469,9 +470,10 @@ Exception >> cause: anException [
 
 { #category : #accessing }
 Exception >> lapsedOffer [
-	"What the failing code offered when the failure left its process or transaction (§19.12.11), an
-	OfferDescription; nil where it offered nothing, in an exception that crossed no boundary, and where
-	the offer could not be described (isOfferOmitted)."
+	"What the failing code offered when the failure left its process or transaction (§19.12.11), or ended the
+	body of a TaskScope, where I am the cause of the ScopeFailure (§10.8): an OfferDescription; nil where it
+	offered nothing, in any other exception that crossed no boundary, and where the offer could not be
+	described (isOfferOmitted)."
 	^ lapsedOffer == true ifTrue: [ nil ] ifFalse: [ lapsedOffer ]
 ]
 

@@ -296,7 +296,8 @@ pub(crate) fn described_again(
         let origin = process.pid;
         let built = build_description(interp, heap, process, &pins, &draft, placement, origin);
         let copy = pins.hold(interp, attempt!(built));
-        let offer = attempt!(offers::again(interp, heap, process, encoder, source));
+        let offer = pins.hold(interp, slot(interp, heap, fd::LAPSED_OFFER)?);
+        let offer = attempt!(offers::again(interp, heap, process, encoder, offer));
         let copy = pins.get(interp, copy);
         placement.fill(heap, copy, fd::LAPSED_OFFER, offer)?;
         // What the copy tells of the failure itself: the process it arose in, and the delivery and

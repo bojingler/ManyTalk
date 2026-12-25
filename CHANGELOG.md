@@ -139,6 +139,9 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
     #skip offering: #() do: [ nil ] ]` waits, or takes the plan's answer, before the body fails and its
     children are cancelled. A restart around the scope is on offer too. A handler around the scope is asked
     later: it takes the `ScopeFailure`, which exists only when nobody has answered.
+  - **The cause of a `ScopeFailure` says what the body had on offer**: `failure cause lapsedOffer`, `nil` where
+    it offered nothing. `[ self import: file ] futureAnswering: (failure cause lapsedOffer planChoosing:
+    #skip)` runs the work again under that choice.
 - **The producer of a transfer result asks as well** (§19.12.12, §11.9.8; ADR-041 K). Give
   `futureTransferTo:under:`, `Task execute:transferTo:under:` or `parallelCollectTransfer:under:` the plan
   `CapturePlan supervised`. `claim` signals `RestartOffered` while it waits, and the restart builds the

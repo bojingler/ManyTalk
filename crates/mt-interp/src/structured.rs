@@ -1807,6 +1807,11 @@ impl Interpreter {
             self.end_operation_plan(scope);
             self.dispose_endpoints(heap, process, scope);
         }
+        if kind == ScopeKind::Forks
+            && let Err(e) = self.describe_offer_of_body(heap, process, index, scope)
+        {
+            return Step::Error(e);
+        }
         // The record's last words into the handle, below; on the scratch list over the failure's
         // allocation.
         let mark = self.scratch.len();
@@ -1845,7 +1850,7 @@ impl Interpreter {
             ExitTransfer::Pending(Pending::Terminate(Termination::Unhandled(failed)))
                 if kind == ScopeKind::Forks =>
             {
-                Some(failed.exception)
+                Some(failed)
             }
             _ => None,
         };
@@ -1859,12 +1864,15 @@ impl Interpreter {
             );
         let failed_children = undelivered == Some(RecordedOutcome::Failed);
         let incorporate = cancelled || aggregate_c;
-        let action = if let Some(b) = body_failure {
+        let action = if let Some(failed) = body_failure {
+            let b = failed.exception;
             if !delivered_failure.is_null() && b == delivered_failure {
                 // The failure the scope's own join delivered escaped the body: not duplicated
-                // as a body failure and a second copy of the aggregate (§10.8).
+                // as a body failure and a second copy of the aggregate (§10.8). It is the scope's
+                // failure, which has no offer of its own.
                 Ok(ExitAction::Signal(b))
             } else {
+                self.keep_lapsed_offer(heap, process, failed);
                 self.structured_failure(heap, process, scope, b, failed_children, incorporate)
                     .map(ExitAction::Signal)
             }
@@ -1928,6 +1936,50 @@ impl Interpreter {
                 self.signal_failure(heap, process, failure)
             }
         }
+    }
+
+    /// Describes the offer that the failure of the body of `scope` has made (§10.8, §19.12.11), in the
+    /// exit frame at `index`, which holds the two. Nothing for a failure that the scope's own join has
+    /// delivered: it leaves as the scope's failure, which has no offer of its own.
+    fn describe_offer_of_body(
+        &mut self,
+        heap: &mut Heap,
+        process: &mut Process,
+        index: usize,
+        scope: ScopeIdx,
+    ) -> Result<(), VmError> {
+        let FrameKind::Native(NativeKind::ScopeExit {
+            phase:
+                ScopePhase::Exit {
+                    transfer:
+                        ExitTransfer::Pending(Pending::Terminate(Termination::Unhandled(failed))),
+                    ..
+                },
+            ..
+        }) = process.frames[index].kind
+        else {
+            return Ok(());
+        };
+        let delivered =
+            (self.ledger).with_scope(scope, |r| r.delivered_failure == failed.exception);
+        if delivered == Some(true) {
+            return Ok(());
+        }
+        let offer = self.offer_lapsed_with_body(heap, process, failed)?;
+        // The frame has kept the exception, which may have moved.
+        if let FrameKind::Native(NativeKind::ScopeExit {
+            phase:
+                ScopePhase::Exit {
+                    transfer:
+                        ExitTransfer::Pending(Pending::Terminate(Termination::Unhandled(failed))),
+                    ..
+                },
+            ..
+        }) = &mut process.frames[index].kind
+        {
+            failed.offer = offer;
+        }
+        Ok(())
     }
 
     /// The exit of an operation at `index` is over, which the end of the body around has left on its

@@ -29,21 +29,25 @@
 //! first, `channels`): the restarts are recorded in an Array before their frames go,
 //! `[cut, name, report, declaration, standard, name, …]` ([`RECORD_CUT`], [`RECORD_ROWS`],
 //! [`offered_restart`]), and travel with the exception ([`Failed::offer`]) to the encoder, which
-//! describes the exception and the offer together (`mt_facilities::offers`). For `#resume` the record
+//! describes the exception and the offer together (`mt_facilities::offers`). The failure of a task
+//! scope's body crosses no boundary, and the exception itself keeps the described offer, as the cause of
+//! the `ScopeFailure` (`Interpreter::keep_lapsed_offer`). For `#resume` the record
 //! holds the kind of the resumption value in the declaration's place. An offer whose record cannot be
 //! allocated is marked with `true`; the failure then says that one was omitted (§27.6.4).
 
+use mt_authority::Resolution;
 use mt_core::layout::{
-    class_object, exception_escape_schema as es, offered_restart, well_known_classes,
+    class_object, exception_escape_schema as es, exception_object, offer_description,
+    offered_restart, well_known_classes,
 };
 use mt_core::{AllocationClass, FaultOperation, InjectionPoint, Oop};
 use mt_heap::{AllocRequest, Heap};
 use mt_process::{Failed, Frame, FrameKind, Marker, NativeKind, Process};
 
-use crate::answer_plans;
-use crate::runtime::{rt_set_slot, rt_slot};
+use crate::runtime::{rt_set_owned_slot, rt_set_slot, rt_slot, small};
+use crate::transactions::{InAttempt, Mode};
 use crate::unwind::{RESTART_DECLARATION, RESTART_NAME, RESTART_REPORT};
-use crate::{Interpreter, Step, VmError};
+use crate::{Interpreter, Step, VmError, answer_plans, local_grants};
 
 /// The most restarts the description of an offer lists; the outermost are left out, and it says so
 /// (§19.12.3, §19.11.9).
@@ -190,6 +194,89 @@ impl Interpreter {
         }
         let kind = rt_slot(heap, schema, es::RESUMPTION)?;
         Ok((kind != self.nil).then_some(kind))
+    }
+
+    /// The failure of a task scope's body keeps the lapsed offer that it made there, for whoever takes
+    /// the scope failure that has it as its cause (§10.8, §19.12.11), or none. An earlier one goes, that
+    /// of a transaction which the exception has left, as at the end of a process, whose description has
+    /// the offer made there or none. An exception that lies in shared storage, or that the process may
+    /// not write any more, stays as it is. Allocates nothing.
+    pub(crate) fn keep_lapsed_offer(
+        &mut self,
+        heap: &mut Heap,
+        process: &mut Process,
+        failed: Failed,
+    ) {
+        let exception = failed.exception;
+        let offer = if failed.offer.is_null() {
+            self.nil
+        } else {
+            failed.offer
+        };
+        // Any object can be what ends a process: a method of its class may name the primitive.
+        let kept = self.lapsed_offer(heap, exception);
+        if kept.is_none_or(|kept| kept == offer)
+            || !self.is_kind_of_global(heap, exception, "Exception")
+        {
+            return;
+        }
+        let access = mt_authority::Access::Write;
+        let writable = local_grants::resolve_object_of(self, heap, process, exception, access);
+        if matches!(
+            writable,
+            Ok(Resolution::Plain | Resolution::ValidateStores(_))
+        ) {
+            // The offer is a completed value, which every owner's storage may hold.
+            let _ = rt_set_owned_slot::<_, mt_heap::ByFlag>(
+                &mut InAttempt::access(&mut process.attempt),
+                &self.authority,
+                heap,
+                exception,
+                exception_object::LAPSED_OFFER,
+                offer,
+            );
+        }
+    }
+
+    /// What the owner-only object `exception` holds as its lapsed offer; `None` for an exception in shared
+    /// storage and for what has no such field.
+    fn lapsed_offer(&self, heap: &Heap, exception: Oop) -> Option<Oop> {
+        let holds = exception.is_reference()
+            && heap.format(exception).holds_oops()
+            && heap.len(exception) > exception_object::LAPSED_OFFER
+            && heap.tag(exception).0 != mt_core::layout::IMAGE_SHARED_TAG;
+        holds.then(|| heap.slot(exception, exception_object::LAPSED_OFFER))
+    }
+
+    /// Whether the lapsed offer that `exception` holds is one that the failure of a task scope's body has
+    /// left there ([`keep_lapsed_offer`](Self::keep_lapsed_offer)), and no part of the exception as a
+    /// boundary has made it: it was made in this process and by no transaction. A new signal of the
+    /// exception has not made it, so the field is cleared where one begins.
+    pub(crate) fn holds_offer_of_a_body(
+        &self,
+        heap: &Heap,
+        process: &Process,
+        exception: Oop,
+    ) -> bool {
+        let Some(offer) = self
+            .lapsed_offer(heap, exception)
+            .filter(|&offer| offer != self.nil)
+        else {
+            return false;
+        };
+        if self.is_instance_of_well_known(heap, offer, well_known_classes::OFFER_DESCRIPTION) {
+            return heap.slot(offer, offer_description::AT_ABORT_BOUNDARY) != self.true_object
+                && heap.slot(offer, offer_description::ORIGIN)
+                    == small(mt_core::Pid(process.pid).as_small());
+        }
+        // The mark that an offer was omitted does not say where. A boundary sets it in the exceptions
+        // that it makes, which are recorded, and in an `IndependentFailure`.
+        self.refuses_resumption(heap, exception).is_none()
+            && !self.is_instance_of_well_known(
+                heap,
+                exception,
+                well_known_classes::INDEPENDENT_FAILURE,
+            )
     }
 
     /// `exception` with the record of `offered`, of the innermost [`RESTART_LIMIT`] where there are

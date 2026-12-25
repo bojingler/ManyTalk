@@ -1087,6 +1087,18 @@ impl Interpreter {
                 }
                 Err(f) => return crate::primitives::fault(self, heap, process, call, f),
             }
+            // §10.8, §19.12.11: what an earlier signal offered in the body of a task scope is not on offer
+            // for this one. The store is that of the context, which the exception has just admitted.
+            if self.holds_offer_of_a_body(heap, process, exception) {
+                let _ = crate::runtime::rt_set_owned_slot::<_, M::Store>(
+                    &mut M::access(&mut process.attempt),
+                    &self.authority,
+                    heap,
+                    exception,
+                    mt_core::layout::exception_object::LAPSED_OFFER,
+                    self.nil,
+                );
+            }
         }
         let cursor = process.frames.len() as u32;
         process.push_native(

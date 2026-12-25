@@ -80,8 +80,7 @@ offer, the lapse. It is called at four places:
     of the default action at the end of a process (`Interpreter::end_signal`). The body fails and nothing
     is reported as unhandled. The `ScopeFailure` is another signal with its own offer point, and so is that
     of every scope around, and an error of a cleanup block on the way.
-  - *The offer that lapses* goes no further than the scope's exit. The `ScopeFailure` holds the exception
-    itself as its cause, and no description is made of that here.
+  - *The offer that lapses* stays with the failure of the body, the cause of the `ScopeFailure` (H.4).
 - An applied entry or an accepted answer makes no unhandled report. A lapse goes on as today.
 
 ### B. The offered restarts
@@ -426,7 +425,8 @@ what the failure carries, costs little.
   description is made again for another recipient (ADR-020's amendment), so is its offer, with a new
   identity.
 - An exception that crosses a further boundary gets the offer made there or none. Its earlier one is
-  not copied (§19.12.11).
+  not copied (§19.12.11). It survives where that exception is the cause of another: the description of a
+  cause holds the lapsed offer that the exception has (§19.11.9; `encode_cause`).
 - **A copy keeps the offer.** §28.2 asks a copy for "the same fields", and `lapsedOffer` is one. It
   describes, so nothing is duplicated that acts.
 - **Omission is explicit** (§27.6.4). If the rows, the summary or the description cannot be made,
@@ -438,6 +438,28 @@ what the failure carries, costs little.
 - **The names of a discarded transaction.** `invokeRestart:` through a failure signals
   `TransactionBoundaryError` for a name that its lapsed offer lists and that no restart of the
   receiver has (§18.5). At a process boundary the text gives no such rule: `RestartSelectionError`.
+
+**H.4 The failure of a scope's body keeps its offer** (§10.8, decided on 2026-12-25). It crosses no
+boundary: the `ScopeFailure` holds the exception itself as its cause, in the same process. So the
+exception's own slot `lapsedOffer` gets the offer, when the scope's exit is over and before the
+`ScopeFailure` is made (`Interpreter::keep_lapsed_offer`). The `ScopeFailure` has none through this. A
+handler outside the scope can make a plan of `failure cause lapsedOffer` and run the work again in a new
+process.
+
+- *Described then.* A declined or abandoned offer has its description. The record of one that nobody was
+  asked about is described at the exit, `#unanswered`, by the encoder. That costs the description of the
+  failure, for an error with restarts on offer, and nothing without. A shortage leaves the mark of an
+  omitted offer.
+- *An earlier offer gives way.* An exception that has left a transaction in the body brings that offer.
+  It gets the one made at the end of the body, or none, as its description does at the end of a process.
+- *A new signal clears it.* The exception can be taken out of the `ScopeFailure` and signalled again, and
+  then the slot would show what an earlier signal had on offer. `begin_signal` clears it, by a store that an
+  abort takes back. It leaves alone what a boundary has put into an exception that it made. The two are told
+  apart by the description, which names this process and no abort boundary
+  (`Interpreter::holds_offer_of_a_body`).
+- *No store into shared storage*, or where the process may not write the exception any more: the offer is
+  lost there.
+- The failure of the scope's own `join` leaves the body as the `ScopeFailure` that it is, and gets nothing.
 
 ### I. Offer channels
 

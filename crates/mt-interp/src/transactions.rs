@@ -2840,7 +2840,7 @@ impl Interpreter {
     /// class test over the superclass chain, which runs no application method — `isKindOf:` and
     /// `isResumable` included —, as `Interpreter::is_error` tests for `Error`. `false` when the
     /// image has no such class.
-    fn is_kind_of_global(&self, heap: &Heap, oop: Oop, name: &str) -> bool {
+    pub(crate) fn is_kind_of_global(&self, heap: &Heap, oop: Oop, name: &str) -> bool {
         let Some(target) = self.global_class(heap, name) else {
             return false;
         };

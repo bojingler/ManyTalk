@@ -192,7 +192,26 @@ ConformanceScopeBodyOfferTest >> testTheFailureOfAJoinHasOneOfferPointInTheBodyA
 				ConformanceScopeBodyOfferTest asking: #inside do: [ scope join ] ] ] ].
 	self
 		assert: { 'ScopeFailure inside outside'. 'ScopeFailure outside' }
-		equals: (self declineAll: task)
+		equals: (self declineAll: task).
+	"'exit must not duplicate it as both a body failure and a second copy of the same child aggregate.'"
+	self
+		assert: #(#ZeroDivide) asArray
+		equals: (task observation awaitOutcome failureDescription causes collect: [ :each | each className ]) asArray
+]
+
+{ #category : #'tests - several signals' }
+ConformanceScopeBodyOfferTest >> testASupervisorThatDeclinedIsAskedAgainForTheScopeFailure [
+	"§10.8: 'with the restarts that are then still live', the one around the scope. An answer to the second offer leaves
+	the failure there."
+	| log task |
+	log := self newLog.
+	self
+		assert: { 'ZeroDivide inside outside'. 'ScopeFailure outside' }
+		equals: (self declineAll: (Task executeSupervised: [ ConformanceScopeBodyOfferTest failingScopeIn: log ])).
+	task := Task executeSupervised: [ ConformanceScopeBodyOfferTest failingScopeIn: log ].
+	(self offerOf: task) decline.
+	(self offerOf: task) answer: #outside.
+	self assert: #outside equals: task value
 ]
 
 { #category : #'tests - several signals' }
@@ -494,4 +513,204 @@ ConformanceScopeBodyOfferTest class >> failHandlingTheScript: aBoolean [
 					e resignalAs: (Warning new messageText: 'instead') ] ] ]
 						on: ScopeFailure
 						do: [ :e | e return: e cause class name asSymbol ]
+]
+
+{ #category : #'tests - the lapsed offer' }
+ConformanceScopeBodyOfferTest class >> offerLeftBy: aBlock [
+	"What the cause of the ScopeFailure that aBlock ends with has as its lapsed offer."
+	^ [ aBlock value. #noFailure ] on: ScopeFailure do: [ :e | e return: e cause lapsedOffer ]
+]
+
+{ #category : #'tests - the lapsed offer' }
+ConformanceScopeBodyOfferTest >> testTheCauseOfTheScopeFailureKeepsTheLapsedOffer [
+	"§10.8: 'The scope failure contains the failure of the body, with its lapsed offer where it made one'. The offer says
+	how it ended (§19.12.11), and it is the one that was pending."
+	| log offer task pending other failure |
+	log := self newLog.
+	offer := ConformanceScopeBodyOfferTest offerLeftBy: [ ConformanceScopeBodyOfferTest failingScopeIn: log ].
+	self assert: #unanswered equals: offer disposition.
+	self assert: #(#inside #outside) asArray equals: (offer restarts collect: [ :each | each name ]) asArray.
+	self assert: #ZeroDivide equals: offer summary className.
+	self assert: 'the body' equals: offer summary messageText.
+	task := Task executeSupervised: [
+		ConformanceScopeBodyOfferTest offerLeftBy: [ ConformanceScopeBodyOfferTest failingScopeIn: log ] ].
+	pending := self offerOf: task.
+	pending decline.
+	self assert: #declined equals: task value disposition.
+	self assert: (task value isSameOfferAs: pending description).
+	"The end of the scope that supervises it closes the channel."
+	other := self newLog.
+	failure := [ TaskScope run: [ :scope |
+			scope forkSupervised: [
+				Processor activeProcess name: 'asking108'.
+				ConformanceStructuredCase
+					logEntry: (ConformanceScopeBodyOfferTest offerLeftBy: [
+						TaskScope run: [ :inner | ConformanceScopeBodyOfferTest asking: #inside do: [ ZeroDivide signal ] ] ]) disposition
+					in: other ].
+			ConformanceOfferEndingTest waitForOfferOf: 'asking108' ].
+		nil ] on: ScopeFailure do: [ :e | e return: e ].
+	self assert: failure isNil.
+	self assert: #(#abandoned) asArray equals: (self entriesOf: other)
+]
+
+{ #category : #'tests - the lapsed offer' }
+ConformanceScopeBodyOfferTest >> testTheOfferBelongsToTheCauseAlone [
+	"§10.8: 'The offer belongs to that entry, beside those of failed children.' The scope failure has none of its own, a
+	child's failure has its own, and a body that had nothing on offer has left none."
+	| failure |
+	failure := [ TaskScope run: [ :scope |
+			| child |
+			child := scope fork: [ ConformanceScopeBodyOfferTest asking: #ofTheChild do: [ KeyNotFound signal ] ].
+			[ child outcome isNil ] whileTrue: [ Processor yield ].
+			ConformanceScopeBodyOfferTest asking: #ofTheBody do: [ ZeroDivide signal ] ] ]
+				on: ScopeFailure
+				do: [ :e | e return: e ].
+	self assert: failure lapsedOffer isNil.
+	self assert: #(#ofTheBody) asArray equals: (failure cause lapsedOffer restarts collect: [ :each | each name ]) asArray.
+	self
+		assert: #(#ofTheChild) asArray
+		equals: (failure failures first lapsedOffer restarts collect: [ :each | each name ]) asArray.
+	{ [ TaskScope run: [ :scope | ZeroDivide signal ] ].
+		[ TaskScope run: [ :scope | [ ZeroDivide signal ] withRestart: #local do: [ nil ] ] ].
+		[ [ TaskScope run: [ :scope | ZeroDivide signal ] ] withRestart: #local do: [ nil ] ] } do: [ :body | | cause |
+			cause := [ body value ] on: ScopeFailure do: [ :e | e return: e cause ].
+			self assert: cause lapsedOffer isNil.
+			self deny: cause isOfferOmitted ]
+]
+
+{ #category : #'tests - the lapsed offer' }
+ConformanceScopeBodyOfferTest >> testTheWorkIsDoneAgainUnderAPlanOfTheLapsedOffer [
+	"§19.12.11, 'Answered re-execution': the handler outside the scope runs the work again in a new process, under a plan
+	made of what the cause had on offer."
+	| log |
+	log := self newLog.
+	self
+		assert: 7
+		equals: ([ ConformanceScopeBodyOfferTest failingScopeIn: log ]
+			on: ScopeFailure
+			do: [ :failure |
+				failure return: ([ ConformanceScopeBodyOfferTest failingScopeIn: log ]
+					futureAnswering: (failure cause lapsedOffer planChoosing: #inside with: { 7 })) value ]).
+	self
+		assert: #(#asked #unwound #asked #unwound #wentOn) asArray
+		equals: (self entriesOf: log)
+]
+
+{ #category : #'tests - the lapsed offer' }
+ConformanceScopeBodyOfferTest >> testARestartAroundTheFailedScopeIsStillLive [
+	"§19.12.11: 'A restart that the owner established outside a failed scope may still be live. A handler of the scope
+	failure chooses it by name through that failure (§5.5.4), not through the lapsed offer.'"
+	| log |
+	log := self newLog.
+	self
+		assert: #outside
+		equals: ([ ConformanceScopeBodyOfferTest failingScopeIn: log ]
+			on: ScopeFailure
+			do: [ :failure | | offer |
+				offer := failure cause lapsedOffer.
+				self assert: (offer includes: #outside).
+				self
+					assert: #OfferStateError
+					equals: (ConformanceStructuredCase faultOf: [ offer answer: #outside ]).
+				self assert: (failure hasRestart: #outside).
+				self deny: (failure hasRestart: #inside).
+				failure invokeRestart: #outside ])
+]
+
+{ #category : #'tests - the lapsed offer' }
+ConformanceScopeBodyOfferTest >> testTheOfferLeavesTheProcessWithTheCause [
+	"§19.11.9: the description of the scope failure describes its cause with the offer. Its own is the offer that the
+	scope failure made. An exception that brings the offer of a transaction as the cause of another keeps it, too."
+	| failure |
+	failure := ([ ConformanceScopeBodyOfferTest asking: #outside do: [
+		TaskScope run: [ :scope | ConformanceScopeBodyOfferTest asking: #inside do: [ ZeroDivide signal ] ] ] ]
+			future awaitOutcome) failureDescription.
+	self assert: #ScopeFailure equals: failure className.
+	self assert: #(#outside) asArray equals: (failure lapsedOffer restarts collect: [ :each | each name ]) asArray.
+	self
+		assert: #(#inside #outside) asArray
+		equals: (failure causes first lapsedOffer restarts collect: [ :each | each name ]) asArray.
+	self assert: #unanswered equals: failure causes first lapsedOffer disposition.
+	{ [ ConformanceScopeBodyOfferTest signalWithACauseFrom: #transaction ] future awaitOutcome failureDescription.
+		[ Transaction atomic: [ ConformanceScopeBodyOfferTest signalWithACauseFrom: #child ] ]
+			on: TransactionFailure
+			do: [ :e | e return: e description ] } do: [ :later |
+				self assert: later lapsedOffer isNil.
+				self
+					assert: #(#ofTheTransaction) asArray
+					equals: (later causes first lapsedOffer restarts collect: [ :each | each name ]) asArray ]
+]
+
+{ #category : #'tests - the lapsed offer' }
+ConformanceScopeBodyOfferTest class >> signalWithACauseFrom: aSymbol [
+	"Signal an exception whose cause has left a transaction, or a closed child of one, where #ofTheTransaction was on
+	offer."
+	| body |
+	body := [ self asking: #ofTheTransaction do: [ ZeroDivide signal ] ].
+	[ aSymbol == #child ifTrue: [ Transaction atomicNested: body ] ifFalse: [ Transaction atomic: body ] ]
+		on: ZeroDivide
+		do: [ :e | ConformanceSchemaless signal: 'later' cause: e ]
+]
+
+{ #category : #'tests - the lapsed offer' }
+ConformanceScopeBodyOfferTest >> testTheOfferOfATransactionGivesWay [
+	"§19.12.11: 'When a failure crosses a further boundary, its description there retains the offer made at that boundary',
+	or none. So it is at the end of a process, and so the failure of a scope's body has the offer that it made there,
+	not the one that it brought out of a transaction."
+	| names |
+	names := [ :offer | offer isNil ifTrue: [ #none ] ifFalse: [ (offer restarts at: 1) name ] ].
+	self
+		assert: #inTheTransaction
+		equals: ([ ConformanceScopeBodyOfferTest failInATransaction: false ]
+			on: ZeroDivide
+			do: [ :e | e return: (names value: e lapsedOffer) ]).
+	{ false -> #none. true -> #inTheBody } do: [ :row | | offering |
+		offering := row key.
+		self
+			assert: row value
+			equals: (names value: (ConformanceScopeBodyOfferTest offerLeftBy: [
+				TaskScope run: [ :scope | ConformanceScopeBodyOfferTest failInATransaction: offering ] ])).
+		self
+			assert: row value
+			equals: (names value: [ ConformanceScopeBodyOfferTest failInATransaction: offering ]
+				future awaitOutcome failureDescription lapsedOffer) ]
+]
+
+{ #category : #'tests - the lapsed offer' }
+ConformanceScopeBodyOfferTest class >> failInATransaction: aBoolean [
+	"An error leaves a transaction where #inTheTransaction was on offer. Around it #inTheBody is, if aBoolean."
+	| failing |
+	failing := [ Transaction atomic: [ self asking: #inTheTransaction do: [ ZeroDivide signal ] ] ].
+	^ aBoolean ifTrue: [ self asking: #inTheBody do: failing ] ifFalse: [ failing value ]
+]
+
+{ #category : #'tests - the lapsed offer' }
+ConformanceScopeBodyOfferTest >> testANewSignalOfTheCauseHasNotMadeItsOffer [
+	"Taken out of the scope failure and signalled again, the exception shows no offer: the one it had belongs to the signal
+	that ended the body. A transaction that is discarded takes the new signal back, and the exception has its offer
+	again. Another scope that it ends leaves the offer made there."
+	| cause failing |
+	failing := [ TaskScope run: [ :scope | ConformanceScopeBodyOfferTest asking: #inside do: [ ZeroDivide signal ] ] ].
+	cause := [ failing value ] on: ScopeFailure do: [ :e | e return: e cause ].
+	self assert: (cause lapsedOffer includes: #inside).
+	[ Transaction atomic: [
+		[ cause signal ] on: ZeroDivide do: [ :e |
+			self assert: e lapsedOffer isNil.
+			KeyNotFound signal ] ] ] on: KeyNotFound do: [ :e | e return: nil ].
+	self assert: (cause lapsedOffer includes: #inside).
+	[ cause signal ] on: ZeroDivide do: [ :e |
+		self assert: cause == e.
+		self assert: e lapsedOffer isNil.
+		e return: nil ].
+	self assert: cause lapsedOffer isNil.
+	[ TaskScope run: [ :scope | ConformanceScopeBodyOfferTest asking: #again do: [ cause signal ] ] ]
+		on: ScopeFailure
+		do: [ :e | e return: nil ].
+	self assert: #(#again) asArray equals: (cause lapsedOffer restarts collect: [ :each | each name ]) asArray.
+	"What a boundary has made keeps its offer, as before."
+	[ Transaction atomic: [ ConformanceScopeBodyOfferTest asking: #inside do: [ ZeroDivide signal ] ] ]
+		on: ZeroDivide
+		do: [ :e | [ e signal ] on: ZeroDivide do: [ :again |
+			self assert: (again lapsedOffer includes: #inside).
+			again return: nil ] ]
 ]

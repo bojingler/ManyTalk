@@ -221,7 +221,20 @@ impl Interpreter {
             AllocationClass::Reporting,
             FaultOperation::OfferPost,
         );
-        let (Ok(()), Some(encode)) = (secured, self.failure_encoder) else {
+        if secured.is_err() {
+            return Ok(None);
+        }
+        self.offer_description(heap, process, failed)
+    }
+
+    /// As [`pending_description`](Self::pending_description), of an offer that nobody is asked about.
+    fn offer_description(
+        &mut self,
+        heap: &mut Heap,
+        process: &mut Process,
+        failed: Failed,
+    ) -> Result<Option<Oop>, VmError> {
+        let Some(encode) = self.failure_encoder else {
             return Ok(None);
         };
         let Some(failure) = encode(self, heap, process, failed, None, false)? else {
@@ -233,6 +246,29 @@ impl Interpreter {
         }
         // The encoder answers a completed value, which nothing changes: hence a copy.
         self.disposed(heap, process, description, None)
+    }
+
+    /// The lapsed offer of `failed`, with which the body of a task scope has failed (§10.8), as the cause
+    /// of the scope failure keeps it: described, and `#unanswered` where nobody was asked. Null where it
+    /// offered nothing.
+    pub(crate) fn offer_lapsed_with_body(
+        &mut self,
+        heap: &mut Heap,
+        process: &mut Process,
+        failed: Failed,
+    ) -> Result<Oop, VmError> {
+        let offer = failed.offer;
+        if offer.is_null()
+            || offer == self.true_object
+            || self.is_instance_of_well_known(heap, offer, w::OFFER_DESCRIPTION)
+        {
+            return Ok(offer);
+        }
+        let Some(description) = self.offer_description(heap, process, failed)? else {
+            return Ok(self.true_object);
+        };
+        let lapsed = self.disposed(heap, process, description, Some("unanswered"))?;
+        Ok(lapsed.unwrap_or(self.true_object))
     }
 
     /// `exception` with the offer of `description`, which has lapsed as `disposition` says. Without

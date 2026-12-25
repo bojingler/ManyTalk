@@ -741,8 +741,9 @@ pub mod exception_object {
     /// under the schema's `causalLimit`.
     pub const CAUSE: usize = 2;
     /// `lapsedOffer`: in a reconstruction, what its description holds in
-    /// [`super::failure_description::LAPSED_OFFER`] (§19.12.11); `nil` in every other exception. Set
-    /// by reconstruction alone (ADR-041 H.3).
+    /// [`super::failure_description::LAPSED_OFFER`] (§19.12.11), and in the cause of a `ScopeFailure`
+    /// what the failure of the body had on offer (§10.8); `nil` in every other exception. Set by
+    /// reconstruction (ADR-041 H.3) and by the exit of a scope whose body has failed (H.4).
     pub const LAPSED_OFFER: usize = 3;
     /// Number of slots of `Exception` itself; those of a subclass follow.
     pub const SLOT_COUNT: usize = 4;
