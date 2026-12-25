@@ -145,6 +145,14 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
   that shared its lock with an earlier one it searched the list of its locks meanwhile: 400,000
   written slots of one Array made that 9.5 billion steps, 1,000,000 made it 92 billion. In 0.9.2 and
   before.
+- **Two large shared objects in one transaction no longer get in each other's way** (ADR-019's
+  amendment on the indexes of a large attempt). From some thousand written slots or cells each on,
+  and depending on the objects' identity hashes, an access to the one could walk over all that the
+  transaction had written to the other. The transaction got slow, and a single access could hold up
+  a collection and with it every process. The commit did the same with everything locked. With two
+  `SharedStorage`s of 15,000 cells each, others that used one of these cells meanwhile got
+  `SubscriptOutOfBounds` for a valid index, or `BoundaryViolation` for a value that may be stored.
+  In 0.9.2 and before.
 
 ### Known limits
 

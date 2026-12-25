@@ -4383,8 +4383,9 @@ times kept 72 028 entries; an extension and the commit validated each). Since sl
   load; the way is the product's top six bits, an index's home slot the bits below them (the
   review of the slice: the top bits gave every key of a way one home). Neighbouring units and
   units 64 apart never share a way. `orecs::mix` is unchanged — it keys the stripes (D.1), the
-  redo buffer's index and the retained reads —, so which locations share an orec, and the false
-  conflicts that follow from it, do not move.
+  redo buffer's index and the retained reads (these two up to 8 192 slots, since the amendment
+  "the indexes of a large attempt spread their entries") —, so which locations share an orec, and
+  the false conflicts that follow from it, do not move.
 - **The filter stays in front, an exact index behind it.** A re-read whose way names its entry
   costs one compare, as before. While no entry since the floor has lost its way to another, a miss
   proves the entry new, so a small set without a collision takes nothing more — no index is
@@ -5037,13 +5038,14 @@ inline orec's version alone. Level 0's release (ADR-028 D.3) shares step 1. Its 
 still searches the segment's writes for each read of a cell or a binding that the segment wrote; a
 chain has 4 096 log entries at most.
 
-*What stays.* Step 3 looks up the redo entry of each cell and binding that the transaction read and
-also wrote, with everything locked. The redo log's index places a location at `mix(hash, unit)` and
-probes linearly from there, so the entries of one large storage form one run. When the runs of two
-storages meet, which depends on their identity hashes, a look for an entry of the one can walk over
-the entries of the other. For two storages of n cells each, all of them read and written, that is
-up to about n² steps. The slots of ordinary objects are not looked up there while they are locked,
-only by the transaction's own reads and writes before the commit.
+*What stayed*, until the amendment "the indexes of a large attempt spread their entries". Step 3
+looks up the redo entry of each cell and binding that the transaction read and also wrote, with
+everything locked. The redo log's index places a location at `mix(hash, unit)` and probes linearly
+from there, so the entries of one large storage form one run. When the runs of two storages meet,
+which depends on their identity hashes, a look for an entry of the one can walk over the entries of
+the other. For two storages of n cells each, all of them read and written, that is up to about n²
+steps. The slots of ordinary objects are not looked up there while they are locked, only by the
+transaction's own reads and writes before the commit.
 
 The search also found a stripe that carried the commit's age without its lock, which would be a
 corrupt word. Debug builds check that after the sort, for every entry
@@ -5053,3 +5055,56 @@ corrupt word. Debug builds check that after the sort, for every entry
 
 Tests: `locations_that_share_a_stripe_are_locked_once_and_a_colliding_write_is_a_false_conflict`
 and `many_writes_over_few_stripes_lock_each_once_and_validate_their_reads` in `mt-authority`.
+
+## Amendment (the indexes of a large attempt spread their entries, 2026-12-25)
+
+The index of an attempt's redo log (D.4, M) is open addressing with linear probing. An entry's home
+was `mix(hash, unit)`, which adds the unit after the product, so the entries of one large object
+took consecutive slots, one run. That is no harm while the object is alone. When the home of a
+second large object fell into the run, each of its entries walked to the end: at every search, at
+its insertion, and again for all of them when the index grew. Two objects of n written slots or
+cells each, whose homes lie g slots apart, took about n · (n − g) steps for one round of searches.
+Whether they meet is up to their identity hashes; of eight objects with 65 536 written cells each,
+two always do.
+
+Where it was paid:
+
+- in the body, at each read and write of a shared location: a search, and for a new entry the
+  insertion;
+- when the index grows: all entries again, inside the one access that made it grow, so that no
+  cancellation and no stop of the world came through until it was done;
+- in a commit's validation, for each cell and binding that was read and written, with everything
+  locked (the amendment before): others used up the wait of D.6 and got an error;
+- in a family's retained reads (ADR-020 D.4), whose index has the same homes but for the version,
+  when a member that read two such objects joins them, under the family's delta lock.
+
+**In an index of more than 8 192 slots the home is the read set's** (`tm::read_key`,
+`tm::index_home`): the key is `((hash << 20) ^ unit) · φ2⁶⁴`, and the home is taken from its bits
+below the top six. The entries of consecutive units lie all over the index, and two objects have no
+long runs that could meet. A few strides between the units still make runs, as in the read set: of
+5 000 units of one object, every 207th or every 1 449th one, a search walked over some 240 to 440
+entries in a model.
+
+**Up to 8 192 slots, that is 4 096 entries, it is `mix` as before.** Neighbouring slots of an
+object have neighbouring entries there, which a small transaction may profit from; what it would
+lose has not been measured. Two objects that meet there completely cost some 4 million steps in a
+round at most. The bound is also the longest index that an attempt leaves to the next
+(`RedoBuffer::clear`, `KEPT_ENTRIES`), so a small attempt never finds a longer one. An attempt that
+has been large keeps the longer index until it ends, also after a layer's discard.
+
+*Where the length changes.* The rule depends on the index's length alone (`tm::redo_home`,
+`tm::retained_home`), and an index gets another length in four places: `reindex`, at growth and at
+a thaw, `try_reserve`, which calls it, `clear`, which drops the index of an empty log, and the
+growth of the retained reads. The first two and the last enter all entries anew. A layer's discard
+and merge and a frozen form leave the length as it is.
+
+The version is no part of the long home of a retained read, as it is none of a read set's. Two
+versions of one orec never stand among the retained reads together: a contribution joins only after
+`validate_contribution`, which finds the older of the two stale. And each probe compares the whole
+entry.
+
+*Layout.* None changes: these indexes are no part of an image, and they hold entry numbers as
+before.
+
+Tests: `the_entries_of_two_large_objects_do_not_meet_in_the_index` and
+`an_index_changes_its_homes_with_its_length_and_loses_no_entry` in `mt-authority`.
