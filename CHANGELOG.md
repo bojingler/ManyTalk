@@ -7,11 +7,63 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
 
 ## [Unreleased]
 
-### TESSERA (branch)
+### TESSERA: remote objects
 
-- TESSERA's changes — the extension's and those under ManyTalk's hood — are recorded by milestone in
-  [tessera/CHANGELOG.md](tessera/CHANGELOG.md); at the merge with `main` the hood's entries come
-  here.
+- **Persistent objects that live in one place and are used from many: TESSERA**
+  ([tessera/README.md](tessera/README.md); the [specification](spec/TESSERA_foundation_specification.md),
+  version 1.6). Objects are grouped into homes. Each home has one serial history, which a replicated log
+  keeps on three machines. A request runs at most once under its key, whatever is lost or tried again, and
+  an answer says honestly what is known. Phases 0a to 0c are claimed in three
+  [conformance reports](tessera/docs/conformance-0b.md), under a [profile](tessera/docs/profile.md) that
+  states every difference from the specification. Machines prove who they are, and everything between them
+  goes over TLS 1.3 with keys that stand up to quantum computers.
+- **It is an application project in this repository**, `tessera/`, built over the kernel with `--project`.
+  A kernel image holds none of its classes. Its own [changelog](tessera/CHANGELOG.md) tells how it came
+  about, its [roadmap](tessera/ROADMAP.md) what is left, and its pages for developers begin with the
+  [guide](tessera/docs/guide.md). A Claude Code plugin of its own, `tessera`, stands beside `manytalk`.
+
+What it needed under the hood is part of ManyTalk (the design record
+[ADR-T01](docs/adr/ADR-T01-tessera-remote-objects.md), whose table F names each item):
+
+- **`RemoteObject`, a third root under `Object`** beside `ValueObject` and `IdentityObject` (§1; H1). Its
+  instances are identity objects of their home. Anywhere else a remote object is a *stand-in*: a small
+  immutable object of the same class that knows the object's identity and goes to any process, as an
+  `ActorReference` does. A stand-in answers a few messages itself (`class`, `isNil`, `printString`, `hash`,
+  `==` and their kin), and every other one goes to its class as `remoteForward:arguments:to:`. Runtime
+  layout 15; images have to be built anew.
+- **`deepCopy` where remote objects are reached** (T53 to T57; D174, D180). A stand-in's `deepCopy` and
+  `level1Copy` go to its class. A local deep copy that meets a stand-in copies a deeply immutable remote
+  object in and refuses another with `DeepCopyRefused`, which says why and whether to try again;
+  `deepCopyIfRefused:` answers a block instead. A graph without stand-ins is copied as before.
+- **Transactions tell what they did, and take a limit.** `Transaction writtenObjects` answers the objects
+  that the running attempt has written (H2), and `recordReads` with `readObjects` those that it has read
+  (H14). `stepLimit:during:` ends a transaction that takes more steps than it may, with a
+  `TransactionFailure` whose reason is `#stepLimit` (H3); the holder of a key can pause such a limit and
+  charge it (`stepLimit:key:during:`, `uncounted:key:`, `chargeSteps:key:`).
+- **Blocks that can travel** (H10). `BlockClosure >> cleanParts` takes a block apart that depends on nothing
+  but the values it has captured, and `CompiledMethod >> cleanBlockAt:copying:` makes an equal one,
+  also in another actor.
+- **Bytes.** `Float >> ieeeBytes` and `Float class >> fromIeeeBytes:` (H9); `Sha384 class >> digest:` and
+  `hexDigest:` (H6); `ByteBuffer >> replaceFrom:to:with:startingAt:` and `ByteArray >> copyFrom:to:` in one
+  step: a mebibyte takes less than a millisecond, where the loops took 0.5 and 2.2 seconds (H11).
+- **`manytalk run` for programs that stay up** (H12; [docs/cli.md](docs/cli.md#a-long-running-process)).
+  `--no-step-limit` lets an evaluation run until it answers or is stopped, and `--build-dir` gives each
+  process an image file of its own.
+- **Files of its own for a process** (H5): `run --data-dir <dir>` grants one directory, and `SystemData`
+  appends with sync, reads ranges, lists, replaces and truncates in it. One process holds a directory at a
+  time, and no link leads out of it.
+- **Connections out, and to other machines** (H4, H7, H8; ADR-008). `NetSocket class >>
+  connectToPort:timeoutMillis:` reaches the ports that `run --connect` names. `--listen` and `--connect`
+  take literal addresses beyond loopback too, and nothing passes there before the connection is
+  secured. One wait serves up to 1,200 connections (`readyAmong:timeoutMillis:`). `serve` and `mcp`
+  stay on loopback.
+- **Signatures and TLS** (H8; ADR-007). `SystemTrust` signs and checks with ML-DSA-65 beside Ed25519, and
+  with SLH-DSA; `NetSocket >> secureAs:` carries a connection over TLS 1.3 with a hybrid exchange of keys.
+  Private keys are files that `run --keys-dir` and `--secrets-dir` grant, and an image names them without
+  seeing them. This brings the first third-party crates into the shipped program, all in pure Rust and in
+  the crate `mt-trust` alone; [THIRD-PARTY-NOTICES.txt](THIRD-PARTY-NOTICES.txt) lists them.
+- **`SystemClock class >> continuousMicros`** (H13): microseconds since the machine's start on a clock that
+  goes on while it sleeps.
 
 ### Added
 
