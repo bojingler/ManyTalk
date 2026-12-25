@@ -2150,8 +2150,8 @@ CHANGELOG line and the roadmap's progress.
   and cannot be resumed; code that caught the original class outside keeps working for typed
   schemas. A `Warning` or `Notification` unhandled inside leaves the transaction running — its
   default action runs there, a warning's text printed at the commit — and outer handlers see it
-  only when a handler inside forwards it with `pass`, `outer` or `signal`, which aborts the
-  transaction. A forwarded subclass without its own schema arrives as a `TransactionFailure`,
+  only when a handler inside forwards it with `pass` or `outer` (until 0.9.3 also with `signal`,
+  which raises it anew inside since 0.10.0, §18.1), which aborts the transaction. A forwarded subclass without its own schema arrives as a `TransactionFailure`,
   which answers nil unhandled. `outer` and `pass` of an exception handled below the attempt are
   refused inside it.
 - Inside a transaction every effect without a transactional variant is refused before effect, the
@@ -2428,7 +2428,7 @@ accessors (L.6).
      accepts does not cross: its default action runs at the signal point within the
      transaction. A handler within the transaction may forward the exception it handles with
      `pass`, `outer` or `signal`, and a forwarded exception crosses under §18.2. Every other
-     exception crosses.
+     exception crosses. (0.10.0 takes `signal` out: it is a new signal inside the transaction.)
    - §34.3 gains F-34.3-229 and F-34.3-230, both at stage 5, which now has 39 rows.
    - The assessment's refinement holds: a new exception signalled inside a handler block is not
      forwarded.
