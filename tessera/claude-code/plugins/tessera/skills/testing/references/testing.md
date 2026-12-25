@@ -667,6 +667,10 @@ is missed. The keys of a channel are in no file; the search cannot know them.
 With `TESSERA_KEEP_LINES` set to a directory, a case that ends well keeps what each process wrote
 there, each line behind the seconds since the tests began.
 
+**On Linux** a login often allows 1,024 open files. On a machine with many processors `cargo test` runs
+all the cases of a program at once, and `tessera_relay` then needs more: processes and relays end with
+"Too many open files". `ulimit -Sn "$(ulimit -Hn)"` before the run raises it for that shell alone.
+
 ## What to assert
 
 - A retry under the same key answers the **same receipt** (§1.4), wherever it is sent.

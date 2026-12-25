@@ -461,7 +461,7 @@ TesseraProfile class >> revocationsBound [
 
 { #category : #identity }
 TesseraProfile class >> channelProfile [
-	"The profile version a secure channel's context names (R9.4, CHCTX; Appendix A.1: a profile version of its own needs an edition that names it), as ASCII: the port's MT-P0-1 at version 6, which milestone TM7 publishes, with the port's edition MT-3 (tessera/docs/edition.md, section 6). Two sides that name different versions have different bindings and open no channel."
+	"The profile version a secure channel's context names (R9.4, CHCTX; Appendix A.1: a profile version of its own needs an edition that names it), as ASCII: the port's MT-P0-1 at version 6, which milestone TM7 published on 2026-12-25, with the port's edition MT-3 (tessera/docs/edition.md, section 6). Two sides that name different versions have different bindings and open no channel."
 	^ 'MT-P0-1-v6'
 ]
 

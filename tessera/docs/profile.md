@@ -1,30 +1,42 @@
-# The port's execution profile, MT-P0-1 (version 5)
+# The port's execution profile, MT-P0-1 (version 6)
 
 TESSERA asks an implementation to publish a versioned execution profile before it runs Phase 0
-(§1.3). This is the port's: `P0-default-22`'s sizing (Appendix A) with every difference the port
-makes, and a reproducibility part of edition 16 with the port's own edition beside it. The values
+(§1.3). This is the port's: `P0-default-23`'s sizing (Appendix A) with every difference the port
+makes, and a reproducibility part of edition 17 with the port's own edition beside it. The values
 in force are `TesseraProfile`'s, one method each, named after Appendix A's row. A value changes
 only by a new version of this profile, never in place (§0.5). Version 1 was Phase 0a's; version 2
 is Phase 0b's; version 3 enables the dependency set of TESSERA v1.6; version 4 adds the copies of
-remote objects; version 5 is Phase 0c's. Each says below what it changes.
+remote objects; version 5 is Phase 0c's; version 6 is Phase 0's trust layer. Each says below what
+it changes.
 
 | | |
 |---|---|
-| Profile | MT-P0-1, version 5, of 2026-12-17 (milestone TM6, Phase 0c); version 4 of 2026-12-08 (the copy of remote objects, T53 to T57); version 3 of 2026-12-06 (TESSERA v1.6's slice 5q); version 2 of 2026-12-05 (milestone TM5) was Phase 0b's, version 1 of 2026-12-03 (milestone TM4) Phase 0a's |
-| Sizing part | Appendix A's `P0-default-22`, with the differences below |
-| Reproducibility part | edition 16 (Appendix A.1) without `TIS-1`, and the port's edition MT-2 ([edition.md](edition.md); MT-1 until version 3) |
-| Trust suite | TS-0, the open stub suite: it checks structure and identities and signs nothing (differences 18 and 25) |
+| Profile | MT-P0-1, version 6, of 2026-12-25 (milestone TM7, Phase 0's trust layer); version 5 of 2026-12-17 (milestone TM6, Phase 0c); version 4 of 2026-12-08 (the copy of remote objects, T53 to T57); version 3 of 2026-12-06 (TESSERA v1.6's slice 5q); version 2 of 2026-12-05 (milestone TM5) was Phase 0b's, version 1 of 2026-12-03 (milestone TM4) Phase 0a's |
+| Sizing part | Appendix A's `P0-default-23`, with the differences below (`P0-default-22` until version 5) |
+| Reproducibility part | edition 17 (Appendix A.1) without `TIS-1`, and the port's edition MT-3 ([edition.md](edition.md)); edition 16 until version 5, with MT-2, and MT-1 until version 3 |
+| Trust suite | TS-1 between processes. The simulated world, whose histories the checker judges, runs under TS-0, the port's open stub suite, which checks structure and identities and signs nothing (difference 34) |
 | Fault budget | one voter domain of each group of three voters (one group; two in one gate configuration, below); the identity authority's, for an outage longer than the leases a quorum holds (§6.4.3) |
 
-## Version 6, in preparation
+## What version 6 changes
 
-Version 6 is Phase 0's trust layer and comes with milestone TM7; until it is published, version 5
-is in force. What is fixed of it already is its name in the context of a secure channel,
-`MT-P0-1-v6`, with the port's edition MT-3 ([edition.md](edition.md), section 6), so that peers can
-be written against it, and that it stands on `P0-default-23` with edition 17, whose files are in
-`spec/` under the hashes that Appendix A.1 names. What the branch runs is ahead of version 5 in this: the processes of a
-deployment already use TS-1 and speak over channels alone ([deploying.md](deploying.md)); the
-simulated world, whose recorded histories the checker judges, keeps TS-0.
+Version 6 enables Phase 0's trust layer (§6.5; milestone TM7) and changes no value that version 5
+published. It stands on `P0-default-23` with edition 17. Of what the port uses, edition 17 changes
+the bytes of the initiator's channel proof alone, which no earlier version used; the port's edition
+becomes MT-3, which adds the context of a secure channel, naming this version `MT-P0-1-v6`, and the
+value kind of an array literal (T74), and changes no byte of MT-2.
+
+- **The suite TS-1** between processes: X25519MLKEM768 for the exchange of keys, ML-DSA-65 with
+  Ed25519 for every signature but the trust root's, SLH-DSA-SHA2-192s for that, AES-256-GCM and
+  SHA-384, from crates in pure Rust that every `manytalk` holds (decisions T67 and T68).
+- **Every connection between processes is a secure channel** (§6.5.4). A machine without a
+  credential that stands opens none and accepts none.
+- **Enrollment, renewal, key rotation, revocation and the floor** (§6.5.3). Revocation and key
+  rotation are the acts of §6.3's list that are enabled, as under `P0-default-23`, by the decision
+  of the specification's owner that §0.5 records.
+- **Several machines** (decision T70): difference 6 ends.
+
+Differences 18 and 25, the trust layer's parts of 0a and 0b, give way to what is left of them;
+differences 32 to 34 are new.
 
 ## What version 5 changes
 
@@ -90,6 +102,17 @@ Differences 24 to 27 are new, and the gate runs report the scales of
 TM5's cases and one configuration of two groups (below).
 
 ## The reproducibility part
+
+Version 6's:
+
+| Artifact | File | SHA-384 |
+|---|---|---|
+| Edition 17: `TCE-1`, the encodings, the vectors (`TIS-1` not used) | `spec/TESSERA-A1-edition-17.md` | `59afa4d2f6f0b84bd321a06fdf89536ae6ab41ae4d93eb0cf83659d5fcbe7b43eb804e7a0cccd437ad8151e674784cf9` |
+| Edition 17's vectors, for machines | `spec/TESSERA-A1-edition-17-vectors.json` | `a17729f5c80456f63ba69ba5f40a3932d617199a7b55ed601f7cbad1578404e8e2414462b058467c6dff2d63f19c28d6` |
+| Edition 17's reference program | `spec/tessera_a1_edition17_reference.py` | `49d2940d1e169a77915497943c1ae51cc8a9caa1c6f232cab667f7dd75be93a450a87158c874b7867f987fac1428bd43` |
+| The port's edition MT-3 | `tessera/docs/edition.md` | named in the conformance report of the run that uses it |
+
+Version 5's:
 
 | Artifact | File | SHA-384 |
 |---|---|---|
@@ -207,9 +230,51 @@ assumed within ε = 0.01 of real time (`leaseEpsilon`).
 **Inclusion.** A committed transition is included in a qualifying manifest within the inclusion
 lag bound, 1 hour; a manifest qualifies once verified copies of its checkpoint are on two voters.
 
-**Trust.** TS-0 and no secure channels, enrollment or rotation (difference 18): §6.5's suite,
-channel protocols, rotation period, order check interval, floor bound, rekey limits and channel
-counts come with milestone TM7.
+**Trust** (§6.5; TM7). Appendix A's values:
+
+| | Value | Where |
+|---|---|---|
+| Rotation period of the credential epoch | 30 days | `credentialRotationMicros` |
+| The floor | one period behind the epoch; three epochs stand at most | – |
+| Revocations that a floor lists | 1,024; past half of them the epoch comes early | `revocationsBound` |
+| Order check interval | 10 minutes | `orderCheckIntervalMicros` |
+| An opening message, a request, an answer | 131,072 bytes | `openingBound` |
+| Opening deadline | 10 seconds | `openingDeadlineMicros` |
+| Pending connections of a machine | 64 | `pendingConnectionsBound` |
+| Channels with callers; with others | 1,024; 32 | `callerChannelsBound`, `otherChannelsBound` |
+| Rekey | every hour, and every 2^24 records | `rekeyIntervalMicros`; the carrier |
+| Unsent bytes of a channel | 1 MiB, then nothing more is read from it; after 10 seconds without progress it ends | `TesseraChannelLink crowdedBytes`, `stallMicros` |
+| Identity and roles of a machine, encoded together | 4,096 bytes, so that every opening fits its bound | `machineBound` |
+
+Measured under TS-1 with a full floor and every name at its bound (`TesseraTrustSizesTest`): an
+opening has 95,012 bytes, the identity authority's own as many, the answer to an enrollment 104,739.
+
+The port's own values, for what Appendix A leaves open:
+
+| | Value |
+|---|---|
+| Bytes that wait for one peer | 32 MiB, then the channel ends: a last stop behind the unsent bound |
+| Messages between replicas are left out | while 1 MiB waits; their sender repeats them |
+| Sessions issued to one caller in any minute | 600, until the deployment states its own (§1.5; `TesseraTrustSetup sessionRate:`) |
+| Openings judged in one pass of a loop | 4 |
+| A channel under a credential that was replaced since | is opened again at once, and after 1 second where that fails |
+| Connecting again to a voter | 250 ms after the last attempt; at once where the channel stood for longer |
+| The name of a machine | 1 to 100 letters, digits, dots, hyphens and underscores, since files are named after it |
+| Certifications that a home remembers to have verified | 4,096, then all are forgotten; each costs one verification more (`verifiedBound`) |
+| A machine counts as in reach of the issuer | while it stays on its channel, and for 10 seconds after that ended |
+| An act of an operator, or a key rotation, that raises the floor | waits for the machines in reach, for the opening deadline at most (§6.5.3, 'The size of a floor statement') |
+| A sign of life, where a message came and its answer is not ready | after 1 to 2 seconds, four bytes, from the side that accepted the channel |
+| A channel is given up by the side that made it | 10 seconds after a message to which nothing at all came |
+| A channel is closed by the side that accepted it, where its maker says nothing | after 10 minutes, a caller's at a node; after 30 minutes at the identity authority and the journal |
+
+**Leaders and voters** (§2.1; TM7's slices 7m to 7z). The port's own, beside Raft's timing: a leader
+without an answer from a majority steps down after 41 heartbeats, about 4 seconds. One without a
+live lease pauses, and steps down after the shortest election timeout, 2 seconds. A voter whose
+election timeout passes asks first whether a majority would vote for it, and raises its term only
+then. A voter that lacks entries gets them in batches of 8, one on its way at a time; an entry goes
+again where its peer refuses the heartbeat after it. A checkpoint goes again where it is known not
+to have arrived, and otherwise after 328 heartbeats, about 33 seconds, then after twice as long, up
+to eight times that.
 
 **Fencing** (§6.4.3). Mechanisms 2 and 3 are recorded for the lineage when it is created; restore
 activation is disabled. Under mechanism 3: leases of 60 minutes (a run across processes uses 20
@@ -229,9 +294,8 @@ record is ADR-T01 (its section G, and the notes of each milestone).
 3. **Turn work** counts ManyTalk's interpreter steps, not `TIS-1`'s bytecodes: a primitive is one
    step whatever its length, a wait costs none, the step counts of the two executors differ. The
    home's own work for §1.1.3's primitives and an outbox instruction is charged by edition 16's
-   column, through a pause and a charge of the step limit (T47). Until the security layer,
-   reflection on the home's own activations can find the turn's key and lift its limit
-   (ADR-019 B.12's known limit).
+   column, through a pause and a charge of the step limit (T47). Reflection on the home's own
+   activations can find the turn's key and lift its limit (ADR-019 B.12's known limit).
 4. **Dependencies.** Since version 3 a turn's dependency set (§1.3 L579) is the own home's
    published objects whose contents its evaluation read, as the kernel records them
    (`Transaction recordReads`, `readObjects`; hood item H14), or that it stored into
@@ -245,8 +309,10 @@ record is ADR-T01 (its section G, and the notes of each milestone).
    declared, and an entry recorded the expected versions of the objects it changed alone.
 5. **Determinism** is bounded, not enforced: every effect is refused inside the turn, while
    diagnostics and shared mutable state stay readable.
-6. **Loopback only** until the security layer: a group's three voters are three processes on one
-   machine, or three voters simulated in one image.
+6. **Loopback only** until version 5. No longer a difference since version 6 (decision T70): the
+   processes of a deployment run on one machine or on several, and each is granted the addresses
+   at which it listens and to which it connects when it starts (`--listen`, `--connect`). Beyond
+   loopback a connection carries nothing before TLS 1.3 secures it. The entry keeps its number.
 7. **One code base an image:** the homes of one image run one manifest.
 8. **Hashes per image:** a hashed collection is encoded by its contents and rebuilt on each
    replica; its iteration order is no part of a home's state.
@@ -267,9 +333,10 @@ record is ADR-T01 (its section G, and the notes of each milestone).
     identity yet.
 16. On a simulated group a leader receives a delivery between its home's turns.
 17. **One recovery lineage:** a stale read names lineage 1; restoration is not built.
-18. **The trust layer's part of 0a is not built** (T38): TS-0 signs nothing; no secure channels;
-    the issuer's credential and floor are TS-0 records the identity authority makes at
-    initialization.
+18. **Private keys are files** (version 6; decision T69), unencrypted, in a directory that its owner
+   alone may read; no hardware module holds one. Until version 5 this entry was the trust layer's
+   part of 0a, which TM7 built. The cryptographic modules are crates in pure Rust without a
+   certificate, and their side channels were not examined.
 19. **`CodeControl` and resident code are not built** (T38): a home's manifest identity is the
     digest of its deployment's name, every node running one corpus.
 20. **Leases across processes** last 20 seconds, with a margin of 10 seconds and Δ_guard of
@@ -287,12 +354,10 @@ record is ADR-T01 (its section G, and the notes of each milestone).
     at the binding bound declares at 22 bytes each, and §2.3's "The OIDs that an attempt declares
     always fit" would fail. A request crosses actors as an object and is never encoded, so `k` is
     the port's accounting (TM5's slice 5e5b).
-25. **The trust layer's part of 0b is not built** (T38): no enrollment, renewal, key rotation,
-    revocation, exclusion or re-attestation, and no floor statement after the first. A supplier's
-    statement and an observation answer are TS-0 records under the supplier machine's credential,
-    which signs nothing; a rise of the floor is the stub suite refusing a signer from a point on
-    (TM5's slice 5g). Across processes a node builds its machine credential from the deployment's
-    facts, as the identity authority would issue it, in place of enrolling (TM5's slice 5i2).
+25. **No change of the suite or of the trust root** is built (version 6): there is one suite, and
+   §7.10's case of such a change is not claimed. No lineage is restored, so no manifest is
+   activated under the trust layer either. Until version 5 this entry was the trust layer's part
+   of 0b, which TM7 built.
 26. **Across processes every home of a deployment is in one group** (T52): a node runs a replica
     of each, and a stager is supplied by its node's own replica of the other home, which is a
     replica of the same group. Fetches between groups, and between the replicas of a group on
@@ -307,7 +372,8 @@ record is ADR-T01 (its section G, and the notes of each milestone).
    deeply immutable objects of other homes as staging does, unlogged. A mutable object of
    another home is refused, since no read joins homes (§1.1.2 item 3). In one image the fetched
    members are checked against their bundle's digests and immutable flags; the caller holds no
-   floor, so no statement is verified (difference 18's stub suite signs none).
+   floor, so no statement is verified. A copy is made in the image that holds the homes alone; a
+   caller in another process has no route for one.
 29. **The dispatcher** (version 5; TM6's slices 6h and 6k2). TESSERA leaves the form of a
    leader's calls to the journal and the recipient open; the port's leader keeps at most one call
    outstanding an effect, under a token its port answers once, and takes `unavailable`, `lost`
@@ -342,6 +408,17 @@ record is ADR-T01 (its section G, and the notes of each milestone).
    request this certification at the interval the profile sets". The port's leader asks at its
    election, ready or not, and again at the interval while it leads; it becomes ready only to
    commit a range the answer certifies (`TesseraHome askForCertificationAtElection`).
+
+32. **A supplier always signs its statement** (version 6; §6.5.5). The text lets a supplier's
+   assertion about an object that it serves rest on its own channel; the port asks for the
+   signature every time, which refuses more, so §7.10's acceptance of an unsigned one is not
+   claimed.
+33. **A machine keeps every floor statement that it met** (version 6), in its trust journal, where
+   the text needs the newest alone. It decides by the newest.
+34. **The simulated world runs under TS-0** (version 6), and so do the histories that the checker
+   judges: they rest on §7.8's assumption that every message has its true sender. Under TS-1 run
+   the cases between processes and between machines, the exchange of two independent peers, and the
+   suite's own tests.
 
 ## Gate runs
 
@@ -419,3 +496,12 @@ slice 6n runs apart from the suites (2026-12-18; `TesseraChurnStepsTest`'s gate 
 64 units, certification every 120 s and past 3 sessions, `T_session` 4,000 s, an outbox quota of
 1,000 bytes, Raft's elections after 0.5 to 1 s and heartbeats every 0.2 s), and L2533's late commit
 across a change of leader, which slice 6n runs (2026-12-17).
+
+The trust layer's runs (version 6; milestone TM7) scale these. The **rotation period** of 30 days:
+60 seconds, Appendix A's least for a gate run, in `three_rotation_periods_without_an_operator` under
+`TESSERA_LONG=1`. A check runs that case at 12 seconds, and `TesseraRisingNodeLoopTest` has 1.5
+seconds; both are tests of the mechanism and no gate runs. The **revocations of a floor**, 1,024: 2
+in `the_floor_rises_under_load` and 4 in `keys_rotate_under_load`, and 2 or 4 in the cases of one
+process that fill the list. The **channels with callers**, 1,024: 2 in `TesseraCallerPoolTest`. The
+**leases** of 60 minutes: 20 seconds between processes, and 4 seconds in one process. No run between processes scales
+the opening bound, the opening deadline, the pending connections or the order check interval.

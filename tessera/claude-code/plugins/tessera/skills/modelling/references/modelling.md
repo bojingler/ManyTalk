@@ -18,7 +18,7 @@ three kinds (`TesseraObjectCodec`, ADR-T01 E.5):
 |---|---|---|---|
 | **Residents** | instances of your subclasses of `TesseraObject` | each has an OID of the home, its identity for ever (§1.1.1, §1.1.2) | a stand-in (below) |
 | **The kernel's collections** | `OrderedCollection`, `Array`, `Set`, `Dictionary`, `ByteBuffer`, exactly these classes and not their subclasses | each is an object of its own with an OID of the home, encoded by its contents (decision T16) | never: the home's own |
-| **Values** | `nil`, `true`, `false`, an `Integer` of magnitude below 2^4096, a `Float`, a `Character`, a `String`, a `Symbol`, a `ByteArray`, and a stand-in of another home's object | held by value; a stand-in held in a field is a bare OID (§1.1.1) | copied |
+| **Values** | `nil`, `true`, `false`, an `Integer` of magnitude below 2^4096, a `Float`, a `Character`, a `String`, a `Symbol`, a `ByteArray`, an array literal such as `#(1 2)`, and a stand-in of another home's object | held by value; a stand-in held in a field is a bare OID (§1.1.1) | copied |
 
 Anything else in a field when the turn ends — a block, an instance of an ordinary class, a
 `Fraction`, an instance of a declared value class — cannot be persisted: the request is recorded
@@ -92,10 +92,12 @@ replicas keep it (§1.2, §2.2).
 
 A request's arguments, its result and its outbox instructions are values or live references
 (§1.1.4, edition 17 R2, decision T16). An `Array` of them crosses as a tuple, which arrives
-read-only. A `Dictionary`, an `OrderedCollection` or a `Set` does not cross: a turn that answers
+read-only. An array literal crosses as itself; the two are never equal, whatever they hold
+(array literals (`docs/programming-model/array-literals.md`)), so compare an answer that is an
+`Array` with `{ 1. 2 }` or `#(1 2) asArray`. A `Dictionary`, an `OrderedCollection` or a `Set` does not cross: a turn that answers
 one is recorded as rejected (`#resultNotAValue`). Answer an `Array` instead, sorted where order
 matters, or a tuple of pairs. An instruction is a tuple too, built by a class-side method (the
-example's `TesseraShipOrder for:` answers `#(#shipOrder anOrderId)`).
+example's `TesseraShipOrder for:` answers `{ #shipOrder. anOrderId }`).
 
 The encoding has no form yet for a `Fraction`, a declared value class, or a collection other than
 a tuple (`TesseraValues`); the port's edition adds data types as they are needed (decision T6).

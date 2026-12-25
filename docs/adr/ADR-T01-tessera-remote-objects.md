@@ -7102,3 +7102,18 @@ Main's 811aee640 holds the revision of the Foundation that 0.10.0 brings. What i
   stand-in reaches its home. An `ActorReference` is refused there for the same reason.
 - **Compiled code inside a transaction** forwards a stand-in's message in the transaction's mode, as the
   interpreter does; it had used the plain one.
+
+## Implementation notes of slice 7z, TM7's close-out (2026-12-25)
+
+- **The profile's version 6 is published**, with the edition MT-3 and the trust layer's half of Phase 0b in
+  [conformance-0b.md](../../tessera/docs/conformance-0b.md). The administrator waived §7.10's requirement of a
+  second implementation, since none is known (**T72**): the two peers of the gate are the port and a test
+  peer written apart, and the transcripts of their run are not published.
+- **The last three runs between machines** took a Windows machine in the Linux machine's place (**T73**).
+  It has no standby, so it was hibernated; its network interface was deactivated, where the run asks for a
+  cable or a switch. Its peers cannot tell the difference: it is silent from one moment to the next.
+- **A script that reads what is sent to a Windows machine** may lose it. Where the SSH server starts a
+  PowerShell for a line, that shell reads its input too, whatever it is asked to run, and what is sent goes
+  to the one that reads first. In 9 of 25 writes of 100 kB the script waited for ever. The program asks
+  once which shell it is, and gives such a script to a PowerShell itself (`Windows.given` in
+  `tessera/tools/machines.py`).

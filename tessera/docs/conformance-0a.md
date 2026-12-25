@@ -11,6 +11,9 @@ reproducibility part has been checked by its own reference program and now by th
 reproduces its vectors; no second implementation has been checked against this one, so nothing
 here shows that two implementations interoperate.
 
+**Since milestone TM7** the trust layer's part of 0a is built, which this report's claim leaves out:
+see 'Since milestone TM7' at the end. The rest of the text is that of milestone TM4.
+
 ## The claim
 
 Phase 0a, under the profile MT-P0-1 ([profile.md](profile.md)), with two differences the profile
@@ -189,3 +192,17 @@ The differences [profile.md](profile.md) lists, among them: the trust layer and 
 ManyTalk's steps, and reflection on the home's activations able to lift a turn's limit until the
 security layer; private allocation not enforced. The findings against the specification's text
 that the branch has sent to the administrator are listed in the design record (ADR-T01).
+
+## Since milestone TM7
+
+**The trust layer's part of 0a is built** (profile version 6, suite TS-1; §6.5, §7.1). Between
+processes every connection is a secure channel within Appendix A's bounds. The floor statement that
+a machine installs, the issuance of a session, its closure at the authority and a lease of mechanism
+3 are signed statements that their receivers verify. The statement that publishes a code manifest is
+not claimed, as before (`CodeControl`, difference 19).
+
+§7.1 lets 0a's machines hold credentials that were issued out of band. The port's processes enroll
+in band from their first start, which is 0b's rule, so the runs with true signatures are those of
+0b's gate ([conformance-0b.md](conformance-0b.md), 'The trust layer'). The simulated world and its
+histories run under TS-0, which signs nothing: what they show rests on §7.8's assumption that every
+message has its true sender.

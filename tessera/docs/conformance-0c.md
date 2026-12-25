@@ -221,3 +221,10 @@ and 18), the outbox model's and the oracle's also those of the seventh
 to ninth (2026-12-23), whose line numbers it cites. The findings
 against the specification's text that the branch has sent to the administrator, and the
 administrator's answers, are listed in the design record (ADR-T01).
+
+## Since milestone TM7
+
+The trust layer is built ([conformance-0b.md](conformance-0b.md), 'The trust layer'), so that the
+first bullet of the claim holds for `CodeControl` and resident code alone (difference 19): Phase 0
+conformance is still not claimed, because of these. Certifications of ranges, closures of sessions and
+the journal's attestations are signed statements now; the runs of this report were made under TS-0.

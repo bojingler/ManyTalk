@@ -77,6 +77,9 @@ Appendix B are beyond this plan's horizon.
   slice, 6n: L2533's late commit across a change of leader, which needs eligibility held per entry
   (run 2026-12-17), and steps 1 to 12 under leaders that do not stay, in both regimes of terms (run
   2026-12-18; it found and fixed two faults of the port).
+- TM7 is complete (2026-12-24 and 25): the security layer, Phase 0b's other half, claimed under the
+  profile's version 6 ([docs/conformance-0b.md](docs/conformance-0b.md), 'The trust layer'). Phase 0 as a
+  whole waits for `CodeControl` alone (T61).
 - Nothing of TESSERA is on `main` yet. Every change in main's areas stays on `TESSERA` until the
   merge (T4, T29), and the merge is the final outcome (T5).
 - The branch is pushed from TM3 on, after a full `scripts/check.sh` on the exact tree (T21, T33).
@@ -90,8 +93,8 @@ Appendix B are beyond this plan's horizon.
 | TM4 | Phase 0a complete | §7.2 and §7.3 for 0a | done 2026-12-04 |
 | TM5 | Phase 0b's staging: several homes | §7.8's staging model; §7.2's staging cases | done 2026-12-05 |
 | TM6 | Phase 0c | the outbox lifecycle against the test journal and recipient | done 2026-12-17 |
-| TM7 | The security layer (§6.5), and machines beyond one | the `TS` vectors, the two-peer run and the cases of §7.10 | built; the close-out is open |
-| TM8 | The merge with `main` | one full check on the exact tree; the hood as separate commits | the administrator's call |
+| TM7 | The security layer (§6.5), and machines beyond one | the `TS` vectors, the two-peer run and the cases of §7.10 | done 2026-12-25 |
+| TM8 | The merge with `main` | one full check on the exact tree; the hood as separate commits | next; the administrator agreed to it for when TM7 is closed (T71) |
 
 ## Left open by TM3 and TM4
 
@@ -225,7 +228,7 @@ without a scaling clause scaled in the suites with one run at the profile's coun
 
 ## TM7: the security layer
 
-Begun 2026-12-24, and built but for its close-out. The trust suite `TS-1` (H8) stands behind the seam
+Built on 2026-12-24 and 25. The trust suite `TS-1` (H8) stands behind the seam
 that exists since TM1, in place of the open stub suite: TLS from `rustls` over pure-Rust primitives,
 linked in every `manytalk` (T67, T68), with private keys in files of a directory only their owner reads
 (T69). The simulated world and the histories keep the stub suite.
@@ -238,19 +241,27 @@ linked in every `manytalk` (T67, T68), with private keys in files of a directory
 | Key rotation, the authority's own among them | 7h | done |
 | Statements signed once for each run of closed sessions (T65) | 7i | done |
 | The model of machine trust, written apart (T27) | 7k, 7o, 7r | done; it follows the twelfth draft |
-| Addresses beyond loopback, long and slow paths, runs on several machines (T70) | 7l, 7m, 7p, 7r | done but for the runs that need somebody at a machine |
+| Addresses beyond loopback, long and slow paths, runs on several machines (T70) | 7l, 7m, 7p, 7r | done |
 | The second peer, written apart, and §7.10's two-peer run | 7j, 7o | done |
 | What the tenth to the twelfth draft ask | 7o, 7r | done |
 | §7.10's cases, sentence by sentence | 7z | done |
-| The profile's version 6, the conformance report, the run's transcripts | 7z | open |
+| The profile's version 6 and the conformance report | 7z | done |
 
-Open for the administrator: when somebody can take a machine off the network, put one to sleep, set its
-clock, and leave all of them alone for an hour ([docs/testing.md](docs/testing.md), "On several
-machines", M3-04, 05, 06 and 13).
+**Left for later**, since both are about speed and change no answer:
+
+- **A node that nobody asks for anything takes about half a processor core.** Its loop starts a pass
+  every 5 ms (`TesseraNodeLoop passMillis`) to look at the inboxes of its replicas, since the wait
+  for its connections does not end when one of them gets something. A wait that both end would let
+  it sleep until its next heartbeat.
+- **A voter writes the entries of one message one by one**, each synced by itself (`TesseraFileStore
+  append:acceptedIn:by:`). On a Mac that is 4.7 ms an entry, 4.3 of them the sync; eight in one write
+  take 0.6 ms each. A voter that comes back after a long absence is held up by it: it took in some
+  200 entries in 3 seconds, and until then nothing commits where another voter is gone.
 
 ## TM8: the merge with `main`
 
-Main is merged in, and one full check passes on the exact tree. The branch also delivers:
+The administrator agreed on 2026-12-25 that TESSERA merges once the security layer is closed (T71). Main
+is merged in, and one full check passes on the exact tree. The branch also delivers:
 - the hood as separate commits, each with its ADR amendment;
 - ADR-T01 and the decisions T1 onward, listed for their ADR and D numbers;
 - the extension's tests in `scripts/check.sh` under both executors, added by the merge itself:

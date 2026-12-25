@@ -455,8 +455,8 @@ runAuthority: '192.0.2.1:7400'`.
   it steps down after some four seconds, and another node leads.
 - **What was tried.** `tessera/tools/machines_run.py` plays these steps and a group's cases on the machines
   that an inventory names (`tessera/docs/testing.md`, "On several machines"). It did so on 2026-12-25 between
-  two Macs and a Linux machine of one network. Longer and slower paths were tried with a relay on one
-  machine; no node has run on Windows between machines.
+  two Macs and a Linux machine of one network, and between the two Macs and a Windows machine. Longer
+  and slower paths were tried with a relay on one machine.
 - **A slow path** delays the node behind it, not the group. A node that was away until its peers dropped
   the log that it lacks gets a checkpoint whole, then the entries since, each once; the leader stays
   meanwhile. A path that carries less than its group commits keeps the node behind: it counts toward no

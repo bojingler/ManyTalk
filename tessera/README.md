@@ -19,8 +19,8 @@ As of 2026-12-25, on the branch `TESSERA`:
 
 - **Phase 0 is built.** Its steps 0a, 0b and 0c are claimed in conformance reports
   ([0a](docs/conformance-0a.md), [0b](docs/conformance-0b.md), [0c](docs/conformance-0c.md)).
-- **The security layer (§6.5) is built and tested**, also in a deployment on three machines. Its
-  conformance report and version 6 of the port's profile are still to be published.
+- **The security layer (§6.5) is built and claimed** in the report of 0b, under version 6 of the
+  [port's profile](docs/profile.md). It was tested between Macs, a Linux and a Windows machine too.
 - **Not there yet:** a production journal for the outbox (a test journal stands in), changing code through
   a home's log, changing a group's members, more than one group in a deployment, and Phases 1 to 3.
 - **Next** is the merge into `main`.

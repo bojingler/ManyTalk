@@ -1,11 +1,11 @@
 # The port's edition of the reproducibility part (edition MT-3)
 
-Edition MT-3 (2026-12-24, for the profile's version 6, which milestone TM7 publishes) adds section
-6, the profile version that the context of a secure channel names, and section 7, the value kind of an
-array literal, each with its vectors, and changes no byte of MT-2. Edition MT-2 (2026-12-08, the profile's version 4) added section 4, the snapshot of a
-copy, and changed no byte of MT-1. MT-2 is this document without sections 6 and 7 and MT-1 without section
-4 besides, under the SHA-384 that the conformance reports of their milestones name for each: TM4's
-and TM5's for MT-1, TM6's for MT-2.
+Edition MT-3 (2026-12-25, the profile's version 6) adds section 6, the profile version that the
+context of a secure channel names, and section 7, the value kind of an array literal, each with
+its vectors, and changes no byte of MT-2. Edition MT-2 (2026-12-08, the profile's version 4) added
+section 4, the snapshot of a copy, and changed no byte of MT-1. MT-2 is this document without
+sections 6 and 7 and MT-1 without section 4 besides, under the SHA-384 that the conformance
+reports of their milestones name for each: TM4's and TM5's for MT-1, TM6's for MT-2.
 
 TESSERA's profile has two parts (§1.3). The sizing part sets bounds; the reproducibility part
 fixes what two implementations must agree on byte for byte. The port takes edition 17 as Appendix

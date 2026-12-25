@@ -1,10 +1,11 @@
-# Conformance report: Phase 0b (its staging half)
+# Conformance report: Phase 0b
 
 TESSERA §7 asks a conformance report to identify what it claims and on what it rests. This is the
 port's report for Phase 0b, the second of Phase 0's three steps (§7.1): other homes, and the trust
-layer. It claims the first half, the homes and their staging; the trust layer is milestone TM7's
-and is named below as not built. Its runs are those of milestone TM5 (2026-12-04 and 05). The
-report for Phase 0a is [conformance-0a.md](conformance-0a.md); a step's report claims what its
+layer. The first half, the homes and their staging, is milestone TM5's (runs of 2026-12-04 and 05),
+and the text up to 'Unresolved limitations' is of that time and claims that half alone. The second
+half is milestone TM7's and has its claim, its runs and its numbers in 'The trust layer' at the end.
+The report for Phase 0a is [conformance-0a.md](conformance-0a.md); a step's report claims what its
 step and the steps before it assign (§7.1, "What a step claims"), so this one claims 0a's as well,
 under the same differences.
 
@@ -17,12 +18,12 @@ implementations interoperate: no second implementation has been checked against 
 Phase 0b's staging half, under the profile MT-P0-1, version 2 ([profile.md](profile.md)), with the
 differences the profile states, among them three that bound the claim:
 
-- **The trust layer's part of 0b is not built** (T38; difference 25). There is no enrollment,
+- **The trust layer's part of 0b was not built** at TM5 (T38). There was no enrollment,
   renewal, key rotation, revocation, exclusion or re-attestation, and no floor statement after the
-  first. A supplier's statement and an observation answer are TS-0 records under the supplier
-  machine's credential, which signs nothing; a rise of the floor is the stub suite refusing a
+  first. A supplier's statement and an observation answer were TS-0 records under the supplier
+  machine's credential, which signs nothing; a rise of the floor was the stub suite refusing a
   signer from a point on. §6.5's rules for 0b, the signed statements of staging among them, and
-  §7.10's two-peer run are not claimed; they come with milestone TM7.
+  §7.10's two-peer run came with milestone TM7 ('The trust layer', below).
 - **`CodeControl` and resident code are not built**, as in 0a (difference 19).
 - **Across processes every home of a deployment is in one group** (T52; difference 26). Two
   groups, a supplier's group down while the staging home's is up, and fetches from another node's
@@ -193,3 +194,117 @@ The
 findings against the specification's text that the branch has sent to the administrator, and the
 administrator's answers,
 are listed in the design record (ADR-T01).
+
+## The trust layer
+
+Milestone TM7 (2026-12-24 and 25), under the profile MT-P0-1, version 6
+([profile.md](profile.md)), the suite TS-1, edition 17 and the port's edition MT-3
+([edition.md](edition.md), SHA-384
+`d026a44c5f32a0fb093b42e2066d7ed798fb073c1aa34a9ff418871a9c055a69fdfa0c8487f06c083226d927dc363dd9`).
+
+### The claim
+
+**The trust layer's part of 0b is built**: enrollment, renewal, key rotation, the rises of the floor
+and its statements after the first, revocation and exclusion, re-attestation, and the signed
+statements of staging. With the staging half this report claims Phase 0b, except:
+
+- a change of the suite or of the trust root (§7.10): there is one suite (difference 25);
+- a second home that installs a signed manifest (§7.10, 'Rotation under backlog'; `CodeControl`,
+  difference 19);
+- the acceptance of a supplier's unsigned assertion on its own channel: the port asks for the
+  signature every time (difference 32);
+- announcements and decisions of a directory: Phase 0's is a static table, and so is the port's;
+- the activation of a replacement, which no deployment of Phase 0 has (§7.10, 'Not a fence');
+- the destruction of the keys of a machine that leaves, which is an act of the deployment;
+- a validation of the cryptographic modules, which the gate does not replace (§7.10): the crates are
+  in pure Rust and hold no certificate. Side channels were not examined.
+
+### What ran of the machine-trust gate (§7.10)
+
+The runs on Windows, on Linux and between machines and the numbers below are of the branch before `main`'s
+changes to the Foundation came into it on 2026-12-25. The tests, the models and the two peers ran again
+after that, with the counts that stand here.
+
+- **Known answers and vectors**: the tests of `mt-trust`, 48 (one of them on request alone), and the
+  profile's trust vectors (`TesseraTrustTest`, `TesseraChannelRecordsTest`).
+- **Two independent peers**: the port, and a peer in Python that implements §6.5 and nothing else, its
+  own handshake of the carrier among it (`tessera/tools/two_peer_run.py`). They share no code above
+  the interfaces of the primitives. 251 cases, none failed. The peer is a test peer, written apart in
+  this project; no second implementation of TESSERA is known. The administrator waived §7.10's
+  requirement of one for that reason (T72), and the run's transcripts are not published;
+  `two_peer_run.py --transcripts` writes them anew.
+- **Cases with processes of one machine**: `tessera_gate.rs` 12, `tessera_nodes.rs` 14,
+  `tessera_relay.rs` 24, the harness's own cases included. After each the files that the processes
+  left are searched for private keys and secrets, and none was found.
+- **Cases in one process**: the project's 1,045 tests, those of the milestones before it included:
+  997 passed and 48 were skipped under the reference executor, 1,043 passed and 2 were skipped
+  under the parallel one and with two workers; none failed. The checker accepted the 264 histories.
+- **The model of machine trust** with its broken variants (`tessera_trust_model.rs`): 80 tests, four of
+  them on request alone, all passed ([checker.md](checker.md)).
+- **On Windows** (2026-12-25): the tests of `mt-trust` and `mt-net`, the cases of the command `run`, and four
+  classes of the project with 56 tests; all passed.
+- **On Linux** (2026-12-25, x86_64): the tests of `mt-trust`, `mt-net` and `mt-platform`, the three programs
+  of cases with processes, and the project's 1,042 tests of that time under both executors and with two
+  workers, 48 skipped under the reference executor and 2 otherwise. All passed; one case of `mt-net` with a deadline of 0.4 seconds failed
+  once on the machine, which was busy with other work, and in none of 40 repeats.
+- **Between machines** (`tessera/tools/machines_run.py`; [testing.md](testing.md)): nine runs without
+  anybody at a machine, between two Macs and a Linux machine of one network, at most some 16 ms apart,
+  one voter on each. All passed: channels between every pair; statements of seven types judged on
+  machines that did not sign them; §8's decisive case with the leader killed twice; a first
+  enrollment; the leader revoked and provisioned again; its key changed under load, with 0.4 to 0.7
+  seconds at most between two commits in three runs; a data directory copied to another machine; the
+  second peer on another machine; and one checkpoint held by three machines. The checker accepted the
+  six histories. A tenth run left the group alone for 70 minutes, longer than a channel keeps its
+  keys: it committed again when it was asked, no process had grown by more than 0.1 MB or held more
+  files than before, and the checker accepted the history. The run does not tell whether a channel
+  changed its keys or was opened again. The nine runs without anybody passed again with a Windows
+  machine in the Linux machine's place, one of them at the second go, since the program that drives
+  the runs had lost what it sent there; and on it, with somebody at the machine, the last three, each
+  while its node led the group. Its network interface was deactivated for a minute: another node led
+  on, with 15.3 seconds between two commits, and the first came back to the same log. It was
+  hibernated for more than two minutes, far beyond its lease of 20 seconds: 10.8 seconds between two
+  commits, and its log is the others'. Its wall clock was set an hour ahead and right again: nothing
+  changed, with 0.5 seconds at most between two commits. The checker accepted these histories too.
+
+### The numbers that §7.10 asks for
+
+All were taken on one Mac, between processes or in one process over loopback, except where a row says
+"between machines". None is a claim of performance (§7.9).
+
+| Case | Asked for | Measured |
+|---|---|---|
+| A forced rise | machines; time until the last is counted; acts | 8 machines through 4 pending places; 0.6 to 1.1 s, 2.2 s at most; no act |
+| Ordinary revocation | enrollments that it caused | none of a machine in reach; one of the machine kept out |
+| A lost key pair | acts | 2: the exclusion and one provisioning |
+| A secret taken before the first enrollment | acts; how the mark reaches an operator | 3; by a line of the authority's process |
+| A key and its secret in two hands | acts in each run | 3 in each, the order among them |
+| A suspected key | time from the order to the transition; to the last peer's floor; acts | 25 to 33 ms; 25 to 34 ms; none beyond the order |
+| A rotation under load | the same two times | a node 7 to 9 ms and 12 to 20 ms; the authority's own machine 0.2 to 0.7 s for both, since it looks for an order once a second |
+| … of the authority's own machine | the longest time without a commit | 0.25 to 0.38 s in one process, 0.72 s between processes |
+| A rotation of the fleet | the most revocations listed; epochs advanced early | 5 machines and a list of 4: 4 listed, 1 early |
+| The issuer away under load | epochs advanced beside the rotation periods; the longest time without a commit | 3 in 3 periods of 60 s, each lengthened to 73 s, since the issuer's clock stood while it was away; 0.9 s; no act |
+| … its machine kept away until the floor had passed it | – | it enrolled and held a lease 8.1 s after its return. Where another voter was killed at that moment, 15.3 s went by between two commits. With periods of 12 s it was 3.2 s, in which the machine took in the some 200 entries that it lacked; in the long case nobody counted them |
+| A suspected secret | time from the provisioning until the machine is counted; steps at the machine | ready after 0.5 s, two commits had its vote after 4.9 s; its record and its new secret are brought, taken in, and the node is started. Between machines, in one run: ready after 1.1 s, ten commits had its vote after 9.2 s |
+| At the profile's bounds | the sizes | an opening 95,012 bytes, an enrollment's answer 104,739, of 131,072 allowed |
+
+### Faults that the gate found in the port
+
+All are repaired, and none lost a committed result; the checker had accepted the histories.
+
+- A machine that had lost its key pair did not come back after a new provisioning: an opening that it
+  could not sign ended its loop's pass.
+- A leader that was cut off from its group took requests until its lease ended. It steps down now
+  after about 4 seconds.
+- A channel whose path swallowed everything was held for ever. It is given up after 10 seconds now.
+- A voter that came back over a path on which a checkpoint takes as long as an election deposed its
+  leader again and again. It asks now before it campaigns, and everything goes to it once.
+- A caller reached no machine that was farther away than 25 ms, since a waiting connect was begun
+  anew at every slice of its wait. The runs between machines found it.
+- A voter whose request for a lease was refused repeated the refused request for up to an hour, where
+  its leases were shorter than that.
+
+### What the gate found in the text
+
+35 findings against the specification's section 6.5 and what belongs to it were sent to the
+administrator, who agreed with all of them; the drafts of 2026-12-24 and 25 and edition 17 hold the
+changes ([ADR-T01](../../docs/adr/ADR-T01-tessera-remote-objects.md)). None is open.

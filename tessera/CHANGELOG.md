@@ -11,7 +11,26 @@ hood slice, and the decisions T1 onward. What comes next is [ROADMAP.md](ROADMAP
 
 ## Since the slice 6o
 
-### The security layer (TM7, in progress)
+### The security layer (TM7, 2026-12-25)
+
+- **TM7 is closed** (slice 7z; §6.5, §7.10). Version 6 of the port's profile is published with the edition
+  MT-3 ([docs/profile.md](docs/profile.md), [docs/edition.md](docs/edition.md)), and the report of Phase
+  0b claims the trust layer's half with its runs and its numbers
+  ([docs/conformance-0b.md](docs/conformance-0b.md), 'The trust layer'). Phase 0b is claimed whole, under
+  the exceptions that the report names.
+- **The runs between machines are complete** ([docs/testing.md](docs/testing.md), "On several machines").
+  A group was left alone for 70 minutes; its leader's machine was taken off the network, hibernated, and
+  had its clock set an hour ahead. A Windows machine took part, for the first time. What the program
+  sends there arrives also where the SSH server starts a PowerShell, which had read part of it.
+- **An array literal is a value of a home** (T74). `#(1 2)` is a value of its own class in ManyTalk now and
+  equals no `Array` (`main`'s changes to the Foundation, below). Stored in a field or sent in a request, it
+  stays what it is: the port's edition has a value kind of its own for it, 64
+  ([docs/edition.md](docs/edition.md), section 7). An `Array` still crosses as a tuple, and its bytes are the
+  same. Before, a literal in a field was an object of the home with an OID.
+- **`main`'s changes to the Foundation are merged** (811aee640, for 0.10.0; ADR-T01's notes of the merge).
+  A stand-in compared with a value by `=` answers `false` itself, without asking its home. Under the hood
+  the stand-in's runtime layout is 15, `RemoteObject` has the defaults of `=` and `hash`, and a failure
+  summary holds no stand-in. Images have to be built anew.
 
 - **The model of machine trust follows the twelfth draft** (slice 7r; §6.5.3, §7.10). New are a forced rise
   that waits an opening deadline at most, a renewal while a key rotation waits, a new secret for a machine
