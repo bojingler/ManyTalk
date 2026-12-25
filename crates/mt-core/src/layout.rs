@@ -135,7 +135,8 @@ use crate::Format;
 /// [`failure_description::ORIGIN`], two after [`exception_escape_schema::CAUSAL_LIMIT`], and two
 /// fields of the value class `CapturePlan`.
 ///
-/// 15 since main's nextF was merged into the branch `TESSERA`: the stand-in of a remote object
+/// 15 since main's changes to the Foundation were merged into the branch `TESSERA`: the stand-in of a
+/// remote object
 /// (slice tessera-hood-standin; ADR-T01 B.1, D.1–D.4, F row H1; the decision T10; ADR-001's and
 /// ADR-005's notes "runtime layout version 15"; the branch's own versions 11 and 13 until then,
 /// the first a number that main gave the resized objects, the second not used by main): H0 bit 6
