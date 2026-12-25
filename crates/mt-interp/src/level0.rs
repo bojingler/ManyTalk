@@ -3319,7 +3319,7 @@ mod tests {
 
     #[test]
     fn a_wait_beside_an_abandoned_attempt_that_still_runs_is_no_wait_beside_an_attempt() {
-        // ADR-022 H.3 as amended (the second review of nextf-level0): a barrier goes on beside an
+        // ADR-022 H.3 as amended (the slice's second review): a barrier goes on beside an
         // attempt that the owner has abandoned and a worker still runs. The operation behind it
         // waits as it asked; issued again, a host call would be submitted twice.
         let (mut heap, mut interp, mut owner, shell, table) = owner_and_shell();
@@ -3358,7 +3358,7 @@ mod tests {
 
     #[test]
     fn an_abandoned_attempt_that_still_runs_keeps_no_rewind_point_alive() {
-        // ADR-022 C.8 as amended (the review of nextf-level0, finding 1): the owner abandons an
+        // ADR-022 C.8 as amended (the slice's review, finding 1): the owner abandons an
         // attempt that a worker runs. The slot stays until the shell is back, and nothing sweeps
         // it while the replay after an error issues nothing; the owner's collections trace it.
         let (mut heap, mut interp, _, shell, table) = owner_and_shell();

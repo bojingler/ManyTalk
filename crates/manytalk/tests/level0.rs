@@ -375,7 +375,7 @@ const WRITES: &str = "| listener socket large live | listener := NetListener on:
 
 #[test]
 fn a_host_call_beside_an_attempt_that_nobody_wants_is_made_once() {
-    // ADR-022 H.3 as amended (the second review of nextf-level0): the write waits for the host
+    // ADR-022 H.3 as amended (the slice's second review): the write waits for the host
     // behind a barrier. Taken for a wait beside a live attempt it would be issued again, and the
     // bytes sent again, until the worker has given the abandoned attempt back.
     let Some(image) = kernel("host-call") else {
