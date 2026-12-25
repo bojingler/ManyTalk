@@ -410,23 +410,25 @@ impl Interpreter {
         applied.unwrap_or_else(|error| Some(Step::Error(error)))
     }
 
-    /// The same for each such block between the frames `from` and `handler`, innermost first, that the
-    /// signal of an `outer` at `from` leaves because the handler that forwards it lies below them. The
-    /// first abort boundary between ends the row: the exception crosses it before anything beyond is
-    /// asked (§18.5).
+    /// The same for each such block between the frames `from` and `handler`, innermost first, which the
+    /// signal at `from` leaves because the handler that forwards lies below them: the signal of an
+    /// `outer`, or that of a reconstruction. The frame `raised` lies in every block that is asked: `from`
+    /// itself, or after `pass` that of the signal it forwards (§19.12.4). The first abort boundary
+    /// between ends the row: the exception crosses it before anything beyond is asked (§18.5).
     pub(crate) fn ask_flattened_above(
         &mut self,
         heap: &mut Heap,
         process: &mut Process,
         exception: Oop,
         mut from: usize,
+        raised: usize,
         handler: usize,
     ) -> Option<Step> {
         loop {
             from = (handler + 1..from)
                 .rev()
                 .take_while(|&i| process.frames[i].marker != Marker::AbortBoundary)
-                .find(|&i| governs_in_place(process, i))?;
+                .find(|&i| i < raised && governs_in_place(process, i))?;
             let applied = self.ask_flattened(heap, process, exception, from);
             if applied.is_some() {
                 return applied;

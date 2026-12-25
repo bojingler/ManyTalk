@@ -665,7 +665,8 @@ impl Interpreter {
         // of a block between is asked first (§19.12.4); `pass` signals nothing.
         if answer.is_none()
             && !pass
-            && let Some(step) = self.ask_flattened_above(heap, process, exception, index, cursor)
+            && let Some(step) =
+                self.ask_flattened_above(heap, process, exception, index, index, cursor)
         {
             return step;
         }
@@ -736,9 +737,16 @@ impl Interpreter {
             let Some((handler, passed)) = forwarded(i) else {
                 break i;
             };
-            // A reconstruction that `outer` forwards is a signal in the blocks between as well.
-            if !passed
-                && let Some(step) = self.ask_flattened_above(heap, process, exception, i, handler)
+            // The reconstruction is a signal in the blocks between as well: after `outer` in each of
+            // them, after `pass` in those in which the signal was raised that the handler forwards.
+            let raised = if passed {
+                process.signal_handled_by(process.frame_ref(handler))
+            } else {
+                Some(i)
+            };
+            if let Some(raised) = raised
+                && let Some(step) =
+                    self.ask_flattened_above(heap, process, exception, i, raised, handler)
             {
                 return step;
             }
@@ -790,7 +798,8 @@ impl Interpreter {
     /// the unwind reaches the boundary frame, which exports, rolls back and signals the
     /// reconstruction below itself. With `forwarder`, a handler established below the boundary
     /// that forwards the exception from inside, the search goes on below that handler (§18.5).
-    /// Between the interception and the unwinding lies the scope's offer point (§19.12.7).
+    /// Between the interception and the unwinding lies the scope's offer point (§19.12.7), if the
+    /// signal that leaves was raised in the scope.
     pub(crate) fn abort_boundary_crossing(
         &mut self,
         heap: &mut Heap,
@@ -801,9 +810,14 @@ impl Interpreter {
         if let Some(step) = self.abort_intercepted(heap, process) {
             return step;
         }
-        let failed = match self.offer_point(heap, process, exception) {
-            Ok(failed) => failed,
-            Err(step) => return step,
+        let failed = match forwarder {
+            // The signal that `pass` forwards was raised beyond the boundary, whether or not it has
+            // left a child in the scope first: the scope has no offer point (§18.5, §19.12.4).
+            Some(Forwarder { pass: true, .. }) => exception.into(),
+            _ => match self.offer_point(heap, process, exception) {
+                Ok(failed) => failed,
+                Err(step) => return step,
+            },
         };
         let pending = match forwarder {
             Some(Forwarder { handler, pass }) => Pending::forward(handler, pass, failed),

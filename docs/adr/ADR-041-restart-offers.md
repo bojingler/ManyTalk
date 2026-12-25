@@ -203,8 +203,16 @@ process's default allocation domain.
 - **Forwarding from inside** (ADR-040 F.6) skips the handlers between the forwarding handler and the
   boundary, but no plan. `outer` signals where it stands and searches below the handler, so the
   search first asks the plans of the flattened blocks between, up to the first abort boundary; the
-  same holds for the reconstruction that goes on below that handler after a crossing. `pass`
-  signals nothing in those blocks, and their plans are not asked (§19.12.4).
+  same holds for the reconstruction that goes on below that handler after a crossing.
+- **After `pass` the place of the signal that it forwards decides** (§18.5, §19.12.4): the plan of a
+  block is asked for a signal raised in that block, and `pass` raises none. Out of a child it leaves a
+  reconstruction, whose signal point is the entry of the child. For it the plan of a block around the
+  child is asked if the exception was signalled in that block, with the restarts visible at that point,
+  and not if the handler has entered the block. A closed child that the handler has entered has no offer
+  point after `pass` either: it asks no plan, and the failure carries no offer, whether `pass` left it
+  straight or out of a child in it. In the search the frame of the signal that the forwarding handler
+  handles tells the two apart (`Process::signal_handled_by`). At a boundary that `pass` crosses that
+  signal always lies beyond.
 
 | Operation | Becomes |
 |---|---|
