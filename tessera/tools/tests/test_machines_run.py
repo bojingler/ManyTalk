@@ -176,6 +176,33 @@ class Lines(unittest.TestCase):
         self.assertTrue(said.startswith("$ErrorActionPreference = 'Stop'"))
         self.assertEqual(windows.got(windows.sent(b"\x00\xff\r\n")), b"\x00\xff\r\n")
 
+    def test_a_powershell_of_the_server_gets_a_script_that_reads_itself(self):
+        windows = Windows()
+        script = windows.write("C:/run/a")
+        self.assertEqual(windows.given(script, "7\r\n"), windows.FIRST + script)
+        for another in ("$PSVersionTable.PSVersion.Major\r\n", ""):  # cmd.exe repeats what it is told
+            self.assertEqual(windows.given(script, another), windows.line(script))
+        with self.assertRaises(Failed):
+            windows.given('echo "it"', "7")
+        self.assertEqual(Posix("Linux").given("cat", ""), Posix("Linux").line("cat"))
+
+    def test_the_shell_is_asked_once_and_only_where_something_is_sent(self):
+        asked = []
+
+        class Told(Ssh):
+            def argv(self, line: str) -> list[str]:
+                asked.append(line)
+                return ["/bin/echo", "7"]
+
+        machine = machines.inventory_from(json.dumps(EXAMPLE))[0][0]
+        machine.system, machine.reach = Windows(), Told("second")
+        machine.do("list", "Get-ChildItem")
+        self.assertEqual(asked, [Windows().line("Get-ChildItem")])
+        machine.write("C:/run/a", b"a")
+        machine.write("C:/run/b", b"b")
+        writes = [Windows.FIRST + Windows().write(f"C:/run/{name}") for name in "ab"]
+        self.assertEqual(asked[1:], [Windows.SHELL, *writes])
+
     def test_windows_starts_beside_the_connection_and_ends_by_id(self):
         windows = Windows()
         argv = ["C:/run/manytalk.exe", "run", "--eval", "TesseraNodeMain x: 'a b' y: #(1 2)"]

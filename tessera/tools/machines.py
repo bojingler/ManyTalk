@@ -69,6 +69,10 @@ class Posix:
         """The script as one command, whichever shell the user of the machine has."""
         return "/bin/sh -c " + shlex.quote(script)
 
+    def given(self, script: str, _shell: str) -> str:
+        """The same for a script that reads what is sent."""
+        return self.line(script)
+
     def sent(self, data: bytes) -> bytes:
         return data
 
@@ -168,10 +172,12 @@ class Posix:
 
 class Windows:
     """Windows: scripts for the PowerShell that every Windows has, encoded, so that neither shell
-    that its SSH server may start reads anything into them. Not run yet: tested as text."""
+    that its SSH server may start reads anything into them."""
 
     name = "Windows"
     LONGEST = 8000  # characters of a line; cmd.exe takes 8,191
+    SHELL = "echo $PSVersionTable.PSVersion.Major"  # a number, where the shell is a PowerShell
+    FIRST = "$ErrorActionPreference = 'Stop'; $ProgressPreference = 'SilentlyContinue'; "
     # Its access: the user, SYSTEM and the administrators, as `manytalk` gives the ones it makes.
     PRIVATE = (
         'icacls THERE /inheritance:r /grant:r "$($env:USERNAME):(OI)(CI)F" '
@@ -180,9 +186,20 @@ class Windows:
     )
 
     def line(self, script: str) -> str:
-        text = "$ErrorActionPreference = 'Stop'; $ProgressPreference = 'SilentlyContinue'; " + script
-        coded = base64.b64encode(text.encode("utf-16-le")).decode()
-        line = f"powershell -NoProfile -NonInteractive -EncodedCommand {coded}"
+        coded = base64.b64encode((self.FIRST + script).encode("utf-16-le")).decode()
+        return self._fits(f"powershell -NoProfile -NonInteractive -EncodedCommand {coded}")
+
+    def given(self, script: str, shell: str) -> str:
+        """The same for a script that reads what is sent. A PowerShell that the SSH server starts reads
+        its input too, whatever it is asked to run, and what is sent goes to the one that reads first:
+        such a shell gets the script itself. `shell` is what the machine answered to ``SHELL``."""
+        if not shell.strip().isdigit():
+            return self.line(script)
+        if '"' in script:
+            raise Failed("a double quote in a script for the shell of Windows")
+        return self._fits(self.FIRST + script)
+
+    def _fits(self, line: str) -> str:
         if len(line) > self.LONGEST:
             raise Failed(f"a line of {len(line)} characters is too long for Windows")
         return line
@@ -403,6 +420,7 @@ class Machine:
     programs: tuple[str, ...] = ()  # directories before PATH, for a build
     token: str = field(default_factory=lambda: secrets.token_hex(16))
     claimed: str = ""  # "asked" while the run's directory is being made, and "made" once it is
+    shell: str | None = None  # what its SSH server starts, once it was asked
     processes: list = field(default_factory=list)
     starting: threading.Lock = field(default_factory=threading.Lock)
 
@@ -419,7 +437,16 @@ class Machine:
     def do(self, what: str, script: str, data: bytes = b"", limit: float = CALL_SECONDS) -> bytes:
         """Run one script there and answer what it wrote. A failure tells `what` was asked and what
         the machine said, never the data."""
-        return self._ran(what, self.reach.argv(self.system.line(script)), data, limit)
+        line = self.system.given(script, self._shell()) if data else self.system.line(script)
+        return self._ran(what, self.reach.argv(line), data, limit)
+
+    def _shell(self) -> str:
+        """What the shell that gets the lines says of itself, where the system has more than one."""
+        if self.shell is None:
+            asked = getattr(self.system, "SHELL", "")
+            said = self._ran("say its shell", self.reach.argv(asked), b"", CALL_SECONDS) if asked else b""
+            self.shell = said.decode(errors="replace")
+        return self.shell
 
     def _ran(self, what: str, argv: list[str], data: bytes, limit: float) -> bytes:
         try:
