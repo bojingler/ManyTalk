@@ -73,6 +73,13 @@ const BACKUP: usize = 7;
 /// How long a process may take to say something, for a case's sake.
 const SOON: Duration = Duration::from_secs(60);
 
+/// How long the end of a channel may take on which the other side reads nothing. The stall time counts
+/// from when the leader can send no more, so it has to answer first until the system's buffers are
+/// full, some megabytes; how soon depends on the build and on what runs beside it. The end was seen 16
+/// to 26 s after the questions in a release build alone, 39 s after them in a debug build beside
+/// the two other binaries of this harness, and not within 60 s in a full check.
+const FILLED: Duration = Duration::from_secs(300);
+
 /// The opening deadline (Appendix A), and the bound on pending connections.
 const OPENING: Duration = Duration::from_secs(10);
 const PENDING: usize = 64;
@@ -950,7 +957,7 @@ fn a_caller_that_does_not_read_delays_nobody() {
             tag == CROWDED && line.starts_with("deaf ")
         });
         let end = format!("tessera node {}, callers: ended crowd ", leader + 1);
-        let (ended, line) = group.wait(SOON, "the end of its channel", |_, line| {
+        let (ended, line) = group.wait(FILLED, "the end of its channel", |_, line| {
             line.starts_with(&end)
         });
         assert!(
@@ -979,6 +986,23 @@ fn a_caller_that_does_not_read_delays_nobody() {
         group.commits(5);
         group.finish();
     });
+}
+
+/// The harness's own: a port that a case drew is nobody else's until the case ends, though nothing
+/// listens on it, and is free again then.
+#[test]
+fn a_port_drawn_is_kept_until_its_case_ends() {
+    let ports = std::thread::spawn(|| {
+        let ports = free_ports(3);
+        for port in &ports {
+            assert!(reserve(*port).is_none(), "{port} is this case's");
+            assert!(std::net::TcpListener::bind(("127.0.0.1", *port)).is_ok());
+        }
+        ports
+    })
+    .join()
+    .expect("the case ends");
+    assert!(ports.iter().any(|port| reserve(*port).is_some()));
 }
 
 /// §7.10, 'The issuer off the commit path' and 'A missed rotation': three rotation periods, the

@@ -13,10 +13,11 @@
 pub mod keys;
 pub mod relay;
 
+use std::cell::RefCell;
 use std::collections::BTreeSet;
 use std::fs::OpenOptions;
 use std::io::{BufRead, Write};
-use std::net::{IpAddr, SocketAddr};
+use std::net::{IpAddr, SocketAddr, UdpSocket};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::mpsc::{Receiver, Sender};
@@ -445,13 +446,28 @@ pub fn stop(mut child: Child) -> std::process::ExitStatus {
     }
 }
 
+thread_local! {
+    /// What reserves the ports of the case that this thread runs, until the thread ends.
+    static RESERVED: RefCell<Vec<UdpSocket>> = const { RefCell::new(Vec::new()) };
+}
+
+/// The number `port` for one case among all test binaries, for as long as the answer is held, or
+/// `None` where another has it: a UDP socket at that number, which no process here uses otherwise
+/// and which the system gives back whatever becomes of the binary. That a port is free to listen on
+/// does not tell that nobody has it: a case listens on some of its ports late, and on the one that
+/// signals its caller to finish only at its end. Another binary's node listened there meanwhile, and
+/// the caller took it for the signal (a full check of 2026-12-25).
+pub fn reserve(port: u16) -> Option<UdpSocket> {
+    UdpSocket::bind(("127.0.0.1", port)).ok()
+}
+
 /// `count` loopback ports free now, for the processes started next: drawn from 20000 to 31999,
 /// below the ephemeral ranges of macOS (49152 on) and Linux (32768 on), whose ports a machine gives
 /// to the outgoing connections its processes open. A port that binding port 0 chose and let go
 /// lies in that range, and on a loaded machine another process's connection took one before the
 /// node it was chosen for listened on it ("cannot listen", in a full check of 2026-12-17). Each
 /// port drawn is bound once to see it free, and none is given out twice in this process, whose
-/// cases run side by side.
+/// cases run side by side; nor is one that a case of another process has ([`reserve`]).
 pub fn free_ports(count: usize) -> Vec<u16> {
     use std::sync::Mutex;
     use std::sync::atomic::{AtomicU64, Ordering};
@@ -479,7 +495,11 @@ pub fn free_ports(count: usize) -> Vec<u16> {
         x = (x ^ (x >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
         x ^= x >> 31;
         let port = 20_000 + (x % 12_000) as u16;
-        if !given.contains(&port) && std::net::TcpListener::bind(("127.0.0.1", port)).is_ok() {
+        if !given.contains(&port)
+            && let Some(held) = reserve(port)
+            && std::net::TcpListener::bind(("127.0.0.1", port)).is_ok()
+        {
+            RESERVED.with_borrow_mut(|all| all.push(held));
             given.insert(port);
             ports.push(port);
         }
