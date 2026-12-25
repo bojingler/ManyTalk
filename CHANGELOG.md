@@ -766,6 +766,13 @@ In 0.9.3 and before too:
   change journal or to a file under a sources root: if one comes while such a call hangs, every process
   stands still until the call returns. Ordinary network traffic, accepting, reading and writing, holds up
   no worker and no collection.
+- **A warning that has left a transaction, and that nobody outside handles, does not say that the
+  transaction was rolled back** (§18.1). A handler in the transaction hands a `Warning` or a
+  `Notification` out with `pass` or `outer`; the transaction is rolled back; and where no handler outside
+  takes the exception, its default action runs there and `Transaction atomic:` answers that action's
+  value, `nil`. The program goes on as if nothing had been lost. Put a handler around the transaction,
+  `[ Transaction atomic: [ … ] ] on: Warning do: [ :e | … ]`, where a block in it hands warnings out. In
+  0.11 `atomic:` will signal a `TransactionFailure` instead.
 
 ## [0.9.3] - 2026-12-25
 
