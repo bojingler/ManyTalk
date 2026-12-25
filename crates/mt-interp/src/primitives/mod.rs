@@ -789,13 +789,14 @@ pub static PRIMITIVES: &[PrimitiveEntry] = &[
     // ADR-T01 D.1–D.3 (the decision T10; slice tessera-hood-standin, branch TESSERA): the
     // stand-in of a remote object, made by its one maker and read by the stand-ins' protocol.
     // No third column: inside a speculative attempt each is a guard (ADR-022 C.4).
-    entry("standInNew", E::ManagedReadWrite, remote::stand_in_new),
-    entry("standInOid", E::ImmutableRead, remote::stand_in_oid),
+    entry("standInNew", E::ManagedReadWrite, remote::stand_in_new).safe(),
+    entry("standInOid", E::ImmutableRead, remote::stand_in_oid).safe(),
     entry(
         "standInTimeline",
         E::ImmutableRead,
         remote::stand_in_timeline,
-    ),
+    )
+    .safe(),
     // Values
     // Inside an attempt only the attempt's own construction storage completes (ADR-019 C.11).
     entry(
@@ -868,13 +869,15 @@ pub static PRIMITIVES: &[PrimitiveEntry] = &[
     // eight IEEE 754 bytes and the Float of eight bytes, pure and storage-free (a completed
     // ByteArray's bytes are immutable), so admitted in a speculative attempt as they are.
     entry("floatIeeeBytes", E::Pure, numbers::float_ieee_bytes)
-        .speculative(numbers::float_ieee_bytes),
+        .speculative(numbers::float_ieee_bytes)
+        .safe(),
     entry(
         "floatFromIeeeBytes",
         E::Pure,
         numbers::float_from_ieee_bytes,
     )
-    .speculative(numbers::float_from_ieee_bytes),
+    .speculative(numbers::float_from_ieee_bytes)
+    .safe(),
     // Text, symbols, bytes, characters
     entry(
         "characterFromCodePoint",
@@ -918,7 +921,9 @@ pub static PRIMITIVES: &[PrimitiveEntry] = &[
     // ADR-T01 F row H6 (slice tessera-hood-sha384, branch TESSERA): SHA-384 of a completed
     // ByteArray, TESSERA's digest `H`; pure and storage-free (a completed ByteArray's bytes are
     // immutable), so admitted in a speculative attempt as it is.
-    entry("sha384Digest", E::Pure, sha384::sha384_digest).speculative(sha384::sha384_digest),
+    entry("sha384Digest", E::Pure, sha384::sha384_digest)
+        .speculative(sha384::sha384_digest)
+        .safe(),
     // ADR-T01 F row H11 (slice tessera-hood-bytes, branch TESSERA): the bulk byte copies. The
     // replace stores through the mode as the reflective and builder stores do (ADR-019 C.5):
     // inside an attempt each 64-bit unit older than it is undo-logged once, before the first
@@ -930,9 +935,11 @@ pub static PRIMITIVES: &[PrimitiveEntry] = &[
         bytes::byte_buffer_replace_from::<Plain>,
     )
     .in_attempt(bytes::byte_buffer_replace_from::<InAttempt>)
-    .speculative(bytes::byte_buffer_replace_from::<Speculative>),
+    .speculative(bytes::byte_buffer_replace_from::<Speculative>)
+    .safe(),
     entry("byteArrayCopyFrom", E::Pure, bytes::byte_array_copy_from)
-        .speculative(bytes::byte_array_copy_from),
+        .speculative(bytes::byte_array_copy_from)
+        .safe(),
     entry(
         "stringBuilderNextPut",
         E::ManagedReadWrite,
@@ -1131,17 +1138,20 @@ pub static PRIMITIVES: &[PrimitiveEntry] = &[
         "blockCleanRefusal",
         E::ImmutableRead,
         clean_blocks::block_clean_refusal,
-    ),
+    )
+    .safe(),
     entry(
         "blockCleanParts",
         E::ImmutableRead,
         clean_blocks::block_clean_parts,
-    ),
+    )
+    .safe(),
     entry(
         "methodCleanBlockAtCopying",
         E::ManagedReadWrite,
         clean_blocks::method_clean_block_at_copying,
-    ),
+    )
+    .safe(),
     // ADR-021 B.2's compiled-code rows, declared by slice M7.0 as always-failing placeholders and
     // built by slice WS-B6.2 over `mt-boot`'s lowering (`crate::compiled_code`): the assembly of
     // a `MethodModel` into a verified `CompiledMethod` through the host, the immutable reads the
@@ -1438,7 +1448,7 @@ pub static PRIMITIVES: &[PrimitiveEntry] = &[
     // ADR-T01 F row H13 (slice tessera-hood-clock, branch TESSERA; T43, T46): microseconds since
     // the machine's boot on a clock that counts through sleep; an external effect, as the
     // monotonic clock's row is.
-    entry("clockContinuousMicros", E::External, system::host_operation),
+    entry("clockContinuousMicros", E::External, system::host_operation).safe(),
     entry("clockMonotonicMillis", E::External, system::host_operation).safe(),
     entry("clockSleepMillis", E::Suspension, system::clock_sleep).safe(),
     entry("clockWallMillis", E::External, system::host_operation).safe(),
@@ -1465,7 +1475,9 @@ pub static PRIMITIVES: &[PrimitiveEntry] = &[
     entry("trustSecretDerive", E::External, system::host_service),
     entry("trustSecretGenerate", E::External, system::host_service),
     entry("trustSign", E::External, system::host_service),
-    entry("trustVerify", E::Pure, trust::trust_verify).speculative(trust::trust_verify),
+    entry("trustVerify", E::Pure, trust::trust_verify)
+        .speculative(trust::trust_verify)
+        .safe(),
     entry("entropyBytes", E::External, system::host_operation).safe(),
     entry("fileRead", E::External, system::host_service),
     // ADR-021 D.6 (slice WS-E8.4): the whole-file write of `manytalk serve --sources-dir`; an

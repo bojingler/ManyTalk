@@ -358,6 +358,11 @@ hood slice, and the decisions T1 onward. What comes next is [ROADMAP.md](ROADMAP
 
 ### Under the hood
 
+- **Thirteen primitives no longer end the process-local space under `--low-latency`** (ADR-037 B.2's
+  audit): the byte copies, the digest, a Float's bytes, the stand-in's three, the clean block's three,
+  the clock that counts through sleep and the check of a signature. Each froze its process's local
+  objects before it ran. Over four test classes of the kernel's and TESSERA's, 39,972 local collections
+  became 683. Without the switch nothing changes.
 - **Addresses beyond loopback, granted one by one, and no plain byte on them** (TM7's slice 7l; T70;
   hood rows H4 and H8; ADR-008 amended). `manytalk run --listen <address>:<port>` and `--connect
   <address>:<port>` name literal addresses; every other form ends the command before the image loads,

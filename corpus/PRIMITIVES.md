@@ -158,7 +158,7 @@ Conventions:
   freezes before it runs and the row's allocations are global while it runs —, the default of
   every row the audit has not reached. The audit's rows,
   each with the reason its code gives, are listed under "The young space's audit" below; every
-  other row of every table is *freeze* (on the branch TESSERA, the hood's rows among them).
+  other row of every table is *freeze*.
   Nothing reads the class until the build routes allocation by it under `--low-latency` (slice
   WS-Y3).
 - Inside a transaction's attempt (slice WS-T1.1; ADR-019 C.1, C.2, C.5) a primitive runs in the
@@ -1036,6 +1036,15 @@ and code — stay global.
 | safe | `processAwaitEvent` | its own process's event count against the epoch, a deadline parked on: SmallIntegers and Booleans, no oop |
 | safe | `stdioWriteLine`, `fileAppend`, `sourcesCompare`, `sourcesDiverged` | `host_operation`, as `stdioReadLine`: the host copies the line's, the path's and the paths' bytes out of its arguments and answers a SmallInteger, `nil` or a ByteArray it allocates itself, keeping no oop past the call (the `Host` trait's contract) |
 | safe | `transferState` | a runtime-made receiver's state slot, its class, length and tag checked first: reads only |
+| safe | `floatIeeeBytes`, `sha384Digest`, `byteArrayCopyFrom`, `standInOid` | bytes computed or copied from immutable storage into a fresh completed ByteArray (`new_byte_value`), as `stringEncodeUtf8`: no reference stored |
+| safe | `floatFromIeeeBytes`, `standInTimeline` | eight bytes read, a fresh box of words (`alloc_float`, `alloc_integer`) or a SmallInteger: no reference stored |
+| safe | `byteBufferReplaceFrom` | bytes copied through native memory into the receiver, written through the mode (`write_owned_bytes_trusted`): bytes carry no reference, nothing allocated in the heap, nothing kept |
+| safe | `standInNew` | a fresh byte object of the process's home, its body the OID's and the timeline's bytes, sealed by its own header (`REMOTE`, tag 1): it names nothing, no store of a reference, nothing kept. That any process may read it lets it escape no earlier than any completed value: where it crosses, in the boundary engine, or at the store site |
+| safe | `blockCleanRefusal` | reads the block's code and its manifest; the answer an interned Symbol, global (B.3) |
+| safe | `blockCleanParts` | two fresh runtime Arrays, the first held in the interpreter's scratch across the second's allocation, filled through `rt_set_slot`, then read-only (tag 1), as `arrayAsReadOnlyCopy`'s: every crossing validates them |
+| safe | `methodCleanBlockAtCopying` | the values read through the barrier and held in the interpreter's scratch across the allocations with the contexts made so far; the contexts and the closure of its own process, filled through `rt_set_slot`; nothing kept |
+| safe | `clockContinuousMicros` | `host_operation`, as `clockMonotonicMillis`: the host answers an Integer and keeps no oop past the call (the `Host` trait's contract) |
+| safe | `trustVerify` | four completed ByteArrays read in place by a pure check (`mt_trust::verify`), a Boolean answered: no allocation in the heap, nothing kept |
 | handover | `actorClose` | the drained requests settled with a failure description and the discarded one-way messages reported to the actor's reporter, both allocated while it runs (global); the control checked against the ledger; nothing of the closer's but its receiver handed over |
 | handover | `sharedStorageCreate` | the initial value, admissible for repeated sharing, fills cells every holder of the storage reads; the storage and its control are allocated while it runs (global), held in `Pins` |
 | handover | `regionCreate` | the region's descriptor, registrations and control allocated while it runs (global), the region registered in the authority tables and an actor's in the ledger |
@@ -1050,4 +1059,7 @@ creator's dynamic bindings and environment to the new processes besides their ar
 (ADR-037 D.3); `objectId` names its receiver in the world's table of IDs
 (ADR-037 C.4), and `basicResize` named its object in the world's table (G) until slice WS-PF6
 (D205: the object carries its logical length; the row stays *freeze*, unaudited since); the host
-services (`fileRead` and its kin) submit their arguments to the blocking-service pool.
+services (`fileRead` and its kin, TESSERA's connections, its data directory and its keys among
+them) submit their arguments to the blocking-service pool; and TESSERA's rows of a transaction
+(`transactionWrittenObjects`, `transactionRecordReads`, `transactionReadObjects`, the step
+limits') run in an attempt, before which the domain has frozen (ADR-037 D.3).

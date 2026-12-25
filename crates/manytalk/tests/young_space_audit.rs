@@ -108,9 +108,10 @@ fn the_contract_states_every_rows_escape_class() {
     // `collectLocalGarbage`; slice WS-Y3b's 47 safe rows and 6 handover rows (`childCreate`,
     // `actorSpawn`, `scopeFork`, `actorClose`, `sharedStorageCreate`, `regionCreate`); slice
     // WS-RG's safe `allocationDomainAdmits`; without `identityEqual` and `identityHash`, which the
-    // runtime answers itself (§1.7.4); the safe `exceptionIsResumable` (§18.3) and `numberAsFloat`.
+    // runtime answers itself (§1.7.4); the safe `exceptionIsResumable` (§18.3) and `numberAsFloat`;
+    // and thirteen safe rows of TESSERA's (ADR-T01, table F), 139 in all.
     // A change of the audit changes the counts here, in ADR-037 B.2 and in the table together.
-    assert_eq!((safe.len(), escape_args.len(), handover.len()), (126, 2, 6));
+    assert_eq!((safe.len(), escape_args.len(), handover.len()), (139, 2, 6));
     let names: BTreeSet<&str> = rows().into_iter().map(|row| row.name).collect();
     for name in safe.iter().chain(&escape_args).chain(&handover) {
         assert!(names.contains(name.as_str()), "{name} is a row");
@@ -392,6 +393,49 @@ const SAFE_PROBES: &[(&str, &str)] = &[
     (
         "transferState",
         "[ TransferReceiver basicNew state ] on: Error do: [ :e | e return: i ]",
+    ),
+    // TESSERA's rows (ADR-T01, table F): fresh arguments and captured values throughout, so that
+    // what a row keeps or stores is an object of the process's own space.
+    (
+        "standInNew",
+        "RemoteStandIn for: RemoteStandInFixture oid: (bytes copyFrom: 1 to: 16) timeline: i",
+    ),
+    (
+        "standInOid",
+        "(RemoteStandIn for: RemoteStandInFixture oid: (bytes copyFrom: 2 to: 17) timeline: 0) oid",
+    ),
+    (
+        "standInTimeline",
+        "(RemoteStandIn for: RemoteStandInFixture oid: (bytes copyFrom: 3 to: 18) \
+             timeline: (2 raisedTo: 63) + i) timeline",
+    ),
+    ("floatIeeeBytes", "(i / 7.0) ieeeBytes"),
+    (
+        "floatFromIeeeBytes",
+        "Float fromIeeeBytes: (bytes copyFrom: 5 to: 12)",
+    ),
+    ("sha384Digest", "Sha384 digest: (bytes copyFrom: 1 to: 40)"),
+    ("byteArrayCopyFrom", "bytes copyFrom: 2 to: 30"),
+    (
+        "byteBufferReplaceFrom",
+        "(ByteBuffer new: 24) replaceFrom: 3 to: 20 with: (bytes copyFrom: 1 to: 20) \
+             startingAt: 2",
+    ),
+    ("blockCleanRefusal", "[ :x | x + i ] cleanRefusal"),
+    (
+        "blockCleanParts",
+        "| s | s := Array with: i printString. [ :x | s at: x ] cleanParts",
+    ),
+    (
+        "methodCleanBlockAtCopying",
+        "| s p | s := Array with: i printString. p := [ :x | s at: x ] cleanParts. \
+             ((p at: 1) cleanBlockAt: (p at: 2) copying: { Array with: i printString }) value: 1",
+    ),
+    ("clockContinuousMicros", "SystemClock continuousMicros"),
+    (
+        "trustVerify",
+        "SystemTrust verify: (ByteArray new: 3373) of: (bytes copyFrom: 1 to: 9) \
+             context: 'probe' asByteArray key: (ByteArray new: 1984) scheme: #composite",
     ),
 ];
 
