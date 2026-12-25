@@ -472,6 +472,13 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
   error now goes back to the send, which runs in its place; an error of the program itself is met
   again and ends the process as before. Under `--level0=broad` what the process wrote to shared
   storage before it is now published.
+- **`RuntimeDiagnostics levelZero` no longer ends a program that asks while others run ahead** (§31;
+  ADR-022's amendment of N.3). In 0.9.2 and before, under `--parallel` with `--level0` or
+  `--level0=broad`, the runtime could rarely stop with `value fits a SmallInteger` when a process
+  read these counts while attempts of other processes began and ended: the program ended, or the
+  process that asked never went on and could not be cancelled. The web tools read them too, for the
+  views Processes and System. The count of live attempts could come out below 0 for a moment. It is
+  now 0 then, and may otherwise be off by the attempts that began or ended meanwhile.
 - **A `#boundedSequence` of a failure is an Array, not any object with fields** (§19.11.4; ADR-016's
   amendment). An exception whose escape schema declares a field so could hold an Interval, a Point, an
   Association or a read-only object of the runtime there. The failure arrived typed, with an Array of

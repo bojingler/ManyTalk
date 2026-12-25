@@ -521,6 +521,10 @@ impl Level0Counters {
         "resolvedAtPickEnd",
     ];
 
+    /// Where `liveAttempts`, the only count that is ever lowered, stands in a
+    /// [`snapshot`](Self::snapshot).
+    const LIVE_ATTEMPTS: usize = 13;
+
     fn all(&self) -> [&AtomicU64; Self::COUNTS] {
         [
             &self.candidates,
@@ -580,7 +584,9 @@ fn bump(counter: &AtomicU64) {
     counter.fetch_add(1, Ordering::Relaxed);
 }
 
-/// One relaxed decrement (the live gauge's per-worker parts wrap; their sum is exact).
+/// One relaxed decrement, of the live gauge alone: its per-worker parts wrap. Their sum is exact
+/// while no worker counts; read beside workers that do, it may even be below 0
+/// ([`SessionCounters::reading`]).
 #[inline]
 fn unbump(counter: &AtomicU64) {
     counter.fetch_sub(1, Ordering::Relaxed);
@@ -619,16 +625,43 @@ impl SessionCounters {
 
     /// The session's counts in the record's order after the mode: the workers' records summed
     /// (wrapping, so that the live gauge, raised on one worker and lowered on another, sums
-    /// exactly).
+    /// exactly while no worker counts). A program is answered a [`reading`](Self::reading).
     pub fn snapshot(&self) -> [u64; Level0Counters::COUNTS] {
-        let mut sum = [0u64; Level0Counters::COUNTS];
-        for record in self.workers.iter() {
-            for (total, count) in sum.iter_mut().zip(record.0.snapshot()) {
-                *total = total.wrapping_add(count);
-            }
-        }
-        sum
+        summed(self.workers.iter().map(|record| record.0.snapshot()))
     }
+
+    /// The session's counts as `RuntimeDiagnostics levelZero` answers them, taken while the workers
+    /// count on: the live gauge may be off by the attempts that began or ended meanwhile, and is
+    /// never below 0 (`reading_of`).
+    pub fn reading(&self) -> [u64; Level0Counters::COUNTS] {
+        reading_of(self.workers.iter().map(|record| record.0.snapshot()))
+    }
+}
+
+/// The sum of the workers' `parts`, wrapping.
+fn summed(
+    parts: impl Iterator<Item = [u64; Level0Counters::COUNTS]>,
+) -> [u64; Level0Counters::COUNTS] {
+    let mut sum = [0u64; Level0Counters::COUNTS];
+    for part in parts {
+        for (total, count) in sum.iter_mut().zip(part) {
+            *total = total.wrapping_add(count);
+        }
+    }
+    sum
+}
+
+/// The sum of `parts`, read one after the other while the workers count on. The live gauge is
+/// raised on one worker and lowered on another: of an attempt that is issued on a worker already
+/// read and ends on one read later, the reading has the end alone. So the gauge may be off by the
+/// attempts that began or ended meanwhile, and is never answered below 0.
+fn reading_of(
+    parts: impl Iterator<Item = [u64; Level0Counters::COUNTS]>,
+) -> [u64; Level0Counters::COUNTS] {
+    let mut sum = summed(parts);
+    let live = &mut sum[Level0Counters::LIVE_ATTEMPTS];
+    *live = live.cast_signed().max(0).cast_unsigned();
+    sum
 }
 
 /// The session's Level 0 form (ADR-028 A.2, A.6; ADR-022 A.1; declared by slice M9.0): off by
@@ -714,8 +747,8 @@ pub fn prim_level0_mode(
 /// Integers, never a value or a location. Built over zero counters in slice M8.0; counted since
 /// WS-L1.1. Since slice M9.0 the record goes on with ADR-028 R.1's chain counters, `segments` to
 /// `resolvedAtPickEnd` (B.7's two cases apart since slice WS-K13, ADR-029 K row 10), 30 fields in
-/// all, counted since slice WS-L2.1.
-/// A diagnostic: never signals.
+/// all, counted since slice WS-L2.1. A reading while other workers count
+/// ([`SessionCounters::reading`]). A diagnostic: never signals.
 pub fn prim_level0_stats(
     interp: &mut Interpreter,
     heap: &mut Heap,
@@ -724,7 +757,7 @@ pub fn prim_level0_stats(
 ) -> Result<PrimResult, VmError> {
     let name = mode_name(interp.world.level0_form());
     let mode = interp.intern(heap, process, name.as_bytes())?;
-    let counts = interp.world.level0_counters().snapshot();
+    let counts = interp.world.level0_counters().reading();
     let mut values = [Oop::NULL; Level0Counters::FIELDS.len()];
     values[0] = mode;
     for (value, count) in values[1..].iter_mut().zip(counts) {
@@ -3506,6 +3539,31 @@ mod tests {
             "liveAttempts: one issued, one resolved elsewhere"
         );
         assert_eq!(std::mem::align_of::<PaddedCounters>(), 128);
+    }
+
+    #[test]
+    fn a_reading_that_misses_an_attempts_issue_has_no_live_gauge_below_zero() {
+        // N.3 (§31): the workers' parts are read one after the other. An attempt is issued on worker
+        // 0 when that part has been read, and ends on worker 3 before its part is: the parts say -1,
+        // which is no count to answer. Once nobody counts, both sums are exact.
+        let session = SessionCounters::default();
+        let parts = || {
+            (0..COUNTER_WORKERS).map(|w| {
+                let part = session.workers[w].0.snapshot();
+                if w == 0 {
+                    bump(&session.worker(WorkerId(0)).live_attempts);
+                    unbump(&session.worker(WorkerId(3)).live_attempts);
+                }
+                part
+            })
+        };
+        let live = Level0Counters::LIVE_ATTEMPTS;
+        assert_eq!(Level0Counters::FIELDS[live + 1], "liveAttempts");
+        assert_eq!(summed(parts())[live], u64::MAX, "an end without its issue");
+        assert_eq!(reading_of(parts())[live], 0, "the same, answered");
+        assert_eq!((session.snapshot()[live], session.reading()[live]), (0, 0));
+        bump(&session.worker(WorkerId(5)).live_attempts);
+        assert_eq!((session.snapshot()[live], session.reading()[live]), (1, 1));
     }
 
     #[test]

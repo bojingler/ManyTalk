@@ -3100,8 +3100,8 @@ crate by crate, with the exact names:
   parallel executor, one shorter than `LEVEL0_FLOOR_NS` (30 µs).
 - **The counters and the checkpoints (N.1–N.3).** `SessionCounters`: one `Level0Counters` per
   worker on its own 128-byte line (`COUNTER_WORKERS` = 64, beyond which workers share modulo),
-  relaxed, the live gauge's parts wrapping and their sum exact; `RuntimeDiagnostics levelZero`
-  sums them. `Interpreter::level0_arrive` arrives at N.2's names as at every runtime-internal
+  relaxed, the live gauge's parts wrapping and their sum exact while no worker counts;
+  `RuntimeDiagnostics levelZero` sums them (amended below, 2026-12-25). `Interpreter::level0_arrive` arrives at N.2's names as at every runtime-internal
   checkpoint — each arrival recorded in the trace, never rolled back, an unconstrained one a seeded
   decision in reference mode —, the helper's under its owner's name (the shell's process object is
   the owner's), its name and frame worked out only while a script is installed; a hold there is
@@ -7892,3 +7892,28 @@ abandoned attempt that a worker still runs. `manytalk`'s `tests/level0.rs`: a so
 such an attempt, one long multiplication, their bytes counted at the other end.
 `Conformance-LevelZero`'s `Level0WaitTest` under both executors, and there an attempt accepted while
 its owner waits.
+
+## Amendment (N.3: `liveAttempts` read while attempts begin and end, 2026-12-25)
+
+`RuntimeDiagnostics levelZero` adds up the workers' parts one after the other, and the workers count
+on meanwhile. `liveAttempts` is the only count that is ever lowered, and often on another worker than
+the one that raised it: the issue counts where the owner runs then, the acceptance or the drop where
+it runs later. An attempt that is issued on a worker already read and ends on one read later is in
+the sum with its end alone. With no other attempt live the sum was -1; as an unsigned number it fits
+no SmallInteger, and the worker thread that asked panicked: on the session's own thread the program
+ended, on any other its process never went on.
+
+- **The primitive answers a reading** (`SessionCounters::reading`): the gauge's sum is taken as a
+  signed number and is never below 0. Beside workers that count it may be off by the attempts that
+  began or ended meanwhile, in either direction. The other counts are only raised, so each lies
+  between its value at the beginning of the reading and its value at the end.
+- **`SessionCounters::snapshot` keeps the plain sum**, which is exact while no worker counts. The
+  tests that an attempt gives itself back to the gauge once ask it, so that a second lowering shows.
+- The parts are not read under a stop of the world, nor is the gauge one word that all workers
+  share: both would cost the sends that run ahead, for a number that is out of date when it is
+  answered.
+
+No other count of the runtime is raised on one worker, lowered on another and then summed.
+
+**Test.** `a_reading_that_misses_an_attempts_issue_has_no_live_gauge_below_zero`, in `level0.rs`: the
+attempt is issued and ends between the readings of two parts, without threads.

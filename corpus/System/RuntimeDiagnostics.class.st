@@ -371,6 +371,8 @@ RuntimeDiagnostics class >> levelZero [
 	slice WS-L2.1
 	(recoveredByExhaustion since WS-L2.4: the fault-injection build's exhaustion after a release,
 	ADR-028 F.2), each 0 without manytalk --level0=broad.
+	Read while other processes go on: liveAttempts may be off by the attempts that began or ended
+	meanwhile, and is never below 0.
 	Outside the Level 0 refinement guarantee (§21.6)."
 	<primitive: #level0Stats>
 	self primitiveFailed
