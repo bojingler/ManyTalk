@@ -124,7 +124,8 @@ computes it is asked once, as the signal begins, and the answer holds until the 
   stays as it was compiled: an image needs no rebuilding, and `verify --fixpoint` finds no difference. The
   rule holds for every class, because the lookup does not know what a class is for. For an object that is
   no exception the primitive fails, and its method runs. A primitive that the method names itself wins, and
-  such a class answers for itself at each send.
+  such a class answers a direct send for itself each time. `resume:`, `outer` and `invokeRestart:` go by the
+  record even then: they send `Exception >> isSignalResumable`, which names the primitive.
 
 *Rejected:* a check at every send, as for `=`, which takes the method from the class; the primitive in the
 compiled method, which both compilers would have to agree on; asking when somebody wants to know, because

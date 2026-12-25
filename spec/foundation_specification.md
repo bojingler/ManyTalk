@@ -10728,7 +10728,7 @@ A declaration:
 - is descriptive, runs no application code, and grants nothing;
 - fixes the restart’s report text as immutable text. A computed report is not supported.
 
-The standard restart `#resume` (§5.5.5) is offerable only when the exception class’s escape schema declares a resumption kind (§19.11.2). Whether the signal has a standard restart is read from its record (§5.5.5), so that describing an offer runs no application code. Otherwise it is local and, like any local restart, hides its name from an offer of its own signal (§19.12.3). It plays no part in an offer of another signal (§5.5.5).
+The standard restart `#resume` (§5.5.5) is offerable only when the exception class’s escape schema declares a resumption kind (§19.11.2). Otherwise it is local and, like any local restart, hides its name from an offer of its own signal (§19.12.3). It plays no part in an offer of another signal (§5.5.5). Whether the signal has a standard restart is read from its record (§5.5.5), so that describing an offer runs no application code.
 
 A facility may establish declared restarts of its own around a child’s body, for example to evaluate the body again or to complete the child with a supplied result. They are ordinary offerable restarts of the child’s process. The facility must document their names, parameters, and effects.
 

@@ -22,6 +22,15 @@ ConformanceResumabilityTest >> resuming: anException with: anObject [
 ]
 
 { #category : #fixtures }
+ConformanceResumabilityTest >> resuming: anException with: anObject by: aSymbol [
+	"The same in the ways that go by the record: resume:, the restart #resume, or outer, which gets the
+	value from an enclosing handler if it is a signal of its own, and else is pass and does not return."
+	aSymbol == #resume ifTrue: [ ^ self resuming: anException with: anObject ].
+	aSymbol == #outer ifTrue: [ ^ anException outer ].
+	^ [ anException invokeRestart: #resume with: anObject ] on: Error do: [ :e | e return: #refused ]
+]
+
+{ #category : #fixtures }
 ConformanceResumabilityTest >> install: aString whileDo: aBlock [
 	"aBlock with the method of this source in ConformanceChangedException, which has none after it."
 	^ [ self install: aString. aBlock value ] ensure: [ self remove ]
@@ -240,18 +249,36 @@ ConformanceResumabilityTest >> testAMethodInstalledOrRemovedDuringTheSignal [
 { #category : #'tests - the method' }
 ConformanceResumabilityTest >> testAMethodWithAPragmaOrAPrimitiveOfItsOwn [
 	"A pragma changes nothing. A primitive that the method names itself runs at every send, and the method
-	where it fails: such a class answers for itself, and the signal has recorded what it said first."
+	where it fails: such a class answers for itself. What resumes the exception, or looks for its restart,
+	goes by what the signal has recorded all the same, both ways."
 	| changing |
-	changing := [ [ (ConformanceChangedException new state: true; yourself) signal ]
-		on: ConformanceChangedException
-		do: [ :e |
-			e state: false.
-			e return: { e isResumable. e hasRestart: #resume } ] ].
+	changing := [ :first |
+		#(#resume #restart #outer) collect: [ :way | | var seen value |
+			value := [ [ (ConformanceChangedException new state: first; yourself) signal ]
+				on: ConformanceChangedException
+				do: [ :e |
+					e state: first not.
+					seen := { e isResumable. e hasRestart: #resume }.
+					e return: (self resuming: e with: 5 by: way) ] ]
+						on: ConformanceChangedException
+						do: [ :e | e return: (self resuming: e with: 5) ].
+			seen , { value } ] ].
 	self install: 'isResumable <probe: #any> ^ state' whileDo: [
-		self assert: #(true true) asArray equals: changing value ].
+		self assert: (Array new: 3 withAll: #(true true 5) asArray) equals: (changing value: true) asArray.
+		self assert: #(false false #refused) asArray equals: (changing value: false) first ].
 	self install: 'isResumable <primitive: #noPrimitiveOfThisName> ^ state' whileDo: [
-		self assert: #(false true) asArray equals: changing value ].
+		self assert: (Array new: 3 withAll: #(false true 5) asArray) equals: (changing value: true) asArray.
+		self assert: #(true false #refused) asArray equals: (changing value: false) first ].
 	"The constant is not what this one answers: the primitive does, with false."
 	self install: 'isResumable <primitive: #objectIsReadOnly> ^ true' whileDo: [
-		self assert: #(false false) asArray equals: changing value ]
+		self assert: #(false false #refused) asArray equals: (changing value: true) first ]
+]
+
+{ #category : #'tests - the method' }
+ConformanceResumabilityTest >> testAConstantThatIsNotTheAnswer [
+	"Only a method that does nothing but answer it is read: here the first constant is thrown away."
+	self install: 'isResumable true. ^ false' whileDo: [
+		self assert: #(false #refused) asArray equals: ([ ConformanceChangedException new signal ]
+			on: ConformanceChangedException
+			do: [ :e | e return: { e isResumable. self resuming: e with: 5 } ]) ]
 ]

@@ -214,6 +214,7 @@ ConformanceRestartOfferTest >> testAResumeThatIsNotOfferedHidesTheName [
 	nor beside it. The other restarts are. A signal that cannot be resumed has none, and hides nothing."
 	{ ConformanceResumableFailure -> #none.
 		ConformanceComputedCondition -> { #resume -> true }.
+		ConformanceComputedLocalCondition -> #none.
 		Error -> { #resume -> false } } do: [ :expected |
 		#(#transaction #child) do: [ :way | | type |
 			type := expected key.
@@ -224,6 +225,11 @@ ConformanceRestartOfferTest >> testAResumeThatIsNotOfferedHidesTheName [
 	self assert: { #use -> false } equals: (self
 		namesOffered: (self class offering: [ [ ConformanceResumableFailure signal ]
 			withRestart: #resume offering: { #given -> #scalar } do: [ :given | given ] ])
+		in: #transaction).
+	"A class that computes its answer, when that is no."
+	self assert: { #resume -> false } equals: (self
+		namesOffered: [ [ ConformanceComputedCondition signal: 'final' ]
+			withRestart: #resume offering: { #given -> #scalar } do: [ :given | given ] ]
 		in: #transaction)
 ]
 

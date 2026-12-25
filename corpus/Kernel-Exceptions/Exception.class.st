@@ -157,7 +157,7 @@ Exception >> resume: anObject [
 	CannotReturn, resumable or not (primRestarts, signalNotActive:; §5.5.6). While the signal lasts,
 	in a handler as in the default action, one that is not resumable is refused with an Error."
 	self primRefuseIfReconstructed.
-	self isResumable ifFalse: [
+	self isSignalResumable ifFalse: [
 		self primRestarts.
 		^ self error: self class name, ' is not resumable' ].
 	^ self primResume: anObject
@@ -187,7 +187,7 @@ Exception >> outer [
 	CannotReturn, as return: says. Inside a transaction that the handler has entered I do not
 	return: the transaction is discarded first, and the outer handlers receive a reconstruction
 	(§18.5). When none takes it, the handler goes on after the transaction."
-	^ self isResumable ifTrue: [ self primOuter ] ifFalse: [ self pass ]
+	^ self isSignalResumable ifTrue: [ self primOuter ] ifFalse: [ self pass ]
 ]
 
 { #category : #restarts }
@@ -253,7 +253,7 @@ Exception >> transferToRestart: aName arguments: anArray [
 	parameterCount := self
 		primInvokeRestart: aName
 		withArguments: anArray
-		standard: (aName == #resume and: [ self isResumable ]).
+		standard: (aName == #resume and: [ self isSignalResumable ]).
 	offer := self lapsedOffer.
 	(parameterCount isNil and: [ (offer isMemberOf: OfferDescription) and: [ offer endedWithTransaction: aName ] ])
 		ifTrue: [ ^ TransactionBoundaryError signal: 'the restart ' , aName printString
@@ -484,9 +484,18 @@ Exception >> isResumable [
 	(§19.12.3) go by it, and so does whoever sends isResumable meanwhile, because the runtime answers
 	that send before the method runs, in every subclass. A handler that needs another answer signals the
 	exception again. A reconstruction cannot be resumed, whatever its class says (§18.3). Outside a signal
-	the method runs."
+	the method runs, and it runs at every send if it names a primitive of its own; the messages above go by
+	the signal's answer all the same."
 	<primitive: #exceptionIsResumable>
 	^ true
+]
+
+{ #category : #private }
+Exception >> isSignalResumable [
+	"What isResumable answered as my signal began, whatever a send of it runs now; outside a signal what it
+	answers."
+	<primitive: #exceptionIsResumable>
+	^ self isResumable
 ]
 
 { #category : #printing }
