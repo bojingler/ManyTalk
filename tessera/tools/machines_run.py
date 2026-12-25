@@ -618,7 +618,7 @@ def revocation(fleet: Fleet) -> dict:
     group.carry(f"node-{out}.prov", "authority", f"node-{out}")
     group.carry_secret(f"node-{out}", 2)
     taken = group.step(f"node-{out}", f"takeIn: 'node-{out}.prov'")
-    expect(taken.endswith(f"the secret node-{out}.p2 is here"), taken)
+    expect(taken.endswith(f"the secret node-{out}.p2 is here; it takes a new key pair"), taken)
     group.start_again(out)
     group.kill(others[0])
     group.commits(10)

@@ -1259,7 +1259,8 @@ fn the_floor_rises_under_load() {
             "node-3",
             "TesseraTrustSetup here takeIn: 'node-3.prov'",
         );
-        assert!(taken.ends_with("the secret node-3.p2 is here"), "{taken}");
+        let wanted = "the secret node-3.p2 is here; it takes a new key pair";
+        assert!(taken.ends_with(wanted), "{taken}");
         seen.push("--- node 3 starts again".to_string());
         processes.0[2] = Some(start_node(
             &deployed,
