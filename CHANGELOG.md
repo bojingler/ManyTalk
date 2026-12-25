@@ -916,6 +916,8 @@ yours that defines `~=`. Each has its entry under "Changed", with what to write 
 
 - **The new specification is not met as a whole**: the 118 known deviations and the facilities left out are in
   [the staged-conformance statement](docs/conformance.md#the-staged-conformance-statement-of-manytalk-010).
+- **Short pieces of work inside one transaction scale less than we want** (D242): the 0.10 series is held to
+  2.5 times one worker's speed on 15 workers, as 0.9 was; 5 times stays an open target.
 
 In 0.9.3 and before too:
 - **A worker can still hold up the processes in its queue while every other worker is busy** (§27.2):

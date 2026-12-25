@@ -38,8 +38,8 @@ hashed (image format 2, ADR-038, ADR-039), and a heap that runs low says so befo
 - **MCP:** `manytalk mcp`, `serve --mcp`, application projects and the Claude Code plugin
   `manytalk` with its guide ([ADR-035](adr/ADR-035-claude-code-mcp.md)).
 
-**On main since 0.9.3** (the CHANGELOG's `[Unreleased]` has each): the Foundation and the Companion of
-2026-12-24, as drafts (D227), and what 0.10.0 takes from them (D221):
+**On main since 0.9.3** (the CHANGELOG's `[0.10.0]` has each): the Foundation and the Companion of
+2026-12-24, as drafts (D227), and what 0.10.0, which is cut from it (D241), takes from them (D221):
 - **Restarts** (§5.5, §18.5; [ADR-040](adr/ADR-040-restarts-and-their-transfers.md)): code around a
   signal offers recoveries, and a handler chooses one, also out of a transaction, which is then
   abandoned.
@@ -112,8 +112,9 @@ The [README](../README.md) gives the status in short, a line per release.
 
 Each round starts on the administrator's word. Since D167 the JIT's slices run in D164's order.
 
-**0.10.0**, the changes to the Foundation (D221), which main now holds whole (D230 to D240): the version's
-cut, the next full §34.4 baseline (D207), about 5½ hours of a quiet machine, and both release gates.
+**0.10.0**, the changes to the Foundation (D221), which main holds whole (D230 to D240): the version is cut
+(D241), and what is left is the full §34.4 baseline (D207), a night of a quiet machine, and both release
+gates.
 
 **0.11** takes up what 0.10.0 leaves:
 - `TransactionFailure` for an exception that left a transaction and that nobody handles (D228);
@@ -145,7 +146,7 @@ cut, the next full §34.4 baseline (D207), about 5½ hours of a quiet machine, a
 | 1 | The JIT's next slices: the cost per entry into compiled code and per callback | ADR-036 B.3 and its notes of WS-J6 and WS-J6b | J6 and J6b done; the three §34.4 checks bind with the JIT on since 0.9.0 (D206) and hold | the slice's readings |
 | 2 | Round L, the everyday library: L1a (objects, reflection, exceptions, numbers, printing, `assert`, `Random`, `ScaledDecimal`, `Point`), then L1c (`Bag`, `SortedCollection`, `Stack`, collections, strings, streams), L1b (`allInstances` within what the caller may see), L3 (date and time), L6 (encodings, Markdown); files and a network client after the TESSERA branch's merge | [library-audit.md](library-audit.md); an ADR for `allInstances`, one for files | L0, L1a (with `ScaledDecimal`) and L1c done; L1b next, an ADR first | the TESSERA branch's merge for files, the network and moving `SystemClock` |
 | 3 | Waiting workers beside the copy | ADR-032 B.3, B.4 | read on the x86-64 machines; nothing built | the administrator's word, any look bounded (D75) |
-| 4 | The tuning after the collector and the JIT, D38's 5× among it, an open target bound to no release (D208; an iteration inside a transaction costs what it did at 0.7.0, D172) | the engine plan, section 4 | after J5 | readings after both (D82) |
+| 4 | The tuning after the collector and the JIT, D38's 5× among it, an open target bound to no release (D208, D242; an iteration inside a transaction costs what it did at 0.7.0, D172) | the engine plan, section 4 | after J5 | readings after both (D82) |
 | 5 | Level 0 inside transactions | ADR-028 M rows 1d and 2 | after the JIT's first release | whether it pays, which depends on the floor |
 | 6 | The Level 0 levers' re-measurement | [ADR-029](adr/ADR-029-level0-levers.md) | deferred (D79, D81) | a larger corpus, the calibration fixed first |
 | 7 | M10 Extensions (stage 9) | none yet | after the JIT's first release (D164 (4)) | its design round |

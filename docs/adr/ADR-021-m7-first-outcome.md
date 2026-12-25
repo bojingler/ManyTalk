@@ -1045,7 +1045,8 @@ of slice WS-J5c). *Amendment (the administrator's decision D206, slice WS-R090, 
 recorded section is read in its own series' arm, a rerun in the arm of the tree it runs on
 (ADR-036's notes of the slice). *Amendment (the administrator's decision D208, slice WS-R090,
 2026-12-22):* D38's row is checked at at least 2.5× in the 0.9 series too, read with the JIT on; 5×
-stays an open target, bound to no release.
+stays an open target, bound to no release. *Amendment (the administrator's decision D242,
+2026-12-26):* the same in the 0.10 series.
 
 **E.4 The decisions the baseline makes**, each with its experiment and its rule (the rule decides;
 the administrator is told; a rule's outcome that changes a layout goes through the amendment it
