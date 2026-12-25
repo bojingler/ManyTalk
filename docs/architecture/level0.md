@@ -148,6 +148,11 @@ See: ADR-022 C.5–C.8; WS-L1.1.
   once it has run `LEVEL0_LIVE_STEPS` steps since the earliest issue, asked at the end of a quantum
   (`Interpreter::level0_bound`; ADR-022's amendment of H.3; §26.3). It does not wait there for an
   attempt that a worker runs.
+- **A wait** is a barrier, whatever the process waits for: the attempts are resolved, and a chain is
+  released or recovered, before it waits (`Interpreter::level0_before_wait`, where a run ends with a
+  park). A waiting process takes no steps towards the bound, and the signal or the write that would
+  end its wait may be its own. An abandoned attempt that a worker still runs does not count: a wait
+  behind a barrier stays as it is, and a host call is submitted once.
 - **Cancellation.** A cancellation accepted with live attempts drops them all and is delivered at
   the earliest one's send after the rewind.
 - **Errors.** A fatal error of the continuation ends its process only where no attempt lives. Met

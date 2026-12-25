@@ -31,8 +31,9 @@ attempt listed by attempts, withoutLevelZeroDo:) and, since slice WS-L1c, Level0
 library's hot paths — String >> , through the builder's primitives, SortedCollection >> add:,
 Bag >> add: — inside an accepted attempt) and, since slice WS-K72, Level0SharedCopyTest (a copy of
 a shared region's collection: basicIsShared a guard inside an attempt, the copy made inline inside
-its transaction), and Level0ErrorTest (a fatal error of the continuation while an attempt lives:
-met again with none live, or never). Level0Workload is the seeded value of F.3's
+its transaction), Level0ErrorTest (a fatal error of the continuation while an attempt lives:
+met again with none live, or never) and Level0WaitTest (a wait while an attempt lives: resolved
+before the process waits). Level0Workload is the seeded value of F.3's
 pure workloads, whose digest tools/level0_diff.py also compares between sessions (manytalk run
 under --reference without the flag, the oracle, against --level0 under either executor);
 Level0WorkloadRun the driver of one run, an ordinary object whose methods all run inline, sending

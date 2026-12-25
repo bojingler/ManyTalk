@@ -450,9 +450,16 @@ impl Level0Table {
     }
 
     /// How many attempts live — neither `Free` nor `Resolved` — (D.6: the one load every barrier
-    /// and send of the `Level0` mode pays while no attempt lives).
+    /// and send of the `Level0` mode pays while no attempt lives). An attempt that its owner has
+    /// abandoned is among them until the worker that runs it has given its shell back; whoever
+    /// means one that the owner still wants asks [`has_wanted`](Self::has_wanted).
     pub fn live(&self) -> u8 {
         self.live.load(Ordering::Relaxed)
+    }
+
+    /// Whether an attempt lives that its owner has not abandoned. The owner's alone.
+    pub fn has_wanted(&self) -> bool {
+        self.live() != 0 && self.earliest().is_some()
     }
 
     fn slot(&self, slot: u8) -> &Level0Slot {

@@ -448,6 +448,15 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
 
 ### Fixed
 
+- **Under `--level0` and `--level0=broad` a process that waits no longer waits for itself** (§26.3;
+  ADR-022's amendment of H.3). While a send ran ahead on a helper, its process could come to a cell or
+  an object that a transaction had lent, and waited for it. If the send was to signal, and the handler
+  to let the transaction go on, neither came: `[ 'abc' copyFrom: 5 to: 9. lent at: 1 ] on:
+  SubscriptOutOfBounds do: [ :e | flag at: 1 put: 1 ]` stood still. Under `--level0=broad` a write to
+  shared storage before such a wait was not published while it lasted. Now what ran ahead is settled
+  before the process waits. A fault of its own, repaired with it: under `--level0=broad` `at:` of a
+  shared cell that a transaction had lent took its place in the queue in the middle of what ran ahead
+  (ADR-028 I.1). It settles that first now, as every other access that has to wait did.
 - **Under `--level0` a loop without end no longer hides the signal of a send before it** (§26.3;
   ADR-022's amendment of H.3). `[ 'abc' copyFrom: 5 to: 9. [ true ] whileTrue ] on:
   SubscriptOutOfBounds do: [ … ]` answers the handler's value without the flag, since the copy

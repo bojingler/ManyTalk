@@ -1410,6 +1410,61 @@ fn the_bound_accepts_an_attempt_where_the_continuation_stands() {
 }
 
 #[test]
+fn an_owner_resolves_its_attempts_before_it_waits_for_a_transactions_grant() {
+    // ADR-022 H.3 as amended, §26.3, §4.16.6: a transaction lends a cell, or a region, and holds it
+    // until the reader's handler sets the flag. The reader's copy signals into that handler, and
+    // the read after it, which waits for the grant, is never made. What ends a park is the end of
+    // the run, so the three reads show the rule whoever parks: a shared cell's queue, a bytecode's
+    // `ReExecute` frame, a primitive's `Resend` frame. In the last program the reader sets the flag
+    // itself, beside an attempt: a chain has the write buffered until it is resolved.
+    let cell = "control := SharedStorage managedSize: 1 initial: 40. lent := control readWrite. \
+                request := BorrowRequest exclusive: control footprint.";
+    let field = "control := SharedRegion create. \
+                 lent := control allocateDuring: [ Level0Fixture datum: 1 ]. \
+                 request := BorrowRequest exclusive: control control wholeRegionFootprint.";
+    let programs = [
+        (
+            cell,
+            "refusedBeforeTheCellOf: lent telling: flag",
+            "#refused",
+        ),
+        (
+            field,
+            "refusedBeforeTheFieldOf: lent telling: flag",
+            "#refused",
+        ),
+        (
+            field,
+            "refusedBeforeTheSlotOf: lent telling: flag",
+            "#refused",
+        ),
+        (cell, "tellBeforeTheCellOf: lent telling: flag", "43"),
+    ];
+    for (setup, body, answer) in programs {
+        let source = format!(
+            "| control lent request flag reader answers | {setup} \
+             flag := SharedStorage size: 1 initial: 0. \
+             reader := Task execute: [ Level0WaitTest {body} ]. \
+             answers := Transaction atomic: [ \
+                 #(1) parallelCollect: [ :i | Level0WaitTest holdUntil: flag ] under: request ]. \
+             {{ answers at: 1. reader observation value }}"
+        );
+        let inline = Session::open(1, false).eval(&source);
+        assert!(
+            inline.contains("held") && inline.contains(answer),
+            "{inline}"
+        );
+        for form in FORMS {
+            for seed in 1..=8 {
+                let mut s = Session::in_form(seed, form);
+                assert_eq!(s.eval(&source), inline, "{form:?}, {seed}: {body}");
+                assert_eq!(s.count("liveAttempts"), 0, "{form:?}, {seed}: {body}");
+            }
+        }
+    }
+}
+
+#[test]
 fn a_method_cache_resized_while_attempts_are_live_teaches_no_other_methods_entry() {
     // ADR-039 D, F's Level 0 and resize rows, under both forms: a cache sized as for an image of
     // 1 000 methods, two clears before the clears' full one, is resized to the image's size at the

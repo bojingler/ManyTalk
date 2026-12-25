@@ -326,6 +326,33 @@ impl WaitReason {
             | WaitReason::Precedence => false,
         }
     }
+
+    /// Whether the operation that waits for this reason knows by [`Process::last_wait`] alone that
+    /// it has waited: issued again without it, it begins anew. A host call is submitted a second
+    /// time, a sleep starts over, a lease's return raises its mask twice. Any other operation finds
+    /// its frame or its registration, or looks again at what it waits for: a write that a
+    /// transaction's mark holds back has done nothing before it waits, and without `last_wait`,
+    /// which lets it pass, it looks at the marks again. An operation of this kind has to be a
+    /// barrier of Level 0 before it runs (ADR-022 E.1, H.3 as amended). Without a wildcard, as
+    /// [`is_for_own_family`](Self::is_for_own_family).
+    pub const fn known_by_last_wait(self) -> bool {
+        match self {
+            WaitReason::Lease(_)
+            | WaitReason::Checkpoint(_)
+            | WaitReason::Service(_)
+            | WaitReason::Sleep(_) => true,
+            WaitReason::Future(_)
+            | WaitReason::Claim(_)
+            | WaitReason::Scope(_)
+            | WaitReason::Mailbox(_)
+            | WaitReason::Access(_)
+            | WaitReason::Turn(_)
+            | WaitReason::Level0(_)
+            | WaitReason::LowSpace
+            | WaitReason::Offer(_)
+            | WaitReason::Precedence => false,
+        }
+    }
 }
 
 /// The session's access queues, as the drop hook of a queued waiting access's
@@ -2346,6 +2373,12 @@ mod tests {
             .map(|r| r.kind())
             .collect();
         assert_eq!(own, ["scope", "turn"]);
+        let by_last_wait: Vec<&str> = reasons
+            .iter()
+            .filter(|r| r.known_by_last_wait())
+            .map(|r| r.kind())
+            .collect();
+        assert_eq!(by_last_wait, ["lease", "checkpoint", "service", "sleep"]);
         let mut waiters = WaitList::new();
         waiters.push(mt_core::Pid(p.pid));
         assert_eq!(waiters.drain().count(), 1);

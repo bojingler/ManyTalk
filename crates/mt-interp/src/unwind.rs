@@ -195,8 +195,11 @@ impl Interpreter {
             .is_some_and(|table| table.live() != 0)
             && !process.kind.is_shell()
         {
+            // A barrier goes on beside an attempt that the process has abandoned and a worker still
+            // runs, and so does the transfer behind it.
             debug_assert!(
-                matches!(pending, Pending::Terminate(Termination::Cancelled)),
+                matches!(pending, Pending::Terminate(Termination::Cancelled))
+                    || !Interpreter::level0_attempt_wanted(process),
                 "an unwind with live speculative attempts that no barrier resolved: {pending:?}"
             );
             self.level0_cancel(heap, process);

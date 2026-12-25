@@ -7817,3 +7817,77 @@ state words, the earliest issue's record and one comparison. Not measured.
 accepted by the bound in the middle of an expression, both under both forms.
 `Conformance-LevelZero`'s `Level0ProgressTest >> testALoopWithoutEndDoesNotKeepASendFromSignalling`
 under both executors.
+
+## Amendment (H.3, E.1: an owner that waits, 2026-12-25)
+
+The bound above counts the owner's steps, and an owner that waits takes none. Where it waited with
+an attempt live, what it waited for could depend on the attempt:
+
+```smalltalk
+[ 'abc' copyFrom: 5 to: 9. lent at: 1 ]
+    on: SubscriptOutOfBounds do: [ :e | flag at: 1 put: 1. e return: #refused ]
+```
+
+`lent` is a cell that a transaction has lent to a child, which holds it until `flag` is 1. The
+reference execution signals at the copy, and the handler lets the child go on. Under either form of
+the flag the owner had queued for the cell, the copy was dropped, and nobody asked: both waited for
+ever. Under `broad` it was enough to write `flag` beside an attempt and to read `lent` then, since
+the chain kept the write buffered while its owner waited.
+
+**The rule.** A wait is a barrier. Before a process waits, whatever for, its live attempts are
+resolved, and an open chain is released or recovered.
+
+**The condition.** The rule asks for an attempt that the owner has not abandoned
+(`Level0Table::earliest`) or for an open chain. The table's count of live slots does not serve: an
+abandoned attempt stays in it for as long as a worker still runs it, and a barrier goes on beside
+it. With the right question a wait behind a barrier never comes here, and its operation is not
+issued again. That is needed. A host call, a sleep and the return of a lease know by `last_wait`
+alone that they have waited (`WaitReason::known_by_last_wait`), and the wait has not set it yet: the
+host call would be submitted twice, its bytes sent twice. Debug builds check that no such reason is
+met beside a wanted attempt. A write that a transaction's mark holds back (§16.8.2) passes by
+`last_wait` too, but is none of them: it has done nothing before it waits, keeps its registration in
+a pending count, and issued without `last_wait` it looks at the marks again.
+
+**The form.** Every wait ends a run of the continuation with `Step::Parked`, so the rule stands there
+once and not at each place that parks: `Interpreter::level0_before_wait`, asked by `run_level0` and
+`Interpreter::step`, one test of the step that ended the run, and `level0_wait_met` out of line. A
+reason to wait that is added later is covered as well; whoever adds it says in `known_by_last_wait`
+what its operation goes by. When the run ends the process is registered where it waits, under the
+frame that issues the operation again:
+
+- Every slot accepted, the operation is issued again at once. It finds its registration and waits on
+  it, or it need not wait any more.
+- After a rewind the wait is given up. The frames go and their hooks withdraw the registration, the
+  pending count's with it (ADR-020 I.5), as where a cancellation ends a wait. A bound of steps that
+  rewinds withdraws it too: the operation may have registered before it waited for the attempt.
+- An attempt without an outcome is waited for in the operation's place (C.5). Its outcome issues the
+  operation again, and the rule is asked again.
+
+Two reasons are left out, both Level 0's own: the wait for an attempt, which the resolution itself
+asks for, and a hold of a script at a checkpoint, which leaves the attempts as they are (N.2).
+
+| Reason to wait | Who waits so | What resolves the attempts |
+|---|---|---|
+| `Future`, `Claim`, `Mailbox`, `Lease`, `Service`, `Sleep`, `LowSpace` | primitives of the categories suspension, authority, creation and external | the barrier before the primitive (E.1) |
+| `Scope` | `join`, and the end of a structured operation's body | the barrier before the primitive that began the operation, and the return of the body's frames (D.5) |
+| `Access` | an access or an allocation that a transaction's grant excludes (§4.16.6): a bytecode, a primitive that only reads, `at:` of a shared cell | this rule; under a chain the access is a barrier before it registers (ADR-028 I.1) |
+| `Offer` | a supervised process whose exception nobody handles (ADR-041 I.2) | the barrier before `unhandledException`; so nothing is offered that the reference execution would not offer |
+| `Turn` | members of a transaction's operation | none is live: a transaction issues no attempt (C.1 item 3) |
+| `Precedence` | an ordinary write that a mark holds back; a transaction that asks for the token (§16.8.2) | the barrier before a store (E.1); inside a chain this rule, for an append to a shared `StringBuilder`; a transaction has no attempt |
+| `Checkpoint` | a program's `Checkpoint` | the barrier before the primitive |
+| `Level0` | the resolution | none is needed |
+
+A pause of §16.8.2 is no wait. The executor sets the owner aside at the end of a quantum, and its
+attempts stay as they are, while the owner's steps, which the bound counts, stand still with it.
+Nobody waits for them meanwhile: the pause ends with its steps, or before the transaction that has it
+waits for anybody outside its family, and the owner goes on.
+
+`at:` of a shared cell had queued inside an open chain, against ADR-028 I.1; it is the barrier now
+that the other accesses are there (`access_in` in `mt-facilities`).
+
+**Tests.** `mt-interp`'s `tests/level0.rs`: a cell, a field by a bytecode, a field by a primitive,
+and a write before the wait, under both forms. In `level0.rs` itself a wait of each kind beside an
+abandoned attempt that a worker still runs. `manytalk`'s `tests/level0.rs`: a socket's writes beside
+such an attempt, one long multiplication, their bytes counted at the other end.
+`Conformance-LevelZero`'s `Level0WaitTest` under both executors, and there an attempt accepted while
+its owner waits.

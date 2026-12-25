@@ -514,7 +514,8 @@ impl Interpreter {
         if every || table.live() == 0 {
             self.level0_chain_close(heap, process, Some(table));
         } else {
-            table.set_frontier(self.level0_chain_frontier(table));
+            // The first unreleased segment's slot (D.5): the earliest that is wanted.
+            table.set_frontier(table.earliest().unwrap_or(0));
         }
     }
 
@@ -751,14 +752,6 @@ impl Interpreter {
         table
             .reserve_snapshot(slot, temps, arity + 1)
             .then_some((label, record))
-    }
-
-    /// The slot of the first unreleased segment (D.5's frontier): the earliest live slot in issue
-    /// order, 0 when none lives.
-    fn level0_chain_frontier(&self, table: &Level0Table) -> u8 {
-        let mut order = [0u8; LEVEL0_SLOTS];
-        let n = table.live_slots_in_order(&mut order);
-        order[..n].first().copied().unwrap_or(0)
     }
 
     /// D.1 step 1's whole-chain validation (D.2; arriving at `#level0Validated` is the caller's):
@@ -1238,7 +1231,10 @@ impl Interpreter {
         );
         let nil = self.nil;
         Some(match self.level0_chain_resolve(heap, process) {
-            ChainResolution::Closed | ChainResolution::Recovered | ChainResolution::Again => {
+            ChainResolution::Closed | ChainResolution::Again => Step::Yield,
+            ChainResolution::Recovered => {
+                // As in `level0_bound`: what a dropped frame had registered goes with it.
+                self.release_pending(process);
                 Step::Yield
             }
             ChainResolution::Wait(slot) => {

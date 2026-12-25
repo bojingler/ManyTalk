@@ -2517,7 +2517,89 @@ impl Interpreter {
         match self.level0_resolve(heap, process, 0) {
             Resolution::Wait(slot) if !elsewhere(slot) => Some(self.level0_park(process, slot)),
             Resolution::Hold(id) => Some(self.level0_park_checkpoint(process, id)),
-            Resolution::Proceed | Resolution::Rewound | Resolution::Wait(_) => None,
+            Resolution::Rewound => {
+                // An operation that had registered in a pending count and then waited for this
+                // attempt in its place ([`level0_wait_met`](Self::level0_wait_met)) is not issued
+                // again: its frame went with the rewind, and its registration goes too.
+                self.release_pending(process);
+                None
+            }
+            Resolution::Proceed | Resolution::Wait(_) => None,
+        }
+    }
+
+    /// `step`, the end of a run of the continuation, but for a wait met while attempts live or a
+    /// chain is open: then these are resolved first ([`level0_wait_met`](Self::level0_wait_met);
+    /// §26.3, ADR-022 H.3 as amended). Whatever the process is about to wait for, and whoever makes
+    /// it wait: a park ends the run here. The two reasons left out are Level 0's own: the wait for
+    /// an attempt, which the resolution asks for, and a script's hold at a checkpoint, which leaves
+    /// the attempts as they are (N.2).
+    ///
+    /// The condition is an attempt that the owner has not abandoned. [`Level0Table::live`] counts
+    /// an abandoned one too, for as long as a worker runs it, and a barrier goes on beside it. So a
+    /// wait behind a barrier never comes here, and its operation is not issued again: that is
+    /// needed where it knows its second execution by `last_wait` alone
+    /// ([`WaitReason::known_by_last_wait`]), which the wait has not set yet.
+    #[inline]
+    pub(crate) fn level0_before_wait(
+        &mut self,
+        heap: &mut Heap,
+        process: &mut Process,
+        step: Step,
+    ) -> Step {
+        if let Step::Parked(reason) = step
+            && !matches!(reason, WaitReason::Level0(_) | WaitReason::Checkpoint(_))
+            && (process.level0_chain_open() || Self::level0_attempt_wanted(process))
+        {
+            debug_assert!(
+                !reason.known_by_last_wait(),
+                "a wait of kind {} met beside an attempt: its operation is a barrier (ADR-022 E.1)",
+                reason.kind()
+            );
+            return self.level0_wait_met(heap, process);
+        }
+        step
+    }
+
+    /// The continuation is about to wait while attempts of its sends live, or with a chain open
+    /// (ADR-022 H.3 as amended; §26.3). It takes no steps while it waits, so that no bound of steps
+    /// would come, and what it waits for may depend on it: on the signal of a send before the wait,
+    /// whose handler sets free what holds it up, or on a write that the chain has buffered. So a
+    /// wait is a barrier like any other (E.1, ADR-028 I.1): every live slot is resolved, the chain
+    /// released or recovered, and the process waits with neither.
+    ///
+    /// The frame on top is the one that issues the waiting operation again, a `Resend` or a
+    /// `ReExecute`, and the process is registered where it waits. With every slot accepted the
+    /// operation is issued again at once: it finds its registration and waits on it, or finds that
+    /// it need not wait. A rewind drops those frames, whose hooks withdraw the registration, and
+    /// with them the pending count's (ADR-020 I.5), as a cancellation of the wait does. An attempt
+    /// without an outcome is waited for in the operation's place, a hold on its checkpoint.
+    #[cold]
+    #[inline(never)]
+    fn level0_wait_met(&mut self, heap: &mut Heap, process: &mut Process) -> Step {
+        use crate::level0_chain::ChainResolution as C;
+        let resolution = if process.level0_chain_open() {
+            match self.level0_chain_resolve(heap, process) {
+                C::Closed | C::Again => Resolution::Proceed,
+                C::Recovered => Resolution::Rewound,
+                C::Wait(slot) => Resolution::Wait(slot),
+                C::Hold(id) => Resolution::Hold(id),
+            }
+        } else {
+            self.level0_resolve(heap, process, 0)
+        };
+        let wait = match resolution {
+            Resolution::Proceed => return Step::ModeSwitch,
+            Resolution::Rewound => {
+                self.release_pending(process);
+                return Step::ModeSwitch;
+            }
+            Resolution::Wait(slot) => WaitReason::Level0(slot),
+            Resolution::Hold(id) => WaitReason::Checkpoint(id),
+        };
+        match park_or_deliver(process, wait) {
+            Step::Continue => Step::ModeSwitch,
+            parked => parked,
         }
     }
 
@@ -2538,14 +2620,15 @@ impl Interpreter {
         step
     }
 
+    /// Whether an attempt lives in the table of `process` that it has not abandoned.
+    pub(crate) fn level0_attempt_wanted(process: &Process) -> bool {
+        (process.level0.as_ref()).is_some_and(|table| table.has_wanted())
+    }
+
     /// Whether an error that `process` meets now goes back to the send of a live attempt
     /// ([`level0_error_met`](Self::level0_error_met)), so that it does not end the process.
     pub(crate) fn level0_error_goes_back(process: &Process) -> bool {
-        !process.kind.is_shell()
-            && process
-                .level0
-                .as_ref()
-                .is_some_and(|table| table.earliest().is_some())
+        !process.kind.is_shell() && Self::level0_attempt_wanted(process)
     }
 
     /// An error of the continuation — a `Step::Error`, which ends its process — met while attempts
@@ -3178,28 +3261,74 @@ mod tests {
         );
     }
 
+    /// A process of pid 7, a shell of its slot 0 and its table, over a small heap.
+    fn owner_and_shell() -> (Heap, Interpreter, Process, Process, Level0Table) {
+        let heap = Heap::new(mt_heap::HeapConfig {
+            initial_words: 1 << 12,
+            max_words: 1 << 16,
+            ..mt_heap::HeapConfig::default()
+        });
+        let interp = Interpreter::new(&heap);
+        let [owner, mut shell] = [(); 2].map(|()| {
+            Process::new(
+                7,
+                Oop::NULL,
+                mt_authority::AuthorityContext::new(
+                    7,
+                    mt_authority::RegionId(1),
+                    mt_authority::SubdivisionId(3),
+                ),
+            )
+        });
+        shell.kind = mt_process::ProcessKind::Shell { owner: 7, slot: 0 };
+        (heap, interp, owner, shell, Level0Table::new(7))
+    }
+
+    #[test]
+    fn a_wait_beside_an_abandoned_attempt_that_still_runs_is_no_wait_beside_an_attempt() {
+        // ADR-022 H.3 as amended (the second review of nextf-level0): a barrier goes on beside an
+        // attempt that the owner has abandoned and a worker still runs. The operation behind it
+        // waits as it asked; issued again, a host call would be submitted twice.
+        let (mut heap, mut interp, mut owner, shell, table) = owner_and_shell();
+        let reference = table.issue(0, Box::new(shell), |_| {});
+        let running = table.claim(reference, false).expect("a worker claims it");
+        let counters = interp.world.level0_counters().worker(interp.worker);
+        counters.live_attempts.fetch_add(1, Ordering::Relaxed);
+        owner.level0 = Some(Arc::new(table));
+        let table = owner.level0.clone().expect("just set");
+        let low_space = Step::Parked(WaitReason::LowSpace);
+        assert_eq!(
+            interp.level0_before_wait(&mut heap, &mut owner, low_space),
+            Step::Parked(WaitReason::Level0(0)),
+            "an attempt that is wanted is waited for first"
+        );
+        assert_eq!((table.live(), table.has_wanted()), (1, true));
+        interp.level0_abandon(&mut heap, &table, 0, DropCause::Cancelled);
+        assert_eq!(table.state(0), Level0State::Running);
+        assert_eq!((table.live(), table.has_wanted()), (1, false));
+        for reason in [
+            WaitReason::LowSpace,
+            WaitReason::Service(mt_core::ServiceId(1)),
+            WaitReason::Sleep(mt_core::Deadline(1)),
+            WaitReason::Lease(mt_core::LeaseIdx::new(0, 1)),
+        ] {
+            assert_eq!(
+                interp.level0_before_wait(&mut heap, &mut owner, Step::Parked(reason)),
+                Step::Parked(reason)
+            );
+        }
+        // The shell comes back in the end.
+        table.drop_attempt(reference, running, DropCause::Cancelled);
+        interp.level0_settle_abandoned(&mut heap, &table, 0);
+        assert_eq!(table.live(), 0);
+    }
+
     #[test]
     fn an_abandoned_attempt_that_still_runs_keeps_no_rewind_point_alive() {
         // ADR-022 C.8 as amended (the review of nextf-level0, finding 1): the owner abandons an
         // attempt that a worker runs. The slot stays until the shell is back, and nothing sweeps
         // it while the replay after an error issues nothing; the owner's collections trace it.
-        let mut heap = Heap::new(mt_heap::HeapConfig {
-            initial_words: 1 << 12,
-            max_words: 1 << 16,
-            ..mt_heap::HeapConfig::default()
-        });
-        let mut interp = Interpreter::new(&heap);
-        let mut shell = Process::new(
-            7,
-            Oop::NULL,
-            mt_authority::AuthorityContext::new(
-                7,
-                mt_authority::RegionId(1),
-                mt_authority::SubdivisionId(3),
-            ),
-        );
-        shell.kind = mt_process::ProcessKind::Shell { owner: 7, slot: 0 };
-        let table = Level0Table::new(7);
+        let (mut heap, mut interp, _, shell, table) = owner_and_shell();
         let kept = Oop::small_integer(41).expect("small");
         let reference = table.issue(0, Box::new(shell), |issue| {
             issue.temps.push(kept);

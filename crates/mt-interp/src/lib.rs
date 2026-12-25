@@ -2036,7 +2036,8 @@ impl Interpreter {
     /// runs inline, in either form ([`level0_past_error`](Self::level0_past_error)): the error is
     /// the process's only where the sends before it have their outcomes (§21.4, §25.4). And where a
     /// quantum of the `Level0` mode ends with an attempt live, the bound of its life is asked
-    /// ([`level0_bound`](Self::level0_bound); §26.3), as the chain's is.
+    /// ([`level0_bound`](Self::level0_bound); §26.3), as the chain's is. A process that is about to
+    /// wait resolves its attempts first ([`level0_before_wait`](Self::level0_before_wait)).
     #[inline(never)]
     fn run_level0(&mut self, heap: &mut Heap, process: &mut Process, left: &mut u32) -> Step {
         assert!(
@@ -2061,6 +2062,7 @@ impl Interpreter {
             {
                 return bound;
             }
+            let step = self.level0_before_wait(heap, process, step);
             return self.level0_past_error(heap, process, step);
         }
         let step = self.run_mode::<transactions::Level0>(heap, process, left);
@@ -2073,6 +2075,7 @@ impl Interpreter {
         {
             return bound;
         }
+        let step = self.level0_before_wait(heap, process, step);
         self.level0_past_error(heap, process, step)
     }
 
@@ -2134,6 +2137,7 @@ impl Interpreter {
             } else {
                 exec::step::<transactions::Level0>(self, heap, process)
             };
+            let step = self.level0_before_wait(heap, process, step);
             self.level0_past_error(heap, process, step)
         } else if heap.low_latency() {
             // ADR-037 F.3 (slice WS-Y2): `Plain`'s on twin under `--low-latency`.

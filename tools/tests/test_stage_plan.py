@@ -345,6 +345,7 @@ class CommittedStage7PlanTests(unittest.TestCase):
         # added Level0BarrierTest's test of an entry that counts each signal once: 54.
         # An error beside a live attempt (ADR-022 C.8 as amended) has Level0ErrorTest's two: 56.
         # A live attempt's bound (H.3 as amended) has Level0ProgressTest's loop without end: 57.
+        # A wait beside a live attempt (H.3 as amended) has Level0WaitTest's four: 61.
         package = REPO / "corpus" / "Conformance-LevelZero"
         stage8 = set(stage8_tests())
         tests = 0
@@ -373,8 +374,8 @@ class CommittedStage7PlanTests(unittest.TestCase):
                                 "self skip: 'needs WS-L1.1, WS-L1.2 (ADR-022 L)'.")
                 self.assertNotIn(statements[0], merged_alone,
                                  f"{path.name}: {header} waits for merged slices alone")
-        self.assertEqual(tests, 57)
-        self.assertEqual(running, 57)
+        self.assertEqual(tests, 61)
+        self.assertEqual(running, 61)
 
     def test_the_stage7_vocabulary(self):
         # K.1: seven facilities, the new package beside the statement's and the Rust package, the

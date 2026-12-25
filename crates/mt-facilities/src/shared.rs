@@ -666,6 +666,9 @@ enum Decision {
     Enqueued(AccessWaitIdx, u64),
     /// Already queued and suspended, or behind another waiter: it parks again.
     Wait(AccessWaitIdx, u64),
+    /// It would queue inside a chain of broader Level 0 (ADR-028 I.1 row 4): a barrier, the chain
+    /// resolved and the send issued again before anything is queued.
+    Barrier,
 }
 
 /// Which protocol an access to the cells follows (§4.14.2; ADR-019 I.1–I.2, F.3).
@@ -770,6 +773,7 @@ fn access_in<M: transactions::Mode>(
     };
     let scheduled = is_scheduled(interp, process);
     let pid = Pid(process.pid);
+    let chained = process.level0_chain_open();
     let (decision, released, turn) = {
         let mut tables = interp.authority.write();
         let verdict = tables
@@ -792,6 +796,7 @@ fn access_in<M: transactions::Mode>(
                 }
                 // A process its host steps outside the scheduler cannot wait.
                 Form::Waiting if !scheduled => Decision::AtOnce,
+                Form::Waiting if chained => Decision::Barrier,
                 Form::Waiting => queue_or_wait(&mut tables, queued, storage, pid, op, false),
             },
             // ADR-019 F.3 (§4.16.6): only another attempt's transaction-local grant excludes the
@@ -801,6 +806,7 @@ fn access_in<M: transactions::Mode>(
                 Form::Ordinary => Decision::Suspended,
                 Form::Waiting => Decision::AtOnce,
             },
+            SharedVerdict::Coordinate(_) if chained => Decision::Barrier,
             SharedVerdict::Coordinate(_) => {
                 queue_or_wait(&mut tables, queued, storage, pid, op, true)
             }
@@ -883,6 +889,11 @@ fn access_in<M: transactions::Mode>(
             );
             park(interp, heap, process, call, queue, ticket)
         }
+        Decision::Barrier => Ok(PrimResult::Control(interp.retry_attempt(
+            heap,
+            process,
+            RetryWait::None,
+        ))),
         Decision::Wait(queue, _) if parked => Ok(PrimResult::Park(WaitReason::Access(queue))),
         Decision::Wait(queue, ticket) => park(interp, heap, process, call, queue, ticket),
     }
