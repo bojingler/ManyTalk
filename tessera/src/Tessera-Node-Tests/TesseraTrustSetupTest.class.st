@@ -113,11 +113,11 @@ TesseraTrustSetupTest >> testAStepRunAgainChangesNothing [
 	self assert: (TesseraTrustJournal onDisk: (nodes at: 1)) size equals: 5
 ]
 
-{ #category : #tests }
-TesseraTrustSetupTest >> testAStepThatStoppedIsCompleted [
-	"The authority's process stops before its first change of the disk, its second and so on, and the operator runs the steps again from the first."
+{ #category : #helpers }
+TesseraTrustSetupTest >> completeStepsStoppedFrom: aStart [
+	"The authority's process stops before its change of the disk after aStart, and before every third one from there on, and the operator runs the steps again from the first. Three tests share the changes, since each one costs a deployment set up anew."
 	| var count var stopped |
-	count := 0.
+	count := aStart.
 	stopped := true.
 	[ stopped ] whileTrue: [
 		| facts |
@@ -133,8 +133,23 @@ TesseraTrustSetupTest >> testAStepThatStoppedIsCompleted [
 		self assert: (facts issuer enrollmentOf: 'node-3' utf8Encoded) provisioning equals: 1.
 		#('authority' 'node-1' 'node-2') do: [ :each | self assert: (facts issuer standingOf: each utf8Encoded) size equals: 1 ].
 		self assert: facts issuer contestedMachines isEmpty.
-		count := count + 1 ].
+		count := count + 3 ].
 	self assert: count > 15
+]
+
+{ #category : #tests }
+TesseraTrustSetupTest >> testAStepThatStoppedIsCompleted [
+	self completeStepsStoppedFrom: 0
+]
+
+{ #category : #tests }
+TesseraTrustSetupTest >> testAStepThatStoppedIsCompletedAtTheNextChange [
+	self completeStepsStoppedFrom: 1
+]
+
+{ #category : #tests }
+TesseraTrustSetupTest >> testAStepThatStoppedIsCompletedAtTheOneAfter [
+	self completeStepsStoppedFrom: 2
 ]
 
 { #category : #tests }
