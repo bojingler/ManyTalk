@@ -2206,7 +2206,8 @@ impl<'a> Tx<'a> {
     ///    storage whose `STATE` records a grant fails the commit, and so does a cell's `Granted`
     ///    orec — authority changed under the attempt (§4.15.6). An orec another holder has is
     ///    settled by age (B.9): an ordinary writer (`TxLocked(0)`) and a younger commit are waited
-    ///    for, an older commit wins and this one gives way;
+    ///    for, an older commit wins and this one gives way, and then waits with no location in its
+    ///    hands until that hold has ended (`Tx::outwait`);
     /// 2. **clock**: under [`Tick`] `wv := GVC.fetch_add(1) + 1`; under [`NoTick`] nothing;
     /// 3. **validate**: every read-set entry's orec still `Unlocked` at its version, or
     ///    `TxLocked(age)` by this commit with the version its lock remembered;
@@ -2225,16 +2226,60 @@ impl<'a> Tx<'a> {
         tables: &SharedTables,
         heap: &SharedHeap,
     ) -> Result<Committed, ModeFault> {
-        let outcome = if self.redo.is_empty() {
+        let mut outcome = if self.redo.is_empty() {
             Ok(Committed::ReadOnly { rv: *self.rv })
         } else {
             self.commit_writes::<C>(tables, heap)
         };
         if let Err(ModeFault::Conflict(conflict)) = outcome {
             self.blame(tables, heap, conflict);
+            if conflict == Conflict::OlderHolder
+                && let Err(corrupt) = self.outwait(tables, heap)
+            {
+                outcome = Err(ModeFault::Cell(corrupt));
+            }
         }
         self.discard();
         outcome
+    }
+
+    /// Waits until the older commit to which this one gave way has let go (B.9), with no location in
+    /// its hands. The attempt is lost by then, and the next one would lose against the same hold: so a
+    /// hold costs a transaction one attempt, however long it lasts (§16.8.2).
+    ///
+    /// It waits for one hold, that of the first location in the order of the writes which an older
+    /// commit holds, and it is over when the word names anybody else or nobody: whoever comes after
+    /// is not waited for here. Without a hold there is no wait, and none on a heap with one worker,
+    /// where nobody could end it. The attempt still has its transaction-local grants, and whoever waits
+    /// for one of them waits on; but a commit in its step waits for no grant, and the older one never
+    /// waits for this one. So no cycle forms. Allocates nothing. `Err` for a word that nobody's commit
+    /// stands behind.
+    fn outwait(&self, tables: &SharedTables, heap: &SharedHeap) -> Result<(), CellError> {
+        if heap.worker_count() <= 1 {
+            return Ok(());
+        }
+        let hold = self.redo.entries().iter().find_map(|entry| {
+            let orec = match entry.location {
+                Location::Slot { object, slot } => {
+                    shared::stripe_of(tables.stripes(), heap, object, slot)
+                }
+                at => shared::inline_orec(heap, at)?,
+            };
+            match orec.load() {
+                Some(Orec::TxLocked(holder)) if holder != 0 && holder < self.age.0 => {
+                    Some((orec, holder))
+                }
+                _ => None,
+            }
+        });
+        let Some((orec, holder)) = hold else {
+            return Ok(());
+        };
+        let mut waits = 0;
+        while orec.load() == Some(Orec::TxLocked(holder)) {
+            shared::wait_for_hold(heap, &mut waits, || orec.load())?;
+        }
+        Ok(())
     }
 
     /// Names what discards the attempt by `conflict` to the session's token (§16.8.2;
@@ -2420,7 +2465,8 @@ impl<'a> Tx<'a> {
                     }
                     // Another writer claimed it between the load and the CAS: contention.
                 }
-                // B.9: an older commit wins; this one releases what it locked and retries.
+                // B.9: an older commit wins; this one releases what it locked and retries once that
+                // hold has ended (`outwait`).
                 Some(Orec::TxLocked(holder)) if holder != 0 && holder < self.age.0 => {
                     return Err(ModeFault::Conflict(Conflict::OlderHolder));
                 }
@@ -4776,7 +4822,8 @@ mod tests {
         // a stale read (validation), a Granted orec or a grant in the storage's STATE
         // (authority changed, §4.15.6), an older commit's hold (B.9), a corrupt orec.
         let _clock = shared::clock_lock();
-        let mut heap = heap_with(2);
+        // One worker, whose commit waits for no hold: the older one is set by hand.
+        let mut heap = heap_with(1);
         let mut roots = RootSet::new();
         let tables = SharedTables::new();
         let s = storage(&mut heap, &mut roots, 3);
@@ -4910,16 +4957,94 @@ mod tests {
             "{outcome:?}"
         );
         assert_eq!(value(&heap, s, 0), int(7));
-        // The younger meeting the older's hold gives way at once (no wait, no lock left).
+    }
+
+    #[test]
+    fn one_hold_costs_a_transaction_one_attempt_however_long_it_lasts() {
+        // §16.8.2: an older commit holds a cell until the younger transaction has waited long, or
+        // has lost as many attempts as let it run alone. It writes the cell without having read it.
+        let _clock = shared::clock_lock();
+        let (mut heap, mut handles) = workers(1);
+        let worker = handles.pop().unwrap();
+        let mut roots = RootSet::new();
+        let tables = Arc::new(SharedTables::new());
+        let s = storage(&mut heap, &mut roots, 1);
+        let _holder = shared::holders::committing(5);
         set_orec(&heap, s, 0, Orec::TxLocked(5));
-        let mut young = Record::new(90);
-        let mut tx = young.tx();
-        tx.write(&heap, cell(s, 0), int(8)).unwrap();
-        assert_eq!(
-            tx.commit(&tables, &heap),
-            Err(ModeFault::Conflict(Conflict::OlderHolder))
+        let count = || Arc::new(std::sync::atomic::AtomicU32::new(0));
+        let (waits, lost) = (count(), count());
+        let younger = {
+            let (waits, lost, tables) =
+                (Arc::clone(&waits), Arc::clone(&lost), Arc::clone(&tables));
+            std::thread::spawn(move || {
+                shared::waiting::count_in(&waits);
+                loop {
+                    let mut a = Record::new(90);
+                    let mut tx = a.tx();
+                    tx.write(&worker, cell(s, 0), int(7)).unwrap();
+                    match tx.commit(&tables, &worker) {
+                        Err(ModeFault::Conflict(Conflict::OlderHolder)) => {
+                            lost.fetch_add(1, Ordering::SeqCst);
+                        }
+                        other => return other,
+                    }
+                }
+            })
+        };
+        while waits.load(Ordering::SeqCst) < 10_000
+            && lost.load(Ordering::SeqCst) < crate::precedence::ALONE_AFTER
+        {
+            std::thread::yield_now();
+        }
+        set_orec(&heap, s, 0, Orec::Unlocked(0));
+        let outcome = heap.idle(&mut [&mut roots], || younger.join().unwrap());
+        assert!(
+            matches!(outcome, Ok(Committed::Written { .. })),
+            "{outcome:?}"
         );
-        assert_eq!(orec(&heap, s, 0), Orec::TxLocked(5));
+        assert_eq!(lost.load(Ordering::SeqCst), 1);
+        assert_eq!(value(&heap, s, 0), int(7));
+    }
+
+    #[test]
+    fn a_commit_that_gives_way_waits_with_nothing_held_until_that_hold_has_ended() {
+        // B.9, §16.8.2: the younger commit locks cell 0, meets the older one's hold of cell 1 and
+        // gives cell 0 back. It waits then, for this hold alone: an older commit that has the cell
+        // next is not waited for. The conflict is answered once.
+        let _clock = shared::clock_lock();
+        let (mut heap, mut handles) = workers(1);
+        let worker = handles.pop().unwrap();
+        let mut roots = RootSet::new();
+        let tables = Arc::new(SharedTables::new());
+        let s = storage(&mut heap, &mut roots, 2);
+        let _holder = shared::holders::committing(5);
+        set_orec(&heap, s, 1, Orec::TxLocked(5));
+        let waits = Arc::new(std::sync::atomic::AtomicU32::new(0));
+        let younger = {
+            let (waits, tables) = (Arc::clone(&waits), Arc::clone(&tables));
+            std::thread::spawn(move || {
+                shared::waiting::count_in(&waits);
+                let mut a = Record::new(90);
+                let mut tx = a.tx();
+                tx.write(&worker, cell(s, 0), int(7)).unwrap();
+                tx.write(&worker, cell(s, 1), int(7)).unwrap();
+                tx.commit(&tables, &worker)
+            })
+        };
+        while waits.load(Ordering::SeqCst) < 1_000 {
+            assert!(!younger.is_finished(), "it answered during the hold");
+            std::thread::yield_now();
+        }
+        assert_eq!(orec(&heap, s, 0), Orec::Unlocked(0), "given back");
+        assert!(!younger.is_finished());
+        set_orec(&heap, s, 1, Orec::TxLocked(3));
+        let outcome = heap.idle(&mut [&mut roots], || younger.join().unwrap());
+        assert_eq!(outcome, Err(ModeFault::Conflict(Conflict::OlderHolder)));
+        for i in 0..2 {
+            assert_eq!(value(&heap, s, i), int(0), "cell {i} unwritten");
+        }
+        assert_eq!(orec(&heap, s, 0), Orec::Unlocked(0));
+        assert_eq!(orec(&heap, s, 1), Orec::TxLocked(3));
     }
 
     #[test]
@@ -6272,7 +6397,8 @@ mod tests {
         // a stripe or a binding's orec with a `Granted` state is a corrupt word (neither has
         // one), released likewise; and once nothing spoils it the same commit succeeds.
         let _clock = shared::clock_lock();
-        let mut heap = heap_with(2);
+        // One worker, whose commit waits for no hold: the older one is set by hand.
+        let mut heap = heap_with(1);
         let mut roots = RootSet::new();
         let tables = SharedTables::new();
         let b = binding(&mut heap, &mut roots, int(1));

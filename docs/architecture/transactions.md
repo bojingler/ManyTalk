@@ -206,7 +206,8 @@ commits through `Tx::commit` in its own step.
 
 **The commit:**
 
-1. locks with the transaction's age (older wins), each distinct orec once — two locations of one
+1. locks with the transaction's age (older wins; the younger gives everything back and waits for the
+   end of the hold it met before it retries), each distinct orec once — two locations of one
    stripe are one lock, the commit's sorted scratch of held stripes answering a read-set entry's
    validation;
 2. ticks the clock;

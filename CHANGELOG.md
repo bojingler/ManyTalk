@@ -540,11 +540,11 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
   block's length beyond 65 536 steps, and a few more that a program can count
   (`docs/architecture/transactions.md`, "The bound on discards"). After 16 the transaction holds back
   whoever causes it, for a moment, and everybody else goes on; after 32 it runs alone. **While it runs
-  alone, or waits for a large commit to end first, all other processes stand still.** If the pause was
-  too short for its block, they go on for as many steps, and the next one is twice as long. So a block
-  that computes for long is better split, or its computation done before the transaction. A process held
-  back shows the wait kind `#precedence` in `RuntimeDiagnostics processes`. A transaction that others
-  really interfere with has no such promise (§16.8.4), as before.
+  alone all other processes stand still.** If the pause was too short for its block, they go on for as
+  many steps, and the next one is twice as long. So a block that computes for long is better split, or
+  its computation done before the transaction. A process held back shows the wait kind `#precedence` in
+  `RuntimeDiagnostics processes`. A transaction that others really interfere with has no such promise
+  (§16.8.4), as before.
 - **The holder of an allocation lease can signal an exception that a settled child left in the lease's
   storage** (§4.21.9; F-34.3-505). `signal` was refused with `BoundaryViolation`. Such an exception,
   and one that a process borrows exclusively, names no context: its `signalContext` is nil.

@@ -514,8 +514,10 @@ cancellation point (F-34.3-009, F-34.3-195).
   the event (amended by slice WS-RA, below).
 - **Older wins.** A commit that meets an orec another commit holds reads the holder's age from it
   (`TxLocked(age)`, A.1) and compares: the older spins (a commit is one allocation-free step,
-  D.6), the younger releases what it locked and retries. No commit waits for a younger one, so no
-  cycle forms.
+  D.6), the younger releases what it locked and retries. *Amended below ("Who gives way waits for the
+  end of that hold"):* before it retries, it waits until the hold it met has ended. The older one waits
+  for a younger one's hold with its own locks in its hands, the younger one for an older one's with no
+  location in its hands. So no cycle forms.
 - **Backoff.** The k-th consecutive retry yields its worker min(2ᵏ, 64) times before the new
   attempt — seeded decisions under the reference executor, requeues under the parallel one; no
   timer, no sleep.
@@ -5605,7 +5607,9 @@ A commit of many writes is such an instruction, and so is the step of whoever wa
 together that the foreign runs still come to. Each of these runs ends with its quantum, and no new one
 begins. The price: a look at the workers counts as one step and yields the thread, and the others are
 owed as many ordinary steps, which pass much faster. So they nearly stand still for the rest of such a
-commit, pause upon pause. That comes from the length of the commit and is accepted.
+commit, pause upon pause. That is accepted, because it is rare: a hold costs a transaction one attempt
+(the amendment "Who gives way waits for the end of that hold"), so the large commit itself brings
+nobody there. The transaction must have lost 32 attempts to other causes and ask at that moment.
 
 A worker in a call of the host may wait for as long as the operating system likes: for the reader of
 the command's output, or for a free thread of the service pool. Such a run counts as none
@@ -5744,3 +5748,53 @@ write that a mark holds back behind a lending. In `mt-interp` `tests/transaction
 another worker's long step, a call of the host and what follows it, and a mark set in the middle of an
 append; in `mt-sched` the look at whether anything can run, in `mt-authority` `precedence::tests`, in
 `mt-process` the classification of the waits.
+
+## Amendment (who gives way waits for the end of that hold, 2026-12-25)
+
+B.9 lets a commit that meets an older one's hold give everything back and try again. It tried again at
+once, after 64 yields at most, and a large commit lasts longer (the amendment "A hold is waited for
+without a bound"). A small transaction that writes one slot under a stripe of the large one, without
+having read it, lost 32 attempts to one hold that way. Then it ran alone, and all other processes stood
+still until the large commit was over, those too that needed nothing it held.
+
+**Now it waits** (`Tx::outwait`): after it has given back what it locked and has named the cause to the
+token, before it answers the conflict. One hold costs a transaction one attempt, however long it lasts.
+
+- *For one hold.* It is the first location in the order of the writes that an older commit holds. The
+  wait is over as soon as the word names somebody else or nobody. Otherwise short commits, one after the
+  other, could keep it there. A transaction keeps its age over its attempts, so its next commit may be
+  taken for the same hold; it has few of them.
+- *With no location held*, like an ordinary access (D.6). The attempt still has its transaction-local
+  grants, which go back when it is rolled back, so whoever waits for one of them waits for the length
+  of the hold too. No cycle forms: a commit in its step waits for no grant, it answers
+  `AuthorityChanged`. A cancellation is delivered at the retry point after the hold, as it is after an
+  access that waited.
+- *One worker* waits for nobody: no hold outlasts a step there.
+- *A word that no commit stands behind* is corrupt, which the wait finds (D.6). Such a commit was tried
+  again for ever before.
+
+**Who else meets a hold:**
+
+| Who | What happens |
+|---|---|
+| an ordinary read or write, an attempt's read | it waits |
+| the validation of a read, at an extension or a commit | the attempt is lost, once: the next one waits at that read |
+| the events of the grants | they wait, with no stripe in their hands |
+| a release of broader Level 0 | no attempt is lost: the segment's writes run as ordinary code and wait there |
+| an older commit | it waits with its locks, for a younger one that gives way or finishes |
+
+**Beside a transaction that has the token** nobody waits for a holder that the token holds back. A mark
+holds a commit back before its first lock (`#atomicBeforeCommit`), and a commit inside its step is
+neither held back nor set aside. So whoever holds a location comes to its release. The transaction that
+runs alone begins when no other worker is inside a step, so no hold is left to meet; one that holds
+others back by marks waits here as it does at a read.
+
+*Cost.* Nothing where a commit does not give way. One that does looks at the orecs of its writes once
+more, up to the first that is held.
+
+*Layout.* None changes.
+
+Tests: `one_hold_costs_a_transaction_one_attempt_however_long_it_lasts` and
+`a_commit_that_gives_way_waits_with_nothing_held_until_that_hold_has_ended` in `mt-authority`;
+`testASmallTransactionLosesFewAttemptsToALargeCommit` in the corpus's `ConformanceRetryTest`, and
+`testACancelledProcessThatWaitsForALargeCommitEnds` for the cancellation.

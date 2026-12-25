@@ -481,6 +481,41 @@ ConformanceRetryTest >> testOthersWaitForTheCommitOfALargeTransaction [
 	self assert: 0 equals: (slots at: size)
 ]
 
+{ #category : #support }
+ConformanceRetryTest class >> writeSlot: aNumber of: anArray until: aFlag [
+	"Small transactions that write the slot without having read it. Answer the most attempts that one of
+	them lost."
+	| var most |
+	Processor activeProcess name: 'small' , aNumber printString.
+	most := 0.
+	[ (aFlag at: 1) = 0 ] whileTrue: [ | lost |
+		lost := Transaction atomic: [
+			anArray at: aNumber put: 0.
+			ConformanceProgressTest discards ].
+		most := most max: lost.
+		Processor yield ].
+	^ most
+]
+
+{ #category : #tests }
+ConformanceRetryTest >> testASmallTransactionLosesFewAttemptsToALargeCommit [
+	"§16.8.2: a small transaction writes one slot that a large one writes, too, over and over. Its commit
+	gives way to the large one, which is older, and is tried again when that one has ended. So one large
+	commit costs it one attempt. Tried again at once it lost 32 of them to a single commit of 300,000
+	slots, ran alone then, and all others stood still until the large one was over (ADR-019 B.9). This
+	test is a small one; `one_hold_costs_a_transaction_one_attempt_however_long_it_lasts` in
+	mt-authority keeps the hold for as long as it takes."
+	| size slots done small |
+	size := ConformanceRetryTest manySlots.
+	slots := SharedRegion create allocateDuring: [ Array new: size withAll: 0 ].
+	done := self newFlag.
+	small := (3 to: 4) collect: [ :k |
+		Task execute: [ ConformanceRetryTest writeSlot: k of: slots until: done ] ].
+	10 timesRepeat: [ ConformanceRetryTest write: size slotsOf: slots ].
+	done at: 1 put: 1.
+	small do: [ :each | self assert: each observation value < 16 ]
+]
+
 { #category : #tests }
 ConformanceRetryTest >> testACancelledProcessThatWaitsForALargeCommitEnds [
 	"§8.2: a process that waits for a large commit is cancelled like any other. The request is delivered
