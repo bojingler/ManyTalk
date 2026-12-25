@@ -254,7 +254,8 @@ impl RecordedOutcome {
 
 /// The cancellation information an aggregate incorporates (D.5): the owner's accepted request,
 /// a member's cancellation, the body's cancellation, and the owner's cancellation of the scope
-/// itself, which is the O of §8.9 and no cancellation of the owner.
+/// itself, which is the O of §8.9 and no cancellation of the owner. A failure of the body cancels
+/// the scope in the same way (§10.8).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub struct CancelInfo {
     /// The owner's cancellation was accepted (by a join or a scope's exit, E.5).
@@ -265,6 +266,9 @@ pub struct CancelInfo {
     pub body_cancelled: bool,
     /// The owner cancelled the task scope before it settled (§10.5; [`CancelSource::Scope`]).
     pub scope_cancelled: bool,
+    /// The scope's body failed, which cancels the unfinished members and not the owner (§10.8). A
+    /// source of the outcome, and no cancellation that a failure retains: that is a member's.
+    pub body_failed: bool,
 }
 
 impl CancelInfo {
@@ -272,6 +276,12 @@ impl CancelInfo {
     /// (§8.9, §10.5).
     pub const fn any(self) -> bool {
         self.owner_accepted || self.child_cancelled || self.body_cancelled || self.scope_cancelled
+    }
+
+    /// Whether what cancelled the scope ends at the scope (§10.5, §10.8): its owner cancelled it, or
+    /// its body failed while no cancellation of the owner was under way.
+    const fn contained(self) -> bool {
+        self.scope_cancelled || self.body_failed && !self.owner_accepted && !self.body_cancelled
     }
 }
 
@@ -348,6 +358,7 @@ impl Aggregate {
                 child_cancelled: false,
                 body_cancelled: false,
                 scope_cancelled: false,
+                body_failed: false,
             },
             entries: [FailureEntry::EMPTY; AGGREGATE_ENTRIES],
             len: 0,
@@ -406,13 +417,13 @@ impl Aggregate {
     }
 
     /// The outcome §10.5 records: failure (with or without cancellation) over the owner's
-    /// cancellation of the scope over cancellation over success. A cancellation of the owner itself
-    /// does not change what a scope it has cancelled records; the join and the exit deliver it all
-    /// the same (§8.9, §10.7).
+    /// cancellation of the scope over cancellation over success. A body that has failed has cancelled
+    /// its scope as the owner does (§10.8). A cancellation of the owner itself does not change what a
+    /// scope it has cancelled records; the join and the exit deliver it all the same (§8.9, §10.7).
     pub const fn arbitrate(&self) -> RecordedOutcome {
         if self.failure_present {
             RecordedOutcome::Failed
-        } else if self.cancellation.scope_cancelled {
+        } else if self.cancellation.contained() {
             RecordedOutcome::CancelledByOwner
         } else if self.cancellation.any() {
             RecordedOutcome::Cancelled
@@ -1192,8 +1203,8 @@ pub enum CancelSource {
     /// The owner cancelled the task scope itself (`TaskScope >> cancel`, §10.5): O, contained in
     /// the scope.
     Scope,
-    /// The scope's body failed or its cancellation was accepted (E.6); `cancelled` records the
-    /// body's accepted cancellation as C.
+    /// The scope's body failed or its cancellation was accepted (E.6): `cancelled` records the
+    /// body's accepted cancellation as C, and a failure as contained in the scope (§10.8).
     Body {
         /// Whether the body accepted a cancellation (C): it goes on, or an exception escaped its
         /// cleanup (F with C, §8.9; slice WS-CX).
@@ -1521,6 +1532,8 @@ impl Ledger {
                 CancelSource::Body { cancelled } => {
                     if cancelled {
                         r.aggregate.cancellation.body_cancelled = true;
+                    } else {
+                        r.aggregate.cancellation.body_failed = true;
                     }
                 }
                 CancelSource::Operation(entry) => r.aggregate.record_operation_failure(entry),
@@ -2169,6 +2182,41 @@ mod tests {
         aggregate.cancellation.child_cancelled = true;
         aggregate.cancellation.scope_cancelled = true;
         assert_eq!(aggregate.arbitrate(), RecordedOutcome::CancelledByOwner);
+        // §10.8: so is a failure of the body, unless the owner itself is cancelled (§8.9). It is no
+        // cancellation that the scope's failure retains.
+        let failing = CancelInfo {
+            body_failed: true,
+            ..CancelInfo::default()
+        };
+        assert!(!failing.any());
+        for (cancelled, recorded) in [
+            (failing, RecordedOutcome::CancelledByOwner),
+            (
+                CancelInfo {
+                    child_cancelled: true,
+                    ..failing
+                },
+                RecordedOutcome::CancelledByOwner,
+            ),
+            (
+                CancelInfo {
+                    body_cancelled: true,
+                    ..failing
+                },
+                RecordedOutcome::Cancelled,
+            ),
+            (
+                CancelInfo {
+                    owner_accepted: true,
+                    ..failing
+                },
+                RecordedOutcome::Cancelled,
+            ),
+        ] {
+            let mut aggregate = Aggregate::new();
+            aggregate.cancellation = cancelled;
+            assert_eq!(aggregate.arbitrate(), recorded, "{cancelled:?}");
+        }
         aggregate.record_operation_failure(entry(0));
         assert_eq!(aggregate.arbitrate(), RecordedOutcome::Failed);
         assert_eq!(aggregate.failures().len(), 0, "kept apart");

@@ -551,6 +551,14 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
   outcome`. And the cleanup blocks of the owner and of its children may run at the same time, where the
   children's came after the owner's: if both write to one collection, give each its own, or use an actor or a
   transaction.
+- **A failure in the body of a task scope no longer ends the owner as cancelled** (§10.5, §10.8; ADR-018 E.6). In
+  0.9.3 and before `[ ZeroDivide signal ] ensure: [ scope join ]` in the body lost the error where a child was
+  unfinished: the failure cancelled the child, and the join delivered that to the owner, which ended as
+  cancelled, whatever handler stood outside. The same happened where a cleanup block completed a handler
+  outside the scope, with `return:` say. Now the failure cancels the scope as `scope cancel` does: the join
+  returns, the rest of the block runs, and the `ScopeFailure` with the error arrives outside, or what the
+  handler returned does. So it is with a restart outside. `recordedOutcome` is then `#cancelledByOwner`. A child
+  that fails while it ends still makes the scope fail.
 - **Under `--level0` and `--level0=broad` a process that waits no longer waits for itself** (§26.3;
   ADR-022's amendment of H.3). While a send ran ahead on a helper, its process could come to a cell or
   an object that a transaction had lent, and waited for it. If the send was to signal, and the handler

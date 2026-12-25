@@ -900,6 +900,16 @@ cancellation that ends one cleanup only asks for the scopes which that cleanup o
 collection or a reduction are asked by its join (E.5), or here where the invoker handles an offer above that
 join (ADR-041 J.3).
 
+*A body that fails cancels the scope, not its owner (§10.8; 0.10.0).* What the failure cancelled was recorded
+as a child's cancellation only, and by §10.5's table the scope as `Cancelled`. A `join` in a cleanup of the
+failing body then delivered it: the owner ended as cancelled, and its failure was lost. So did the exit, where
+a restart or the completion of a handler outside had taken the failure's place. The aggregate now records that
+the body has failed (`CancelInfo::body_failed`, set for `CancelSource::Body { cancelled: false }`), and
+arbitrates it as the owner's `cancel`: `CancelledByOwner`, below a failure of a child, and only while no
+cancellation of the owner itself has been accepted (§8.9). It does not matter whether a child was unfinished
+when the body failed, as it does not for `cancel` (§10.5). A `ScopeFailure` retains no cancellation on that
+account (`CancelInfo::any` leaves it out), but that of a child which was cancelled, as before.
+
 The frame waits for settlement like a join (`WaitReason::Scope`). The scope reaches `Exited`;
 afterwards `fork:`, `join` and the other control operations signal `ScopeStateError`, and owner
 inspection reads the recorded outcome (§10.9).

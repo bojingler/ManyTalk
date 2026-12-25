@@ -148,6 +148,43 @@ ConformanceFailureExitTest class >> settle: aScope childEnding: aFlag by: anActi
 	anAction == #restart ifTrue: [ [ Error signal ] on: Error do: [ :e | e invokeRestart: #around ] ]
 ]
 
+{ #category : #fixtures }
+ConformanceFailureExitTest class >> failABodyBy: anExceptionClass with: aChild then: anAction [
+	"The body of a scope with that child fails. Its cleanup block joins, or leaves the scope by a restart or by
+	the completion of a handler outside, whose value is #transferred. Answer what arrives outside: that, or of
+	the scope's failure the class of its cause, those of the children that failed, and whether it retains a
+	cancellation. In between it is noted what the join has found recorded."
+	^ [ [ [ Warning signal ] on: Warning do: [ :entered |
+		TaskScope run: [ :scope |
+			self forkChild: aChild in: scope.
+			[ anExceptionClass new signal ] ensure: [
+				anAction == #join ifTrue: [ scope join. self note: scope recordedOutcome ].
+				anAction == #restart ifTrue: [ [ Error signal ] on: Error do: [ :e | e invokeRestart: #around ] ].
+				anAction == #completion ifTrue: [ entered return: #transferred ] ] ] ] ]
+					withRestart: #around do: [ #transferred ] ]
+						on: ScopeFailure
+						do: [ :e | e return: {
+							e cause ifNotNil: [ :cause | cause class name asSymbol ].
+							(e failures collect: [ :each | each className ]) asArray.
+							e cancellation notNil } ]
+]
+
+{ #category : #fixtures }
+ConformanceFailureExitTest class >> forkChild: aChild in: aScope [
+	"#running and #failing end when they are cancelled, the latter by a failure; #waiting has not begun;
+	#cancelled is running when its owner cancels the scope. There may be #none."
+	| began |
+	aChild == #none ifTrue: [ ^ nil ].
+	aChild == #waiting ifTrue: [ ^ aScope fork: [ 5 ] ].
+	aChild == #finished ifTrue: [ ^ (aScope fork: [ 5 ]) value ].
+	began := SharedStorage size: 1 initial: 0.
+	aScope fork: [
+		[ began at: 1 put: 1. [ true ] whileTrue: [ Processor yield ] ] ensure: [
+			aChild == #failing ifTrue: [ KeyNotFound signal ] ] ].
+	self waitForFlag: began.
+	aChild == #cancelled ifTrue: [ aScope cancel ]
+]
+
 { #category : #'tests - a process' }
 ConformanceFailureExitTest >> testAHandlerFromBeforeDoesNotTakeTheCleanupsFailure [
 	"§5.5.3: the second failure ends the process in place of the first."
@@ -490,12 +527,38 @@ ConformanceFailureExitTest >> testTheChildrenAreCancelledBeforeTheBodysCleanup [
 	#(#error #noError #pass #outer) do: [ :way |
 		#(#wait #join #restart) do: [ :action | | outcome |
 			outcome := [ ConformanceFailureExitTest failAnInnerBodyBy: way then: action ] future awaitOutcome.
-			action == #wait ifTrue: [
-				self assert: { #failed. #ScopeFailure } equals: (self class endOf: outcome) ] ] ].
+			self
+				assert: (action == #restart ifTrue: [ { #value. #transferred } ] ifFalse: [ { #failed. #ScopeFailure } ])
+				equals: (self class endOf: outcome) ] ].
 	self assert: 12 equals: (self arrivalsAt: #cancelled).
 	self assert: 0 equals: (self arrivalsAt: #notCancelled).
 	self assert: 12 equals: (self arrivalsAt: #innerAlone).
 	self assert: (self arrivalsAt: #outerThen) >= 4
+]
+
+{ #category : #'tests - a task scope' }
+ConformanceFailureExitTest >> testTheFailureOfABodyCancelsItsScopeAndNotItsOwner [
+	"§10.8: 'For a join in a cleanup block of the body, and for the exit, the scope is cancelled by its owner
+	(§10.5), unless a child has failed.' So the join returns, the rest of the block runs, and the body's failure
+	arrives outside; a transfer that takes its place arrives as well. Which children were unfinished when the
+	body failed makes no difference to either. The scope's failure retains the cancellation of a child, and
+	the owner's of the scope."
+	{ ZeroDivide -> #ZeroDivide. TestFailure -> #TestFailure } do: [ :way |
+		{ #running -> true. #finished -> false. #none -> false. #cancelled -> true } do: [ :row |
+			self
+				assert: { way value. #() asArray. row value }
+				equals: (self class failABodyBy: way key with: row key then: #join) ].
+		self
+			assert: { way value. #() asArray }
+			equals: ((self class failABodyBy: way key with: #waiting then: #join) copyFrom: 1 to: 2).
+		#(#running #waiting #finished #none #cancelled) do: [ :child |
+			#(#restart #completion) do: [ :action |
+				self assert: #transferred equals: (self class failABodyBy: way key with: child then: action) ] ].
+		#(#join #restart #completion) do: [ :action |
+			self
+				assert: { nil. #(#KeyNotFound) asArray. false }
+				equals: (self class failABodyBy: way key with: #failing then: action) ] ].
+	self assert: 10 equals: (self arrivalsAt: #cancelledByOwner)
 ]
 
 { #category : #'tests - a task scope' }

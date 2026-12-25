@@ -56,7 +56,8 @@ propagated, and the join keeps waiting (§10.7); a join inside an ensure: cleanu
 pending. Repeated joins re-observe the recorded outcome: a fresh ScopeFailure each time over the
 identical failures Array, no child run again. An Error escaping the body reaches the boundary
 below it: the children are cancelled and settled, and a ScopeFailure whose cause is the error is
-signalled from below the boundary, carrying the child failures no join has delivered (§10.8); a
+signalled from below the boundary, carrying the child failures no join has delivered (§10.8). That
+cancels me and not my owner, as cancel does: a join in a cleanup block of the body returns. A
 Notification or a Warning passes the boundary as usual. After exit, fork:, join, cancel and the
 other control operations signal ScopeStateError; state, isSettled, isCancelled and
 recordedOutcome still answer (§10.9).
