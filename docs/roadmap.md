@@ -120,6 +120,9 @@ gates.
 - `TransactionFailure` for an exception that left a transaction and that nobody handles (D228);
 - the ten cases that D221 puts off, the known deviations of stage 10 among them;
 - the consolidation of the specification into its nine layers, with its one renumbering (D227);
+- a sentence of §10.8 that can be read in two ways: a handler outside a failing scope fails in its own block, one
+  of its cleanup blocks chooses a restart outside, and a further one leaves with `^`. The runtime completes the
+  restart and drops the `^`; no failure is lost either way;
 - a faster multiplication of large Integers, quadratic today, which also shortens the time in which one
   product holds its worker;
 - for the readings: nested blocks whose answer plans do not apply walk the frames again for each plan,
