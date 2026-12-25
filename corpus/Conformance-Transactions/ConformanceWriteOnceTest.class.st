@@ -369,14 +369,15 @@ ConformanceWriteOnceTest >> testAnInitializationWithAnEffectIsAStoreOfOrdinaryCo
 	<conforms: 'F-34.3-486'>
 	"The value needs an external effect, so the binding has no rule (§4.9.5): the program performs
 	the effect and makes the first store. A transaction that reads before gets UnboundBinding, the
-	same transaction afterwards the value."
-	| w read seed |
+	same transaction afterwards the value. (The clock and not Random new: see refusedOperations of
+	ConformanceInitializationRuleTest.)"
+	| w read time |
 	w := self once: nil.
 	read := [ Transaction atomic: [ w value ] ].
 	self assert: #UnboundBinding equals: (ConformanceTransactionCase faultOf: read).
-	seed := Random new next.
-	w value: seed.
-	self assert: seed equals: read value
+	time := SystemClock monotonicMillis.
+	w value: time.
+	self assert: time equals: read value
 ]
 
 { #category : #'tests - reads' }

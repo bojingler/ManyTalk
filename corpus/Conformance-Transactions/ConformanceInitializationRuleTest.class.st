@@ -17,10 +17,13 @@ ConformanceInitializationRuleTest class >> refusalOf: aBlock [
 { #category : #support }
 ConformanceInitializationRuleTest >> refusedOperations [
 	"The operations of F-34.3-481 as blocks that a rule may capture: external input, an actor send, a
-	region's creation and an independent child. The actor notes its message (sent481)."
+	region's creation and an independent child. The actor notes its message (sent481). The input is the
+	clock and not the system's entropy, with which no two runs of a seed allocate the same (the release
+	gate compares them, gc_checks.py determinism)."
 	| reference |
 	reference := (Actor spawn: ConformanceRuleActor with: (ActorSpec named: 'rule481')) reference.
-	^ { [ Random new ]. [ reference send: #rule: with: #sent481 ]. [ OwnedRegion create ]. [ [ 3 ] future ] }
+	^ { [ SystemClock monotonicMillis ]. [ reference send: #rule: with: #sent481 ]. [ OwnedRegion create ].
+		[ [ 3 ] future ] }
 		collect: [ :each | each asSafeCallable ]
 ]
 
