@@ -7045,3 +7045,6 @@ Open, and with the administrator:
   key while a machine in reach does not ask and the list stays full.
 - **A key rotation can list three credentials**, where L1946 has one or two: after an early advance three
   stand (L1590).
+
+The twelfth draft answered all four (L1845, L1926, L1946, L3084), and the model follows it: the first is a
+rule with a case of its own now (L3085), and the test that had found it shows what the SHOULD of L1926 is for.

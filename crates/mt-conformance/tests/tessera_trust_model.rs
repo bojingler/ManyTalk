@@ -1,11 +1,11 @@
 //! An executable model of TESSERA's machine trust on `stateright` (TM7's slice 7k, the branch's
-//! decision T27; slice 7o for the tenth draft, slice 7r for the eleventh): the credential floor,
-//! enrollment and key rotation of §6.5.3, with the opening and the ending of a secure channel of
-//! §6.5.4, as far as they have interleavings. §7.8 leaves machine trust out of its model on purpose
-//! (L2813: "Machine trust is assumed, and said to be"), and §7.10 tests the layer; this model is
-//! the port's own addition to both. Written from the specification (v1.6's eleventh draft, with
-//! Appendix A.1 of edition 17) alone, never from the implementation; line numbers are the
-//! specification's, and "R9.3" to "R9.6" are the appendix's.
+//! decision T27; slice 7o for the tenth draft, slice 7r for the eleventh and the twelfth): the
+//! credential floor, enrollment and key rotation of §6.5.3, with the opening and the ending of a
+//! secure channel of §6.5.4, as far as they have interleavings. §7.8 leaves machine trust out of
+//! its model on purpose (L2813: "Machine trust is assumed, and said to be"), and §7.10 tests the
+//! layer; this model is the port's own addition to both. Written from the specification (v1.6's
+//! twelfth draft, with Appendix A.1 of edition 17) alone, never from the implementation; line
+//! numbers are the specification's, and "R9.3" to "R9.6" are the appendix's.
 //!
 //! # What is modelled
 //!
@@ -25,16 +25,16 @@
 //! lost, saying whether the record holds a certified key (L1863). The issuer advances the epoch,
 //! raises the floor, and is forced to raise it by a full list (L1843–L1847). The revocation or the
 //! key rotation that forces it waits until each machine in reach has a credential of the newest
-//! epoch, or has not asked for one by the opening deadline (L1845).
+//! epoch, or has not asked for one by the opening deadline, which runs from the revocation or from
+//! the first request of the rotation (L1845).
 //!
 //! **A machine** keeps its key pair, the new pair and the order of a rotation that it asks for, its
 //! credential and its floor. What it asks for next is what the text has it ask: the same rotation
 //! again while it has no answer (L1867, L1936), a renewal while its floor accepts its credential,
 //! and else an enrollment, over the key of its last credential. While its rotation has no answer it
-//! may renew over its old key on a channel of its own, or not: both, in every state of a run that
-//! has it (`meanwhile`; L1926). A machine with an old floor, whose opening the issuer refuses
-//! without a word, enrolls too (L1865). It may lose its key pair, be out of the issuer's reach, and
-//! crash between any two steps.
+//! should renew over its old key, on a channel of its own (L1926). A machine with an old floor,
+//! whose opening the issuer refuses without a word, enrolls too (L1865). It may lose its key pair,
+//! be out of the issuer's reach, and crash between any two steps.
 //!
 //! **The network** loses a request or an answer at any time, replays a recorded request on another
 //! connection, holds a request back, and brings a machine any statement signed so far, in any order
@@ -47,7 +47,8 @@
 //! stand), statements to a sequence of 5, a bound on revocations of 1 or 2 where the forced rise
 //! matters, and each event at most as often as a run's budget says. Within them the whole graph is
 //! searched. A run that would pass its number of steps fails, and is not cut off in silence; one
-//! that lacks a case that it is there for fails too (the witnesses `W_…`).
+//! that lacks a case that it is there for fails too (the witnesses `W_…`). A few runs begin with
+//! given steps (`after`), where every way to that point would be a large search for one case.
 //!
 //! # What is checked
 //!
@@ -81,9 +82,9 @@
 //! - **(11)** a rotation's transition is held whole or not at all, by the four halves of L3133;
 //! - **(12)** no statement lists more than the bound (L1845);
 //! - **(13)** no rise of the floor refuses a machine that is in reach and asked in time: within the
-//!   rotation period (L1843), or the opening deadline of a forced rise (L1845, L3083). One that
-//!   asks for a rotation without its new secret, and does not renew meanwhile, has not asked
-//!   (L1863, L3084);
+//!   rotation period (L1843), or the opening deadline of a forced rise (L1845, L3083), so that it
+//!   need not enroll (L3088). One that asks for a rotation without its new secret, and does not
+//!   renew meanwhile, has not asked (L1863, L3084);
 //! - **(14)** nothing is issued that the floor refuses, or renewed under such (L1880, L1884);
 //! - **(15)** at most three credentials of a machine stand at once (L1590);
 //! - **(16)** two machines open a channel at once where the newer of their floors accepts both
@@ -94,6 +95,18 @@
 //! [`Epochs`] is a small model of its own, of the epochs and the floor in time: at most three epochs
 //! stand, and no credential serves past two rotation periods (L1843, L3168).
 //!
+//! **What a SHOULD means here.** It binds no machine, so a property that rests on one says so. The
+//! machines' own rules turn on two:
+//!
+//! - A machine renews while its rotation waits (L1926, L1863). Where a run is `meanwhile`, whether
+//!   it does is open in each state, so that what holds there holds for the machine that renews and
+//!   for the one that does not. The other runs have only the one that does not. Where a run is
+//!   `steady`, each renews within the opening deadline of a forced rise: §7.10's case L3085, and
+//!   the machine without its new secret that stays in service (L1863). In these runs one that does
+//!   not renew breaks (13) alone: `a_machine_that_does_not_renew_meanwhile_is_refused`.
+//! - A machine that cannot open a channel to the issuer enrolls (L1865). In every run it does, and
+//!   (7) rests on it: `fault_a_machine_that_waits_where_the_issuer_refuses_it`.
+//!
 //! # What is assumed
 //!
 //! Provisioning is a trusted step (L1859), here one event at the issuer and at the machine, or two
@@ -102,11 +115,11 @@
 //! rises to an epoch only when each of them that the issuer would renew holds a credential of it.
 //! The opening deadline of a forced rise is long enough for one that asks: it passes only once each
 //! machine in reach has asked for what its rules have it ask, and was answered where the issuer
-//! can. It passes a machine whose secret the issuer takes no more, one whose rotation waits for the
-//! same rise, and, as often as a run says, one that did not ask (`QUIET`). A key rotation that
-//! forces the floor up waits from its first request on, whatever becomes of the connection. One
-//! forced rise is waited for at a time. A machine may renew from the moment that it learned of an
-//! order, a little before L1926 lets it. A regular advance of the epoch waits for the floor to have
+//! can. It passes, but where a run is `steady`, a machine whose secret the issuer takes no more and
+//! one whose rotation waits for the same rise; and, as often as a run says, one that did not ask
+//! (`QUIET`). The wait of a key rotation outlives the connection of its first request. One forced
+//! rise is waited for at a time. A machine may renew from the moment that it learned of an order, a
+//! little before L1926 has it. A regular advance of the epoch waits for the floor to have
 //! risen to the newest one, as L1843 has it in time. A request that its machine has given up is
 //! judged no more, unless the run has it held back. Storage keeps what it acknowledged. A second
 //! party's request is one step, of which it loses no answer. The issuer's own machine always holds
@@ -131,19 +144,21 @@
 //! | L3224, a floor that rises only at the next advance | `fault_a_floor_that_rises_at_an_advance_alone` |
 //! | L3225, a rotation period counted from a regular advance alone | `fault_a_period_from_a_regular_advance_alone` |
 //!
-//! The rules that the eleventh draft states have no variant in that list. Here they have:
+//! The rules that the eleventh and the twelfth draft added have no variant in that list. Here they
+//! have:
 //!
 //! | Rule | Test, and what it breaks |
 //! |---|---|
 //! | L1845, a forced rise waits an opening deadline at most | `fault_a_forced_rise_that_waits_without_end`: (17) |
 //! | L1926, a renewal tells nothing of the rotation | `fault_a_renewal_that_ends_a_rotation`: (7), (9b) |
 //! | L1863, a new secret says whether the record holds a certified key | `fault_a_new_secret_that_does_not_say`: (7), (9b) |
+//! | L1926, a machine renews while its rotation waits (a SHOULD) | `a_machine_that_does_not_renew_meanwhile_is_refused`: (13) |
 //!
 //! # Open in the text
 //!
-//! A test named `finding_…` shows what follows where the text says nothing, or two things. One is
-//! left: L3083 has no machine refused that asked within the opening deadline, and a forced rise
-//! refuses one that asked for a key rotation which waits for the same rise.
+//! Nothing that this model checks: the tenth, the eleventh and the twelfth draft answered what it
+//! had found. A test named `finding_…` is for what follows where the text says nothing, or two
+//! things.
 //!
 //! # Not modelled, and why
 //!
@@ -604,15 +619,17 @@ struct Config {
     /// A rotation period may end before a machine that asks for a rotation, and does not renew
     /// meanwhile, has its new secret (L1863).
     late_secret: bool,
-    /// Whether a machine may renew over its old key while its rotation has no answer (L1926).
+    /// Whether a machine can renew over its old key while its rotation has no answer (L1926).
     beside: Meanwhile,
-    /// A machine that gets no answer to its rotation does renew meanwhile, within the deadline of a
-    /// forced rise: more than the text asks for.
+    /// Each machine that gets no answer to its rotation does renew meanwhile, as it should (L1926),
+    /// within the deadline of a forced rise.
     steady: bool,
     /// What an operator brings to a machine, when it is provisioned again, reaches it later.
     posted: bool,
     /// Orders are placed before any machine is provisioned again, and not after.
     orders_first: bool,
+    /// The steps that a run begins with, in place of a search of every way to where they lead.
+    after: Vec<Action>,
     fault: Fault,
 }
 
@@ -636,6 +653,7 @@ impl Config {
             steady: false,
             posted: false,
             orders_first: false,
+            after: Vec::new(),
             fault: Fault::None,
         }
     }
@@ -682,6 +700,11 @@ impl Config {
 
     fn meanwhile(mut self) -> Self {
         self.beside = Meanwhile::InOneStep;
+        self
+    }
+
+    fn after(mut self, steps: &[Action]) -> Self {
+        self.after = steps.to_vec();
         self
     }
 
@@ -1095,8 +1118,11 @@ const W_DISCARDED: u64 = 1 << 53;
 const W_NEW_WINDOW: u64 = 1 << 54;
 const W_OUTLIVED: u64 = 1 << 55;
 const W_ROTATED_THREE: u64 = 1 << 56;
+const W_BOTH_WAITED: u64 = 1 << 57;
+const W_BOTH_ROTATED: u64 = 1 << 58;
+const W_BOTH_RENEWED: u64 = 1 << 59;
 
-const WITNESSES: [(u64, &str); 57] = [
+const WITNESSES: [(u64, &str); 60] = [
     (W_FIRST, "a first enrollment"),
     (
         W_REPEATED,
@@ -1241,6 +1267,15 @@ const WITNESSES: [(u64, &str); 57] = [
         "a key rotation on an order from before a provisioning again",
     ),
     (W_ROTATED_THREE, "a key rotation that lists three"),
+    (
+        W_BOTH_WAITED,
+        "two key rotations that both wait for the same rise",
+    ),
+    (W_BOTH_ROTATED, "the key rotations of two machines made"),
+    (
+        W_BOTH_RENEWED,
+        "two that both wait for it, each machine having renewed meanwhile",
+    ),
 ];
 
 struct Trust {
@@ -1479,8 +1514,8 @@ impl Trust {
 
     /// The machines in reach that have not asked as the opening deadline passes, as bits, or `None`
     /// where it has not passed yet: each machine asks within it for what its rules have it ask, and
-    /// is answered, but for one whose secret the issuer takes no more, one whose rotation waits for
-    /// the same rise, and `quiet`.
+    /// is answered, but for `quiet`, and for one that does not renew meanwhile and whose secret the
+    /// issuer takes no more or whose rotation waits for the same rise.
     fn silent_at_the_deadline(&self, s: &State, quiet: Option<u8>) -> Option<u8> {
         let but = match s.held? {
             Held::Revocation(c) => c.machine(),
@@ -1489,7 +1524,7 @@ impl Trust {
         let mut silent = 0;
         for m in self.unreached(s, s.issuer.epoch, [Some(but), None]) {
             let is_quiet = quiet == Some(m as u8) && s.machines[m].conn == Conn::None;
-            if is_quiet || Self::waits_for_a_secret(s, m) {
+            if is_quiet || !self.cfg.steady && Self::waits_for_a_secret(s, m) {
                 silent |= 1 << m;
             } else if self.cfg.steady || !self.asks_in_vain(s, m) {
                 return None;
@@ -1698,6 +1733,18 @@ impl Trust {
         s.issuer.orders[order].used = Some((old, new));
         if self.cfg.orders_first && s.dropped != 0 && !probe {
             self.saw(W_OUTLIVED);
+        }
+        let [one, two] = s.issuer.orders;
+        if !probe && one.used.is_some() && two.used.is_some() && one.names != two.names {
+            self.saw(W_BOTH_ROTATED);
+        }
+        let asks = |mach: &&Machine| matches!(mach.conn, Conn::Asked(Request::Rotate { .. }));
+        let waiting = s.machines.iter().filter(asks);
+        if !probe && forced && waiting.clone().count() == 2 {
+            self.saw(W_BOTH_WAITED);
+            if waiting.clone().all(|mach| mach.renewed) {
+                self.saw(W_BOTH_RENEWED);
+            }
         }
         s.made_on[order] = Some((old, new));
         s.spent[order] = true;
@@ -2921,7 +2968,7 @@ impl Model for Trust {
             Fault::InitiatorNamesPeer { known: false } => vec![[None; MACHINES]; MACHINES],
             _ => Vec::new(),
         };
-        vec![State {
+        let first = State {
             issuer,
             disk: None,
             signed: vec![first],
@@ -2945,7 +2992,11 @@ impl Model for Trust {
             made_on: [None; 2],
             spent: [false; 2],
             broke: 0,
-        }]
+        };
+        let begun = cfg.after.iter().fold(first, |s, a| {
+            self.next_state(&s, *a).expect("a step to begin with")
+        });
+        vec![begun]
     }
 
     fn actions(&self, s: &State, out: &mut Vec<Action>) {
@@ -3784,7 +3835,7 @@ fn three_credentials_stand_at_most() {
         .with(REVOKE, 2)
         .with(ORDER, 1);
     holds("credentials that stand", &cfg, W_EARLY | W_THREE);
-    // A key rotation then lists the three of them, one more than L1946 counts.
+    // A key rotation then lists the three of them (L1946).
     let cfg = Config::new(2, true)
         .swift()
         .bound(6)
@@ -3823,7 +3874,8 @@ fn carrying() -> Config {
 /// L1863, §7.10 L3111: the master secret is lost, and not disclosed. An enabled record gets a
 /// higher number and nothing else of it changes; the machine is given the new secret some time
 /// after. Where the record holds a certified key, it keeps its key pair and a rotation under way:
-/// no first enrollment follows. Where it holds none, it makes a new pair for that enrollment.
+/// no first enrollment follows. Where it holds none, it makes a new pair for that enrollment. Every
+/// other machine goes on renewing, and one with a rotation under way should.
 fn new_secret(machines: usize, enrolled: bool) -> Config {
     Config::new(machines, enrolled).with(MASTER, 1)
 }
@@ -4000,7 +4052,8 @@ fn a_new_secret_later_than_a_period() {
 /// L1845, L1863, §7.10 L3083, L3084: a forced rise waits for a machine in reach that does not ask,
 /// and the revocation with it, for an opening deadline and no longer. One such machine has no new
 /// secret for its rotation yet, and does not renew meanwhile; it comes back by its rotation, once
-/// it has the secret (7). Another is only late; it enrolls again by itself.
+/// it has the secret (7). Another is silent; it enrolls again by itself. One without its new secret
+/// that does renew stays in service.
 #[test]
 fn a_forced_rise_waits_a_deadline_at_most() {
     let no_secret = waiting().with(MASTER, 1).with(ORDER, 1);
@@ -4014,6 +4067,14 @@ fn a_forced_rise_waits_a_deadline_at_most() {
         "a forced rise and a machine that does not ask",
         &late,
         W_FORCED | W_WAITED | W_PASSED_QUIET | W_LAPSED | W_REFUSED_ENROLLS | W_FORCED_ROTATION,
+    );
+    let begun = [Action::NewNumber(0), Action::Order(0), Action::Learn(0, 0)];
+    let mut renewing = no_secret.epochs(3).after(&begun);
+    renewing.steady = true;
+    holds(
+        "a forced rise and a machine that renews without its new secret",
+        &renewing,
+        W_FORCED | W_WAITED | W_MEANWHILE_SECRET | W_MEANWHILE_REVOKED | W_NEW_ROTATED,
     );
 }
 
@@ -4107,23 +4168,44 @@ fn an_order_outlives_a_provisioning() {
     );
 }
 
-// ----- open in the eleventh draft ----------------------------------------------------------------
+// ----- the rule that the twelfth draft added -----------------------------------------------------
 
-/// L3083 has no machine refused that was in reach and asked within the opening deadline. Two
-/// machines that ask for a key rotation as the list is full wait for each other: each rotation
-/// needs the rise, and each rise the other's credential at the newest epoch. At the deadline one is
-/// made, and the other machine is refused, though it asked. L1845 has it so ("holds no credential
-/// at that epoch by then"). Where a machine whose rotation gets no answer does renew meanwhile, as
-/// L1926 lets it, none is refused.
+/// Two machines that have learned of an order each, and a third whose revocation has filled the
+/// list. A rotation of a machine that has renewed fills it again, so that the epochs go on.
+fn two_rotations() -> Config {
+    waiting().epochs(4).with(REVOKE, 1).with(ORDER, 2).after(&[
+        Action::Order(0),
+        Action::Learn(0, 0),
+        Action::Order(1),
+        Action::Learn(1, 1),
+        Action::Revoke(Cred::new(1, 2, Key(2 * OWN))),
+    ])
+}
+
+/// L1926, §7.10 L3085: two machines ask for a key rotation while the list is full, and each
+/// rotation needs the rise. Each machine renews over its old key while its rotation waits, both
+/// rotations are made, and no rise refuses either.
 #[test]
-fn finding_a_forced_rise_refuses_a_machine_that_asked_to_rotate() {
-    let mut cfg = waiting().with(REVOKE, 1).with(ORDER, 2);
-    holds_but("two rotations at a full list", &cfg, P13, W_FORCED_ROTATION);
+fn two_rotations_while_the_list_is_full() {
+    let mut cfg = two_rotations();
     cfg.steady = true;
     holds(
         "two rotations at a full list, renewing",
         &cfg,
-        W_FORCED_ROTATION,
+        W_FORCED_ROTATION | W_BOTH_RENEWED | W_BOTH_ROTATED | W_MEANWHILE_REVOKED,
+    );
+}
+
+/// The same without that renewal, which the SHOULD of L1926 allows. Each rise waits for the other
+/// machine's credential at the newest epoch, and at the deadline one machine is refused though it
+/// asked in time: (13). Nothing else breaks, and both rotations are made.
+#[test]
+fn a_machine_that_does_not_renew_meanwhile_is_refused() {
+    holds_but(
+        "two rotations at a full list",
+        &two_rotations(),
+        P13,
+        W_FORCED_ROTATION | W_BOTH_WAITED | W_BOTH_ROTATED,
     );
 }
 

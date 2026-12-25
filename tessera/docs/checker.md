@@ -1680,15 +1680,16 @@ within its bound; no rise that refuses a machine in reach that asked in time; no
 floor up held up for more than an opening deadline; and at most three credentials of a machine
 standing. A new secret after a lost master secret is among the events, with a rotation under way too,
 and for a machine that has not learned yet that it was provisioned again. While its rotation has no
-answer a machine renews over its old key, or does not. A small model beside it counts the epochs in
-time: at most three stand, and no credential serves past two rotation periods.
+answer a machine renews over its old key, as it should (L1926), or does not. A small model beside it
+counts the epochs in time: at most three stand, and no credential serves past two rotation periods.
 
 Each broken rule is a test of its own (`fault_…`) that names the properties it must break. Of the
 ten variants of §7.10 from L3216 to L3225 nine are among them, and the file's header has the table;
 the tenth, a sender that waits for a peer that does not read, is `TesseraConnectionsTest`'s. Three
-more break what the eleventh draft added. A test `finding_…` shows what follows where the text says
-nothing, or two things: of two machines that ask for a key rotation while the floor's list is full, a
-forced rise refuses one until its own rotation is made (L1845), though it asked in time (L3083).
+more break what the eleventh draft added. A run of its own shows what the SHOULD of L1926 is for: of
+two machines that ask for a key rotation while the floor's list is full, and do not renew meanwhile, a
+forced rise refuses one though it asked in time. Where both renew, none is refused (L3085). Nothing
+that the model checks is open in the text; a test `finding_…` would show it.
 Four longer runs are ignored by default (`-- --include-ignored`, about a minute). Roles, the bounds
 on pending connections, signed statements, a second lineage and fairness are not modelled; the
 file's header lists all it leaves out.

@@ -237,7 +237,7 @@ linked in every `manytalk` (T67, T68), with private keys in files of a directory
 | The issuer, enrollment, renewal, the floor, revocation | 7e to 7g | done |
 | Key rotation, the authority's own among them | 7h | done |
 | Statements signed once for each run of closed sessions (T65) | 7i | done |
-| The model of machine trust, written apart (T27) | 7k, 7o, 7r | done; it follows the eleventh draft |
+| The model of machine trust, written apart (T27) | 7k, 7o, 7r | done; it follows the twelfth draft |
 | Addresses beyond loopback, long and slow paths, runs on several machines (T70) | 7l, 7m, 7p, 7r | done but for the runs that need somebody at a machine |
 | The second peer, written apart, and §7.10's two-peer run | 7j, 7o | done |
 | What the tenth to the twelfth draft ask | 7o, 7r | done |
