@@ -24,6 +24,21 @@ hood slice, and the decisions T1 onward. What comes next is [ROADMAP.md](ROADMAP
   closes that connection. `TesseraFalsifier` tests every reader with thousands of falsified messages
   ([docs/testing.md](docs/testing.md), "Bytes from outside").
   [docs/deploying.md](docs/deploying.md) says what starts a process again that ended.
+- **A stranger's message costs little** (the same review). An opening of 128 KiB could hold 32,000 entries,
+  and took 1.8 seconds to read. What comes before the proof is now read up to 128 elements, a credential
+  or a floor up to 4,608, and refused beyond them, in less than a tenth of a millisecond and in 15 ms.
+- **A voter killed while it takes a leader's checkpoint starts again** (the same review; §7.3). Three of the
+  five moments at which the process could end left a store that refused to open, because the record of what
+  is eligible named an entry that the checkpoint had replaced. `TesseraStoreEndingTest` ends each change
+  of the store at each of its points.
+- **A rebuilt voter votes for nobody until it holds what it acknowledged** (the same review; §2.1). It kept
+  its term and its vote, but voted while its log was still empty: together with a voter that had been away
+  it could elect a leader without a request that had been committed and answered. It now asks its leader how
+  far the log goes, in two new messages between voters, and votes once it holds that much. No running
+  deployment was affected, as a rebuild is not a command yet. Whoever emptied a node's directory did the
+  same without knowing it, so a store now remembers beside its directory that it was begun.
+- **The guide no longer advises to put the authority's backup back** (the same review; §6.4.1). An authority
+  that runs from an older copy gives out sessions and ranges a second time.
 - **TM7 is closed** (slice 7z; §6.5, §7.10). Version 6 of the port's profile is published with the edition
   MT-3 ([docs/profile.md](docs/profile.md), [docs/edition.md](docs/edition.md)), and the report of Phase
   0b claims the trust layer's half with its runs and its numbers

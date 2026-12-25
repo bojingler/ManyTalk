@@ -96,11 +96,13 @@ TesseraRaftNode >> restored: anIndexOrNil from: aLeader into: someActions [
 
 { #category : #rebuilding }
 TesseraRaftNode >> answerRestoring: aMessage from: aSender into: someActions [
-	"As leader: where my log ends now, for a peer that was rebuilt and names the epoch of its rebuild. What it acknowledged before that is no longer on its disk, so I count nothing of it, once for each epoch."
+	"As leader: where my log ends now, for a peer that was rebuilt and names the epoch of its rebuild. What it acknowledged before that is no longer on its disk, and what was on its way to it, a checkpoint perhaps, found another one there: so I count nothing of either, once for each epoch."
 	(role = #leader and: [ (aMessage at: 2) = self term ]) ifFalse: [ ^ self ].
 	(restored at: aSender ifAbsent: [ nil ]) = (aMessage at: 4) ifFalse: [
 		restored at: aSender put: (aMessage at: 4).
-		matchIndex at: aSender put: 0 ].
+		matchIndex at: aSender put: 0.
+		mending removeKey: aSender ifAbsent: [ nil ].
+		self checkpointLostTo: aSender ].
 	someActions add: { #send. aSender. { #restoreThrough. self term. id. aMessage at: 4. store lastIndex } }
 ]
 

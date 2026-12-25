@@ -143,8 +143,13 @@ run, `beginIssuer:…` adds the further homes.
   umlaut counting as two; the steps that begin a machine refuse a longer one (`deploymentBound`).
   Both bounds are Appendix A's: a machine's credential travels in the opening of every channel,
   which may have 128 KiB, and the deployment's name is in every signed object.
-- **Back up the authority's data directory together with its keys** and its secrets. Its journal is
-  the only record of which key each machine holds.
+- **Never let the authority run again from an older copy of its data directory.** Its journal records
+  every session, range and lease that it gave out. An older copy does not know the latest, so the
+  authority would give the same ones out again: a new request can then be taken for an old one of the
+  same session, and is answered with that one's result without being run. Nothing finds that out for you. Keep the
+  directory on storage that survives a disk, and see "When the authority's data are lost" below.
+- **A copy is good for one thing: moving the directory.** Stop the authority's process, copy the data,
+  the keys and the secrets, start it from the copy, and never start the old one again.
 
 ### Letting machines enroll
 
@@ -184,6 +189,19 @@ Every process then gets its directory of secrets as well, the authority's proces
   key it has.
 - **A lost master secret** stops nothing that runs, but no machine can enroll or change its key
   until every machine has a new secret (next section).
+
+### When the authority's data are lost
+
+If the directory is gone or damaged, or was put back as it stood earlier, the authority must not give out
+anything any more (§6.4.1: "stop ordinary identity issuance and dispatch"). Phase 0 has no way back from
+that: the authority is one instance, and its history is one of the deployment's assumptions (§6.3).
+
+- **What goes on**: requests, queries and status lookups in sessions that callers have already, until the
+  voters' leases end, an hour at most under the profile's values. After that the nodes answer nothing.
+- **What to do**: stop the authority's process if it still runs, and query the state you need at once.
+  Begin a new deployment, with a new name, new keys and new data directories, and enter that state there
+  by requests of your own. Keep the old nodes' directories: they hold the record of what was done.
+- **What not to do**: put an older copy back, or begin the authority anew under the same name.
 
 ### When the master secret is lost
 
@@ -540,6 +558,10 @@ is such a caller, and it keeps what it sends and receives as the checker's histo
 - **Damage stops a node** (§2.1, §7.3): a record that fails its checksum, anywhere but a half
   written tail, leaves the node silent; it is never skipped or repaired by guessing. The group
   goes on without it. Rebuilding it from its peers is not yet a command.
+- **Do not empty a node's data directory** to have it start again. What a voter acknowledged and whom it
+  voted for would be gone, and requests that were answered could be lost with it. A node whose `raft`
+  directory was emptied finds the file `raft-begun` beside it and does not begin anew. Its place in the
+  group stays empty until a change of the group's members is supported.
 - **Why a node ended** is on its standard error: an error nothing handled ends the process with
   a line `Unhandled <class>: <text>`. Keep each node's standard error in a file.
 

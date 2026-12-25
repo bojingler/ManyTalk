@@ -582,3 +582,99 @@ TesseraRaftNodeTest >> testAnAnswerFromBeforeTheRebuildEndsNoRestoration [
 	node receive: { #append. node term. 1. 0. 0. #(). 0 } from: 1 at: time random: random into: actions.
 	self deny: (stores at: 2) isRestoring
 ]
+
+{ #category : #'tests - schedules' }
+TesseraRaftNodeTest >> testNoScheduleWithARebuildLosesACommittedEntry [
+	"Random schedules within the fault budget (§2.1): messages arrive in any order or are lost, voters stand for election, stop and start again, compact their logs, and one voter at a time is rebuilt. Whatever one voter ever had as committed, no other ever has otherwise, and every leader holds it; and once all are up and the messages arrive, the group commits again and every voter votes. Without the rule that a rebuilt voter votes for nobody at first, 24 of the first 180 schedules lose an entry."
+	| rebuilds |
+	rebuilds := (1 to: self schedules) inject: 0 into: [ :sum :seed |
+		self setUp.
+		sum + (self runSchedule: seed steps: self scheduleSteps) ].
+	self assert: rebuilds >= self schedules description: 'only ' , rebuilds printString , ' rebuilds in all'
+]
+
+{ #category : #'tests - schedules' }
+TesseraRaftNodeTest >> schedules [
+	^ 6
+]
+
+{ #category : #'tests - schedules' }
+TesseraRaftNodeTest >> scheduleSteps [
+	^ 250
+]
+
+{ #category : #'tests - schedules' }
+TesseraRaftNodeTest >> runSchedule: aSeed steps: aCount [
+	"One schedule of testNoScheduleWithARebuildLosesACommittedEntry; answers how many voters were rebuilt in it."
+	| dice committed incarnations var rebuilds noted |
+	dice := TesseraSeededRandom seed: aSeed.
+	committed := Dictionary new.
+	incarnations := Dictionary new.
+	(1 to: 3) do: [ :id | incarnations at: id put: 1 ].
+	rebuilds := 0.
+	noted := [ :id | incarnations at: id put: (stores at: id) epoch * 100 + time ].
+	1 to: aCount do: [ :step | | id act |
+		id := (dice nextBelow: 3) + 1.
+		act := dice nextBelow: 100.
+		(act < 60 and: [ pending notEmpty ]) ifTrue: [ self deliverOne: (dice nextBelow: pending size) + 1 lost: (dice nextBelow: 10) = 0 ].
+		(act >= 60 and: [ act < 72 and: [ (down includes: id) not ] ]) ifTrue: [ self timeout: id ].
+		(act >= 72 and: [ act < 86 and: [ (down includes: id) not ] ]) ifTrue: [ self propose: (ByteArray withAll: { aSeed \\ 256. step }) at: id ].
+		(act >= 86 and: [ act < 90 and: [ down isEmpty ] ]) ifTrue: [ down add: id ].
+		(act >= 90 and: [ act < 94 and: [ down includes: id ] ]) ifTrue: [
+			down remove: id.
+			self restart: id.
+			noted value: id ].
+		(act >= 94 and: [ act < 97 and: [ ((1 to: 3) reject: [ :each | each = id ]) allSatisfy: [ :each | (stores at: each) isRestoring not ] ] ]) ifTrue: [
+			down remove: id ifAbsent: [ nil ].
+			self rebuild: id.
+			noted value: id.
+			rebuilds := rebuilds + 1 ].
+		(act >= 97 and: [ (down includes: id) not and: [ (nodes at: id) commitIndex > (stores at: id) base ] ]) ifTrue: [
+			(stores at: id) putCheckpoint: #[1 2 3] home: 2 cut: (nodes at: id) commitIndex by: (incarnations at: id).
+			(stores at: id) compactThrough: (nodes at: id) commitIndex by: (incarnations at: id) ].
+		step \\ 10 = 0 ifTrue: [ self check: committed seed: aSeed step: step ] ].
+	down copy do: [ :id |
+		down remove: id.
+		self restart: id ].
+	1 to: 40 do: [ :round |
+		self timeout: round \\ 3 + 1.
+		self deliverAll.
+		(1 to: 3) do: [ :id | (nodes at: id) isLeader ifTrue: [ self propose: #[1] at: id ] ].
+		self deliverAll.
+		self check: committed seed: aSeed step: aCount + round ].
+	self assert: (stores noneSatisfy: [ :each | each isRestoring ]) description: 'seed ' , aSeed printString , ': a rebuilt voter never votes again'.
+	self assert: (nodes anySatisfy: [ :each | each commitIndex > ((committed keys inject: 0 into: [ :x :y | x max: y ]) - 60) ]).
+	^ rebuilds
+]
+
+{ #category : #'tests - schedules' }
+TesseraRaftNodeTest >> deliverOne: anIndex lost: aBoolean [
+	| message actions |
+	message := pending at: anIndex.
+	pending removeIndex: anIndex.
+	(aBoolean or: [ (down includes: message first) or: [ down includes: (message at: 2) ] ]) ifTrue: [ ^ self ].
+	actions := OrderedCollection new.
+	(nodes at: (message at: 2)) receive: (message at: 3) from: message first at: time random: random into: actions.
+	self dispatch: actions from: (message at: 2)
+]
+
+{ #category : #'tests - schedules' }
+TesseraRaftNodeTest >> check: committed seed: aSeed step: aStep [
+	"Enter in committed, { term. payload } by index, what each voter has as committed, which has to agree with what is there; and each leader of the latest term holds all of it that its log did not let go."
+	| latest |
+	(1 to: 3) do: [ :id | | node store |
+		node := nodes at: id.
+		store := stores at: id.
+		(down includes: id) ifFalse: [
+			store base + 1 to: node commitIndex do: [ :index | | entry held |
+				entry := { (store entryAt: index) term. (store entryAt: index) payload }.
+				held := committed at: index ifAbsent: [ committed at: index put: entry ].
+				self assert: held = entry description: 'seed ' , aSeed printString , ', step ' , aStep printString , ': voter ' , id printString , ' has another entry ' , index printString , ' committed' ] ] ].
+	latest := ((1 to: 3) collect: [ :id | (nodes at: id) term ]) inject: 0 into: [ :x :y | x max: y ].
+	(1 to: 3) do: [ :id | | store |
+		store := stores at: id.
+		((down includes: id) not and: [ (nodes at: id) isLeader and: [ (nodes at: id) term = latest ] ]) ifTrue: [
+			committed keysAndValuesDo: [ :index :entry |
+				index > store base ifTrue: [
+					self assert: (index <= store lastIndex and: [ (store termAt: index) = entry first ]) description: 'seed ' , aSeed printString , ', step ' , aStep printString , ': the leader ' , id printString , ' lacks the committed entry ' , index printString ] ] ] ]
+]

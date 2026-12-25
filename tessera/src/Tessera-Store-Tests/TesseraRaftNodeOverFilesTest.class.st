@@ -35,3 +35,14 @@ TesseraRaftNodeOverFilesTest >> damageVoteOf: anId [
 	(disks at: anId) damage: 'raft/vote-1' at: 15.
 	^ (disks at: anId) damage: 'raft/vote-2' at: 15
 ]
+
+{ #category : #'tests - schedules' }
+TesseraRaftNodeOverFilesTest >> schedules [
+	"One, and a short one: each start reads and verifies the store."
+	^ 1
+]
+
+{ #category : #'tests - schedules' }
+TesseraRaftNodeOverFilesTest >> scheduleSteps [
+	^ 100
+]

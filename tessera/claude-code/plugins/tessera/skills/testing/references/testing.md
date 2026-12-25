@@ -688,6 +688,11 @@ self
 	equals: ''
 ```
 
+What comes before a machine has proved who it is has a bound of elements beside its bound of bytes
+(`TesseraProfile openingElements`, `recordElements`; `TesseraTce decode:elements:`), so that no such
+message costs the reader much: `TesseraBudgetTest` holds the costliest against it. A reader of such bytes
+that is added decodes with `TesseraTrustRecords structureOf:elements:`.
+
 A wire, a signed record or a message that is added gets such a test. `TesseraLoopRequestsTest` sends the
 worst of them through a connection to a loop that has to go on.
 
