@@ -17,6 +17,9 @@ three kinds (`TesseraObjectCodec`, ADR-T01 E.5):
 | **The kernel's collections** | `OrderedCollection`, `Array`, `Set`, `Dictionary`, `ByteBuffer`, exactly these classes and not their subclasses | each is an object of its own with an OID of the home, encoded by its contents (decision T16) | never: the home's own |
 | **Values** | `nil`, `true`, `false`, an `Integer` of magnitude below 2^4096, a `Float`, a `Character`, a `String`, a `Symbol`, a `ByteArray`, an array literal such as `#(1 2)`, and a stand-in of another home's object | held by value; a stand-in held in a field is a bare OID (§1.1.1) | copied |
 
+Arrays may hold arrays, about 2,000 deep: the encoding of a value stops at 4,096 levels, and an array
+takes two.
+
 Anything else in a field when the turn ends — a block, an instance of an ordinary class, a
 `Fraction`, an instance of a declared value class — cannot be persisted: the request is recorded
 as rejected (`#notPersistable`) and nothing it wrote is kept. So **every class whose instances a
@@ -73,6 +76,10 @@ class side, or the home does not open (decision T47); `new` it may.
   itself and forwards everything else (ADR-T01 D.3): outside a turn as a strict query of its home
   (§2.3), inside a turn of another home as a read of what was staged for the turn, where its
   request declared the object, and otherwise as a recorded rejection (§1.1.4, §1.2 rule 7).
+- **`=` between a stand-in and another object asks its home**, even `s = s`: the class of the remote
+  object may define it. So a `Set`, an equality `Dictionary` and `includes:` over stand-ins need the
+  home each time. Use `==`, an `IdentitySet` or an `IdentityDictionary`: two stand-ins of one object are
+  `==`, and nothing is sent. The weak collections refuse a stand-in.
 - **A field may hold a stand-in of another home's object**, stored as its OID. Holding it is
   allowed; a turn that sends to it reads the object only where its request declared it for
   reading and it is deeply immutable, from a read-only copy of what was staged. A declared
@@ -184,7 +191,8 @@ the item leaves the outbox (§6.4.1). That a recipient acts once is the recipien
   reconciliation, which resolves it or authorizes one more attempt (§6.4.5).
 
 The outbox is bounded: a request whose effects do not fit what is left of its home's outbox quota
-(Appendix A: 32 MiB a home, 256 MiB a group) is refused `NotAdmitted(OutboxBacklogExceeded)` after
+(Appendix A: 32 MiB a home, 256 MiB a group; on a node, whose store has 64 MiB, a home's share of 8 MiB
+for all that it holds comes first) is refused `NotAdmitted(OutboxBacklogExceeded)` after
 its evaluation, and nothing is recorded under its key; work without effects goes on (§2.4). So
 keep instructions small, and do not let a turn's correctness depend on when its effect arrives.
 In Phase 0 the outbox runs against a test journal and a test recipient (NonProduction mode); how

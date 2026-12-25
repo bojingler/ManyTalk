@@ -251,7 +251,7 @@ TesseraWorld >> perform: someActions from: aNode [
 			delay := delays first + (random nextBelow: delays last - delays first + 1).
 			self schedule: { #net. aNode. each at: 2. each at: 3 } after: delay + (((each at: 3) first = #appended) ifTrue: [ slowAcks at: aNode ifAbsent: [ 0 ] ] ifFalse: [ 0 ]) ].
 		each first = #timer ifTrue: [ events add: { #timer. aNode. incarnations at: aNode } at: (each at: 2) ].
-		(#(#leader #follower #committed #stopped #installed) includes: each first) ifTrue: [ log add: { time. aNode } , each ].
+		(#(#leader #follower #committed #stopped #installed #restored) includes: each first) ifTrue: [ log add: { time. aNode } , each ].
 		(#(#follower #stopped) includes: each first) ifTrue: [ log add: { time. aNode. #reading. self readingOf: aNode } ].
 		each first = #committed ifTrue: [ self committed: (each at: 2) on: aNode ].
 		each first = #leader ifTrue: [

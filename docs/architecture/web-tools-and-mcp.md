@@ -274,6 +274,9 @@ task and reads them in its own process.
   object another principal owns, or one a live grant suspends, answers `notReadable` and nothing of
   its contents (§28.2).
 
+A stand-in of a remote object is shown without its home: kind `protocol`, its OID and its timeline as
+its fields, no elements and no object ID (`ToolSession >> isStandIn:`; ADR-T01 D.3).
+
 ## Where a debugger would be
 
 ManyTalk has no debugger and no debug authority (ADR-021 D.5; WS-E8.4; D37, question 2); the

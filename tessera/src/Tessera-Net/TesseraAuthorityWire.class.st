@@ -110,21 +110,21 @@ TesseraAuthorityWire class >> requestFrom: someBytes [
 	structure := self structureOf: someBytes.
 	(structure first = 1 and: [ structure size = 1 ]) ifTrue: [ ^ #(#deployment #()) ].
 	(structure first = 2 and: [ structure size = 2 and: [ (structure at: 2) class == ByteArray ] ]) ifTrue: [ ^ self readOnly: { #session:. { structure at: 2 } } ].
-	(structure first = 3 and: [ structure size = 3 and: [ (structure at: 2) class == ByteArray and: [ (structure at: 3) isInteger ] ] ]) ifTrue: [
+	(structure first = 3 and: [ structure size = 3 and: [ (structure at: 2) class == ByteArray and: [ (TesseraTrustRecords isUnsigned: (structure at: 3)) ] ] ]) ifTrue: [
 		^ self readOnly: { #close:. { { structure at: 2. structure at: 3 } } } ].
-	(structure first = 4 and: [ (structure size = 3 or: [ structure size = 5 ]) and: [ structure allButFirst allSatisfy: [ :each | each isInteger ] ] ]) ifTrue: [
+	(structure first = 4 and: [ (structure size = 3 or: [ structure size = 5 ]) and: [ structure allButFirst allSatisfy: [ :each | TesseraTrustRecords isUnsigned: each ] ] ]) ifTrue: [
 		^ self readOnly: { #runs:. { structure allButFirst } } ].
-	(structure first = 5 and: [ structure size = 4 and: [ (structure at: 2) class == ByteArray and: [ (structure at: 3) isInteger and: [ (structure at: 4) class == ByteArray ] ] ] ]) ifTrue: [
+	(structure first = 5 and: [ structure size = 4 and: [ (structure at: 2) class == ByteArray and: [ (TesseraTrustRecords isUnsigned: (structure at: 3)) and: [ (structure at: 4) class == ByteArray ] ] ] ]) ifTrue: [
 		^ self readOnly: { #lease:. { structure allButFirst } } ].
-	(structure first = 8 and: [ structure size = 5 and: [ (structure allButFirst allSatisfy: [ :each | each isInteger ]) and: [ #(1 2) includes: (structure at: 4) ] ] ]) ifTrue: [
+	(structure first = 8 and: [ structure size = 5 and: [ (structure allButFirst allSatisfy: [ :each | TesseraTrustRecords isUnsigned: each ]) and: [ #(1 2) includes: (structure at: 4) ] ] ]) ifTrue: [
 		^ self readOnly: { #range:. { { structure at: 2. structure at: 3. #(#oids #effectIds) at: (structure at: 4). structure at: 5 } } } ].
-	(structure first = 9 and: [ structure size = 4 and: [ (structure at: 2) isInteger and: [ (structure at: 3) isInteger and: [ self isOidList: (structure at: 4) ] ] ] ]) ifTrue: [
+	(structure first = 9 and: [ structure size = 4 and: [ (TesseraTrustRecords isUnsigned: (structure at: 2)) and: [ (TesseraTrustRecords isUnsigned: (structure at: 3)) and: [ self isOidList: (structure at: 4) ] ] ] ]) ifTrue: [
 		^ self readOnly: { #lookUp:. { { structure at: 2. structure at: 3. structure at: 4 } } } ].
 	(structure first = 10 and: [ structure size = 1 ]) ifTrue: [ ^ #(#renew #()) ].
 	(structure first = 10 and: [ structure size = 2 and: [ (structure at: 2) == true ] ]) ifTrue: [ ^ self readOnly: { #renew. { true } } ].
 	(structure first = 10 and: [ structure size = 3 and: [ (structure at: 3) == true and: [ (structure at: 2) == true or: [ (structure at: 2) == false ] ] ] ]) ifTrue: [
 		^ self readOnly: { #renew. { structure at: 2. true } } ].
-	(structure first = 11 and: [ structure size = 3 and: [ (structure at: 2) class == ByteArray and: [ (structure at: 3) isInteger ] ] ]) ifTrue: [
+	(structure first = 11 and: [ structure size = 3 and: [ (structure at: 2) class == ByteArray and: [ (TesseraTrustRecords isUnsigned: (structure at: 3)) ] ] ]) ifTrue: [
 		^ self readOnly: { #attest:. { { structure at: 2. structure at: 3 } } } ].
 	(structure first = 12 and: [ self isAct: structure ]) ifTrue: [
 		^ self readOnly: { #act:. { { self acts at: (structure at: 2). structure at: 3. structure at: 4 } } } ].

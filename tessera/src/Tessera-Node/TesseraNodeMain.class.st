@@ -207,7 +207,7 @@ TesseraNodeMain >> callerChannels: aCountOrNil [
 
 { #category : #'what the node is told' }
 TesseraNodeMain >> tellsEvents: aBoolean [
-	"Whether each event of the node's loop goes on the Transcript as it happens (TesseraNodeLoop telling:), 'tessera node <n> at <milliseconds> ms: <event>': a leader or a follower, a lease, an end of a channel and why, another floor; and the end of a caller's channel, 'tessera node <n>, callers: ended <machine> <why>'. For a harness's run; false unless told."
+	"Whether each event of the node's loop goes on the Transcript as it happens (TesseraNodeLoop telling:), 'tessera node <n> at <milliseconds> ms: <event>': a leader or a follower, a lease, an end of a channel and why, another floor; and the end of a caller's channel. That its voter stopped, and why, a node always says (§2.1): it goes on running, and answers nobody. The end of a caller's channel reads 'tessera node <n>, callers: ended <machine> <why>'. For a harness's run; false unless told."
 	tells := aBoolean
 ]
 
@@ -317,7 +317,7 @@ TesseraNodeMain >> runOn: aDisk suite: aSuite [
 	loop peerPorts: peerPorts.
 	shared := TesseraSharedTrust of: trust.
 	loop sharing: shared.
-	tells ifTrue: [ loop telling: [ :event | Transcript show: (self lineOf: event); cr ] ].
+	loop telling: [ :event | (tells or: [ (event at: 2) = #stopped ]) ifTrue: [ Transcript show: (self lineOf: event); cr ] ].
 	self startServing: served group: (facts at: 8) trust: shared suite: aSuite.
 	Transcript show: 'tessera node ' , id printString , ' ready'; cr.
 	^ TesseraNodeLoop run: { loop }

@@ -423,6 +423,22 @@ TESSERA's decisive test (§8) is `TesseraGroupTest >> testTheDecisiveTest`. The 
 the checker written apart from the implementation (`tessera/docs/checker.md`,
 `tessera/docs/history-format.md`).
 
+### Random schedules
+
+`TesseraGroupScheduleTest` runs a group through a schedule that a seed draws: requests, repeated and
+looked up at any node, while voters crash, are cut off, sleep or are rebuilt. In the end every answer that
+a caller got has to agree with how its request ended, and the stock with the sum of them. A test runs one
+seed. Run many after a change to the voter, the log, admission or recovery, as several processes:
+
+```sh
+manytalk run --image tessera.mtimage --no-step-limit \
+    --eval "TesseraGroupScheduleTest runSeeds: 1 to: 100 mode: #rebuild"
+```
+
+The modes are `#plain`, `#rebuild` and `#retire`, a seed takes about three seconds, and a seed that breaks
+something is named with what it broke. `TesseraRaftNodeTest runSchedule:steps:` does the same for the
+voters alone, some twenty times as fast.
+
 ## Nodes in one image
 
 `TesseraNodeLoopTest` (in `Tessera-Node-Tests`) runs three real node loops in one process of
@@ -670,6 +686,31 @@ there, each line behind the seconds since the tests began.
 **On Linux** a login often allows 1,024 open files. On a machine with many processors `cargo test` runs
 all the cases of a program at once, and `tessera_relay` then needs more: processes and relays end with
 "Too many open files". `ulimit -Sn "$(ulimit -Hn)"` before the run raises it for that shell alone.
+
+## Bytes from outside
+
+What reads bytes that another machine sent answers or refuses, and nothing else: an error that nobody
+expects ends the process. `TesseraFalsifier` makes the messages for a test of such a reader. It takes a
+valid message and replaces each element at each depth, those inside a signed object among them, by a
+value of every other kind; it empties, shortens and lengthens every array, and changes and cuts the
+bytes. `refutationsOf:refusing:do:` answers what a reader took ill, in words:
+
+```smalltalk
+self
+	assert: (TesseraFalsifier
+		refutationsOf: { { 'submit'. TesseraWire submit: attempt } }
+		refusing: { TesseraFrameError }
+		do: [ :bytes | TesseraWire deliveryFrom: bytes ])
+	equals: ''
+```
+
+What comes before a machine has proved who it is has a bound of elements beside its bound of bytes
+(`TesseraProfile openingElements`, `recordElements`; `TesseraTce decode:elements:`), so that no such
+message costs the reader much: `TesseraBudgetTest` holds the costliest against it. A reader of such bytes
+that is added decodes with `TesseraTrustRecords structureOf:elements:`.
+
+A wire, a signed record or a message that is added gets such a test. `TesseraLoopRequestsTest` sends the
+worst of them through a connection to a loop that has to go on.
 
 ## What to assert
 

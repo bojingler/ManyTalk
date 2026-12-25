@@ -48,6 +48,12 @@ TesseraValues class >> literalOf: aStructure [
 	^ [ LiteralArray withAll: elements ] on: ValueConstructionError do: [ :e | e return: (self refuse: 'an array literal that holds what no literal may') ]
 ]
 
+{ #category : #decoding }
+TesseraValues class >> isText: someBytes [
+	"Whether someBytes are UTF-8. The kernel puts U+FFFD in the place of what is not and signals nothing, so the text is written again and compared."
+	^ someBytes utf8Decoded utf8Encoded = someBytes
+]
+
 { #category : #errors }
 TesseraValues class >> refuse: aString [
 	^ TesseraEncodingError new signal: 'R2 refuses: ' , aString
@@ -57,7 +63,8 @@ TesseraValues class >> refuse: aString [
 TesseraValues class >> stringOf: aStructure [
 	| bytes |
 	bytes := self bytesOf: aStructure.
-	^ [ bytes utf8Decoded ] on: Error do: [ :e | e return: (self refuse: 'a String whose bytes are not UTF-8') ]
+	(self isText: bytes) ifFalse: [ ^ self refuse: 'a String whose bytes are not UTF-8' ].
+	^ bytes utf8Decoded
 ]
 
 { #category : #encoding }

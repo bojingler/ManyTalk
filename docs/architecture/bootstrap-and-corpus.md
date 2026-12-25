@@ -135,7 +135,8 @@ stand-in ([part 2](object-header.md#formats)), made by `standInNew` alone
 (`RemoteStandIn class >> for:oid:timeline:`) and read by `standInOid` and `standInTimeline`. A
 message the protocol does not define goes to the class side's `remoteForward:arguments:to:`, and a
 copy to its `remoteCopyOf:mode:in:`; by default both signal `RemoteRouteMissing`, and TESSERA's
-packages route them to the home. Every deep copy walks with `RemoteDeepCopies`, a `DeepCopies`
+packages route them to the home. A deep copy that meets a stand-in (each begins with `LocalDeepCopies`, which
+adds nothing to `main`'s walk) walks with `RemoteDeepCopies`, a `DeepCopies`
 that defers the stand-ins it meets until its walk is complete and then asks each one's route once.
 TESSERA's route copies in a deeply immutable remote object and refuses a mutable one with
 `DeepCopyRefused`, which `deepCopyIfRefused:` answers with its block. `level1Copy` keeps the

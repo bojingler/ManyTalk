@@ -969,18 +969,9 @@ impl Cx {
         // The receiver and its key.
         self.operand(R(0), arity + 1);
         if sup {
+            // The lookup class is the site's and the prelude acts on no super send, whatever its
+            // receiver: no test of the receiver.
             self.a.mov_imm(R(4), u64::from(SUPER_KEY));
-            if Header0::SEND_PRELUDE_MASK != 0 {
-                // A reference receiver's header against the prelude's bits (no key from it).
-                let imm = self.a.label();
-                self.a.tst_imm(R(0), Oop::TAG_MASK);
-                self.a.b_cond(Cond::Ne, imm);
-                self.a.cbz(R(0), slow);
-                self.locate(R(0), R(1), R(5), R(6));
-                self.a.ldr(R(5), R(1), 0);
-                self.prelude_test(R(5), slow);
-                self.a.bind(imm);
-            }
         } else {
             let imm = self.a.label();
             let have = self.a.label();

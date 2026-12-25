@@ -99,3 +99,34 @@ TesseraGroupRecoveryTest >> testAReadOnlyDependencyAtAnotherVersionQuarantinesTh
 	self assert: ((self homeOf: follower) request: #isQuarantined) observation value description: 'the follower quarantined itself at a transition that changes nothing'.
 	self deny: ((self homeOf: first) request: #isQuarantined) observation value
 ]
+
+{ #category : #tests }
+TesseraGroupRecoveryTest >> testAnAcknowledgedSaleOutlivesARebuiltVoterAndALostLeader [
+	"§2.1 L901, from the review before the merge with main: the leader and one follower commit a sale while the third voter is down. The follower's log is damaged and rebuilt, the leader ends before the follower has caught up, and the third voter, which never had the sale, comes back. There is no leader then, or one that knows the sale; before, the two elected one that did not, and the answered sale was Unrecorded. With the old leader back the sale stands."
+	| first follower third sale look var leading |
+	first := self leader.
+	follower := (#(1 2 3) reject: [ :each | each = first ]) first.
+	third := (#(1 2 3) reject: [ :each | each = first ]) last.
+	self assert: (self submit: (self attempt: #replenish: with: #(5) token: 'deploy' session: alice attempt: 1) at: first) isCommitted.
+	self runFor: 1000.
+	self fault: { #crash. third } asReadOnlyCopy.
+	sale := self submit: (self attempt: #sellOneFor: with: #('order-a') token: 'order-a' session: alice attempt: 1) at: first.
+	self assert: sale isCommitted.
+	self runFor: 1000.
+	self fault: { #corrupt. follower. (((self ask: #roles) detect: [ :each | each first = follower ]) at: 4) } asReadOnlyCopy.
+	self submit: (self attempt: #sellOneFor: with: #('order-b') token: 'order-b' session: alice attempt: 1) at: first.
+	self runFor: 1000.
+	self assert: (((self ask: #roles) detect: [ :each | each first = follower ]) at: 2) equals: #stopped.
+	self fault: { #crash. first } asReadOnlyCopy.
+	self fault: { #rebuild. follower } asReadOnlyCopy.
+	self fault: { #restart. third } asReadOnlyCopy.
+	self runFor: 5000.
+	leading := (self ask: #roles) select: [ :each | (each at: 2) = #leader ].
+	self assert: leading isEmpty description: 'nobody can be elected: ' , leading printString.
+	self fault: { #restart. first } asReadOnlyCopy.
+	self runFor: 8000.
+	leading := (self ask: #roles) detect: [ :each | (each at: 2) = #leader ].
+	look := self lookUp: (self attempt: #sellOneFor: with: #('order-a') token: 'order-a' session: alice attempt: 2) at: leading first.
+	self assert: look isCommitted description: 'the acknowledged sale is now ' , look printString.
+	self assert: ((self ask: #log) anySatisfy: [ :each | (each includes: #restored) and: [ (each at: 2) = follower ] ]) description: 'the rebuilt voter votes again'
+]

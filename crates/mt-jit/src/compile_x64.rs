@@ -904,18 +904,8 @@ impl Cx {
         // The receiver and its key, in `edx`.
         self.operand(RAX, arity + 1);
         if sup {
+            // No test of the receiver (`compile.rs`'s).
             self.a.mov_imm(RDX, u64::from(SUPER_KEY));
-            if Header0::SEND_PRELUDE_MASK != 0 {
-                // A reference receiver's header against the prelude's bits (no key from it).
-                let imm_receiver = self.a.label();
-                test_mask(&mut self.a, RAX, Oop::TAG_MASK, true, imm_receiver, R9);
-                self.a.test(Size::Q, RAX, RAX);
-                self.a.jcc(Cond::E, slow);
-                self.locate(RAX, R8, R9, R10);
-                self.a.load(Size::Q, R9, m(R8, 0));
-                self.prelude_test(R9, slow, R10);
-                self.a.bind(imm_receiver);
-            }
         } else {
             let imm_receiver = self.a.label();
             let have = self.a.label();

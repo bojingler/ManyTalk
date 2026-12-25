@@ -182,7 +182,8 @@ layout and every change of one are `mt_heap::method_dictionary`'s
 stand-in's selector is looked up in `RemoteStandIn`'s own method dictionary, and a miss is sent to
 the stand-in's class as `remoteForward:arguments:to:` (`Interpreter::remote_forward`), in the
 interpreter's send and the JIT's helper alike; a speculative attempt drops instead. `REMOTE` is
-`Header0::SEND_PRELUDE_MASK`, so every compiled cache hit tests the receiver's H0 against it and a
+`Header0::SEND_PRELUDE_MASK`, so every compiled cache hit but a super send's, whose lookup class is its
+site's, tests the receiver's H0 against it, and a
 fill records no stand-in: no inline cache serves one. On `main` the mask is 0 and the test is not
 emitted ([part 2](object-header.md#formats) describes the stand-in).
 

@@ -448,6 +448,18 @@ TesseraProfile class >> openingBound [
 ]
 
 { #category : #trust }
+TesseraProfile class >> openingElements [
+	"The port's own value, 128: how many elements the arrays of an opening message have in all, or of a request to certify a key, its answer, the context of a connection, a signed object's two parts, an issuer or a proof. None of them needs more than about 40. Whoever sends more has proved nothing and is refused before the rest is read."
+	^ 128
+]
+
+{ #category : #trust }
+TesseraProfile class >> recordElements [
+	"The port's own value, 4,608: how many elements a credential or a floor has in all. A credential's roles take at most machineBound bytes, and each element at least one; a floor lists at most revocationsBound identities, and the suites that are retired."
+	^ 4608
+]
+
+{ #category : #trust }
 TesseraProfile class >> machineBound [
 	"Appendix A, Credentials: a machine's identity and roles take at most 4 KiB together, as their canonical encodings count them; the port counts the array of the two, whose head is among the 4,096 bytes. The issuer provisions no other (TesseraIssuerRecords provision:roles:), so that whatever it certifies fits an opening and an enrollment's answer beside the largest floor. A side that reads a credential checks the opening bound alone."
 	^ 4096

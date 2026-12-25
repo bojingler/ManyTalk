@@ -110,3 +110,34 @@ TesseraWireTest >> testADeliveryNamesItsHome [
 	self should: [ TesseraWire deliveryFrom: (TesseraTce encode: { 1. 4. nil. #[1] }) ] raise: TesseraFrameError.
 	self assert: { #range. #oids. 2. #(5 9) asArray. 2 } equals: (TesseraAuthorityWire answerFrom: (TesseraAuthorityWire rangeBytes: #oids number: 2 range: #(5 9) home: 2))
 ]
+
+{ #category : #tests }
+TesseraWireTest >> testNoFalsificationIsTakenIll [
+	"Whatever a peer writes in place of a delivery or an answer, the wire reads it or refuses it with a TesseraFrameError."
+	| deployment entries |
+	deployment := TesseraExampleDeployment withStock: 1.
+	entries := deployment entries.
+	deployment close.
+	self
+		assert: (TesseraFalsifier
+			refutationsOf: {
+				{ 'submit'. TesseraWire submit: self attempt }.
+				{ 'query'. TesseraWire query: #[1 2] references: self attempt references }.
+				{ 'query at a home'. TesseraWire delivery: (TesseraWire query: #[1 2] references: self attempt references) toHome: 7 }.
+				{ 'entries'. TesseraWire entriesFrom: 3 }.
+				{ 'hello'. TesseraWire hello } }
+			refusing: { TesseraFrameError }
+			do: [ :bytes | TesseraWire deliveryFrom: bytes ])
+		equals: ''.
+	self
+		assert: (TesseraFalsifier
+			refutationsOf: {
+				{ 'response'. TesseraWire responseBytes: (TesseraResponse kind: #committed outcome: #[1] receipt: #[2] revision: 3 text: nil references: self attempt references) }.
+				{ 'stale'. TesseraWire responseBytes: (TesseraResponse kind: #stale outcome: #[5] receipt: nil revision: 7 text: #(1 1) asArray references: #()) }.
+				{ 'hello'. TesseraWire helloBytes: { 1. 2. #[3] } }.
+				{ 'error'. TesseraWire errorBytes: 'no' }.
+				{ 'log'. TesseraWire entriesBytes: { entries first } } }
+			refusing: { TesseraFrameError }
+			do: [ :bytes | TesseraWire answerFrom: bytes ])
+		equals: ''
+]

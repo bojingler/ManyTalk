@@ -13,7 +13,7 @@ TesseraChannelContext class >> fromBytes: someBytes [
 	"The context whose canonical encoding someBytes are, or TesseraTrustRefused."
 	| record |
 	record := someBytes class == ByteArray
-		ifTrue: [ [ TesseraTce decode: someBytes ] on: TesseraEncodingError do: [ :e | e return: nil ] ]
+		ifTrue: [ TesseraTrustRecords structureOf: someBytes elements: TesseraProfile openingElements ]
 		ifFalse: [ nil ].
 	(self isContext: record) ifFalse: [ ^ TesseraTrustRefused new signal: 'malformed: not the context of a connection' ].
 	^ self basicNew setBytes: someBytes; complete

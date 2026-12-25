@@ -239,6 +239,8 @@ lag bound, 1 hour; a manifest qualifies once verified copies of its checkpoint a
 | Revocations that a floor lists | 1,024; past half of them the epoch comes early | `revocationsBound` |
 | Order check interval | 10 minutes | `orderCheckIntervalMicros` |
 | An opening message, a request, an answer | 131,072 bytes | `openingBound` |
+| Its elements, at all depths (the port's own bound) | 128 | `openingElements` |
+| The elements of a credential or a floor (the port's own bound) | 4,608 | `recordElements` |
 | Opening deadline | 10 seconds | `openingDeadlineMicros` |
 | Pending connections of a machine | 64 | `pendingConnectionsBound` |
 | Channels with callers; with others | 1,024; 32 | `callerChannelsBound`, `otherChannelsBound` |

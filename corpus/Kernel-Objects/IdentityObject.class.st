@@ -80,9 +80,9 @@ IdentityObject >> atomicCopy [
 IdentityObject >> deepCopy [
 	"See Object >> deepCopy, which states the rule: the walk begins at me (DeepCopies >>
 	deepCopyOf:), so that I am copied, or answered as myself, as any object the walk reaches is
-	(deepCopyIn:). On the branch TESSERA the walk's map is a RemoteDeepCopies, which defers the
-	stand-ins of remote objects the walk meets to its afterWalk (ADR-T01 D.11)."
-	^ RemoteDeepCopies deepCopyOf: self
+	(deepCopyIn:). On the branch TESSERA the walk's map is a LocalDeepCopies, DeepCopies' own but
+	for a graph that holds stand-ins of remote objects (ADR-T01 D.11)."
+	^ LocalDeepCopies deepCopyOf: self
 ]
 
 { #category : #copying }

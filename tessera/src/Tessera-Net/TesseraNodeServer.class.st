@@ -67,7 +67,7 @@ TesseraNodeServer >> deliver: aPayload from: aLink [
 	"Take one delivery, and answer it on aLink now or, where the home answers it in a later turn, then."
 	| delivery answer |
 	heard at: aLink put: self now.
-	delivery := [ TesseraWire deliveryFrom: aPayload ] on: TesseraFrameError do: [ :e | e return: nil ].
+	delivery := [ TesseraWire deliveryFrom: aPayload ] on: Error do: [ :e | e return: nil ].
 	answer := delivery isNil
 		ifTrue: [ TesseraWire errorBytes: 'a delivery the wire does not know' ]
 		ifFalse: [ self answering: [ self answer: delivery from: aLink ] ].

@@ -13,6 +13,38 @@ hood slice, and the decisions T1 onward. What comes next is [ROADMAP.md](ROADMAP
 
 ### The security layer (TM7, 2026-12-25)
 
+- **A message can end no more than its own connection** (found by the review before the merge with `main`).
+  The decoder of TCE-1 believed the counts that a message states, and it reads the first message of a
+  connection before anybody has proved who they are: nine bytes ended a node or the authority, and a bignum
+  of 131,000 bytes held it for two minutes. No count is believed now beyond the bytes that are left, those
+  that the arrays around it still need set aside; a bignum has at most 512 bytes (R2's bound), and arrays
+  and maps stand at most 4,096 deep in each other, written or read. The callers' wire, a binding, a
+  statement, a text that is not UTF-8 and the object versions of another home are checked field by field,
+  every number of a request is an unsigned integer below 2^64, and an error in the judging of an opening
+  closes that connection. `TesseraFalsifier` tests every reader with thousands of falsified messages
+  ([docs/testing.md](docs/testing.md), "Bytes from outside").
+  [docs/deploying.md](docs/deploying.md) says what starts a process again that ended.
+- **A stranger's message costs little** (the same review). An opening of 128 KiB could hold 32,000 entries,
+  and took 1.8 seconds to read. What comes before the proof is now read up to 128 elements, a credential
+  or a floor up to 4,608, and refused beyond them, in less than a tenth of a millisecond and in 15 ms.
+- **A voter killed while it takes a leader's checkpoint starts again** (the same review; §7.3). Three of the
+  five moments at which the process could end left a store that refused to open, because the record of what
+  is eligible named an entry that the checkpoint had replaced. `TesseraStoreEndingTest` ends each change
+  of the store at each of its points.
+- **A rebuilt voter votes for nobody until it holds what it acknowledged** (the same review; §2.1). It kept
+  its term and its vote, but voted while its log was still empty: together with a voter that had been away
+  it could elect a leader without a request that had been committed and answered. It now asks its leader how
+  far the log goes, in two new messages between voters, and votes once it holds that much. No running
+  deployment was affected, as a rebuild is not a command yet. Whoever emptied a node's directory did the
+  same without knowing it, so a store now remembers beside its directory that it was begun.
+- **A checkpoint beyond 16 MiB arrives** (the same review; §2.1). A leader sends the copies of all homes of a
+  group in one message, and one larger than a frame was never sent: a voter that had been away too long
+  stayed behind for good. It goes in pieces of 256 KiB now (`TesseraPieces`), and heartbeats between them.
+- **A node says when its voter stops, and why** (the same review; §2.1). A node with a damaged log ran on in
+  silence. The user pages name the hard limits now: 8 MiB for a home, stored classes that keep their
+  instance variables, and that TESSERA is new.
+- **The guide no longer advises to put the authority's backup back** (the same review; §6.4.1). An authority
+  that runs from an older copy gives out sessions and ranges a second time.
 - **TM7 is closed** (slice 7z; §6.5, §7.10). Version 6 of the port's profile is published with the edition
   MT-3 ([docs/profile.md](docs/profile.md), [docs/edition.md](docs/edition.md)), and the report of Phase
   0b claims the trust layer's half with its runs and its numbers
@@ -358,6 +390,14 @@ hood slice, and the decisions T1 onward. What comes next is [ROADMAP.md](ROADMAP
 
 ### Under the hood
 
+- **What the review before the merge found in the hood** (ADR-T01's notes of the review). A conditional
+  whose receiver is a stand-in is refused, and no home is asked. A weak collection refuses a stand-in as it
+  refuses a value. A resident that another execution may write is copied in one transaction. What an
+  application adds to the deep copy (`DeepCopies >> defersCopyOf:`, `afterWalk`) is asked again, and a deep
+  copy that meets no stand-in costs what it costs on `main`. A block may
+  be nested as deep as its source is: from 257 levels on `cleanRefusal` ended the virtual machine. The
+  inspector shows a stand-in's OID and timeline without its home. A compiled super send does not test its
+  receiver any more.
 - **Thirteen primitives no longer end the process-local space under `--low-latency`** (ADR-037 B.2's
   audit): the byte copies, the digest, a Float's bytes, the stand-in's three, the clean block's three,
   the clock that counts through sleep and the check of a signature. Each froze its process's local

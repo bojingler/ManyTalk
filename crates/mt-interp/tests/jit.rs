@@ -1504,10 +1504,9 @@ fn a_compiled_push_advances_the_generation_as_an_interpreted_one() {
 /// It never does: every compiled hit tests the receiver's header against the mask and sends a
 /// stand-in through the send helper, whose prelude looks it up in the stand-ins' protocol and
 /// forwards a miss; and a stand-in that passes first fills no cache that a resident then hits.
-/// The answers are the interpreter's, with the JIT on and under its exit stress. A super send to
-/// a stand-in has no source in the image — only the protocol's own methods run with a stand-in as
-/// receiver, and none sends to `super` —, so the super path's test (`prelude_test` after
-/// `SUPER_KEY`) is emitted but not reached here.
+/// The answers are the interpreter's, with the JIT on and under its exit stress. A super send tests
+/// no receiver: its lookup class is its site's, and only the protocol's own methods run with a
+/// stand-in as receiver.
 #[test]
 fn a_stand_in_never_takes_a_compiled_inline_cache_hit() {
     let _serial = SERIAL.lock().unwrap_or_else(PoisonError::into_inner);

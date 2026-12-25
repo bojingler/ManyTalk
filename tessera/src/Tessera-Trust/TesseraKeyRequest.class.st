@@ -90,7 +90,7 @@ TesseraKeyRequest class >> fromBytes: someBytes [
 	"The enrollment or the key rotation whose canonical encoding someBytes are, or TesseraTrustRefused: 47 is an enrollment and 49 a rotation, and on any other type the connection is closed (R9.5, 'Telling the openings apart')."
 	| record |
 	record := someBytes class == ByteArray
-		ifTrue: [ [ TesseraTce decode: someBytes ] on: TesseraEncodingError do: [ :e | e return: nil ] ]
+		ifTrue: [ TesseraTrustRecords structureOf: someBytes elements: TesseraProfile openingElements ]
 		ifFalse: [ nil ].
 	(record isArray and: [ record notEmpty ]) ifFalse: [ ^ TesseraTrustRefused new signal: 'malformed: not a request to certify a key' ].
 	record first = 47 ifTrue: [ ^ TesseraEnrollment fromRecord: record bytes: someBytes ].

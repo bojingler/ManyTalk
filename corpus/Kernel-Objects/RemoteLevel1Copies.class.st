@@ -20,7 +20,7 @@ RemoteLevel1Copies class >> new [
 ]
 
 { #category : #hooks }
-RemoteLevel1Copies >> defersCopyOf: anObject [
+RemoteLevel1Copies >> defersStandIn: anObject [
 	"Nothing: a stand-in the walk meets keeps itself (RemoteStandIn >> deepCopyIn:)."
 	^ false
 ]

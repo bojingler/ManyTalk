@@ -7,7 +7,7 @@
 //! **A send to a stand-in** (ADR-T01 D.2; the decision T10; slice tessera-hood-standin): a
 //! receiver whose H0 has `REMOTE` — tested on the word the receiver's class is read from, so that
 //! any other receiver pays one bit test — has its selector looked up in the stand-ins' protocol,
-//! the own method dictionary of `RemoteStandIn` (well-known class 77), with no walk to a
+//! the own method dictionary of `RemoteStandIn` (well-known class 81), with no walk to a
 //! superclass and cached under `RemoteStandIn`'s class index as any lookup is under its class's;
 //! a hit runs the method with the stand-in as receiver, a miss sends
 //! `remoteForward:arguments:to:` to the stand-in's own class with the selector, a fresh `Array`
@@ -1394,11 +1394,13 @@ impl Interpreter {
             None => self.receiver_class(heap, receiver)?,
         };
         // A receiver whose header carries a bit this prelude acts on is never cached
-        // (`Header0::SEND_PRELUDE_MASK`: on `TESSERA` the stand-in's `REMOTE`, ADR-T01 D.2), a
-        // super send's receiver included, so that no inline cache's resolution bypasses the
-        // stand-ins' protocol or their forwarding.
+        // (`Header0::SEND_PRELUDE_MASK`: the stand-in's `REMOTE`, ADR-T01 D.2), so that no inline
+        // cache's resolution bypasses the stand-ins' protocol or their forwarding. A super send's
+        // lookup class is its site's, whatever the receiver: the prelude acts on none, every
+        // resolution of the site is the same, and compiled code tests no receiver there.
         #[allow(clippy::bad_bit_mask)]
-        let cacheable = mt_core::Header0::SEND_PRELUDE_MASK == 0
+        let cacheable = lookup_class.is_some()
+            || mt_core::Header0::SEND_PRELUDE_MASK == 0
             || !receiver.is_reference()
             || heap.header0(receiver).raw() & mt_core::Header0::SEND_PRELUDE_MASK == 0;
         Ok(SendTarget {

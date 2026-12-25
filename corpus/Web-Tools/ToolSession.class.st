@@ -5241,6 +5241,7 @@ ToolSession >> refusalOf: aBlock [
 { #category : #'operations - inspector' }
 ToolSession >> readFailureOf: anObject [
 	"nil when this session's task may read anObject's state, else the OwnershipError — AccessSuspended among them, while a live grant suspends the access — that says it may not (section 28.2: reflection never bypasses an authority rule; ADR-021 D.3). The probe reads one slot through the access barrier and never follows the reference it answers: the first named instance variable when the class declares any (instVarAt:), else the first indexed slot (basicAt:). A runtime-protected object — a Future, a Process, a SharedRegion, compiled code — refuses basicAt: to every reader, its slots being its protocol's (section 28.2), and describes itself through that protocol instead, so an indexed object whose basicAt: is refused is unreadable only when its printString is refused too. A value is readable by every execution (section 1) and an object without slots has no state to protect."
+	(self isStandIn: anObject) ifTrue: [ ^ nil ].
 	anObject isValue ifTrue: [ ^ nil ].
 	(Behavior allInstanceVariableNamesOf: (Behavior classOf: anObject)) isEmpty ifFalse: [ ^ self refusalOf: [ anObject instVarAt: 1 ] ].
 	anObject basicSize = 0 ifTrue: [ ^ nil ].
@@ -5271,8 +5272,15 @@ ToolSession >> printStringOf: anObject [
 ]
 
 { #category : #'operations - inspector' }
+ToolSession >> isStandIn: anObject [
+	"Whether anObject is a stand-in of a remote object (ADR-T01 D.1), asked of its class first, without a message to anObject. The inspector shows what it is here — its class, its OID and its timeline — and asks its home for nothing: the remote object's fields, instVarAt: and basicSize among them, are the home's to answer (D.3)."
+	^ (Behavior classOf: anObject) describesRemoteObjects and: [ anObject isRemote ]
+]
+
+{ #category : #'operations - inspector' }
 ToolSession >> isProtocolObject: anObject [
 	"Whether anObject is an object of a protocol class (protocolClassNames; ADR-011 C.5): it crosses every boundary as a reference and grants only through its own protocol."
+	(self isStandIn: anObject) ifTrue: [ ^ true ].
 	^ self class protocolClassNames anySatisfy: [ :name |
 		(Smalltalk at: name ifAbsent: [ nil ])
 			ifNil: [ false ]
@@ -5363,6 +5371,8 @@ ToolSession >> inspectFields: args id: id [
 	object isNil ifTrue: [ ^ self ].
 	failure := self readFailureOf: object.
 	failure isNil ifFalse: [ ^ self replyNotReadable: id object: object failure: failure ].
+	(self isStandIn: object) ifTrue: [
+		^ self reply: id result: { self describeField: 'oid' value: object oid. self describeField: 'timeline' value: object timeline } ].
 	fields := OrderedCollection new.
 	(Behavior allInstanceVariableNamesOf: (Behavior classOf: object)) doWithIndex: [ :name :index |
 		fields add: (self describeField: name value: (object instVarAt: index)) ].
@@ -5405,6 +5415,13 @@ ToolSession >> inspectId: args id: id [
 	object isNil ifTrue: [ ^ self ].
 	failure := self readFailureOf: object.
 	failure isNil ifFalse: [ ^ self replyNotReadable: id object: object failure: failure ].
+	(self isStandIn: object) ifTrue: [
+		^ self replyError: id details: (Dictionary new
+			at: 'tag' put: 'refused';
+			at: 'reason' put: 'MessageNotUnderstood';
+			at: 'properties' put: #('objectId');
+			at: 'text' put: 'a stand-in has no numeric object ID: the remote object it names has an OID, which inspect.fields answers';
+			yourself) ].
 	objectId := [ object objectId ] on: MessageNotUnderstood do: [ :e | e return: nil ].
 	objectId isNil ifTrue: [
 		^ self replyError: id details: (Dictionary new

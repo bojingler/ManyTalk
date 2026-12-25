@@ -300,6 +300,13 @@ All are repaired, and none lost a committed result; the checker had accepted the
   leader again and again. It asks now before it campaigns, and everything goes to it once.
 - A caller reached no machine that was farther away than 25 ms, since a waiting connect was begun
   anew at every slice of its wait. The runs between machines found it.
+- **Bytes from a party that has proved nothing could end a process.** The decoder believed the counts that a
+  message states: nine bytes in place of an opening message asked for an array of 2^32 elements, and the
+  process ended; a bignum of 131,000 bytes held a node's loop for two minutes. The review before the merge
+  with `main` found it (2026-12-25). The decoder believes no count now beyond the bytes that are left, takes
+  no bignum above 512 bytes, which is R2's bound, and no more than 4,096 arrays and maps in each other, for
+  which the edition states no bound. Every reader of outside bytes is tested with thousands of falsified
+  messages ([testing.md](testing.md), 'Bytes from outside').
 - A voter whose request for a lease was refused repeated the refused request for up to an hour, where
   its leases were shorter than that.
 

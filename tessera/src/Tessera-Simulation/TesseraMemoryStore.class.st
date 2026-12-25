@@ -6,7 +6,7 @@ One writer at a time (attach:, detach:): a second process acting as the same vot
 Class {
 	#name : #TesseraMemoryStore,
 	#superclass : #IdentityObject,
-	#instVars : [ 'node', 'writer', 'entries', 'term', 'vote', 'voteChecksum', 'quota', 'used', 'stopped', 'epoch', 'checkpoints', 'withheld', 'base', 'baseTerm', 'accepted', 'eligibility', 'eligibilityChecksum', 'homes', 'verifiedEntries', 'verifiedVote', 'verifiedEligibility', 'verifiedCopies' ],
+	#instVars : [ 'node', 'writer', 'entries', 'term', 'vote', 'voteChecksum', 'quota', 'used', 'stopped', 'epoch', 'checkpoints', 'withheld', 'base', 'baseTerm', 'accepted', 'eligibility', 'eligibilityChecksum', 'homes', 'verifiedEntries', 'verifiedVote', 'verifiedEligibility', 'verifiedCopies', 'restoring' ],
 	#category : 'Tessera-Simulation'
 }
 
@@ -126,8 +126,22 @@ TesseraMemoryStore >> rebuild [
 	used := 0.
 	stopped := false.
 	epoch := epoch + 1.
+	restoring := true.
 	writer := nil.
 	^ epoch
+]
+
+{ #category : #faults }
+TesseraMemoryStore >> isRestoring [
+	"Whether I was rebuilt and do not hold yet what my voter once acknowledged (TesseraFileStore isRestoring)."
+	^ restoring
+]
+
+{ #category : #faults }
+TesseraMemoryStore >> endRestoring: anIncarnation [
+	"My voter holds its leader's log through where it ended after the rebuild: from now on it votes again."
+	self checkWriter: anIncarnation.
+	restoring := false
 ]
 
 { #category : #initialization }
@@ -143,6 +157,7 @@ TesseraMemoryStore >> setNode: aNode quota: aByteCount [
 	used := 0.
 	stopped := false.
 	epoch := 0.
+	restoring := false.
 	checkpoints := Dictionary new.
 	verifiedCopies := Dictionary new.
 	homes := nil.

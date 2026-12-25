@@ -54,3 +54,25 @@ TesseraJournalWireTest >> testTheWireRefusesWhatItHasNoFormFor [
 	self should: [ TesseraJournalWire answerFrom: (TesseraTce encode: #(5 1)) ] raise: TesseraFrameError.
 	self should: [ TesseraJournalWire requestFrom: #[255 255] ] raise: TesseraFrameError
 ]
+
+{ #category : #tests }
+TesseraJournalWireTest >> testNoFalsificationIsTakenIll [
+	"Whatever a peer writes in place of a request or an answer, the wire reads it or refuses it with a TesseraFrameError."
+	self
+		assert: (TesseraFalsifier
+			refutationsOf: {
+				{ 'report'. TesseraJournalWire callRequest: { 7. #journal. #report:attempt:outcome:evidence:. { #[7]. 1. #unknown. #[] }. 9 } }.
+				{ 'deliver'. TesseraJournalWire callRequest: { 7. #recipient. #deliver:. { #[7]. #[1 2]. #(7 1 0) }. 10 } }.
+				{ 'notes'. TesseraJournalWire notesRequest: 3 } }
+			refusing: { TesseraFrameError }
+			do: [ :bytes | TesseraJournalWire requestFrom: bytes ])
+		equals: ''.
+	self
+		assert: (TesseraFalsifier
+			refutationsOf: {
+				{ 'answer'. TesseraJournalWire answerBytes: { #resolved. 1. { #created. #[5] }. nil } home: 7 token: 9 }.
+				{ 'notes'. TesseraJournalWire notesBytes: { { 123. 7. #recipient. #deliver:. { #[7]. #[1 2]. #(7 1 0) }. { #created. #[9] } } } more: true } }
+			refusing: { TesseraFrameError }
+			do: [ :bytes | TesseraJournalWire answerFrom: bytes ])
+		equals: ''
+]

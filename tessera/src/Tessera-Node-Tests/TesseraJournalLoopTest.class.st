@@ -105,3 +105,20 @@ TesseraJournalLoopTest >> testTheNotesAreAnsweredAPageAtATime [
 	self assert: (past at: 2) isEmpty.
 	self deny: (past at: 3)
 ]
+
+{ #category : #tests }
+TesseraJournalLoopTest >> testNoFalsifiedRequestEndsTheJournal [
+	"Each request of the journal's wire, falsified, is answered or a TesseraFrameError, which ends the channel; the journal goes on."
+	| loop |
+	loop := TesseraJournalLoop records: TesseraJournalRecords inMemory recipient: #idempotent connections: nil.
+	self
+		assert: (TesseraFalsifier
+			refutationsOf: {
+				{ 'register'. TesseraJournalWire callRequest: { 1. #journal. #register:. { self registration }. 1 } }.
+				{ 'authorize'. TesseraJournalWire callRequest: { 1. #journal. #authorize:. { 7 }. 2 } }.
+				{ 'deliver'. TesseraJournalWire callRequest: { 1. #recipient. #deliver:. { 7. self instruction: 1. #(1 5 0) }. 3 } }.
+				{ 'report'. TesseraJournalWire callRequest: { 1. #journal. #report:attempt:outcome:evidence:. { 7. 1. #exists. #[5] }. 4 } } }
+			refusing: { TesseraFrameError }
+			do: [ :bytes | loop answerTo: bytes ])
+		equals: ''
+]

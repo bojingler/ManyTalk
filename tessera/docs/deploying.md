@@ -143,8 +143,13 @@ run, `beginIssuer:…` adds the further homes.
   umlaut counting as two; the steps that begin a machine refuse a longer one (`deploymentBound`).
   Both bounds are Appendix A's: a machine's credential travels in the opening of every channel,
   which may have 128 KiB, and the deployment's name is in every signed object.
-- **Back up the authority's data directory together with its keys** and its secrets. Its journal is
-  the only record of which key each machine holds.
+- **Never let the authority run again from an older copy of its data directory.** Its journal records
+  every session, range and lease that it gave out. An older copy does not know the latest, so the
+  authority would give the same ones out again: a new request can then be taken for an old one of the
+  same session, and is answered with that one's result without being run. Nothing finds that out for you. Keep the
+  directory on storage that survives a disk, and see "When the authority's data are lost" below.
+- **A copy is good for one thing: moving the directory.** Stop the authority's process, copy the data,
+  the keys and the secrets, start it from the copy, and never start the old one again.
 
 ### Letting machines enroll
 
@@ -184,6 +189,19 @@ Every process then gets its directory of secrets as well, the authority's proces
   key it has.
 - **A lost master secret** stops nothing that runs, but no machine can enroll or change its key
   until every machine has a new secret (next section).
+
+### When the authority's data are lost
+
+If the directory is gone or damaged, or was put back as it stood earlier, the authority must not give out
+anything any more (§6.4.1: "stop ordinary identity issuance and dispatch"). Phase 0 has no way back from
+that: the authority is one instance, and its history is one of the deployment's assumptions (§6.3).
+
+- **What goes on**: requests, queries and status lookups in sessions that callers have already, until the
+  voters' leases end, an hour at most under the profile's values. After that the nodes answer nothing.
+- **What to do**: stop the authority's process if it still runs, and query the state you need at once.
+  Begin a new deployment, with a new name, new keys and new data directories, and enter that state there
+  by requests of your own. Keep the old nodes' directories: they hold the record of what was done.
+- **What not to do**: put an older copy back, or begin the authority anew under the same name.
 
 ### When the master secret is lost
 
@@ -338,7 +356,8 @@ manytalk run --project tessera --kernel corpus \
 
 and the same for nodes 2 and 3, with their own id, directories and grants. A node writes
 `tessera node <n> ready` once it listens on both ports, and runs until its process is stopped. If the
-part of it that serves the callers fails, the process ends with that error: start it again. What else
+part of it that serves the callers fails, the process ends with that error, and is to be started
+again ("What starts a process again" below). What else
 a node is told stands before `; run`, the same for every node of the group.
 
 - **The machine** says which deployment a node belongs to. A node does not start on a machine that
@@ -393,6 +412,12 @@ a node is told stands before `; run`, the same for every node of the group.
   ended and why; and `tessera node <n>, callers: ended <machine> <why>` for a caller's channel. It is
   for finding out what a run did; without it a node says only what an operator has to know.
 - **Stopping**: `SIGTERM` or `SIGINT` ends a node; so does `SIGKILL`, which is a crash.
+- **What starts a process again.** Nothing in TESSERA does: a node, the authority or the journal whose
+  process ended stays down until somebody starts it with the same command. Have the operating system do
+  it: a systemd unit with `Restart=always` and `RestartSec=2`, a launchd job with `KeepAlive`, a service
+  on Windows. It is safe at any time and after any end, since what a process promised is on its disk
+  before it is said. A process that ends again and again needs a person: its standard error says why
+  ("What survives a node's end").
 - **One process per data directory**, enforced: two nodes over one directory would corrupt each
   other's log and could vote twice in a term (§2.1), so `run` locks its directory, and a second
   `run` over it exits 1 with `in use by another process` before its image loads (decision T48).
@@ -531,13 +556,38 @@ is such a caller, and it keeps what it sends and receives as the checker's histo
   than the margin stops no commit; once every voter's lease has ended, nothing commits until the
   authority is back and grants again (§7.2). While it is down no session is issued.
 - **Damage stops a node** (§2.1, §7.3): a record that fails its checksum, anywhere but a half
-  written tail, leaves the node silent; it is never skipped or repaired by guessing. The group
-  goes on without it. Rebuilding it from its peers is not yet a command.
+  written tail, stops its voter; it is never skipped or repaired by guessing. The process runs on and
+  answers nobody, and says so in one line: `tessera node 2 at 512 ms: stopped the log of node 2 …`. Watch
+  for it: the group goes on without the node, and bears no other loss meanwhile. Rebuilding a voter from
+  its peers is not yet a command.
+- **Do not empty a node's data directory** to have it start again. What a voter acknowledged and whom it
+  voted for would be gone, and requests that were answered could be lost with it. A node whose `raft`
+  directory was emptied finds the file `raft-begun` beside it and does not begin anew. Its place in the
+  group stays empty until a change of the group's members is supported.
 - **Why a node ended** is on its standard error: an error nothing handled ends the process with
   a line `Unhandled <class>: <text>`. Keep each node's standard error in a file.
 
+## Whom TESSERA trusts
+
+TESSERA keeps its promises when machines crash, stop, sleep, lose their network or their messages, and
+against anybody on the network who holds none of their keys (§6.5.1). **It does not keep them against a
+machine of the deployment that lies.** A machine that holds a credential which stands and does not follow the
+protocol is outside the fault model, as is one whose private key somebody else has: if it is a voter, requests
+that were answered may be lost or run twice. Give a credential only to machines you run yourself, keep their
+keys where nobody else can read them, and exclude a machine as soon as you doubt it ("Excluding a machine").
+
 ## Limits on this branch
 
+- **TESSERA is new and has run in tests only.** Do not keep anything in it that you have nowhere else.
+- **A node stores 64 MiB** (`TesseraNodeMain quota`), its log and its checkpoints together. A home may take an
+  eighth of it, **8 MiB** with its log and its pending effects, and all homes together 70 percent. A home
+  that is full refuses what would make it larger, and goes on answering ([guide.md](guide.md), "Limits").
+- **The classes whose objects a home stores keep their instance variables.** A node that is started with a
+  class of another shape ends with `a version of <class> with another shape`, and so does the next one: start them
+  with the earlier class again, nothing is lost. For another shape, add a class and move the state by a
+  request. Methods may change: stop every node, then start all of them with the new code.
+- **A node at rest uses about a quarter of a processor core** and 500 MB of memory: its loop looks at its
+  connections every 5 ms.
 - Where a path forgets its connections, only the side that made a channel finds it out by the
   silence ("When a machine is not reached"). The other side's half keeps its place until a newer
   channel of the same voter comes, or of the same machine where it stays at the authority; or until

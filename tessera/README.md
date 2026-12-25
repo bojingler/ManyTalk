@@ -23,6 +23,8 @@ As of 2026-12-25, on the branch `TESSERA`:
   [port's profile](docs/profile.md). It was tested between Macs, a Linux and a Windows machine too.
 - **Not there yet:** a production journal for the outbox (a test journal stands in), changing code through
   a home's log, changing a group's members, more than one group in a deployment, and Phases 1 to 3.
+- **It is new, and not for production**: it has run in tests only. Its limits are in
+  [deploying.md](docs/deploying.md#limits-on-this-branch), among them 8 MiB for a home.
 - **Next** is the merge into `main`.
 
 What comes next is in [ROADMAP.md](ROADMAP.md), and what each step brought in

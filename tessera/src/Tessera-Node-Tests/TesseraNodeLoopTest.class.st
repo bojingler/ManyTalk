@@ -268,3 +268,29 @@ TesseraNodeLoopTest >> testEachEventIsToldAsItHappens [
 TesseraNodeLoopTest >> nodeMain: anId [
 	^ TesseraNodeMain node: anId peerPorts: #(1 2 3) clientPorts: #(4 5 6) authorityPort: 7
 ]
+
+{ #category : #tests }
+TesseraNodeLoopTest >> testAVoterThatStopsSaysWhy [
+	"A node whose voter's store is damaged runs on and answers nobody (§2.1, §7.3): it says so, once, with the store's reason."
+	| disk loop told deadline |
+	disk := TesseraMemoryDisk empty.
+	TesseraFileStore node: 1 disk: disk quota: 1000000.
+	disk damage: 'raft/vote-1' at: 15.
+	loop := TesseraNodeLoop
+		address: (TesseraNodeAddress node: 1 inbox: TesseraNodeAddress newInbox life: TesseraNodeAddress newLife)
+		peers: #(2 3)
+		group: self group
+		store: (TesseraFileStore node: 1 disk: disk quota: 1000000)
+		home: nil
+		timing: #(1 2 1 8).
+	TesseraTestDeployment equip: loop deployment: 'tessera-node'.
+	told := OrderedCollection new.
+	loop telling: [ :each | (each at: 2) = #stopped ifTrue: [ told add: each ] ].
+	loop start.
+	deadline := SystemClock monotonicMillis + 5000.
+	[ told isEmpty and: [ SystemClock monotonicMillis < deadline ] ] whileTrue: [ loop pass. SystemClock sleepMillis: 1 ].
+	3 timesRepeat: [ loop pass ].
+	loop stop.
+	self assert: told size equals: 1.
+	self assert: ((told first at: 3) includesSubstring: 'fails its checksum') description: (told first at: 3)
+]

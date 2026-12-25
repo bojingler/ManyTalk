@@ -286,3 +286,25 @@ TesseraTrustTest >> testAFloorHoldsNoMoreRevocationsThanTheProfileAllows [
 	self should: [ self floor: { 43. 1. self deployment. 1. 12. 3. identities asArray. #() } ] raise: TesseraTrustRefused.
 	self should: [ TesseraTrustRecords floorSuite: 1 deployment: self deployment lineage: 1 sequence: 12 epoch: 3 revoked: identities retiredSuites: #() ] raise: TesseraTrustRefused
 ]
+
+{ #category : #tests }
+TesseraTrustTest >> testNoFalsifiedRecordIsTakenIll [
+	"Each signed record is read or refused with TesseraTrustRefused, whatever stands where, before its signature is looked at and after."
+	| signer floor |
+	signer := self credential: self authority.
+	floor := self floor: self floor01.
+	self
+		assert: (TesseraFalsifier refutationsOf: { { 'statement'. self sign: self certification } } refusing: { TesseraTrustRefused } do: [ :bytes |
+			(TesseraStatement fromSigned: bytes) verifiedWith: self suite signer: signer floor: floor roleKind: 2 ])
+		equals: ''.
+	self
+		assert: (TesseraFalsifier refutationsOf: { { 'credential'. self sign: self authority } } refusing: { TesseraTrustRefused } do: [ :bytes |
+			| it |
+			it := TesseraCredential fromSigned: bytes.
+			floor refuses: it.
+			it hasRoleKind: 2 scope: nil ])
+		equals: ''.
+	self
+		assert: (TesseraFalsifier refutationsOf: { { 'floor'. self sign: self floor01 } } refusing: { TesseraTrustRefused } do: [ :bytes | (TesseraFloor fromSigned: bytes) refuses: signer ])
+		equals: ''
+]

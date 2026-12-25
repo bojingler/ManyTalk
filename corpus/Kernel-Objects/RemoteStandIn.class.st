@@ -29,15 +29,17 @@ accessors basicAt:, basicAt:put:, basicSize and basicResize: (the remote object'
 instVarAt:'s), = and copy among them — goes to the stand-in's class as remoteForward: aSelector
 arguments: anArray to: aStandIn (RemoteObject class), with no Message and no doesNotUnderstand:; a
 selector a perform: form sends is forwarded so, as itself.
-Inlined control (ifTrue: and its kin with literal blocks) never sends, so a remote Boolean is
-resolved first. Since main's slice WS-K90 ifNil:, ifNotNil: and their two-argument forms with
+Inlined control (ifTrue: and its kin with literal blocks) never sends to a home: where it meets a
+stand-in it is refused as for any object that is no Boolean (mustBeBoolean, which the virtual machine
+sends and I answer), so a remote Boolean is resolved first. Since main's slice WS-K90 ifNil:, ifNotNil: and their two-argument forms with
 literal blocks are inlined too, an identity test with nil, which a stand-in never is: my three
 answer as that test does and run for a block held in a variable and for perform:.
 
 Identity is the virtual machine's (the administrator's decision D190): the runtime answers == and
 ~~ before any lookup, for a stand-in as for every receiver, so I define neither. Two stand-ins of
 one OID and timeline are identical, compared by their bodies (ADR-T01 D.4), and a stand-in is
-identical to nothing else. A perform: of #== or #~~ reaches the same answer, since my perform:
+identical to nothing else. So a weak structure refuses a stand-in as it refuses a value (ADR-023 A.3):
+the end of one says nothing of the others. A perform: of #== or #~~ reaches the same answer, since my perform:
 forms send the selector again. So it is with identityHash, and with = and ~= where a value stands on
 the other side: false and true, and nothing is sent (§1.7.4). Between a stand-in and an identity
 object = goes to the home, and ~= sends that same = and negates its answer here."
@@ -164,8 +166,10 @@ RemoteStandIn >> deepCopyIn: copies [
 	D.11, the decision T57): TESSERA's copies a deeply immutable remote object in and refuses a
 	mutable one with DeepCopyRefused, since the one pass would read each stand-in at its own
 	revision. The route records my copy in copies before filling it, so that sharing and cycles
-	are kept. A deep copy's walk sends me this only once it is complete (RemoteDeepCopies >>
-	afterWalk), outside the walk's transaction when it needed one."
+	are kept. A deep copy's walk sends me this once it is complete (RemoteDeepCopies >> afterWalk),
+	outside the walk's transaction when it needed one; the walk a deep copy begins with, which knows
+	nothing of me, is abandoned here for one that does (LocalDeepCopies)."
+	((Behavior classOf: copies) == LocalDeepCopies and: [ copies isWalking ]) ifTrue: [ ^ copies meetStandIn ].
 	^ copies at: self ifAbsent: [
 		(copies at: copies ifAbsent: [ nil ]) == #level1
 			ifTrue: [ copies at: self put: self ]
@@ -219,6 +223,13 @@ RemoteStandIn >> ifNotNil: aBlock [
 RemoteStandIn >> ifNil: nilBlock ifNotNil: notNilBlock [
 	"As the inlined identity test with nil answers (main's slice WS-K90): a stand-in is not nil."
 	^ notNilBlock cull: self
+]
+
+{ #category : #'error handling' }
+RemoteStandIn >> mustBeBoolean [
+	"What the virtual machine sends where inlined control meets me: refused here, as Object's is, and
+	never asked of the home, whose answer would choose a branch."
+	^ Error signal: 'Non-boolean receiver of a conditional message'
 ]
 
 { #category : #testing }

@@ -184,7 +184,8 @@ not identical under both executors). A turn with effects is also refused,
 `NotAdmitted(OutboxBacklogExceeded)`, when its outbox items do not fit what is left of the home's
 outbox quota (32 MiB of pending items, §2.4); a turn without effects is not. The group's storage
 is shared out by home and by class (§2.4): one home may fill an eighth of each voter's store with
-its log and what it holds, and the group's homes together 70% of it. A home at its quota refuses
+its log and what it holds, and the group's homes together 70% of it. A node's store has 64 MiB, so a
+home has 8 MiB there. A home at its quota refuses
 what would grow it, `NotAdmitted(ResourceExhausted)`, and still answers reads; once its log alone
 fills the quota, a status lookup or a retry of a request already recorded is `OutcomeUnknown` (§1.4
 rule 5), and a query `Unavailable(resourceExhausted)`. A refusal makes the group's homes cut

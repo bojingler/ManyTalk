@@ -12,7 +12,7 @@ Class {
 TesseraFloor class >> fromSigned: someBytes [
 	"The floor someBytes sign, or TesseraTrustRefused where they are not a well-formed FLOOR (R9.3): the identities it revokes and the suites it retires each sorted by their encoding, none twice, and no more identities than the sizing part allows (§6.5.3, 'The size of a floor statement')."
 	| record |
-	record := TesseraTrustRecords recordOfType: 43 size: 8 inSigned: someBytes.
+	record := TesseraTrustRecords recordOfType: 43 size: 8 elements: TesseraProfile recordElements inSigned: someBytes.
 	((TesseraTrustRecords isUnsigned: (record at: 5)) and: [ TesseraTrustRecords isUnsigned: (record at: 6) ])
 		ifFalse: [ ^ TesseraTrustRefused new signal: 'malformed: a floor without a sequence or an epoch' ].
 	((record at: 7) isArray and: [ (record at: 7) size <= TesseraProfile revocationsBound ])

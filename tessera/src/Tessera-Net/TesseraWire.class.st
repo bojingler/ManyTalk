@@ -13,15 +13,33 @@ TesseraWire class >> answerFrom: someBytes [
 	(structure isArray and: [ structure notEmpty ]) ifFalse: [ ^ self refuse: 'an answer that is not an array' ].
 	(structure first = 2 and: [ structure size = 7 ]) ifTrue: [ ^ self responseFrom: structure ].
 	(structure first = 3 and: [ structure size = 4 ]) ifTrue: [ ^ structure allButFirst asReadOnlyCopy ].
-	(structure first = 5 and: [ structure size = 2 ]) ifTrue: [ ^ self refuse: 'the node refused the delivery: ' , (structure at: 2) utf8Decoded ].
+	(structure first = 5 and: [ structure size = 2 ]) ifTrue: [ ^ self refuse: 'the node refused the delivery: ' , (self textOf: (structure at: 2)) ].
 	(structure first = 6 and: [ structure size = 2 and: [ (structure at: 2) isArray ] ]) ifTrue: [ ^ self entriesOf: (structure at: 2) ].
 	^ self refuse: 'no answer of the wire'
 ]
 
 { #category : #structures }
+TesseraWire class >> isLocator: aField [
+	"Whether aField is a code locator: the code's identity, a class's name, whether its class side is meant, a selector and a block's index."
+	^ aField isArray and: [
+		aField size = 5 and: [
+			(aField first class == ByteArray and: [ (aField at: 2) class == ByteArray and: [ (aField at: 4) class == ByteArray ] ])
+				and: [ ((aField at: 3) == true or: [ (aField at: 3) == false ]) and: [ (aField at: 5) isInteger ] ] ] ]
+]
+
+{ #category : #structures }
+TesseraWire class >> textOf: aField [
+	"The text whose UTF-8 bytes aField is."
+	aField class == ByteArray ifFalse: [ ^ self refuse: 'a text that is no byte string' ].
+	^ aField utf8Decoded
+]
+
+{ #category : #structures }
 TesseraWire class >> attemptFrom: aStructure [
 	(aStructure isArray and: [ aStructure size = 6 ]) ifFalse: [ ^ self refuse: 'an attempt that is not six fields' ].
-	((aStructure at: 6) isArray and: [ (aStructure at: 6) allSatisfy: [ :each | each isArray and: [ each size = 5 ] ] ]) ifFalse: [ ^ self refuse: 'code locators that are not five fields each' ].
+	(aStructure first class == ByteArray and: [ (aStructure at: 2) class == ByteArray and: [ ((aStructure at: 3) isNil or: [ (aStructure at: 3) class == ByteArray ]) and: [ (aStructure at: 4) isInteger ] ] ])
+		ifFalse: [ ^ self refuse: 'an attempt without its key, its binding or its number' ].
+	((aStructure at: 6) isArray and: [ (aStructure at: 6) allSatisfy: [ :each | self isLocator: each ] ]) ifFalse: [ ^ self refuse: 'code locators that are not five fields each' ].
 	^ TesseraAttempt
 		key: aStructure first
 		binding: (aStructure at: 2)
@@ -41,7 +59,7 @@ TesseraWire class >> deliveryFrom: someBytes [
 	"{ selector. its arguments } of a delivery, read-only: #submit:, #lookUp: (a TesseraAttempt), #query:references:, #hello, #entriesFrom: (a log index, from 1); with a third element, the ID of the home it names, where it names one ([1, operation, argument, home]; delivery:toHome:; TM5's slice 5i1)."
 	| structure delivery |
 	structure := [ TesseraTce decode: someBytes ] on: TesseraEncodingError do: [ :e | e return: nil ].
-	(structure isArray and: [ structure first = 1 and: [ structure size = 3 or: [ structure size = 4 and: [ (structure at: 4) isInteger ] ] ] ]) ifFalse: [ ^ self refuse: 'not a form of the wire' ].
+	(structure isArray and: [ (structure size = 3 or: [ structure size = 4 and: [ (structure at: 4) isInteger ] ]) and: [ structure first = 1 ] ]) ifFalse: [ ^ self refuse: 'not a form of the wire' ].
 	delivery := self deliveryOf: (structure at: 2) argument: (structure at: 3).
 	structure size = 3 ifTrue: [ ^ delivery ].
 	^ (delivery , { structure at: 4 }) asReadOnlyCopy
@@ -75,7 +93,7 @@ TesseraWire class >> query: someBytes references: somePairs [
 
 { #category : #structures }
 TesseraWire class >> referencesFrom: aStructure [
-	(aStructure isArray and: [ aStructure allSatisfy: [ :each | each isArray and: [ each size = 2 and: [ (each at: 2) class == ByteArray ] ] ] ]) ifFalse: [ ^ self refuse: 'references that are not [oid, className] pairs' ].
+	(aStructure isArray and: [ aStructure allSatisfy: [ :each | each isArray and: [ each size = 2 and: [ each first class == ByteArray and: [ (each at: 2) class == ByteArray ] ] ] ] ]) ifFalse: [ ^ self refuse: 'references that are not [oid, className] pairs' ].
 	^ (aStructure collect: [ :each | { each first. (each at: 2) utf8Decoded asSymbol } asReadOnlyCopy ]) asArray asReadOnlyCopy
 ]
 
@@ -97,7 +115,7 @@ TesseraWire class >> responseBytes: aResponse [
 { #category : #answers }
 TesseraWire class >> responseFrom: aStructure [
 	^ TesseraResponse
-		kind: (aStructure at: 2) utf8Decoded asSymbol
+		kind: (self textOf: (aStructure at: 2)) asSymbol
 		outcome: (aStructure at: 3)
 		receipt: (aStructure at: 4)
 		revision: (aStructure at: 5)
@@ -122,9 +140,9 @@ TesseraWire class >> submit: anAttempt [
 TesseraWire class >> textFrom: aStructure [
 	aStructure isNil ifTrue: [ ^ nil ].
 	(aStructure isArray and: [ aStructure size = 2 ]) ifFalse: [ ^ self refuse: 'a response text that is not [form, content]' ].
-	aStructure first = 0 ifTrue: [ ^ (aStructure at: 2) utf8Decoded asSymbol ].
-	aStructure first = 1 ifTrue: [ ^ (aStructure at: 2) utf8Decoded ].
-	aStructure first = 2 ifTrue: [ ^ (aStructure at: 2) asReadOnlyCopy ].
+	aStructure first = 0 ifTrue: [ ^ (self textOf: (aStructure at: 2)) asSymbol ].
+	aStructure first = 1 ifTrue: [ ^ self textOf: (aStructure at: 2) ].
+	(aStructure first = 2 and: [ (aStructure at: 2) isArray ]) ifTrue: [ ^ (aStructure at: 2) asReadOnlyCopy ].
 	(aStructure first = 3 and: [ (aStructure at: 2) isInteger ]) ifTrue: [ ^ aStructure at: 2 ].
 	^ self refuse: 'a response text of no form'
 ]
@@ -170,7 +188,7 @@ TesseraWire class >> deliveryOf: anOperation argument: anArgument [
 		(anArgument isArray and: [ anArgument size = 2 and: [ anArgument first class == ByteArray ] ]) ifFalse: [ ^ self refuse: 'a query that is not [bytes, references]' ].
 		^ { #query:references:. { anArgument first. self referencesFrom: (anArgument at: 2) } asReadOnlyCopy } asReadOnlyCopy ].
 	anOperation = 4 ifTrue: [ ^ { #hello. #() } asReadOnlyCopy ].
-	(anOperation = 6 and: [ anArgument isInteger and: [ anArgument > 0 ] ]) ifTrue: [ ^ { #entriesFrom:. { anArgument } asReadOnlyCopy } asReadOnlyCopy ].
+	(anOperation = 6 and: [ (TesseraTrustRecords isUnsigned: anArgument) and: [ anArgument > 0 ] ]) ifTrue: [ ^ { #entriesFrom:. { anArgument } asReadOnlyCopy } asReadOnlyCopy ].
 	^ self refuse: 'no delivery of the wire'
 ]
 
@@ -179,6 +197,6 @@ TesseraWire class >> delivery: someBytes toHome: aHome [
 	"The delivery someBytes ([1, operation, argument]) naming the home aHome as its fourth element, for a node that runs replicas of several homes of its group (TM5's slice 5i1); a delivery that names a home already names aHome in its place."
 	| structure |
 	structure := [ TesseraTce decode: someBytes ] on: TesseraEncodingError do: [ :e | e return: nil ].
-	(structure isArray and: [ structure first = 1 and: [ structure size = 3 or: [ structure size = 4 ] ] ]) ifFalse: [ ^ self refuse: 'not a delivery of the wire' ].
+	(structure isArray and: [ (structure size = 3 or: [ structure size = 4 ]) and: [ structure first = 1 ] ]) ifFalse: [ ^ self refuse: 'not a delivery of the wire' ].
 	^ TesseraTce encode: { 1. structure at: 2. structure at: 3. aHome }
 ]
