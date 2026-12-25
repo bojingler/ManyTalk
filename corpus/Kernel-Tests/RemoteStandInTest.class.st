@@ -649,3 +649,16 @@ RemoteStandInTest >> testAWeakDictionaryRefusesAStandInBeforeItsBlock [
 	self deny: ran.
 	self assert: dictionary size equals: 0
 ]
+
+{ #category : #tests }
+RemoteStandInTest >> testADeepCopyInsideAnotherWalksOnce [
+	"A chain of objects whose class deep-copies its next link by itself (RemoteCopyChain), a stand-in
+	at each link: only the outermost copy tries the walk that knows nothing of stand-ins, so the
+	links are copied twice at most, and not twice as often with each link."
+	| chain copy |
+	chain := RemoteCopyChain ofLinks: 12 around: self standIn.
+	copy := chain deepCopy.
+	self assert: copy links equals: 12.
+	self assert: copy remote first equals: #copied.
+	self assert: chain copies first <= 24 description: chain copies first printString , ' copies of 12 links'
+]

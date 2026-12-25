@@ -102,7 +102,7 @@ RemoteDeepCopies >> afterWalk [
 	| var seen |
 	seen := nil.
 	[ self replaceStandIns.
-	seen := self deferred.
+	seen := self deferred isNil ifFalse: [ self deferred copy ].
 	super afterWalk.
 	self deferred notNil and: [ self deferred anySatisfy: [ :record | self isStandIn: (record at: 3) ] ] ] whileTrue: [
 		seen isNil ifFalse: [

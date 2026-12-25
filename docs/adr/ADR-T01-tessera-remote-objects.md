@@ -7138,7 +7138,9 @@ Three independent reviewers read the branch before its merge with `main`. What t
   steps a referent, 89 a dictionary's entry and 12 a set's member, in every program. A deep copy begins with
   `LocalDeepCopies` now, which asks nothing. A stand-in that the walk reaches finds that map in `deepCopyIn:`
   and abandons the walk, as an object that another execution may write abandons one outside a transaction;
-  then `RemoteDeepCopies` walks from the receiver again. It costs 68 steps a copy, and none a referent.
+  then `RemoteDeepCopies` walks from the receiver again. A deep copy that a class's own `deepCopyInto:` begins
+  inside another one is `RemoteDeepCopies`' from the start, or a chain of such objects would double its work
+  with each link; a dynamic binding tells it. The whole costs 129 steps a copy, and none a referent.
 - **A clean block may be nested as deep as its source is** (H10). Beyond 256 levels the question whether a
   block is clean ended the virtual machine. The walk keeps its place in the heap now, and has no bound.
 - **The inspector shows a stand-in without its home** (D.3): as a protocol object, with its OID and its

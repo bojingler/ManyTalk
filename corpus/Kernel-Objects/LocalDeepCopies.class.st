@@ -8,19 +8,34 @@ walked again from the receiver by RemoteDeepCopies, which defers the stand-ins i
 reaches a member of a hashed collection by deepCopyIn: before anything hashes it, so that no message
 goes to a stand-in's home on the way.
 
-While allocateDuring: selects a shared region I may not hold the block that abandons a walk; there a
-deep copy is RemoteDeepCopies' from the start."
+A class's own deepCopyInto: may begin a deep copy of its own. Walked twice too, each link of a chain of
+such objects would double the work of the links behind it; so a deep copy that begins inside another one
+in the same process (Walking) is RemoteDeepCopies' from the start. It is so too while allocateDuring:
+selects a shared region, where I may not hold the block that abandons a walk."
 Class {
 	#name : #LocalDeepCopies,
 	#superclass : #DeepCopies,
 	#instVars : [ 'leave', 'metStandIn' ],
+	#classVars : [ 'Walking' ],
 	#category : 'Kernel-Objects'
 }
+
+{ #category : #'class initialization' }
+LocalDeepCopies class >> initialize [
+	"Boot phase: whether the process that asks is inside a deep copy (deepCopyOf:)."
+	Walking := DynamicBinding default: false
+]
 
 { #category : #copying }
 LocalDeepCopies class >> deepCopyOf: anObject [
 	"anObject's deep copy (DeepCopies class >> deepCopyOf:), mine where the walk meets no stand-in,
-	else RemoteDeepCopies'."
+	else RemoteDeepCopies', as it is from the start inside another deep copy."
+	Walking value ifTrue: [ ^ RemoteDeepCopies deepCopyOf: anObject ].
+	^ Walking value: true during: [ self outermostCopyOf: anObject ]
+]
+
+{ #category : #private }
+LocalDeepCopies class >> outermostCopyOf: anObject [
 	| walked |
 	walked := self walkOf: anObject.
 	walked isNil ifTrue: [ ^ RemoteDeepCopies deepCopyOf: anObject ].
