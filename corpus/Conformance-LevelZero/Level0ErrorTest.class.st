@@ -23,6 +23,39 @@ Level0ErrorTest class >> refusedBeforeTheLimit [
 ]
 
 { #category : #bodies }
+Level0ErrorTest class >> refusedBeforeTheLimitUnder: aLease [
+	"refusedBeforeTheLimit, its allocations under aLease: ten words, and those beyond the limit."
+	^ [ 'abc' copyFrom: 5 to: 9.
+		aLease allocateDuring: [ Array new: 8. (Array new: SmallInteger maxVal) size ] ]
+		on: SubscriptOutOfBounds
+		do: [ :e | e return: #refused ]
+]
+
+{ #category : #bodies }
+Level0ErrorTest class >> refusedBeforeTenWords [
+	"refusedBeforeTheLimit without its first Array, and with ten words before those beyond the limit."
+	^ [ 'abc' copyFrom: 5 to: 9. Array new: 8. (Array new: SmallInteger maxVal) size ]
+		on: SubscriptOutOfBounds
+		do: [ :e | e return: #refused ]
+]
+
+{ #category : #bodies }
+Level0ErrorTest class >> refusedAlone [
+	"What the reference execution does of refusedBeforeTenWords: the copy alone."
+	^ [ 'abc' copyFrom: 5 to: 9 ] on: SubscriptOutOfBounds do: [ :e | e return: #refused ]
+]
+
+{ #category : #bodies }
+Level0ErrorTest class >> roomUnder: aLease [
+	"How many Arrays of ten words the quota of aLease has room for, at most 200."
+	1 to: 200 do: [ :i |
+		[ aLease allocateDuring: [ Array new: 8 ] ]
+			on: ResourceExhausted
+			do: [ :e | ^ i - 1 ] ].
+	^ 200
+]
+
+{ #category : #bodies }
 Level0ErrorTest class >> countIn: aStorage thenBeyondTheLimit: anArray [
 	"Counts once in aStorage, which other processes read, and once in an Array of its own, beside a
 	pure send; answers their sum with that send's result, and then allocates beyond the limit."
@@ -46,6 +79,53 @@ Level0ErrorTest >> testAnErrorAfterASendThatSignalsIsNotMet [
 	after := RuntimeDiagnostics levelZero.
 	self assert: #refused equals: answer.
 	self assert: (self delta: #rewinds from: before to: after) >= 1.
+	self assert: 0 equals: (self count: #liveAttempts in: after)
+]
+
+{ #category : #support }
+Level0ErrorTest >> roomWithAllocationsAfterTheCopy: aBoolean [
+	"What a quota of 1000 words has room for (roomUnder:) once its holder has made ten copies that
+	signal under the lease: the copies alone, or with allocations after each, which no reference
+	execution comes to, and with ten such copies before it selects the lease. The predictor starts
+	afresh before each: a copy that signalled is no candidate for a while."
+	| region |
+	region := OwnedRegion create.
+	^ TaskScope run: [ :scope |
+		(scope
+			fork: [ :authority | | lease |
+				lease := authority allocationNamed: #growth.
+				Array new: 1.
+				aBoolean ifTrue: [
+					1 to: 10 do: [ :i |
+						RuntimeDiagnostics resetLevelZeroPredictor.
+						Level0ErrorTest refusedBeforeTheLimitUnder: lease ] ].
+				lease allocateDuring: [
+					1 to: 10 do: [ :i |
+						RuntimeDiagnostics resetLevelZeroPredictor.
+						aBoolean
+							ifTrue: [ Level0ErrorTest refusedBeforeTenWords ]
+							ifFalse: [ Level0ErrorTest refusedAlone ] ] ].
+				Level0ErrorTest roomUnder: lease ]
+			under: ((AllocationRequest into: region named: #growth) withQuota: 1000)
+				, AllocationRequest private) value ]
+]
+
+{ #category : #tests }
+Level0ErrorTest >> testAQuotaIsChargedNothingBesideALiveAttempt [
+	| before expected room after |
+	"§27.6.3, ADR-022 C.1 item 3: going back to a send returns no charge, so none may be made beside
+	a live attempt. Before the lease is selected the copy is issued, and selecting is a barrier;
+	under the lease no send is issued. So the quota has the room it has without the allocations
+	after the copies. The copies' exceptions under the lease are charged in both."
+	self requireLevelZero.
+	expected := self roomWithAllocationsAfterTheCopy: false.
+	self assert: (expected > 0 and: [ expected < 100 ]).
+	self forgetPredictions.
+	before := RuntimeDiagnostics levelZero.
+	room := self roomWithAllocationsAfterTheCopy: true.
+	after := RuntimeDiagnostics levelZero.
+	self assert: expected equals: room.
+	self assert: (self delta: #attempts from: before to: after) >= 1.
 	self assert: 0 equals: (self count: #liveAttempts in: after)
 ]
 

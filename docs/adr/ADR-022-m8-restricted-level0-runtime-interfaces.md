@@ -7777,7 +7777,8 @@ injection; one program for each thing the rewind restores (temporaries, operands
 their handlers, a cleanup's mask, later sends, a block's variable and an array's element under a
 chain); an array that only the rewind point keeps, in a heap that holds one of its size. In
 `level0.rs` itself a running attempt that is abandoned. `Conformance-LevelZero`'s `Level0ErrorTest`
-under both executors.
+under both executors, one of its tests with a lease whose quota must have the room it has without the
+statements after the send.
 
 ## Amendment (H.3: the bound of a live attempt, 2026-12-24)
 
