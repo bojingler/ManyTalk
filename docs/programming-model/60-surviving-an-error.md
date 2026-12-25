@@ -14,8 +14,11 @@ In other Smalltalks one also finds the short form without a handler:
 
 ```smalltalk
 total
-    [ ^ self compute ] ifCurtailed: [ ^ nil ]        "does not save the process"
+    ^ [ self compute ] ifCurtailed: [ ^ nil ]        "does not save the process"
 ```
+
+(The first `^` stands outside the brackets. In `[ ^ self compute ] ifCurtailed: [ ^ nil ]` it leaves the
+protected block itself, so the second block runs, and the method answers nil even when `compute` succeeds.)
 
 `ifCurtailed:` and `ensure:` run their block *because* something is on its way out. They do not handle it. In
 ManyTalk a process that is ending ends, whatever its cleanup blocks do:
@@ -34,6 +37,9 @@ gone. It is the rule of a cancellation (§8.3) and of a transaction that fails (
   [ :e | e return: nil ] ]`. A handler around the whole isn't asked while the process ends.
 - What the block calls works as everywhere. A method that it calls returns with `^`.
 - An error that the block does not handle takes the place of the first one, which has been reported.
+
+In the workspace of the web tools the short form seems to work: the workspace handles the error itself, so
+that it can show it, and the process isn't ending.
 
 ## A task scope
 

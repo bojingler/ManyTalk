@@ -3,7 +3,7 @@ ifCurtailed: (§5.4, §10.8).
 
 	[ self compute ] on: Error do: [ :e | e return: nil ]
 
-	[ ^ self compute ] ifCurtailed: [ ^ nil ]
+	^ [ self compute ] ifCurtailed: [ ^ nil ]
 
 Both answer nil where somebody further out handles the error of compute. Where nobody does, the first still
 answers nil. The second does not save its process: ifCurtailed: and ensure: run their block because
@@ -26,7 +26,12 @@ Example60SurvivingAnError class >> handled [
 
 { #category : #fixtures }
 Example60SurvivingAnError class >> curtailed [
-	[ ^ 7 / 0 ] ifCurtailed: [ ^ nil ]
+	^ self curtailed: 0
+]
+
+{ #category : #fixtures }
+Example60SurvivingAnError class >> curtailed: aNumber [
+	^ [ 7 / aNumber ] ifCurtailed: [ ^ nil ]
 ]
 
 { #category : #examples }
@@ -39,6 +44,7 @@ Example60SurvivingAnError >> testAHandlerSavesTheProgram [
 Example60SurvivingAnError >> testABlockForWhatIsOnItsWayOutDoesNot [
 	<conforms: 'E-33.6-60'>
 	| outcome |
+	self assert: 7 equals: (Example60SurvivingAnError curtailed: 1).
 	outcome := [ Example60SurvivingAnError curtailed. #wentOn ] future awaitOutcome.
 	self assert: outcome isFailed.
 	self assert: #ZeroDivide equals: outcome failureDescription className.
