@@ -703,7 +703,11 @@ an exception is active in (`Process::find_handler`). The restarts of ADR-040 are
 **A completion that finds no active handler.** `return:`, `retry`, `retryUsing:`, `resume:`, `pass`
 and `outer` of an exception whose handler has ended, or never ran, signal `CannotReturn` at the point
 of call (§8.3, §18.4; before, an `Error` with a text). It is an ordinary exception of the cleanup,
-which a handler in the cleanup can handle.
+which a handler in the cleanup can handle. *Corrected on 2026-12-25:* `find_handler` looked at the innermost
+activation of the exception alone, and found none where that one had ended. An exception that its handler
+signals again in a transaction may have a second handler there, which ends with the transaction's exit, while
+the first one, beyond the boundary, stays active (§18.4, the table). It answers the innermost activation
+whose handler has not ended.
 
 **A non-local return out of the cleanup is not performed**, wherever its home lies, and nothing is
 signalled for it (§8.3, §18.4). `Interpreter::unwind` ends the cleanup at the innermost mark above

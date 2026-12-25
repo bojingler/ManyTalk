@@ -510,6 +510,40 @@ ConformanceHandlerTransferTest >> testAReturnInACleanupReplacesTheCrossingFailur
 ]
 
 { #category : #tests }
+ConformanceHandlerTransferTest >> testACompletionInACleanupPassesOverAnEndedHandler [
+	"§18.4, the same table: the handler has signalled its exception again in the transaction, and a handler
+	there has it as an error leaves both. That one has ended with the exit; the first one, beyond the
+	boundary, 'Stays active'. The completion in the cleanup block is the first one's, and the transaction
+	publishes nothing."
+	#(#transaction #child) do: [ :way |
+		#(#(#return #given) #(#retry #again) #(#retryUsing #replaced) #(#pass #outside) #(#outer #outside))
+			do: [ :row | | pair var runs complete answer |
+				pair := self pair.
+				runs := 0.
+				complete := [ :e |
+					row first == #return ifTrue: [ e return: #given ].
+					row first == #retry ifTrue: [ e retry ].
+					row first == #retryUsing ifTrue: [ e retryUsing: [ #replaced ] ].
+					row first == #pass ifTrue: [ e pass ].
+					e outer ].
+				answer := [ [ runs := runs + 1. runs = 1 ifTrue: [ Error signal: 'first' ]. #again ]
+					on: Error
+					do: [ :e |
+						self
+							run: [
+								pair left: #tentative.
+								[ e signal ] on: Error do: [ :again |
+									[ ZeroDivide signal ] ensure: [ complete value: e. self class note: #wentOn ] ] ]
+							in: way.
+						self class note: #wentOn ] ]
+							on: Error
+							do: [ :e | e return: #outside ].
+				self assert: (row at: 2) equals: answer.
+				self assert: #entry equals: pair left ] ].
+	self assert: 0 equals: (self arrivalsAt: #wentOn)
+]
+
+{ #category : #tests }
 ConformanceHandlerTransferTest >> testEveryCompletionInACleanupReplacesTheExit [
 	<conforms: 'F-34.3-669'>
 	"§18.4, second row of 'Handler completion in a cleanup block': retry, retryUsing: and resume: as

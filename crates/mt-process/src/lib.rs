@@ -1492,16 +1492,17 @@ impl Process {
         self.handlers.push(activation);
     }
 
-    /// The innermost activation handling `exception`; none when its handler has ended with the
-    /// exit whose cleanup runs ([`frame_ended`](Self::frame_ended); §8.3, §18.4).
-    /// The mask is up in every such cleanup.
+    /// The innermost activation handling `exception` whose handler has not ended with the exit whose
+    /// cleanup runs ([`frame_ended`](Self::frame_ended); §8.3, §18.4). An exception that its handler has
+    /// signalled again in a transaction may have a handler there, which ends with the transaction's exit,
+    /// and still that first one beyond the boundary. The mask is up in every such cleanup.
     pub fn find_handler(&self, exception: Oop) -> Option<HandlerActivation> {
         self.handlers
             .iter()
             .rev()
             .copied()
-            .find(|h| h.exception == exception)
-            .filter(|h| {
+            .filter(|h| h.exception == exception)
+            .find(|h| {
                 self.cancel.mask_depth == 0
                     || !self
                         .live_index(h.handler)
@@ -2146,6 +2147,32 @@ mod tests {
             );
             assert_eq!(p.restarts_below(p.frames.len()).next(), None);
         }
+    }
+
+    #[test]
+    fn a_completion_is_for_the_innermost_handler_that_has_not_ended() {
+        // §18.4, "Handler completion in a cleanup block": two handlers of one exception, the inner one in
+        // the transaction whose exit runs the cleanup.
+        let handler = Marker::Handler { active: true };
+        let mut p = process();
+        let at = marked_frames(&mut p, &[handler, Marker::AbortBoundary, handler, handler]);
+        for (exception, below) in [(5, 0), (5, 2), (6, 3)] {
+            p.push_handler(HandlerActivation {
+                exception: int(exception),
+                handler: p.frame_ref(at + below),
+                run: p.frame_ref(at + 3),
+            });
+        }
+        let found = |p: &Process, exception| {
+            let handler = p.find_handler(int(exception))?.handler;
+            p.live_index(handler).map(|index| index - at)
+        };
+        assert_eq!([found(&p, 5), found(&p, 6)], [Some(2), Some(3)]);
+        p.cancel.mask_depth += 1;
+        marked_frames(&mut p, &[Marker::AbortCleanup]);
+        assert_eq!([found(&p, 5), found(&p, 6)], [Some(0), None]);
+        marked_frames(&mut p, &[Marker::CancellationCleanup]);
+        assert_eq!(found(&p, 5), None);
     }
 
     #[test]

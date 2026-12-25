@@ -489,6 +489,12 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
 
 ### Fixed
 
+- **A transaction no longer commits when a cleanup block sends `return:` to the exception whose handler has
+  entered it, while an error leaves it** (§18.4; ADR-003's amendment of slice NF1). `[ Error signal ] on:
+  Error do: [ :e | Transaction atomic: [ cell at: 1 put: #tentative. [ ZeroDivide signal ] ensure: [ e
+  return: #returned ] ] ]` published `#tentative` in 0.9.2 and 0.9.3, and `retry` and `retryUsing:` did the
+  same. Now it answers `#returned`, and the cell keeps its value. It holds as well where the handler has
+  signalled its exception again inside the transaction and had a second handler there.
 - **Under `--level0` and `--level0=broad` a process that waits no longer waits for itself** (§26.3;
   ADR-022's amendment of H.3). While a send ran ahead on a helper, its process could come to a cell or
   an object that a transaction had lent, and waited for it. If the send was to signal, and the handler
