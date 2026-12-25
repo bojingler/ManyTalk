@@ -7,6 +7,23 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
 
 ## [Unreleased]
 
+### Changed
+
+- **0.9.3 accepted** (D218) and released; the roadmap moves to 0.10.0.
+
+### Known limits
+
+Found while 0.9.3 was being tested, in 0.9.2 as well; 0.9.3's release page names them:
+- **With either form of `--level0`, a process that waits for something a transaction has lent can wait
+  for ever, if a message before it was to signal** (§2.6, ADR-028), until somebody cancels its task.
+  Whoever waits for what its handler would have done goes on waiting. Without the option, the default,
+  the handler runs.
+- **With either form of `--level0` and several workers, asking for Level 0's counts can end the
+  program** (§21.6; ADR-022 N.1), or leave the process that asks without an end, which a cancellation
+  does not change. `RuntimeDiagnostics levelZero` asks for them, and so does the System view of the web
+  tools. It is rare: another process has to start and end an attempt in the instant in which the counts
+  are added up. Without the option, the default, and with one worker it can't happen.
+
 ## [0.9.3] - 2026-12-25
 
 ManyTalk 0.9.3, the 0.9 series' third patch release (the administrator's decision D217): main since
@@ -262,119 +279,35 @@ Found since, in 0.9.2 as well:
 
 ## [0.9.2] - 2026-12-24
 
-ManyTalk 0.9.2, the 0.9 series' second patch release (the administrator's decision D215): main since
-0.9.1, below. It fixes defects that a comparison of the specification with the code found, and those
-the reviews of the fixes found beside them; its one addition is `AllocationDomain reporting:`, for a
-handler that reports a failure. A region that is sealed or was handed over takes no further
-allocation, and the refusal reaches the program, where 0.9.1 went on without end. A transaction does
-not commit what it read together with storage that came back to it later. Comparing values whose
-parts are shared or nest deeply neither stalls nor ends the program. An object that only looks like
-a region is refused. **Images of 0.9.0 and 0.9.1 run as they are**: image format 2, bytecode 2 and
-runtime layout 12, as there; the fixes of the library's own methods come with a rebuilt image
-(`manytalk build`, or `build --project` for an application's). For macOS on Apple Silicon and
-Windows 11 on x86_64. Built with rustc 1.100.1 (20ddd0171 2026-11-25) on both platforms; the
-archives `manytalk-0.9.2-macos-arm64.tar.gz` and `manytalk-0.9.2-windows-x86_64.zip`, which replace
-0.9.1's as the supported series' (D45), hold `manytalk` (`manytalk.exe` on Windows),
-`kernel.mtimage`, `corpus/`, `spec/`, `claude-code/`, `THIRD-PARTY-NOTICES.txt` and the documents,
-each with its SHA-256 beside it.
-
-### Changed
-
-- **0.9.1 accepted** (D214) and released; the roadmap moves to 0.10.0.
+ManyTalk 0.9.2 fixed what a comparison of the specification with the code found (the administrator's
+decision D215). Its one addition is `AllocationDomain reporting:`, with `admitsAllocation`, for a
+handler that reports a failure. Images of 0.9.0 and 0.9.1 run as they are: image format 2, bytecode 2
+and runtime layout 12. For macOS on Apple Silicon and Windows 11 on x86_64; built with rustc 1.100.1;
+the archives replaced 0.9.1's (D45).
 
 ### Fixed
 
-- **A transaction no longer combines what it read with storage that came back to it later**
-  (§3.4.1, §16.3, §16.4; ADR-019's amendment of slice WS-RA). A transaction that had read shared
-  storage and then used storage that another execution gave back while it ran could see, and commit,
-  a combination of states that never existed: an old counter beside the new contents of a buffer
-  that a child had filled and returned. Three events that give storage back so are treated now: the
-  return of a borrow, the return of an allocation lease (a structured child's default one included),
-  and an actor's acceptance of a message with a transfer unit. The transaction moves its view past
-  the event before it uses the storage, and runs again from its start where something it read has
-  changed since. This holds for reads, writes, copies and other bulk operations, for closed
-  children, and for the description of a failure. Three cases are known and not covered yet: a
-  transaction that handles `AccessSuspended` and then repeats the access in the same attempt; the
-  return of a read-only borrow of a `SharedStorage` to a transaction that itself holds the storage
-  under an exclusive borrow; and a value that another execution completes while the transaction
-  holds a reference to it.
-- **A closed child's failure no longer keeps its transaction running for ever** (§16.5, §19.2,
-  §20.13; ADR-019's amendment of slice WS-RA). Where a closed child failed, or described a failure
-  with `FailureDescription of:`, and the description read a shared object that had changed together
-  with something its parent had read before, the child ran again without end instead of the whole
-  transaction. 0.9.1 has this defect as well. The transaction now runs again from its start.
-- **A stale range specification runs the transaction again** (§4.23.4, §16.5; ADR-019's amendment of
-  slice WS-RA). Where `temporaryDisjointRangesOf:specifications:` or `temporarySlotsOf:indices:` in
-  a closed child read specifications that another transaction had changed, the child got an
-  `OwnershipError` or `InvalidFootprint`, which it could handle, and the transaction could commit.
-  Outside a transaction, specifications that another transaction has lent are waited for (§4.16.6),
-  and ones under a live borrow signal `AccessSuspended` (§4.15.6).
+- **A transaction no longer combines what it read with storage that came back to it later** (§3.4.1,
+  §16.3, §16.4; ADR-019; WS-RA): the return of a borrow and of an allocation lease, and an actor's
+  acceptance of a transfer unit, move its view past the event or run it again.
+- **A closed child's failure no longer keeps its transaction running for ever**, and a stale range
+  specification runs the transaction again (§16.5, §4.23.4; the same slice).
 - **Allocation under a selected region that is sealed or was handed over is refused** (§4.12.2,
-  §4.17.1; ADR-018's amendment of slice WS-RG). A block of `allocateDuring:` that seals its region
-  with `TransferUnit define:` and goes on allocating never ended in 0.9.1 at an instantiation —
-  `Array new:`, a brace array, a concatenation —, while a copy was allocated in the sealed region;
-  after the unit was sent, everything the block allocated, and what the structured children it
-  started allocated, went into the new owner's region. Each such allocation now signals
-  `RegionSealed` while the region is sealed, and `OwnershipError` once it is no longer the
-  process's, before anything is allocated; the selection stays in force, and an allocation succeeds
-  again after the owner's `unseal`. Structured children are refused before one starts. Values
-  (numbers, an `Association`, a completed String), blocks and futures are made as ever, and an
-  exception goes to the process's own region then, so the refusal can be handled inside the block;
-  while the region accepts allocations nothing changes. The argument Array of `send:with:` and the
-  builder of a concatenation are ordinary allocations and are refused: `send:withArguments:` takes
-  an Array made before.
-- **A nested `allocateDuring:` gives the outer region back whatever became of it** (§4.12.2; the
-  same slice). When the inner block sealed the outer region or handed it over, the end of the inner
-  block signalled an error in 0.9.1, and the outer region was no longer selected. It is selected
-  again now, and refuses as above.
+  §4.17.1; ADR-018; WS-RG) with `RegionSealed` or `OwnershipError`; a nested `allocateDuring:` gives
+  the outer region back whatever became of it, and a failure there is reported as itself.
 - **Primitives take only the runtime's own regions, units, footprints, receivers, actor controls,
-  messages and processes** (§4.17.1, §4.11.2, §28.2; ADR-018's amendment of slice WS-RG). Some
-  asked only for the class of such an object, which `basicNew` and `instVarAt:put:` can imitate.
-  `TransferUnit define:` given an imitated `OwnedRegion` sealed the process's own home region, and
-  sending the unit ended the virtual machine with a stack overflow; other imitations ended it with
-  a fatal error, bound a receiver to a request, or read the slots of a real control; `name` of an
-  imitated `Process`, asked in another process, answered an object its maker had kept in it. Each is
-  refused now with an error. An `AllocationRequest` whose `into:` is no region ended the virtual
-  machine as well, with nothing imitated: an Integer there, and a `RegionControl`, which was
-  accepted by accident, are `InvalidArgument`; an `OwnedRegion` and a `RegionDescriptor` are taken
-  as before.
-- **A failure inside a region that refuses allocation is reported as itself** (§4.12.2; the same
-  slice). A handler runs before `allocateDuring:` is left, so the test runner's and the tools'
-  handlers were refused their own allocations: a failing test was recorded as the refusal, or the
-  refusal left the run, and an evaluation answered it in place of its failure. `TestResult`,
-  `TestRunner`, the assertions' texts, the evaluation's answer, the inspector's print string and the
-  refusal of a class definition whose `initialize` failed are built in the default domain where the
-  selected region refuses allocations, and in that region as before where it admits them. A handler
-  of your own does the same with the new `AllocationDomain reporting: [ … ]`, which asks the new
-  `AllocationDomain admitsAllocation` first; the comment of `AllocationDomain` says so, and that the
-  set of `on: RegionSealed, OwnershipError do:` is made before the block.
-- **Comparing values whose parts are shared or nest deeply** (§1.1, §1.7.3, §1.7.4; ADR-001's
-  amendment of slice WS-EQ). `=`, `==`, `~=` and `~~` visited a part of a value once for each path
-  to it, so that two separately built values of 40 levels, each an association of the one below with
-  itself, were not compared within 20 s; and they recursed on the native stack, so that two values
-  nested 100 000 deep ended the whole program with a stack overflow, on a worker thread already at
-  10 000 (`==`) and 20 000 (`=`) levels, no handler reached. So did what compares by `=`: `Set`,
-  `Dictionary`, `indexOf:`, `=` of Arrays. In every release so far. A comparison now looks at some
-  1024 pairs of parts at most before it changes to a form that looks at no more pairs than the two
-  values have parts, however many paths reach them; its working storage is bounded by the size of
-  the two values as they are stored, and the native stack does not grow with the nesting. The
-  answers are the same. Flat and small values are compared as before, without working storage; where
-  that of a large comparison cannot be had, the comparison ends as a refused allocation does, with
-  the existing out-of-memory, for a child's observer `ResourceExhausted`.
-- **A test of a cancelled test run in the browser no longer fails on a machine under heavy load**:
-  once the session had given the run up, the test asked it again and again whether it was free, and
-  read every earlier answer for each question, until its step budget ended. The test alone was wrong.
-- **The low-space tests follow the kernel image's size**: under their fixed bound of 24M the program
-  they watch no longer fitted, and which process then ran out of memory was a matter of order.
+  messages and processes** (§4.17.1, §28.2; the same slice), not objects made to look like them.
+- **Comparing values whose parts are shared or nest deeply** (§1.7.3, §1.7.4; ADR-001; WS-EQ) takes
+  time linear in their stored size and no native stack.
+- A test of a cancelled test run, and the low-space tests' bound.
 
 ### Known limits
 
-- **Transactions and storage lent to others: three cases are open** (§3.4.1, §16.3; ADR-019's
-  amendment of slice WS-RA). A transaction that handles `AccessSuspended` and then makes the same
-  access again, after the borrow returned, commits having seen both. A `SharedStorage` borrowed
-  exclusively and lent on read-only can take a transaction's write that its reader did not allow
-  for. A value that another process completes while a transaction already holds a reference to it is
-  read as completed, whatever the transaction read before.
+What 0.9.3's entry carries over, as it was:
+- **Transactions and storage lent to others** (§3.4.1, §16.3): a transaction that handles
+  `AccessSuspended` and then makes the same access again, after the borrow returned, commits having
+  seen both. A value that another process completes while a transaction already holds a reference to
+  it is read as completed, whatever the transaction read before.
 - **A `^` out of an `ensure:` block commits a transaction that an error was aborting** (§18.2,
   §18.4). End the block without `^`, or test for the error inside the transaction.
 - **An owner can still allocate into a region it has lent as a whole** (§4.15.4).
@@ -383,13 +316,9 @@ each with its SHA-256 beside it.
   and stops at 4096.
 - **Returning an allocation lease inside a nested `select:during:`** signals `OwnershipError` at the
   end of the inner block, and the inner region stays selected until the outer block ends.
-- **The full performance baseline was not measured again** (D207, D215): 0.8.0's stands, and the
-  next one comes with 0.10.0. The release gate runs the three scaling checks again; in 0.9.1's they
-  read 10.66 times for G.5, 8.95 for Q.2 and 3.92 for D38's row.
-- 0.9.1's limits still hold, as they were: a cleanup that never ends cannot be cancelled; a cancel
-  at the very end of a run can be answered as such while the journal says `succeeded`; the browser
-  can report a gap in the stream of changes that lost nothing; what `ensure:` costs was not timed;
-  the search for stale references is no proof; and 0.9.0's.
+- 0.9.1's limits below that still hold.
+
+The release's full entry is in its tag: `git show v0.9.2:CHANGELOG.md`.
 
 ## [0.9.1] - 2026-12-23
 
