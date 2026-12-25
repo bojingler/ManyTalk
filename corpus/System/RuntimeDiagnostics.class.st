@@ -585,7 +585,8 @@ RuntimeDiagnostics class >> attempts [
 	transaction and one per closed-child family member, oldest first by the transaction's age,
 	then by pid, at most 1024 — the process's pid and name, the attempts the transaction discarded
 	so far, the state (#running, #parked, #committing, #retrying), the wait kind of a parked
-	process or nil, the sizes of the read set, the redo buffer and the undo log, the
+	process or nil, the sizes of the read set (the shared locations read, and one entry more for each
+	storage written, the state of its grants), the redo buffer and the undo log, the
 	transaction-local grants held, the open atomicNested: layers; a member's parent pid,
 	position, mode (#head, #candidate), state (#running, #complete, #awaitingTurn, #reexecuting,
 	#abandoning), candidate outcome kind (provisional until established) and re-executions, nil

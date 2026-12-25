@@ -5228,6 +5228,10 @@ stripes do.
 | an `AllocationRequest` of a plan, admitted or refused | the write locations of its destination region |
 | any of them, refused by an ordinary grant or for want of authority | the location of the storage; or of the object's subdivision and each one above it |
 
+`RuntimeDiagnostics attempts` counts them under `reads`: a transaction that has read a cell and
+written it shows two. The second changes with a lending or a return alone, never with a write to
+another cell, so two transactions on different cells of one storage do not meet in it.
+
 *Which entries an event reaches.* A grant over a shared region changes the locations of every
 subdivision it covers, because an admitted access names only its own. The registration of a
 subregion there changes its parent's two, since its members were the parent's. A refusal names the

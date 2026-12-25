@@ -2529,9 +2529,11 @@ def attempts(page_url, shot_path):
                                     and not any(r["inTransaction"] for r in v["processes"] if r["name"] == name), 10.0)
         held["gone_after_commit"] = gone
         keys = held["lifecycle_keys"]
+        # reads 2: the cell, and the state of the grants of the storage that the attempt has written
+        # a cell of (ADR-019's amendment on refusals and grants).
         held["ok"] = bool(seen and record is not None and record.get("state") == "parked"
                           and record.get("waitKind") == "checkpoint" and record.get("retries") == 0
-                          and record.get("reads") == 1 and record.get("redo") == 1 and record.get("undo") == 0
+                          and record.get("reads") == 2 and record.get("redo") == 1 and record.get("undo") == 0
                           and isinstance(record.get("pid"), int)
                           and row is not None and row["inTransaction"] is True
                           and held["owner_marked"] is False and held["self_marked"] is False

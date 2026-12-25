@@ -1809,7 +1809,7 @@ front process, an evaluation running or not.
                         "families": 0, "members": 0, "byMember": {},
                         "attempts": [ { "pid": 133, "name": "attempt 1", "retries": 0,
                                         "state": "parked", "waitKind": "checkpoint",
-                                        "reads": 1, "redo": 1, "undo": 0, "grants": 0, "layers": 0,
+                                        "reads": 2, "redo": 1, "undo": 0, "grants": 0, "layers": 0,
                                         "parent": null,
                                         "position": null, "mode": null, "member": null,
                                         "outcome": null,
