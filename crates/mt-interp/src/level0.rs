@@ -404,11 +404,11 @@ pub(crate) const SHELL_PRINCIPAL: u64 = Pid::LIMIT;
 /// the program's (§21.6). Counted since WS-L1.1: the candidates considered, the attempts issued,
 /// their acceptances and drops by cause, the helped and the waited-for observations, the rewinds,
 /// the predictor's suppressions and the attempts live (a gauge whose per-worker parts wrap; their
-/// sum is exact). Since slice M9.0 (ADR-028 R.1) broader Level 0's chain counters follow — the
-/// segments opened, released and recovered, the recoveries by cause, the owned stores logged, the
-/// shared reads recorded and writes buffered, the writes released and the chains B.7's bound
-/// resolved, since slice WS-K13 (ADR-029 K row 10) its two cases apart —, counted since slice
-/// WS-L2.1 (`crate::level0_chain`).
+/// sum is exact while no worker counts). Since slice M9.0 (ADR-028 R.1) broader Level 0's chain
+/// counters follow — the segments opened, released and recovered, the recoveries by cause, the
+/// owned stores logged, the shared reads recorded and writes buffered, the writes released and the
+/// chains B.7's bound resolved, since slice WS-K13 (ADR-029 K row 10) its two cases apart —,
+/// counted since slice WS-L2.1 (`crate::level0_chain`).
 #[derive(Debug, Default)]
 pub struct Level0Counters {
     /// Sends considered for an attempt (C.1): the summary says `MAY_SPECULATE` and the cost hint

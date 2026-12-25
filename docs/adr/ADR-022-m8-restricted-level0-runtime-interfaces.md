@@ -3101,7 +3101,8 @@ crate by crate, with the exact names:
 - **The counters and the checkpoints (N.1–N.3).** `SessionCounters`: one `Level0Counters` per
   worker on its own 128-byte line (`COUNTER_WORKERS` = 64, beyond which workers share modulo),
   relaxed, the live gauge's parts wrapping and their sum exact while no worker counts;
-  `RuntimeDiagnostics levelZero` sums them (amended below, 2026-12-25). `Interpreter::level0_arrive` arrives at N.2's names as at every runtime-internal
+  `RuntimeDiagnostics levelZero` sums them (amended below, 2026-12-25).
+  `Interpreter::level0_arrive` arrives at N.2's names as at every runtime-internal
   checkpoint — each arrival recorded in the trace, never rolled back, an unconstrained one a seeded
   decision in reference mode —, the helper's under its owner's name (the shell's process object is
   the owner's), its name and frame worked out only while a script is installed; a hold there is
@@ -7906,7 +7907,8 @@ ended, on any other its process never went on.
 - **The primitive answers a reading** (`SessionCounters::reading`): the gauge's sum is taken as a
   signed number and is never below 0. Beside workers that count it may be off by the attempts that
   began or ended meanwhile, in either direction. The other counts are only raised, so each lies
-  between its value at the beginning of the reading and its value at the end.
+  between its value at the beginning of the reading and its value at the end. Two of them that are
+  raised one after the other, as `dropped` and its cause are, may differ for a moment.
 - **`SessionCounters::snapshot` keeps the plain sum**, which is exact while no worker counts. The
   tests that an attempt gives itself back to the gauge once ask it, so that a second lowering shows.
 - The parts are not read under a stop of the world, nor is the gauge one word that all workers
