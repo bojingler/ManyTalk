@@ -127,11 +127,13 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
   `answer:with:` and `answer:withArguments:` pass arguments, `decline` lets the child fail as before,
   and so does an observation without a handler. A handler that returns instead leaves the observation,
   and the offer is signalled again at the next one; one that leaves a parallel operation cancels the
-  other callbacks first. `awaitOutcomeOrOffer` of a future or task answers the outcome or the
-  `LiveOffer` as data. An offer that has ended refuses an answer with `OfferStateError`, a name or an
-  argument that does not fit is `InvalidAnswer`, another process gets `OwnershipError`. A scope whose
-  body ends without `join` asks nobody, and the waiting child fails, or ends as cancelled where the
-  scope was cancelled before. Without supervision nothing changes.
+  other callbacks first. Where the invoker is cancelled in its handler, or fails there and nobody
+  handles it, they are cancelled before the cleanup blocks of the handler run, so that one may wait
+  for them. `awaitOutcomeOrOffer` of a future or task answers the outcome or the `LiveOffer` as data.
+  An offer that has ended refuses an answer with `OfferStateError`, a name or an argument that does not
+  fit is `InvalidAnswer`, another process gets `OwnershipError`. A scope whose body ends without `join`
+  asks nobody, and the waiting child fails, or ends as cancelled where the scope was cancelled before.
+  Without supervision nothing changes.
 - **The producer of a transfer result asks as well** (§19.12.12, §11.9.8; ADR-041 K). Give
   `futureTransferTo:under:`, `Task execute:transferTo:under:` or `parallelCollectTransfer:under:` the plan
   `CapturePlan supervised`. `claim` signals `RestartOffered` while it waits, and the restart builds the
@@ -549,10 +551,6 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
   outcome`. And the cleanup blocks of the owner and of its children may run at the same time, where the
   children's came after the owner's: if both write to one collection, give each its own, or use an actor or a
   transaction.
-- **So can a cleanup block in the handler of a collection's restart offer** (§8.6, §11.9.8, §19.12.9; ADR-041 J.3).
-  Where the invoker of `parallelCollectSupervised:` or of a supervised reduction is cancelled in that handler,
-  or fails there and nobody handles it, the other callbacks are cancelled before the handler's cleanup blocks
-  run. They were cancelled afterwards, and a block that waited for one of them stood still.
 - **Under `--level0` and `--level0=broad` a process that waits no longer waits for itself** (§26.3;
   ADR-022's amendment of H.3). While a send ran ahead on a helper, its process could come to a cell or
   an object that a transaction had lent, and waited for it. If the send was to signal, and the handler
