@@ -76,7 +76,7 @@ TesseraNodeMain class >> configurationFromFacts: someFacts index: anIndex root: 
 
 { #category : #configuration }
 TesseraNodeMain class >> scale: aConfiguration by: someIntervalsOrNil [
-	"aConfiguration under a gate run's scaled intervals { tickMicros. retireMicros. inclusionLagMicros }, and a fourth, when given, the certification interval in microseconds (Appendix A L3353's 6 hours scaled with T_retire; TM6's slice 6k), the count Appendix A's 1,024; aConfiguration as it is when none are given."
+	"aConfiguration under a gate run's scaled intervals { tickMicros. retireMicros. inclusionLagMicros }, and a fourth, when given, the certification interval in microseconds (Appendix A L3355's 6 hours scaled with T_retire; TM6's slice 6k), the count Appendix A's 1,024; aConfiguration as it is when none are given."
 	| scaled |
 	someIntervalsOrNil isNil ifTrue: [ ^ aConfiguration ].
 	scaled := (aConfiguration withTicksOf: someIntervalsOrNil first rateBound: TesseraProfile timerRateBound)

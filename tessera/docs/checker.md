@@ -55,7 +55,7 @@ version 11, a journal that does not know an item, which its home takes to `Unres
 (TESSERA v1.6's third draft, §6.4.1 L1624 to L1628; below, 'A journal that does not know an
 item'); and from TM6's slice 6o, with version 12, the attempt each call to the recipient was sent
 under and when (§6.4.2 L1646), and three more requests of `shop-2`, one with up to sixteen effects
-(Appendix A L3327; below, 'The attempt a call was sent under').
+(Appendix A L3329; below, 'The attempt a call was sent under').
 A history whose `operations` names another specification, or a home of one, is refused as
 unsupported: the oracle cannot compute its results again (§7.2, L2141).
 
@@ -443,7 +443,7 @@ read, tested, or stored into, counted once"; L580: a rejection bears them as a c
 L920 and L922). On every completion, committed or rejected (check `dependencies`):
 
 - each object once, in the order of the OIDs' bytes (the format), and at most 10,000 (Appendix A
-  L3323; §7.2 L2201: a turn at the bound commits);
+  L3325; §7.2 L2201: a turn at the bound commits);
 - each a published object of the completion's own home in the state the evaluation read, through
   the revision before the completion: not an object the completion publishes (the format: "Not in
   it: what the evaluation published"), not one of another home (by the other homes' publications
@@ -466,7 +466,7 @@ L920 and L922). On every completion, committed or rejected (check `dependencies`
   turn tests the object it sends `publishDeeplyImmutable` to).
 
 **The refusal `LimitExceeded(dependencySet)`** (§2.5 row 1: a request is refused naming a bound it
-passes; Appendix A L3323) stands only at a home whose log publishes more than 10,000 objects: a
+passes; Appendix A L3325) stands only at a home whose log publishes more than 10,000 objects: a
 dependency set holds published objects of the turn's own home, so at a smaller home none passes the
 bound (check `not-admitted`).
 
@@ -1682,7 +1682,7 @@ way too. A small model beside it counts the epochs in time: at most three stand,
 serves past two rotation periods.
 
 Each broken rule is a test of its own (`fault_…`) that names the properties it must break. Of the
-variants that the tenth draft added to §7.10 (L3214 to L3222) eight are among them, and the file's
+variants that the tenth draft added to §7.10 (L3215 to L3224) eight are among them, and the file's
 header has the table; the ninth, a sender that waits for a peer that does not read, is
 `TesseraConnectionsTest`'s. A test `finding_…` shows what follows where the text says nothing: a
 forced rise waits for a machine in reach that has no new secret yet, and the revocation with it.

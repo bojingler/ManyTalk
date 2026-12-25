@@ -92,7 +92,7 @@ TesseraLeaseHolderTest >> testRequestIdsAreSixteenBytesAndUniqueForTheHoldersLif
 
 { #category : #tests }
 TesseraLeaseHolderTest >> testTheFirstSendingCountsAndALeaseEndsStrictlyAtItsDuration [
-	"§6.4.3 L1701: the holder measures from the first sending, a repeat keeping its ID (L1714) on Appendix A's backoff (L3334); L1717: live while less than the duration has passed on its timer."
+	"§6.4.3 L1701: the holder measures from the first sending, a repeat keeping its ID (L1714) on Appendix A's backoff (L3336); L1717: live while less than the duration has passed on its timer."
 	| holder first again |
 	holder := self holder: 1.
 	holder now: 1000.

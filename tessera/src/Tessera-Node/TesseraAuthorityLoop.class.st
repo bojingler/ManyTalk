@@ -6,7 +6,7 @@ Each pass answers the questions on my inbox, steps the connections, and answers 
 
 Once a second, too, the authority closes the sessions whose lifetime ended (closeExpiredAt:), which also records its clock past a minute (ACLK); nothing is signed or sent for them: a home asks for the closed runs (TM6's slice 6c). A request the wire does not read, or a damaged frame (§7.3), ends its channel alone.
 
-My clock (reading) is the authority's clock as its journal's replay left it plus the microseconds the continuous clock (hood item H13) has counted since, read afresh for every act (L2719), so that time stands still on the authority's clock while its process is down (L3359). The questions on my inbox are { selector. arguments. reply cell }: #stop, #status, and for the tests #crash (the authority's process ends: its connections closed, the authority crashed, what waits forgotten) and #restart (it starts again over the same journal and listens on the same port)."
+My clock (reading) is the authority's clock as its journal's replay left it plus the microseconds the continuous clock (hood item H13) has counted since, read afresh for every act (L2719), so that time stands still on the authority's clock while its process is down (L3361). The questions on my inbox are { selector. arguments. reply cell }: #stop, #status, and for the tests #crash (the authority's process ends: its connections closed, the authority crashed, what waits forgotten) and #restart (it starts again over the same journal and listens on the same port)."
 Class {
 	#name : #TesseraAuthorityLoop,
 	#superclass : #IdentityObject,

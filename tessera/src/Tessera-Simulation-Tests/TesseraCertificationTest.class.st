@@ -1,4 +1,4 @@
-"A home asking the identity authority for certification, on a simulated group of three under leases (TESSERA §1.5 L879; Appendix A L3353; §7.3 steps 10 and 11, L2546–L2547, and 'Closed at the home, open at the authority', L2550; L2415; TM6's slice 6c). As a gate run may, the case scales the request's interval to 120 seconds and its count to 3 (decision T64), which it reports here. alice's and bob's sessions, issued in setUp and left open at the authority, split the runs below the sessions each case closes."
+"A home asking the identity authority for certification, on a simulated group of three under leases (TESSERA §1.5 L879; Appendix A L3355; §7.3 steps 10 and 11, L2546–L2547, and 'Closed at the home, open at the authority', L2550; L2415; TM6's slice 6c). As a gate run may, the case scales the request's interval to 120 seconds and its count to 3 (decision T64), which it reports here. alice's and bob's sessions, issued in setUp and left open at the authority, split the runs below the sessions each case closes."
 Class {
 	#name : #TesseraCertificationTest,
 	#superclass : #TesseraGroupCase,
@@ -29,7 +29,7 @@ TesseraCertificationTest >> closeAtTheHome: aSession [
 
 { #category : #running }
 TesseraCertificationTest >> configure: aConfiguration [
-	"A request for certification at least every 120 seconds, and at once past 3 sessions closed at the home outside coverage since the last (Appendix A L3353: 6 hours and 1,024; a gate run scales them and reports them). The gate run apart from the suites, gateRunAtTheProfilesCount, runs at Appendix A's own interval and count (decision T64)."
+	"A request for certification at least every 120 seconds, and at once past 3 sessions closed at the home outside coverage since the last (Appendix A L3355: 6 hours and 1,024; a gate run scales them and reports them). The gate run apart from the suites, gateRunAtTheProfilesCount, runs at Appendix A's own interval and count (decision T64)."
 	testSelector = #gateRunAtTheProfilesCount ifTrue: [
 		^ aConfiguration withCertificationEvery: TesseraProfile certificationIntervalMicros count: TesseraProfile certificationCount ].
 	^ aConfiguration withCertificationEvery: 120000000 count: 3
@@ -60,7 +60,7 @@ TesseraCertificationTest >> report [
 
 { #category : #tests }
 TesseraCertificationTest >> testALeaderAsksOnceWhenReadyAndAgainAtItsInterval [
-	"L879: a new leader asks once when it is ready; then at least once every interval (Appendix A L3353, scaled to 120 s), with nothing closed meanwhile."
+	"L879: a new leader asks once when it is ready; then at least once every interval (Appendix A L3355, scaled to 120 s), with nothing closed meanwhile."
 	| first |
 	first := self report first.
 	self assert: first >= 1 description: 'the leader asked when it became ready'.
@@ -138,7 +138,7 @@ TesseraCertificationTest >> testSessionsClosedAtTheHomeAndOpenAtTheAuthorityAreA
 
 { #category : #'gate runs' }
 TesseraCertificationTest >> gateRunAtTheProfilesCount [
-	"§7.3 step 10 (L2546) at Appendix A's count of 1,024 and interval of 6 hours (L3353), the run decision T64 asks for apart from the suites, whose step budget it passes (TM6's slice 6z): 1,025 sessions, closed at the authority and then one by one at the home at their callers' requests, none of those certifications presented, make the home ask once, past the count, and record the run as certified coverage; the count clears, and the home does not ask early again. Run apart from the suites: (TesseraCertificationTest selector: #gateRunAtTheProfilesCount) setUp; gateRunAtTheProfilesCount, then tearDown. Answers { the requests before the closures. the requests after them. the requests 2 s later. the count after. the coverage's runs. the sessions. the microseconds it took }."
+	"§7.3 step 10 (L2546) at Appendix A's count of 1,024 and interval of 6 hours (L3355), the run decision T64 asks for apart from the suites, whose step budget it passes (TM6's slice 6z): 1,025 sessions, closed at the authority and then one by one at the home at their callers' requests, none of those certifications presented, make the home ask once, past the count, and record the run as certified coverage; the count clears, and the home does not ask early again. Run apart from the suites: (TesseraCertificationTest selector: #gateRunAtTheProfilesCount) setUp; gateRunAtTheProfilesCount, then tearDown. Answers { the requests before the closures. the requests after them. the requests 2 s later. the count after. the coverage's runs. the sessions. the microseconds it took }."
 	| count sessions asks started asked |
 	count := TesseraProfile certificationCount.
 	started := SystemClock continuousMicros.

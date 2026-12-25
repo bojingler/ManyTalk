@@ -1,4 +1,4 @@
-"A leader's memory of its requests for certification (TesseraCertificationAsker; TESSERA §1.5 L879, Appendix A L3353, §7.3 L2550; TM6's slice 6c): when it asks, what resets the count, one request at a time, pages, pending certifications, and the broken variant that keeps the count."
+"A leader's memory of its requests for certification (TesseraCertificationAsker; TESSERA §1.5 L879, Appendix A L3355, §7.3 L2550; TM6's slice 6c): when it asks, what resets the count, one request at a time, pages, pending certifications, and the broken variant that keeps the count."
 Class {
 	#name : #TesseraCertificationAskerTest,
 	#superclass : #TestCase,

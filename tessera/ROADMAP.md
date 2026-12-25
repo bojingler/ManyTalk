@@ -283,5 +283,5 @@ describe.
 The findings against TESSERA's text that the branch collected for the administrator (ADR-T01's
 notes of TM2, TM4 and TM5) are answered by v1.6 (2026-12-05), committed unedited; what they ask of
 the port is under 'Left open by TM5'. Those of TM6 and slices 6n and 6o are answered by v1.6's
-second to ninth drafts (2026-12-15 to 23), and TM7's nineteen by its tenth (2026-12-24, with edition
-17 and `P0-default-23`); none is open.
+second to ninth drafts (2026-12-15 to 23), TM7's first nineteen by its tenth (2026-12-24, with edition
+17 and `P0-default-23`) and ten more by its eleventh (2026-12-25); none is open.

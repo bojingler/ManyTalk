@@ -1,4 +1,4 @@
-"The simulated group of three under the leases of fencing mechanism 3 (§6.4.3; TM4's slice 4f3; T39, T41): the profile's 60-minute leases (Appendix A, L3357) granted by the case's identity authority actor through the world (TesseraWorldLeases), with the authority's traffic taking 1 to 10 ticks each way, 2 ticks to write a transition and 10 to batch one, and the group's Raft timing × 100 — elections after 15 to 30 seconds, heartbeats every 5 — so that an hour of simulated time costs thousands of events rather than hundreds of thousands (4f's Q4; the timing is the port's, which its profile states). Every voter holds a lease before its first durable write (L1656, L2562), one transition grants all three at boot (L2722, L3357), and the leases are renewed at the margin M without a voter ever losing its lease (L3357); the run's oracle finds no validation outside a committed grant's guard (L2719, L2726)."
+"The simulated group of three under the leases of fencing mechanism 3 (§6.4.3; TM4's slice 4f3; T39, T41): the profile's 60-minute leases (Appendix A, L3359) granted by the case's identity authority actor through the world (TesseraWorldLeases), with the authority's traffic taking 1 to 10 ticks each way, 2 ticks to write a transition and 10 to batch one, and the group's Raft timing × 100 — elections after 15 to 30 seconds, heartbeats every 5 — so that an hour of simulated time costs thousands of events rather than hundreds of thousands (4f's Q4; the timing is the port's, which its profile states). Every voter holds a lease before its first durable write (L1656, L2562), one transition grants all three at boot (L2722, L3359), and the leases are renewed at the margin M without a voter ever losing its lease (L3359); the run's oracle finds no validation outside a committed grant's guard (L2719, L2726)."
 Class {
 	#name : #TesseraLeaseTest,
 	#superclass : #TesseraGroupCase,
@@ -41,7 +41,7 @@ TesseraLeaseTest >> testEveryVoterIsLeasedBeforeItsFirstWrite [
 
 { #category : #tests }
 TesseraLeaseTest >> testLeasesAreRenewedAtTheMargin [
-	"Appendix A L3357: each voter asks again when 30 minutes of its 60 remain, so over 70 minutes three transitions grant the group's leases — at boot, at 30 and at 60 minutes — and no voter is ever without a live lease; the oracle finds nothing, and a request still commits."
+	"Appendix A L3359: each voter asks again when 30 minutes of its 60 remain, so over 70 minutes three transitions grant the group's leases — at boot, at 30 and at 60 minutes — and no voter is ever without a live lease; the oracle finds nothing, and a request still commits."
 	1 to: 7 do: [ :i |
 		self runFor: (self minutes: 10).
 		self assert: ((self ask: #leaseStates) allSatisfy: [ :each | each at: 2 ]) description: 'every voter is leased after ' , (i * 10) printString , ' minutes' ].
@@ -52,7 +52,7 @@ TesseraLeaseTest >> testLeasesAreRenewedAtTheMargin [
 
 { #category : #tests }
 TesseraLeaseTest >> testOneTransitionGrantsAllThreeAtBoot [
-	"§7.6 L2722, L3357: the three voters' first requests are granted by one transition of three grants, one per voter."
+	"§7.6 L2722, L3359: the three voters' first requests are granted by one transition of three grants, one per voter."
 	self assert: (self ask: #leaseTraffic) asArray equals: #(3 1 3)
 ]
 

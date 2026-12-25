@@ -185,7 +185,7 @@ bound beside an OID under which nothing is published was admitted; slice 5n refu
 the expected versions of the objects it changed alone, and charged the dependencies its binding
 declared, since the runtime kept no read set (the profile's difference 4); slice 5q records the
 turn's dependency set, each published object of its home it read, tested or stored into, with the
-version it read, charges it, refuses a set past 10,000 objects (L579, L920, L3323, L2201), and has
+version it read, charges it, refuses a set past 10,000 objects (L579, L920, L3325, L2201), and has
 every replica check it; the history format's version 5 carries it. The case at that bound runs
 with the bound scaled to 100 objects, which a run may do and reports (the configuration's
 `dependencySet`): at 10,000 it would publish 9,999 objects in one turn, past a test's step budget.
