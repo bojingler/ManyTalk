@@ -32,19 +32,19 @@ TesseraAuthorityJournal class >> quota [
 
 { #category : #records }
 TesseraAuthorityJournal >> append: aRecord [
-	"aRecord, an Array of TCE-1 values, made durable as my next entry before I answer (the store syncs it); answers its index."
+	"aRecord, an Array of TCE-1 values, made durable as my next entry before I answer (the store syncs it), and the count of my entries after it (markHeld); answers its index."
 	| index |
 	index := store lastIndex + 1.
 	store
 		append: (TesseraLogEntry group: self class group term: 1 index: index home: 0 type: self class recordType payload: (TesseraTce encode: aRecord))
 		by: incarnation.
-	index = 1 ifTrue: [ self markHeld ].
+	self markHeld.
 	^ index
 ]
 
 { #category : #records }
 TesseraAuthorityJournal >> markHeld [
-	"The store records how many entries I hold (recordEligibility:by:, a voter's record of what it may report): with the first one, and whenever I am opened with more than it says. So a store whose log file is gone or empty stops, where it would open as a journal that nobody has written yet, and the authority would give out its sessions and ranges a second time (§6.4.1)."
+	"The store records how many entries I hold (recordEligibility:by:, a voter's record of what it may report): after each one, before it is answered, and when I am opened with one more than it says, whose answer a stop prevented. So a store whose log file is gone, empty or has lost its last entries stops, where it would open with less, and the authority would give out a session or a range a second time (§6.4.1)."
 	| held |
 	held := store eligibility.
 	(store lastIndex > 0 and: [ held isNil or: [ (held at: 1) < store lastIndex ] ]) ifTrue: [
