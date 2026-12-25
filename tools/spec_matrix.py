@@ -390,7 +390,8 @@ NUMBERED = {"F-34.3": 3, "C-6": 3, "X-27.6.10": 2}
 # the rest of it after a part became a bullet of its own: identifier → the new text. Every entry is
 # a decision by hand; without one a reworded bullet counts as withdrawn and new. The revision of
 # 2026-12-24 gave the retry leg of F-34.3-014, -135 and -155 bullets of their own (F-34.3-234, -626
-# and -627, implementation-path tests) and changed a wording in the others.
+# and -627, implementation-path tests) and changed a wording in the others; F-34.3-688 admits since
+# 2026-12-25 what §8.4 does.
 REWORDED = {
     "F-34.3-014": "allocation-domain restoration on exception and cancellation",
     "F-34.3-135": "temporary footprints invalidated on lease return",
@@ -403,6 +404,9 @@ REWORDED = {
                   "cleanup block, being delivered as the observer’s own cancellation",
     "F-34.3-216": "a waiting shared-storage write suspended by an ordinary read-only borrow proceeding, revalidated, "
                   "once the borrow returns, waiting writes to the same slot proceeding in the order they began waiting",
+    "F-34.3-688": "a cancellation request recorded while a cleanup block of a transaction attempt runs, the attempt "
+                  "then being discarded: the request delivered at the first cancellation point that the new attempt "
+                  "reaches outside a cleanup block, or before the new attempt begins",
     "X-27.6.10-02": "After child acceptance but before application execution → An individually accepted child records a "
                     "safe resource failure, settles, and returns its authority. An invocation of a collection or "
                     "reduction settles as cancelled, and its operation reports an operation-level failure (§27.6.7)",

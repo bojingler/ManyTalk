@@ -7108,13 +7108,13 @@ status = "planned"
 [[requirement]]
 id = "F-34.3-688"
 group = "Restarts and restart offers"
-text = "a cancellation request recorded while a cleanup block of a transaction attempt runs, the attempt then being discarded: the request delivered at the first cancellation point that the new attempt reaches outside a cleanup block"
+text = "a cancellation request recorded while a cleanup block of a transaction attempt runs, the attempt then being discarded: the request delivered at the first cancellation point that the new attempt reaches outside a cleanup block, or before the new attempt begins"
 source = "spec/foundation_specification.md:15242"
 class = "I"
 applies_to = "internal retry"
 stage = 1
-tests = []
-status = "missing"
+tests = ["Kernel-Tests.TransactionTest>>testACleanupAroundTheTransactionDefersTheCancellationBeyondTheRetry", "Kernel-Tests.TransactionTest>>testAConflictInACleanupAfterANormalEndLeavesNoMask"]
+status = "planned"
 
 [[requirement]]
 id = "F-34.3-689"

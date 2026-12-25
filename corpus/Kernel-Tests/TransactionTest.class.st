@@ -871,7 +871,9 @@ TransactionTest >> testAConflictInACleanupOfACancelledAttemptKeepsTheCancellatio
 
 { #category : #tests }
 TransactionTest >> testAConflictInACleanupAfterANormalEndLeavesNoMask [
-	"ADR-003's notes of slice WS-EN, §17.3: the cleanup of an ensure: whose receiver completed runs
+	<conforms: 'F-34.3-688'>
+	"§8.4: the request is delivered once the attempt has been discarded, here before a new one begins.
+	ADR-003's notes of slice WS-EN, §17.3: the cleanup of an ensure: whose receiver completed runs
 	with the cancellation masked, inside an attempt as outside. A request recorded there stays
 	pending; the test then writes the cell the attempt has read, the cleanup's next read retries the
 	attempt, its frames dropped, and with them the mask: the retry point, a cancellation point,
@@ -895,6 +897,40 @@ TransactionTest >> testAConflictInACleanupAfterANormalEndLeavesNoMask [
 	self assert: #outerRan equals: (report at: 1).
 	self assert: (report at: 2) isNil.
 	self assert: 1 equals: (self arrivalsAt: #atomicEntered since: start).
+	self assert: 1 equals: (self arrivalsAt: #atomicRetrying since: start)
+]
+
+{ #category : #tests }
+TransactionTest >> testACleanupAroundTheTransactionDefersTheCancellationBeyondTheRetry [
+	<conforms: 'F-34.3-688'>
+	"§8.4: the same request, but the whole transaction runs in a cleanup block. The discard of the
+	attempt ends the attempt's own cleanup block and not the one around the transaction, so the
+	request stays deferred: the new attempt commits, the enclosing cleanup block runs to its end, and
+	the cancellation is delivered after it."
+	| cell report task spinning start |
+	start := self markTraceStart.
+	cell := SharedStorage size: 1 initial: 0.
+	report := SharedStorage size: 3 initial: nil.
+	spinning := ('spinning' , (Array new: 1) objectId printString) asSymbol.
+	task := Task execute: [
+		[ #done ] ensure: [
+			Transaction atomic: [
+				[ cell at: 1 ] ensure: [
+					Checkpoint reach: spinning.
+					[ (cell at: 1) = 0 ] whileTrue: [ Processor yield ].
+					report at: 1 put: #committed ] ].
+			Processor yield.
+			report at: 2 put: #cleanupEnded ].
+		Processor yield.
+		report at: 3 put: #wentOn ].
+	Checkpoint await: spinning.
+	task cancel.
+	cell at: 1 put: 1.
+	self assert: task observation awaitOutcome isCancelled.
+	self assert: #committed equals: (report at: 1).
+	self assert: #cleanupEnded equals: (report at: 2).
+	self assert: (report at: 3) isNil.
+	self assert: 2 equals: (self arrivalsAt: #atomicEntered since: start).
 	self assert: 1 equals: (self arrivalsAt: #atomicRetrying since: start)
 ]
 

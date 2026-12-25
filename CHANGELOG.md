@@ -167,6 +167,10 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
 ### Changed
 
 - **0.9.3 accepted** (D218) and released; the roadmap moves to 0.10.0.
+- **A cancellation may end a transaction between two of its attempts** (§8.4; F-34.3-688). The text
+  spoke of the new attempt alone. ManyTalk does as before: a request that was made while a cleanup block
+  of the discarded attempt ran is delivered once that attempt is undone, and no further attempt begins.
+  While a cleanup block around the whole transaction runs, the request waits for its end.
 - **A scope whose body was cancelled records `#cancelled`, also when every child had completed**
   (§10.5, §10.8). It recorded `#successful` when the last child settled before the body's cancellation
   was accepted. Only a cleanup block of the cancelled owner can see it, with `recordedOutcome`.
