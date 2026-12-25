@@ -800,8 +800,13 @@ cancellation (§8.3) and in an abortive exit (§18.4).
   `ifCurtailed:` as for `ensure:`. A `^` to a method that the cleanup block itself has called is performed.
 - **What leaves a cleanup block** takes the failure's place, as before, and ends what that block had set up:
   the cleanups on its way carry the mark too. The host has reported the first failure of a process
-  (`Host::report_unhandled`). A cleanup block of a scope's body can choose a restart outside the scope, which
-  leaves the scope; a failed child still makes the scope fail.
+  (`Host::report_unhandled`). A cleanup block of a scope's body can choose a restart outside the scope, or
+  complete a handler there, which leaves the scope; a failed child still makes the scope fail. Such a transfer
+  takes the failure's place and does not undo the exit, since the children have been cancelled: for the cleanup
+  blocks that remain, what the body had set up stays ended, and a `^` out of them is not performed.
+  `Process::exit_mark` tells it from a transfer out of a body that has not failed by the frame of the failure's
+  cleanup above the `ScopeBoundary`. So `Interpreter::end_cleanup` leaves that frame on the stack until the next
+  cleanup is armed, as it does with a cancellation's.
 
 *A scope's body.* An `Error` that no handler in the body takes is offered to nobody outside: the search ends
 at the boundary, the children are cancelled, and once they have settled the `ScopeFailure` that contains it is

@@ -1299,7 +1299,10 @@ impl Process {
     /// - the boundary of a transaction or a layer: the transfer abandons that scope if it is a failure
     ///   or goes beyond the boundary;
     /// - a task scope's boundary, or nothing: a failure ends the body of the scope or the process
-    ///   (§10.8, §5.4), and any other transfer leaves none.
+    ///   (§10.8, §5.4). A transfer that a cleanup of the failure begins and that leaves the scope
+    ///   takes the failure's place and does not undo the exit: what the body had established stays
+    ///   ended. The frame of that cleanup lies above the boundary then. Any other transfer leaves
+    ///   none.
     ///
     /// A cleanup of the scope's own abortive exit that lies between is passed over: a transfer that
     /// goes beyond the boundary leaves that cleanup too and takes the pending exit's place (§18.4), and
@@ -1317,31 +1320,35 @@ impl Process {
         let Some(nearest) = nearest else {
             return target.is_none().then_some(Marker::FailureCleanup);
         };
+        let leaves = target
+            .and_then(|target| self.live_index(target))
+            .is_none_or(|target| target < nearest);
+        let failing = || {
+            let mut above = self.frames[nearest..].iter();
+            above.any(|frame| frame.marker == Marker::FailureCleanup)
+        };
         match self.frames[nearest].marker {
             Marker::CancellationCleanup if target.is_none() => Some(Marker::CancellationCleanup),
-            Marker::ScopeBoundary if target.is_none() => Some(Marker::FailureCleanup),
-            Marker::AbortBoundary
-                if pending.abandons()
-                    && target
-                        .and_then(|target| self.live_index(target))
-                        .is_none_or(|target| target < nearest) =>
-            {
-                Some(Marker::AbortCleanup)
+            Marker::ScopeBoundary if target.is_none() || leaves && failing() => {
+                Some(Marker::FailureCleanup)
             }
+            Marker::AbortBoundary if pending.abandons() && leaves => Some(Marker::AbortCleanup),
             _ => None,
         }
     }
 
     /// Arms the cleanup of the `Unwind` frame `index` for the pending transfer: drops the frames
-    /// above it, marks it done, raises the cancellation mask and pushes an `UnwindContinue`
-    /// native frame (receiver slot `nil`) that will continue `pending` when the cleanup returns,
-    /// marked [`Marker::CancellationCleanup`] when an accepted cancellation runs it: `pending` is
-    /// the cancellation, or a failure that takes its place (§8.5). Such a failure finds a frame so
-    /// marked above `index`, whose cleanup it left or ran before — the unwinder leaves that frame on
-    /// the stack until here —, or it is still inside the cleanup that it leaves. Any other transfer
-    /// that abandons the transaction or the layer the frame runs in marks it
-    /// [`Marker::AbortCleanup`], and any other failure [`Marker::FailureCleanup`]. Answers the location of the frame's first argument, the cleanup
-    /// block.
+    /// above it, marks it done, raises the cancellation mask and pushes an `UnwindContinue` native
+    /// frame (receiver slot `nil`) that will continue `pending` when the cleanup returns, marked
+    /// [`Marker::CancellationCleanup`] when an accepted cancellation runs it: `pending` is the
+    /// cancellation, or a failure that takes its place (§8.5). Such a failure finds a frame so
+    /// marked above `index`, whose cleanup it left or ran before — the unwinder leaves that frame
+    /// on the stack until here —, or it is still inside the cleanup that it leaves. Any other
+    /// transfer that abandons the transaction or the layer the frame runs in marks it
+    /// [`Marker::AbortCleanup`], and any other failure, or a transfer that leaves a task scope in
+    /// the place of one, [`Marker::FailureCleanup`]: that one looks for the frame of the failure's
+    /// cleanup, which the unwinder leaves on the stack until here too. Answers the location of the
+    /// frame's first argument, the cleanup block.
     pub fn arm_cleanup(
         &mut self,
         index: usize,
@@ -2442,6 +2449,20 @@ mod tests {
                 Marker::RuntimeCleanup,
             ),
             (vec![handler], Marker::RuntimeCleanup),
+            // Out of a task scope: only in the place of a failure of its body (§10.8).
+            (vec![handler, Marker::ScopeBoundary], Marker::RuntimeCleanup),
+            (
+                vec![handler, Marker::ScopeBoundary, Marker::FailureCleanup],
+                Marker::FailureCleanup,
+            ),
+            (
+                vec![Marker::ScopeBoundary, Marker::FailureCleanup, handler],
+                Marker::RuntimeCleanup,
+            ),
+            (
+                vec![handler, Marker::FailureCleanup, Marker::ScopeBoundary],
+                Marker::RuntimeCleanup,
+            ),
         ] {
             let mut p = process();
             let mut markers = below.clone();
@@ -2455,6 +2476,19 @@ mod tests {
             let index = first + below.len();
             p.arm_cleanup(index, pending, Oop::NULL, 10);
             assert_eq!(p.frames[index + 1].marker, marker, "{below:?}");
+        }
+        // The mark is handed on from one cleanup of the body to the next.
+        let mut p = process();
+        let body = [handler, Marker::ScopeBoundary, ensure, ensure, ensure];
+        let first = marked_frames(&mut p, &body);
+        let leaving = Pending::Retry {
+            handler: p.frame_ref(first),
+            block: Oop::NULL,
+        };
+        for (index, pending) in [(4, unhandled), (3, leaving), (2, leaving)] {
+            p.arm_cleanup(first + index, pending, Oop::NULL, 10);
+            assert_eq!(p.frames[first + index + 1].marker, Marker::FailureCleanup);
+            assert_eq!(p.cancel.mask_depth, 1, "that of the last cleanup alone");
         }
     }
 

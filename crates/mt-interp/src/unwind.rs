@@ -319,9 +319,10 @@ impl Interpreter {
     }
 
     /// The cleanup the unwinder ran has ended, its `UnwindContinue` frame on top: the frame goes,
-    /// the mask with it, and the transfer it holds goes on. The frame of a cancellation's cleanup
-    /// stays on the stack until `unwind` drops it on its way: that is where `Process::arm_cleanup`
-    /// looks for the mark it hands on to the next cleanup (slice WS-CX), whatever ended this one.
+    /// the mask with it, and the transfer it holds goes on. The frame of a cleanup of a
+    /// cancellation, or of a failure that ends a body, stays on the stack until `unwind` drops it
+    /// on its way: that is where `Process::arm_cleanup` looks for the mark it hands on to the next
+    /// cleanup (slice WS-CX; §10.8), whatever ended this one.
     fn end_cleanup(&mut self, heap: &mut Heap, process: &mut Process) -> Step {
         let Some(frame) = process.frames.last().copied() else {
             return Step::Error(VmError::NotRunnable);
@@ -329,7 +330,10 @@ impl Interpreter {
         let FrameKind::Native(NativeKind::UnwindContinue(pending)) = frame.kind else {
             return Step::Error(VmError::Layout("a cleanup without its continuation"));
         };
-        if frame.marker != Marker::CancellationCleanup {
+        if !matches!(
+            frame.marker,
+            Marker::CancellationCleanup | Marker::FailureCleanup
+        ) {
             process.pop_frame();
             process.stack.truncate(frame.receiver_slot());
         }

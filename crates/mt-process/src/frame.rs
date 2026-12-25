@@ -128,7 +128,8 @@ pub enum Marker {
     /// live the offer is not delivered again ([`Process::handled_offers`](crate::Process::handled_offers)).
     Delivery,
     /// The [`NativeKind::UnwindContinue`] frame of a cleanup that a failure runs which nobody has
-    /// handled and which ends the process or the body of a task scope (§5.4, §10.8): what is true
+    /// handled and which ends the process or the body of a task scope (§5.4, §10.8), or that a
+    /// transfer runs which leaves the scope in the place of such a failure: what is true
     /// below a [`Marker::CancellationCleanup`] is true here, for a scope's body down to its
     /// [`Marker::ScopeBoundary`]. Set by [`Process::arm_cleanup`](crate::Process::arm_cleanup).
     FailureCleanup,
