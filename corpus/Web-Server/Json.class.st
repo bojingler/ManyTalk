@@ -299,13 +299,14 @@ Json >> hexValueOfCode: code [
 { #category : #reading }
 Json >> parseNumber [
 	"RFC 8259 section 6. Without a fraction or exponent the result is an Integer, otherwise a Float."
-	| var negative integerStart integerPart var fractionPart var fractionDigits var exponent var isFloat var value |
+	| var negative integerStart integerPart integerDigits var fractionPart var fractionDigits var exponent var isFloat var value |
 	negative := false.
 	self peekCode = 45 ifTrue: [ negative := true. self nextCode ].
 	(self isDigitCode: self peekCode) ifFalse: [ ^ self error: 'digit expected in JSON number' ].
 	integerStart := position.
 	integerPart := self parseDigits.
-	(position - integerStart > 1 and: [ (text at: integerStart) asInteger = 48 ]) ifTrue: [ ^ self error: 'leading zero in JSON number' ].
+	integerDigits := position - integerStart.
+	(integerDigits > 1 and: [ (text at: integerStart) asInteger = 48 ]) ifTrue: [ ^ self error: 'leading zero in JSON number' ].
 	fractionPart := 0.
 	fractionDigits := 0.
 	exponent := 0.
@@ -327,10 +328,10 @@ Json >> parseNumber [
 		exponent := self parseDigits.
 		exponentNegative ifTrue: [ exponent := exponent negated ] ].
 	isFloat ifFalse: [ ^ negative ifTrue: [ integerPart negated ] ifFalse: [ integerPart ] ].
-	value := (integerPart * (10 raisedTo: fractionDigits) + fractionPart) asFloat.
-	exponent - fractionDigits >= 0
-		ifTrue: [ value := value * (10 raisedTo: exponent - fractionDigits) asFloat ]
-		ifFalse: [ value := value / (10 raisedTo: fractionDigits - exponent) asFloat ].
+	value := NumberParts
+		floatOf: integerPart * (10 raisedTo: fractionDigits) + fractionPart
+		digits: integerDigits + fractionDigits
+		scale: exponent - fractionDigits.
 	^ negative ifTrue: [ value negated ] ifFalse: [ value ]
 ]
 

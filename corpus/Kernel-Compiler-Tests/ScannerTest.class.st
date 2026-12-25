@@ -249,3 +249,30 @@ ScannerTest >> testTextOfSpans [
 	self assert: (Scanner textOf: 'hello' from: 3 to: 99) equals: 'lo'.
 	self assert: (Scanner textOf: 'hello' from: 5 to: 5) equals: ''
 ]
+
+{ #category : #tests }
+ScannerTest >> testAFloatWithAHugeExponentIsReadAtOnce [
+	"No power of ten is computed for it: until 0.9.2 these did not end."
+	self assert: (NumberParts parse: '1.5e2147483647') floatValue equals: Float infinity.
+	self assert: (NumberParts parse: '-1.5e2147483647') floatValue equals: Float infinity negated.
+	self assert: (NumberParts parse: '1.5e-2147483647') floatValue equals: 0.0.
+	self assert: (NumberParts parse: '0.0e2147483647') floatValue equals: 0.0.
+	self assert: '1.5e2147483647' asNumber equals: Float infinity.
+	self assert: (Compiler evaluate: '1.5e2147483647') equals: Float infinity
+]
+
+{ #category : #tests }
+ScannerTest >> testFloatsAtTheEndsOfTheRangeAreTheNearest [
+	"With more digits than a Float holds the quotient is not whole: near the largest Float it came
+	out infinite, and below the normal numbers it was rounded twice."
+	| zeros |
+	zeros := String new: 307 withAll: $0.
+	self assert: (NumberParts parse: '15' , zeros , '.5') floatValue equals: 1.5e308.
+	self assert: (NumberParts parse: '1.' , (String new: 400 withAll: $3) , 'e308') floatValue equals: 1.3333333333333333e308.
+	self assert: (NumberParts parse: '1.7976931348623157e308') floatValue equals: Float fmax.
+	self assert: (NumberParts parse: '1.7976931348623159e308') floatValue equals: Float infinity.
+	self assert: (NumberParts parse: '3353316649425.7486735647860e-321') floatValue equals: 3353316649425.7486735647860e-321.
+	self assert: (NumberParts parse: '2.2250738585072011e-308') floatValue equals: 2.2250738585072011e-308.
+	self assert: (NumberParts parse: '5.0e-324') floatValue equals: 5.0e-324.
+	self assert: (NumberParts parse: '2.4e-324') floatValue equals: 0.0
+]

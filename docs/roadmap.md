@@ -37,6 +37,20 @@ hashed (image format 2, ADR-038, ADR-039), and a heap that runs low says so befo
 - **MCP:** `manytalk mcp`, `serve --mcp`, application projects and the Claude Code plugin
   `manytalk` with its guide ([ADR-035](adr/ADR-035-claude-code-mcp.md)).
 
+**On main since 0.9.2**, without an optimization (D211), each slice reviewed; 0.9.3 is cut from it
+(D217):
+- **A `^` in a nested block of a child signals `CannotReturn`** (ADR-011's amendment on the home of
+  a child's body): it ended the child as succeeded.
+- **Shared storage lent on returns to its lender alone** (ADR-018's amendment on sub-leases of a
+  storage), and a transaction notices the return.
+- **Waits for borrowed storage** (ADR-019, ADR-020): woken when the grants they wait for are gone,
+  passed by only while a grant keeps them waiting, their place kept when they are woken early,
+  nothing left behind when they are cancelled.
+- **A selection and a binding end with their call**, a copy of a range checks it before it
+  allocates, a `#boundedSequence` takes an Array alone, a forwarded `Warning` aborts the enclosing
+  transaction, a cancelled test run loses no test, and output that nobody reads doesn't hold up a
+  collection.
+
 **Released in 0.9.2** (the CHANGELOG's `[0.9.2]` has each), without an optimization (D211), each slice
 reviewed:
 - **Allocation under a selected region that is sealed or was handed over is refused**, and the
@@ -66,6 +80,9 @@ The [README](../README.md) gives the status in short, a line per release.
 ## What comes next
 
 Each round starts on the administrator's word. Since D167 the JIT's slices run in D164's order.
+
+**0.9.3**, the patch release of what is above (D217): both release gates on its commit, then the
+administrator's acceptance.
 
 **0.10.0**, the changes to the Foundation that the administrator announced, and with them the
 next full §34.4 baseline (D207), about 5½ hours of a quiet machine. F-34.3-194's reference and the
@@ -185,6 +202,18 @@ two sentences for §8.3 (both below) can be settled in the same revision.
 ### Smaller items
 
 Each is recorded in the documents for the stream that next works there:
+- **A wait for a commit that ends in an error** (0.9.3's known limit; ADR-019 D.6): who waits for
+  another commit's hold gives up after a fixed number of looks, with a wrong error or a fatal one.
+  0.9.3 made the holds short, so that it takes ten million slots or more; the wait itself should
+  last as long as the commit does.
+- **A worker that is held up keeps its queue** (0.9.3's known limit; §27.2): `pick_parallel` looks
+  into another worker's queue only when its own and the injection queue are empty. The queue handed
+  on before a call that may block costs nothing on a pick; a look every so many picks covers long
+  primitives too and has to be timed.
+- **A child's default lease beneath a quota under `--low-latency`** (0.9.3's known limit; ADR-018
+  C.6): the local route doesn't look at the quota.
+- **What `--level0` runs ahead of a pending error** (0.9.3's known limit; §2.6): an allocation that
+  cannot succeed, and a loop without a barrier.
 - **A lease returned inside a nested selection** (RV-RG): the end of the inner `select:during:`
   signals `OwnershipError`, since the outer selection's lease is gone, and the inner region stays
   selected until the outer block ends. The outer selection should be restored as a refusing one,

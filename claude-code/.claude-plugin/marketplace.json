@@ -4,7 +4,7 @@
     "name": "ManyTalk"
   },
   "description": "ManyTalk's own marketplace, read in place from a release's claude-code directory: the plugin manytalk.",
-  "version": "0.9.2",
+  "version": "0.9.3",
   "plugins": [
     {
       "name": "manytalk",
