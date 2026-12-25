@@ -10,12 +10,13 @@ repository's history (`git show v0.4.0:docs/roadmap.md`).
 
 ## Where things stand
 
-**ManyTalk 0.9.2** (2026-12-24), the 0.9 series' second patch release (D215), is the current release:
+**ManyTalk 0.9.3** (2026-12-25), the 0.9 series' third patch release (D217), is the current release:
 both release gates passed but for the full baseline D207 leaves to 0.10.0 and one test's time budget
-on a loaded machine, which passed when repeated, and the administrator accepted it (D216). It fixes
-what a comparison of the specification with the code found: regions refuse allocation once sealed or
-handed over, a transaction takes returned authority only under a view with the return, and comparing
-deep or shared values neither crashes nor stalls. 0.9.1 made cleanups and cancellations whole.
+on a loaded machine, which passed when its stage was repeated, and the administrator accepted it
+(D218). It fixes what the comparison of the specification with the code went on to find: a `^` in a
+nested block of a child signals `CannotReturn`, storage lent on returns to its lender alone, waits
+for borrowed storage end, and very large transactions no longer make others fail. 0.9.2 made regions
+refuse allocation once sealed or handed over, 0.9.1 made cleanups and cancellations whole.
 0.9.0 opened the series, whose theme is size: the symbol table and the method dictionaries are
 hashed (image format 2, ADR-038, ADR-039), and a heap that runs low says so before it is full
 (D200). The 0.9 series is the one supported series (D45).
@@ -37,8 +38,8 @@ hashed (image format 2, ADR-038, ADR-039), and a heap that runs low says so befo
 - **MCP:** `manytalk mcp`, `serve --mcp`, application projects and the Claude Code plugin
   `manytalk` with its guide ([ADR-035](adr/ADR-035-claude-code-mcp.md)).
 
-**On main since 0.9.2**, without an optimization (D211), each slice reviewed; 0.9.3 is cut from it
-(D217):
+**Released in 0.9.3** (the CHANGELOG's `[0.9.3]` has each), without an optimization (D211), each
+slice reviewed:
 - **A `^` in a nested block of a child signals `CannotReturn`** (ADR-011's amendment on the home of
   a child's body): it ended the child as succeeded.
 - **Shared storage lent on returns to its lender alone** (ADR-018's amendment on sub-leases of a
@@ -50,14 +51,15 @@ hashed (image format 2, ADR-038, ADR-039), and a heap that runs low says so befo
   allocates, a `#boundedSequence` takes an Array alone, a forwarded `Warning` aborts the enclosing
   transaction, a cancelled test run loses no test, and output that nobody reads doesn't hold up a
   collection.
+- **Very large transactions** (ADR-019's amendments on a commit's stripes and on the indexes of a
+  large attempt): their commits are linear in what they write, and two large objects in one
+  transaction no longer meet in its index.
+- **A number's exponent costs no more than Float's range needs**, and the nearest Float is read.
 
-**Released in 0.9.2** (the CHANGELOG's `[0.9.2]` has each), without an optimization (D211), each slice
-reviewed:
-- **Allocation under a selected region that is sealed or was handed over is refused**, and the
-  refusal reaches the program (WS-RG; ADR-018); capabilities a program forged are refused with it.
-- **An attempt takes authority given back while it runs only under a view with the event** (WS-RA;
-  ADR-019): the return of a borrow and of an allocation lease, and an actor's acceptance of a unit.
-- **Comparing values is linear in their stored size and needs no native stack** (WS-EQ; ADR-001).
+**Released in 0.9.2:** allocation refused in a region sealed or handed over, forged capabilities
+refused, a transaction's view kept when authority comes back to it, and comparisons linear in the
+values' stored size. The CHANGELOG has it in short, and `git show v0.9.3:docs/roadmap.md` the slices
+one by one.
 
 **Released in 0.9.1:** cleanups that run whole, a cancellation that goes on after an error in one,
 limits that answer beside a cleanup that never ends, wakes for nothing outlasted, and six stale
@@ -80,9 +82,6 @@ The [README](../README.md) gives the status in short, a line per release.
 ## What comes next
 
 Each round starts on the administrator's word. Since D167 the JIT's slices run in D164's order.
-
-**0.9.3**, the patch release of what is above (D217): both release gates on its commit, then the
-administrator's acceptance.
 
 **0.10.0**, the changes to the Foundation that the administrator announced, and with them the
 next full §34.4 baseline (D207), about 5½ hours of a quiet machine. F-34.3-194's reference and the
