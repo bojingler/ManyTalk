@@ -102,11 +102,11 @@ RemoteDeepCopies >> afterWalk [
 	| var seen |
 	seen := nil.
 	[ self replaceStandIns.
-	seen := self deferred isNil ifFalse: [ self deferred copy ].
+	seen := self deferred isNil ifFalse: [ IdentitySet withAll: self deferred ].
 	super afterWalk.
 	self deferred notNil and: [ self deferred anySatisfy: [ :record | self isStandIn: (record at: 3) ] ] ] whileTrue: [
 		seen isNil ifFalse: [
-			deferred := self deferred reject: [ :record | seen anySatisfy: [ :each | each == record ] ] ] ]
+			deferred := self deferred reject: [ :record | seen includes: record ] ] ]
 ]
 
 { #category : #private }
