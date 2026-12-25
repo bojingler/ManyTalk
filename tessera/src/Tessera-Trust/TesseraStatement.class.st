@@ -12,7 +12,7 @@ Class {
 TesseraStatement class >> fromSigned: someBytes [
 	"The statement someBytes sign, or TesseraTrustRefused where they carry no STMT (R9.3)."
 	| record |
-	record := TesseraTrustRecords recordOfType: 44 size: 9 inSigned: someBytes.
+	record := TesseraTrustRecords recordOfType: 44 size: 9 elements: someBytes size inSigned: someBytes.
 	((record at: 7) isArray and: [ (record at: 7) size = 3 and: [ (record at: 8) isArray and: [ (record at: 8) size = 2 ] ] ])
 		ifFalse: [ ^ TesseraTrustRefused new signal: 'malformed: a statement without a subject of three or a fence of two' ].
 	^ self basicNew setSigned: someBytes; complete

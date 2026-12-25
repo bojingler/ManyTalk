@@ -14,7 +14,7 @@ Class {
 TesseraIssuerDesk class >> isRequest: someBytes [
 	"Whether someBytes, the first message on a connection, ask for a key to be certified and not for a channel: an array of four (R9.5, 'Telling the openings apart')."
 	| parts |
-	parts := [ TesseraTce decode: someBytes ] on: TesseraEncodingError do: [ :e | e return: nil ].
+	parts := TesseraTrustRecords structureOf: someBytes elements: TesseraProfile openingElements.
 	^ parts isArray and: [ parts size = 4 ]
 ]
 
@@ -86,7 +86,7 @@ TesseraIssuerDesk >> infoFor: aRequest [
 TesseraIssuerDesk >> partsOf: someBytes [
 	| parts |
 	someBytes size > TesseraProfile openingBound ifTrue: [ ^ TesseraTrustRefused new signal: 'a request over the opening bound' ].
-	parts := [ TesseraTce decode: someBytes ] on: TesseraEncodingError do: [ :e | e return: nil ].
+	parts := TesseraTrustRecords structureOf: someBytes elements: TesseraProfile openingElements.
 	(parts isArray and: [ parts size = 4 and: [ (parts at: 4) class == ByteArray ] ]) ifFalse: [ ^ TesseraTrustRefused new signal: 'malformed: not a request to certify a key' ].
 	^ parts
 ]

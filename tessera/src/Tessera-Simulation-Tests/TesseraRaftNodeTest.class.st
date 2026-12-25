@@ -534,3 +534,51 @@ TesseraRaftNodeTest >> roundsOfFurtherCopies [
 	"Of the 25 heartbeats after a checkpoint went that nobody acknowledges, those with which it goes again."
 	^ #(7 21) asArray
 ]
+
+{ #category : #'tests - rebuilding' }
+TesseraRaftNodeTest >> testARebuiltVoterVotesForNobodyBeforeItHoldsWhatItAcknowledged [
+	"§2.1 L901: node 1's entry is committed with node 2 while node 3 is away. Node 2's copy is damaged, it is rebuilt, and node 1 ends before node 2 has caught up. Node 3 never had the entry: node 2 votes for it no more than node 1 can, and stands for no election itself. Once node 1 is back, node 2 gets the entry again and votes."
+	self elect: 1.
+	down add: 3.
+	self propose: #[7 7 7] at: 1.
+	self deliverAll.
+	self assert: (nodes at: 1) commitIndex equals: 1.
+	self damageEntry: 1 of: (stores at: 2).
+	self rebuild: 2.
+	self assert: (stores at: 2) isRestoring.
+	down remove: 3; add: 1.
+	self timeout: 3.
+	self deliverAll.
+	self deny: (nodes at: 3) isLeader description: 'a leader without the committed entry'.
+	self timeout: 2.
+	self deliverAll.
+	self deny: (nodes at: 2) isLeader.
+	down remove: 1.
+	self timeout: 1.
+	self deliverAll.
+	self timeout: 1.
+	self deliverAll.
+	self deny: (stores at: 2) isRestoring.
+	self assert: ((stores at: 2) entryAt: 1) payload equals: #[7 7 7]
+]
+
+{ #category : #'tests - rebuilding' }
+TesseraRaftNodeTest >> testAnAnswerFromBeforeTheRebuildEndsNoRestoration [
+	"The leader's last index counts only where the answer names the epoch of this rebuild: one from an earlier rebuild, still under way, may name an end before entries that the voter acknowledged since."
+	| node actions |
+	self elect: 1.
+	self propose: #[1] at: 1.
+	self deliverAll.
+	self rebuild: 2.
+	node := nodes at: 2.
+	actions := OrderedCollection new.
+	node receive: { #append. node term. 1. 0. 0. #(). 0 } from: 1 at: time random: random into: actions.
+	self assert: (actions last at: 3) equals: { #restoring. node term. 2. 1 }.
+	node receive: { #restoreThrough. node term. 1. 0. 0 } from: 1 at: time random: random into: actions.
+	node receive: { #restoreThrough. node term. 3. 1. 0 } from: 3 at: time random: random into: actions.
+	node receive: { #append. node term. 1. 0. 0. #(). 0 } from: 1 at: time random: random into: actions.
+	self assert: (stores at: 2) isRestoring description: 'an answer of another epoch, or of a voter that does not lead, says nothing'.
+	node receive: { #restoreThrough. node term. 1. 1. 0 } from: 1 at: time random: random into: actions.
+	node receive: { #append. node term. 1. 0. 0. #(). 0 } from: 1 at: time random: random into: actions.
+	self deny: (stores at: 2) isRestoring
+]

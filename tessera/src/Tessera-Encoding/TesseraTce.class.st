@@ -38,8 +38,18 @@ TesseraTce class >> checkDepth: anInteger [
 { #category : #decoding }
 TesseraTce class >> decode: aByteArray [
 	"The value whose canonical bytes aByteArray is; TesseraEncodingError for anything else."
-	| reader value |
-	reader := ReadStream on: aByteArray.
+	^ self decode: aByteArray from: (ReadStream on: aByteArray)
+]
+
+{ #category : #decoding }
+TesseraTce class >> decode: aByteArray elements: aBound [
+	"The value whose canonical bytes aByteArray is, whose arrays and maps have at most aBound elements in all, a key and its value counted as two: for bytes of a sender that has proved nothing yet. TesseraEncodingError for anything else, before more than that is read."
+	^ self decode: aByteArray from: ((TesseraBoundedReader on: aByteArray) elements: aBound; yourself)
+]
+
+{ #category : #private }
+TesseraTce class >> decode: aByteArray from: reader [
+	| value |
 	value := self readFrom: reader owed: 0 depth: 1.
 	reader atEnd ifFalse: [ ^ self refuse: 'trailing bytes' ].
 	(self encode: value) = aByteArray ifFalse: [ ^ self refuse: 'not the canonical encoding of its value' ].
@@ -152,6 +162,7 @@ TesseraTce class >> readArray: aCount from: aStream owed: anotherCount depth: an
 	| array |
 	self checkDepth: anInteger.
 	aCount <= (aStream tesseraLeft - anotherCount) ifFalse: [ ^ self refuse: 'truncated' ].
+	(aStream tesseraTake: aCount) ifFalse: [ ^ self refuse: 'more elements than such a message has' ].
 	array := Array new: aCount.
 	1 to: aCount do: [ :i | array at: i put: (self readFrom: aStream owed: anotherCount + aCount - i depth: anInteger + 1) ].
 	^ array
@@ -212,6 +223,7 @@ TesseraTce class >> readMap: aCount from: aStream owed: anotherCount depth: anIn
 	| map |
 	self checkDepth: anInteger.
 	2 * aCount <= (aStream tesseraLeft - anotherCount) ifFalse: [ ^ self refuse: 'truncated' ].
+	(aStream tesseraTake: 2 * aCount) ifFalse: [ ^ self refuse: 'more elements than such a message has' ].
 	map := Dictionary new.
 	1 to: aCount do: [ :i | | key owed |
 		owed := anotherCount + (2 * (aCount - i)).

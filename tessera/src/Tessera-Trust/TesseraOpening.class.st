@@ -88,7 +88,7 @@ TesseraOpening >> partsOf: someBytes [
 	"The five elements of an opening message (R9.4)."
 	| parts |
 	someBytes size > TesseraProfile openingBound ifTrue: [ ^ TesseraTrustRefused new signal: 'an opening message over the opening bound' ].
-	parts := [ TesseraTce decode: someBytes ] on: TesseraEncodingError do: [ :e | e return: nil ].
+	parts := TesseraTrustRecords structureOf: someBytes elements: TesseraProfile openingElements.
 	(parts isArray and: [ parts size = 5 ]) ifFalse: [ ^ TesseraTrustRefused new signal: 'malformed: no opening message' ].
 	^ parts
 ]

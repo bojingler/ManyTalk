@@ -249,7 +249,7 @@ TesseraNodeLoop >> perform: someActions [
 		each first = #committed ifTrue: [ self committed: (each at: 2) ].
 		(each first = #follower or: [ each first = #stopped ]) ifTrue: [ self answerPendingWith: #lost ].
 		each first = #leader ifTrue: [ self tellHome: #led arguments: #() ].
-		(#(#leader #follower #stopped #installed) includes: each first) ifTrue: [ self note: each ] ]
+		(#(#leader #follower #stopped #installed #restored) includes: each first) ifTrue: [ self note: each ] ]
 ]
 
 { #category : #proposing }

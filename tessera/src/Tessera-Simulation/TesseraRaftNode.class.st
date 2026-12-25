@@ -1,4 +1,4 @@
-"I am one voter of a simulated replica group, Raft as TESSERA §2.1 requires it (standard Raft per group, crash and recovery failures; the TESSERA session's TM2 world design), a plain object that the world owns and steps: every message takes the simulated time, the run's seeded generator and a collection of actions, and appends to it what the world must do — { #send. peer. message } (messages are Arrays: #requestVote, #vote, #append, #appended, #snapshot, #preVote, #preVoted), { #timer. time }, { #leader. term } when I become leader, { #follower. term } when I leave leadership, { #committed. index } when my commit index advances, { #installed. cut } when my store takes a leader's checkpoints, { #stopped } when my store stops me. My term and vote live in my store (TesseraMemoryStore, or TesseraFileStore on a node), written before I answer anything that depends on them; my log is my store's entries, each kept with the term of the leader I accepted it from. I grant a vote once per term, to a candidate whose log is at least as up to date as mine (and never in a term whose vote my store could not verify, #abstain); a follower takes a leader's entries after the consistency check and truncates a conflicting suffix; a leader commits an entry of its own term once a majority holds it, and the entries before it with it, never an earlier term's by counting alone (§7.8's fault, L2993). Every answer to an append carries the checkpoints my store holds, verified as they are read (heldCopies: { home. cut. C } for each home of my group whose copy verifies, none when it holds none; TM4's slice 4b, a copy per home since TM5's slice 5a1), and as leader I keep each peer's (copies), so that a home can tell which voters hold a verified copy of its cut (holders, a pair { node. copy } for each copy held) without a message of its own; a new leader learns them with its first round of appends. My store's log may begin after a base, a prefix compacted through a cut that every home's qualifying checkpoint covers (TM4's slice 4b2): the consistency check reads the base's term (termAt:), an index below the base passes it and entries at or below it are skipped, my commit index starts at the base, and a peer whose next index lies below my base gets my store's checkpoints instead of entries, a copy for each home of my group, through the least of their cuts (sendSnapshotTo:into:, Raft's InstallSnapshot), which it installs together (install:from:at:random:into:) and answers as an append through the cut. A store that stops me (a checksum failure, §2.1) leaves me silent until it is rebuilt. As leader I append an entry only within what my store's quota leaves for it (§2.4; Appendix A), which the storage account I keep decides (TesseraStorageAccount, storageAccount; TM6's slice 6i2): a normal entry within its home's quota and within the normal high-water mark of my group's homes together, a reclamation control or a readiness entry within its own class's share, none spending another's; what is left of the quota is for my checkpoint copies (recovery and checkpoint staging). An entry there is no room for is refused before effect: TesseraLogExhausted, nothing appended. timing is { electionMin. electionMax. heartbeat. batch }, in simulated ticks: the port's values, which its profile states (Appendix A gives none).
+"I am one voter of a simulated replica group, Raft as TESSERA §2.1 requires it (standard Raft per group, crash and recovery failures; the TESSERA session's TM2 world design), a plain object that the world owns and steps: every message takes the simulated time, the run's seeded generator and a collection of actions, and appends to it what the world must do — { #send. peer. message } (messages are Arrays: #requestVote, #vote, #append, #appended, #snapshot, #preVote, #preVoted, #restoring, #restoreThrough), { #timer. time }, { #leader. term } when I become leader, { #follower. term } when I leave leadership, { #committed. index } when my commit index advances, { #installed. cut } when my store takes a leader's checkpoints, { #stopped } when my store stops me. My term and vote live in my store (TesseraMemoryStore, or TesseraFileStore on a node), written before I answer anything that depends on them; my log is my store's entries, each kept with the term of the leader I accepted it from. I grant a vote once per term, to a candidate whose log is at least as up to date as mine (and never in a term whose vote my store could not verify, #abstain); a follower takes a leader's entries after the consistency check and truncates a conflicting suffix; a leader commits an entry of its own term once a majority holds it, and the entries before it with it, never an earlier term's by counting alone (§7.8's fault, L2993). Every answer to an append carries the checkpoints my store holds, verified as they are read (heldCopies: { home. cut. C } for each home of my group whose copy verifies, none when it holds none; TM4's slice 4b, a copy per home since TM5's slice 5a1), and as leader I keep each peer's (copies), so that a home can tell which voters hold a verified copy of its cut (holders, a pair { node. copy } for each copy held) without a message of its own; a new leader learns them with its first round of appends. My store's log may begin after a base, a prefix compacted through a cut that every home's qualifying checkpoint covers (TM4's slice 4b2): the consistency check reads the base's term (termAt:), an index below the base passes it and entries at or below it are skipped, my commit index starts at the base, and a peer whose next index lies below my base gets my store's checkpoints instead of entries, a copy for each home of my group, through the least of their cuts (sendSnapshotTo:into:, Raft's InstallSnapshot), which it installs together (install:from:at:random:into:) and answers as an append through the cut. A store that stops me (a checksum failure, §2.1) leaves me silent until it is rebuilt. As leader I append an entry only within what my store's quota leaves for it (§2.4; Appendix A), which the storage account I keep decides (TesseraStorageAccount, storageAccount; TM6's slice 6i2): a normal entry within its home's quota and within the normal high-water mark of my group's homes together, a reclamation control or a readiness entry within its own class's share, none spending another's; what is left of the quota is for my checkpoint copies (recovery and checkpoint staging). An entry there is no room for is refused before effect: TesseraLogExhausted, nothing appended. timing is { electionMin. electionMax. heartbeat. batch }, in simulated ticks: the port's values, which its profile states (Appendix A gives none).
 
 Under fencing mechanism 3 (§6.4.3; TM4's slice 4f2) my owner gives me a fence (fence:), the lease holder of my incarnation (TesseraLeaseHolder; nil keeps TM2's plain Raft, for the Raft tests alone). Without a live lease I write nothing durably and report nothing: an append, a vote request or a snapshot is left unanswered, a message of a later term is ignored, a follower or candidate does not campaign, a proposal answers nil, and a leader pauses (isPaused): it sends nothing and hears nothing, as one that is cut off for a moment, and goes on in its term once it has a lease again. Where that takes the shortest election timeout it steps down in memory, so that a leased voter can be elected (leadership stays Raft's, L1710; 4f's Q3); the others, which hear no heartbeat meanwhile, stand for election no later than if it had stepped down at once. So a floor that refuses the leases of a whole lineage costs one round of lease requests and no election (§6.4.3, 'A lease whose signer is refused'; TM7's slice 7z). With one, I validate the fence after every durable write and before every report (validate): what is durable then becomes eligible — my log through its last entry, by index and term, and my term and vote — and my store records it, after the validation and never before (recordEligibility:by:, L1694). A report never names more than is eligible (L1692): an append's acknowledgment and its refusal's hint are capped at my eligible index, a vote is granted only when the eligible vote is that grant, also a repeated grant found on my disk, and as leader I count my own entries toward a quorum only through my eligible index. After a restart I start from my store's record of eligibility, nothing beyond it eligible until I validate again (L1693). Bytes written while my lease had lapsed become eligible when a later live lease validates them after they were durable (T42; 4f's Q2).
 
@@ -12,11 +12,13 @@ A path between two voters may carry one way and lose the other (TM7's slice 7m; 
 
 Such a voter does not raise its own term either (TM7's slice 7p; the vote before the vote, Ongaro's dissertation, §9.6): when its election deadline passes it asks the others whether they would vote for it in the next term (askAt:random:into:, #preVote), and campaigns once a majority would. Its term thus stays the group's while it is cut off, or while a message that takes longer than an election timeout is on its way to it; before, it refused with a later term what the leader sent it next, and the leader stepped down on reading that. The answer (support:from:into:, #preVoted) promises nothing and nothing is written for it.
 
-A checkpoint may take longer to arrive than many heartbeats, so one copy at a time is on its way to a peer (sendSnapshotTo:into:, underWay): until the peer has acknowledged it, a heartbeat to it carries nothing that it could refuse (beat:into:). It goes again where the peer has not acknowledged it for as many heartbeats as the longest election timeout has, then twice as many, up to eight times. An owner whose channels lose nothing without its knowledge tells me of each loss (isToldOfLosses:, checkpointLostTo:): then it goes again with the next heartbeat, and by the clock after eight times as long, for a peer whose store refused it. To such an owner's peers I send each entry once, too, and a heartbeat then names the last entry sent (beat:into:, mend:after:into:)."
+A checkpoint may take longer to arrive than many heartbeats, so one copy at a time is on its way to a peer (sendSnapshotTo:into:, underWay): until the peer has acknowledged it, a heartbeat to it carries nothing that it could refuse (beat:into:). It goes again where the peer has not acknowledged it for as many heartbeats as the longest election timeout has, then twice as many, up to eight times. An owner whose channels lose nothing without its knowledge tells me of each loss (isToldOfLosses:, checkpointLostTo:): then it goes again with the next heartbeat, and by the clock after eight times as long, for a peer whose store refused it. To such an owner's peers I send each entry once, too, and a heartbeat then names the last entry sent (beat:into:, mend:after:into:).
+
+A voter that was rebuilt (§2.1, L901; the store's isRestoring) keeps its term and its vote, and lacks entries that it once acknowledged: a leader counted them, and answered a caller on the strength of them. Voting for a candidate that lacks one would lose it, and so would standing for election itself. So until it holds again what it had, it votes for nobody, says yes to no question and does not campaign; it follows, takes entries and acknowledges what it holds. What it had it does not know, but it is all in its leader's log as that log stood at any moment after the rebuild: an entry it acknowledged under this leader was appended before, and one of an earlier term that was committed is in the log of every leader elected without its vote since. So it asks (#restoring, naming the epoch that its rebuild counted) and the leader answers with its last index (#restoreThrough, naming that epoch, which no message sent before the rebuild can); once an append shows that it holds the leader's log so far, in the same term, it votes again (restored:from:into:). A leader that hears the question counts nothing any more of what the peer acknowledged before."
 Class {
 	#name : #TesseraRaftNode,
 	#superclass : #IdentityObject,
-	#instVars : [ 'id', 'peers', 'group', 'store', 'incarnation', 'timing', 'role', 'commitIndex', 'votes', 'nextIndex', 'matchIndex', 'deadline', 'heartbeatDue', 'leader', 'stopped', 'copies', 'storage', 'fence', 'eligible', 'eligibleVote', 'deferred', 'unvalidated', 'outbox', 'heldFrom', 'unanswered', 'heardAt', 'pausedAt', 'supporters', 'underWay', 'told', 'mending' ],
+	#instVars : [ 'id', 'peers', 'group', 'store', 'incarnation', 'timing', 'role', 'commitIndex', 'votes', 'nextIndex', 'matchIndex', 'deadline', 'heartbeatDue', 'leader', 'stopped', 'copies', 'storage', 'fence', 'eligible', 'eligibleVote', 'deferred', 'unvalidated', 'outbox', 'heldFrom', 'unanswered', 'heardAt', 'pausedAt', 'supporters', 'underWay', 'told', 'mending', 'restoreThrough', 'restored' ],
 	#category : 'Tessera-Simulation'
 }
 
@@ -36,7 +38,8 @@ TesseraRaftNode >> accept: aMessage from: aSender at: aTime random: aRandom into
 	ok := prevIndex < store base or: [ store lastIndex >= prevIndex and: [ (store termAt: prevIndex) = (aMessage at: 5) ] ].
 	ok ifFalse: [
 		self validate.
-		^ someActions add: { #send. aSender. { #appended. term. id. false. (store lastIndex min: prevIndex - 1) min: self eligibleIndex. self heldCopies. prevIndex } } ].
+		someActions add: { #send. aSender. { #appended. term. id. false. (store lastIndex min: prevIndex - 1) min: self eligibleIndex. self heldCopies. prevIndex } }.
+		^ self restored: nil from: aSender into: someActions ].
 	entries := aMessage at: 6.
 	entries do: [ :each |
 		each index > store base ifTrue: [
@@ -50,7 +53,8 @@ TesseraRaftNode >> accept: aMessage from: aSender at: aTime random: aRandom into
 	match := prevIndex + entries size max: store base.
 	self advanceCommitTo: ((aMessage at: 7) min: match) into: someActions.
 	self validate.
-	someActions add: { #send. aSender. { #appended. term. id. true. match min: (self eligibleIndex max: store base). self heldCopies. prevIndex } }
+	someActions add: { #send. aSender. { #appended. term. id. true. match min: (self eligibleIndex max: store base). self heldCopies. prevIndex } }.
+	self restored: match from: aSender into: someActions
 ]
 
 { #category : #replication }
@@ -74,6 +78,37 @@ TesseraRaftNode >> acknowledge: aMessage from: aSender into: someActions [
 			told ifTrue: [ ^ self mend: aSender after: aMessage into: someActions ].
 			nextIndex at: aSender put: (((nextIndex at: aSender) - 1 min: (aMessage at: 5) + 1) max: 1).
 			self sendAppendTo: aSender into: someActions ]
+]
+
+{ #category : #rebuilding }
+TesseraRaftNode >> restored: anIndexOrNil from: aLeader into: someActions [
+	"After each answer to my leader, while I restore my log after a rebuild: I hold aLeader's log through anIndexOrNil, or nil where it is not known yet. Once that reaches the end that the leader named after the rebuild, in its present term, my store says that I vote again; before it named one, I ask."
+	store isRestoring ifFalse: [ ^ self ].
+	(restoreThrough isNil or: [ restoreThrough first ~= self term ]) ifTrue: [
+		restoreThrough := nil.
+		^ someActions add: { #send. aLeader. { #restoring. self term. id. store epoch } } ].
+	(anIndexOrNil notNil and: [ anIndexOrNil >= restoreThrough last ]) ifFalse: [ ^ self ].
+	store endRestoring: incarnation.
+	unvalidated := true.
+	restoreThrough := nil.
+	someActions add: { #restored. anIndexOrNil }
+]
+
+{ #category : #rebuilding }
+TesseraRaftNode >> answerRestoring: aMessage from: aSender into: someActions [
+	"As leader: where my log ends now, for a peer that was rebuilt and names the epoch of its rebuild. What it acknowledged before that is no longer on its disk, so I count nothing of it, once for each epoch."
+	(role = #leader and: [ (aMessage at: 2) = self term ]) ifFalse: [ ^ self ].
+	(restored at: aSender ifAbsent: [ nil ]) = (aMessage at: 4) ifFalse: [
+		restored at: aSender put: (aMessage at: 4).
+		matchIndex at: aSender put: 0 ].
+	someActions add: { #send. aSender. { #restoreThrough. self term. id. aMessage at: 4. store lastIndex } }
+]
+
+{ #category : #rebuilding }
+TesseraRaftNode >> takeRestoreThrough: aMessage from: aSender [
+	"My leader's answer: where its log ended after my rebuild. An answer to another epoch, of another term or of another voter than the leader I follow says nothing; the first one stands."
+	(store isRestoring and: [ restoreThrough isNil and: [ (aMessage at: 2) = self term and: [ aSender = leader and: [ (aMessage at: 4) = store epoch ] ] ] ]) ifFalse: [ ^ self ].
+	restoreThrough := { aMessage at: 2. aMessage at: 5 }
 ]
 
 { #category : #replication }
@@ -116,6 +151,7 @@ TesseraRaftNode >> becomeLeader: aTime into: someActions [
 	copies := Dictionary new.
 	underWay := Dictionary new.
 	mending := Dictionary new.
+	restored := Dictionary new.
 	self outboxAccount clearReservations.
 	peers do: [ :each |
 		nextIndex at: each put: store lastIndex + 1.
@@ -129,7 +165,7 @@ TesseraRaftNode >> becomeLeader: aTime into: someActions [
 TesseraRaftNode >> campaign: aTime random: aRandom into: someActions [
 	"A majority would vote for me (countSupport:at:random:into:): begin an election in the next term, voting for myself (persisted first, then validated under a fence, so that my own vote counts only once it is eligible). Without a live lease I do not campaign: I wait for another deadline."
 	| term |
-	self isUnleased ifTrue: [ ^ self resetDeadline: aTime random: aRandom into: someActions ].
+	(self isUnleased or: [ store isRestoring ]) ifTrue: [ ^ self resetDeadline: aTime random: aRandom into: someActions ].
 	term := self term + 1.
 	self persistTerm: term vote: id.
 	role := #candidate.
@@ -170,11 +206,11 @@ TesseraRaftNode >> crash [
 
 { #category : #elections }
 TesseraRaftNode >> grant: aMessage from: aSender at: aTime random: aRandom into: someActions [
-	"RequestVote: a vote once per term, for a candidate whose log is at least as up to date as mine. Under a fence the vote is validated after it is durable, and granted in my answer only when the eligible vote is this one — also a repeated grant found on my disk (§6.4.3, L1692)."
+	"RequestVote: a vote once per term, for a candidate whose log is at least as up to date as mine. None while I restore my log after a rebuild. Under a fence the vote is validated after it is durable, and granted in my answer only when the eligible vote is this one — also a repeated grant found on my disk (§6.4.3, L1692)."
 	| term vote granted |
 	term := self term.
 	vote := self votedFor.
-	granted := (aMessage at: 2) = term and: [ (vote isNil or: [ vote = (aMessage at: 3) ]) and: [ self isUpToDate: aMessage ] ].
+	granted := ((aMessage at: 2) = term and: [ store isRestoring not ]) and: [ (vote isNil or: [ vote = (aMessage at: 3) ]) and: [ self isUpToDate: aMessage ] ].
 	granted ifTrue: [
 		supporters := nil.
 		self persistTerm: term vote: (aMessage at: 3).
@@ -254,7 +290,9 @@ TesseraRaftNode >> receive: aMessage from: aSender at: aTime random: aRandom int
 	aMessage first = #preVoted ifTrue: [ ^ self countSupport: aMessage at: aTime random: aRandom into: someActions ].
 	aMessage first = #append ifTrue: [ ^ self accept: aMessage from: aSender at: aTime random: aRandom into: someActions ].
 	aMessage first = #appended ifTrue: [ ^ self acknowledge: aMessage from: aSender into: someActions ].
-	aMessage first = #snapshot ifTrue: [ ^ self install: aMessage from: aSender at: aTime random: aRandom into: someActions ] ]
+	aMessage first = #snapshot ifTrue: [ ^ self install: aMessage from: aSender at: aTime random: aRandom into: someActions ].
+	aMessage first = #restoring ifTrue: [ ^ self answerRestoring: aMessage from: aSender into: someActions ].
+	aMessage first = #restoreThrough ifTrue: [ ^ self takeRestoreThrough: aMessage from: aSender ] ]
 		on: TesseraLogFault do: [ :e | e return: (self stopInto: someActions) ]
 ]
 
@@ -308,6 +346,8 @@ TesseraRaftNode >> setId: anId peers: someIds group: aGroup store: aStore incarn
 	underWay := Dictionary new.
 	told := false.
 	mending := Dictionary new.
+	restoreThrough := nil.
+	restored := Dictionary new.
 	heardAt := 0.
 	pausedAt := nil.
 	fence := nil.
@@ -520,7 +560,8 @@ TesseraRaftNode >> install: aMessage from: aSender at: aTime random: aRandom int
 		someActions add: { #installed. cut }.
 		self advanceCommitTo: cut into: someActions ].
 	self validate.
-	someActions add: { #send. aSender. { #appended. term. id. true. cut min: (self eligibleIndex max: store base). self heldCopies. cut } }
+	someActions add: { #send. aSender. { #appended. term. id. true. cut min: (self eligibleIndex max: store base). self heldCopies. cut } }.
+	self restored: cut from: aSender into: someActions
 ]
 
 { #category : #fencing }
@@ -674,8 +715,8 @@ TesseraRaftNode >> storageAccount [
 
 { #category : #elections }
 TesseraRaftNode >> askAt: aTime random: aRandom into: someActions [
-	"My election deadline has passed: ask the others whether they would vote for me in the next term, before I raise mine (the vote before the vote). Without a live lease I do not ask: I wait for another deadline. Without a peer there is nobody to ask."
-	self isUnleased ifTrue: [ ^ self resetDeadline: aTime random: aRandom into: someActions ].
+	"My election deadline has passed: ask the others whether they would vote for me in the next term, before I raise mine (the vote before the vote). Without a live lease, and while I restore my log after a rebuild, I do not ask: I wait for another deadline. Without a peer there is nobody to ask."
+	(self isUnleased or: [ store isRestoring ]) ifTrue: [ ^ self resetDeadline: aTime random: aRandom into: someActions ].
 	peers isEmpty ifTrue: [ ^ self campaign: aTime random: aRandom into: someActions ].
 	leader := nil.
 	supporters := Set new.
@@ -711,5 +752,5 @@ TesseraRaftNode >> isUpToDate: aMessage [
 { #category : #elections }
 TesseraRaftNode >> support: aMessage from: aSender into: someActions [
 	"PreVote, { #preVote. the next term. id. last index. last term }: whether I, who hear no leader, would vote for aSender in a term that I am not in yet. { #preVoted. my term. id. the term asked about. yes or no }: my term, so that one that is behind learns of it. I promise nothing by it, write nothing and stay in my term, so nothing of it is to be validated."
-	someActions add: { #send. aSender. { #preVoted. self term. id. aMessage at: 2. (aMessage at: 2) > self term and: [ self isUpToDate: aMessage ] } }
+	someActions add: { #send. aSender. { #preVoted. self term. id. aMessage at: 2. ((aMessage at: 2) > self term and: [ store isRestoring not ]) and: [ self isUpToDate: aMessage ] } }
 ]

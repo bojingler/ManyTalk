@@ -70,7 +70,7 @@ TesseraTrustRecords class >> machineCredentialSuite: aSuite deployment: aDeploym
 TesseraTrustRecords class >> partsOfSigned: someBytes [
 	"The tbs and the signature of a signed object, both byte strings, or TesseraTrustRefused."
 	| parts |
-	parts := [ TesseraTce decode: someBytes ] on: TesseraEncodingError do: [ :e | e return: nil ].
+	parts := self structureOf: someBytes elements: TesseraProfile openingElements.
 	(parts isArray and: [ parts size = 2 and: [ (parts allSatisfy: [ :each | each class == ByteArray ]) ] ])
 		ifFalse: [ ^ TesseraTrustRefused new signal: 'malformed: not a signed object [tbs, signature]' ].
 	^ parts
@@ -232,9 +232,21 @@ TesseraTrustRecords class >> isAscending: someStructures [
 
 { #category : #'signed objects' }
 TesseraTrustRecords class >> recordOfType: aCode size: aCount inSigned: someBytes [
+	"recordOfType:size:elements:inSigned: for a record of a few elements (TesseraProfile openingElements)."
+	^ self recordOfType: aCode size: aCount elements: TesseraProfile openingElements inSigned: someBytes
+]
+
+{ #category : #'signed objects' }
+TesseraTrustRecords class >> structureOf: someBytes elements: aBound [
+	"What someBytes encode, or nil where they are no canonical encoding, or one of more than aBound elements: for bytes whose sender has proved nothing yet."
+	^ [ TesseraTce decode: someBytes elements: aBound ] on: TesseraEncodingError do: [ :e | e return: nil ]
+]
+
+{ #category : #'signed objects' }
+TesseraTrustRecords class >> recordOfType: aCode size: aCount elements: aBound inSigned: someBytes [
 	"The record of type aCode and of aCount elements that the signed object someBytes carries, its signature not looked at, or TesseraTrustRefused where they carry none: bytes a peer sent are refused, and never an error of the decoder (TM7's slice 7d)."
 	| record |
-	record := [ TesseraTce decode: (self partsOfSigned: someBytes) first ] on: TesseraEncodingError do: [ :e | e return: nil ].
+	record := self structureOf: (self partsOfSigned: someBytes) first elements: aBound.
 	(record isArray and: [ record size = aCount and: [ record first = aCode ] ])
 		ifFalse: [ ^ TesseraTrustRefused new signal: 'malformed: no signed record of type ' , aCode printString ].
 	^ record

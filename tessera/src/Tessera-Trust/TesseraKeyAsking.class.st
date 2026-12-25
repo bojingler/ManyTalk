@@ -48,7 +48,7 @@ TesseraKeyAsking >> messageOf: aRequest signed: aSignature [
 TesseraKeyAsking >> partsOf: someBytes [
 	| parts |
 	someBytes size > TesseraProfile openingBound ifTrue: [ ^ TesseraTrustRefused new signal: 'an answer over the opening bound' ].
-	parts := [ TesseraTce decode: someBytes ] on: TesseraEncodingError do: [ :e | e return: nil ].
+	parts := TesseraTrustRecords structureOf: someBytes elements: TesseraProfile openingElements.
 	(parts isArray and: [ parts size = 6 ]) ifFalse: [ ^ TesseraTrustRefused new signal: 'malformed: no answer to a request to certify a key' ].
 	^ parts
 ]

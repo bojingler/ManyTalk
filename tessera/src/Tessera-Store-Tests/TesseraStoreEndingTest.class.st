@@ -1,0 +1,195 @@
+"A process that ends at each point of a change of its store finds a store that opens (§2.1, §7.3): every operation of TesseraFileStore that changes more than one file is run over a TesseraEndingDisk again and again, the process ending before its first change, its second and so on, and the store opened over what is left. From the review before the merge with main, which found three points of an installation after which a voter never started again."
+Class {
+	#name : #TesseraStoreEndingTest,
+	#superclass : #TestCase,
+	#category : 'Tessera-Store-Tests'
+}
+
+{ #category : #helpers }
+TesseraStoreEndingTest >> after: aPreparation during: aChange check: aCheck [
+	"Run aChange on a store that aPreparation made ready, ending before each of its changes in turn, and value aCheck with the store opened again and whether the change came to its end."
+	| var point var done |
+	point := 0.
+	done := false.
+	[ done ] whileFalse: [ | disk store var again ended |
+		disk := TesseraEndingDisk empty.
+		store := self storeOn: disk.
+		store attach: #w.
+		aPreparation value: store.
+		disk endBefore: point.
+		ended := [ aChange value: store. true ] on: Error do: [ :e | e return: false ].
+		disk endBefore: nil.
+		again := self storeOn: disk.
+		self deny: again isStopped description: 'after ' , point printString , ' changes the store does not open: ' , (again fault ifNil: [ '' ]).
+		again attach: #x.
+		aCheck value: again value: ended.
+		again := self storeOn: disk.
+		self deny: again isStopped description: 'after ' , point printString , ' changes the store opens once, and not again'.
+		done := ended.
+		point := point + 1 ].
+	self assert: point > 1 description: 'the operation changed files'
+]
+
+{ #category : #helpers }
+TesseraStoreEndingTest >> entry: anIndex term: aTerm [
+	^ TesseraLogEntry group: #[7 7] term: aTerm index: anIndex home: 1 type: #noOp payload: (ByteArray withAll: { anIndex. anIndex. anIndex })
+]
+
+{ #category : #helpers }
+TesseraStoreEndingTest >> storeOn: aDisk [
+	^ TesseraFileStore node: 1 disk: aDisk prefix: 'raft' segmentBytes: 300 quota: 1000000
+]
+
+{ #category : #helpers }
+TesseraStoreEndingTest >> sumOf: someBytes [
+	^ (TesseraSha384 digestOf: someBytes) copyFrom: 1 to: 16
+]
+
+{ #category : #tests }
+TesseraStoreEndingTest >> testAFirstStart [
+	| var point var done |
+	point := 0.
+	done := false.
+	[ done ] whileFalse: [ | disk again |
+		disk := TesseraEndingDisk empty.
+		disk endBefore: point.
+		done := [ self storeOn: disk. true ] on: Error do: [ :e | e return: false ].
+		disk endBefore: nil.
+		again := self storeOn: disk.
+		self deny: again isStopped description: 'after ' , point printString , ' changes the store does not open: ' , (again fault ifNil: [ '' ]).
+		self assert: again termAndVote equals: { 0. nil }.
+		self deny: again isRestoring.
+		point := point + 1 ].
+	self assert: point > 1
+]
+
+{ #category : #tests }
+TesseraStoreEndingTest >> testCompacting [
+	self
+		after: [ :store |
+			1 to: 8 do: [ :i | store append: (self entry: i term: 1) by: #w ].
+			store recordEligibility: { 8. 1. 1. nil } by: #w.
+			store putCheckpoint: #[1 2 3] home: 1 cut: 6 by: #w ]
+		during: [ :store | store compactThrough: 6 by: #w ]
+		check: [ :store :ended |
+			self assert: store lastIndex equals: 8.
+			self assert: store eligibility first equals: 8 ]
+]
+
+{ #category : #tests }
+TesseraStoreEndingTest >> testInstallingASnapshotInPlaceOfAShorterLog [
+	"A voter that was away: its log ends at 4, eligible through 4, and the leader's checkpoint covers 10. What the checkpoint covers was committed, so an opened store whose log begins after 10 is eligible through 10."
+	self
+		after: [ :store |
+			1 to: 4 do: [ :i | store append: (self entry: i term: 1) by: #w ].
+			store setTerm: 2 vote: 3 by: #w.
+			store recordEligibility: { 4. 1. 2. 3 } by: #w ]
+		during: [ :store |
+			store installSnapshot: #[9 9 9] home: 1 cut: 10 term: 2 sum: (self sumOf: #[9 9 9]) by: #w.
+			store recordEligibility: { 10. 2. 2. 3 } by: #w ]
+		check: [ :store :ended |
+			self assert: (store base = 0 and: [ store lastIndex = 4 ]) | (store base = 10 and: [ store lastIndex = 10 ]).
+			self assert: store eligibility first equals: store lastIndex.
+			self assert: (store eligibility copyFrom: 3 to: 4) equals: { 2. 3 }.
+			self assert: store lastTerm equals: (store base = 10 ifTrue: [ 2 ] ifFalse: [ 1 ]) ]
+]
+
+{ #category : #tests }
+TesseraStoreEndingTest >> testInstallingASnapshotInPlaceOfAnotherLog [
+	"The voter's log goes on past the cut with entries of another leader, of a term before the cut's. The checkpoint takes the place of all of them: never does the store open with the checkpoint and those entries behind it, whose last term would have the voter vote for a candidate that lacks what the checkpoint holds."
+	self
+		after: [ :store |
+			1 to: 14 do: [ :i | store append: (self entry: i term: 1) by: #w ].
+			store recordEligibility: { 14. 1. 1. nil } by: #w ]
+		during: [ :store | store installSnapshot: #[9 9 9] home: 1 cut: 10 term: 2 sum: (self sumOf: #[9 9 9]) by: #w ]
+		check: [ :store :ended |
+			store base = 0
+				ifTrue: [
+					self deny: ended.
+					self assert: store lastIndex equals: 14 ]
+				ifFalse: [
+					self assert: { store base. store lastIndex. store lastTerm } equals: { 10. 10. 2 }.
+					self assert: store eligibility first equals: 10.
+					store append: (self entry: 11 term: 2) by: #x ] ]
+]
+
+{ #category : #tests }
+TesseraStoreEndingTest >> testInstallingASnapshotOverAnEarlierOne [
+	self
+		after: [ :store |
+			store installSnapshot: #[1 1 1] home: 1 cut: 4 term: 1 sum: (self sumOf: #[1 1 1]) by: #w.
+			store append: (self entry: 5 term: 1) by: #w.
+			store recordEligibility: { 5. 1. 0. nil } by: #w ]
+		during: [ :store | store installSnapshot: #[9 9 9] home: 1 cut: 10 term: 2 sum: (self sumOf: #[9 9 9]) by: #w ]
+		check: [ :store :ended | self assert: ({ 4. 10 } includes: store base) ]
+]
+
+{ #category : #tests }
+TesseraStoreEndingTest >> testInstallingASnapshotThatTheLogGoesOnFrom [
+	"The log holds the cut's entry: what follows it stays, with its eligibility."
+	self
+		after: [ :store |
+			1 to: 14 do: [ :i | store append: (self entry: i term: 1) by: #w ].
+			store recordEligibility: { 14. 1. 1. nil } by: #w ]
+		during: [ :store | store installSnapshot: #[9 9 9] home: 1 cut: 10 term: 1 sum: (self sumOf: #[9 9 9]) by: #w ]
+		check: [ :store :ended |
+			self assert: store lastIndex equals: 14.
+			self assert: store eligibility first equals: 14 ]
+]
+
+{ #category : #tests }
+TesseraStoreEndingTest >> testRebuilding [
+	"From the first file on that a rebuild lets go, the store says that its voter has to restore its log: at no point does it open with less than it held as if nothing were missing."
+	self
+		after: [ :store |
+			1 to: 12 do: [ :i | store append: (self entry: i term: 1) by: #w ].
+			store setTerm: 3 vote: 2 by: #w.
+			store recordEligibility: { 12. 1. 3. 2 } by: #w ]
+		during: [ :store | store rebuild ]
+		check: [ :store :ended |
+			self assert: store termAndVote equals: { 3. 2 }.
+			self assert: (store isRestoring or: [ store lastIndex = 12 and: [ ended not ] ]).
+			ended ifTrue: [
+				self assert: store lastIndex equals: 0.
+				store endRestoring: #x.
+				self deny: store isRestoring ] ]
+]
+
+{ #category : #tests }
+TesseraStoreEndingTest >> testTermAndVote [
+	self
+		after: [ :store | store append: (self entry: 1 term: 1) by: #w ]
+		during: [ :store | store setTerm: 3 vote: 2 by: #w ]
+		check: [ :store :ended | self assert: ({ { 0. nil }. { 3. 2 } } includes: store termAndVote) ]
+]
+
+{ #category : #tests }
+TesseraStoreEndingTest >> testTruncating [
+	self
+		after: [ :store |
+			1 to: 12 do: [ :i | store append: (self entry: i term: 1) by: #w ].
+			store recordEligibility: { 12. 1. 1. nil } by: #w ]
+		during: [ :store |
+			store truncateFrom: 3 by: #w.
+			store append: (self entry: 3 term: 2) by: #w ]
+		check: [ :store :ended | self assert: store eligibility first <= store lastIndex ]
+]
+
+{ #category : #tests }
+TesseraStoreEndingTest >> testAnEmptiedDirectoryIsNoFirstStart [
+	"An operator who empties a voter's directory, to have it start again, takes away what it acknowledged and voted for. It does not start then as if it had never voted (§2.1, L901), and a rebuild is refused: nobody knows its term and its vote."
+	| disk store again |
+	disk := TesseraEndingDisk empty.
+	store := self storeOn: disk.
+	store attach: #w.
+	store append: (self entry: 1 term: 1) by: #w.
+	store setTerm: 3 vote: 2 by: #w.
+	(disk list: 'raft') do: [ :each |
+		each value
+			ifTrue: [ (disk list: 'raft/' , each key) do: [ :inner | disk delete: 'raft/' , each key , '/' , inner key ] ]
+			ifFalse: [ disk delete: 'raft/' , each key ] ].
+	again := self storeOn: disk.
+	self assert: again isStopped.
+	self assert: (again fault includesSubstring: 'must not begin anew') description: again fault.
+	self should: [ again rebuild ] raise: TesseraStoreRefused
+]
