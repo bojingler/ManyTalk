@@ -234,6 +234,9 @@ pub struct Level0Issue {
     pub issued_ns: u64,
     /// The send's receiver and arguments, receiver first (C.7's rewind pushes them back).
     pub operands: Vec<Oop>,
+    /// The owner's step count at the issue (`Process.steps`), from which restricted Level 0's bound
+    /// of a live attempt counts (ADR-022 H.3 as amended).
+    pub steps: u64,
     /// The attempt's id (`Attempt.id.0` of the shell's record; 0 before the first issue).
     pub attempt: u64,
     /// The code-modification epoch at the issue (hook 8; C.5's validation).

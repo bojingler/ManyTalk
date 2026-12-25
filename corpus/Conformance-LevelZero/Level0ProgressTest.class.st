@@ -7,7 +7,9 @@ continuation helps, running an attempt no helper took itself (H.1, §27.3); and 
 one worker (the gate runs the test under manytalk test --parallel --workers 1 --level0, every
 attempt helped) answers the oracle's digest. These are the stage-7 gate's checks beside the matrix
 (K.3), no rows; the thrash workload's time against the flag off is level0_costs' thrash row (G.1,
-G.5 (iii)), not a test's. Written by WS-D8.1 as skeletons with their assertions sketched, each
+G.5 (iii)), not a test's. And a loop that observes nothing does not keep a send before it from
+signalling: a live attempt is resolved within a bound of its owner's steps (§26.3; ADR-022 H.3 as
+amended). Written by WS-D8.1 as skeletons with their assertions sketched, each
 skipping until the slices it named had merged — WS-L1.1's attempts and helping path, WS-L1.2's
 predictor and withoutLevelZeroDo:, WS-D8.2's workloads (round 2) —: all three run.
 
@@ -53,6 +55,38 @@ Level0ProgressTest class >> observeAtOnce: aCount [
 	total := 0.
 	1 to: aCount do: [ :i | total := total + (Level0Fixture sumTo: 100) ].
 	^ total
+]
+
+{ #category : #bodies }
+Level0ProgressTest class >> refusedBeforeALoopWithoutEnd [
+	"A copy past the end, which signals, before a loop that never ends, since its step is 0: the
+	handler's answer. Nothing in the loop observes the copy or is a barrier. The Array comes first,
+	the task's first allocation: a process issues an attempt only once its home region exists
+	(ADR-022 C.1 item 3)."
+	Array new: 1.
+	^ [ | var i |
+		i := 0.
+		'abc' copyFrom: 5 to: 9.
+		[ i = 5 ] whileFalse: [ i := i + 0 ].
+		i ] on: SubscriptOutOfBounds do: [ :e | e return: #refused ]
+]
+
+{ #category : #tests }
+Level0ProgressTest >> testALoopWithoutEndDoesNotKeepASendFromSignalling [
+	| before answer after |
+	"§26.3, 'if speculation prevents advancement, the runtime eventually suppresses or constrains it
+	and supplies a progress-capable path' (ADR-022 H.3 as amended; ADR-028 B.7 under broader Level
+	0): the reference execution signals at the copy and never comes to the loop. The process is a
+	task, whose loop no step budget ends. Its attempt is resolved after LEVEL0_LIVE_STEPS steps of
+	the loop, and the send signals in its place."
+	self requireLevelZero.
+	self forgetPredictions.
+	before := RuntimeDiagnostics levelZero.
+	answer := (Task execute: [ Level0ProgressTest refusedBeforeALoopWithoutEnd ]) observation value.
+	after := RuntimeDiagnostics levelZero.
+	self assert: #refused equals: answer.
+	self assert: (self delta: #rewinds from: before to: after) >= 1.
+	self assert: 0 equals: (self count: #liveAttempts in: after)
 ]
 
 { #category : #tests }

@@ -2034,7 +2034,9 @@ impl Interpreter {
     ///
     /// An error the continuation meets while attempts live rewinds to the earliest live send, which
     /// runs inline, in either form ([`level0_past_error`](Self::level0_past_error)): the error is
-    /// the process's only where the sends before it have their outcomes (§21.4, §25.4).
+    /// the process's only where the sends before it have their outcomes (§21.4, §25.4). And where a
+    /// quantum of the `Level0` mode ends with an attempt live, the bound of its life is asked
+    /// ([`level0_bound`](Self::level0_bound); §26.3), as the chain's is.
     #[inline(never)]
     fn run_level0(&mut self, heap: &mut Heap, process: &mut Process, left: &mut u32) -> Step {
         assert!(
@@ -2062,6 +2064,15 @@ impl Interpreter {
             return self.level0_past_error(heap, process, step);
         }
         let step = self.run_mode::<transactions::Level0>(heap, process, left);
+        if step == Step::Yield
+            && process
+                .level0
+                .as_ref()
+                .is_some_and(|table| table.live() != 0)
+            && let Some(bound) = self.level0_bound(heap, process)
+        {
+            return bound;
+        }
         self.level0_past_error(heap, process, step)
     }
 

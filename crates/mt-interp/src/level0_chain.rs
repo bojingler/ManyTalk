@@ -90,7 +90,8 @@ use mt_process::{
 };
 
 use crate::level0::{
-    DROPPED, LEVEL0_CHAIN_STEPS, Level0Arrival, PUBLISHED, RECOVERED, RESOLVING, REWOUND, VALIDATED,
+    DROPPED, LEVEL0_CHAIN_STEPS, LEVEL0_LIVE_STEPS, Level0Arrival, PUBLISHED, RECOVERED, RESOLVING,
+    REWOUND, VALIDATED,
 };
 use crate::runtime::rt_bytes;
 use crate::transactions::{replay_undo, tx};
@@ -1220,7 +1221,7 @@ impl Interpreter {
         // the owner's quanta' stead and the owner reaches the bound in its own).
         let give_up = at_pick_end && !self.level0_reference();
         let by_steps = (written && steps.saturating_sub(chain.chain.written) >= LEVEL0_CHAIN_STEPS)
-            || steps.saturating_sub(chain.chain.opened) >= 4 * LEVEL0_CHAIN_STEPS;
+            || steps.saturating_sub(chain.chain.opened) >= LEVEL0_LIVE_STEPS;
         if !by_steps && !(written && give_up) {
             return None;
         }

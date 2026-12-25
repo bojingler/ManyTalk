@@ -347,6 +347,13 @@ pub const LEVEL0_CHAIN_ENTRIES: usize = 4096;
 /// times as many, so that a buffered write reaches a polling peer.
 pub const LEVEL0_CHAIN_STEPS: u64 = 65_536;
 
+/// The owner's steps after which a live attempt is resolved though nothing has observed it (§26.3):
+/// under restricted Level 0 counted from the issue of the earliest one (ADR-022 H.3 as amended;
+/// `Interpreter::level0_bound`), under broader Level 0 from the opening of the chain (ADR-028 B.7;
+/// `Interpreter::level0_chain_bound`). A loop that observes nothing ends only by what a send before
+/// it does, so without the bound it would run for ever.
+pub const LEVEL0_LIVE_STEPS: u64 = 4 * LEVEL0_CHAIN_STEPS;
+
 /// The records of a worker's predictor at the least (H.2): [`PREDICTOR_WAYS`] per set, the set
 /// chosen by the class index and the selector as the method cache's entry is. Since slice WS-K82
 /// (the size audit's F3) the floor of [`crate::level0_predictor::Level0Sizes::records`], a
@@ -1375,6 +1382,7 @@ impl Interpreter {
             issue.operands.extend_from_slice(&process.stack[height..]);
             issue.method = method;
             issue.issued_ns = issued_ns;
+            issue.steps = process.steps;
             issue.attempt = id.0;
             issue.code_epoch = epoch;
             issue.class_key = key.class;
@@ -2478,6 +2486,38 @@ impl Interpreter {
         }
         for &slot in &wanted {
             self.level0_abandon(heap, &table, slot, DropCause::Cancelled);
+        }
+    }
+
+    /// The bound of a live attempt under restricted Level 0 (§26.3: "If speculation prevents
+    /// advancement, the runtime eventually suppresses or constrains it and supplies a
+    /// progress-capable path"; ADR-022 H.3 as amended), asked where a quantum of the `Level0` mode
+    /// ends with a slot live. Once the owner has run [`LEVEL0_LIVE_STEPS`] steps since the earliest
+    /// issue, every live slot is resolved as a barrier resolves it: a loop that observes nothing
+    /// would else never come to the signal, or the acceptance, of a send before it.
+    ///
+    /// Answers the step that ends the run when the process must wait: for an attempt that nobody
+    /// runs, which the executor then runs in its place, or at a checkpoint a script holds. An
+    /// attempt that runs elsewhere, or that a script holds, is not waited for: it comes to an
+    /// outcome without the owner, which goes on beside it and looks again where its next quantum
+    /// ends.
+    #[inline(never)]
+    pub(crate) fn level0_bound(&mut self, heap: &mut Heap, process: &mut Process) -> Option<Step> {
+        let table = process.level0.clone()?;
+        let earliest = table.earliest()?;
+        let issued = table.with_issue(earliest, |issue| issue.steps);
+        if process.steps.saturating_sub(issued) < LEVEL0_LIVE_STEPS {
+            return None;
+        }
+        let elsewhere =
+            |slot| matches!(table.state(slot), Level0State::Running | Level0State::Held);
+        if elsewhere(earliest) {
+            return None;
+        }
+        match self.level0_resolve(heap, process, 0) {
+            Resolution::Wait(slot) if !elsewhere(slot) => Some(self.level0_park(process, slot)),
+            Resolution::Hold(id) => Some(self.level0_park_checkpoint(process, id)),
+            Resolution::Proceed | Resolution::Rewound | Resolution::Wait(_) => None,
         }
     }
 

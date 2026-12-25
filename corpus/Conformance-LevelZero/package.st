@@ -23,7 +23,7 @@ The rows:
 The rows that are not rows (F.6, K.3), each a class: Level0OperandTest (§25.2's operand kinds, one
 test each: the operation resolves a deferred operand before its effect), Level0BarrierTest (one
 test per row of E.1's barrier table: the operation resolves the live attempts first),
-Level0ProgressTest (§26: a thrashing workload, the helping path, one worker),
+Level0ProgressTest (§26: a thrashing workload, the helping path, one worker, a loop without end),
 Level0WorkloadTest (the differential form, F.2: a seeded Level0Workload's digest under the flag
 equal to its digest inside RuntimeDiagnostics withoutLevelZeroDo:, the flagged run having
 attempted) and Level0DiagnosticsTest (§21.6, §31; N.1, N.3: the levelZero record, a Level 0

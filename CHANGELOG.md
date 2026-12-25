@@ -448,6 +448,12 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
 
 ### Fixed
 
+- **Under `--level0` a loop without end no longer hides the signal of a send before it** (§26.3;
+  ADR-022's amendment of H.3). `[ 'abc' copyFrom: 5 to: 9. [ true ] whileTrue ] on:
+  SubscriptOutOfBounds do: [ … ]` answers the handler's value without the flag, since the copy
+  signals before the loop begins. With it the copy ran ahead on a helper and the loop never asked
+  for its result, so a task that ran it never ended. Now a process asks after about 260 000 of its
+  own steps at the latest. `--level0=broad` was not affected.
 - **Under `--level0` and `--level0=broad` a process no longer ends with an error it would not meet
   without the flag** (§21.4, §25.4; ADR-022's amendment of C.8). While a send ran ahead on a helper,
   the statements after it could come to a fatal error, such as an allocation beyond every limit,
@@ -791,11 +797,6 @@ In 0.9.2 and before too:
   change journal or to a file under a sources root: if one comes while such a call hangs, every process
   stands still until the call returns. Ordinary network traffic, accepting, reading and writing, holds up
   no worker and no collection.
-- **With `--level0`, what follows a message that signals can take the program with it** (§2.6), since
-  the process goes on while that message is still pending. Under a handler for `SubscriptOutOfBounds`,
-  `'abc' copyFrom: 5 to: 9. Array new: SmallInteger maxVal` ends the process with "allocation failed",
-  with either form of the option, and `'abc' copyFrom: 5 to: 9. [ true ] whileTrue` loops for ever with
-  `--level0` alone. Without the option, the default, both reach the handler.
 
 ## [0.9.2] - 2026-12-24
 

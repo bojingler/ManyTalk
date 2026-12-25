@@ -11,8 +11,9 @@
 //! a slot freed at its acceptance and, in the measuring build `level0-stats`, the per-method
 //! attribution summing to the session's counters. An error the continuation meets while attempts
 //! live (C.8 as amended, §21.4), under both forms: the program's own stands where the inline
-//! execution meets it, one met once costs a replay. Every answer is the inline execution's: each
-//! doit runs with the flag and without it, and the two answers' `printString`s are equal. The
+//! execution meets it, one met once costs a replay. An attempt nothing observes is resolved within
+//! a bound of its owner's steps (H.3 as amended, §26.3). Every answer is the inline execution's:
+//! each doit runs with the flag and without it, and the two answers' `printString`s are equal. The
 //! image is built once per test binary.
 
 use std::path::Path;
@@ -1362,6 +1363,49 @@ fn a_large_integer_that_only_a_rewind_point_keeps_is_no_lack_of_memory() {
             Ok(7),
             "{form:?}"
         );
+    }
+}
+
+#[test]
+fn a_loop_that_observes_nothing_does_not_keep_the_send_before_it_from_signalling() {
+    // ADR-022 H.3 as amended, §26.3: the inline execution signals at `copyFrom:to:` and never comes
+    // to the loop, which ends in no execution. Nothing in the first two is a barrier or observes;
+    // the third reads an Array, which is no barrier either (E.3).
+    for body in [
+        "[ true ] whileTrue. 1",
+        "[ i = 5 ] whileFalse: [ i := i + 0 ]. i",
+        "[ (a at: 1) isNil ] whileTrue. 1",
+    ] {
+        let source = format!(
+            "| a | a := Array new: 1. [ | var i | i := 0. 'abc' copyFrom: 5 to: 9. {body} ] \
+             on: SubscriptOutOfBounds do: [ :e | e return: e index ]"
+        );
+        assert_eq!(Session::open(1, false).ending(&source, None), Ok(5));
+        for form in FORMS {
+            for seed in 1..=3 {
+                let mut s = Session::in_form(seed, form);
+                assert_eq!(s.ending(&source, None), Ok(5), "{form:?}, {seed}: {body}");
+                assert_eq!(s.count("liveAttempts"), 0, "{form:?}, {seed}: {body}");
+            }
+        }
+    }
+}
+
+#[test]
+fn the_bound_accepts_an_attempt_where_the_continuation_stands() {
+    // ADR-022 H.3 as amended, D.4: the loop runs past the bound with the send's result an operand
+    // of an expression begun before it. The attempt is accepted there, its result put in the
+    // operand's place, and the loop goes on from where it was: every round is counted once, and
+    // nothing is replayed.
+    let source = "| var n f | Array new: 1. n := 0. f := Level0Fixture slowPure: 1. \
+                  f + (n = 0 ifTrue: [ 1 to: 200000 do: [ :i | n := n + 1 ]. n ] ifFalse: [ 0 ])";
+    for form in FORMS {
+        for seed in 1..=3 {
+            let mut s = Session::in_form(seed, form);
+            assert_eq!(s.ending(source, None), Ok(200_001), "{form:?}, seed {seed}");
+            assert_eq!(s.count("accepted"), 1, "{form:?}, seed {seed}");
+            assert_eq!(s.count("rewinds"), 0, "{form:?}, seed {seed}");
+        }
     }
 }
 

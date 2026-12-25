@@ -1207,7 +1207,9 @@ candidate, "a method the predictor cannot follow is not tried".)
 after the rewind (C.7), a suppressed method runs inline, a full table runs inline (C.2), and
 attempts never preempt the continuation; §26.2's insufficient behaviours — replacement attempts,
 successors starving predecessors, one worker's retry loop — have no mechanism here: no attempt is
-ever re-issued after a drop, and the continuation is the only predecessor of its attempts.
+ever re-issued after a drop, and the continuation is the only predecessor of its attempts. A
+continuation that never observes its attempts resolves them within a bound of its steps (the
+amendment "the bound of a live attempt").
 
 **H.4 The drivers of closed children, actor turns, pools and bands, cancellation, one worker.**
 Drivers (ADR-018 G.1; ADR-021's A11.2 amendment) and helpers draw on the same idle workers — both
@@ -7775,4 +7777,43 @@ injection; one program for each thing the rewind restores (temporaries, operands
 their handlers, a cleanup's mask, later sends, a block's variable and an array's element under a
 chain); an array that only the rewind point keeps, in a heap that holds one of its size. In
 `level0.rs` itself a running attempt that is abandoned. `Conformance-LevelZero`'s `Level0ErrorTest`
+under both executors.
+
+## Amendment (H.3: the bound of a live attempt, 2026-12-24)
+
+§26.3: "If speculation prevents advancement, the runtime eventually suppresses or constrains it and
+supplies a progress-capable path." Restricted Level 0 had no such path for a continuation that
+observes nothing. An attempt was resolved at an observation, a barrier or its frame's return alone,
+and a backward jump is none of them. So in
+
+```smalltalk
+[ | var i | i := 0. 'abc' copyFrom: 5 to: 9. [ i = 5 ] whileFalse: [ i := i + 0 ]. i ]
+    on: SubscriptOutOfBounds do: [ :e | e return: #refused ]
+```
+
+the reference execution answers `#refused`, and under `--level0` the loop ran for ever: the copy had
+been dropped long since, for the signal it was to raise, and nobody asked. No step budget ends a
+task or a future. Broader Level 0 answered, since ADR-028 B.7 resolves any chain that has been open
+for four times `LEVEL0_CHAIN_STEPS`.
+
+**The rule.** Where a quantum of the `Level0` mode ends with an attempt live, and the owner has run
+`LEVEL0_LIVE_STEPS` steps since the earliest live issue (262 144, B.7's bound for any chain, now one
+constant for both), every live slot is resolved as a barrier resolves it: accepted where the
+continuation stands, or rewound. An attempt that nobody runs is helped (C.5). One that a worker runs
+or a script holds is not waited for, as it would be at a barrier: it comes to an outcome without the
+owner, and the owner looks again at the end of its next quantum. So an attempt longer than the bound
+keeps its overlap. A send that does not end holds the continuation up in the reference execution
+too.
+
+Soundness is that of any barrier: a resolution is permitted at every instruction boundary and only
+shortens speculation.
+
+**The form.** `Level0Issue::steps`, the owner's step count at the issue, and
+`Interpreter::level0_bound`, asked by `run_level0` after `run_mode` has answered `Step::Yield`. The
+cost is at a quantum's end alone: one load where no attempt lives; where one does, the eight slots'
+state words, the earliest issue's record and one comparison. Not measured.
+
+**Tests.** `mt-interp`'s `tests/level0.rs`: three loops that end in no execution, and an attempt
+accepted by the bound in the middle of an expression, both under both forms.
+`Conformance-LevelZero`'s `Level0ProgressTest >> testALoopWithoutEndDoesNotKeepASendFromSignalling`
 under both executors.
