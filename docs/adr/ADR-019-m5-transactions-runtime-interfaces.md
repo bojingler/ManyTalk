@@ -4964,8 +4964,10 @@ does (ADR-020 G.3, G.4).
   has it from its export (L.3).
 - **Forwarding.** The crossing carries the `on:do:` frame of the forwarding handler
   (`Pending::Forward`). The reconstruction is signalled at the scope's entry above a native frame that
-  names it (`NativeKind::Forwarded`), and a search for this exception that comes to the frame goes on
-  below the handler. `Interpreter::step_handler_search` looks for an open boundary between itself and
+  names it (`NativeKind::Forwarded`), and when the search of that signal comes to the frame it goes on
+  below the handler. A search that whoever received the reconstruction begins later, with `signal`,
+  passes over the frame and asks the handlers above it: its signal point lies there (§5.5.5).
+  `Interpreter::step_handler_search` looks for an open boundary between itself and
   the frame below which it searches before it asks anybody, so an exception forwarded through several
   scopes crosses them one after another.
 - **In a cleanup of an abortive exit** (ADR-003's amendment of the slice) such an operation takes the

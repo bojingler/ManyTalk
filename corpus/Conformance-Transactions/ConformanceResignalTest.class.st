@@ -187,6 +187,29 @@ ConformanceResignalTest >> testWhatWasForwardedOutOfAChild [
 ]
 
 { #category : #tests }
+ConformanceResignalTest >> testWhomASignalAgainAsksAfterAForwarding [
+	"§5.5.5: 'Its handler search begins there'. A handler leaves a child with pass or outer, under a handler
+	that it has established around the child. That one is not asked, for it does not enclose the forwarding
+	(§18.5). An outer handler receives the reconstruction, on top of all of it: its signal asks the one
+	between, and its pass does not. It is so for every exception, and as it is without the child."
+	{ ConformanceAnsweringWarning. ConformanceCleanupFailure } do: [ :class |
+		#(#pass #outer) do: [ :operation |
+			{ #signal -> #between. #pass -> #outside } do: [ :row |
+				#(#child #none) do: [ :way | | answer |
+					answer := [ Transaction atomic: [
+						[ [ class signal: 'again' ] on: class do: [ :e | | forwarding |
+							forwarding := [ self forward: e with: operation ].
+							[ way == #child ifTrue: [ Transaction atomicNested: forwarding ] ifFalse: forwarding ]
+								on: class
+								do: [ :between | between return: #between ] ] ]
+							on: class
+							do: [ :e | self forward: e with: row key ] ] ]
+						on: class
+						do: [ :e | e return: #outside ].
+					self assert: row value equals: answer ] ] ] ]
+]
+
+{ #category : #tests }
 ConformanceResignalTest >> testTheReplacementOfResignalAs [
 	"§5.5.4: resignalAs: signals its argument at the signal point of the handled exception, here in the
 	transaction, whose handler is gone by then."

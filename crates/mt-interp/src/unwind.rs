@@ -686,7 +686,9 @@ impl Interpreter {
                     exception: crossed,
                     handler,
                     pass,
-                }) if crossed == exception => process.live_index(handler).map(|i| (i, pass)),
+                }) if crossed == exception && !process.searched_between(i, index, exception) => {
+                    process.live_index(handler).map(|i| (i, pass))
+                }
                 _ => None,
             };
             // §18.5: a handler that has entered a transaction or a layer forwards the exception
