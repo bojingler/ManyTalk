@@ -1,8 +1,9 @@
 "The rows of §34.3 on how an offer ends without an answer, or with one that comes too late (§19.12.8 to
 §19.12.11; ADR-041 I.3, I.4, J.3): the child is cancelled (F-34.3-684, F-34.3-687, F-34.3-738,
 F-34.3-739), a supervised collection is left through a handler (F-34.3-685, F-34.3-686, F-34.3-736),
-the channel closes (F-34.3-737, F-34.3-740). Then what an offer has to do with transactions
-(F-34.3-749, F-34.3-750), and that an answered re-execution is a new one (F-34.3-751).
+the channel closes (F-34.3-737, F-34.3-740). Then the default action, which runs once and before the
+offer, what an offer has to do with transactions (F-34.3-749, F-34.3-750), and that an answered
+re-execution is a new one (F-34.3-751).
 
 Where an offer waits decides how a cancellation ends it. askIn: of ConformanceOfferTest waits outside every
 cleanup block, and the offer is withdrawn. cleanUpAskingIn: waits inside one, where no request is
@@ -578,6 +579,98 @@ ConformanceOfferEndingTest >> testAFailureOfTheBodyWithdrawsTheOffer [
 	self assert: 'the body' equals: failure cause messageText.
 	self assert: failure failures isEmpty.
 	self assert: #(#asked #unwound) asArray equals: (self entriesOf: log)
+]
+
+{ #category : #'tests - closing' }
+ConformanceOfferEndingTest >> testAFailureOfTheBodyAbandonsTheOfferOfACleanupBlock [
+	"§19.12.10, §8.4: no request is delivered inside a cleanup block. The child waits there when the body
+	fails, so its offer is abandoned and not withdrawn, and the child fails beside the body."
+	| log failure |
+	log := self newLog.
+	failure := [ TaskScope run: [ :scope |
+			scope forkSupervised: [
+				Processor activeProcess name: 'cleaning737'.
+				ConformanceOfferEndingTest cleanUpAskingIn: log ].
+			ConformanceOfferEndingTest waitForOfferOf: 'cleaning737'.
+			Error signal: 'the body' ] ]
+		on: ScopeFailure
+		do: [ :e | e return: e ].
+	self assert: 'the body' equals: failure cause messageText.
+	self assert: { 'cleanup' } equals: (failure failures collect: [ :each | each messageText ]) asArray.
+	self assert: #abandoned equals: failure failures first lapsedOffer disposition.
+	self assert: #(#asked #inner #outer) asArray equals: (self entriesOf: log)
+]
+
+{ #category : #fixtures }
+ConformanceOfferEndingTest class >> failIn: aLog [
+	"A failure whose default action says #default in aLog, with #skip on offer."
+	^ [ (ConformanceCountedFailure log: aLog) signal: 'counted' ]
+		withRestart: #skip offering: #() do: [ #skipped ]
+]
+
+{ #category : #'tests - the default action' }
+ConformanceOfferEndingTest >> testTheDefaultActionRunsOnceAndBeforeTheOffer [
+	"§5.5.5, §19.12.4, §19.12.10: in a process the default action comes first, and the offer arises where it
+	would end the process. It does not run again when the offer is declined, when it is abandoned in a
+	cleanup block, or when the scope's body returns. An answer comes after it too, a plan's as well."
+	| after |
+	after := [ :aCase | | log |
+		log := self newLog.
+		aCase value: log.
+		self assert: #(#default) asArray equals: (self entriesOf: log) ].
+	after value: [ :log | | task offer |
+		task := Task executeSupervised: [ ConformanceOfferEndingTest failIn: log ].
+		offer := task awaitOutcomeOrOffer.
+		self assert: #(#default) asArray equals: (self entriesOf: log).
+		offer decline.
+		self assert: #declined equals: (self lapsedOfferOf: task awaitOutcome) disposition ].
+	after value: [ :log | | task |
+		task := Task executeSupervised: [ [ #body ] ensure: [ ConformanceOfferEndingTest failIn: log ] ].
+		self assert: (task awaitOutcomeOrOffer isKindOf: LiveOffer).
+		task cancel.
+		self assert: #abandoned equals: (self lapsedOfferOf: task awaitOutcome) disposition ].
+	after value: [ :log |
+		self
+			assert: #abandoned
+			equals: ([ TaskScope run: [ :scope |
+					scope forkSupervised: [
+						Processor activeProcess name: 'counted737'.
+						ConformanceOfferEndingTest failIn: log ].
+					ConformanceOfferEndingTest waitForOfferOf: 'counted737' ] ]
+				on: ScopeFailure
+				do: [ :e | e return: e failures first lapsedOffer disposition ]) ].
+	after value: [ :log | | task |
+		task := Task executeSupervised: [ ConformanceOfferEndingTest failIn: log ].
+		task awaitOutcomeOrOffer answer: #skip.
+		self assert: #skipped equals: task value ].
+	after value: [ :log |
+		self
+			assert: #skipped
+			equals: ([ ConformanceOfferEndingTest failIn: log ]
+				futureAnswering: (AnswerPlan on: Error choose: #skip with: #())) value ].
+	self assert: 5 equals: (RuntimeDiagnostics checkpointTrace count: [ :each | each == #defaultRan ])
+]
+
+{ #category : #'tests - the default action' }
+ConformanceOfferEndingTest >> testAnErrorCrossesATransactionWithoutItsDefaultAction [
+	"§18.1, §19.12.4: an Error that no handler takes inside a transaction or a closed child leaves it, and its
+	default action does not run there, with a plan or without. The signal would have its value, and it would
+	arrive at a checkpoint, which no abort takes back."
+	#(#transaction #child) do: [ :way |
+		{ nil. AnswerPlan on: Error choose: #skip with: #() } do: [ :plan | | body result |
+			body := [ [ (ConformanceCountedFailure log: nil) signal: 'counted' ]
+				withRestart: #skip offering: #() do: [ #skipped ] ].
+			result := [ way == #child
+					ifTrue: [ Transaction atomic: [ plan isNil
+						ifTrue: [ Transaction atomicNested: body ]
+						ifFalse: [ Transaction atomicNested: body answering: plan ] ] ]
+					ifFalse: [ plan isNil
+						ifTrue: [ Transaction atomic: body ]
+						ifFalse: [ Transaction atomic: body answering: plan ] ] ]
+				on: ConformanceCountedFailure
+				do: [ :e | e return: #crossed ].
+			self assert: (plan isNil ifTrue: [ #crossed ] ifFalse: [ #skipped ]) equals: result ] ].
+	self assert: 0 equals: (RuntimeDiagnostics checkpointTrace count: [ :each | each == #defaultRan ])
 ]
 
 { #category : #'tests - closing' }

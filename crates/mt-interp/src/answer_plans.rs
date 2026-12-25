@@ -405,7 +405,7 @@ impl Interpreter {
         exception: Oop,
         governed: usize,
     ) -> Option<Step> {
-        let applied = (self.offered_restarts(heap, process, exception, Some(governed)))
+        let applied = (self.offered_restarts(heap, process, exception, Some(governed), true))
             .and_then(|offered| self.apply_plan(heap, process, exception, governed, &offered));
         applied.unwrap_or_else(|error| Some(Step::Error(error)))
     }

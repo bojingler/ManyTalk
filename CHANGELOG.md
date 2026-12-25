@@ -78,13 +78,14 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
   restart runs where the exception was signalled: `lines parallelCollect: [ :line | [ parser parse: line ]
   withRestart: #skip offering: #() do: [ nil ] ] answering: (AnswerPlan on: ParseError choose: #skip with:
   #() times: 100)` answers `nil` for the lines that do not parse, and no other invocation is cancelled. A
-  transaction goes on in the same way instead of being rolled back. The matching runs none of the
-  program's code. Without an applicable entry everything is as before. A plan is asked for a signal raised
-  in its block, and `pass` raises none: of an exception that a handler passes out of an `atomicNested:`
-  child it is asked if the exception was signalled in the block, and not if the handler has only entered
-  the block with it. `failure lapsedOffer planChoosing:
-  #skip` makes a plan for executing the operation again. Four examples of §33.6 show it (E-33.6-32, -34,
-  -35, -56), each with a page in `docs/programming-model/`: failed callbacks of a collection completed, a
+  transaction goes on in the same way instead of being rolled back. An entry finds every restart on
+  offer, also one that the description of the offer leaves out because there are more than 32. The
+  matching runs none of the program's code. Without an applicable entry everything is as before. A plan
+  is asked for a signal raised in its block, and `pass` raises none: of an exception that a handler
+  passes out of an `atomicNested:` child it is asked if the exception was signalled in the block, and
+  not if the handler has only entered the block with it. `failure lapsedOffer planChoosing: #skip` makes
+  a plan for executing the operation again. Four examples of §33.6 show it (E-33.6-32, -34, -35, -56),
+  each with a page in `docs/programming-model/`: failed callbacks of a collection completed, a
   transaction kept, a transaction executed again with an answer, and `outer` beside `pass` under a plan.
 - **A failure tells what was on offer: `lapsedOffer`** (§19.12.3, §19.12.11; ADR-041 H;
   `docs/programming-model/37-hidden-offer.md`, `38-withheld-ledger.md`). When an exception leaves a

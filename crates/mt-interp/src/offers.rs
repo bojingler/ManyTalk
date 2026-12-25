@@ -14,6 +14,10 @@
 //! restart, `#resume`, comes before all. It is offered when the escape schema of the exception's
 //! class declares a resumption kind; when it is not, it hides the name.
 //!
+//! **The limit is the description's** ([`RESTART_LIMIT`]): it lists the innermost, and whoever chooses
+//! from it chooses among these. An answer plan names a restart without having seen a description, so
+//! where one governs the block it finds every restart on offer.
+//!
 //! **What the runtime knows of resumability.** Nothing is sent to the exception here (§19.12.3). A
 //! reconstruction cannot be resumed. For any other exception the runtime reads the method
 //! `isResumable` of its exact class: one that does nothing but answer `true` or `false` tells. The
@@ -42,7 +46,7 @@ use crate::runtime::{rt_bytes, rt_set_slot, rt_slot};
 use crate::unwind::{RESTART_DECLARATION, RESTART_NAME, RESTART_REPORT};
 use crate::{Interpreter, Step, VmError};
 
-/// The most restarts one offer lists; the outermost are left out, and the description says so
+/// The most restarts the description of an offer lists; the outermost are left out, and it says so
 /// (§19.12.3, §19.11.9).
 pub const RESTART_LIMIT: usize = 32;
 
@@ -64,14 +68,17 @@ pub(crate) struct Offered {
     pub(crate) frames: Vec<usize>,
     /// `offered_restart::LENGTH` oops for each restart.
     pub(crate) rows: Vec<Oop>,
-    /// Whether there were more than [`RESTART_LIMIT`].
-    pub(crate) cut: bool,
 }
 
 impl Offered {
     fn add(&mut self, frame: usize, row: [Oop; offered_restart::LENGTH]) {
         self.frames.push(frame);
         self.rows.extend(row);
+    }
+
+    /// Whether there are more than a description lists.
+    fn is_cut(&self) -> bool {
+        self.frames.len() > RESTART_LIMIT
     }
 }
 
@@ -94,13 +101,14 @@ impl Interpreter {
             return Ok(exception.into());
         }
         let base = (process.frames.iter()).rposition(|f| f.marker == Marker::AbortBoundary);
-        let offered =
-            (self.offered_restarts(heap, process, exception, base)).map_err(Step::Error)?;
+        let governing = answer_plans::governing(process, base);
+        let offered = (self.offered_restarts(heap, process, exception, base, governing.is_some()))
+            .map_err(Step::Error)?;
         if offered.frames.is_empty() {
             return Ok(exception.into());
         }
         // The first step: the answer plan that governs the block (§19.12.6).
-        if let Some(governed) = answer_plans::governing(process, base)
+        if let Some(governed) = governing
             && let Some(step) = (self.apply_plan(heap, process, exception, governed, &offered))
                 .map_err(Step::Error)?
         {
@@ -115,43 +123,41 @@ impl Interpreter {
 
     /// The restarts that the governed block above the frame `base` — the body of the process without
     /// one — offers for the signal `exception` is in. None when that signal was raised outside the
-    /// block, as one that `pass` forwards may have been.
+    /// block, as one that `pass` forwards may have been. All of them where a plan is to choose
+    /// (`for_plan`); else no more than a description needs, which is one beyond its limit.
     pub(crate) fn offered_restarts(
         &self,
         heap: &Heap,
         process: &Process,
         exception: Oop,
         base: Option<usize>,
+        for_plan: bool,
     ) -> Result<Offered, VmError> {
         let mut offered = Offered::default();
         let within = |index: &usize| base.is_none_or(|base| *index > base);
         let Some(signal) = process.signal_of(exception).filter(within) else {
             return Ok(offered);
         };
-        let mut names = Vec::new();
+        // The names seen, by their words: a plan's walk may see many.
+        let mut names = std::collections::HashSet::new();
         if let Some((name, kind)) = self.standard_restart(heap, exception)? {
-            names.push(name);
+            names.insert(name.raw());
             if let Some(kind) = kind {
                 offered.add(signal, [name, self.nil, kind, self.true_object]);
             }
         }
         for index in process.restarts_below(signal).map(|(index, _)| index) {
-            if !within(&index) {
+            if !within(&index) || (offered.is_cut() && !for_plan) {
                 break;
             }
             let slot = |i| self.read_temp(heap, process, index, i);
             let name = slot(RESTART_NAME)?;
-            if names.contains(&name) {
+            if !names.insert(name.raw()) {
                 continue;
             }
-            names.push(name);
             let declaration = slot(RESTART_DECLARATION)?;
             if declaration == self.nil {
                 continue;
-            }
-            if offered.frames.len() == RESTART_LIMIT {
-                offered.cut = true;
-                break;
             }
             let row = [name, slot(RESTART_REPORT)?, declaration, self.false_object];
             offered.add(index, row);
@@ -224,7 +230,8 @@ impl Interpreter {
         Ok((kind != self.nil).then_some(kind))
     }
 
-    /// `exception` with the record of `offered`, or with `true` where that cannot be allocated.
+    /// `exception` with the record of `offered`, of the innermost [`RESTART_LIMIT`] where there are
+    /// more, or with `true` where that cannot be allocated.
     fn record_offer(
         &mut self,
         heap: &mut Heap,
@@ -233,9 +240,10 @@ impl Interpreter {
         offered: Offered,
     ) -> Result<Failed, VmError> {
         let mark = self.scratch.len();
-        let cut = self.boolean(offered.cut);
+        let cut = self.boolean(offered.is_cut());
         self.scratch.extend([exception, cut]);
-        self.scratch.extend(offered.rows);
+        let listed = RESTART_LIMIT * offered_restart::LENGTH;
+        self.scratch.extend(offered.rows.into_iter().take(listed));
         let len = self.scratch.len() - mark - 1;
         let record = self.alloc_record(heap, process, len);
         let exception = self.scratch[mark];

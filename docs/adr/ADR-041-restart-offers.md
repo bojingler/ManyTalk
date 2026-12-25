@@ -70,14 +70,20 @@ offer, the lapse. It is called at three places:
 
 ### B. The offered restarts
 
-One walk computes them for every use: the plan, the description, the check of an answer.
+One walk computes them for every use: the plan, the description and through it the check of an answer.
 
 1. From the signal's frame, innermost first, over the live `Marker::Restart` frames (ADR-040 C).
 2. The first frame of each name stands for the name; later ones are dropped.
 3. Of those, the ones with a declaration whose frame lies above the block's base are offered.
 
-At most 32 are offered; the outermost are cut and the description says so. A plan sees the same
-list.
+A description lists at most 32; the outermost are cut and it says so. The limit is the description's
+alone (question 5):
+
+- **A plan finds every offered restart.** It names one without having seen a description, so where a
+  plan governs the block the walk goes on to the block's base. Without one it ends with the first
+  restart that is cut.
+- **Whoever chooses from the description chooses among those it lists**: the supervising process, whose
+  answer with another name is `InvalidAnswer`, and `planChoosing:`.
 
 > **The binding needs no state.** Between the offer point and the answer nothing unwinds. An answer
 > is stored as the number of the entry in the list, and the same walk finds the same establishment.
@@ -863,8 +869,9 @@ administrator as proposed wording, and the text stays as it is until they decide
    same section says that one whose default action continues reaches none. *Settled:* the second:
    the plan is not asked, as at an abort boundary (§18.1). One that `pass` or `outer` forwards is asked
    in both places; one that a handler signals again with `signal` in neither.
-5. **§19.12.3, more restarts than the limit.** *Settled:* what the description does not
-   list is not on offer, for a plan either. The limit is 32, innermost first, and the cut is marked.
+5. **§19.12.3, more restarts than the limit.** *Settled* by the administrator on 2026-12-25: the limit
+   shortens the description alone. It lists the 32 innermost and marks the cut; a plan still finds a
+   restart that was cut. Until then a plan saw the shortened list.
 6. **§19.12.12, the error of a supervised transfer producer with a foreign receiver.** The text
    names none. *Settled:* `InvalidArgument`.
 7. **§19.12.11, answering a description of an offer that is still pending**, taken from a live

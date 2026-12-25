@@ -28,7 +28,8 @@ Three classes cover live restart offers (§19.12.8 to §19.12.12; ADR-041 I, J),
 collections and of futures and tasks alike. ConformanceOfferTest: a supervised child waits at its signal,
 what its offer shows and to whom, what an answer may be, what the supervising process's handler does.
 ConformanceOfferEndingTest: how an offer ends without an answer. ConformanceOfferWakeTest: that no wake of
-the two waits is lost. ConformanceOfferFailure is the error class that the first two signal.
+the two waits is lost. ConformanceOfferFailure is the error class that the first two signal, and
+ConformanceCountedFailure one that tells how often its default action runs.
 
 Two more cover what hands a unit of storage over (§11.9.8, §19.12.12; ADR-041 K).
 ConformanceTransferOfferTest: a callback of parallelCollectTransfer: offers under the collection's

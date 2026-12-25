@@ -348,7 +348,8 @@ See: ADR-011 C.3–C.4; WS-F2.
   default action gives up, and where the handler search meets an abort boundary, no frame has gone yet.
   `Interpreter::offer_point` walks the restarts that the signal sees, up to the base of the block that the
   failure is about to leave, and records those that were declared for the outside: the innermost of each
-  name, at most 32. `#resume` comes first when the class's `isResumable` answers a constant `true` and
+  name, at most 32. An answer plan that governs the block is asked before that, and finds the others
+  too. `#resume` comes first when the class's `isResumable` answers a constant `true` and
   its escape schema names a kind of value; no method is evaluated. The record goes with the exception
   (`mt_process::Failed`) to the encoder. Without such a restart nothing is allocated.
 - **Fatal ends.** A process no host admitted that ends in a fatal VM error has it reported on the

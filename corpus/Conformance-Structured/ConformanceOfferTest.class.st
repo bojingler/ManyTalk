@@ -525,6 +525,42 @@ ConformanceOfferTest >> testAPendingOfferShowsTheSummaryOnly [
 ]
 
 { #category : #'tests - answers' }
+ConformanceOfferTest >> testTheDescriptionOfAPendingOfferIsNotAnswered [
+	"§19.12.11: a description is never the answer endpoint, that of a pending offer neither. The offer has
+	not lapsed, so the error does not say so but names who takes the answer. The offer stays pending."
+	| log future offer |
+	log := self newLog.
+	future := [ ConformanceOfferTest askIn: log ] futureSupervised.
+	offer := future awaitOutcomeOrOffer.
+	{ [ offer description answer: #skip ].
+		[ offer description answer: #useValue with: 1 ].
+		[ offer description answer: #useValue withArguments: { 1 } ].
+		[ offer description decline ] } do: [ :each | | text |
+			text := [ each value. 'no error' ] on: OfferStateError do: [ :e | e return: e messageText ].
+			self assert: (text includesSubstring: 'LiveOffer').
+			self deny: (text includesSubstring: 'lapse').
+			self deny: (text includesSubstring: 'ended').
+			self assert: future isPending ].
+	offer answer: #skip.
+	self assert: #skipped equals: future value
+]
+
+{ #category : #'tests - answers' }
+ConformanceOfferTest >> testTheSupervisingProcessChoosesFromTheDescription [
+	"§19.12.3, §19.12.9: of 40 restarts the description lists the 32 innermost, and an answer names one of
+	these. Another name is InvalidAnswer, though a plan would find it, and the offer stays pending."
+	| future offer |
+	future := [ ConformanceAnswerPlanTest beneath: 40 evaluate: [ Error signal: 'no entry' ] ] futureSupervised.
+	offer := future awaitOutcomeOrOffer.
+	self assert: 32 equals: offer description restarts size.
+	self assert: offer description isTruncated.
+	self assert: #InvalidAnswer equals: (ConformanceStructuredCase faultOf: [ offer answer: #r8 ]).
+	self assert: future isPending.
+	offer answer: #r9.
+	self assert: #r9 equals: future value
+]
+
+{ #category : #'tests - answers' }
 ConformanceOfferTest >> testAConditionKeptBeyondItsHandlerTakesNoAnswer [
 	"§19.12.9: 'Answering or declining through the offer condition also resumes the condition', and a signal
 	that has ended cannot be resumed (§5.5.6): CannotReturn before any effect. The offer is delivered again,

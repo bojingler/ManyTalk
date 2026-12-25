@@ -479,6 +479,54 @@ ConformanceAnswerPlanTest >> testAnEntryAppliesWhereItsAnswerFits [
 			, (AnswerPlan on: ZeroDivide choose: #use with: { 1. 'one' })) asArray
 ]
 
+{ #category : #fixtures }
+ConformanceAnswerPlanTest class >> beneath: anInteger evaluate: aBlock [
+	"The value of aBlock beneath anInteger restarts on offer, #r1 the outermost. Each answers its name."
+	| var body |
+	body := aBlock.
+	anInteger to: 1 by: -1 do: [ :i | | inner name |
+		inner := body.
+		name := ('r' , i printString) asSymbol.
+		body := [ inner withRestart: name offering: #() do: [ name ] ] ].
+	^ body value
+]
+
+{ #category : #'tests - application' }
+ConformanceAnswerPlanTest >> testAPlanFindsARestartThatTheDescriptionLeavesOut [
+	"§19.12.3, §19.12.6: the limit on the number of restarts shortens the description alone. An entry names
+	the outermost of 40. The rules of shadowing hold beyond the limit as before it: a local restart hides an
+	offered one of its name further out, and of two on offer the inner one runs. Where no entry applies the
+	description lists the 32 innermost, as without a plan."
+	| choosing |
+	choosing := [ :aName | AnswerPlan on: ZeroDivide choose: aName with: #() ].
+	#(#r1 #r40) do: [ :name |
+		self
+			assert: name
+			equals: (self resultOf: ([ ConformanceAnswerPlanTest beneath: 40 evaluate: [ ZeroDivide signal ] ]
+				futureAnswering: (choosing value: name))) ].
+	self
+		assert: #unanswered
+		equals: (self resultOf: ([
+			[ [ ConformanceAnswerPlanTest beneath: 40 evaluate: [ ZeroDivide signal ] ]
+				withRestart: #use do: [ #local ] ]
+					withRestart: #use offering: #() do: [ #offered ] ] futureAnswering: (choosing value: #use))).
+	self
+		assert: #inner
+		equals: (self resultOf: ([
+			[ [ ConformanceAnswerPlanTest beneath: 40 evaluate: [ ZeroDivide signal ] ]
+				withRestart: #use offering: #() do: [ #inner ] ]
+					withRestart: #use offering: #() do: [ #outer ] ] futureAnswering: (choosing value: #use))).
+	{ [ ConformanceAnswerPlanTest beneath: 40 evaluate: [ ZeroDivide signal ] ] future.
+		[ ConformanceAnswerPlanTest beneath: 40 evaluate: [ ZeroDivide signal ] ]
+			futureAnswering: (choosing value: #other) } do: [ :future | | offer |
+				offer := future awaitOutcome failureDescription lapsedOffer.
+				self assert: offer isTruncated.
+				self assert: 32 equals: offer restarts size.
+				self
+					assert: { true. true. false. false }
+					equals: (#(#r40 #r9 #r8 #r1) asArray collect: [ :each | offer includes: each ]) ]
+]
+
 { #category : #'tests - application' }
 ConformanceAnswerPlanTest >> testHandlersInsideComeFirst [
 	<conforms: 'F-34.3-724'>

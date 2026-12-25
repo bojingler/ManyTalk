@@ -6,9 +6,10 @@ exceptions that an entry selects, the restart to choose and its arguments.
 An operation that is given me asks me when an exception has found no handler in the block that I
 govern. The first of my entries that selects the exception, names a restart on offer
 (withRestart:offering:do:), brings the arguments its declaration asks for and is not used up is applied:
-the restart runs at the signal point, and the block goes on. Otherwise the exception leaves the block as
-it does without me. Entries are tried in their order, plan , otherPlan puts them one after another, and
-none goes before another for being more specific.
+the restart runs at the signal point, and the block goes on. An offer's description lists 32 restarts at
+most; I find every one on offer. Otherwise the exception leaves the block as it does without me. Entries
+are tried in their order, plan , otherPlan puts them one after another, and none goes before another for
+being more specific.
 
 An entry selects as a handler does, or less. on: takes an exception class, which selects its subclasses
 too, those defined later included, or a set (ParseError, ZeroDivide). onExactly: selects one class

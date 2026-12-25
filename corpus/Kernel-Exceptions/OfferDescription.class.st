@@ -13,7 +13,9 @@ belong together. isTruncated says that there were more restarts than I list, or 
 What an exception may do is part of what it offers: a signal that can be resumed offers #resume, first
 of all, when the escape schema of its class names the kind of the value (#resumption) and the class
 answers isResumable with a plain true. Neither is evaluated: nothing of the program runs while I am
-made. I hold at most 32 restarts, with reports of the length that a failure's texts may have.
+made. I hold the 32 innermost restarts at most, with reports of the length that a failure's texts may
+have. Whoever chooses from me chooses among these; an AnswerPlan that governs the block finds the others
+too.
 
 Only the runtime makes me. I am a read-only identity object. An object of my class that basicNew
 made describes no offer, whatever it holds: it prints as any object, and whoever answers it or asks it

@@ -125,6 +125,32 @@ ConformanceAnsweredTransactionTest >> testAnInScopeRestartLetsTheTransactionComm
 ]
 
 { #category : #'tests - the boundary' }
+ConformanceAnsweredTransactionTest >> testAPlanFindsARestartThatTheDescriptionLeavesOut [
+	"§19.12.3, §19.12.6, §19.12.7: as for a child's plan, at both boundaries and around a flattened block.
+	The transaction goes on and commits. The search ends at the edge of the block that the plan governs:
+	#around, beyond the 40 restarts inside, was established directly outside that block, for a child and a
+	flattened block in the transaction around them, and is not on offer."
+	#(#transaction #child #flattened) do: [ :way | | enter cell |
+		cell := SharedStorage size: 1 initial: nil.
+		enter := [ :aName | | plan body block |
+			plan := AnswerPlan on: ZeroDivide choose: aName with: #().
+			body := [ | chosen |
+				chosen := ConformanceAnswerPlanTest beneath: 40 evaluate: [ ZeroDivide signal ].
+				cell at: 1 put: chosen.
+				chosen ].
+			block := [ [ self enter: body by: plan in: way ]
+				withRestart: #around offering: #() do: [ #around ] ].
+			way == #transaction ifTrue: [ block value ] ifFalse: [ Transaction atomic: block ] ].
+		self assert: #r1 equals: (enter value: #r1).
+		self assert: #r1 equals: (cell at: 1).
+		cell at: 1 put: #untouched.
+		self
+			assert: #left
+			equals: ([ enter value: #around ] on: ZeroDivide do: [ :e | e return: #left ]).
+		self assert: #untouched equals: (cell at: 1) ]
+]
+
+{ #category : #'tests - the boundary' }
 ConformanceAnsweredTransactionTest >> testAPlanWithoutAnApplicableEntryChangesNothing [
 	<conforms: 'F-34.3-727'>
 	"§19.12.7: 'Otherwise the crossing proceeds under §18.2, and the reconstructed failure retains the
