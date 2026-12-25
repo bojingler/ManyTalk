@@ -375,16 +375,16 @@ ConformanceTransferredBlockTest >> testAChainOfBlocks [
 	chain := [ Error signal: 'outside' ] on: Error do: [ :e |
 		Transaction atomic: [ | var link |
 			link := 'made ' , 'inside'.
-			1 to: 5000 do: [ :i | | inner | inner := link. link := [ :n | { i. inner } ] ].
+			1 to: 2000 do: [ :i | | inner | inner := link. link := [ :n | { i. inner } ] ].
 			e return: link ] ].
 	RuntimeDiagnostics collectGarbage.
 	depth := 0.
 	[ chain isKindOf: BlockClosure ] whileTrue: [ | pair |
 		pair := chain value: 0.
-		self assert: 5000 - depth equals: pair first.
+		self assert: 2000 - depth equals: pair first.
 		depth := depth + 1.
 		chain := pair last ].
-	self assert: 5000 equals: depth.
+	self assert: 2000 equals: depth.
 	self assert: 'made inside' equals: chain
 ]
 

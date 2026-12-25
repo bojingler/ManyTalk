@@ -2,6 +2,7 @@
 
 **Modules:** `crates/mt-tx` · `crates/mt-interp/src/transactions.rs` ·
 `crates/mt-interp/src/families.rs` · `crates/mt-interp/src/local_grants.rs` ·
+`crates/mt-interp/src/non_resumable.rs` ·
 `crates/mt-process/src/attempt.rs` · `crates/mt-process/src/family.rs` ·
 `crates/mt-authority/src/tm.rs` · `crates/mt-authority/src/orecs.rs` ·
 `crates/mt-authority/src/shared.rs` · `crates/mt-authority/src/grants/access_queues.rs` ·
@@ -618,13 +619,17 @@ The export is three pieces (ADR-019 L.3–L.7; WS-X1.1):
   encoder makes the description it carries again for the new recipient (`children::carried_description`),
   and the arming takes the tag and the origin from it.
 
-**Non-resumable records.** The non-resumable record keeps two weak tables, one per `NonResumable`
-kind. A typed reconstruction at a boundary takes an entry of the boundary kind, while a
-`TransactionFailure` is of that kind by its class, so the reservations take none and the delivery
-under exhaustion allocates nothing. `exceptionResume` dispatches on the kind
-(`TransactionBoundaryError` or `ProtectedSemanticsError`) and, by arity, serves
-`Exception >> resume:`'s check before `isResumable`. `isResumable` of the kernel's classes answers
-false for such an exception, by the primitive `exceptionIsResumable`.
+**Non-resumable records** (`mt_interp::non_resumable`). The non-resumable record keeps two weak
+tables, one per `NonResumable` kind, hashed by identity. Every signal asks them, so a question
+takes no lock and looks at two or three places on average, however many reconstructions live or
+have died since the last collection (ADR-019 L.5): a table is replaced, never rearranged, when half
+its places have held an entry, and only a stopped world moves or clears one. A typed reconstruction
+at a boundary takes an entry of the boundary kind, while a `TransactionFailure` is of that kind by
+its class, so the reservations take none and the delivery under exhaustion allocates nothing.
+`exceptionResume` dispatches on the kind (`TransactionBoundaryError` or `ProtectedSemanticsError`)
+and, by arity, serves `Exception >> resume:`'s check before `isResumable`. `isResumable` answers
+false for such an exception, whatever its class says, by the primitive `exceptionIsResumable`,
+which runs before every method of that name (`Interpreter::resolve_method`).
 
 ### A handler that leaves a transaction
 
@@ -652,9 +657,11 @@ slice NF1, ADR-040 F); only the block's value and a non-local return commit.
   which drops the transfer, and a valid one is rolled back. Then the unwind goes on below.
 - **`pass` and `outer`** cross as a failure that names the forwarding handler's frame
   (`Pending::Forward`). `NativeKind::Forwarded` below the reconstruction's signal makes its search go
-  on below that handler, so handlers it established around the transaction are not asked. Where
+  on below that handler, so handlers it established around the transaction are not asked; so does a
+  search that goes on with that signal after a `pass` (`Process::goes_on_with`). Where
   nobody takes the reconstruction, the value of its default action comes back to this frame: it is the
-  value of the transaction's expression, or after `pass` of the signal that was passed (§5.5.5).
+  value of the transaction's expression, or after `pass` of the signal that was passed (§5.5.5). If that
+  signal has ended meanwhile (§10.8), the frame goes and `CannotReturn` is signalled there (§5.5.6).
 - **During an exit.** A cleanup that such an unwind runs is one of the scope's abortive exit
   (`Marker::AbortCleanup`), and a completion, a forwarding or the choice of a restart outside takes
   the pending exit's place inside such a cleanup (§18.4).

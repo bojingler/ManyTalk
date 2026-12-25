@@ -31,6 +31,8 @@ rename, an unknown package) —, and #noChange for every class's own header as t
 it; an identity, a value, an abstract value and an exception class defined with their methods,
 initialised, sealed and bound last; a new version of a value class whose #fields change, the old
 class retired with its descriptor, values and hash, and of an exception class with its schema;
+value classes that inherit fields, with the default key and with keys that name inherited fields,
+and the constraints of an abstract class's fields;
 the refusals before effect: a class with subclasses, a header the classifier refuses, a method
 that no longer compiles, ADR-011 E.3's store with C.8's text. Each leg defines its classes into
 a package of its own, defined at run time."
@@ -1032,6 +1034,188 @@ ClassDefinitionTest >> testAValueClassIsDefinedThroughTheManager [
 	self assert: #ProtectedSemanticsError equals: refused reason.
 	self assert: #(#=) asArray equals: refused properties.
 	self deny: (Smalltalk includesKey: refusedName)
+]
+
+{ #category : #'support - manager' }
+ClassDefinitionTest >> valueHeader: aName under: aClass keys: aString [
+	"The header of a value class named aName under aClass, with the further keys aString."
+	^ self header: aName keys: ', #superclass : #' , aClass name asString , ', #kind : #value' , aString
+]
+
+{ #category : #'support - manager' }
+ClassDefinitionTest >> defineValueClass: aPrefix under: aClass keys: aString in: aPackage [
+	"A value class with a fresh name under aClass, defined through the manager."
+	^ self define: (self valueHeader: (self freshName: aPrefix) under: aClass keys: aString) in: aPackage
+]
+
+{ #category : #'tests - definition' }
+ClassDefinitionTest >> testAValueClassInheritsRepresentationFields [
+	"§1.7.1 through the manager: a header without #equalityKey gives the key every representation
+	field, the inherited ones first — under a class that adds no field, too —, and an explicit key
+	may name inherited fields and leave one out. An inherited field keeps its constraint (§1.9.2)."
+	| package top middle low other keyed empty |
+	package := self scratchPackage.
+	top := self defineValueClass: 'VkTop' under: ValueObject keys: ', #fields : [ #x ], #constraints : { #x : #number }' in: package.
+	middle := self defineValueClass: 'VkMiddle' under: top keys: '' in: package.
+	low := self defineValueClass: 'VkLow' under: middle keys: ', #fields : [ #y ]' in: package.
+	other := self defineValueClass: 'VkOther' under: middle keys: ', #fields : [ #y ], #equalityKey : [ #x ]' in: package.
+	keyed := self defineValueClass: 'VkKeyed' under: low keys: ', #fields : [ #z ], #equalityKey : [ #z, #x ]' in: package.
+	empty := self defineValueClass: 'VkEmpty' under: top keys: ', #equalityKey : [ ]' in: package.
+	self
+		assert: { #(#x) asArray. #(#x) asArray. #(#x #y) asArray. #(#x) asArray. #(#z #x) asArray. #() asArray }
+		equals: ({ top. middle. low. other. keyed. empty } collect: [ :each | each valueDescriptor equalityKeyNames asArray ]).
+	self assert: #(#x #y #z) asArray equals: keyed valueDescriptor fieldNames asArray.
+	self deny: (middle fromFields: #(1)) = (middle fromFields: #(2)).
+	self deny: (low fromFields: #(1 5)) = (low fromFields: #(2 5)).
+	self deny: (low fromFields: #(1 5)) hash = (low fromFields: #(2 5)) hash.
+	self assert: (low fromFields: #(1 5)) = (low fromFields: #(1 5)).
+	self assert: (other fromFields: #(1 5)) = (other fromFields: #(1 6)).
+	self assert: (keyed fromFields: #(1 5 9)) = (keyed fromFields: #(1 6 9)).
+	self deny: (keyed fromFields: #(1 5 9)) = (keyed fromFields: #(2 5 9)).
+	self should: [ low fromFields: #(#one 5) ] raise: ValueConstructionError.
+	self should: [ keyed fromFields: #(#one 5 9) ] raise: ValueConstructionError
+]
+
+{ #category : #'tests - definition' }
+ClassDefinitionTest >> testTheHeaderOfAValueClassThatInheritsFieldsReadsBack [
+	"The header the browser shows (ToolSession definitionOf:) has the fields the class declares, their
+	constraints, and a key only where it is not the default of §1.7.1; it reads back as the class it
+	shows (ADR-021 C.4). A default written out is the default, and a field added to a class with the
+	default key joins the key."
+	| package session top middle low other keyed empty text |
+	package := self scratchPackage.
+	session := ToolSession on: nil.
+	top := self defineValueClass: 'VkTop' under: ValueObject keys: ', #fields : [ #x ], #constraints : { #x : #number }' in: package.
+	middle := self defineValueClass: 'VkMiddle' under: top keys: '' in: package.
+	low := self defineValueClass: 'VkLow' under: middle keys: ', #fields : [ #y ]' in: package.
+	other := self defineValueClass: 'VkOther' under: middle keys: ', #fields : [ #y ], #equalityKey : [ #x ]' in: package.
+	keyed := self defineValueClass: 'VkKeyed' under: low keys: ', #fields : [ #z ], #equalityKey : [ #z, #x ]' in: package.
+	empty := self defineValueClass: 'VkEmpty' under: top keys: ', #equalityKey : [ ]' in: package.
+	{
+		{ top. true. false. true }.
+		{ middle. false. false. false }.
+		{ low. true. false. false }.
+		{ other. true. true. false }.
+		{ keyed. true. true. false }.
+		{ empty. false. true. false } } do: [ :each |
+			| header |
+			header := session definitionOf: (each at: 1).
+			self assert: (header includesSubstring: '#fields : ') equals: (each at: 2).
+			self assert: (header includesSubstring: '#equalityKey : ') equals: (each at: 3).
+			self assert: (header includesSubstring: '#constraints : ') equals: (each at: 4).
+			self assert: (self classify: header against: (each at: 1)) is: #noChange deciding: #() ].
+	text := session definitionOf: keyed.
+	self assert: (text includesSubstring: '#fields : [ #z ]').
+	self assert: (text includesSubstring: '#equalityKey : [ #z, #x ]').
+	self assert: (self classify: (self valueHeader: low name under: middle keys: ', #fields : [ #y ], #equalityKey : [ #x, #y ]') against: low) is: #noChange deciding: #().
+	self assert: (self classify: (self valueHeader: other name under: middle keys: ', #fields : [ #y ]') against: other) is: #descriptorChanging deciding: #(#equalityKey).
+	self assert: (self classify: (self valueHeader: other name under: low keys: ', #fields : [ #w ]') against: other) is: #descriptorChanging deciding: #(#superclass #fields #equalityKey).
+	self assert: #classVersioned equals: (PackageManager apply: (self version: (self valueHeader: other name under: middle keys: ', #fields : [ #y, #w ]') in: package methods: #())) kind.
+	self assert: #(#x #y #w) asArray equals: (Smalltalk at: other name asSymbol) valueDescriptor equalityKeyNames asArray.
+	self should: [ (Smalltalk at: other name asSymbol) fromFields: #(#one 5 9) ] raise: ValueConstructionError
+]
+
+{ #category : #'tests - definition' }
+ClassDefinitionTest >> testAnEqualityKeyEntryThatNamesNoFieldIsRefused [
+	"§1.7.1: key entries must identify declared fields. An entry that names neither a field of the
+	header nor an inherited one is refused before anything is defined, by the manager for a new
+	class and against an existing one, and by the primitive. Under a superclass that no class is
+	bound to no field is known, and the superclass alone is what is refused."
+	| package top name text refusal var header |
+	package := self scratchPackage.
+	top := self defineValueClass: 'VkTop' under: ValueObject keys: ', #fields : [ #x ]' in: package.
+	name := self freshName: 'VkUnknown'.
+	text := '#equalityKey entry #w is not a declared field of ' , name , ', its own or inherited'.
+	header := self valueHeader: name under: top keys: ', #fields : [ #y ], #equalityKey : [ #x, #w ]'.
+	refusal := self refusalOf: (self save: header in: package methods: #()).
+	self assert: { #refused. text. #(#equalityKey) asArray } equals: { refusal tag. refusal text. refusal properties asArray }.
+	self deny: (Smalltalk includesKey: name).
+	self
+		should: [ Behavior primDefine: { #name -> name. #superclass -> top. #kind -> #value. #fields -> #(#y). #equalityKey -> #(#x #w) } ]
+		raise: InvalidDeclaration.
+	self define: (self valueHeader: name under: top keys: ', #fields : [ #y ]') in: package.
+	self assert: (self classify: header against: (Smalltalk at: name)) is: #refused deciding: #(#equalityKey).
+	self assert: ((self classify: header against: (Smalltalk at: name)) text includesSubstring: text).
+	header := self header: name keys: ', #superclass : #VkNoSuchClass, #kind : #value, #fields : [ #y ], #equalityKey : [ #x ]'.
+	self assert: (self classify: header against: (Smalltalk at: name)) is: #refused deciding: #(#superclass).
+	self assert: 'no class named #VkNoSuchClass to be the superclass' equals: (self classify: header against: (Smalltalk at: name)) text
+]
+
+{ #category : #'tests - definition' }
+ClassDefinitionTest >> testAConstraintThatAHeaderCannotGiveIsRefused [
+	"§1.9.2: a constraint outside the vocabulary is rejected, by the manager for a new class and
+	against an existing one, and by the primitive. The primitive refuses a constraint of an inherited
+	field too, as the reader does: the field keeps the one it has."
+	| package top name text header refusal defining |
+	package := self scratchPackage.
+	top := self defineValueClass: 'VkTop' under: ValueObject keys: ', #fields : [ #x ], #constraints : { #x : #number }' in: package.
+	name := self freshName: 'VkConstrained'.
+	defining := [ :fields :constraints |
+		[ Behavior primDefine: { #name -> name. #superclass -> top. #kind -> #value. #fields -> fields. #constraints -> constraints } ]
+			on: InvalidDeclaration
+			do: [ :error | error return: error messageText ] ].
+	text := '#constraints entry #y of ' , name , ' has the unsupported constraint #string (§1.9.2: #number, #integer, #text, #value or #identity)'.
+	header := self valueHeader: name under: top keys: ', #fields : [ #y ], #constraints : { #y : #string }'.
+	refusal := self refusalOf: (self save: header in: package methods: #()).
+	self assert: { #refused. text. #(#constraints) asArray } equals: { refusal tag. refusal text. refusal properties asArray }.
+	self assert: ((defining value: #(#y) value: { #y -> #string }) includesSubstring: text).
+	self assert: ((defining value: #(#y) value: { #x -> #integer }) includesSubstring: '#constraints entry #x is not a declared field').
+	self deny: (Smalltalk includesKey: name).
+	self define: (self valueHeader: name under: top keys: ', #fields : [ #y ]') in: package.
+	self assert: { #number. nil } equals: (Smalltalk at: name) valueDescriptor constraints asArray.
+	self assert: (self classify: header against: (Smalltalk at: name)) is: #refused deciding: #(#constraints).
+	self assert: text equals: (self classify: header against: (Smalltalk at: name)) text
+]
+
+{ #category : #'tests - definition' }
+ClassDefinitionTest >> testAnAbstractValueClassWithFieldsComesFromAFileAlone [
+	"ADR-021 C.3: a running image defines no abstract value class with fields. A new one is refused,
+	and the classifier says of a change that would need one that no new version is possible, and why."
+	| package class name header classification var refusal |
+	package := self scratchPackage.
+	name := self freshName: 'VkAbstract'.
+	refusal := self refusalOf: (self save: (self header: name keys: ', #superclass : #ValueObject, #kind : #abstract, #fields : [ #y ]') in: package methods: #()).
+	self assert: (refusal text includesSubstring: 'an abstract value class defined at run time declares no fields').
+	self deny: (Smalltalk includesKey: name).
+	class := self defineValueClass: 'VkConcrete' under: ValueObject keys: ', #fields : [ #y ]' in: package.
+	header := self header: class name keys: ', #superclass : #ValueObject, #kind : #abstract, #fields : [ #y ]'.
+	classification := self classify: header against: class.
+	self assert: classification is: #descriptorChanging deciding: #(#kind #equalityKey).
+	self deny: classification newVersionPossible.
+	self assert: (classification text includesSubstring: 'a running image defines no abstract value class with fields (ADR-021 C.3)').
+	refusal := self refusalOf: (self version: header in: package methods: #()).
+	self assert: #refused equals: refusal tag.
+	self assert: (refusal text includesSubstring: 'a running image defines no abstract value class with fields (ADR-021 C.3)').
+	self assert: (Smalltalk at: class name asSymbol) == class.
+	self assert: (self classify: (self header: class name keys: ', #superclass : #ValueObject, #kind : #abstract') against: class) newVersionPossible
+]
+
+{ #category : #'tests - definition' }
+ClassDefinitionTest >> testTheConstraintsOfAnAbstractValueClassAreKept [
+	"§1.9.2; ADR-004: an abstract value class has no descriptor, and the image has its fields'
+	constraints all the same. ConformanceQuantity, built from its file, constrains unit. Its header
+	shows the constraint, so that a new comment is an ordinary change and a header without the
+	constraint is not; a class defined under it at run time has the constraint, under a second
+	abstract class too."
+	| package quantity header without leaf abstractName under |
+	package := self scratchPackage.
+	quantity := Smalltalk at: #ConformanceQuantity.
+	header := (ToolSession on: nil) definitionOf: quantity.
+	self assert: (header includesSubstring: '#constraints : { #unit : #value }').
+	self assert: (self classify: header against: quantity) is: #noChange deciding: #().
+	self assert: (self classify: '"Another comment."' , header against: quantity) is: #ordinary deciding: #(#comment).
+	without := header copyReplaceAll: '#constraints : { #unit : #value }' with: '#constraints : { }'.
+	self assert: (self classify: without against: quantity) is: #descriptorChanging deciding: #(#constraints).
+	leaf := self defineValueClass: 'VkLeaf' under: quantity keys: ', #fields : [ #size ]' in: package.
+	self assert: { #value. nil } equals: leaf valueDescriptor constraints asArray.
+	self should: [ leaf fromFields: { OrderedCollection new. 1 } ] raise: ValueConstructionError.
+	abstractName := self freshName: 'VkMiddle'.
+	PackageManager apply: (self save: (self header: abstractName keys: ', #superclass : #ConformanceCount, #kind : #abstract') in: package methods: #()).
+	self assert: { #value. #number } equals: (Behavior fieldConstraintsOf: (Smalltalk at: abstractName)) asArray.
+	self assert: (Smalltalk at: abstractName) valueDescriptor isNil.
+	under := self defineValueClass: 'VkUnder' under: (Smalltalk at: abstractName) keys: ', #fields : [ #size ], #constraints : { #size : #integer }' in: package.
+	self assert: { #value. #number. #integer } equals: under valueDescriptor constraints asArray.
+	self should: [ under fromFields: { #metre. 'three'. 1 } ] raise: ValueConstructionError
 ]
 
 { #category : #'tests - definition' }

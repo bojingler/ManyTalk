@@ -1177,9 +1177,11 @@ pub struct RuntimeClassSpec {
     /// The instance variables the class adds (`#instVars`), or a value class's own fields
     /// (`#fields`), in layout order.
     pub instance_variables: Vec<String>,
-    /// A value class's `#equalityKey`; `None` means every field (§1.7.1).
+    /// A value class's `#equalityKey`, which may name inherited fields; `None` means every field,
+    /// the inherited ones first (§1.7.1).
     pub equality_key: Option<Vec<String>>,
-    /// A value class's `#constraints`: field → constraint.
+    /// A value class's `#constraints` of the fields it declares: field → constraint. An inherited
+    /// field keeps the constraint it has in the superclass.
     pub constraints: Vec<(String, String)>,
     /// `#classVars`: each name with its form and its rule (ADR-021 F.1), read by the Tonel
     /// reader's grammar ([`crate::declared::runtime_declaration`]).
@@ -1308,6 +1310,27 @@ pub fn define_value_class(
     define_class(heap, roots, values, &spec)
 }
 
+/// The constraints a value class records of its representation fields, one entry for each in layout
+/// order, `None` for an unconstrained one: a concrete class's descriptor has them, an abstract
+/// class's `DESCRIPTOR` slot holds them alone. `None` for a class that records nothing: an abstract
+/// one without a constrained field, own or inherited, and every identity class.
+fn field_constraints(view: &ImageView<'_>, class: Oop) -> Option<Vec<Option<String>>> {
+    let kind = view.integer(view.slot(class, class_object::KIND)?)?;
+    let record = view.slot(class, class_object::DESCRIPTOR)?;
+    if record == view.nil() {
+        return None;
+    }
+    let constraints = match kind {
+        class_object::KIND_VALUE => {
+            view.slot(record, mt_values::layout::value_descriptor::CONSTRAINTS)?
+        }
+        class_object::KIND_ABSTRACT => record,
+        _ => return None,
+    };
+    let names = view.slots(constraints);
+    Some(names.into_iter().map(|name| view.text(name)).collect())
+}
+
 /// What [`define_class`] reads of the image before it validates and allocates.
 struct DefinitionContext {
     metaclass_class: ClassIndex,
@@ -1319,6 +1342,9 @@ struct DefinitionContext {
     super_has_domain: bool,
     /// The instance variables of the superclass chain, root first.
     chain_fields: Vec<String>,
+    /// The constraints of the inherited fields of a value class, field → constraint, as the
+    /// nearest superclass that records any has them ([`field_constraints`]).
+    chain_constraints: Vec<(String, String)>,
     /// The class variables of the chain.
     chain_class_variables: Vec<String>,
     /// The class-side instance variables of the chain.
@@ -1356,6 +1382,8 @@ struct DefinitionContext {
 ///   a value class; a byte or word class declares no instance variables;
 /// - instance variables (or fields) are names, distinct and not shadowing the chain's; an
 ///   abstract value class declares none (C.3);
+/// - an equality key names fields of the class, its own or inherited (§1.7.1); a constraint names a
+///   field the definition declares, as in a header, and is one of the vocabulary (§1.9.2);
 /// - class variables and class-side instance variables are names, distinct across both lists
 ///   and not shadowing the chain's, each read with its form and rule by the Tonel reader's
 ///   grammar ([`crate::declared::runtime_declaration`], F.1), a rule only on a form that binds
@@ -1431,6 +1459,15 @@ pub fn define_class(
             .iter()
             .flat_map(|&m| view.instance_variable_names(m))
             .collect();
+        let chain_constraints: Vec<(String, String)> = chain
+            .iter()
+            .rev()
+            .find_map(|&c| field_constraints(&view, c))
+            .unwrap_or_default()
+            .into_iter()
+            .zip(&chain_fields)
+            .filter_map(|(constraint, field)| Some((field.clone(), constraint?)))
+            .collect();
         let is_exception = chain
             .iter()
             .any(|&c| view.class_name(c).as_deref() == Some("Exception"));
@@ -1495,6 +1532,7 @@ pub fn define_class(
             super_kind,
             super_has_domain,
             chain_fields,
+            chain_constraints,
             chain_class_variables,
             chain_class_instance_variables,
             is_exception,
@@ -1635,6 +1673,21 @@ pub fn define_class(
         .chain(&spec.instance_variables)
         .cloned()
         .collect();
+    let key = spec.equality_key.as_deref().unwrap_or_default();
+    if let Some(entry) = key.iter().find(|entry| !layout.contains(entry)) {
+        return Err(invalid(crate::plan::unknown_key_field(name, entry)));
+    }
+    for (field, constraint) in &spec.constraints {
+        // The headers' rule and text: an inherited field keeps the constraint it has.
+        if !spec.instance_variables.contains(field) {
+            return Err(invalid(format!(
+                "{name}: #constraints entry #{field} is not a declared field"
+            )));
+        }
+        if let Some(problem) = crate::plan::unsupported_constraint(name, field, constraint) {
+            return Err(invalid(problem));
+        }
+    }
     if let Some(schema) = &spec.escape_schema {
         if !context.is_exception {
             return Err(invalid(format!(
@@ -2036,13 +2089,35 @@ pub fn define_class(
                 }
                 None => None,
             };
-            let mut constraints = Vec::with_capacity(spec.constraints.len());
-            for (field, constraint) in &spec.constraints {
+            let mut constraints = Vec::new();
+            for (field, constraint) in context.chain_constraints.iter().chain(&spec.constraints) {
                 let field = live.intern_symbol(field).map_err(lower)?;
                 let constraint = live.intern_symbol(constraint).map_err(lower)?;
                 constraints.push((field, constraint));
             }
             live.declare(class_index, &all_fields, key.as_deref(), &constraints)?
+        }
+        // An abstract value class records the constraints of its fields, which are all inherited
+        // ones here, as the lowering does (`Lowering::field_constraints`).
+        ClassKind::Abstract if !context.chain_constraints.is_empty() => {
+            let array = live
+                .allocate(
+                    live.array_class,
+                    Format::Pointers,
+                    layout.len(),
+                    Tag::RUNTIME,
+                )
+                .map_err(lower)?;
+            for (i, field) in layout.iter().enumerate() {
+                let constraint = context.chain_constraints.iter().find(|(f, _)| f == field);
+                let value = match constraint {
+                    Some((_, constraint)) => live.intern_symbol(constraint).map_err(lower)?,
+                    None => nil_h,
+                };
+                live.set_slot(array, i, value).map_err(lower)?;
+            }
+            live.freeze(array).map_err(lower)?;
+            array
         }
         ClassKind::Identity | ClassKind::Abstract => match (&spec.escape_schema, context.schema) {
             (Some(schema), Some((schema_class, slots))) => {

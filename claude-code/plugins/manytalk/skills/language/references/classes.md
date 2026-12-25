@@ -38,10 +38,11 @@ reaches it only through the constructs of `manytalk:concurrency`.
 ## Value classes
 
 Header keys beyond the identity ones: `#kind : #value`; `#fields : [ #a, #b ]`, the representation
-in order; `#equalityKey : [ #a ]`, the fields that compare (default: all, and `export_tonel`
-writes the default out); `#constraints : { #a : #number }` with the vocabulary `#number`,
-`#integer`, `#text` (a String, not a Symbol), `#value` and `#identity`. A value class has no
-`#instVars`; `define_class` refuses them ("a value class declares #fields, not #instVars").
+in order, without the inherited ones, which come first; `#equalityKey : [ #a ]`, the fields that
+compare, own or inherited (default: all, and `export_tonel` leaves the default out); `#constraints :
+{ #a : #number }` with the vocabulary `#number`, `#integer`, `#text` (a String, not a Symbol),
+`#value` and `#identity`. A value class has no `#instVars`; `define_class` refuses them ("a value
+class declares #fields, not #instVars").
 
 **Construction.** A factory on the class side gets construction storage with `basicNew`, fills the
 fields in an instance-side method with ordinary assignments, and sends `complete`:

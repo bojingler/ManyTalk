@@ -22,13 +22,16 @@ Class {
 
 { #category : #waiting }
 TransactionPrecedenceWaitTest class >> until: aString waitsOn: aSymbol [
-	"Yield until the process named aString waits, and for aSymbol."
-	[ self is: aString waitingOn: aSymbol ] whileFalse: [ Processor yield ]
+	"Yield until the process named aString waits, and for aSymbol. Every look copies what it reads, so
+	there is one for eight turns."
+	[ self is: aString waitingOn: aSymbol ] whileFalse: [ 8 timesRepeat: [ Processor yield ] ]
 ]
 
 { #category : #waiting }
 TransactionPrecedenceWaitTest class >> until: aSymbol passed: aNumber [
-	[ (ConformanceProgressTest passesOf: aSymbol) >= aNumber ] whileFalse: [ Processor yield ]
+	"Yield until aSymbol has been passed aNumber times. Every look copies the trace: one for eight turns."
+	[ (ConformanceProgressTest passesOf: aSymbol) >= aNumber ]
+		whileFalse: [ 8 timesRepeat: [ Processor yield ] ]
 ]
 
 { #category : #tasks }
@@ -187,7 +190,7 @@ TransactionPrecedenceWaitTest class >> untilLateIsAtItsWrite [
 		(ConformanceProgressTest passesOf: #wrote) > 0 or: [
 			(ConformanceProgressTest passesOf: #goes) > 0
 				and: [ (self is: 'late' waitingOn: #access) or: [ self is: 'late' waitingOn: #checkpoint ] ] ] ]
-		whileFalse: [ Processor yield ]
+		whileFalse: [ 8 timesRepeat: [ Processor yield ] ]
 ]
 
 { #category : #lendings }
@@ -198,7 +201,7 @@ TransactionPrecedenceWaitTest class >> let: heldString goOnce: aString waitsOrPu
 	[
 		(ConformanceProgressTest passesOf: ('published' , aString) asSymbol) = aNumber
 			or: [ self is: aString waitingOn: #access ] ]
-		whileFalse: [ Processor yield ].
+		whileFalse: [ 8 timesRepeat: [ Processor yield ] ].
 	Checkpoint reach: #mayGo
 ]
 

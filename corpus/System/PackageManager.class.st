@@ -763,15 +763,16 @@ PackageManager class >> instanceVariablesOf: aClass [
 
 { #category : #classifying }
 PackageManager class >> fieldsOf: aClass [
-	"A value class's fields, as Symbols; none for an identity or abstract value class."
-	| descriptor |
-	descriptor := (Behavior isValueClass: aClass) ifTrue: [ Behavior valueDescriptorOf: aClass ] ifFalse: [ nil ].
-	descriptor isNil ifTrue: [ ^ Array new: 0 ].
-	^ (descriptor fieldNames collect: [ :each | each asSymbol ]) asArray
+	"The fields a header declares for the class: a value class's own, an abstract one's too, as
+	Symbols — the inherited ones are its superclasses' —; none for an identity class."
+	(Behavior isValueClass: aClass) ifFalse: [ ^ Array new: 0 ].
+	^ ((Behavior instanceVariableNamesOf: aClass) collect: [ :each | each asSymbol ]) asArray
 ]
 
 { #category : #classifying }
 PackageManager class >> equalityKeyOf: aClass [
+	"The key fields of a value class, the inherited ones among them, as its descriptor has them;
+	none for an identity or abstract value class."
 	| descriptor |
 	descriptor := (Behavior isValueClass: aClass) ifTrue: [ Behavior valueDescriptorOf: aClass ] ifFalse: [ nil ].
 	descriptor isNil ifTrue: [ ^ Array new: 0 ].
@@ -779,14 +780,64 @@ PackageManager class >> equalityKeyOf: aClass [
 ]
 
 { #category : #classifying }
+PackageManager class >> equalityKeyOfDefinition: aDefinition superclass: aClassOrNil [
+	"The key fields a class of aDefinition under aClassOrNil has (§1.7.1): the header's
+	#equalityKey, else every representation field in declaration order, the inherited ones first;
+	none for a definition of an identity or abstract value class, as equalityKeyOf: answers."
+	aDefinition kind == #value ifFalse: [ ^ Array new: 0 ].
+	aDefinition equalityKey isNil ifFalse: [ ^ aDefinition equalityKey asArray ].
+	^ self allFieldsOfDefinition: aDefinition superclass: aClassOrNil
+]
+
+{ #category : #classifying }
+PackageManager class >> allFieldsOfDefinition: aDefinition superclass: aClassOrNil [
+	"The representation fields a value class of aDefinition under aClassOrNil has, as Symbols in
+	declaration order: aClassOrNil's, then the header's own."
+	| inherited |
+	inherited := aClassOrNil == nil
+		ifTrue: [ #() ]
+		ifFalse: [ (Behavior allInstanceVariableNamesOf: aClassOrNil) collect: [ :each | each asSymbol ] ].
+	^ inherited asArray , aDefinition fields asArray
+]
+
+{ #category : #constants }
+PackageManager class >> fieldConstraintNames [
+	"The vocabulary of a header's #constraints (§1.9.2; mt_values::Constraint)."
+	^ #(#number #integer #text #value #identity)
+]
+
+{ #category : #classifying }
+PackageManager class >> valueProblemsOf: aDefinition superclass: aClass [
+	"What the runtime would reject in the declaration of a value class under aClass, as { property.
+	text } pairs with the boot planner's texts: an #equalityKey entry that names no field of the
+	class, its own or inherited (§1.7.1), a constraint outside the vocabulary (§1.9.2)."
+	| problems known name |
+	problems := OrderedCollection new.
+	aDefinition isValueClass ifFalse: [ ^ problems ].
+	name := aDefinition name asString.
+	known := self allFieldsOfDefinition: aDefinition superclass: aClass.
+	(aDefinition equalityKey ifNil: [ #() ]) do: [ :each |
+		(known includes: each) ifFalse: [
+			problems add: (Array with: #equalityKey with: '#equalityKey entry #', each asString, ' is not a declared field of ', name, ', its own or inherited') ] ].
+	aDefinition constraints do: [ :each |
+		(self fieldConstraintNames includes: each value asSymbol) ifFalse: [
+			problems add: (Array with: #constraints with: '#constraints entry #', each key asString, ' of ', name, ' has the unsupported constraint #', each value asString, ' (§1.9.2: #number, #integer, #text, #value or #identity)') ] ].
+	^ problems
+]
+
+{ #category : #classifying }
 PackageManager class >> constraintsOf: aClass [
-	"The declared constraints of a value class as { field. constraint } pairs sorted by field."
-	| descriptor pairs |
-	descriptor := (Behavior isValueClass: aClass) ifTrue: [ Behavior valueDescriptorOf: aClass ] ifFalse: [ nil ].
-	descriptor isNil ifTrue: [ ^ Array new: 0 ].
+	"The constraints a header declares for the class: those of a value class's own fields, an abstract
+	one's too, as { field. constraint } pairs sorted by field. An inherited field's is its
+	superclass's."
+	| constraints own pairs |
+	constraints := Behavior fieldConstraintsOf: aClass.
+	constraints isNil ifTrue: [ ^ Array new: 0 ].
+	own := self fieldsOf: aClass.
 	pairs := OrderedCollection new.
-	descriptor fieldNames with: descriptor constraints do: [ :field :constraint |
-		constraint isNil ifFalse: [ pairs add: (Array with: field asSymbol with: constraint asSymbol) ] ].
+	(Behavior allInstanceVariableNamesOf: aClass) with: constraints do: [ :field :constraint |
+		(constraint isNil not and: [ own includes: field asSymbol ]) ifTrue: [
+			pairs add: (Array with: field asSymbol with: constraint asSymbol) ] ].
 	^ self sortedPairs: pairs
 ]
 
@@ -1457,7 +1508,7 @@ PackageManager >> applyNewClass: aClassSave definition: aDefinition [
 	"ADR-021 C.3's sequence for a class that does not exist: compile every method first — any
 	failure refuses before effect —, then privateDefine:, the methods, the class-side initialize,
 	privateSealDefined, privateBind, #classDefined."
-	| bound superclass triples models before class |
+	| bound superclass problems triples models before class |
 	bound := Smalltalk at: aDefinition name ifAbsent: [ nil ].
 	bound == nil ifFalse: [
 		^ (Behavior isClass: bound)
@@ -1471,6 +1522,11 @@ PackageManager >> applyNewClass: aClassSave definition: aDefinition [
 			ifFalse: [ self refused: aDefinition name printString, ' names a global that is not a class' properties: #(#name) ] ].
 	superclass := self boundClassNamed: aDefinition superclassName.
 	superclass == nil ifTrue: [ ^ CodeChangeRefusal tag: #notFound text: 'no class named ', aDefinition superclassName printString, ' to define ', aDefinition name printString, ' under' ].
+	problems := self class valueProblemsOf: aDefinition superclass: superclass.
+	problems isEmpty ifFalse: [
+		^ self
+			refused: (self listOf: (problems collect: [ :each | each at: 2 ]))
+			properties: (self ordered: (problems collect: [ :each | each at: 1 ])) ].
 	triples := self methodsOfSave: aClassSave.
 	models := self compiled: triples for: aDefinition superclass: superclass package: aClassSave package.
 	(models isKindOf: CodeChangeRefusal) ifTrue: [ ^ models ].
@@ -1493,7 +1549,7 @@ PackageManager >> applyNewVersion: aClassSave definition: aDefinition [
 	old := self boundClassNamed: aDefinition name.
 	old == nil ifTrue: [ ^ CodeChangeRefusal tag: #notFound text: 'no class named ', aDefinition name printString, ' to make a new version of' ].
 	classification := self classificationOf: aDefinition package: aClassSave package comment: aClassSave comment against: old.
-	classification newVersionPossible ifFalse: [ ^ self newVersionRefusalFor: classification of: old ].
+	classification newVersionPossible ifFalse: [ ^ self newVersionRefusalFor: classification definition: aDefinition of: old ].
 	superclass := self boundClassNamed: aDefinition superclassName.
 	superclass == nil ifTrue: [ ^ CodeChangeRefusal tag: #notFound text: 'no class named ', aDefinition superclassName printString, ' to define the new version of ', aDefinition name printString, ' under' ].
 	triples := self methodsOfNewVersionOf: old save: aClassSave.
@@ -1626,9 +1682,11 @@ PackageManager >> describe: aTriple selector: aSelectorOrNil in: aDefinition [
 { #category : #defining }
 PackageManager >> defineArgumentOf: aDefinition package: aPackageName comment: aCommentOrNil [
 	"The argument of Behavior primDefine: built from Kernel-Compiler's ClassDefinition (ADR-021's
-	notes of slice A11.1): #instVars for an identity class, #fields, #equalityKey and #constraints
-	for a value class, the class-side declarations as { name. form. rule } with the rule's source
-	text, never evaluated, #type when it is not #normal (classDefine refuses the shapes no run-time
+	notes of slice A11.1): #instVars for an identity class, #fields, #constraints and, when the
+	header names one, #equalityKey for a value class — classDefine makes the default key of every
+	field, the inherited ones too (§1.7.1) —, the #fields of an abstract value class, which
+	classDefine refuses (C.3), the class-side declarations as { name. form. rule } with the rule's
+	source text, never evaluated, #type when it is not #normal (classDefine refuses the shapes no run-time
 	class may have), #escapeSchema and #exportProjection as pairs, #domain when the header names one
 	(classDefine refuses it: §1.8), the package and the comment; the header's other extra keys
 	(#exportDescriber, ...) are data the class does not keep."
@@ -1641,9 +1699,9 @@ PackageManager >> defineArgumentOf: aDefinition package: aPackageName comment: a
 	aDefinition isValueClass
 		ifTrue: [
 			aDefinition kind == #value ifTrue: [
-				pairs add: #fields -> aDefinition fields.
-				pairs add: #equalityKey -> aDefinition equalityKey.
-				aDefinition constraints isEmpty ifFalse: [ pairs add: #constraints -> aDefinition constraints ] ] ]
+				aDefinition equalityKey isNil ifFalse: [ pairs add: #equalityKey -> aDefinition equalityKey ].
+				aDefinition constraints isEmpty ifFalse: [ pairs add: #constraints -> aDefinition constraints ] ].
+			aDefinition fields isEmpty ifFalse: [ pairs add: #fields -> aDefinition fields ] ]
 		ifFalse: [ pairs add: #instVars -> aDefinition instanceVariables ].
 	pairs add: #classVars -> (aDefinition classVariables collect: [ :each | self declarationOf: each ]) asArray.
 	pairs add: #classInstVars -> (aDefinition classInstanceVariables collect: [ :each | self declarationOf: each ]) asArray.
@@ -1717,7 +1775,7 @@ PackageManager >> classificationOf: aDefinition package: aPackageNameOrNil comme
 	headers leg makes —: what is refused, what is descriptor-changing, what is ordinary; the
 	kernel's packages beyond their comment and category refused; then the kind, the deciding
 	properties, newVersionPossible, the subclasses and the text."
-	| refused changing ordinary reasons oldPackage newPackage comment kernel subclasses kind properties possible |
+	| refused changing ordinary reasons superclass oldPackage newPackage comment kernel subclasses kind properties noVersion |
 	refused := OrderedCollection new.
 	changing := OrderedCollection new.
 	ordinary := OrderedCollection new.
@@ -1736,7 +1794,15 @@ PackageManager >> classificationOf: aDefinition package: aPackageNameOrNil comme
 				reasons add: 'no class of #type ', aDefinition type printString, ' and kind ', aDefinition kind printString, ' is defined at run time' ] ].
 	(self class instanceVariablesOf: aClass) = aDefinition instanceVariables asArray ifFalse: [ changing add: #instanceVariables ].
 	(self class fieldsOf: aClass) = aDefinition fields asArray ifFalse: [ changing add: #fields ].
-	(self class equalityKeyOf: aClass) = aDefinition equalityKey asArray ifFalse: [ changing add: #equalityKey ].
+	superclass := (self class superclassNameOf: aClass) == aDefinition superclassName
+		ifTrue: [ Behavior superclassOf: aClass ]
+		ifFalse: [ self boundClassNamed: aDefinition superclassName ].
+	"Under a superclass that is bound to no class, which is refused above, no field is known."
+	(superclass == nil and: [ aDefinition superclassName notNil ]) ifFalse: [
+		(self class equalityKeyOf: aClass) = (self class equalityKeyOfDefinition: aDefinition superclass: superclass) ifFalse: [ changing add: #equalityKey ].
+		(self class valueProblemsOf: aDefinition superclass: superclass) do: [ :each |
+			refused add: (each at: 1).
+			reasons add: (each at: 2) ] ].
 	(self class constraintsOf: aClass) = (self class constraintsOfDefinition: aDefinition) ifFalse: [ changing add: #constraints ].
 	(self class domainOf: aClass) = aDefinition domain ifFalse: [
 		refused add: #domain.
@@ -1767,13 +1833,13 @@ PackageManager >> classificationOf: aDefinition package: aPackageNameOrNil comme
 		ifTrue: [ refused ]
 		ifFalse: [ kind == #descriptorChanging ifTrue: [ changing ] ifFalse: [ ordinary ] ]).
 	subclasses := self class liveSubclassNamesOf: aClass.
-	possible := kind ~~ #refused and: [ kernel not and: [ subclasses isEmpty and: [ self class hasSourcesOf: aClass ] ] ].
+	noVersion := kind == #refused ifTrue: [ nil ] ifFalse: [ self whyNoNewVersionOf: aClass definition: aDefinition subclasses: subclasses kernel: kernel ].
 	^ Classification
 		kind: kind
 		properties: properties
-		newVersionPossible: possible
+		newVersionPossible: (kind ~~ #refused and: [ noVersion isNil ])
 		subclasses: subclasses
-		text: (self textOf: kind properties: properties reasons: reasons possible: possible subclasses: subclasses kernel: kernel for: aClass)
+		text: (self textOf: kind properties: properties reasons: reasons noVersion: noVersion for: aClass)
 ]
 
 { #category : #classifying }
@@ -1857,38 +1923,41 @@ PackageManager >> ordered: aCollection [
 ]
 
 { #category : #classifying }
-PackageManager >> textOf: aKind properties: properties reasons: reasons possible: aBoolean subclasses: names kernel: kernel for: aClass [
-	"The classification's sentence for the browser."
+PackageManager >> textOf: aKind properties: properties reasons: reasons noVersion: aStringOrNil for: aClass [
+	"The classification's sentence for the browser; aStringOrNil says why no new version is possible
+	(whyNoNewVersionOf:definition:subclasses:kernel:), nil when one is."
 	aKind == #noChange ifTrue: [ ^ 'the header of ', (Behavior nameOf: aClass), ' changes nothing' ].
 	aKind == #ordinary ifTrue: [ ^ 'an ordinary change of ', (Behavior nameOf: aClass), ' (', (self listOf: properties), '): applied in place' ].
 	aKind == #refused ifTrue: [ ^ self listOf: reasons ].
 	^ 'a descriptor-changing change of ', (Behavior nameOf: aClass), ' (', (self listOf: properties), '): never applied to the existing class (§28.6.1); '
-		, (aBoolean
-			ifTrue: [ 'a new version applies it (§28.6.2)' ]
-			ifFalse: [ self whyNoNewVersionOf: aClass subclasses: names kernel: kernel ])
+		, (aStringOrNil ifNil: [ 'a new version applies it (§28.6.2)' ])
 ]
 
 { #category : #classifying }
-PackageManager >> whyNoNewVersionOf: aClass subclasses: names kernel: kernel [
-	"Why a descriptor-changing header gets no new version (ADR-021 C.5, C.6): a class of the
-	kernel packages keeps its definition, a class with subclasses gets none (the owner's decision
-	D37, question 12), and a new version recompiles the methods from sources that an image built
-	with --no-sources does not keep."
+PackageManager >> whyNoNewVersionOf: aClass definition: aDefinition subclasses: names kernel: kernel [
+	"Why the descriptor-changing header aDefinition gets no new version of aClass (ADR-021 C.5, C.6),
+	or nil when it gets one: a class of the kernel packages keeps its definition, a class with
+	subclasses gets none (the owner's decision D37, question 12), an abstract value class that
+	declares fields is defined in a file alone (C.3), and a new version recompiles the methods from
+	sources that an image built with --no-sources does not keep."
 	kernel ifTrue: [ ^ 'no new version of a class of Kernel-*, System or SUnit is made' ].
 	names isEmpty ifFalse: [ ^ 'a new version of a class with subclasses is refused (', (self listOf: names), ')' ].
+	(aDefinition kind == #abstract and: [ aDefinition fields notEmpty ]) ifTrue: [
+		^ 'a running image defines no abstract value class with fields (ADR-021 C.3): change its file and build the image again' ].
+	(self class hasSourcesOf: aClass) ifTrue: [ ^ nil ].
 	^ 'a new version recompiles the methods from their sources, which this image does not keep (manytalk build --no-sources)'
 ]
 
 { #category : #classifying }
-PackageManager >> newVersionRefusalFor: aClassification of: aClass [
-	"The refusal of a new version the classification does not allow (ADR-021 C.5; D37 question
+PackageManager >> newVersionRefusalFor: aClassification definition: aDefinition of: aClass [
+	"The refusal of a new version of aClass by aDefinition that the classification does not allow (ADR-021 C.5; D37 question
 	12): the classifier's refusal when it refused the header, else refused with why the workflow
-	cannot run — the subclasses, which the refusal names as its properties, the kernel, an image
-	without sources —, the classification attached either way."
+	cannot run — the subclasses, which the refusal names as its properties, the kernel, an abstract
+	value class with fields, an image without sources —, the classification attached either way."
 	aClassification isRefused ifTrue: [ ^ CodeChangeRefusal refusedBy: aClassification ].
 	^ CodeChangeRefusal
 		tag: #refused
-		text: 'no new version of ' , (Behavior nameOf: aClass) , ': ' , (self whyNoNewVersionOf: aClass subclasses: aClassification subclasses kernel: (self class isKernelPackage: (Behavior packageOf: aClass)))
+		text: 'no new version of ' , (Behavior nameOf: aClass) , ': ' , (self whyNoNewVersionOf: aClass definition: aDefinition subclasses: aClassification subclasses kernel: (self class isKernelPackage: (Behavior packageOf: aClass)))
 		reason: nil
 		epoch: nil
 		properties: (aClassification subclasses isEmpty ifTrue: [ aClassification properties ] ifFalse: [ aClassification subclasses ])

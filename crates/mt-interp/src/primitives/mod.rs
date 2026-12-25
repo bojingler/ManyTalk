@@ -1812,6 +1812,13 @@ pub static PRIMITIVES: &[PrimitiveEntry] = &[
     entry("numberAsFloat", E::Pure, numbers::number_as_float)
         .speculative(numbers::number_as_float)
         .safe(),
+    // The constraints of a value class's fields, an abstract one's too (§1.9.2; ADR-004), read
+    // without a message to it. Last, so that no row's index moves.
+    entry(
+        "behaviorFieldConstraintsOf",
+        E::ImmutableRead,
+        objects::behavior_field_constraints_of,
+    ),
 ];
 
 /// The primitive registry of one interpreter (ADR-011 C.4): the tables in order, every name
@@ -2689,6 +2696,7 @@ mod tests {
         // `restartDeclaration` (§19.12.2, ADR-041 D); the two of answer plans (§19.12.6, ADR-041 M) and
         // `deliveryMarker` (§19.12.9, ADR-041 J.2); `exceptionIsResumable`, which knows a reconstruction
         // (§18.3, ADR-040 G); `numberAsFloat`, the nearest Float of a Fraction or a ScaledDecimal;
+        // `behaviorFieldConstraintsOf`, the constraints of a value class's fields (§1.9.2);
         // without `identityEqual` and `identityHash`, operations of the runtime (§1.7.4).
         // On the branch TESSERA: slice tessera-hood-tx-float's two of a Float's IEEE bytes
         // (ADR-T01 F row H9), `floatIeeeBytes` and `floatFromIeeeBytes`; slice
@@ -2742,6 +2750,7 @@ mod tests {
             + 5
             + 1
             + 2
+            + 1
             + 1
             + 1
             + 1;

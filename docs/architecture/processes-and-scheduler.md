@@ -57,23 +57,31 @@ An accepted cancellation begins a transfer that lasts as long as the process
 (`Process::begin_cancellation`, `Cancellation::is_under_way`), and **a cleanup of an exit is a floor
 for handlers**. The `UnwindContinue` frame of a cancellation's cleanup carries
 `Marker::CancellationCleanup`, that of a cleanup of a transaction's or a closed child's abortive exit
-`Marker::AbortCleanup`. A transfer that leaves such a cleanup and takes the exit's place marks the
+`Marker::AbortCleanup`, and that of a cleanup of a failure which nobody has handled and which ends the
+process or the body of a task scope `Marker::FailureCleanup`. A transfer that leaves such a cleanup and takes the exit's place marks the
 cleanups that it runs inside it as well (`Process::exit_mark`), so what the left cleanup block had
-established ends with it. `Process::live_frames_below` is the one walk every search for a handler reads:
-it ends at the first mark and jumps from the second to the boundary of the scope that is left. So an
+established ends with it. The exit frame of a collection or a reduction that is left on such a way keeps
+the mark and hands it on (`Process::cleanup_mark`). `Process::live_frames_below` is the one walk every search for a handler reads:
+it ends at the first mark, jumps from the second to the boundary of the scope that is left, and ends at the
+third or jumps to the boundary of the task scope. So an
 error in a cancellation's cleanup asks no handler outside the cleanup; it takes the cancelled
 outcome's place, the cleanups that remain run, and the process ends as failed with the cancellation
 retained in its description. A failure that a scope, a parallel operation or a transaction delivers to
-a cancelled owner goes the same way (`Interpreter::signal_failure`). A `^` out of either cleanup ends
-the cleanup, and the exit goes on (§8.3, §8.9, §18.4; ADR-003's amendment of slice NF1).
+a cancelled owner goes the same way (`Interpreter::signal_failure`). A `^` out of any of these cleanups ends
+the cleanup, and the exit goes on; only the `^` of a handler outside a failing scope, which has taken a
+signal of the cleanup, is a transfer of that handler and is performed (`Process::return_stops_at`; §5.4, §8.3, §8.9, §10.8, §18.4; ADR-003's amendments of slice NF1 and of
+2026-12-25).
 
 **Handlers, signals and restarts are frames** ([ADR-040](../adr/ADR-040-restarts-and-their-transfers.md)
 A, B). An activation of `on:do:` carries `Marker::Handler`, one that establishes a restart
 (`withRestart:do:`, §5.5) `Marker::Restart`, with the name, the text and the block in its argument
 slots. The signal of an exception is the frame of its search or of its running handler, or the
-activation that runs its default action (`Marker::DefaultAction`). `pass` pushes such a frame too, with
-a flag that says it is no signal. `Process::signal_of` answers the innermost live one without the
-flag. From it follow the restarts an exception sees (`Process::restarts_below`), where a resumption
+activation that runs its default action (`Marker::DefaultAction`). `pass` pushes such a frame too, which
+says that it is no signal. `Process::signal_of` answers the innermost live one that is, and none where the
+handler that goes on has outlived its own (§10.8): an earlier signal is another handler's. The frame also
+holds whether the signal can be resumed: its first step asks the exception's class, once
+(`Interpreter::ask_resumable`), and every later question is answered from there
+(`Process::signal_resumable`). From the signal follow the restarts an exception sees (`Process::restarts_below`), where a resumption
 returns to, and whether it is signalled in this process at all. Nothing is kept beside the stack, so a
 rollback, a retry and a new process need no rule for restarts. Choosing one is an unwind like a
 handler's `return:` (`Pending::Restart`): down to the establishing activation, whose marker goes, and the
@@ -97,10 +105,16 @@ frame from the part it passes over too. No walk begins there: it would not know 
 an operation creates under a plan begins in such an activation, a method of its safe callable
 (`Interpreter::activate_governed`): the marker says `body: true` where the child's own base is below it,
 and `false` for a closed child, whose base is an abort boundary.
-`Transaction atomic:answering:` governs the block it evaluates.
+`Transaction atomic:answering:` governs the block it evaluates, and `TaskScope run:answering:` the scope's
+body: its activation lies two above the scope's boundary, by which `governs_scope_body` knows it.
 
-The offer point (`mt-interp/src/offers.rs`) asks the plan of a process body or of a transaction's scope;
-the search for a handler (`step_handler_search`) asks that of an inner `atomic:`, which has no boundary.
+The offer point (`mt-interp/src/offers.rs`) asks the plan of a process body, for an `Error` that is about to
+end the body of a task scope in it too, or of a transaction's scope;
+the search for a handler (`step_handler_search`) asks that of an inner `atomic:`, which has no boundary, and
+that of the body of a task scope. Where the search ends inside further scopes, or the default action of a
+`Warning` ends the process, `ask_scopes_below` asks the plans of the scopes around before the process's.
+Both ask for a signal raised in the block: once a handler has forwarded with `pass`, the frame of the
+signal that is passed decides (`Process::signal_passed_by`).
 `apply_plan` compares classes by their superclass slots and arguments by the declared kinds, sends
 nothing, raises the entry's count by a logged store, and unwinds to the restart as a handler's choice
 does, or resumes the signal.
@@ -356,12 +370,16 @@ See: ADR-011 C.3–C.4; WS-F2.
   above `mt-interp`. `futureValue` delivers it typed or as `IndependentFailure`; it lives in
   `mt-facilities` with `futureException` and `futureAwaitOutcome`.
 - **The offer point** ([ADR-041](../adr/ADR-041-restart-offers.md) A to C, H.3; `mt_interp::offers`). Where a
-  default action gives up, and where the handler search meets an abort boundary, no frame has gone yet.
+  default action gives up, and where the handler search meets an abort boundary or, for an `Error`, the
+  boundary of a task scope, no frame has gone yet.
   `Interpreter::offer_point` walks the restarts that the signal sees, up to the base of the block that the
   failure is about to leave, and records those that were declared for the outside: the innermost of each
-  name, at most 32. `#resume` comes first when the class's `isResumable` answers a constant `true` and
+  name, at most 32. An answer plan that governs the block is asked before that, and finds the others
+  too. `#resume` comes first when the signal can be resumed (`Process::signal_resumable`) and
   its escape schema names a kind of value; no method is evaluated. The record goes with the exception
-  (`mt_process::Failed`) to the encoder. Without such a restart nothing is allocated.
+  (`mt_process::Failed`) to the encoder. Without such a restart nothing is allocated. At the exit of a task
+  scope whose body has failed the exception itself keeps the described offer, until it is signalled again,
+  and the description of a cause has it too (H.4).
 - **Fatal ends.** A process no host admitted that ends in a fatal VM error has it reported on the
   session's reporter as its settlement begins (`Executor::settle`; ADR-011 A.1, slice WS-K96) and
   settles the minimal `VmFault`; out of memory outside a lease settles an `ApplicationExhaustion`
@@ -842,6 +860,10 @@ records (`ScopeRecord::observed_acceptance`), a failure excepted.
 
 - the unwinder stops there as at an `ensure:` (`structured::innermost_boundary`);
 - handler search for an `Error` stops at its `ScopeBoundary` marker;
+- the unfinished children are asked to end where the end of the body begins, before anything unwinds: by a
+  failure, those of the next scope that it leaves (`Interpreter::begin_failure`), by the owner's accepted
+  cancellation, those of every scope it is in (`Interpreter::cancel_bodies_above`); so are the invocations of
+  every operation on the way, where either begins in the handler of an offer;
 - the frame's exit protocol settles the children and completes, replaces or delivers the transfer
   by §10.8.
 

@@ -51,7 +51,7 @@
 //!   `#instVars`, `#classVars`, `#classInstVars`
 //!   (identity classes; an entry of the two class-side lists is a class-side declaration, see
 //!   below, read into [`ClassDef::class_side`] with its file position), `#fields`,
-//!   `#equalityKey` (default: all fields), `#constraints`
+//!   `#equalityKey` (default: all fields, inherited ones included), `#constraints`
 //!   (a dictionary field → constraint symbol; the corpus vocabulary is `#number`,
 //!   `#integer`, `#text`, `#value`, `#identity`), `#domain` (a privileged equality domain
 //!   whose descriptor comes from the runtime: `#numeric`, `#text`, `#symbol`, `#bytes` or
@@ -971,8 +971,11 @@ pub struct ClassDef {
     pub class_side: Vec<ClassSideDeclaration>,
     /// `#fields` (value classes).
     pub fields: Vec<String>,
-    /// `#equalityKey`, defaulting to all fields in declaration order.
-    pub equality_key: Vec<String>,
+    /// `#equalityKey`; `None` when the header leaves it out. The key is then every representation
+    /// field in declaration order, the inherited ones first (§1.7.1), which a header does not show:
+    /// the boot planner fills it in ([`ClassDef::position`] is where it reports an entry that names
+    /// no field).
+    pub equality_key: Option<Vec<String>>,
     /// `#constraints`: field → constraint symbol.
     pub constraints: Vec<(String, String)>,
     /// `#domain`: the privileged equality domain of a value class (§1.8), or `None` for a
@@ -998,6 +1001,9 @@ pub struct ClassDef {
     pub source: String,
     /// The file the class was read from.
     pub path: PathBuf,
+    /// The one-based line and column of the header dictionary, where the reader reports what is
+    /// wrong with a header: for a check that needs the superclasses, which the planner makes.
+    pub position: (usize, usize),
 }
 
 impl ClassDef {
@@ -1977,8 +1983,8 @@ fn class_header(
     let constraints = header.name_pairs("constraints")?;
     let domain = header.optional_name("domain")?;
     let equality_key = match header.get("equalityKey") {
-        None => fields.clone(),
-        Some(_) => header.name_list("equalityKey")?,
+        None => None,
+        Some(_) => Some(header.name_list("equalityKey")?),
     };
 
     match kind {
@@ -2015,12 +2021,16 @@ fn class_header(
                 ));
             }
             check_distinct(&header, "fields", &fields)?;
-            check_distinct(&header, "equalityKey", &equality_key)?;
-            for key in &equality_key {
-                if !fields.contains(key) {
-                    return header
-                        .error(format!("#equalityKey entry #{key} is not a declared field"));
-                }
+            let key = equality_key.as_deref().unwrap_or_default();
+            check_distinct(&header, "equalityKey", key)?;
+            // An entry may name an inherited field (§1.7.1), which this header does not show: with
+            // a superclass the planner decides. A root inherits nothing.
+            if superclass.is_none()
+                && let Some(entry) = key.iter().find(|entry| !fields.contains(entry))
+            {
+                return header.error(format!(
+                    "#equalityKey entry #{entry} is not a declared field"
+                ));
             }
             for (field, _) in &constraints {
                 if !fields.contains(field) {
@@ -2067,6 +2077,7 @@ fn class_header(
         methods: Vec::new(),
         source: text.to_string(),
         path: path.to_path_buf(),
+        position: Span::new(header.pos, header.pos).line_column(text),
     })
 }
 
@@ -2866,7 +2877,7 @@ Point >> printOn: aStream [
         assert_eq!(class.kind, ClassKind::Value);
         assert_eq!(class.shape, InstanceShape::Normal);
         assert_eq!(class.fields, ["x", "y"]);
-        assert_eq!(class.equality_key, ["x"]);
+        assert_eq!(class.equality_key.as_deref(), Some(&["x".to_string()][..]));
         assert_eq!(
             class.constraints,
             [
@@ -2980,7 +2991,7 @@ Registry >> count [ ^ count ]
         assert_eq!(class.class_vars, ["Default"]);
         assert_eq!(class.class_inst_vars, ["instanceCount"]);
         assert_eq!(class.comment.as_deref(), Some("Comment in the header."));
-        assert!(class.fields.is_empty() && class.equality_key.is_empty());
+        assert!(class.fields.is_empty() && class.equality_key.is_none());
         assert_eq!(class.slot_names(), ["entries", "count"]);
         assert_eq!(
             class.extra,
@@ -3115,7 +3126,26 @@ Registry >> count [ ^ count ]
         );
         assert_eq!(abstract_value.kind, ClassKind::Abstract);
         assert_eq!(abstract_value.fields, ["tag"]);
-        assert_eq!(abstract_value.equality_key, ["tag"]);
+        assert_eq!(abstract_value.equality_key, None);
+        assert_eq!(abstract_value.position, (1, 7));
+
+        // The key of a class with a superclass may name an inherited field, which the header does
+        // not show; a repeated entry is refused here all the same.
+        let inheriting = class(
+            "Class { #name : #A, #superclass : #B, #kind : #value, #fields : [ #x ], #equalityKey : [ #tag, #x ] }",
+        );
+        assert_eq!(inheriting.fields, ["x"]);
+        assert_eq!(
+            inheriting.equality_key,
+            Some(vec!["tag".to_string(), "x".to_string()])
+        );
+        let error = class_error(
+            "Class { #name : #A, #superclass : #B, #kind : #value, #equalityKey : [ #tag, #tag ] }",
+        );
+        assert!(
+            error.message.contains("#equalityKey names #tag twice"),
+            "{error}"
+        );
 
         let exception = class(
             r#"Class {

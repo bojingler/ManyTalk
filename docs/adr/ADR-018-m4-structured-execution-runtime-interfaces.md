@@ -877,6 +877,48 @@ after its last child has completed records the scope as `Cancelled`: closed firs
 once and as `Succeeded`, before the request could reach it. A body that returns closes the channel and
 then the scope, and a child that still waits for an answer fails.
 
+*Which body fails, and when its children are asked (0.10.0).* Until 0.9.3 the search requested the
+cancellation, for the scope at whose boundary it ended. That need not be the scope whose body the failure
+unwinds first. A handler of a body can open a scope and forward its exception from there with `pass` or
+`outer`: the search goes on below the handler and ends at the outer scope, and the unwinding meets the
+inner one, whose `ScopeFailure` the outer body may take. The outer scope's children were then cancelled
+although its body went on, and the inner scope's were not asked before the inner body's cleanups ran. Nor
+were those of a scope whose body ends by an exception that is no `Error` and that nobody handles, whose
+search passes the boundary; a cleanup that waited for such a child waited for ever.
+
+Now the failure asks in one place, where its unwinding begins (`Interpreter::begin_failure`): nobody has
+handled the signal, its offer point is over, and the process goes on with `Termination::Unhandled`. An `Error`
+comes there from its search, which has met the scope's boundary (`end_signal`), every other exception from
+its default action (`end_unhandled`). The next scope that the failure leaves is asked, and the operations
+before it (`Interpreter::cancel_failing_body`), whatever the unwinding meets first: a cleanup, the exit of an
+operation in whose handler the body has failed (ADR-041 J.3), the scope's own exit. Each of them may wait for a
+child: an operation's exit for an invocation, and that one's cleanup for a child of the scope around. So neither
+the unwinder nor the exit frame of a scope asks on the way; a debug assertion at the exit says that somebody
+has. What leaves a transaction is another signal outside it (§18.2), and begins there if nobody takes it. An
+offer that waits asks nobody. An operation that is left by a return, a `retry` or a restart asks at its exit,
+since a cleanup can still choose another way.
+
+The owner's cancellation differs in one point: nobody can stop it, so it ends the body of every scope that the
+owner is in. Where it is accepted, at a cancellation point or by a join, the unfinished children of all of
+them are asked (`Interpreter::cancel_bodies_above`; §8.6, §10.8: "A body failure or accepted body cancellation
+requests cancellation of unfinished children"). Until 0.9.3 each exit frame asked as the unwinding reached it,
+after the cleanups of its body had run: one that waited for a child whose work has no end did not end either,
+and the owner with it. A cleanup that joins now finds the scope cancelled: the join waits for the children to
+settle and delivers the cancellation, which ends that cleanup, and the owner's transfer goes on (§8.4, §8.9). A
+cancellation that ends one cleanup only asks for the scopes which that cleanup opened. The children of a
+collection or a reduction are asked by its join (E.5), or here where the invoker handles an offer above that
+join (ADR-041 J.3).
+
+*A body that fails cancels the scope, not its owner (§10.8; 0.10.0).* What the failure cancelled was recorded
+as a child's cancellation only, and by §10.5's table the scope as `Cancelled`. A `join` in a cleanup of the
+failing body then delivered it: the owner ended as cancelled, and its failure was lost. So did the exit, where
+a restart or the completion of a handler outside had taken the failure's place. The aggregate now records that
+the body has failed (`CancelInfo::body_failed`, set for `CancelSource::Body { cancelled: false }`), and
+arbitrates it as the owner's `cancel`: `CancelledByOwner`, below a failure of a child, and only while no
+cancellation of the owner itself has been accepted (§8.9). It does not matter whether a child was unfinished
+when the body failed, as it does not for `cancel` (§10.5). A `ScopeFailure` retains no cancellation on that
+account (`CancelInfo::any` leaves it out), but that of a child which was cancelled, as before.
+
 The frame waits for settlement like a join (`WaitReason::Scope`). The scope reaches `Exited`;
 afterwards `fork:`, `join` and the other control operations signal `ScopeStateError`, and owner
 inspection reads the recorded outcome (§10.9).

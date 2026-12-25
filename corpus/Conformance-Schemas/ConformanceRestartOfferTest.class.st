@@ -156,8 +156,9 @@ ConformanceRestartOfferTest >> testALocalRestartIsNeverOffered [
 
 { #category : #'tests - what is offered' }
 ConformanceRestartOfferTest >> testWhenResumeIsOffered [
-	"§19.12.2: the restart of the signal comes first, with the kind that the schema names. Whether an
-	exception can be resumed is not asked."
+	"§19.12.2: the restart of the signal comes first, with the kind that the schema names. Whether the
+	exception can be resumed its class has said once, as the signal began (§5.5.5): the offer does not ask,
+	and a class that computes its answer has the restart like any other."
 	self waysDo: [ :way | | offer |
 		offer := (self failureOf: [ ConformanceOfferedCondition signal ] in: way) lapsedOffer.
 		self assert: 1 equals: offer restarts size.
@@ -167,8 +168,8 @@ ConformanceRestartOfferTest >> testWhenResumeIsOffered [
 		self assert: { #resume -> true. #use -> false } equals: (self
 			namesOffered: (self class offering: [ ConformanceOfferedCondition signal ] in: way)
 			in: way).
-		self assert: #none equals: (self namesOffered: [ ConformanceComputedCondition signal ] in: way) ].
-	self assert: 0 equals: (self arrivalsAt: #askedIsResumable)
+		self assert: { #resume -> true } equals: (self namesOffered: [ ConformanceComputedCondition signal ] in: way) ].
+	self assert: #(#transaction #child #future) size equals: (self arrivalsAt: #askedIsResumable)
 ]
 
 { #category : #'tests - what is offered' }
@@ -189,13 +190,31 @@ ConformanceRestartOfferTest >> testTheKernelsResumableExceptionsOfferTheirResume
 ]
 
 { #category : #'tests - what is offered' }
+ConformanceRestartOfferTest >> testAReconstructionCannotBeResumedWhateverItsClassSays [
+	"§18.3, §5.5.5: both classes say that they can be resumed, one as a constant. The reconstruction answers
+	false, in its signal as outside one, and offers no #resume. Its class is not asked: once for each first
+	signal is all."
+	{ ConformanceOfferedCondition. ConformanceComputedCondition } do: [ :type |
+		self waysDo: [ :way | | failure |
+			failure := self failureOf: [ type signal ] in: way.
+			self assert: type equals: failure class.
+			self deny: failure isResumable.
+			self assert: #(false false 0) asArray equals: ([ failure signal ]
+				on: type
+				do: [ :e | e return: { e isResumable. e hasRestart: #resume. e restarts size } ]).
+			self assert: #none equals: (self namesOffered: [ failure signal ] in: #transaction) ] ].
+	self assert: 3 equals: (self arrivalsAt: #askedIsResumable)
+]
+
+{ #category : #'tests - what is offered' }
 ConformanceRestartOfferTest >> testAResumeThatIsNotOfferedHidesTheName [
 	<conforms: 'F-34.3-695'>
 	"§19.12.3: the signal's own #resume is what a handler reaches by the name, so the one that the
-	program has established is not on offer. The other restarts are. A signal that cannot be resumed has
-	none, and hides nothing."
+	program has established is not on offer: neither where the schema names no kind for the signal's own,
+	nor beside it. The other restarts are. A signal that cannot be resumed has none, and hides nothing."
 	{ ConformanceResumableFailure -> #none.
-		ConformanceComputedCondition -> #none.
+		ConformanceComputedCondition -> { #resume -> true }.
+		ConformanceComputedLocalCondition -> #none.
 		Error -> { #resume -> false } } do: [ :expected |
 		#(#transaction #child) do: [ :way | | type |
 			type := expected key.
@@ -206,6 +225,11 @@ ConformanceRestartOfferTest >> testAResumeThatIsNotOfferedHidesTheName [
 	self assert: { #use -> false } equals: (self
 		namesOffered: (self class offering: [ [ ConformanceResumableFailure signal ]
 			withRestart: #resume offering: { #given -> #scalar } do: [ :given | given ] ])
+		in: #transaction).
+	"A class that computes its answer, when that is no."
+	self assert: { #resume -> false } equals: (self
+		namesOffered: [ [ ConformanceComputedCondition signal: 'final' ]
+			withRestart: #resume offering: { #given -> #scalar } do: [ :given | given ] ]
 		in: #transaction)
 ]
 
@@ -445,8 +469,9 @@ ConformanceRestartOfferTest >> testAnImitationDescribesNoOffer [
 ConformanceRestartOfferTest >> testNothingOfTheProgramRunsWhileAnOfferIsMade [
 	<conforms: 'F-34.3-698'>
 	"§19.12.3, §19.11.5: the accessors, printer, equality and hash of ConformanceNoisyFailure count, and
-	ConformanceComputedCondition notes that it was asked whether it can be resumed. A future's failure is
-	reported by its process, which prints it: there the offer adds nothing to the count."
+	ConformanceComputedCondition notes that it was asked whether it can be resumed, which its signal does
+	once and the offer never. A future's failure is reported by its process, which prints it: there the
+	offer adds nothing to the count."
 	#(#transaction #child) do: [ :way | | noisy offer |
 		noisy := ConformanceNoisyFailure new setPayload: 'stored'; yourself.
 		ConformanceNoisyFailure resetLog.
@@ -454,7 +479,7 @@ ConformanceRestartOfferTest >> testNothingOfTheProgramRunsWhileAnOfferIsMade [
 		self assert: 0 equals: ConformanceNoisyFailure touches.
 		self assert: 'stored' equals: (offer summary fieldAt: #payload ifAbsent: [ nil ]).
 		self failureOf: (self class offering: [ ConformanceComputedCondition signal ]) in: way ].
-	self assert: 0 equals: (self arrivalsAt: #askedIsResumable).
+	self assert: 2 equals: (self arrivalsAt: #askedIsResumable).
 	self
 		assert: (self touchesOf: [ (ConformanceNoisyFailure new setPayload: 'stored'; yourself) signal ])
 		equals: (self touchesOf: (self class offering: [ (ConformanceNoisyFailure new setPayload: 'stored'; yourself) signal ] in: #future))

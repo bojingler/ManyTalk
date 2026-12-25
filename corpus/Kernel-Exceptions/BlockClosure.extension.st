@@ -18,7 +18,10 @@ BlockClosure >> ensure: aBlock [
 	before completing (non-local return, exception return or retry, cancellation, process
 	termination): the unwinder evaluates the first argument of a marked ensure: frame once and
 	marks it done, so it never runs twice (§8.3). A cancellation requested once the receiver
-	completed waits until I have answered: aBlock runs whole. The marker primitive never succeeds."
+	completed waits until I have answered: aBlock runs whole. aBlock handles nothing: while the process
+	ends by an error that nobody has handled, or by a cancellation, a ^ in aBlock ends aBlock and does not
+	save the process, and no handler from before is asked for an error of aBlock (§5.4). The marker
+	primitive never succeeds."
 	<primitive: #unwindMarker>
 	| result |
 	result := self value.
@@ -29,7 +32,8 @@ BlockClosure >> ensure: aBlock [
 { #category : #'*Kernel-Exceptions' }
 BlockClosure >> ifCurtailed: aBlock [
 	"Evaluate the receiver; aBlock runs only if the activation is unwound before the receiver
-	completes. The marker primitive never succeeds."
+	completes. It is a cleanup block as that of ensure: is: to go on after an error, handle it with
+	on:do:. The marker primitive never succeeds."
 	<primitive: #unwindMarker>
 	^ self value
 ]
@@ -134,6 +138,15 @@ BlockClosure >> privateGovernedBy: anAnswerPlan [
 	| counts |
 	counts := anAnswerPlan privateCounts.
 	^ self value
+]
+
+{ #category : #'*Kernel-Exceptions' }
+BlockClosure >> privateGovernedBy: anAnswerPlan with: anObject [
+	"As privateGovernedBy:, for the body of a TaskScope, which takes its scope."
+	<primitive: #planMarker>
+	| counts |
+	counts := anAnswerPlan privateCounts.
+	^ self value: anObject
 ]
 
 { #category : #'*Kernel-Exceptions' }

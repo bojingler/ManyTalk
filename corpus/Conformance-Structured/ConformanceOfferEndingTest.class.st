@@ -1,8 +1,9 @@
 "The rows of §34.3 on how an offer ends without an answer, or with one that comes too late (§19.12.8 to
 §19.12.11; ADR-041 I.3, I.4, J.3): the child is cancelled (F-34.3-684, F-34.3-687, F-34.3-738,
 F-34.3-739), a supervised collection is left through a handler (F-34.3-685, F-34.3-686, F-34.3-736),
-the channel closes (F-34.3-737, F-34.3-740). Then what an offer has to do with transactions
-(F-34.3-749, F-34.3-750), and that an answered re-execution is a new one (F-34.3-751).
+the channel closes (F-34.3-737, F-34.3-740). Then the default action, which runs once and before the
+offer, what an offer has to do with transactions (F-34.3-749, F-34.3-750), and that an answered
+re-execution is a new one (F-34.3-751).
 
 Where an offer waits decides how a cancellation ends it. askIn: of ConformanceOfferTest waits outside every
 cleanup block, and the offer is withdrawn. cleanUpAskingIn: waits inside one, where no request is
@@ -23,6 +24,17 @@ ConformanceOfferEndingTest class >> cleanUpAskingIn: aLog [
 					withRestart: #skip offering: #() do: [ self logEntry: #skipped in: aLog ] ]
 						ensure: [ self logEntry: #inner in: aLog ] ] ]
 		ensure: [ self logEntry: #outer in: aLog ]
+]
+
+{ #category : #fixtures }
+ConformanceOfferEndingTest class >> curtailAskingIn: aLog [
+	"A body whose ifCurtailed: block signals a failure with #skip on offer, while a handler leaves the body."
+	^ [ [ ZeroDivide signal ] ifCurtailed: [
+		[ self logEntry: #asked in: aLog. Error signal: 'cleanup' ]
+			withRestart: #skip offering: #() do: [ self logEntry: #skipped in: aLog ].
+		self logEntry: #wentOn in: aLog ] ]
+			on: ZeroDivide
+			do: [ :e | e return: #handled ]
 ]
 
 { #category : #fixtures }
@@ -78,6 +90,60 @@ ConformanceOfferEndingTest >> leaveWhileAnotherAsks: aSymbol logs: logs [
 				offer return: #left ] ]
 		on: CollectionFailure
 		do: [ :failure | failure return: failure ]
+]
+
+{ #category : #fixtures }
+ConformanceOfferEndingTest class >> run: anOperation telling: flags [
+	"A supervised operation of two invocations. The first asks once the other has begun, which runs until it is
+	cancelled. It sets the first flag as it begins and the second as it has ended. If there is a third one, its
+	cleanup block then signals a failure."
+	| plan |
+	plan := CapturePlan supervised.
+	anOperation == #reduction ifTrue: [ ^ #(1 2 3)
+		parallelReduceFixed: [ :left :right | self askIf: left = 0 telling: flags ] initial: 0 under: plan ].
+	anOperation == #transfers ifTrue: [
+		^ #(0 1) parallelCollectTransfer: [ :each | self askIf: each = 0 telling: flags ] under: plan ].
+	^ #(0 1) parallelCollect: [ :each | self askIf: each = 0 telling: flags ] under: plan
+]
+
+{ #category : #fixtures }
+ConformanceOfferEndingTest class >> askIf: aBoolean telling: flags [
+	aBoolean ifTrue: [
+		self waitForFlag: (flags at: 1).
+		^ [ Error signal: 'asking' ] withRestart: #skip offering: #() do: [ 0 ] ].
+	^ [ (flags at: 1) at: 1 put: 1. self spinUntilCancelled ] ensure: [
+		(flags at: 2) at: 1 put: 1.
+		flags size = 3 ifTrue: [ Error signal: 'the cleanup of an invocation' ] ]
+]
+
+{ #category : #fixtures }
+ConformanceOfferEndingTest class >> sees: aFlag [
+	"Whether aFlag is set within many turns. A request that was not made shows as false and not as a wait for
+	ever. The turns take some 300 ms: on a busy machine the one that sets the flag can lose its worker's core for
+	more than the few that 20,000 turns took."
+	1 to: 2000000 do: [ :turn |
+		(aFlag at: 1) = 0 ifFalse: [ ^ true ].
+		Processor yield ].
+	^ false
+]
+
+{ #category : #fixtures }
+ConformanceOfferEndingTest class >> end: aWay inTheHandlerOf: anOperation log: aLog started: aFlag [
+	"In the body of a scope with a running child, the invoker of a supervised operation handles the offer of
+	one invocation, and there it is cancelled or signals what nobody handles. aLog gets whether the handler's
+	cleanup block sees the other invocation end, and the child."
+	^ TaskScope run: [ :scope | | invocation child |
+		invocation := { SharedStorage size: 1 initial: 0. SharedStorage size: 1 initial: 0 } asReadOnlyCopy.
+		child := { SharedStorage size: 1 initial: 0. SharedStorage size: 1 initial: 0 } asReadOnlyCopy.
+		scope fork: [ self askIf: false telling: child ].
+		self waitForFlag: (child at: 1).
+		[ self run: anOperation telling: invocation ] on: RestartOffered do: [ :offered |
+			[ aFlag at: 1 put: 1.
+			aWay == #error ifTrue: [ ZeroDivide signal ].
+			aWay == #noError ifTrue: [ TestFailure new signal ].
+			self spinUntilCancelled ] ensure: [
+				self logEntry: (self sees: (invocation at: 2)) in: aLog.
+				self logEntry: (self sees: (child at: 2)) in: aLog ] ] ]
 ]
 
 { #category : #fixtures }
@@ -150,6 +216,25 @@ ConformanceOfferEndingTest >> testACancellationAbandonsTheOfferOfACleanupBlock [
 	self assert: #abandoned equals: (self lapsedOfferOf: outcome) disposition.
 	self assert: 'cleanup' equals: outcome failureDescription messageText.
 	self assert: #(#asked #inner #outer) asArray equals: (self entriesOf: log)
+]
+
+{ #category : #'tests - cancellation' }
+ConformanceOfferEndingTest >> testTheBlockOfIfCurtailedOffersAsACleanupBlock [
+	"§8.4: 'A cleanup block is the argument of ensure: or of ifCurtailed:'. Its offer is posted and answered,
+	and a request that is recorded meanwhile abandons it and is not delivered in the block."
+	| log var task offer outcome |
+	log := self newLog.
+	task := Task executeSupervised: [ ConformanceOfferEndingTest curtailAskingIn: log ].
+	task awaitOutcomeOrOffer answer: #skip.
+	self assert: #handled equals: task awaitOutcome value.
+	self assert: #(#asked #skipped #wentOn) asArray equals: (self entriesOf: log).
+	task := Task executeSupervised: [ ConformanceOfferEndingTest curtailAskingIn: log ].
+	offer := task awaitOutcomeOrOffer.
+	task cancel.
+	self assert: #OfferStateError equals: (ConformanceStructuredCase faultOf: [ offer answer: #skip ]).
+	outcome := task awaitOutcome.
+	self assert: #abandoned equals: (self lapsedOfferOf: outcome) disposition.
+	self assert: 'cleanup' equals: outcome failureDescription messageText
 ]
 
 { #category : #fixtures }
@@ -512,6 +597,30 @@ ConformanceOfferEndingTest >> testAnotherOfferInACleanupBlockReplacesTheTransfer
 	self assert: #(#asked #inner #outer) asArray equals: (self entriesOf: (logs at: 2))
 ]
 
+{ #category : #'tests - leaving a collection' }
+ConformanceOfferEndingTest >> testWhatEndsTheInvokerInItsHandlerCancelsTheOtherInvocations [
+	"§8.6, §11.9.8 ('enclosing cancellation is accepted'), §19.12.9 ('Unfinished invocations are cancelled'): a
+	cancellation that the invoker accepts in the handler of an offer, and a failure there that nobody handles,
+	leave the operation and the body around it for certain. Both are asked before the handler's cleanup
+	blocks run, which may wait for an invocation, or for a child of the scope."
+	#(#collection #reduction #transfers) do: [ :operation |
+		{ #cancelled -> nil. #error -> #ZeroDivide. #noError -> #TestFailure } do: [ :row |
+			| log started owner outcome |
+			log := self newLog.
+			started := self newFlag.
+			owner := Task execute: [
+				ConformanceOfferEndingTest end: row key inTheHandlerOf: operation log: log started: started ].
+			self class waitForFlag: started.
+			row key == #cancelled ifTrue: [ owner cancel ].
+			outcome := owner observation awaitOutcome.
+			self assert: #(true true) asArray equals: (self entriesOf: log).
+			row key == #cancelled
+				ifTrue: [ self assert: outcome isCancelled ]
+				ifFalse: [
+					self assert: #ScopeFailure equals: outcome failureDescription className.
+					self assert: row value equals: outcome failureDescription causes first className ] ] ]
+]
+
 { #category : #'tests - closing' }
 ConformanceOfferEndingTest >> testTheExitOfAScopesBodyAbandonsTheOffer [
 	<conforms: 'F-34.3-737'>
@@ -578,6 +687,98 @@ ConformanceOfferEndingTest >> testAFailureOfTheBodyWithdrawsTheOffer [
 	self assert: 'the body' equals: failure cause messageText.
 	self assert: failure failures isEmpty.
 	self assert: #(#asked #unwound) asArray equals: (self entriesOf: log)
+]
+
+{ #category : #'tests - closing' }
+ConformanceOfferEndingTest >> testAFailureOfTheBodyAbandonsTheOfferOfACleanupBlock [
+	"§19.12.10, §8.4: no request is delivered inside a cleanup block. The child waits there when the body
+	fails, so its offer is abandoned and not withdrawn, and the child fails beside the body."
+	| log failure |
+	log := self newLog.
+	failure := [ TaskScope run: [ :scope |
+			scope forkSupervised: [
+				Processor activeProcess name: 'cleaning737'.
+				ConformanceOfferEndingTest cleanUpAskingIn: log ].
+			ConformanceOfferEndingTest waitForOfferOf: 'cleaning737'.
+			Error signal: 'the body' ] ]
+		on: ScopeFailure
+		do: [ :e | e return: e ].
+	self assert: 'the body' equals: failure cause messageText.
+	self assert: { 'cleanup' } equals: (failure failures collect: [ :each | each messageText ]) asArray.
+	self assert: #abandoned equals: failure failures first lapsedOffer disposition.
+	self assert: #(#asked #inner #outer) asArray equals: (self entriesOf: log)
+]
+
+{ #category : #fixtures }
+ConformanceOfferEndingTest class >> failIn: aLog [
+	"A failure whose default action says #default in aLog, with #skip on offer."
+	^ [ (ConformanceCountedFailure log: aLog) signal: 'counted' ]
+		withRestart: #skip offering: #() do: [ #skipped ]
+]
+
+{ #category : #'tests - the default action' }
+ConformanceOfferEndingTest >> testTheDefaultActionRunsOnceAndBeforeTheOffer [
+	"§5.5.5, §19.12.4, §19.12.10: in a process the default action comes first, and the offer arises where it
+	would end the process. It does not run again when the offer is declined, when it is abandoned in a
+	cleanup block, or when the scope's body returns. An answer comes after it too, a plan's as well."
+	| after |
+	after := [ :aCase | | log |
+		log := self newLog.
+		aCase value: log.
+		self assert: #(#default) asArray equals: (self entriesOf: log) ].
+	after value: [ :log | | task offer |
+		task := Task executeSupervised: [ ConformanceOfferEndingTest failIn: log ].
+		offer := task awaitOutcomeOrOffer.
+		self assert: #(#default) asArray equals: (self entriesOf: log).
+		offer decline.
+		self assert: #declined equals: (self lapsedOfferOf: task awaitOutcome) disposition ].
+	after value: [ :log | | task |
+		task := Task executeSupervised: [ [ #body ] ensure: [ ConformanceOfferEndingTest failIn: log ] ].
+		self assert: (task awaitOutcomeOrOffer isKindOf: LiveOffer).
+		task cancel.
+		self assert: #abandoned equals: (self lapsedOfferOf: task awaitOutcome) disposition ].
+	after value: [ :log |
+		self
+			assert: #abandoned
+			equals: ([ TaskScope run: [ :scope |
+					scope forkSupervised: [
+						Processor activeProcess name: 'counted737'.
+						ConformanceOfferEndingTest failIn: log ].
+					ConformanceOfferEndingTest waitForOfferOf: 'counted737' ] ]
+				on: ScopeFailure
+				do: [ :e | e return: e failures first lapsedOffer disposition ]) ].
+	after value: [ :log | | task |
+		task := Task executeSupervised: [ ConformanceOfferEndingTest failIn: log ].
+		task awaitOutcomeOrOffer answer: #skip.
+		self assert: #skipped equals: task value ].
+	after value: [ :log |
+		self
+			assert: #skipped
+			equals: ([ ConformanceOfferEndingTest failIn: log ]
+				futureAnswering: (AnswerPlan on: Error choose: #skip with: #())) value ].
+	self assert: 5 equals: (RuntimeDiagnostics checkpointTrace count: [ :each | each == #defaultRan ])
+]
+
+{ #category : #'tests - the default action' }
+ConformanceOfferEndingTest >> testAnErrorCrossesATransactionWithoutItsDefaultAction [
+	"§18.1, §19.12.4: an Error that no handler takes inside a transaction or a closed child leaves it, and its
+	default action does not run there, with a plan or without. The signal would have its value, and it would
+	arrive at a checkpoint, which no abort takes back."
+	#(#transaction #child) do: [ :way |
+		{ nil. AnswerPlan on: Error choose: #skip with: #() } do: [ :plan | | body result |
+			body := [ [ (ConformanceCountedFailure log: nil) signal: 'counted' ]
+				withRestart: #skip offering: #() do: [ #skipped ] ].
+			result := [ way == #child
+					ifTrue: [ Transaction atomic: [ plan isNil
+						ifTrue: [ Transaction atomicNested: body ]
+						ifFalse: [ Transaction atomicNested: body answering: plan ] ] ]
+					ifFalse: [ plan isNil
+						ifTrue: [ Transaction atomic: body ]
+						ifFalse: [ Transaction atomic: body answering: plan ] ] ]
+				on: ConformanceCountedFailure
+				do: [ :e | e return: #crossed ].
+			self assert: (plan isNil ifTrue: [ #crossed ] ifFalse: [ #skipped ]) equals: result ] ].
+	self assert: 0 equals: (RuntimeDiagnostics checkpointTrace count: [ :each | each == #defaultRan ])
 ]
 
 { #category : #'tests - closing' }

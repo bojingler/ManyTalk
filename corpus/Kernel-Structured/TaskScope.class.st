@@ -19,10 +19,12 @@ accepted with the child all or none (§4.15.3, §4.21.3) and held in its ChildAu
 Every child runs in my owner's band and pool and starts from the dynamic bindings my owner had
 when I was created, those whose values may cross to it (§6.2, §10.4); it polls my cancellation
 word (§8.6, §10.5): a child failure or cancellation, an accepted cancellation of my owner, a
-failure of the body and my owner's cancel request cancel the unfinished children. From then on I
-carry the scope-cancellation condition (isCancelled), which is no state of mine: while I am open
-I still accept forks, and never refuse one on that account; such a child settles cancelled
-without its body having begun, since the start of a body is a cancellation point (§8.2).
+failure of the body and my owner's cancel request cancel the unfinished children. The second and
+the third do so before a cleanup block of the body runs, so that the block may wait for a child to
+end (§10.8). From then on I carry the scope-cancellation condition (isCancelled), which is no state
+of mine: while I am open I still accept forks, and never refuse one on that account; such a child
+settles cancelled without its body having begun, since the start of a body is a cancellation point
+(§8.2).
 
 cancel is how my owner stops the children it no longer needs and goes on (§10.5):
 
@@ -53,8 +55,11 @@ the two others. An unmasked owner's cancellation arriving meanwhile is accepted 
 propagated, and the join keeps waiting (§10.7); a join inside an ensure: cleanup leaves it
 pending. Repeated joins re-observe the recorded outcome: a fresh ScopeFailure each time over the
 identical failures Array, no child run again. An Error escaping the body reaches the boundary
-below it: the children are cancelled and settled, and a ScopeFailure whose cause is the error is
-signalled from below the boundary, carrying the child failures no join has delivered (§10.8); a
+below it. Where my owner's process is supervised or runs under an answer plan and a restart is on offer,
+in the body or around it, whoever answers is asked first, and the body may go on. Otherwise
+the children are cancelled and settled, and a ScopeFailure whose cause is the error is
+signalled from below the boundary, carrying the child failures no join has delivered (§10.8). That
+cancels me and not my owner, as cancel does: a join in a cleanup block of the body returns. A
 Notification or a Warning passes the boundary as usual. After exit, fork:, join, cancel and the
 other control operations signal ScopeStateError; state, isSettled, isCancelled and
 recordedOutcome still answer (§10.9).
@@ -88,6 +93,39 @@ TaskScope class >> run: aBlock [
 	"Evaluate aBlock with a fresh scope owned by the current process and answer its value once
 	the scope has exited: every fork has settled and the outcome was delivered (§10.8)."
 	^ self privateRun: aBlock
+]
+
+{ #category : #running }
+TaskScope class >> run: aBlock answering: anAnswerPlan [
+	"run:, aBlock governed by anAnswerPlan (spec §19.12.4, §19.12.6; ADR-041 E). When an exception has found no
+	handler in aBlock, the plan is asked: an entry that applies chooses a restart established in aBlock, which
+	goes on, and none of my forks is cancelled.
+
+		TaskScope
+			run: [ :scope | lines do: [ :each |
+				[ self parse: each ] withRestart: #skip offering: #() do: [ rejected add: each ] ] ]
+			answering: (AnswerPlan on: ParseError choose: #skip with: #() times: 100)
+
+	Where no entry applies everything is as without the plan: for an Error the plans of the scopes around are
+	asked, from the inside outwards, then the one that the process runs under, and whoever supervises the
+	process; the handlers outside take the ScopeFailure. Any other exception goes to the handlers outside. A
+	Warning or a Notification goes there first, and the plan is asked only when its default action would end
+	the process. In a cleanup block of the failing aBlock an entry finds the restarts of that cleanup block.
+
+	My forks are not governed. The failure that join signals is, for it is a signal of aBlock. Every evaluation
+	counts anew. InvalidArgument, before anything has begun, for anything but a block that takes the scope and
+	an AnswerPlan."
+	^ self privateRun: (self governed: aBlock by: anAnswerPlan)
+]
+
+{ #category : #private }
+TaskScope class >> governed: aBlock by: anAnswerPlan [
+	"A block that evaluates aBlock with its scope, governed by anAnswerPlan. The search for a handler knows the
+	activation that carries the plan by its place, two above the boundary of the scope."
+	((aBlock isKindOf: BlockClosure) and: [ aBlock numArgs = 1 ])
+		ifFalse: [ ^ InvalidArgument signal: 'TaskScope run: takes a block of one argument, the scope' ].
+	AnswerPlan checked: anAnswerPlan.
+	^ [ :scope | aBlock privateGovernedBy: anAnswerPlan with: scope ]
 ]
 
 { #category : #plans }

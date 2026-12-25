@@ -6,9 +6,10 @@ exceptions that an entry selects, the restart to choose and its arguments.
 An operation that is given me asks me when an exception has found no handler in the block that I
 govern. The first of my entries that selects the exception, names a restart on offer
 (withRestart:offering:do:), brings the arguments its declaration asks for and is not used up is applied:
-the restart runs at the signal point, and the block goes on. Otherwise the exception leaves the block as
-it does without me. Entries are tried in their order, plan , otherPlan puts them one after another, and
-none goes before another for being more specific.
+the restart runs at the signal point, and the block goes on. An offer's description lists 32 restarts at
+most; I find every one on offer. Otherwise the exception leaves the block as it does without me. Entries
+are tried in their order, plan , otherPlan puts them one after another, and none goes before another for
+being more specific.
 
 An entry selects as a handler does, or less. on: takes an exception class, which selects its subclasses
 too, those defined later included, or a set (ParseError, ZeroDivide). onExactly: selects one class
@@ -23,7 +24,10 @@ I am read-only, and only the runtime makes me, which reads everything when I am 
 Array that changes later does not change me. What is no selector, name or number of times is
 InvalidArgument then. My arguments are looked at when I go somewhere: a child takes me only when each of
 them may enter it (§7), and the operation is refused before anything of it is accepted. Whoever holds me
-holds my arguments. I give nobody any authority, and children of a governed block are not governed by me."
+holds my arguments. I give nobody any authority, and children of a governed block are not governed by me.
+
+Futures, tasks, forks, parallel operations and transactions take me, and the body of a TaskScope
+(run:answering:)."
 Class {
 	#name : #AnswerPlan,
 	#superclass : #IdentityObject,

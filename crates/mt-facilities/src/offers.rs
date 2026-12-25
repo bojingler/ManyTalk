@@ -229,25 +229,24 @@ fn build(
     Ok(Ok(pins.hold(interp, description)))
 }
 
-/// What the description behind `source` holds of a lapsed offer, for a description that is made of it
-/// again (the module `children`): the offer itself where the recipient may have it, else another
-/// description of it.
+/// The lapsed offer behind `offer`, or the mark of an omitted one or `nil`, for another description that
+/// holds it: one that is made again of the description it comes from (the module `children`), or that of
+/// a cause. It is the offer itself where the recipient may have it, else another description of it.
 pub(crate) fn again(
     interp: &mut Interpreter,
     heap: &mut Heap,
     process: &mut Process,
     encoder: &mut Encoder<'_>,
-    source: usize,
+    offer: usize,
 ) -> Attempt<Oop> {
     let pins = Pins::open(interp);
     let made = (|| -> Attempt<Oop> {
-        let offer = rt_slot(heap, pins.get(interp, source), fd::LAPSED_OFFER)?;
-        if !is_well_known(interp, heap, offer, w::OFFER_DESCRIPTION)
-            || encoder.admissible(interp, heap, offer)
+        let held = pins.get(interp, offer);
+        if !is_well_known(interp, heap, held, w::OFFER_DESCRIPTION)
+            || encoder.admissible(interp, heap, held)
         {
-            return Ok(Ok(offer));
+            return Ok(Ok(held));
         }
-        let offer = pins.hold(interp, offer);
         let slot = |interp: &Interpreter, heap: &Heap, index: usize| {
             rt_slot(heap, pins.get(interp, offer), index)
         };

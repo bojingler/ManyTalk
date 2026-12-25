@@ -282,7 +282,7 @@ ClassSideFormsFixture class >> initializeDeclaredBindings, which the class heade
 derived, read-only, without Save, Remove method… off. (7) The workspace's Inspect it keeps an
 instance of the class; the class pane, shown again, keeps the divider's split (`edit.panes`
 summarises the panes). (8) The class pane's header gains the field y and Save classifies it first
-(code.classify): descriptor-changing (fields), never applied — the protocol's own refusal of the
+(code.classify): descriptor-changing (fields, equalityKey), never applied — the protocol's own refusal of the
 header change checked through the page's client, with its classification —, and Create new version
 is offered (<name>-classify.png); the page also renders synthetic classifications of every kind
 through its own renderClassification (SYNTHETIC_CLASSIFICATIONS, compared with classification_view).
@@ -4256,9 +4256,10 @@ def edit(page_url, shot_path):
         result["panes"] = panes
         result["classification_rendering"] = synthetic_classification_rendering(first)
 
-        # 8. a field added to the value class's header: Save classifies it — descriptor-changing,
-        #    never applied (the protocol's own refusal checked too) — and offers Create new version,
-        #    which makes version 2 and lists version 1 retired
+        # 8. a field added to the value class's header, and so to its key, which the header leaves to
+        #    the default (§1.7.1): Save classifies it — descriptor-changing, never applied (the
+        #    protocol's own refusal checked too) — and offers Create new version, which makes version 2
+        #    and lists version 1 retired
         state = class_state(first)
         edited = state["header"].replace("#fields : [ #x ]", "#fields : [ #x, #y ]")
         set_class_pane(first, edited)
@@ -4272,7 +4273,7 @@ def edit(page_url, shot_path):
         result["classified"] = {"classification": state["classification"], "kind": state["classificationKind"],
                                 "offer": state["newVersionShown"], "status": state["status"], "refusal": refusal,
                                 "ok": state["classificationKind"] == "descriptorChanging" and state["newVersionShown"]
-                                      and "(fields)" in (state["classification"] or "") and state["status"].startswith("Not saved")
+                                      and "(fields, equalityKey)" in (state["classification"] or "") and state["status"].startswith("Not saved")
                                       and refusal.get("error") == "refused"
                                       and (details.get("classification") or {}).get("kind") == "descriptorChanging"
                                       and (details.get("classification") or {}).get("newVersionPossible") is True}

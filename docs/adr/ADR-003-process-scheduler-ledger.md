@@ -703,7 +703,11 @@ an exception is active in (`Process::find_handler`). The restarts of ADR-040 are
 **A completion that finds no active handler.** `return:`, `retry`, `retryUsing:`, `resume:`, `pass`
 and `outer` of an exception whose handler has ended, or never ran, signal `CannotReturn` at the point
 of call (§8.3, §18.4; before, an `Error` with a text). It is an ordinary exception of the cleanup,
-which a handler in the cleanup can handle.
+which a handler in the cleanup can handle. *Corrected on 2026-12-25:* `find_handler` looked at the innermost
+activation of the exception alone, and found none where that one had ended. An exception that its handler
+signals again in a transaction may have a second handler there, which ends with the transaction's exit, while
+the first one, beyond the boundary, stays active (§18.4, the table). It answers the innermost activation
+whose handler has not ended.
 
 **A non-local return out of the cleanup is not performed**, wherever its home lies, and nothing is
 signalled for it (§8.3, §18.4). `Interpreter::unwind` ends the cleanup at the innermost mark above
@@ -770,6 +774,80 @@ as data (`awaitOutcome`), and `retainsCancellation` tells it from one that nobod
 `ConformanceScopeTest` and `ConformanceCollectionTest` the rows of §34.3; `mt-process` the marks and
 the walk.
 
+## Amendment (a failure that ends a process or a scope's body is an exit like the others, 2026-12-25)
+
+The administrator's decision: once a process is ending, nothing in its cleanup brings it back (§5.4), and
+the same holds for the body of a task scope as far as the scope (§10.8). A process ends by a failure that
+nobody has handled, and a cleanup block that it runs on its way fails too, or completes a handler from
+before, or returns. The handlers and restarts around the block were still live, and the `^` was performed,
+so the process came back to life and its first error was lost. They now end as the exit begins, as in a
+cancellation (§8.3) and in an abortive exit (§18.4).
+
+- **When the exit begins:** with the unwinding, `Interpreter::unwind` for `Termination::Unhandled`. The
+  default action has run then, and an offer has been declined or has lapsed. Until then a restart or an
+  answer still saves the process.
+- **`Marker::FailureCleanup`**, the last marker, so that no tag byte moves, is what `arm_cleanup` gives a
+  cleanup when a failure is pending and what lies nearest below is a task scope's `ScopeBoundary`, or no
+  boundary and no cleanup of a cancellation at all (`Process::exit_mark`). Then the failure ends the body of
+  that scope, or the process.
+- **The walk** ends at it, or goes on at the `ScopeBoundary`: the owner is not ending, and what it has set up
+  around the scope stays in force. The completions and the restarts follow, because they read the walk:
+  `CannotReturn` for `return:` and its kin, no restart from before in `restarts`, in an offer or for a plan.
+  A plan itself ends with no exit (§19.12.7).
+- **A `^` out of the cleanup** is not performed: `Process::return_stops_at` is the one place that says as
+  far as what a return goes. The block ends, its value is discarded, and the exit goes on with the cleanup
+  blocks that remain. That is so for a home that an earlier cleanup block of the exit had entered, and for
+  `ifCurtailed:` as for `ensure:`. A `^` to a method that the cleanup block itself has called is performed.
+- **A `^` that a handler outside a failing scope performs** is none of the cleanup block's (§10.8). The handler
+  has taken a signal of that block, and its `^` replaces the failure as its `return:` does: the cleanups that
+  remain run, the children settle, and a child's failure or a cancellation of the owner takes its place. Who
+  performs it is read off the frames (`Process::return_stops_at`): the innermost handler that runs above the
+  frame of the cleanup, `NativeKind::HandlerRun`, has its `on:do:` below the scope's `ScopeBoundary`. Where that
+  `on:do:` lies above the cleanup's frame, the handler belongs to what established it, and the question is
+  asked again from there. A block counts with the handler that evaluates it. One failing scope around another
+  decides for itself, so a handler that a cleanup of the outer one has set up leaves the inner scope only. A
+  process that ends, a cancellation and an abortive exit have no such handler: theirs have ended.
+  This is decided once, where the `^` begins (`Interpreter::begin_return`), because the handler's frames go on
+  the way, and `Interpreter::unwind` asks no more. The transfer needs no flag for it, and no record changes.
+  A cleanup block of the handler's own, which its transfer runs above the signal, is not the body's: it gets no
+  mark, and the handlers and the `^` in it are as anywhere.
+- **What leaves a cleanup block** takes the failure's place, as before, and ends what that block had set up:
+  the cleanups on its way carry the mark too. The host has reported the first failure of a process
+  (`Host::report_unhandled`). A cleanup block of a scope's body can choose a restart outside the scope, or
+  complete a handler there, which leaves the scope; a failed child still makes the scope fail. Such a transfer
+  takes the failure's place and does not undo the exit, since the children have been cancelled: for the cleanup
+  blocks that remain, what the body had set up stays ended, and a `^` out of them is not performed.
+  `Process::exit_mark` tells it from a transfer out of a body that has not failed by the frame of the failure's
+  cleanup above the `ScopeBoundary`. So `Interpreter::end_cleanup` leaves that frame on the stack until the next
+  cleanup is armed, as it does with a cancellation's.
+- **An operation on the way** hands the mark on. A body can fail, or its process be cancelled, in the handler of
+  the offer of a collection or a reduction (ADR-041 J.3). The operation's exit settles its other children in the
+  middle of the end of that body, and drops the frames above it, those of the cleanups among them. So
+  `Interpreter::unwind` takes the mark before (`Process::cleanup_mark`), and the exit frame keeps it. When the
+  exit is over the frame becomes that of a cleanup which has ended (`Interpreter::go_on_ending`): the transfer
+  goes on from it, and a failure of the operation, which takes the transfer's place, is signalled above it. The
+  handlers and restarts of the body are found neither by that failure nor by the cleanups that remain. A
+  failure that was leaving stands where the process is cancelled during the operation's exit (§8.9). At every
+  other boundary the end of the body is over or has not begun: a task scope contains the failure of its body,
+  and an exception that crosses a transaction's boundary is signalled anew outside, where it may be handled.
+
+*A scope's body.* An `Error` that no handler in the body takes is offered to no handler outside: the search ends
+at the boundary. The signal has its offer point there, and an answer lets the body go on (ADR-041 A). Without
+one the children of the scope that the unwinding meets first are cancelled (ADR-018 E.6), and once
+they have settled the `ScopeFailure` that contains it is
+signalled at `TaskScope run:`, where the owner's handlers are asked. Any other exception is offered outside as
+it was signalled. If a handler there takes it, the body is left by a transfer, which is no failure. If nobody
+does and its default action ends the process, the failure reaches the scope on its way and becomes a
+`ScopeFailure` like an `Error`: the exit is that of the body, and the process's own begins when nobody takes
+the `ScopeFailure`.
+
+While a *handler* takes the failure nothing of this applies. The unwinding to its `on:do:` is no exit of the
+process: a handler in between is asked, and a `^` in a cleanup on the way is performed.
+
+*Cost.* None outside a cleanup. In one, a comparison more for each frame that the walk passes.
+
+*Tests.* `ConformanceFailureExitTest`; `mt-process`, the marks and the walk.
+
 ## Amendment (the frame that negates an answer of `=`, 2026-12-24)
 
 `FaultCompletion`, what an `AfterFault` frame does with the value that reaches it, has a fourth
@@ -805,6 +883,10 @@ itself, because its body is the default action.
   `pass`, which signals nothing (§5.5.5). `NativeKind` stays 48 bytes. *Since 2026-12-25* the search
   names what began it, `begun_by: SearchBy` (`Signal`, `Outer`, `Pass`), in the place of its flag: at an
   abort boundary `outer` forwards and `signal` does not (§18.1; ADR-019 L.1). The size stays.
+- **Whether a signal can be resumed** (*since 2026-12-25*; ADR-040 B) is in its frame: `HandlerSearch` has
+  `resumable: Option<bool>`, and `HandlerRun` and `DefaultAction` have `RunsFor` in the place of the flag
+  `pass`, which is `PassedSignal` or `OwnSignal { resumable }`. It takes the one byte that the flag took, so
+  `Marker` stays 2 bytes and `NativeKind` 48.
 - **`Pending::Resume`** names the frame of the signal (`signal`), a handler's or a default action's,
   where it named the handler's (`run`). **`Pending::Restart { frame, arguments }`** is new: the
   transfer to an establishing activation. `Pending` stays 32 bytes.

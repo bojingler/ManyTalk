@@ -219,6 +219,51 @@ fn a_reconstruction_is_recorded_while_it_lives() {
 }
 
 #[test]
+#[cfg(debug_assertions)]
+fn a_signal_costs_the_same_however_many_reconstructions_there_are() {
+    // §5.5.5: every signal asks whether its exception was reconstructed. ADR-019 L.5: that takes no
+    // lock and looks at a few places of the table, however many reconstructions are kept or have been
+    // dropped since the last collection. Counted, not timed.
+    const SIGNALS: u64 = 1000;
+    let work_of = |kept: usize, dropped: usize| {
+        let mut s = Session::open(1);
+        let made = s.eval(&format!(
+            "| d keep | d := FailureDescription of: (ConformanceResumableFailure new messageText: 'r'; yourself). \
+             keep := Array new: {kept}. \
+             1 to: {kept} do: [ :i | keep at: i put: d reconstruct ]. \
+             1 to: {dropped} do: [ :i | d reconstruct ]. \
+             keep"
+        ));
+        let Run::Done(keep) = made else {
+            panic!("{made:?}")
+        };
+        s.interp.pinned().push(keep);
+        assert!(s.interp.non_resumable_count() >= kept);
+        mt_interp::non_resumable::take_work();
+        assert_eq!(
+            s.int(
+                "| var sum | sum := 0. \
+                 1 to: 1000 do: [ :i | sum := sum + ([ Error signal ] on: Error do: [ :e | e return: 1 ]) ]. \
+                 sum"
+            ),
+            SIGNALS as i64
+        );
+        mt_interp::non_resumable::take_work()
+    };
+    let none = work_of(0, 0);
+    assert_eq!(none.questions, SIGNALS, "one question for each signal");
+    assert_eq!((none.places, none.locks), (0, 0), "nothing to look at");
+    for (kept, dropped) in [(1000, 0), (10_000, 0), (0, 100_000), (1000, 100_000)] {
+        let work = work_of(kept, dropped);
+        assert_eq!((work.questions, work.locks), (SIGNALS, 0));
+        assert!(
+            work.places < 4 * SIGNALS,
+            "{kept} kept, {dropped} dropped: {work:?}"
+        );
+    }
+}
+
+#[test]
 fn a_published_failure_is_a_description_delivered_typed_or_wrapped() {
     // F.2 at settlement (allocation-free settlement proper under the debug guards), F.3 at
     // observation: a typed schema reconstructs, a descriptive one wraps (F-34.3-182).

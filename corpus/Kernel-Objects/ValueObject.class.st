@@ -12,7 +12,9 @@ cycles, embedded references and the declared constraints, and then the value is 
 partially completed value becomes visible on failure (ValueConstructionError).
 
 Concrete subclasses declare #kind : #value with #fields and an optional #equalityKey and
-#constraints in their class header; abstract value classes declare #kind : #abstract. Classes of
+#constraints in their class header; abstract value classes declare #kind : #abstract. A subclass
+has its superclass's fields before its own, in its equality key too unless it names one (§1.7.1),
+and their constraints; its equality domain is its own (§1.7.2). Classes of
 a privileged exceptional domain (§1.8: the numeric, text, symbol, bytes and character domains)
 declare #domain and get their descriptor from the runtime."
 Class {

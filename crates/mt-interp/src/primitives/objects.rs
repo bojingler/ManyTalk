@@ -1983,7 +1983,9 @@ pub fn value_complete_in_attempt(
     value_complete(interp, heap, process, call)
 }
 
-/// `ValueObject class >> valueDescriptor` (a recorded behavior only, slice WS-K34).
+/// `ValueObject class >> valueDescriptor` (a recorded behavior only, slice WS-K34): the descriptor
+/// of a concrete value class, `nil` for every other class, whose `DESCRIPTOR` slot may hold
+/// something else ([`class_object::DESCRIPTOR`]).
 pub fn value_descriptor(
     interp: &mut Interpreter,
     heap: &mut Heap,
@@ -1991,7 +1993,37 @@ pub fn value_descriptor(
     call: &PrimCall,
 ) -> Out {
     let class = recorded_receiver_or_fail!(interp, heap, process, call);
+    if class_kind(heap, class)? != class_object::KIND_VALUE {
+        return ret(interp.nil);
+    }
     ret(rt_slot(heap, class, class_object::DESCRIPTOR)?)
+}
+
+/// `Behavior class >> fieldConstraintsOf: aClass` (§1.9.2; ADR-004's amendment of 2026-12-25): the
+/// constraints of a value class's representation fields, the read-only Array parallel to its
+/// instance layout that a concrete class's descriptor has and an abstract class's `DESCRIPTOR` slot
+/// holds; `nil` for a class that records none — an abstract one without a constrained field, an
+/// identity class. Read without a message to the argument, a class the class table records.
+pub fn behavior_field_constraints_of(
+    interp: &mut Interpreter,
+    heap: &mut Heap,
+    process: &mut Process,
+    call: &PrimCall,
+) -> Out {
+    let class = match recorded_argument(interp, heap, process, call) {
+        Some(class) if interp.is_class_object(heap, class) => class,
+        _ => return Ok(PrimResult::Fail),
+    };
+    let record = rt_slot(heap, class, class_object::DESCRIPTOR)?;
+    match class_kind(heap, class)? {
+        class_object::KIND_VALUE if record != interp.nil => ret(rt_slot(
+            heap,
+            record,
+            mt_values::layout::value_descriptor::CONSTRAINTS,
+        )?),
+        class_object::KIND_ABSTRACT => ret(record),
+        _ => ret(interp.nil),
+    }
 }
 
 /// `ValueObject >> isCompleted`.

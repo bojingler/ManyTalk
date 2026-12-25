@@ -317,6 +317,40 @@ ConformanceAbortiveExitTest >> testACompletionOfAnEndedHandlerTransfersNoControl
 ]
 
 { #category : #tests }
+ConformanceAbortiveExitTest >> testAnUnhandledCompletionOfAnEndedHandlerReplacesTheExit [
+	<conforms: 'F-34.3-671'>
+	"§18.4, first row: where nothing in the cleanup block handles the CannotReturn of such an operation, the
+	error replaces the pending exit, that of a failure, of a completion or of a restart, 'as any failure of the
+	cleanup block does'. The scope is discarded all the same."
+	#(#failure #completion #restart) do: [ :pending |
+		#(#return #retry #retryUsing #resume #pass) do: [ :way | | pair answer |
+			pair := self pair.
+			answer := [ [ Error signal: 'outside' ] on: Error do: [ :outside |
+				[ Transaction atomic: [
+					pair left: #tentative.
+					[ Warning signal: 'handled in the scope' ]
+						on: Warning
+						do: [ :w |
+							[ pending == #failure ifTrue: [ Error signal: 'crossing' ].
+								pending == #completion ifTrue: [ outside return: 'the completion' ].
+								outside invokeRestart: #use with: 'the restart' ]
+								ensure: [
+									way == #return ifTrue: [ w return: 1 ].
+									way == #retry ifTrue: [ w retry ].
+									way == #retryUsing ifTrue: [ w retryUsing: [ 1 ] ].
+									way == #resume ifTrue: [ w resume: 1 ].
+									way == #pass ifTrue: [ w pass ].
+									self class note: #wentOn ] ] ] ]
+					on: CannotReturn
+					do: [ :e | e return: #cannotReturn ] ] ]
+				withRestart: #use
+				do: [ :given | given ].
+			self assert: #cannotReturn equals: answer.
+			self assert: #entry equals: pair left ] ].
+	self assert: 0 equals: (self arrivalsAt: #wentOn)
+]
+
+{ #category : #tests }
 ConformanceAbortiveExitTest >> testAnEnclosingTransactionGoesOnWithoutTheChild [
 	<conforms: 'F-34.3-672'>
 	| pair handled |

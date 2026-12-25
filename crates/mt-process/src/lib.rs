@@ -140,7 +140,7 @@ pub use attempt::{
 pub use frame::{
     AtomicPhase, ChildPhase, ExitTransfer, Failed, FaultCompletion, Frame, FrameKind, FrameRef,
     FrameStack, JoinDelivery, Level0Phase, Marker, NativeKind, NestedPhase, OfferPhase, Pending,
-    ReExecuteWait, RuleScope, ScopePhase, SearchBy, TempLocation, Termination,
+    ReExecuteWait, RuleScope, RunsFor, ScopePhase, SearchBy, TempLocation, Termination,
 };
 pub use level0::{DropCause, LEVEL0_SLOTS, Level0Issue, Level0Ref, Level0State, Level0Table};
 pub use mt_authority::PendingKey;
@@ -1258,16 +1258,73 @@ impl Process {
             .find(|&i| self.frames[i].marker == Marker::CancellationCleanup)
     }
 
-    /// The innermost frame at or above `floor` that continues a cleanup of a cancellation or of a
-    /// transaction scope's abortive exit ([`Marker::CancellationCleanup`],
-    /// [`Marker::AbortCleanup`]; §8.3, §18.4; slice NF1): as far as a non-local return goes.
+    /// The innermost frame at or above `floor` that continues a cleanup of an exit: of a cancellation,
+    /// of a transaction scope's abortive exit, or of a body that ends by a failure
+    /// ([`Marker::CancellationCleanup`], [`Marker::AbortCleanup`], [`Marker::FailureCleanup`]; §8.3,
+    /// §18.4, §5.4, §10.8; slice NF1).
     pub fn exit_cleanup_above(&self, floor: usize) -> Option<usize> {
-        (floor..self.frames.len()).rev().find(|&i| {
+        self.exit_cleanup_between(floor, self.frames.len())
+    }
+
+    /// The innermost such frame in `floor..top`.
+    fn exit_cleanup_between(&self, floor: usize, top: usize) -> Option<usize> {
+        (floor..top).rev().find(|&i| {
             matches!(
                 self.frames[i].marker,
-                Marker::CancellationCleanup | Marker::AbortCleanup
+                Marker::CancellationCleanup | Marker::AbortCleanup | Marker::FailureCleanup
             )
         })
+    }
+
+    /// As far as a non-local return goes that the activation on top performs towards the frame
+    /// `floor`: the frame that continues a cleanup of an exit, where the return would leave that
+    /// cleanup and is not performed (§8.3, §18.4, §5.4, §10.8). `None` where it is.
+    ///
+    /// The cleanups of a failing body of a task scope do not hold a return that a handler from
+    /// outside the scope performs, which has taken a signal of the cleanup: that is a transfer of the
+    /// handler, as its `return:` is (§10.8). What such a return leaves further out decides again: a
+    /// handler that a cleanup of another failing body has set up does not leave that one. The answer
+    /// holds for the whole way, so it is asked once, where the return begins.
+    pub fn return_stops_at(&self, floor: usize) -> Option<usize> {
+        let mut top = self.frames.len();
+        loop {
+            let running = self.exit_cleanup_between(floor, top)?;
+            if self.frames[running].marker != Marker::FailureCleanup {
+                return Some(running);
+            }
+            // None: the process itself is ending, and no handler from before is left.
+            let mut below = self.frames[..running].iter();
+            let Some(body) = below.rposition(|frame| frame.marker == Marker::ScopeBoundary) else {
+                return Some(running);
+            };
+            if !self.runs_for_a_handler_outside(self.frames.len(), running, body) {
+                return Some(running);
+            }
+            top = body;
+        }
+    }
+
+    /// Whether what runs just below `from` belongs to a handler that was established below the frame
+    /// `body` and takes a signal raised above the frame `cleanup`: the block of that handler, whatever
+    /// it evaluates, and the block of a handler that it has set up in turn. The block of a handler
+    /// which the cleanup has set up belongs to the cleanup, even if a handler outside runs below it.
+    fn runs_for_a_handler_outside(&self, from: usize, cleanup: usize, body: usize) -> bool {
+        let mut top = from;
+        loop {
+            let handler = (cleanup + 1..top)
+                .rev()
+                .find_map(|i| match self.frames[i].kind {
+                    FrameKind::Native(NativeKind::HandlerRun { handler, .. }) => {
+                        self.live_index(handler)
+                    }
+                    _ => None,
+                });
+            match handler {
+                Some(handler) if handler < body => return true,
+                Some(handler) if handler > cleanup => top = handler,
+                _ => return false,
+            }
+        }
     }
 
     /// The cancellation control transfer of the process begins (§8.3): its request was accepted,
@@ -1323,7 +1380,9 @@ impl Process {
     /// runs. Below the frame that continues a cancellation's cleanup
     /// ([`Marker::CancellationCleanup`]) every frame has ended; below one of an abortive exit
     /// ([`Marker::AbortCleanup`]) those above the boundary of the scope being left, the innermost
-    /// [`Marker::AbortBoundary`] below, and what lies from there on is live. Every search for an
+    /// [`Marker::AbortBoundary`] below, and what lies from there on is live. Below one of a failure that
+    /// ends the body of a process or of a task scope ([`Marker::FailureCleanup`]) it is every frame, or
+    /// those above the scope's [`Marker::ScopeBoundary`]. Every search for an
     /// establishment reads this walk, so one rule ends them all; what outlives the exit reads the
     /// ended frames too.
     ///
@@ -1336,6 +1395,12 @@ impl Process {
             self.cancel.mask_depth == 0 || self.exit_running(from) == Marker::None,
             "a walk that begins among frames that have ended"
         );
+        self.frames_seen_from(from)
+    }
+
+    /// The walk of [`frames_below`](Self::frames_below) as it was, or is, while the frame `from` is on
+    /// top: what a cleanup above has ended since is live in it.
+    fn frames_seen_from(&self, from: usize) -> impl Iterator<Item = (usize, bool)> + '_ {
         let mut exit = Marker::None;
         (0..from).rev().map(move |index| {
             let ended;
@@ -1348,12 +1413,18 @@ impl Process {
     /// has ended, and the exit that ends what lies below it.
     fn exit_past(&self, index: usize, mut exit: Marker) -> (bool, Marker) {
         let marker = self.frames[index].marker;
-        if marker == Marker::AbortBoundary && exit == Marker::AbortCleanup {
+        if matches!(
+            (marker, exit),
+            (Marker::AbortBoundary, Marker::AbortCleanup)
+                | (Marker::ScopeBoundary, Marker::FailureCleanup)
+        ) {
             exit = Marker::None;
         }
         let ended = exit != Marker::None;
-        if matches!(marker, Marker::CancellationCleanup | Marker::AbortCleanup)
-            && exit != Marker::CancellationCleanup
+        if matches!(
+            marker,
+            Marker::CancellationCleanup | Marker::AbortCleanup | Marker::FailureCleanup
+        ) && exit != Marker::CancellationCleanup
         {
             exit = marker;
         }
@@ -1394,7 +1465,12 @@ impl Process {
     ///   since every handler and restart below has ended;
     /// - the boundary of a transaction or a layer: the transfer abandons that scope if it is a failure
     ///   or goes beyond the boundary;
-    /// - a task scope's boundary: none.
+    /// - a task scope's boundary, or nothing: a failure ends the body of the scope or the process
+    ///   (§10.8, §5.4). A transfer that a cleanup of the failure begins and that leaves the scope
+    ///   takes the failure's place and does not undo the exit: what the body had established stays
+    ///   ended. The frame of that cleanup lies above the boundary then. A handler from outside the
+    ///   scope that has taken a signal of that cleanup begins such a transfer too; the cleanups of its
+    ///   own block, which run above its signal, are not the body's. Any other transfer leaves none.
     ///
     /// A cleanup of the scope's own abortive exit that lies between is passed over: a transfer that
     /// goes beyond the boundary leaves that cleanup too and takes the pending exit's place (§18.4), and
@@ -1407,40 +1483,44 @@ impl Process {
                 frame.marker,
                 Marker::AbortBoundary | Marker::ScopeBoundary | Marker::CancellationCleanup
             )
-        })?;
+        });
         let target = pending.target();
+        let Some(nearest) = nearest else {
+            return target.is_none().then_some(Marker::FailureCleanup);
+        };
+        let leaves = target
+            .and_then(|target| self.live_index(target))
+            .is_none_or(|target| target < nearest);
+        let failing = || {
+            let marked = |frame: &Frame| frame.marker == Marker::FailureCleanup;
+            let below = self.frames[nearest..index].iter().rposition(marked);
+            self.frames[index..].iter().any(marked)
+                || below.is_some_and(|cleanup| {
+                    !self.runs_for_a_handler_outside(index, nearest + cleanup, nearest)
+                })
+        };
         match self.frames[nearest].marker {
             Marker::CancellationCleanup if target.is_none() => Some(Marker::CancellationCleanup),
-            Marker::AbortBoundary
-                if pending.abandons()
-                    && target
-                        .and_then(|target| self.live_index(target))
-                        .is_none_or(|target| target < nearest) =>
-            {
-                Some(Marker::AbortCleanup)
+            Marker::ScopeBoundary if target.is_none() || leaves && failing() => {
+                Some(Marker::FailureCleanup)
             }
+            Marker::AbortBoundary if pending.abandons() && leaves => Some(Marker::AbortCleanup),
             _ => None,
         }
     }
 
-    /// Arms the cleanup of the `Unwind` frame `index` for the pending transfer: drops the frames
-    /// above it, marks it done, raises the cancellation mask and pushes an `UnwindContinue`
-    /// native frame (receiver slot `nil`) that will continue `pending` when the cleanup returns,
-    /// marked [`Marker::CancellationCleanup`] when an accepted cancellation runs it: `pending` is
-    /// the cancellation, or a failure that takes its place (§8.5). Such a failure finds a frame so
-    /// marked above `index`, whose cleanup it left or ran before — the unwinder leaves that frame on
-    /// the stack until here —, or it is still inside the cleanup that it leaves. Any other transfer
-    /// that abandons the transaction or the layer the frame runs in marks it
-    /// [`Marker::AbortCleanup`]. Answers the location of the frame's first argument, the cleanup
-    /// block.
-    pub fn arm_cleanup(
-        &mut self,
-        index: usize,
-        pending: Pending,
-        nil: Oop,
-        context_named_slots: usize,
-    ) -> TempLocation {
-        let marker = match pending {
+    /// How the frame at `index` is marked, a cleanup's or the exit of an operation, that `pending`
+    /// reaches on its way: [`Marker::CancellationCleanup`] when an accepted cancellation runs it.
+    /// `pending` is the cancellation then, or a failure that takes its place (§8.5). Such a failure
+    /// finds a frame so marked above `index`, whose cleanup it left or ran before — the unwinder
+    /// leaves that frame on the stack until here —, or it is still inside the cleanup that it leaves.
+    /// Any other transfer that abandons the transaction or the layer the frame runs in marks it
+    /// [`Marker::AbortCleanup`], and any other failure, or a transfer that leaves a task scope in
+    /// the place of one, [`Marker::FailureCleanup`]: that one looks for the frame of the failure's
+    /// cleanup, which the unwinder leaves on the stack until here too. So it is asked before the
+    /// frames above `index` go. [`Marker::RuntimeCleanup`] for every other transfer.
+    pub fn cleanup_mark(&self, index: usize, pending: Pending) -> Marker {
+        match pending {
             Pending::Terminate(Termination::Cancelled) => Marker::CancellationCleanup,
             Pending::Terminate(Termination::Unhandled(_))
                 if self.cancellation_cleanup_above(index).is_some() =>
@@ -1450,7 +1530,22 @@ impl Process {
             _ => self
                 .exit_mark(index, pending)
                 .unwrap_or(Marker::RuntimeCleanup),
-        };
+        }
+    }
+
+    /// Arms the cleanup of the `Unwind` frame `index` for the pending transfer: drops the frames
+    /// above it, marks it done, raises the cancellation mask and pushes an `UnwindContinue` native
+    /// frame (receiver slot `nil`) that will continue `pending` when the cleanup returns, with its
+    /// mark ([`cleanup_mark`](Self::cleanup_mark)). Answers the location of the frame's first
+    /// argument, the cleanup block.
+    pub fn arm_cleanup(
+        &mut self,
+        index: usize,
+        pending: Pending,
+        nil: Oop,
+        context_named_slots: usize,
+    ) -> TempLocation {
+        let marker = self.cleanup_mark(index, pending);
         self.drop_frames_above(index);
         self.frames[index].marker = Marker::Unwind { done: true };
         self.cancel.mask_depth += 1;
@@ -1491,10 +1586,66 @@ impl Process {
     /// The frame of the signal `exception` is in (§5.5.5; ADR-040 B): the innermost live one a
     /// search for its handler, a handler of it or its default action runs from, and not one that
     /// `pass` pushed, which signals nothing. None while it is not signalled in this process, or
-    /// when its signal has ended with an exit ([`live_frames_below`](Self::live_frames_below)).
+    /// when its signal has ended with an exit ([`frames_below`](Self::frames_below)).
+    ///
+    /// A handler can outlive the signal that it handles: one from outside a task scope, when the body
+    /// has failed again since (§10.8). While it runs, the exception is in that signal, which has ended,
+    /// and not in an earlier one that is live below: `resume:` and the value of a `pass` go to "the
+    /// signal that the handler handles" (§5.5.5), and to no other.
     pub fn signal_of(&self, exception: Oop) -> Option<usize> {
-        self.live_frames_below(self.frames.len())
-            .find(|&index| self.signal_frame(index, exception) == Some(false))
+        self.signal_seen_from(self.frames.len(), exception)
+    }
+
+    /// [`signal_of`](Self::signal_of) while the frame `from` is on top. The walk ends at the frame of a
+    /// handler that has outlived it. Where a `pass` pushed that frame, the handler has the signal that
+    /// was passed there, which may lie outside the scope and be live.
+    fn signal_seen_from(&self, from: usize, exception: Oop) -> Option<usize> {
+        let live = |frame: usize| {
+            let mut seen = self.frames_seen_from(from);
+            seen.any(|(index, ended)| index == frame && !ended)
+        };
+        for (index, ended) in self.frames_seen_from(from) {
+            let Some(pass) = self.signal_frame(index, exception) else {
+                continue;
+            };
+            if !ended && !pass {
+                return Some(index);
+            }
+            if ended
+                && let FrameKind::Native(NativeKind::HandlerRun { handler, .. }) =
+                    self.frames[index].kind
+                && self.live_index(handler).is_some_and(live)
+            {
+                return (pass.then(|| self.signal_seen_from(index, exception)))
+                    .flatten()
+                    .filter(|&signal| live(signal));
+            }
+        }
+        None
+    }
+
+    /// Whether the signal that `exception` is in can be resumed: what its `isResumable` answered as the
+    /// signal began ([`RunsFor::OwnSignal`]). `None` while it is not signalled in this process, and
+    /// while the signal is asking.
+    pub fn signal_resumable(&self, exception: Oop) -> Option<bool> {
+        let frame = &self.frames[self.signal_of(exception)?];
+        match (frame.kind, frame.marker) {
+            (FrameKind::Native(NativeKind::HandlerSearch { resumable, .. }), _) => resumable,
+            (
+                FrameKind::Native(NativeKind::HandlerRun {
+                    signal: RunsFor::OwnSignal { resumable },
+                    ..
+                }),
+                _,
+            )
+            | (_, Marker::DefaultAction(RunsFor::OwnSignal { resumable })) => Some(resumable),
+            _ => None,
+        }
+    }
+
+    /// Whether the frame `index` stands for a signal of `exception`, and not for a `pass` of one.
+    fn signals(&self, index: usize, exception: Oop) -> bool {
+        self.signal_frame(index, exception) == Some(false)
     }
 
     /// Whether the frame `index` is a signal frame of `exception` (ADR-040 B) — a search for its
@@ -1512,20 +1663,23 @@ impl Process {
             ) => (exception, begun_by == SearchBy::Pass),
             (
                 FrameKind::Native(NativeKind::HandlerRun {
-                    exception, pass, ..
+                    exception, signal, ..
                 }),
                 _,
-            ) => (exception, pass),
-            (_, Marker::DefaultAction { pass }) => (frame.receiver, pass),
+            ) => (exception, signal == RunsFor::PassedSignal),
+            (_, Marker::DefaultAction(signal)) => (frame.receiver, signal == RunsFor::PassedSignal),
             _ => return None,
         };
         (of == exception).then_some(pass)
     }
 
-    /// Whether a signal frame of `exception` lies between the frames `low` and `high`: the search at
-    /// `high` is then not the first since `low`.
-    pub fn searched_between(&self, low: usize, high: usize, exception: Oop) -> bool {
-        (low + 1..high).any(|index| self.signal_frame(index, exception).is_some())
+    /// Whether the search at the frame `search` goes on with the signal by which a transaction
+    /// delivered the reconstruction `exception` above the frame `delivery` (§18.5): it is the first
+    /// signal of the exception there, or a `pass` of that one by a handler in the exception's own
+    /// `signal`. A second `signal` is another one (§5.5.5), and `outer` of a reconstruction is `pass`.
+    pub fn goes_on_with(&self, delivery: usize, search: usize, exception: Oop) -> bool {
+        let signals = (delivery + 1..=search).filter(|&index| self.signals(index, exception));
+        signals.count() == 1
     }
 
     /// The frame of the signal that the running handler of the `on:do:` frame `handler` handles.
@@ -1533,6 +1687,34 @@ impl Process {
         let mut running = self.handlers.iter().rev();
         let activation = running.find(|h| h.handler == handler)?;
         self.signal_of(activation.exception)
+    }
+
+    /// The frame of the signal that the running handler of the `on:do:` frame `handler` forwards with
+    /// `pass`, which raises none itself (§5.5.5, §19.12.4): the innermost signal below the frame
+    /// `below` of the exception it handles. Where that exception is the reconstruction of one that
+    /// another handler took out of a transaction with `pass`, it is the signal forwarded there.
+    pub fn signal_passed_by(&self, mut handler: FrameRef, mut below: usize) -> Option<usize> {
+        loop {
+            let exception = (self.handlers.iter().rev())
+                .find(|h| h.handler == handler)?
+                .exception;
+            let signal = self.signal_seen_from(below, exception)?;
+            let delivery = self
+                .live_frames_below(signal)
+                .take_while(|&index| self.signal_frame(index, exception).is_none())
+                .find_map(|index| match self.frames[index].kind {
+                    FrameKind::Native(NativeKind::Forwarded {
+                        exception: crossed,
+                        handler,
+                        pass: true,
+                    }) if crossed == exception => Some((handler, index)),
+                    _ => None,
+                });
+            let Some(forwarded) = delivery else {
+                return Some(signal);
+            };
+            (handler, below) = forwarded;
+        }
     }
 
     /// The establishments of restarts whose extent contains the frame `signal`, innermost first
@@ -1563,16 +1745,17 @@ impl Process {
         self.handlers.push(activation);
     }
 
-    /// The innermost activation handling `exception`; none when its handler has ended with the
-    /// exit whose cleanup runs ([`frame_ended`](Self::frame_ended); §8.3, §18.4).
-    /// The mask is up in every such cleanup.
+    /// The innermost activation handling `exception` whose handler has not ended with the exit whose
+    /// cleanup runs ([`frame_ended`](Self::frame_ended); §8.3, §18.4). An exception that its handler has
+    /// signalled again in a transaction may have a handler there, which ends with the transaction's exit,
+    /// and still that first one beyond the boundary. The mask is up in every such cleanup.
     pub fn find_handler(&self, exception: Oop) -> Option<HandlerActivation> {
         self.handlers
             .iter()
             .rev()
             .copied()
-            .find(|h| h.exception == exception)
-            .filter(|h| {
+            .filter(|h| h.exception == exception)
+            .find(|h| {
                 self.cancel.mask_depth == 0
                     || !self
                         .live_index(h.handler)
@@ -1967,7 +2150,7 @@ mod tests {
             NativeKind::HandlerRun {
                 exception: int(2),
                 handler: bottom,
-                pass: false,
+                signal: RunsFor::OwnSignal { resumable: true },
             },
             Marker::RuntimeCleanup,
             int(2),
@@ -2087,22 +2270,24 @@ mod tests {
         assert_eq!(p.cancel.mask_depth, 1, "the dropped frames' masks went");
         p.pop_frame().unwrap();
         assert_eq!(p.cancel.mask_depth, 0, "the marked frame holds a mask");
-        for pending in [
-            unhandled,
-            Pending::Return {
-                home: FrameRef {
-                    index: 0,
-                    generation: p.frames[0].generation,
-                },
-                value: int(7),
+        // Without a cancellation: a return is no exit, and a failure ends the process (§5.4).
+        let returning = Pending::Return {
+            home: FrameRef {
+                index: 0,
+                generation: p.frames[0].generation,
             },
+            value: int(7),
+        };
+        for (pending, marker, exit) in [
+            (returning, Marker::RuntimeCleanup, None),
+            (unhandled, Marker::FailureCleanup, Some(1)),
         ] {
             let mut p = process();
             let only = ensure(&mut p);
             p.arm_cleanup(only, pending, Oop::NULL, 10);
-            assert_eq!(p.frames[only + 1].marker, Marker::RuntimeCleanup);
+            assert_eq!(p.frames[only + 1].marker, marker);
             assert_eq!(p.cancellation_cleanup_above(0), None);
-            assert_eq!(p.exit_cleanup_above(0), None);
+            assert_eq!(p.exit_cleanup_above(0), exit.map(|above| only + above));
         }
     }
 
@@ -2198,6 +2383,7 @@ mod tests {
         for (exit, expected) in [
             (Marker::AbortCleanup, vec![6, 4, 2, 1, 0]),
             (Marker::CancellationCleanup, vec![6, 4, 0]),
+            (Marker::FailureCleanup, vec![6, 4, 0]),
         ] {
             let mut p = process();
             let markers = [
@@ -2223,18 +2409,64 @@ mod tests {
     }
 
     #[test]
+    fn a_failure_ends_what_its_body_established() {
+        // §5.4, §10.8: below the cleanup of a failure that ends the body of a task scope, what the
+        // body established; what lies below the scope lives on. Without a scope everything has ended.
+        let handler = Marker::Handler { active: false };
+        for (scope, expected) in [
+            (Marker::ScopeBoundary, [false, false, true]),
+            (Marker::None, [true, true, true]),
+        ] {
+            let mut p = process();
+            let markers = [handler, scope, handler, Marker::FailureCleanup];
+            let at = marked_frames(&mut p, &markers);
+            p.cancel.mask_depth += 1;
+            assert_eq!([0, 1, 2].map(|i| p.frame_ended(at + i)), expected);
+            assert_eq!(p.exit_cleanup_above(at), Some(at + 3));
+        }
+    }
+
+    #[test]
+    fn a_completion_is_for_the_innermost_handler_that_has_not_ended() {
+        // §18.4, "Handler completion in a cleanup block": two handlers of one exception, the inner one in
+        // the transaction whose exit runs the cleanup.
+        let handler = Marker::Handler { active: true };
+        let mut p = process();
+        let at = marked_frames(&mut p, &[handler, Marker::AbortBoundary, handler, handler]);
+        for (exception, below) in [(5, 0), (5, 2), (6, 3)] {
+            p.push_handler(HandlerActivation {
+                exception: int(exception),
+                handler: p.frame_ref(at + below),
+                run: p.frame_ref(at + 3),
+            });
+        }
+        let found = |p: &Process, exception| {
+            let handler = p.find_handler(int(exception))?.handler;
+            p.live_index(handler).map(|index| index - at)
+        };
+        assert_eq!([found(&p, 5), found(&p, 6)], [Some(2), Some(3)]);
+        p.cancel.mask_depth += 1;
+        marked_frames(&mut p, &[Marker::AbortCleanup]);
+        assert_eq!([found(&p, 5), found(&p, 6)], [Some(0), None]);
+        marked_frames(&mut p, &[Marker::CancellationCleanup]);
+        assert_eq!(found(&p, 5), None);
+    }
+
+    #[test]
     fn a_signal_is_its_innermost_live_frame_that_pass_did_not_push() {
         // ADR-040 B (§5.5.5): `outer` and a second `signal` begin a signal of their own, `pass`
         // none; the default action's activation is the signal's frame while it runs.
         let mut p = process();
-        let bottom = marked_frames(&mut p, &[Marker::Handler { active: true }]);
-        let handler = p.frame_ref(bottom);
+        let active = Marker::Handler { active: true };
+        let bottom = marked_frames(&mut p, &[active, active]);
+        let (other_handler, handler) = (p.frame_ref(bottom), p.frame_ref(bottom + 1));
         let e = int(5);
         let search = |p: &mut Process, exception, begun_by| {
             let kind = NativeKind::HandlerSearch {
                 exception,
                 cursor: 0,
                 begun_by,
+                resumable: None,
             };
             p.push_native_fresh(kind, Marker::None, exception);
             p.frames.len() - 1
@@ -2244,19 +2476,18 @@ mod tests {
         p.frames[first].kind = FrameKind::Native(NativeKind::HandlerRun {
             exception: e,
             handler,
-            pass: false,
+            signal: RunsFor::OwnSignal { resumable: true },
         });
+        assert_eq!(p.signal_resumable(e), Some(true));
         let other = search(&mut p, int(6), SearchBy::Signal);
         assert_eq!(
             (p.signal_of(e), p.signal_of(int(6))),
             (Some(first), Some(other))
         );
-        assert!(!p.searched_between(first, other, e));
-        assert!(p.searched_between(bottom, other, e));
+        assert!(p.goes_on_with(bottom, first, e));
         let passing = search(&mut p, e, SearchBy::Pass);
         assert_eq!(p.signal_of(e), Some(first), "pass signals nothing");
-        assert!(p.searched_between(first, passing + 1, e), "but it searches");
-        assert!(!p.searched_between(first, passing, e));
+        assert!(p.goes_on_with(bottom, passing, e), "it goes on with it");
         assert_eq!(p.signal_handled_by(handler), None);
         p.push_handler(HandlerActivation {
             exception: e,
@@ -2264,22 +2495,111 @@ mod tests {
             run: p.frame_ref(first),
         });
         assert_eq!(p.signal_handled_by(handler), Some(first));
+        // What `pass` took out of a transaction is, handed on by a further handler, still that signal.
+        let height = p.frames.len();
+        for (pass, expected) in [(true, Some(first)), (false, None)] {
+            let delivery = NativeKind::Forwarded {
+                exception: int(7),
+                handler,
+                pass,
+            };
+            p.push_native_fresh(delivery, Marker::None, Oop::NULL);
+            let delivered = search(&mut p, int(7), SearchBy::Signal);
+            p.push_handler(HandlerActivation {
+                exception: int(7),
+                handler: other_handler,
+                run: p.frame_ref(delivered),
+            });
+            let top = p.frames.len();
+            assert_eq!(p.signal_handled_by(other_handler), Some(delivered));
+            assert_eq!(
+                p.signal_passed_by(other_handler, top),
+                expected.or(Some(delivered))
+            );
+            assert_eq!(p.signal_passed_by(handler, height), Some(first));
+            let again = search(&mut p, int(7), SearchBy::Signal);
+            assert_eq!(p.signal_passed_by(other_handler, again + 1), Some(again));
+            p.drop_frames_above(height - 1);
+        }
+        assert_eq!(
+            p.signal_resumable(e),
+            Some(true),
+            "that of the signal passed"
+        );
         let outer = search(&mut p, e, SearchBy::Outer);
         assert_eq!(p.signal_of(e), Some(outer));
+        assert_eq!(
+            p.signal_resumable(e),
+            None,
+            "a signal that has not asked yet"
+        );
+        assert!(!p.goes_on_with(bottom, outer, e), "a second signal");
         p.drop_frames_above(outer - 1);
         assert_eq!(p.signal_of(e), Some(first), "the earlier signal again");
         // Default actions: after a pass, then of a signal.
-        for (pass, expected) in [(true, Some(first)), (false, None)] {
+        let own = RunsFor::OwnSignal { resumable: false };
+        for (signal, expected) in [(RunsFor::PassedSignal, Some(first)), (own, None)] {
             p.stack.push(e);
             method_frame(&mut p, 0, 0);
             let at = p.frames.len() - 1;
             p.frames[at].receiver = e;
-            p.frames[at].marker = Marker::DefaultAction { pass };
+            p.frames[at].marker = Marker::DefaultAction(signal);
             assert_eq!(p.signal_of(e), expected.or(Some(at)));
+            assert_eq!(p.signal_resumable(e), Some(expected.is_some()));
         }
         // An exit ends the signals below its cleanup.
         marked_frames(&mut p, &[Marker::CancellationCleanup]);
         assert_eq!(p.signal_of(e), None);
+    }
+
+    #[test]
+    fn a_handler_that_outlives_its_signal_does_not_get_an_earlier_one() {
+        // §10.8, §5.5.5. On the stack: a handler outside, the first handler with its signal, a task scope,
+        // the later signal, and a cleanup of the scope's failure.
+        let e = int(5);
+        let run = |p: &mut Process, handler, signal| {
+            let kind = NativeKind::HandlerRun {
+                exception: e,
+                handler,
+                signal,
+            };
+            p.push_native_fresh(kind, Marker::None, e);
+            p.frames.len() - 1
+        };
+        let own = RunsFor::OwnSignal { resumable: true };
+        let (active, scope) = (Marker::Handler { active: true }, Marker::ScopeBoundary);
+        for (later, handled_outside, expected) in [
+            (own, true, None),
+            // The first handler passed its signal, which lies outside the scope.
+            (RunsFor::PassedSignal, true, Some(true)),
+            // The handler of the later signal lies in the body, and has ended with it.
+            (own, false, Some(true)),
+        ] {
+            let mut p = process();
+            let outside = marked_frames(&mut p, &[active, active]);
+            let (outer, inner) = (p.frame_ref(outside), p.frame_ref(outside + 1));
+            let first = run(&mut p, inner, own);
+            let within = marked_frames(&mut p, &[scope, active]) + 1;
+            let handler = if handled_outside {
+                outer
+            } else {
+                p.frame_ref(within)
+            };
+            let second = run(&mut p, handler, later);
+            let live = if later == own { second } else { first };
+            assert_eq!(p.signal_of(e), Some(live));
+            // A second handler further out, which has got the later one through `pass`, is no other case.
+            let passed = run(&mut p, outer, RunsFor::PassedSignal);
+            assert_eq!(p.signal_of(e), Some(live));
+            marked_frames(&mut p, &[Marker::FailureCleanup]);
+            let through_pass = if handled_outside { expected } else { None };
+            assert_eq!(p.signal_of(e), through_pass.map(|_| first));
+            p.drop_frames_above(passed - 1);
+            marked_frames(&mut p, &[Marker::FailureCleanup]);
+            assert_eq!(p.signal_of(e), expected.map(|_| first));
+            p.drop_frames_above(second - 1);
+            assert_eq!(p.signal_of(e), Some(first), "the later handler has ended");
+        }
     }
 
     #[test]
@@ -2307,6 +2627,91 @@ mod tests {
     }
 
     #[test]
+    fn a_return_of_a_handler_outside_a_failing_scope_leaves_its_cleanup() {
+        // §10.8: who performs the return decides. `Run(i)` is the frame of a handler that runs, whose
+        // `on:do:` is the i-th frame; the return is performed on top, towards the lowest frame.
+        #[derive(Clone, Copy)]
+        enum F {
+            On(Marker),
+            Run(usize),
+        }
+        use F::{On, Run};
+        let frames = |list: &[F]| {
+            let mut p = process();
+            let mut at = Vec::new();
+            for &frame in list {
+                at.push(match frame {
+                    On(marker) => marked_frames(&mut p, &[marker]),
+                    Run(handler) => {
+                        let kind = NativeKind::HandlerRun {
+                            exception: int(9),
+                            handler: p.frame_ref(at[handler]),
+                            signal: RunsFor::OwnSignal { resumable: true },
+                        };
+                        p.push_native_fresh(kind, Marker::None, Oop::NULL);
+                        p.frames.len() - 1
+                    }
+                });
+            }
+            (p, at)
+        };
+        let handler = On(Marker::Handler { active: true });
+        let scope = On(Marker::ScopeBoundary);
+        let failing = On(Marker::FailureCleanup);
+        for (list, stops) in [
+            // The cleanup itself, a handler that it has set up, and one from outside.
+            (vec![handler, scope, failing], Some(2)),
+            (vec![handler, scope, failing, handler, Run(3)], Some(2)),
+            (vec![handler, scope, failing, Run(0)], None),
+            // In a handler that the one from outside sets up, and in one that the cleanup has set up
+            // and that takes a signal of the handler from outside.
+            (vec![handler, scope, failing, Run(0), handler, Run(4)], None),
+            (
+                vec![handler, scope, failing, handler, Run(0), Run(3)],
+                Some(2),
+            ),
+            // Two cleanups of the same body, one inside the other.
+            (vec![handler, scope, failing, failing, Run(0)], None),
+            // An ending process, a cancellation, an abortive exit.
+            (vec![handler, failing, Run(0)], Some(1)),
+            (
+                vec![handler, scope, On(Marker::CancellationCleanup), Run(0)],
+                Some(2),
+            ),
+            (
+                vec![
+                    handler,
+                    On(Marker::AbortBoundary),
+                    On(Marker::AbortCleanup),
+                    Run(0),
+                ],
+                Some(2),
+            ),
+            // The scope around fails too: a handler outside both leaves both, one that the cleanup of
+            // the outer scope has set up ends that cleanup.
+            (vec![handler, scope, failing, scope, failing, Run(0)], None),
+            (
+                vec![scope, failing, handler, scope, failing, Run(2)],
+                Some(1),
+            ),
+        ] {
+            let (p, at) = frames(&list);
+            assert_eq!(p.return_stops_at(0), stops.map(|stop: usize| at[stop]));
+        }
+        // On its way: the cleanups of the handler's own block are not the body's, those of the body are.
+        let ensure = On(Marker::Unwind { done: false });
+        let (mut p, at) = frames(&[handler, scope, ensure, failing, Run(0), ensure]);
+        let leaving = Pending::Return {
+            home: p.frame_ref(at[0]),
+            value: int(7),
+        };
+        for (cleanup, marker) in [(5, Marker::RuntimeCleanup), (2, Marker::FailureCleanup)] {
+            p.arm_cleanup(at[cleanup], leaving, Oop::NULL, 10);
+            assert_eq!(p.frames[at[cleanup] + 1].marker, marker);
+        }
+    }
+
+    #[test]
     fn a_transfer_that_abandons_a_transaction_marks_its_cleanups() {
         // Slice NF1 (§18.4, §18.5): the boundary nearest below decides, for the completion of a
         // handler with the handler below it; another transfer's cleanup has no mark. A cleanup of
@@ -2328,11 +2733,23 @@ mod tests {
                 returning,
                 Marker::RuntimeCleanup,
             ),
-            (vec![], unhandled, Marker::RuntimeCleanup),
+            // A failure that ends the process or the body of a task scope (§5.4, §10.8).
+            (vec![], unhandled, Marker::FailureCleanup),
+            (vec![], returning, Marker::RuntimeCleanup),
             (
-                vec![Marker::AbortBoundary, Marker::ScopeBoundary],
+                vec![Marker::ScopeBoundary],
                 unhandled,
+                Marker::FailureCleanup,
+            ),
+            (
+                vec![Marker::ScopeBoundary],
+                returning,
                 Marker::RuntimeCleanup,
+            ),
+            (
+                vec![Marker::FailureCleanup],
+                unhandled,
+                Marker::FailureCleanup,
             ),
             (
                 vec![Marker::AbortBoundary, Marker::AbortCleanup],
@@ -2352,7 +2769,7 @@ mod tests {
             (
                 vec![Marker::CancellationCleanup, Marker::ScopeBoundary],
                 unhandled,
-                Marker::RuntimeCleanup,
+                Marker::FailureCleanup,
             ),
         ] {
             let mut p = process();
@@ -2379,6 +2796,20 @@ mod tests {
                 Marker::RuntimeCleanup,
             ),
             (vec![handler], Marker::RuntimeCleanup),
+            // Out of a task scope: only in the place of a failure of its body (§10.8).
+            (vec![handler, Marker::ScopeBoundary], Marker::RuntimeCleanup),
+            (
+                vec![handler, Marker::ScopeBoundary, Marker::FailureCleanup],
+                Marker::FailureCleanup,
+            ),
+            (
+                vec![Marker::ScopeBoundary, Marker::FailureCleanup, handler],
+                Marker::RuntimeCleanup,
+            ),
+            (
+                vec![handler, Marker::FailureCleanup, Marker::ScopeBoundary],
+                Marker::RuntimeCleanup,
+            ),
         ] {
             let mut p = process();
             let mut markers = below.clone();
@@ -2392,6 +2823,19 @@ mod tests {
             let index = first + below.len();
             p.arm_cleanup(index, pending, Oop::NULL, 10);
             assert_eq!(p.frames[index + 1].marker, marker, "{below:?}");
+        }
+        // The mark is handed on from one cleanup of the body to the next.
+        let mut p = process();
+        let body = [handler, Marker::ScopeBoundary, ensure, ensure, ensure];
+        let first = marked_frames(&mut p, &body);
+        let leaving = Pending::Retry {
+            handler: p.frame_ref(first),
+            block: Oop::NULL,
+        };
+        for (index, pending) in [(4, unhandled), (3, leaving), (2, leaving)] {
+            p.arm_cleanup(first + index, pending, Oop::NULL, 10);
+            assert_eq!(p.frames[first + index + 1].marker, Marker::FailureCleanup);
+            assert_eq!(p.cancel.mask_depth, 1, "that of the last cleanup alone");
         }
     }
 

@@ -31,8 +31,7 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
 - **`CapabilityUnavailable`, and `Transaction atomicWaiting:` that signals it** (§16.9.1;
   R-21.1-09). Condition waits are an optional capability that ManyTalk does not provide. The entry
   of a waiting transaction is now refused by an error of its own, inside a transaction and outside
-  one, and its block is not evaluated; it was a `MessageNotUnderstood`. The specification leaves the
-  error open, so the category is ManyTalk's until §4.11.4 names one.
+  one, and its block is not evaluated; it was a `MessageNotUnderstood`. §4.11.4 names the category.
 - **Nine programming-model examples of §33.6** (E-33.6-39, -40, -41, -45, -47, -50, -51, -53, -55), each
   with a page in `docs/programming-model/`: the wrapped private result, a cleanup block that waits
   while cancellation is requested, the handler for a scope failure, a copy that fails, a cancelled
@@ -84,11 +83,23 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
   restart runs where the exception was signalled: `lines parallelCollect: [ :line | [ parser parse: line ]
   withRestart: #skip offering: #() do: [ nil ] ] answering: (AnswerPlan on: ParseError choose: #skip with:
   #() times: 100)` answers `nil` for the lines that do not parse, and no other invocation is cancelled. A
-  transaction goes on in the same way instead of being rolled back. The matching runs none of the
-  program's code. Without an applicable entry everything is as before. `failure lapsedOffer planChoosing:
-  #skip` makes a plan for executing the operation again. Four examples of §33.6 show it (E-33.6-32, -34,
-  -35, -56), each with a page in `docs/programming-model/`: failed callbacks of a collection completed, a
+  transaction goes on in the same way instead of being rolled back. An entry finds every restart on
+  offer, also one that the description of the offer leaves out because there are more than 32. The
+  matching runs none of the program's code. Without an applicable entry everything is as before. A plan
+  is asked for a signal raised in its block, and `pass` raises none: of an exception that a handler
+  passes out of an `atomicNested:` child it is asked if the exception was signalled in the block, and
+  not if the handler has only entered the block with it. `failure lapsedOffer planChoosing: #skip` makes
+  a plan for executing the operation again. Four examples of §33.6 show it (E-33.6-32, -34, -35, -56),
+  each with a page in `docs/programming-model/`: failed callbacks of a collection completed, a
   transaction kept, a transaction executed again with an answer, and `outer` beside `pass` under a plan.
+- **The body of a task scope takes an answer plan: `TaskScope run: [ … ] answering: aPlan`** (§19.12.4,
+  §19.12.6; ADR-041 E). An entry that applies chooses a restart in the body, which goes on, and no child is
+  cancelled. Where none applies everything is as without the plan. The plan is asked before the plans of the
+  scopes around, before that of the process, and before a handler outside the scope. A `Warning` or a
+  `Notification` goes to the handlers outside first, and the plan is asked only where its default action
+  would end the process. The children are not governed; the failure that `join` signals in the body is. After
+  a failure, `TaskScope run: body answering: (failure cause lapsedOffer planChoosing: #skip)` runs the same
+  work again under a choice that the body had on offer.
 - **A failure tells what was on offer: `lapsedOffer`** (§19.12.3, §19.12.11; ADR-041 H;
   `docs/programming-model/37-hidden-offer.md`, `38-withheld-ledger.md`). When an exception leaves a
   transaction, a closed child or a process, the restarts established there with
@@ -130,11 +141,21 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
   `answer:with:` and `answer:withArguments:` pass arguments, `decline` lets the child fail as before,
   and so does an observation without a handler. A handler that returns instead leaves the observation,
   and the offer is signalled again at the next one; one that leaves a parallel operation cancels the
-  other callbacks first. `awaitOutcomeOrOffer` of a future or task answers the outcome or the
-  `LiveOffer` as data. An offer that has ended refuses an answer with `OfferStateError`, a name or an
-  argument that does not fit is `InvalidAnswer`, another process gets `OwnershipError`. A scope whose
-  body ends without `join` asks nobody, and the waiting child fails, or ends as cancelled where the
-  scope was cancelled before. Without supervision nothing changes.
+  other callbacks first. Where the invoker is cancelled in its handler, or fails there and nobody
+  handles it, they are cancelled before the cleanup blocks of the handler run, so that one may wait
+  for them. `awaitOutcomeOrOffer` of a future or task answers the outcome or the `LiveOffer` as data.
+  An offer that has ended refuses an answer with `OfferStateError`, a name or an argument that does not
+  fit is `InvalidAnswer`, another process gets `OwnershipError`. A scope whose body ends without `join`
+  asks nobody, and the waiting child fails, or ends as cancelled where the scope was cancelled before.
+  Without supervision nothing changes.
+  - **An error that is about to end the body of a `TaskScope` is asked about as well** (§10.8, §19.12.4). In a
+    supervised child, or one under an answer plan, `TaskScope run: [ :scope | [ self parse: line ] withRestart:
+    #skip offering: #() do: [ nil ] ]` waits, or takes the plan's answer, before the body fails and its
+    children are cancelled. A restart around the scope is on offer too. A handler around the scope is asked
+    later: it takes the `ScopeFailure`, which exists only when nobody has answered.
+  - **The cause of a `ScopeFailure` says what the body had on offer**: `failure cause lapsedOffer`, `nil` where
+    it offered nothing. `[ self import: file ] futureAnswering: (failure cause lapsedOffer planChoosing:
+    #skip)` runs the work again under that choice.
 - **The producer of a transfer result asks as well** (§19.12.12, §11.9.8; ADR-041 K). Give
   `futureTransferTo:under:`, `Task execute:transferTo:under:` or `parallelCollectTransfer:under:` the plan
   `CapturePlan supervised`. `claim` signals `RestartOffered` while it waits, and the restart builds the
@@ -247,6 +268,19 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
   action returned, `pass` answered that value and the statements after it ran. Now the value is that of
   the `signal` send, as where nobody handled it. A resumable exception behaved so before. **What to
   write instead**: do what is to be done before `pass`.
+- **Whether an exception can be resumed is asked once, as its signal begins** (§5.5.5; ADR-040 B). The
+  answer holds until the signal ends: `resume:`, `restarts`, `hasRestart:` and `outer` go by it, a restart
+  offer lists `#resume` by it (§19.12.3), and a handler that sends `isResumable` gets it. Until now a class
+  that computes its answer was asked at each of these. **What changes for a program:** a handler that
+  changes the exception and then resumes it gets the first answer. With `isResumable ^ attempts < 3`,
+  `[ e signal ] on: RetryableError do: [ :e | e attempts: 0. e resume: 5 ]` resumed even if `attempts` was 3
+  at the signal; now `resume:` is refused as for every exception that cannot be resumed. **What to write
+  instead:** set the state before `signal`. An error in the method comes at the `signal` send, and only
+  `true` is a yes. `resume:` and `outer` of an exception whose signal has ended signal `CannotReturn` (§5.5.6)
+  and do not ask the class before. A method that answers a constant shows no difference.
+- **`isResumable` is false for an exception that has left a transaction or a process, whatever its class
+  says** (§18.3; ADR-040 B). `resume:` refused such an exception before, but a class that overrides
+  `isResumable` still answered true.
 - **`outer` of an exception that is not resumable is `pass`** (§5.5.5), so it does not return either. Of
   a resumable exception it is as before.
 - **`resume:` works in a default action** (§5.5.5, §5.5.6): a signal lasts until its expression ends, so
@@ -259,9 +293,16 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
 - **The Foundation Specification and the Companion of 2026-12-24.** No section is renumbered and no
   conformance ID changes its meaning. §34.3 gives each required test a class: observable by any
   program (B), of an optional feature (F), or of an implementation path that test instrumentation
-  forces (I). The conformance matrix gains 631 rows, 945 in all: 596 tests of §34.3, 29 examples of
+  forces (I). The conformance matrix gains 632 rows, 946 in all: 597 tests of §34.3, 29 examples of
   §33.6, two exhaustion rows of §27.6.10 and four hand-selected ones. 410 of the new rows are to be
   shown before the next release; 19 of them have a test already.
+- **The Foundation Specification says more clearly what 0.10.0 does** (approved on 2026-12-25). No rule
+  that ManyTalk follows changes with these sentences. They name two error categories, `CapabilityUnavailable`
+  and `InvalidArgument` (§4.11.4), and settle, among others: how long a signal is active (§5.5.6); that a
+  completion whose handler has ended signals `CannotReturn` (§8.3, §18.4); which return leaves a cleanup
+  block (§18.4); when a child's offer ends as withdrawn and when as abandoned (§10.8, §19.12.10); that a
+  default action does not run again after a declined offer (§19.12.10); and what answers an offer, and with
+  which error (§19.12.5, §19.12.6, §19.12.9, §19.12.11).
 - **ManyTalk no longer claims full conformance.** The new text requires what ManyTalk does not meet
   yet, finalizers, transfer arguments of messages and a layout change that reaches existing instances
   among it. The staged-conformance statement (`docs/conformance.md`) lists these **known deviations**,
@@ -303,6 +344,27 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
   child too** (§8.3, §18.4). In 0.9.3 a cancelled child whose cleanup performed a `^` in a nested block
   ended failed, with `CannotReturn`. It ends cancelled now, or the transaction's failure stays the one
   that was pending.
+- **A process that ends by an error nobody handled does not come back to life in a cleanup** (§5.4; ADR-003's
+  amendment of 2026-12-25; [what a program writes](docs/programming-model/60-surviving-an-error.md)). Such an
+  error runs the `ensure:` and `ifCurtailed:` blocks on its way out.
+  - **A `^` out of such a block is not performed.** The block ends there, the cleanup blocks that remain run,
+    and the process ends with its error. `[ self work ] ifCurtailed: [ ^ nil ]` answered nil and the program
+    went on, though nobody had handled the error of `work`. **What to write instead:** `[ self work ] on:
+    Error do: [ :e | e return: nil ]`. Where somebody does handle the error, the `^` is performed as before,
+    and so is one to a method that the block itself has called.
+  - **A handler from before is not asked** when the block signals an error of its own. `[ [ 1/0 ] ensure: [
+    aDictionary at: #missing ] ] on: KeyNotFound do: [ :e | e return: nil ]` answered nil; now the process ends
+    with that second error, after the first has been reported. A restart from before cannot be chosen, and
+    `return:` and its kin on an exception from before signal `CannotReturn`. What the block sets up itself
+    works.
+- **The body of a `TaskScope` that ends by an error is under the same rule, as far as the scope** (§10.8). A `^`
+  in a cleanup of the body returned from a scope whose children had just been cancelled, and a handler in the
+  body could take a second error and let the body go on without them. That does not change when a cleanup block
+  leaves the scope in the error's place, by a restart outside, say. The handlers around the scope are in force
+  as before and receive the `ScopeFailure`: **what to write**, `[ TaskScope run: [ … ] ] on:
+  ScopeFailure do: [ :e | e return: nil ]`. A handler around the scope can also take a signal of such a cleanup,
+  a `Warning` say. It goes on as it decides: `e return: nil` and `^ nil` leave the scope once the children have
+  ended, unless one of them fails.
 - **What leaves a cleanup ends the handlers and restarts of that cleanup** (§8.3, §8.5, §18.4; ADR-003's
   amendment of slice NF1). While a cancellation or a failing transaction runs a cleanup block, a second
   failure can escape that block. An `on:do:` that the block had put around it was still asked by an
@@ -485,6 +547,42 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
 
 ### Fixed
 
+- **A transaction no longer commits when a cleanup block sends `return:` to the exception whose handler has
+  entered it, while an error leaves it** (§18.4; ADR-003's amendment of slice NF1). `[ Error signal ] on:
+  Error do: [ :e | Transaction atomic: [ cell at: 1 put: #tentative. [ ZeroDivide signal ] ensure: [ e
+  return: #returned ] ] ]` published `#tentative` in 0.9.2 and 0.9.3, and `retry` and `retryUsing:` did the
+  same. Now it answers `#returned`, and the cell keeps its value. It holds as well where the handler has
+  signalled its exception again inside the transaction and had a second handler there.
+- **An exception that is forwarded out of an inner task scope no longer cancels the children of the outer one**
+  (§10.8; ADR-018 E.6). A handler in the body of a scope that opened a second scope and sent `pass` or `outer`
+  in it ended the second scope only, and the body could take its `ScopeFailure` and go on. In 0.9.3 and
+  before, the first scope's children had been cancelled all the same, and their results were lost.
+- **A cleanup block in a failing scope body can always wait for a child to end** (§10.8). The failure cancels
+  the children before the cleanup blocks run. It did so only at the scope's end, and such a block waited for
+  ever, where an exception had been forwarded out of an inner scope, and where the exception was no `Error`
+  and nobody handled it.
+- **So can a cleanup block in a scope body whose process is cancelled** (§8.6, §10.8). The children are
+  cancelled as the cancellation is accepted, those of every scope that the process is in, and not after the
+  cleanup blocks of the body. In 0.9.3 and before `[ … ] ensure: [ child outcome ]` waited until the child had
+  done all its work, and for ever if that has no end: a task or an actor could then not be stopped. **What
+  changes for a program:** such a block finds its child cancelled where it found its result. Read `child
+  outcome`, which tells how the child ended. A `join` in it delivers the cancellation, so that the rest of the
+  block does not run, also where every child has finished or none was forked. **What to write:** `ensure: [
+  [ scope join ] ensure: [ self close ] ]`. `child value` signals `NoResult`; if nothing handles it, the owner
+  ends as failed where it ended as cancelled. A fork into the scope that is ending no longer runs: the block
+  opens a scope of its own. A block that waits for a child's work by a flag or a queue, and not through the
+  child, waits for ever if the child was cancelled before that point: wait for the child itself, `child
+  outcome`. And the cleanup blocks of the owner and of its children may run at the same time, where the
+  children's came after the owner's: if both write to one collection, give each its own, or use an actor or a
+  transaction.
+- **A failure in the body of a task scope no longer ends the owner as cancelled** (§10.5, §10.8; ADR-018 E.6). In
+  0.9.3 and before `[ ZeroDivide signal ] ensure: [ scope join ]` in the body lost the error where a child was
+  unfinished: the failure cancelled the child, and the join delivered that to the owner, which ended as
+  cancelled, whatever handler stood outside. The same happened where a cleanup block completed a handler
+  outside the scope, with `return:` say. Now the failure cancels the scope as `scope cancel` does: the join
+  returns, the rest of the block runs, and the `ScopeFailure` with the error arrives outside, or what the
+  handler returned does. So it is with a restart outside. `recordedOutcome` is then `#cancelledByOwner`. A child
+  that fails while it ends still makes the scope fail.
 - **Under `--level0` and `--level0=broad` a process that waits no longer waits for itself** (§26.3;
   ADR-022's amendment of H.3). While a send ran ahead on a helper, its process could come to a cell or
   an object that a transaction had lent, and waited for it. If the send was to signal, and the handler
@@ -714,6 +812,49 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
   released, the locks would show others a part of the transaction; kept, they would hold the others
   up for ever. No such panic is known.
 - **An image in which a cell of a shared storage is locked is refused** at the load, as damaged.
+- **The equality key of a value class has the inherited fields** (§1.7.1; ADR-004's amendment). A
+  value class whose header names no `#equalityKey` is compared by every field, those of its
+  superclasses first. Built from files, or defined through the browser or MCP, it was compared by the
+  fields of its own header alone. With `Price` under `Amount`, whose field is `#number`, two prices of
+  different numbers were equal and had one hash, and a Set kept one of them. A class with no field of
+  its own had an empty key: all its values were equal.
+  - **What an application must do:** build its image again, as this release asks anyway. `=`, `hash`,
+    sets and dictionaries of such a class change. A class that is to leave an inherited field out says
+    so with a key.
+  - **Look at the files that the browser or MCP of 0.9.3 and before saved.** They put the short key
+    into the file, and the inherited field among `#fields`: `#fields : [ #number, #currency ],
+    #equalityKey : [ #currency ]` for `Price`. From an abstract class's file they dropped `#fields` and
+    `#constraints`. The short key counts as meant now: two prices of different numbers stay equal. Look
+    for every value class whose `#equalityKey` lacks one of its fields, its own or inherited, and delete
+    the line where that was not intended. Look for abstract value classes whose file has lost its
+    `#fields`, too. As long as both files say that a class declares a field, the build refuses them
+    (`instance variable number of Price is already defined in a superclass`); once one of them has lost
+    it, they build.
+  - **An explicit key may name inherited fields**, `#equalityKey : [ #number, #currency ]`. It was
+    refused. A name that is no field of the class, its own or inherited, is refused as before.
+  - **The header of a class shows what the class declares**, in the browser, over MCP and in an export:
+    its own fields and their constraints. It used to show the inherited fields as the class's own, so
+    that a new version made from it was refused and an exported file did not build. `#equalityKey`
+    stands in it only when the key is not every field; a default written out would leave out a field
+    that the class or a superclass gains later. An abstract value class shows its fields too.
+    `ClassDefinition >> equalityKey` is `nil` for a header without a key.
+- **An inherited field keeps its constraint** (§1.9.2; ADR-004's amendment). `#constraints : {
+  #number : #number }` in the header of `Amount` holds for a `Price` too. It was lost in every
+  subclass, and the constraints that an abstract value class declares had no effect at all. A subclass
+  whose values break the constraint of an inherited field now gets `ValueConstructionError` at
+  `complete`. The browser and MCP show the fields and the constraints of an abstract class and keep
+  them in its file. `Behavior fieldConstraintsOf: aClass` answers the constraints of any value class.
+  `Behavior primDefine:` refuses a constraint of an inherited field, as a header does.
+- **A constraint outside the vocabulary is refused with its place** (§1.9.2). The build names the file,
+  the line, the class, the field and the constraint: `Amount.class.st:2:7: #constraints entry #number of
+  Amount has the unsupported constraint #numeric`. For a concrete class it used to say `constraint 0 is
+  outside the vocabulary` alone. An abstract class with such a constraint built until now, since the
+  constraint had no effect. It no longer does: write `#number`, `#integer`, `#text`, `#value` or
+  `#identity`, or take the entry out.
+- **A new abstract value class with fields is refused in a running image** (ADR-021 C.3), as the rule
+  has been. The browser and MCP defined it without the fields and said nothing. A change of such a
+  class that would need a new version is refused too, and the dry run says so. In a file such a class
+  declares fields as before.
 
 ### Known limits
 
@@ -726,6 +867,13 @@ In 0.9.3 and before too:
   change journal or to a file under a sources root: if one comes while such a call hangs, every process
   stands still until the call returns. Ordinary network traffic, accepting, reading and writing, holds up
   no worker and no collection.
+- **A warning that has left a transaction, and that nobody outside handles, does not say that the
+  transaction was rolled back** (§18.1). A handler in the transaction hands a `Warning` or a
+  `Notification` out with `pass` or `outer`; the transaction is rolled back; and where no handler outside
+  takes the exception, its default action runs there and `Transaction atomic:` answers that action's
+  value, `nil`. The program goes on as if nothing had been lost. Put a handler around the transaction,
+  `[ Transaction atomic: [ … ] ] on: Warning do: [ :e | … ]`, where a block in it hands warnings out. In
+  0.11 `atomic:` will signal a `TransactionFailure` instead.
 
 ## [0.9.3] - 2026-12-25
 

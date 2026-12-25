@@ -626,17 +626,19 @@ ConformanceScopeTest >> testAResultIsObservedBeforeJoinWhileSiblingsRun [
 { #category : #tests }
 ConformanceScopeTest >> testARequestWaitingForAForkIsACancellationPoint [
 	<conforms: 'F-34.3-211'>
-	| log task outcome entries |
+	| log ownerLog task outcome |
 	"§34.3 'a result request waiting for an unsettled child, with owner cancellation accepted
 	during the wait settling the scope before delivery' (the revision of 2026-10-19); §10.3,
 	§10.8, §8.4; ADR-018 E.7 as amended. The owner — a Task — forks a child that runs until it is
 	cancelled and asks for its value; parked on the fork (wait kind #future), it is cancelled. The
-	cancellation is accepted at the wait: the statement after value never runs, the owner's
-	ensure: block runs, the scope's exit cancels the child, whose cleanup runs, and only then is
-	the owner's cancellation delivered — the task ends cancelled, with both cleanups logged. The
-	test cancels the owner only once the child has started, so that the child's ensure: is
-	established (a fork cancelled before it starts runs no cleanup)."
+	cancellation is accepted at the wait, which requests the child's: the statement after value
+	never runs, the cleanup blocks of the owner and of the child run, in either order or at once,
+	and only when the scope has settled is the owner's cancellation delivered — the task ends
+	cancelled, with both cleanups logged, each in the log of its process. The test cancels the owner
+	only once the child has started, so that the child's ensure: is established (a fork cancelled
+	before it starts runs no cleanup)."
 	log := self newLog.
+	ownerLog := self newLog.
 	task := Task execute: [
 		Processor activeProcess name: 'owner211'.
 		TaskScope run: [ :scope |
@@ -646,8 +648,8 @@ ConformanceScopeTest >> testARequestWaitingForAForkIsACancellationPoint [
 				  ConformanceStructuredCase spinUntilCancelled ]
 					ensure: [ ConformanceStructuredCase logEntry: #childCleanup in: log ] ].
 			[ child value.
-			  ConformanceStructuredCase logEntry: #afterValue in: log ]
-				ensure: [ ConformanceStructuredCase logEntry: #ownerUnwound in: log ] ] ].
+			  ConformanceStructuredCase logEntry: #afterValue in: ownerLog ]
+				ensure: [ ConformanceStructuredCase logEntry: #ownerUnwound in: ownerLog ] ] ].
 	self waitUntil: [
 		((self entriesOf: log) includes: #childStarted)
 			and: [ self isProcessNamed: 'owner211' waitingOn: #future ] ].
@@ -655,11 +657,8 @@ ConformanceScopeTest >> testARequestWaitingForAForkIsACancellationPoint [
 	outcome := (self settle: task observation) awaitOutcome.
 	self assert: outcome isCancelled.
 	self deny: outcome isFailed.
-	entries := self entriesOf: log.
-	self assert: 3 equals: entries size.
-	self assert: #childStarted equals: entries first.
-	self assert: (entries includes: #ownerUnwound).
-	self assert: (entries includes: #childCleanup)
+	self assert: #(#childStarted #childCleanup) asArray equals: (self entriesOf: log).
+	self assert: #(#ownerUnwound) asArray equals: (self entriesOf: ownerLog)
 ]
 
 { #category : #tests }
@@ -1060,6 +1059,214 @@ ConformanceScopeTest >> testACancelledBodyIsRecordedAlsoWhenEveryChildHadComplet
 	self settle: owner observation.
 	self assert: owner observation isCancelled.
 	self assert: #(#cancelled) asArray equals: (self entriesOf: log)
+]
+
+{ #category : #support }
+ConformanceScopeTest class >> waitInACleanup: aWay log: aLog started: aFlag [
+	"The body of an inner scope runs until its process is cancelled, while a child of it and one of the outer
+	scope run: in the body itself, in the join (#cancelledInTheJoin; the inner child then ends after the outer
+	one), or in that of an operation in a transaction. aLog gets what its cleanup block finds: whether the
+	inner and the outer scope have cancelled their children, and whether a scope that the block opens has.
+	Then the block waits for the inner child to end, or joins one of the scopes, and the log gets how the
+	child ended, and before what settle:in:childEnding:by:log: logs. #childFails: the inner child ends by a
+	failure. A block that finds its children not cancelled does not wait, for that would be for ever."
+	TaskScope run: [ :outer | | outerBegan outerEnded |
+		outerBegan := SharedStorage size: 1 initial: 0.
+		outerEnded := SharedStorage size: 1 initial: 0.
+		outer fork: [
+			[ outerBegan at: 1 put: 1. self spinUntilCancelled ] ensure: [ outerEnded at: 1 put: 1 ] ].
+		self waitForFlag: outerBegan.
+		TaskScope run: [ :inner | | began ended child |
+			began := SharedStorage size: 1 initial: 0.
+			ended := SharedStorage size: 1 initial: 0.
+			child := inner fork: [
+				[ began at: 1 put: 1. self spinUntilCancelled ] ensure: [
+					aWay == #cancelledInTheJoin ifTrue: [ self waitForFlag: outerEnded ].
+					ended at: 1 put: 1.
+					aWay == #childFails ifTrue: [ Error signal: 'the cleanup fails' ] ] ].
+			self waitForFlag: began.
+			[ aFlag at: 1 put: 1.
+			aWay == #cancelledInTheJoin ifTrue: [ inner join ].
+			aWay == #cancelledInATransaction ifTrue: [ Transaction atomic: [
+				(Array with: 1 with: 2) parallelCollect: [ :each | self spinUntilCancelled. each ] ] ].
+			self spinUntilCancelled ] ensure: [
+				self logEntry: inner isCancelled in: aLog.
+				self logEntry: outer isCancelled in: aLog.
+				TaskScope run: [ :own |
+					self logEntry: (own fork: [ 6 ]) value in: aLog.
+					self logEntry: own isCancelled in: aLog ].
+				(inner isCancelled and: [ outer isCancelled ]) ifTrue: [
+					self settle: inner in: outer childEnding: ended by: aWay log: aLog.
+					self logEntry: child outcome isCancelled in: aLog ] ] ] ]
+]
+
+{ #category : #support }
+ConformanceScopeTest class >> settle: inner in: outer childEnding: aFlag by: aWay log: aLog [
+	"A join delivers the cancellation that the scope has recorded, which ends the cleanup block (§8.4). With
+	#joinInAScope the block has opened a scope of its own for it, whose body that ends too: aLog gets whether
+	this scope has cancelled its child, as a cleanup block of its body finds it."
+	aWay == #join ifTrue: [ [ inner join ] ensure: [ self logEntry: inner recordedOutcome in: aLog ] ].
+	aWay == #joinTheOuter ifTrue: [ [ outer join ] ensure: [ self logEntry: outer recordedOutcome in: aLog ] ].
+	aWay == #joinInAScope ifTrue: [
+		TaskScope run: [ :own | | began ended |
+			began := SharedStorage size: 1 initial: 0.
+			ended := SharedStorage size: 1 initial: 0.
+			own fork: [ [ began at: 1 put: 1. self spinUntilCancelled ] ensure: [ ended at: 1 put: 1 ] ].
+			self waitForFlag: began.
+			[ inner join ] ensure: [
+				self logEntry: own isCancelled in: aLog.
+				own isCancelled ifTrue: [ self waitForFlag: ended ] ] ] ].
+	self waitForFlag: aFlag
+]
+
+{ #category : #support }
+ConformanceScopeTest class >> joinInACleanup: aWay log: aLog started: aFlag [
+	"The body of a scope runs, its child settled, until its process is cancelled. Then a cleanup block joins the
+	scope, or the one around it (#theOuter), or one that it opens (#openedByTheBlock). aLog gets #joined if the
+	join returns, #failed if it signals the scope's failure, which the block handles, and #closed; then what the
+	child answers, or nil."
+	TaskScope run: [ :outer |
+		TaskScope run: [ :inner | | scope child |
+			scope := aWay == #theOuter ifTrue: [ outer ] ifFalse: [ inner ].
+			child := aWay == #noChild ifFalse: [
+				scope fork: [ aWay == #childFailed ifTrue: [ KeyNotFound signal ] ifFalse: [ 6 ] ] ].
+			child ifNotNil: [ [ child isSettled ] whileFalse: [ Processor yield ] ].
+			aWay == #joinedBefore ifTrue: [ inner join ].
+			[ aFlag at: 1 put: 1.
+			self spinUntilCancelled ] ensure: [
+				aWay == #cancelledByTheBlock ifTrue: [ inner cancel ].
+				[ aWay == #openedByTheBlock
+					ifTrue: [ TaskScope run: [ :own | own fork: [ 7 ]. own join ] ]
+					ifFalse: [
+						aWay == #childFailed
+							ifTrue: [ [ scope join ] on: ScopeFailure do: [ :e | self logEntry: #failed in: aLog. e return: nil ] ]
+							ifFalse: [ scope join ] ].
+				self logEntry: #joined in: aLog ] ensure: [
+					self logEntry: #closed in: aLog.
+					(child notNil and: [ aWay ~~ #childFailed ]) ifTrue: [ self logEntry: child value in: aLog ] ] ] ] ]
+]
+
+{ #category : #support }
+ConformanceScopeTest class >> cancelInACleanup: aWay log: aLog started: aFlag [
+	^ Task execute: [
+		Processor activeProcess name: 'ownerInACleanup'.
+		ConformanceScopeTest waitInACleanup: aWay log: aLog started: aFlag ]
+]
+
+{ #category : #tests }
+ConformanceScopeTest >> testAJoinInACancelledBodysCleanupDeliversTheCancellation [
+	<conforms: 'F-34.3-838'>
+	"§10.5, 'a cancellation of the owner accepted before the scope settled': also where every child has finished
+	or none was forked, so that it does not depend on the moment at which the last child ends whether the rest
+	of the block runs. What has to run stands in an ensure: of its own, and the results can still be read. The
+	join returns where the scope had settled before (§10.7), where the owner has cancelled it, and in a scope
+	that the block opens (§8.4). A child's failure is signaled in the block."
+	{ #finished -> #(#closed 6).
+		#noChild -> #(#closed).
+		#theOuter -> #(#closed 6).
+		#joinedBefore -> #(#joined #closed 6).
+		#cancelledByTheBlock -> #(#joined #closed 6).
+		#openedByTheBlock -> #(#joined #closed 6).
+		#childFailed -> #(#failed #joined #closed) } do: [ :row | | log started owner |
+			log := self newLog.
+			started := self newFlag.
+			owner := Task execute: [
+				ConformanceScopeTest joinInACleanup: row key log: log started: started ].
+			self class waitForFlag: started.
+			owner cancel.
+			self settle: owner observation.
+			self assert: row value asArray equals: (self entriesOf: log).
+			self assert: owner observation isCancelled ]
+]
+
+{ #category : #tests }
+ConformanceScopeTest >> testTheChildrenAreCancelledBeforeACancelledBodysCleanup [
+	"§10.8, 'A body failure or accepted body cancellation requests cancellation of unfinished children', and
+	§8.6: an accepted cancellation ends the body of every scope that the owner is in, so all of them ask as it
+	is accepted, in a body as at a join, and a cleanup block may wait for a child of any of them. A scope
+	that the block opens is not concerned (§8.4). The owner's cancellation goes on after the block (§10.5),
+	and a failure of the child takes its place, retaining it (§10.8's table, 'Accepted cancellation, Failed')."
+	| var log var started var owner |
+	{ #wait -> #(true true 6 false true).
+		#join -> #(true true 6 false #cancelled).
+		#joinTheOuter -> #(true true 6 false #cancelled).
+		#joinInAScope -> #(true true 6 false true).
+		#cancelledInTheJoin -> #(true true 6 false true).
+		#cancelledInATransaction -> #(true true 6 false true).
+		#childFails -> #(true true 6 false false) } do: [ :row |
+			log := self newLog.
+			started := self newFlag.
+			owner := self class cancelInACleanup: row key log: log started: started.
+			self class waitForFlag: started.
+			(#(#cancelledInTheJoin #cancelledInATransaction) includes: row key) ifTrue: [
+				self waitUntil: [ self isProcessNamed: 'ownerInACleanup' waitingOn: #scope ] ].
+			owner cancel.
+			self settle: owner observation.
+			self assert: row value asArray equals: (self entriesOf: log).
+			row key == #childFails
+				ifFalse: [ self assert: owner observation isCancelled ]
+				ifTrue: [ | failure |
+					failure := owner observation awaitOutcome failureDescription.
+					self assert: #ScopeFailure equals: failure className.
+					self assert: failure retainsCancellation.
+					self assert: #ScopeFailure equals: failure causes first className ] ]
+]
+
+{ #category : #support }
+ConformanceScopeTest class >> leaveAFailingScopeBy: aWay leaving: aFlag released: aRelease [
+	"A transfer takes the place of the body's failure and arrives with #left once the scope has settled: return:
+	and ^ of a handler outside, or a restart outside. aFlag is set as it begins, and the child's cleanup block
+	waits for aRelease."
+	Processor activeProcess name: 'leavingOwner'.
+	^ [ [ [ Notification signal ] on: Notification do: [ :entered |
+		TaskScope run: [ :scope | | began |
+			began := SharedStorage size: 1 initial: 0.
+			scope fork: [ [ began at: 1 put: 1. self spinUntilCancelled ] ensure: [ self waitForFlag: aRelease ] ].
+			self waitForFlag: began.
+			[ ZeroDivide signal ] ensure: [
+				aFlag at: 1 put: 1.
+				aWay == #completion ifTrue: [ entered return: #left ].
+				aWay == #restart ifTrue: [ [ Error signal ] on: Error do: [ :e | e invokeRestart: #outside ] ].
+				Warning signal ] ] ] ]
+					withRestart: #outside do: [ #left ] ]
+						on: Warning do: [ :e | ^ #left ]
+]
+
+{ #category : #tests }
+ConformanceScopeTest >> testAnOwnersCancellationPrecedesATransferOutOfAFailingBody [
+	"§10.8: 'Where a transfer replaces that failure, the transfer completes after settlement, unless a child
+	failure or a cancellation of the owner itself takes precedence'. The owner is cancelled while the transfer
+	waits for the child, and ends as cancelled; without that the transfer arrives."
+	#(#completion #restart #return) do: [ :way |
+		#(true false) do: [ :cancels | | leaving release owner |
+			leaving := self newFlag.
+			release := self newFlag.
+			owner := Task execute: [
+				ConformanceScopeTest leaveAFailingScopeBy: way leaving: leaving released: release ].
+			self class waitForFlag: leaving.
+			self waitUntil: [ self isProcessNamed: 'leavingOwner' waitingOn: #scope ].
+			cancels ifTrue: [ owner cancel ].
+			release at: 1 put: 1.
+			self settle: owner observation.
+			cancels
+				ifTrue: [ self assert: owner observation isCancelled ]
+				ifFalse: [ self assert: #left equals: owner observation value ] ] ]
+]
+
+{ #category : #tests }
+ConformanceScopeTest >> testAClosedActorsTurnWaitsForItsChildrenInACleanup [
+	"The same for a turn, whose cancellation closing the actor requests (§15.7)."
+	| log started control actor |
+	log := self newLog.
+	started := self newFlag.
+	control := Actor spawn: ConformanceStructuredActor with: (ActorSpec build: [ :spec |
+		spec name: 'closedInAScope'; arguments: log ]).
+	actor := control reference.
+	actor send: #waitInACleanupUntilClosed: with: started.
+	self class waitForFlag: started.
+	control close.
+	self waitUntil: [ actor isTerminated ].
+	self assert: #(true true 6 false true) asArray equals: (self entriesOf: log)
 ]
 
 { #category : #support }

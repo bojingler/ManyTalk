@@ -94,10 +94,48 @@ A **signal frame** of exception *e* is one of:
 - the activation of the body that runs when no handler accepted, stamped `Marker::DefaultAction`,
   whose receiver is *e*.
 
-Each says whether it was pushed by `pass`: a flag in `HandlerRun`, `SearchBy::Pass` in `HandlerSearch`
-(which also tells `outer` from `signal`, ADR-019 L.1), the marker's payload byte in the third. The new primitive `exceptionPass` pushes a search that carries it.
+Each says whether it was pushed by `pass`: `SearchBy::Pass` in `HandlerSearch` (which also tells `outer`
+from `signal`, ADR-019 L.1), `RunsFor::PassedSignal` in `HandlerRun` and in the marker's payload byte. The
+new primitive `exceptionPass` pushes a search that carries it.
 
 > The signal of an exception is its innermost live signal frame that is not a `pass`.
+
+**Whether the signal can be resumed is recorded in its frame** (the administrator's decision of
+2026-12-25). §5.5.5 tells a handler to ask `isResumable`, so the answer has to be reliable: a class that
+computes it is asked once, as the signal begins, and the answer holds until the signal ends.
+
+- *When.* The first step of the search asks, before the first handler. For a reconstruction the answer is
+  no (§18.3), and nobody is asked. A method that does nothing but answer `true` or `false` is read; every
+  other one is sent, above the search, as `handles:` is. Only `true` is a yes. What the method signals or
+  waits for happens at the `signal` send, in its handler environment.
+- *Where.* `HandlerSearch { resumable: Option<bool> }`, `None` until the answer is there, and
+  `RunsFor::OwnSignal { resumable }` in `HandlerRun` and `Marker::DefaultAction`. The signal of an `outer`
+  takes the answer over; `pass` has no signal and no answer. `signal` again begins a signal that asks
+  again. The record goes with the frame, so a rollback and a retry need no rule for it. In the exception
+  it would need a slot, an undo entry in a transaction, and a rule for the second signal.
+- *Who reads it* (`Process::signal_resumable`). The offer, which may send nothing (ADR-041 C), `restarts`,
+  and every send of `isResumable`: `exceptionIsResumable` runs before whichever method the lookup finds,
+  answers for a signalled exception what the frame says and `false` for a reconstruction, and fails into
+  the method otherwise. It does so while the signal is asking, or the method would never run, and outside
+  a signal, where the class's own answer is the only one.
+- *How it comes before the method.* `Interpreter::resolve_method`: a miss of the method cache resolves a
+  method found for `isResumable` that names no primitive to this one, as it decides about `hash` (§1.7.4).
+  A hit pays nothing, compiled code and Level 0 take their target from the same resolution, and the method
+  stays as it was compiled: an image needs no rebuilding, and `verify --fixpoint` finds no difference. The
+  rule holds for every class, because the lookup does not know what a class is for. For an object that is
+  no exception the primitive fails, and its method runs. A primitive that the method names itself wins, and
+  such a class answers a direct send for itself each time. `resume:`, `outer` and `invokeRestart:` go by the
+  record even then: they send `Exception >> isSignalResumable`, which names the primitive. Where there is no
+  record its answer is `false`, and the class is not asked: outside a signal the three signal `CannotReturn`
+  (§5.5.6), which no error of a method `isResumable` may precede, and while the signal is asking nothing has
+  said yes.
+
+*Rejected:* a check at every send, as for `=`, which takes the method from the class; the primitive in the
+compiled method, which both compilers would have to agree on; asking when somebody wants to know, because
+an offer may not ask, and a handler could change the answer between its question and `resume:`.
+
+*Cost:* a lookup along the superclasses and two instructions read, for each signal; for a class that
+computes, one send, also where nobody asks.
 
 Everything in §5.5.5 and §5.5.6 is read from that one rule (`Process::signal_of`):
 
@@ -130,19 +168,38 @@ answers is the value of the signal expression: of `signal`, of a resumable `oute
 
 ### C. Live frames
 
-Handlers, restarts and signals of an execution end when its cancellation transfer begins (§8.3), and
-those of a transaction scope when its abortive exit begins (§18.4). Their frames are still on the
+Handlers, restarts and signals of an execution end when its cancellation transfer begins (§8.3), those of
+a transaction scope when its abortive exit begins (§18.4), and those of a process or of a task scope's body
+when its unwinding by a failure begins that nobody has handled (§5.4, §10.8; ADR-003, amended 2026-12-25).
+Their frames are still on the
 stack while a cleanup block runs. One walk decides for all of them:
 
 > `Process::live_frames_below(from)` answers the indices below `from`, innermost first, without the
 > ended ones. At the `UnwindContinue` frame of a cancellation's cleanup it ends. At that of an
 > abortive exit it goes on at the abort boundary of the scope being left, and what lies beyond stays
-> visible. It begins at the top or at a live frame, since it must pass the frame that tells the exit.
+> visible. At that of a failure it ends, or goes on at the boundary of the task scope whose body fails. It begins at the top or at a live frame, since it must pass the frame that tells the exit.
 
 The handler search, `enclosingHandlerSelectors`, `signal_of`, the lookup of the active handler and
 the restart walk all use it. The handler floor brings the walk (§8.3, §18.4; ADR-003 amended there);
-this decision only adds readers. The rules on ended signals need nothing further: an ended signal
-has no live frame.
+this decision only adds readers. An ended signal has no live frame.
+
+*A handler that outlives its signal (0.10.0; §5.5.5, §10.8).* A handler from outside a task scope takes a
+signal of a failing body's cleanup, and the body fails again in the handler: the signal ends, the handler goes
+on. If the same exception has an earlier signal outside the scope, that one is live, but it is another handler's.
+`resume:` and the value of a `pass` go to the signal that the handler handles, so the earlier one is not found
+in its place, and the operation is `CannotReturn` (§5.5.6). It was found at first: the resumption left the
+scope, and the failure was lost without a word. The rule: **the innermost handler of the exception that runs
+and has not ended decides.**
+
+- Its own signal has ended: the exception is in no signal. `return:`, `retry` and `retryUsing:` need the
+  handler alone and work.
+- `pass` brought it there: it has the signal that was passed. That one may lie outside the scope and be live.
+- A handler that has ended itself, because it lay in the body or in the abandoned transaction, is passed over,
+  and the one before it decides, with its signal (§18.4, the table on what an exit ends).
+
+`signal_of` sees this on its one walk, at the ended `HandlerRun` frame, which names its handler, and stops
+there. `signal_passed_by` looks for a signal in the same way. `goes_on_with` only counts the signals above a
+delivery and needs no such rule.
 
 ### D. Inspection
 
@@ -304,14 +361,14 @@ receiving label and answers the final operands or the refusal. The body is `mt-t
 | `restartInvoke` | `Exception >> primInvokeRestart:withArguments:standard:` | process state |
 | `exceptionPass` | `Exception >> pass` | process state |
 | `exceptionAnswer` | `Exception >> primAnswer:`, the value of a default action after `pass` or `outer` | process state |
-| `exceptionIsResumable` | `Exception`, `ZeroDivide` and `MessageNotUnderstood >> isResumable`: false for a reconstruction, else the body's constant | immutable read |
+| `exceptionIsResumable` | before every method `isResumable` (section B): false for a reconstruction, the signal's record while there is one, else the method | immutable read |
 
 `exceptionOuter` stays and moves to `Exception >> primOuter`, which `outer` sends for a resumable
 exception.
 
-`mt-process` gains `Marker::Restart`, `Marker::DefaultAction { pass }`, `Pending::Restart` and the
-flag `pass` in `HandlerSearch` (since 2026-12-25 `begun_by: SearchBy`) and `HandlerRun`. The object header, the bytecode (version 2), the
-image format and the runtime layout do not change through this decision.
+`mt-process` gains `Marker::Restart`, `Marker::DefaultAction`, `Pending::Restart` and what the frames of a
+signal say in `HandlerSearch`, `HandlerRun` and that marker (section B). The object header, the bytecode
+(version 2), the image format and the runtime layout do not change through this decision.
 
 ## Stages
 
@@ -372,6 +429,14 @@ Built: A to E, without step 3 of E. What the sections above leave open:
     beyond the boundary." That signal's expression has the value, as without the transaction, and the
     handler does not go on (§5.5.5).
 
+    That signal can have ended while its handler goes on: a cleanup of a failing body raised it, the
+    handler lies outside the task scope, and the body has failed again in the handler (§10.8; ADR-003,
+    amendment of 2026-12-25). Then no expression can have the value, and `CannotReturn` is signalled where
+    the exception was forwarded (§5.5.6): at the `pass`, or, where that stood in a transaction, at the
+    transaction's entry. The scope with the `pass` in it was discarded before anybody was asked, and no
+    handler or cleanup of it is left. The reconstruction is a signal at the entry (§18.5), so that is the
+    innermost expression of the forwarding handler which still runs and stands for the `pass`.
+
   So `pass` travels with the crossing (`Pending::Forward`, `NativeKind::Forwarded`), through every
   scope that the exception leaves. An `outer` or a `pass` that a later handler sends to the
   reconstruction is a `pass`, by the rule above: nothing can resume it.
@@ -381,10 +446,13 @@ Built: A to E, without step 3 of E. What the sections above leave open:
   That holds wherever in the transaction the handler was established. A handler around the child has
   entered it, and `NativeKind::Forwarded` below the reconstruction's signal names its frame. A handler
   within the child goes with it; ADR-019 L.1, as amended, has the test for that one.
+- **Which searches `NativeKind::Forwarded` directs.** Those that go on with the signal that delivers the
+  reconstruction: that signal's own, and that of a `pass` of it by a handler which the exception's class
+  establishes in its own method `signal`. Otherwise such a class would let a handler be asked that the
+  forwarding one established around the transaction (§18.5), and only behind a transaction. A second
+  `signal` begins at its own signal point (`Process::goes_on_with`).
 - **`isResumable` answers false for a reconstruction** (§5.5.5, §18.3), so that a handler that asks it
-  need not try `resume:`. The kernel's three methods that answer true do so after the primitive
-  `exceptionIsResumable`. A class of an application that overrides `isResumable` answers for itself.
-  `resume:` and `resignalAs:` ask the runtime first, as before, and so say where the exception was
+  need not try `resume:`, and whatever the exception's class says (section B). `resume:` and `resignalAs:` ask the runtime first, as before, and so say where the exception was
   reconstructed: `TransactionBoundaryError` or `ProtectedSemanticsError`.
 - **A running default action is recognised by its marker** where the return of an allocation lease asks
   what still uses its storage (§4.21.9; `allocation_lease_in_use`), no longer by the primitive of its
@@ -434,8 +502,8 @@ same for completions, whose machinery this is.
 
 ## Questions on the text, and how they were settled
 
-The readings below are what is built. The first and the last go to the administrator as wording, the
-seventh as a question of the text.
+The readings below are what is built. The administrator approved the wording for 1 to 3, 5, 6 and 8 on
+2026-12-25, and the text says it now. The seventh is still a question of the text.
 
 1. **§5.5.5, a default action that returns after a non-resumable exception was forwarded.** The text
    gives the `outer` expression that value "for a resumable exception" and is silent on the other

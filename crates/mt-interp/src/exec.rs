@@ -1237,11 +1237,9 @@ fn exec<M: Mode>(
                     if let Some(index) = process.live_index(home) {
                         crate::level0_bound::non_local_return(process, index);
                     }
-                    Ok(Exec::Control(interp.unwind(
-                        heap,
-                        process,
-                        Pending::Return { home, value },
-                    )))
+                    Ok(Exec::Control(
+                        interp.begin_return(heap, process, home, value),
+                    ))
                 }
                 // ADR-022 B.2: a non-local return whose home lies outside the attempt is a guard.
                 HomeStatus::Dead | HomeStatus::Foreign if M::SPECULATIVE => Ok(Exec::Control(

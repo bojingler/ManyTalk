@@ -518,7 +518,11 @@ pub mod class_object {
     pub const CLASS_INDEX: usize = 9;
     /// SmallInteger: [`KIND_IDENTITY`], [`KIND_VALUE`] or [`KIND_ABSTRACT`].
     pub const KIND: usize = 10;
-    /// The `ValueDescriptor` object of a value class, or `nil`.
+    /// The `ValueDescriptor` object of a concrete value class; the `ExceptionEscapeSchema` of an
+    /// exception class that established one (§19.11.2); for an abstract value class with a
+    /// constrained field, its own or inherited, a read-only Array parallel to its instance layout,
+    /// the constraint Symbol of each field or `nil` (ADR-004's amendment of 2026-12-25); else `nil`.
+    /// A reader asks [`KIND`], or the class of what it finds.
     pub const DESCRIPTOR: usize = 11;
     /// Array of direct subclasses, or `nil`: the subclasses in link order, then, at run time, nil
     /// spare room that a publication fills under the world stop, doubling the Array when full
@@ -765,8 +769,9 @@ pub mod exception_object {
     /// under the schema's `causalLimit`.
     pub const CAUSE: usize = 2;
     /// `lapsedOffer`: in a reconstruction, what its description holds in
-    /// [`super::failure_description::LAPSED_OFFER`] (§19.12.11); `nil` in every other exception. Set
-    /// by reconstruction alone (ADR-041 H.3).
+    /// [`super::failure_description::LAPSED_OFFER`] (§19.12.11), and in the cause of a `ScopeFailure`
+    /// what the failure of the body had on offer (§10.8); `nil` in every other exception. Set by
+    /// reconstruction (ADR-041 H.3) and by the exit of a scope whose body has failed (H.4).
     pub const LAPSED_OFFER: usize = 3;
     /// Number of slots of `Exception` itself; those of a subclass follow.
     pub const SLOT_COUNT: usize = 4;
