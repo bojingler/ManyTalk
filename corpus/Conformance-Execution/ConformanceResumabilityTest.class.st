@@ -207,6 +207,36 @@ ConformanceResumabilityTest >> testOutsideASignalTheMethodAnswers [
 ]
 
 { #category : #'tests - the method' }
+ConformanceResumabilityTest >> testWhatNeedsASignalDoesNotAskOutsideOne [
+	"§5.5.6: CannotReturn at once, for an exception that was never signalled and for one whose signal has
+	ended. The class is not asked, so an error of its method cannot come in the place of CannotReturn."
+	| never ended |
+	never := ConformanceAskedException answering: [ ZeroDivide signal ].
+	ended := ConformanceAskedException answering: [ true ].
+	[ ended signal ] on: ConformanceAskedException do: [ :e | e return: nil ].
+	ended answer: [ ZeroDivide signal ].
+	{ never -> 0. ended -> 1 } do: [ :row |
+		{ [ :e | e resume: 5 ] -> 'resume:'.
+			[ :e | e resume ] -> 'resume:'.
+			[ :e | e outer ] -> 'outer or pass'.
+			[ :e | e invokeRestart: #resume with: 5 ] -> 'invokeRestart:' } do: [ :each |
+				self assert: each value , ': no handler of the exception is running' equals: ([ each key value: row key ]
+					on: Error
+					do: [ :e | e return: (e class == CannotReturn ifTrue: [ e messageText ] ifFalse: [ e class name ]) ]) ].
+		self assert: row value equals: row key asked ]
+]
+
+{ #category : #'tests - the method' }
+ConformanceResumabilityTest >> testAMethodThatResumesItsOwnSignal [
+	"While the signal is asking nothing has said yes, so the signal cannot be resumed."
+	| exception |
+	exception := ConformanceAskedException new.
+	exception setAnswer: [ (self resuming: exception with: 3) == #refused ].
+	self assert: 5 equals: ([ exception signal ] on: ConformanceAskedException do: [ :e | e resume: 5 ]).
+	self assert: 1 equals: exception asked
+]
+
+{ #category : #'tests - the method' }
 ConformanceResumabilityTest >> testEverySendOfTheSelectorHasTheAnswer [
 	"In whatever way it is sent, and in code that has run often enough to be compiled: from a handler,
 	performed, and to super, whose method is another one. Outside a signal each of them runs its method."

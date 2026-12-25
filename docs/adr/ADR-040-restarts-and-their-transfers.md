@@ -125,7 +125,10 @@ computes it is asked once, as the signal begins, and the answer holds until the 
   rule holds for every class, because the lookup does not know what a class is for. For an object that is
   no exception the primitive fails, and its method runs. A primitive that the method names itself wins, and
   such a class answers a direct send for itself each time. `resume:`, `outer` and `invokeRestart:` go by the
-  record even then: they send `Exception >> isSignalResumable`, which names the primitive.
+  record even then: they send `Exception >> isSignalResumable`, which names the primitive. Where there is no
+  record its answer is `false`, and the class is not asked: outside a signal the three signal `CannotReturn`
+  (§5.5.6), which no error of a method `isResumable` may precede, and while the signal is asking nothing has
+  said yes.
 
 *Rejected:* a check at every send, as for `=`, which takes the method from the class; the primitive in the
 compiled method, which both compilers would have to agree on; asking when somebody wants to know, because

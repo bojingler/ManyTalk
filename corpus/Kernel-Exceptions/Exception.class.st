@@ -151,15 +151,13 @@ Exception >> retryUsing: aBlock [
 Exception >> resume: anObject [
 	"Discard the handler activation and answer anObject from the signal send. A reconstruction
 	has no signal point to resume, whatever a subclass answers to isResumable, so the runtime refuses it first
-	(primRefuseIfReconstructed): one delivered across a transaction's abort boundary signals
+	(primRequireSignalToResume): one delivered across a transaction's abort boundary signals
 	TransactionBoundaryError (§18.3), one reconstructed from a future's failure description
 	ProtectedSemanticsError (F-34.3-185). Any other exception whose signal has ended signals
-	CannotReturn, resumable or not (primRestarts, signalNotActive:; §5.5.6). While the signal lasts,
+	CannotReturn, resumable or not, and its class is not asked (§5.5.6). While the signal lasts,
 	in a handler as in the default action, one that is not resumable is refused with an Error."
-	self primRefuseIfReconstructed.
-	self isSignalResumable ifFalse: [
-		self primRestarts.
-		^ self error: self class name, ' is not resumable' ].
+	self primRequireSignalToResume.
+	self isSignalResumable ifFalse: [ ^ self error: self class name, ' is not resumable' ].
 	^ self primResume: anObject
 ]
 
@@ -359,6 +357,15 @@ Exception >> primResume: anObject [
 ]
 
 { #category : #private }
+Exception >> primRequireSignalToResume [
+	"What resume: signals before it goes by isSignalResumable: the refusal of
+	primRefuseIfReconstructed, else CannotReturn when the receiver is not signalled in this process.
+	Answer nil while it is."
+	<primitive: #exceptionResume>
+	^ self signalNotActive: #resume:
+]
+
+{ #category : #private }
 Exception >> primRefuseIfReconstructed [
 	"Signal the runtime's refusal when the receiver is a reconstruction without resumption
 	authority — TransactionBoundaryError for one reconstructed at an abort boundary,
@@ -492,10 +499,10 @@ Exception >> isResumable [
 
 { #category : #private }
 Exception >> isSignalResumable [
-	"What isResumable answered as my signal began, whatever a send of it runs now; outside a signal what it
-	answers."
+	"What isResumable answered as my signal began, whatever a send of it runs now. False while the signal is
+	asking, and outside a signal, where nothing can be resumed: the class is not asked for that."
 	<primitive: #exceptionIsResumable>
-	^ self isResumable
+	^ false
 ]
 
 { #category : #printing }

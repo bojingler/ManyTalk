@@ -124,12 +124,13 @@ fn refuse_discarded(
 /// class) without a record is of the boundary kind by its class: the runtime creates it only at
 /// an abort boundary — the descriptive delivery, the reservation delivered under exhaustion,
 /// which therefore needs no record and so no allocation (L.6–L.7). Otherwise `primResume:`
-/// resumes and `primRefuseIfReconstructed` answers nil, from the primitive while the receiver is
-/// signalled in this process and else from its body: `Exception >> resume:` sends it before it
-/// consults `isResumable`, so resuming an `Error` reconstructed at a boundary reports the boundary
-/// rather than its non-resumability. `RestartOffered >> requireSignal`, of the same arity, has
-/// another body: it refuses what `primResume:` would, before an answer takes effect (ADR-041 J.2).
-/// Without an argument nothing is allocated.
+/// resumes, and without an argument the primitive answers nil while the receiver is signalled in
+/// this process and else runs the body, that of `primRefuseIfReconstructed` answering nil too. Two
+/// methods of the same arity signal `CannotReturn` there. `primRequireSignalToResume` is what
+/// `Exception >> resume:` sends before it asks whether the signal can be resumed, so resuming an
+/// `Error` reconstructed at a boundary reports the boundary rather than its non-resumability.
+/// `RestartOffered >> requireSignal` refuses what `primResume:` would, before an answer takes
+/// effect (ADR-041 J.2). Without an argument nothing is allocated.
 pub fn exception_resume(
     interp: &mut Interpreter,
     heap: &mut Heap,

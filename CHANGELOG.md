@@ -252,7 +252,8 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
   `[ e signal ] on: RetryableError do: [ :e | e attempts: 0. e resume: 5 ]` resumed even if `attempts` was 3
   at the signal; now `resume:` is refused as for every exception that cannot be resumed. **What to write
   instead:** set the state before `signal`. An error in the method comes at the `signal` send, and only
-  `true` is a yes. A method that answers a constant shows no difference.
+  `true` is a yes. `resume:` and `outer` of an exception whose signal has ended signal `CannotReturn` (§5.5.6)
+  and do not ask the class before. A method that answers a constant shows no difference.
 - **`isResumable` is false for an exception that has left a transaction or a process, whatever its class
   says** (§18.3; ADR-040 B). `resume:` refused such an exception before, but a class that overrides
   `isResumable` still answered true.
