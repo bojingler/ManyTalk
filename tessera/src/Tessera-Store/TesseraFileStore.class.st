@@ -6,7 +6,7 @@ A record is its body's length in four bytes, the most significant first, the fir
 Class {
 	#name : #TesseraFileStore,
 	#superclass : #IdentityObject,
-	#instVars : [ 'node', 'disk', 'prefix', 'segmentBytes', 'quota', 'writer', 'segments', 'tailSize', 'locations', 'term', 'vote', 'epoch', 'voteKnown', 'used', 'fault', 'checkpoints', 'withheld', 'base', 'baseTerm', 'eligibility', 'homes', 'restoring', 'storageId' ],
+	#instVars : [ 'node', 'disk', 'prefix', 'segmentBytes', 'quota', 'writer', 'segments', 'tailSize', 'locations', 'term', 'vote', 'epoch', 'voteKnown', 'used', 'fault', 'checkpoints', 'withheld', 'base', 'baseTerm', 'eligibility', 'homes', 'restoring', 'storageId', 'begunWhole' ],
 	#category : 'Tessera-Store'
 }
 
@@ -221,6 +221,7 @@ TesseraFileStore >> open [
 	baseTerm := 0.
 	eligibility := nil.
 	storageId := nil.
+	begunWhole := false.
 	self removeStrayFilesIn: prefix.
 	self openBegun.
 	absent := self openTermAndVote.
@@ -238,22 +239,51 @@ TesseraFileStore >> open [
 					ifTrue: [ self writeTerm: 0 vote: nil ]
 					ifFalse: [ self stopWith: 'the files of node ' , node printString , ' under ' , prefix , ' are gone, and with them what it acknowledged and voted for: it stops, and must not begin anew' ] ]
 			ifFalse: [ self stopWith: 'node ' , node printString , ' has log entries but no term-and-vote record: it stops' ] ].
-	(fault isNil and: [ storageId isNil ]) ifTrue: [
-		storageId := self class newStorageId.
-		disk replace: self begunPath bytes: (self class recordOf: (TesseraTce encode: { node. storageId })) ]
+	(fault isNil and: [ begunWhole not ]) ifTrue: [
+		storageId isNil ifTrue: [ storageId := self class newStorageId ].
+		self writeBegun ]
 ]
 
 { #category : #opening }
 TesseraFileStore >> openBegun [
-	"The file that says that I was begun here, and as which storage (storageId); none on a first start. One that fails stops me: nobody knows then which storage I am."
+	"Which storage I am (storageId), from two copies: the file beside my directory (begunPath) and one inside it. Neither exists on a first start. One that is missing or damaged is written again from the other once I am open (writeBegun), so that no such loss makes an intact voter a stranger to the identity authority; a directory that was emptied leaves the first and is told by the vote that is missing (open). Two that differ, or a damaged one alone, stop me."
+	| outer inner |
+	outer := self readBegunAt: self begunPath.
+	inner := self readBegunAt: self innerBegunPath.
+	(outer isNil and: [ inner isNil ]) ifTrue: [ ^ self ].
+	storageId := { outer. inner } detect: [ :each | each isKindOf: ByteArray ] ifNone: [
+		^ self stopWith: 'the file ' , self begunPath , ' of node ' , node printString , ' fails its checksum or is another node''s, and there is no copy of it: it stops' ].
+	((outer isKindOf: ByteArray) and: [ (inner isKindOf: ByteArray) and: [ outer ~= inner ] ]) ifTrue: [
+		^ self stopWith: 'the directory ' , prefix , ' of node ' , node printString , ' belongs to another storage than ' , self begunPath , ' says: it stops' ].
+	begunWhole := outer = inner
+]
+
+{ #category : #opening }
+TesseraFileStore >> readBegunAt: aPath [
+	"The storage's identity in the copy at aPath, nil without one, #damaged where it fails its checksum or names another node."
 	| size body fields |
-	size := disk sizeOf: self begunPath.
-	size isNil ifTrue: [ ^ self ].
-	body := self class bodyOfRecord: (self readWhole: self begunPath size: size).
+	size := disk sizeOf: aPath.
+	size isNil ifTrue: [ ^ nil ].
+	body := self class bodyOfRecord: (self readWhole: aPath size: size).
 	fields := body isNil ifFalse: [ [ TesseraTce decode: body ] on: TesseraEncodingError do: [ :e | e return: nil ] ].
-	((fields isKindOf: Array) and: [ fields size = 2 and: [ fields first = node and: [ (fields at: 2) isKindOf: ByteArray ] ] ])
-		ifFalse: [ ^ self stopWith: 'the file ' , self begunPath , ' of node ' , node printString , ' fails its checksum or is another node''s: it stops' ].
-	storageId := fields at: 2
+	^ ((fields isKindOf: Array) and: [ fields size = 2 and: [ fields first = node and: [ (fields at: 2) isKindOf: ByteArray ] ] ])
+		ifTrue: [ fields at: 2 ]
+		ifFalse: [ #damaged ]
+]
+
+{ #category : #opening }
+TesseraFileStore >> writeBegun [
+	"Both copies of which storage I am, the inner one first: a stop between the two leaves one that the next start copies."
+	| record |
+	record := self class recordOf: (TesseraTce encode: { node. storageId }).
+	disk replace: self innerBegunPath bytes: record.
+	disk replace: self begunPath bytes: record.
+	begunWhole := true
+]
+
+{ #category : #paths }
+TesseraFileStore >> innerBegunPath [
+	^ prefix , '/storage'
 ]
 
 { #category : #accessing }
