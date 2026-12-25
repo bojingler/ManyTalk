@@ -70,6 +70,18 @@ SHA-256 beside it.
   although what it had read was no longer current. The transaction now runs again, also when a closed
   child of it makes the access. 0.9.2's entry on storage that comes back names this case as not
   covered.
+- **A number with a huge exponent is read at once** (`Json`; `asNumber`, `Number readFrom:` and the
+  compiler in the image for a number with a decimal point; ADR-008). Each computed the power of ten
+  first, which for the JSON text `1e2147483647` or for `'1.5e2147483647' asNumber` took practically
+  for ever. In a server every client that is let in could send such a number, and the long
+  calculation held up the other processes too, for seconds at a time under the parallel executor,
+  and a cancellation as long. No power is computed now that the range of Float doesn't need: the
+  answer is infinity, or 0.0 for a huge negative exponent. In 0.9.2 and before.
+- **Numbers are read as the nearest Float over the whole range.** `Json` read numbers near the lower
+  end of the range as 0.0, `2.2250738585072014e-308` for one, a very long number with a negative
+  exponent as NaN, and others with an error in the last digits. `asNumber` and the compiler in the
+  image read numbers of more than 300 digits near the upper end as infinity, and could miss the last
+  bit below 2.2e-308. The calculation is exact now and rounded once.
 - **A test of the process list passes with two and three workers**: it took a parallel executor with
   fewer than four workers for the reference executor, on which no member of a collection runs while
   the test asks. The test alone was wrong.

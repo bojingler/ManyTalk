@@ -154,29 +154,45 @@ NumberParts class >> scanDigitsIn: aByteArray from: anOffset radix: aRadix [
 { #category : #'float conversion' }
 NumberParts class >> bitLengthOf: anInteger [
 	"The number of bits of a positive Integer."
-	| var bits var rest |
-	bits := 0.
-	rest := anInteger.
-	[ rest > 0 ] whileTrue: [
-		bits := bits + 1.
-		rest := rest bitShift: -1 ].
-	^ bits
+	^ anInteger highBit
+]
+
+{ #category : #'float conversion' }
+NumberParts class >> floatOf: mantissa digits: digits scale: scale [
+	"The Float nearest to mantissa * (10 raisedTo: scale), mantissa a natural number below
+	10 raisedTo: digits. A text may name any exponent, so no power of ten is computed that the
+	range of Float doesn't need: from 10 raisedTo: 309 on the value is infinite, and below
+	10 raisedTo: -324, less than half of the smallest Float, it is 0. In between the calculation is
+	exact and rounded once; where the mantissa and the power are exact Floats themselves, their
+	product or quotient is that already."
+	| power |
+	mantissa = 0 ifTrue: [ ^ 0.0 ].
+	scale > 308 ifTrue: [ ^ Float infinity ].
+	digits + scale < -324 ifTrue: [ ^ 0.0 ].
+	power := 10 raisedTo: scale abs.
+	(mantissa <= 9007199254740992 and: [ scale abs <= 22 ]) ifTrue: [
+		^ scale >= 0
+			ifTrue: [ mantissa asFloat * power asFloat ]
+			ifFalse: [ mantissa asFloat / power asFloat ] ].
+	^ scale >= 0
+		ifTrue: [ (mantissa * power) asFloat ]
+		ifFalse: [ self quotientFloatOf: mantissa over: power ]
 ]
 
 { #category : #'float conversion' }
 NumberParts class >> quotientFloatOf: aNumerator over: aDenominator [
 	"The binary64 nearest to aNumerator / aDenominator (two positive Integers), rounded to nearest
-	even: the quotient is taken with at least 55 bits, a non-zero remainder is kept as a sticky
-	bit below them, Integer >> asFloat rounds once, and the exact power of two scales the result."
-	| var shift var quotient numerator remainder |
+	even. The quotient is taken with at least 55 bits, two more than a Float holds, so that its
+	lowest bit can stand for a remainder; Integer >> asFloat rounds it once, and the power of two
+	scales the result exactly. Below the normal numbers the quotient is taken to 1076 binary places,
+	two more than the smallest Float has, and the scaling is what rounds."
+	| shift var quotient numerator remainder |
 	aNumerator = 0 ifTrue: [ ^ 0.0 ].
-	shift := (55 + (self bitLengthOf: aDenominator) - (self bitLengthOf: aNumerator)) max: 0.
+	shift := ((55 + (self bitLengthOf: aDenominator) - (self bitLengthOf: aNumerator)) max: 0) min: 1076.
 	numerator := aNumerator bitShift: shift.
 	quotient := numerator // aDenominator.
 	remainder := numerator \\ aDenominator.
-	remainder = 0 ifFalse: [
-		quotient := (quotient bitShift: 1) bitOr: 1.
-		shift := shift + 1 ].
+	remainder = 0 ifFalse: [ quotient := quotient bitOr: 1 ].
 	^ self scaleFloat: quotient asFloat downBy: shift
 ]
 
@@ -338,15 +354,15 @@ NumberParts >> floatValue [
 
 { #category : #converting }
 NumberParts >> decimalFloatValue [
-	"mantissa × 10^e rounded once to nearest even: an Integer converted with asFloat when e is not
-	negative, otherwise the exactly rounded quotient over the power of ten."
-	| fraction mantissa e magnitude |
+	"mantissa × 10^e rounded once to nearest even, however large the exponent is."
+	| fraction digits mantissa magnitude |
 	fraction := fractionDigits isNil ifTrue: [ '' ] ifFalse: [ fractionDigits ].
-	mantissa := (integerDigits , fraction) inject: 0 into: [ :accumulator :each | accumulator * 10 + each digitValue ].
-	e := (exponent isNil ifTrue: [ 0 ] ifFalse: [ exponent ]) - fraction size.
-	magnitude := e >= 0
-		ifTrue: [ (mantissa * (10 raisedTo: e)) asFloat ]
-		ifFalse: [ self class quotientFloatOf: mantissa over: (10 raisedTo: e negated) ].
+	digits := integerDigits , fraction.
+	mantissa := digits inject: 0 into: [ :accumulator :each | accumulator * 10 + each digitValue ].
+	magnitude := self class
+		floatOf: mantissa
+		digits: digits size
+		scale: (exponent isNil ifTrue: [ 0 ] ifFalse: [ exponent ]) - fraction size.
 	^ negative ifTrue: [ magnitude negated ] ifFalse: [ magnitude ]
 ]
 
