@@ -611,6 +611,10 @@ machines that have those processes too, and each machine has:
   supervisor wrote, never by a name. After the runs, a failure or an interrupt it removes its
   directories, and it says what is left. Only where the program itself is killed do the directories
   stay, and the next run refuses them until you remove them.
+- **A new program on macOS** is slow once: the first opening beyond loopback that its file takes part in
+  was seen to take 5 to 11 seconds, and 0.2 from then on (12 new copies of one binary against one used
+  before; none of 10 new ones on loopback). Past ten seconds the opening is refused. A node asks again by
+  itself; so does the program where a machine enrolls, and the report counts it (`enrollments_asked_again`).
 - **`--only M3-03`** plays one run, `--list` names them all, `--report` writes the results as JSON,
   `--histories` keeps the histories. They go to the checker, which `cargo` builds here.
 

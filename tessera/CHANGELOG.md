@@ -75,6 +75,14 @@ hood slice, and the decisions T1 onward. What comes next is [ROADMAP.md](ROADMAP
   to L3224, that one being a test of the port's. New are the opening of a channel at a first contact
   and after a renewal, and that no credential serves past two rotation periods
   ([docs/checker.md](docs/checker.md)).
+- **A new secret says whether the machine keeps its key pair** (slice 7r; §6.5.3). `<machine>.prov` says
+  whether the issuer's record holds a certified key of the machine. Where it holds none, since the machine has not
+  enrolled since it was last provisioned, the machine makes a key pair for its first enrollment, whatever it
+  held. Write a file that was not taken in yet anew. An unused rotation order outlives an exclusion, and a
+  forced rise waits an opening deadline at most, as before; the cases cite the text now.
+- **The program for several machines asks again where an enrollment's opening was late** (slice 7r), as a
+  node does by itself, and its report counts it. On macOS the first opening of a new `manytalk` file beyond
+  loopback was seen to take 5 to 11 seconds; [deploying.md](docs/deploying.md) says so.
 - **TESSERA v1.6's eleventh draft** (2026-12-25), in which the administrator answers the ten findings that
   TM7 had against the tenth. No value, encoding or edition changes; ADR-T01 lists what each finding became.
 - **TESSERA v1.6's tenth draft, with edition 17 of its reproducibility part and `P0-default-23`**

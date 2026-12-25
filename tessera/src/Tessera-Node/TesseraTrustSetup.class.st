@@ -214,18 +214,19 @@ TesseraTrustSetup >> forget: aSecretName [
 
 { #category : #machines }
 TesseraTrustSetup >> takeIn: aFileName [
-	"On a machine, whose process does not run: provision it as aFileName says, and make its key pair; or, where the file brings a new secret (replaceLostMasterSecret), take its number and leave the key pair and a key rotation under way as they are. Which of the two it is the file tells, by the number under which the issuer provisioned the machine last: this machine has known that provisioning where its own number is no lower. Answers the root's digest, which the operator compares, whether the secret is here, and whether the key pair stayed. The machine's process enrolls when it starts, where it has to (TesseraCredentialKeeper)."
+	"On a machine, whose process does not run: take in what the operator carried here, a provisioning or a new secret (replaceLostMasterSecret). The file says whether the issuer's record of this machine holds a certified key (§6.5.3, 'A new secret'). Where it does, the machine takes the number alone, and its key pair and a key rotation under way stay. Where it does not, the machine has not enrolled since it was last provisioned: it is provisioned as the file says and makes a key pair for its first enrollment, and one that it had is not asked for again. Answers the root's digest, which the operator compares, whether the secret is here, and what becomes of the key pair under any number but the first. The machine's process enrolls when it starts, where it has to (TesseraCredentialKeeper)."
 	| given store stays |
 	given := self fieldsOf: aFileName kind: 'provisioning' count: 7.
+	(#(true false) includes: (given at: 7)) ifFalse: [ ^ TesseraTrustRefused new signal: 'written by an earlier version, and to be written anew: ' , aFileName ].
 	store := self store.
-	stays := store isProvisioned and: [ (given at: 7) <= store provisioning ].
+	stays := given at: 7.
 	stays
 		ifTrue: [ store takeNumber: (given at: 6) of: (given copyFrom: 1 to: 5) ]
 		ifFalse: [ store provisionRootKey: given first deployment: (given at: 2) lineage: (given at: 3) machine: (given at: 4) issuerMachine: (given at: 5) number: (given at: 6) ].
 	store keyToEnroll.
 	^ (self rootLine: given first) , '; the secret ' , store secretName
 		, ((suite holdsSecret: store secretName) ifTrue: [ ' is here' ] ifFalse: [ ' is still to be carried here' ])
-		, ((given at: 6) > (given at: 7) ifTrue: [ stays ifTrue: [ '; its key pair stays' ] ifFalse: [ '; it takes a new key pair' ] ] ifFalse: [ '' ])
+		, (stays ifTrue: [ '; its key pair stays' ] ifFalse: [ (given at: 6) > 1 ifTrue: [ '; it takes a new key pair' ] ifFalse: [ '' ] ])
 ]
 
 { #category : #authority }
@@ -238,7 +239,7 @@ TesseraTrustSetup >> expect: aMachineName roles: someRoles by: anAuthority [
 
 { #category : #authority }
 TesseraTrustSetup >> handOver: aMachineName number: number by: anAuthority [
-	"Write what the operator carries to the machine that anAuthority provisioned under number: <machine>.prov, which is public, and in the directory of secrets its enrollment secret (§6.5.3, 'Provisioning'). The secret's file is the one thing in all the steps that nobody else may see; forget: removes it here once it was carried. The .prov names the number of the machine's last provisioning, too, which is lower where this is a new secret (takeIn:)."
+	"Write what the operator carries to the machine that anAuthority provisioned under number: <machine>.prov, which is public, and in the directory of secrets its enrollment secret (§6.5.3, 'Provisioning'). The secret's file is the one thing in all the steps that nobody else may see; forget: removes it here once it was carried. The .prov says, too, whether the machine's record holds a certified key, by which the machine keeps its key pair or makes one (takeIn:)."
 	| name |
 	name := TesseraTrustSuite secretNameOfMachine: aMachineName utf8Encoded provisioning: number.
 	(suite holdsSecret: name) ifFalse: [
@@ -254,7 +255,7 @@ TesseraTrustSetup >> handOver: aMachineName number: number by: anAuthority [
 	self
 		write: aMachineName , '.prov'
 		kind: 'provisioning'
-		fields: { anAuthority trust rootKey. anAuthority deployment. anAuthority lineage. aMachineName utf8Encoded. anAuthority trust machineId. number. (anAuthority issuer enrollmentOf: aMachineName utf8Encoded) firstNumber }.
+		fields: { anAuthority trust rootKey. anAuthority deployment. anAuthority lineage. aMachineName utf8Encoded. anAuthority trust machineId. number. (anAuthority issuer enrollmentOf: aMachineName utf8Encoded) certifiedKey notNil }.
 	^ 'provisioned ' , aMachineName , ' under number ' , number printString , ', its secret ' , name
 ]
 
@@ -283,7 +284,7 @@ TesseraTrustSetup class >> nameFrom: someBytes [
 
 { #category : #authority }
 TesseraTrustSetup >> replaceLostMasterSecret [
-	"On the authority's machine, whose process does not run, where the enrollment master secret is lost and was not disclosed (§6.5.3, 'A new secret'): make another in its place and give every machine whose record is enabled a new secret. The numbers are raised first, in one record of the journal (TesseraIssuerRecords giveNewSecrets), then the master secret is made, then the files are written that the operator carries to each machine, as at its provisioning (handOver:number:by:); there the step is takeIn:, and the machine keeps its key pair. Nothing is revoked, and the machines go on renewing meanwhile.
+	"On the authority's machine, whose process does not run, where the enrollment master secret is lost and was not disclosed (§6.5.3, 'A new secret'): make another in its place and give every machine whose record is enabled a new secret. The numbers are raised first, in one record of the journal (TesseraIssuerRecords giveNewSecrets), then the master secret is made, then the files are written that the operator carries to each machine, as at its provisioning (handOver:number:by:); there the step is takeIn:, and a machine that has enrolled keeps its key pair. Nothing is revoked, and the machines go on renewing meanwhile.
 
 	A master secret that is here is never replaced: TesseraAuthorityRefused where it is and no new secrets were given, and without a directory of secrets, in which every secret would seem lost. After a stop, or for a file that went missing, run it again: with the new master secret there it raises nothing and writes every file again; where the stop came before that was made, the numbers go up once more, which costs nothing, since nobody had a secret under them. Answers what is to be carried where; a machine that was admitted under a name that these steps cannot give to a file is named at the end."
 	| name authority given left |

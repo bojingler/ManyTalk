@@ -149,8 +149,9 @@ TesseraRisingFloorTest >> testARevocationThatRaisesTheFloorWaitsForThoseInReach 
 
 { #category : #tests }
 TesseraRisingFloorTest >> testARevocationDoesNotWaitForAMachineThatIsSilent [
-	"A machine that takes no renewal is not waited for longer than an opening deadline: the floor passes it, its channel ends, and it enrolls again over the key it has."
+	"§6.5.3, 'The size of a floor statement'; §7.10, 'Ordinary revocation': a machine in reach that does not ask is waited for no longer than the opening deadline after the revocation that forces the rise, here a millisecond in its place: the floor passes it, its channel ends, and it enrolls again by itself over the key it has."
 	| first operator one two three key answer |
+	self assert: (loop instVarNamed: 'reachMicros') equals: TesseraProfile openingDeadlineMicros.
 	first := self stayingKeeperOf: 'node-4'.
 	key := first trust credential publicKey.
 	operator := self callerNamed: 'keeper-of-keys'.

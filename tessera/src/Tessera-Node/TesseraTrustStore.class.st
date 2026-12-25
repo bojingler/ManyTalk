@@ -2,7 +2,7 @@
 
 trust answers the machine's trust (TesseraMachineTrust), nil before the machine is provisioned. Opened on a journal (on:suite:) I rebuild it by judging every record again, in order, as a peer's message is judged: a disk is no better witness than a peer, and what does not verify under the trust root stops the start with TesseraTrustRefused. From then on I am the trust's recorder: a floor or a credential is my record before the machine holds it.
 
-provisionRootKey:deployment:lineage:machine:issuerMachine:number: is what an operator gives a machine out of band; it is given once, and again only under a higher provisioning number, everything else unchanged: the machine then takes a new key. takeNumber:of: is what a new secret brings after the issuer lost its master secret (§6.5.3, 'A new secret'; slice 7o): the number alone, by which the machine names its secret, while its key pair and a key rotation under way stay as they are. makeKey makes a key pair under a name that this machine never used and records it before anything can ask for it. installIssuer:floor:credential: takes what the issuer gave out for this machine, over a key that is one of mine.
+provisionRootKey:deployment:lineage:machine:issuerMachine:number: is what an operator gives a machine out of band; it is given once, and again only under a higher provisioning number, everything else unchanged: the machine then takes a new key. takeNumber:of: is what a new secret brings after the issuer lost its master secret, where the issuer's record holds a key of this machine (§6.5.3, 'A new secret'; slices 7o and 7r): the number alone, by which the machine names its secret, while its key pair and a key rotation under way stay as they are. Where the record holds none, the machine is provisioned under the new number. makeKey makes a key pair under a name that this machine never used and records it before anything can ask for it. installIssuer:floor:credential: takes what the issuer gave out for this machine, over a key that is one of mine.
 
 enrollmentOver: is the request for this machine's credential in band (§6.5.3, 'Enrollment'; slice 7f), under the enrollment secret that the operator carried here, whose name is secretName, and over keyToEnroll: the pair of the last credential held since the machine was provisioned, or before the first enrollment one made for it. TesseraCredentialKeeper asks, when a process starts and as long as it runs.
 
@@ -119,13 +119,13 @@ TesseraTrustStore >> makeKey [
 
 { #category : #provisioning }
 TesseraTrustStore >> provisionRootKey: aPublicKey deployment: aDeployment lineage: aLineage machine: aMachineId issuerMachine: anotherId number: aNumber [
-	"What the operator gives this machine out of band (§6.5.3, 'Provisioning'): the trust root's public key, which the operator has compared, the deployment, the lineage, the machine's identity, that of the issuer's machine, and the provisioning number. The very same again changes nothing; TesseraTrustRefused for a lower or the same number with anything else, and for another root, deployment, lineage or machine under any number: that is another machine's store. TesseraTrustRefused, too, for a deployment's identity over its bound (Appendix A, Credentials), so that no machine is made for such a deployment, the authority's among them, where one begins."
+	"What the operator gives this machine out of band (§6.5.3, 'Provisioning'): the trust root's public key, which the operator has compared, the deployment, the lineage, the machine's identity, that of the issuer's machine, and the provisioning number. The very same again changes nothing, unless a new secret has raised my number since; TesseraTrustRefused for a lower or the same number with anything else, and for another root, deployment, lineage or machine under any number: that is another machine's store. TesseraTrustRefused, too, for a deployment's identity over its bound (Appendix A, Credentials), so that no machine is made for such a deployment, the authority's among them, where one begins."
 	| record |
 	aDeployment size <= TesseraProfile deploymentBound
 		ifFalse: [ ^ TesseraTrustRefused new signal: 'a deployment whose identity takes more than ' , TesseraProfile deploymentBound printString , ' bytes' ].
 	record := { 110. suite suiteNumber. aPublicKey. aDeployment. aLineage. aMachineId. anotherId. aNumber }.
 	facts isNil ifFalse: [
-		(TesseraTce encode: record) = (TesseraTce encode: facts) ifTrue: [ ^ self ].
+		(aNumber = number and: [ (TesseraTce encode: record) = (TesseraTce encode: facts) ]) ifTrue: [ ^ self ].
 		((TesseraTce encode: (record copyFrom: 1 to: 6)) = (TesseraTce encode: (facts copyFrom: 1 to: 6)) and: [ aNumber > self provisioning ])
 			ifFalse: [ ^ TesseraTrustRefused new signal: 'this machine is provisioned otherwise' ] ].
 	journal append: record.
@@ -308,8 +308,9 @@ TesseraTrustStore >> rotationOver: anExporterBlock [
 
 { #category : #provisioning }
 TesseraTrustStore >> takeNumber: aNumber of: someFacts [
-	"What a new secret brings this machine (§6.5.3, 'A new secret'): the number under which it asks from now on, and by which it finds the secret that the operator carried here. Its key pairs and a key rotation under way stay. The same number again changes nothing; TesseraTrustRefused for a lower one, which a later secret has voided, and where someFacts, { root key. deployment. lineage. machine. issuer's machine }, are not those that I was provisioned with."
-	(facts notNil and: [ (TesseraTce encode: someFacts) = (TesseraTce encode: (facts copyFrom: 3 to: 7)) ]) ifFalse: [ ^ TesseraTrustRefused new signal: 'this machine is provisioned otherwise' ].
+	"What a new secret brings this machine, a key of which the issuer's record holds (§6.5.3, 'A new secret'): the number under which it asks from now on, and by which it finds the secret that the operator carried here. Its key pairs and a key rotation under way stay. The same number again changes nothing; TesseraTrustRefused for a lower one, which a later secret has voided, where this machine was never provisioned and so holds no such key, and where someFacts, { root key. deployment. lineage. machine. issuer's machine }, are not those that I was provisioned with."
+	facts isNil ifTrue: [ ^ TesseraTrustRefused new signal: 'the issuer has certified a key that this machine does not hold: it is to be excluded and provisioned again' ].
+	(TesseraTce encode: someFacts) = (TesseraTce encode: (facts copyFrom: 3 to: 7)) ifFalse: [ ^ TesseraTrustRefused new signal: 'this machine is provisioned otherwise' ].
 	aNumber = number ifTrue: [ ^ self ].
 	aNumber > number ifFalse: [ ^ TesseraTrustRefused new signal: 'a secret of an earlier number than this machine''s' ].
 	journal append: { 118. aNumber }.

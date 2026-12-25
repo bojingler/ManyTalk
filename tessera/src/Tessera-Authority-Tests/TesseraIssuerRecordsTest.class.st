@@ -181,6 +181,27 @@ TesseraIssuerRecordsTest >> testALapseIsEnrolledOverTheCertifiedKeyAlone [
 ]
 
 { #category : #'tests - enrollment' }
+TesseraIssuerRecordsTest >> testAnUnusedOrderOutlivesAnExclusion [
+	"§6.5.3, 'Key rotation' 1: an exclusion and a provisioning again leave an unused order in place. The machine, certified over another key by its first enrollment, rotates that one once more on it, and the order is used."
+	| issuer node order |
+	issuer := self begun.
+	node := self machine: 'node-1'.
+	issuer revoke: (self on: issuer enrolled: 'node-1') caller: 'ops' utf8Encoded key: #[1].
+	self assert: (issuer provision: node roles: { self voter }) equals: 2.
+	issuer enroll: node over: (self key: 'node-1b').
+	order := issuer order: node caller: 'ops' utf8Encoded key: #[2].
+	issuer revoke: (issuer standingOf: node) first first caller: 'ops' utf8Encoded key: #[3].
+	self assert: (issuer ordersOf: node) equals: { order }.
+	self assert: (issuer provision: node roles: { self voter }) equals: 3.
+	self assert: (issuer ordersOf: node) equals: { order }.
+	issuer enroll: node over: (self key: 'node-1c').
+	self assert: (self keyOf: (issuer rotate: (self rotationOf: 'node-1' number: 3 from: 'node-1c' to: 'node-1d' order: order))) equals: (self key: 'node-1d').
+	self assert: (issuer ordersOf: node) isEmpty.
+	self assert: (issuer standingOf: node) size equals: 1.
+	self assert: issuer contestedMachines isEmpty
+]
+
+{ #category : #'tests - enrollment' }
 TesseraIssuerRecordsTest >> testAMachineProvisionedAgainHasAnotherKeyAndOneHolder [
 	"§6.5.3, 'Exclusion', in good order; §7.10, 'A lost key pair' and 'A renewal keeps the key': the old credential stands until the floor passes it, the machine is provisioned again only then, and the old key is refused for ever."
 	| issuer node |

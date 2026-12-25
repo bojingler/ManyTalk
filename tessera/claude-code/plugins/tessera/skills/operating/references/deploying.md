@@ -170,6 +170,9 @@ Every process then gets its directory of secrets as well, the authority's proces
 
 - **The secret is the one thing you carry that nobody else may see.** Carry it over a way that you
   trust, and remove what is left of it on the way. `takeIn:` says whether it is there.
+- **On macOS the first start of a new program is slower.** The first opening beyond loopback that a new
+  `manytalk` file takes part in was seen to take 5 to 11 seconds, once for each file. Past ten seconds
+  the opening is refused; the process asks again by itself.
 - **Start the machine's process soon.** Until the machine has enrolled, whoever has its secret can
   ask first and take its identity over (§6.5.3, "What a disclosed secret can do"). Afterwards the
   secret alone gains nothing: the authority certifies no second key.
@@ -190,8 +193,9 @@ Every process then gets its directory of secrets as well, the authority's proces
 The enrollment master secret, `enrollment` in the authority's secrets directory, is needed whenever a
 machine enrolls or changes its key. If it is gone, and a backup of the directory does not bring it
 back, make another and give each machine a **new secret** (§6.5.3, "A new secret"; TM7's slice 7o).
-Nothing is revoked, no machine changes its key, and the machines go on renewing meanwhile. A backup of
-the old one is worth nothing afterwards: put back, it would void the secrets that you carried.
+Nothing is revoked, no machine that has enrolled changes its key, and the machines go on renewing
+meanwhile. A backup of the old one is worth nothing afterwards: put back, it would void the secrets
+that you carried.
 
 **Only if nobody else can have seen it.** Whoever has the old master secret knows the secret of every
 machine. Then a new one is not enough: revoke each machine and provision it again
@@ -204,7 +208,8 @@ machine. Then a new one is not enough: revoke each machine and provision it agai
 | authority | `forget: 'node-1.p2'` | |
 
 - **Start the authority again as soon as the first step is done.** The machines can wait for their
-  secrets, one after another; `takeIn:` says `its key pair stays`.
+  secrets, one after another. `takeIn:` says `its key pair stays` for a machine that has enrolled, and
+  `it takes a new key pair` for one that has not since you provisioned it last.
 - **First the machines that are to change their key.** One that has an order (`rotate:`) and has not
   carried it out cannot do so before its new secret is there. Bring it within a rotation period,
   30 days: a machine that was away for longer is refused by its peers until it has the secret. It

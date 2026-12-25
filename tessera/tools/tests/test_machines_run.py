@@ -16,6 +16,7 @@ import subprocess
 import sys
 import tempfile
 import time
+import types
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -453,6 +454,34 @@ class Texts(unittest.TestCase):
         self.assertEqual(runs.answer_of("x\n'it''s'\n"), "it's")
         with self.assertRaises(Failed):
             runs.answer_of("no string")
+
+
+class Enrolling(unittest.TestCase):
+    """A machine that asks for its credential, in the place of `manytalk`."""
+
+    LATE = "refused TesseraTrustRefused: an opening not done at the opening deadline"
+
+    def asks(self, *answers: str) -> tuple[int, list]:
+        given, asked = list(answers), []
+
+        def said(who, expression, connect):
+            asked.append(who)
+            return [given.pop(0)]
+
+        fleet = types.SimpleNamespace(asked_again=0)
+        place = types.SimpleNamespace(literal="7400")
+        parties = types.SimpleNamespace(fleet=fleet, authority_place=place, said=said)
+        runs.enroll(parties, "node-1")
+        return fleet.asked_again, given
+
+    def test_an_opening_that_was_late_is_asked_again_and_counted(self):
+        self.assertEqual(self.asks("enrolled 00 1", "unasked"), (0, ["unasked"]))
+        self.assertEqual(self.asks(self.LATE, self.LATE, "enrolled 00 1"), (2, []))
+
+    def test_no_other_refusal_is_asked_again(self):
+        for answers in (("refused nobody listens", "enrolled 00 1"), (self.LATE,) * 3):
+            with self.assertRaises(Failed):
+                self.asks(*answers)
 
 
 class TheImagesCompared(unittest.TestCase):

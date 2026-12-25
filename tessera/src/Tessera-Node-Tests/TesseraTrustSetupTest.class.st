@@ -344,7 +344,7 @@ TesseraTrustSetupTest >> testTheOperatorStatesTheSessionRate [
 
 { #category : #'tests - a new secret' }
 TesseraTrustSetupTest >> testNewSecretsAfterALoss [
-	"§6.5.3, 'A new secret': node-1 is enrolled, node-2 has its secret and has not enrolled, node-3 was excluded. A master secret that is there is never replaced, nor is one that no directory could show; and once it is missing makeEnrollmentSecret does not make another under the old numbers, nor is anybody provisioned. The act gives node-1 and node-2 a new number and secret, nothing to node-3, and nothing to the authority's own machine, which has none; it names a machine that no file can be named after. A machine that takes its file in keeps its key pair; the file of the number before is refused then, and the step run again changes nothing."
+	"§6.5.3, 'A new secret': node-1 is enrolled, node-2 has its secret and has not enrolled, node-3 was excluded. A master secret that is there is never replaced, nor is one that no directory could show; and once it is missing makeEnrollmentSecret does not make another under the old numbers, nor is anybody provisioned. The act gives node-1 and node-2 a new number and secret, nothing to node-3, and nothing to the authority's own machine, which has none; it names a machine that no file can be named after. node-1 takes its file in and keeps its key pair, node-2 makes another for its first enrollment; the file of the number before is refused then, and the step run again changes nothing."
 	| secrets steps var size store key said var old |
 	secrets := self loseNothingYet.
 	steps := self on: authority.
@@ -383,8 +383,8 @@ TesseraTrustSetupTest >> testNewSecretsAfterALoss [
 		self carry: file from: authority to: (nodes at: each).
 		size := (TesseraTrustJournal onDisk: (nodes at: each)) size.
 		2 timesRepeat: [
-			self assert: ((self on: (nodes at: each)) takeIn: file) equals: ((self on: root) makeRoot) , '; the secret ' , (self nameOf: each) , '.p2 is here; its key pair stays' ].
-		self assert: (TesseraTrustJournal onDisk: (nodes at: each)) size equals: size + 1.
+			self assert: ((self on: (nodes at: each)) takeIn: file) equals: ((self on: root) makeRoot) , '; the secret ' , (self nameOf: each) , '.p2 is here; ' , (#('its key pair stays' 'it takes a new key pair') at: each) ].
+		self assert: (TesseraTrustJournal onDisk: (nodes at: each)) size equals: size + each.
 		(nodes at: each) replace: file bytes: before.
 		self should: [ (self on: (nodes at: each)) takeIn: file ] raise: TesseraTrustRefused ].
 	store := self enrollInBand: 1.
@@ -429,7 +429,7 @@ TesseraTrustSetupTest >> testAStoppedReplacementIsCompleted [
 			name := self nameOf: each.
 			self assert: (issuer enrollmentOf: name utf8Encoded) provisioning equals: number.
 			self carry: name , '.prov' from: authority to: (nodes at: each).
-			self assert: (((self on: (nodes at: each)) takeIn: name , '.prov') endsWith: '.p' , number printString , ' is here; its key pair stays').
+			self assert: (((self on: (nodes at: each)) takeIn: name , '.prov') endsWith: '.p' , number printString , ' is here; ' , (#('its key pair stays' 'it takes a new key pair') at: each)).
 			self assert: (self enrollInBand: each) isCertified ].
 		self checkEveryPair.
 		self assert: self authorityAgain issuer contestedMachines isEmpty.
@@ -439,7 +439,7 @@ TesseraTrustSetupTest >> testAStoppedReplacementIsCompleted [
 
 { #category : #'tests - a new secret' }
 TesseraTrustSetupTest >> testANewSecretForAMachineThatMissedItsProvisioning [
-	"node-1 was excluded and provisioned again, and the master secret was lost before the operator had carried the file there. The file of the new secret says under which number the machine was provisioned last, so node-1 takes another key pair, as it must: the issuer certifies the old one no more."
+	"node-1 was excluded and provisioned again, and the master secret was lost before the operator had carried the file there. The file of the new secret says that the issuer's record holds no key of node-1, which takes another key pair, as it must: the issuer certifies the old one no more, and would mark the record for it."
 	| secrets old issuer store |
 	secrets := self loseNothingYet.
 	self expect: 1.
@@ -458,6 +458,34 @@ TesseraTrustSetupTest >> testANewSecretForAMachineThatMissedItsProvisioning [
 	self assert: self authorityAgain issuer contestedMachines isEmpty
 ]
 
+{ #category : #'tests - a new secret' }
+TesseraTrustSetupTest >> testANewSecretForAMachineThatHasNotEnrolled [
+	"§6.5.3, 'A new secret': the issuer's record of node-1 holds no certified key, so that node-1 makes a key pair for its first enrollment, whatever it held, and the window that its provisioning opened stays open under the new number. The same file again changes nothing, and that of the first provisioning is refused. For node-2, which has enrolled, the file says that its key pair stays: a machine that holds none of its own refuses it."
+	| secrets var store old made |
+	secrets := self loseNothingYet.
+	self expect: 1; expect: 2.
+	self enrollInBand: 2.
+	store := TesseraTrustStore on: (TesseraTrustJournal onDisk: nodes first) suite: suite.
+	old := store publicKeyOf: store keyToEnroll.
+	secrets removeKey: TesseraTrustSuite masterSecretName.
+	(self on: authority) replaceLostMasterSecret.
+	self assert: (self authorityAgain issuer enrollmentOf: 'node-1' utf8Encoded) certifiedKey isNil.
+	nodes first replace: 'first.prov' bytes: (nodes first bytesOf: 'node-1.prov').
+	self carry: 'node-1.prov' from: authority to: nodes first.
+	2 timesRepeat: [
+		self assert: (((self on: nodes first) takeIn: 'node-1.prov') endsWith: '; the secret node-1.p2 is here; it takes a new key pair').
+		store := TesseraTrustStore on: (TesseraTrustJournal onDisk: nodes first) suite: suite.
+		self assert: store keyNames size equals: 2 ].
+	made := store publicKeyOf: store keyToEnroll.
+	self deny: made = old.
+	self should: [ (self on: nodes first) takeIn: 'first.prov' ] raise: TesseraTrustRefused.
+	store := self enrollInBand: 1.
+	self assert: store trust credential publicKey equals: made.
+	self assert: self authorityAgain issuer contestedMachines isEmpty.
+	self carry: 'node-2.prov' from: authority to: root.
+	self should: [ (self on: root) takeIn: 'node-2.prov' ] raise: TesseraTrustRefused
+]
+
 { #category : #helpers }
 TesseraTrustSetupTest >> loseNothingYet [
 	"A deployment begun with its enrollment master secret, over one directory of keys and one of secrets for all its machines, as with true keys; the secrets, by name."
@@ -471,11 +499,11 @@ TesseraTrustSetupTest >> loseNothingYet [
 
 { #category : #'tests - a new secret' }
 TesseraTrustSetupTest >> testANewSecretWithTrueKeys [
-	"TS-1, over the pairs and secrets of one process's directories: once the master secret was lost and another made, a machine is certified on the new secret and no more on the one before, whose file is still there."
+	"TS-1, over the pairs and secrets of one process's directories: once the master secret was lost and another made, a machine is certified on the new secret and no more on the one before, whose file is still there; one that had not enrolled makes another key pair."
 	| names secrets var key |
 	(SystemTrust hasKeys and: [ SystemTrust hasSecrets ]) ifFalse: [ ^ self skip: 'no directories of keys and secrets are granted (manytalk test grants scratch ones)' ].
 	suite := TesseraSignedSuite new.
-	names := #('root' 'issuer' 'authority' 'node-1.1' 'node-2.1').
+	names := #('root' 'issuer' 'authority' 'node-1.1' 'node-2.1' 'node-2.2').
 	secrets := { TesseraTrustSuite masterSecretName. 'node-1.p1'. 'node-2.p1'. 'node-1.p2'. 'node-2.p2' }.
 	names do: [ :each | suite destroyKey: each ].
 	secrets do: [ :each | suite destroySecret: each ].

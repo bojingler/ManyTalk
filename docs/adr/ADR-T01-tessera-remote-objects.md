@@ -6701,7 +6701,8 @@ the machine last (`TesseraEnrollmentRecord firstNumber`). Where the machine's ow
 known that provisioning, and takes the number alone (`TNUM [118, number]`, `TesseraTrustStore
 takeNumber:of:`); where it is lower, the machine missed one, and needs a new key pair, which the issuer asks
 of it. Without that field, a machine that was provisioned again and never got the file, before the master
-secret was lost, would have kept a key that is refused for ever, and been marked for it.
+secret was lost, would have kept a key that is refused for ever, and been marked for it. (Since slice 7r
+the field says whether the issuer's record holds a certified key.)
 
 **The number decides nothing about keys.** The issuer looked at whether the record holds a certified key
 before, and does so now (`TesseraIssuerRecords isKey:certifiedFor:`; R9.5's check 6). A broken variant that
@@ -6943,3 +6944,25 @@ took 1.3 s. A binary now runs a quarter as many cases at once as the machine has
 
 **What stays.** Point 3 of the note above: a channel that takes nothing for ten seconds ends, and a path
 that is slower than the rate at which its group commits keeps a voter behind for ever, as it must.
+
+## Implementation notes of slice 7r, what the eleventh draft asks (TM7; 2026-12-25)
+
+§6.5.3, "A new secret" and "Key rotation"; §7.10. The other rules of the draft held already; the cases that
+show them cite the text now.
+
+- **The file that brings a new secret says whether the issuer's record holds a certified key** (L1863), in
+  the field where slice 7o had the number of the machine's last provisioning. Where the record holds one,
+  `takeIn:` takes the number alone. Where it holds none, the machine is provisioned under the new number and
+  makes a key pair (`TPRV [110]`, `TKEY [111]`), as after any provisioning. Under slice 7o's rule a machine
+  that had been provisioned, had made its pair and had not enrolled kept that pair; nobody had certified it,
+  so nothing was refused, but the text has one rule for every record without a key.
+- **A machine that holds no key of its own refuses a file that says its key pair stays.** Its request would
+  be refused, and would mark the record; the operator hears it at the step instead.
+- **A discarded pair is asked for no more, and is not destroyed.** What a provisioning replaces stays in the
+  machine's directory of keys, as before; only a key rotation destroys the pair that it replaced.
+- **A file from before this slice is refused** with the word to write it anew. No deployment has one.
+- **An unused order outlives an exclusion** (L1924): `testAnUnusedOrderOutlivesAnExclusion`. The port did so
+  and had no case for it.
+- **A revocation that waited behind another's rise gets its own opening deadline** where the floor must rise
+  a second time for it (`TesseraAuthorityLoop isDue:`): it forces that rise from then on, and the machines in
+  reach have to be issued a newer epoch once more.

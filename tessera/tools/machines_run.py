@@ -111,6 +111,7 @@ class Fleet:
     changed: bool = False  # whether files here differ from the commit
     built: set[int] = field(default_factory=set)
     about: dict[int, str] = field(default_factory=dict)
+    asked_again: int = 0  # enrollments whose first opening took longer than its deadline
 
     def machine(self, number: int) -> Machine:
         return self.machines[number - 1]
@@ -449,13 +450,24 @@ def enrolled(fleet: Fleet, name: str, members: dict[str, str]) -> Deployment:
     parties.found(members)
     authority = parties.start_authority()
     authority.wait_for("^tessera authority ready", 60)
-    place = parties.authority_place
     for who in members:
         if who != "second-peer":
-            (said,) = parties.said(who, f"TesseraGatePeer enrollAt: {place.literal}", [place])
-            expect(said.startswith("enrolled "), who, said)
+            enroll(parties, who)
     parties.authority = authority
     return parties
+
+
+def enroll(parties: Deployment, who: str) -> None:
+    """Its machine asks for its credential, and asks again where the opening took longer than its
+    deadline, as a node does by itself. On macOS that befalls a program that is new there: the
+    first opening beyond loopback that its file takes part in was seen to take 5 to 11 seconds."""
+    place = parties.authority_place
+    for _ in range(3):
+        (said,) = parties.said(who, f"TesseraGatePeer enrollAt: {place.literal}", [place])
+        if not said.endswith("an opening not done at the opening deadline"):
+            break
+        parties.fleet.asked_again += 1
+    expect(said.startswith("enrolled "), who, said)
 
 
 def listen_at(parties: Deployment, who: str) -> tuple[Process, Place]:
@@ -1276,6 +1288,7 @@ def carry_out(fleet: Fleet, chosen: list[Run], given) -> dict:
     report["conditions"] = {
         "network": "the machines' own" if beyond else "loopback of one machine",
         "lease_seconds": 20,
+        "enrollments_asked_again": fleet.asked_again,
         "times": "by this program's clock, looking at each process every "
         + ", ".join(sorted({f"{m.reach.pause:g} s ({m.reach.kind})" for m in fleet.machines})),
     }
