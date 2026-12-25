@@ -93,6 +93,10 @@ hood slice, and the decisions T1 onward. What comes next is [ROADMAP.md](ROADMAP
     and then to one nearly so far: `netConnect` with a time limit gave each attempt 25 ms and began anew.
     It makes one attempt for all of the time now (`mt-net`). Nodes connect in another way and were not
     concerned.
+- **A voter whose lease request was refused asks under a new one** (slice 7r; §6.4.3). Where the grant of its
+  request was lost, and it was then out of the authority's reach for longer than the guard time, it repeated
+  the request and was refused, for up to an hour, and had no vote meanwhile. Only deployments with leases
+  shorter than the profile's 60 minutes were concerned.
 - **The program for several machines asks again where an enrollment's opening was late** (slice 7r), as a
   node does by itself, and its report counts it. A network filter that judges each program was seen to hold up the
   first opening of a new `manytalk` file for 5 to 11 seconds ([deploying.md](docs/deploying.md)).

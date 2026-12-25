@@ -7010,6 +7010,25 @@ machines"). Eight went as written. The ninth lost one opening of 84, and that wa
   as the others (6 of 6). A node asks again by itself. The program asked once; now it asks again and says
   how often.
 
+## Implementation notes of slice 7r, what the full check after it found (TM7; 2026-12-25)
+
+- **A refused lease request was repeated for ever** (§6.4.3; since TM4's slice 4f2). A voter repeats an
+  unanswered request under its ID. Where the grant was lost and the voter then out of the authority's reach
+  for longer than Δ_guard, the authority refuses the repeat (4f's Q1). The node noted the refusal and asked
+  the same again. It has a rule for an old request, one that is a whole lease old is replaced, and took the
+  profile's 60 minutes for the lease as long as it held none. So under the profile's leases the request was
+  replaced in time, and under shorter ones the voter stayed without a lease for up to an hour, and without a
+  vote. Now a refusal of the outstanding request has a new one take its place, at the pace of the repeats
+  (`TesseraLeaseHolder refused:`). Nothing unsafe came of it: without a lease a voter writes nothing.
+- **How it was found**: the case of three rotation periods failed once, in a run of the three binaries side by
+  side, since its node was cut off between a grant and its arrival.
+- **The simulated world keeps losing a refusal**, as its network may lose anything; its voters ask anew after
+  the profile's lease.
+- **Two cases of the harness.** A port that a case had drawn and not yet listened on was drawn by another
+  binary's case, whose node a caller then took for its signal to finish: a drawn port is reserved now until its
+  case ends (`free_ports`). And the end of a channel on which nothing is read had a limit that a debug build
+  under a full check's load passes.
+
 ## Implementation notes of slice 7r, the model of machine trust (TM7; 2026-12-25)
 
 §6.5.3, §7.10. [tessera_trust_model.rs](../../crates/mt-conformance/tests/tessera_trust_model.rs)

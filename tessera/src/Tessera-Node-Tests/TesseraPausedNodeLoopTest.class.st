@@ -68,6 +68,29 @@ TesseraPausedNodeLoopTest >> testAProposalWaitsForTheLease [
 ]
 
 { #category : #tests }
+TesseraPausedNodeLoopTest >> testARefusedLeaseRequestIsReplaced [
+	"TM7's slice 7r: the authority's refusal of the voter's lease request reaches its holder, which asks under a new ID; the refusal of another question does not."
+	| authority holder first |
+	authority := TesseraAuthority new setDeployment: 'deployment-1' utf8Encoded.
+	holder := TesseraLeaseHolder
+		machine: 'node-1' utf8Encoded
+		group: 1
+		servingEpoch: 1
+		suite: TesseraOpenSuite open
+		credential: authority credentialBytes
+		floor: authority floorBytes
+		bootNonce: 7.
+	loop instVarNamed: 'holder' put: holder.
+	first := holder requestDue.
+	loop authorityAnswered: { #refused. nil. 'no such home' }.
+	holder now: holder nextDueReading.
+	self assert: (holder requestDue at: 3) equals: (first at: 3).
+	loop authorityAnswered: { #refused. first at: 3. 'granted more than a guard ago' }.
+	holder now: holder nextDueReading.
+	self deny: (holder requestDue at: 3) = (first at: 3)
+]
+
+{ #category : #tests }
 TesseraPausedNodeLoopTest >> testAProposalIsLostWhenTheLeaderStepsDown [
 	"No lease comes for the shortest election timeout: the voter steps down and the waiting proposal is answered #lost, once, with nothing of it in the log, also under a later lease."
 	| cell |

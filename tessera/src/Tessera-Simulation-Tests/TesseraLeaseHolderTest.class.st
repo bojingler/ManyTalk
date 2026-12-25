@@ -148,6 +148,36 @@ TesseraLeaseHolderTest >> testAnOutstandingRequestOlderThanALeaseIsReplaced [
 ]
 
 { #category : #tests }
+TesseraLeaseHolderTest >> testARefusedRequestIsReplaced [
+	"TM7's slice 7r, under leases of 20 s: the grant of the first request is lost, and its holder repeats it once the grant is older than Δ_guard, which the authority refuses. After the backoff the holder asks under a new ID, and the lease that it gets is a whole one. A refusal of another request, or of none, changes nothing."
+	| holder first late repeat second |
+	authority := TesseraAuthority new
+		setDeployment: 'deployment-1' utf8Encoded
+		machines: TesseraAuthority defaultMachines
+		lease: 20000000
+		journal: TesseraAuthorityJournal inMemory.
+	holder := self holder: 1.
+	first := holder requestDue.
+	self grant: first at: 1000.
+	late := 1001 + authority leaseGuard.
+	holder now: late.
+	repeat := holder requestDue.
+	self assert: (repeat at: 3) equals: (first at: 3).
+	self should: [ authority requestLease: repeat at: late ] raise: TesseraAuthorityRefused.
+	self deny: (holder refused: nil).
+	self deny: (holder refused: (holder requestIdOf: 99)).
+	self assert: (holder refused: (repeat at: 3)).
+	self assert: holder requestDue isNil description: 'within the backoff'.
+	self assert: holder nextDueReading equals: late + (TesseraLeaseHolder backoffMicrosAfter: 2).
+	holder now: holder nextDueReading.
+	second := holder requestDue.
+	self deny: (second at: 3) = (first at: 3).
+	self deny: (holder refused: (first at: 3)).
+	self assert: (holder take: (self grant: second at: holder reading)).
+	self assert: holder remaining equals: 20000000
+]
+
+{ #category : #tests }
 TesseraLeaseHolderTest >> testTheNextDueReadingIsWhenARequestIsDue [
 	"TM4's slice 4f3: the holder says when its owner should wake it: now for a first request, at the end of each backoff while it is unanswered, and at the margin before a live lease ends."
 	| holder request |

@@ -696,7 +696,7 @@ TesseraNodeLoop class >> newRandom [
 
 { #category : #lease }
 TesseraNodeLoop >> authorityAnswered: anAnswer [
-	"One answer of the authority: a grant the holder takes makes the voter validate what it holds durably (revalidate) and my next request is asked for at once; a grant it does not take (an old one, or one that fails verification) is ignored; a further range of a home's reservations goes to the replica of the home the answer names (rangeGranted:; TM4's slice 4f5; TM5's slice 5i1); the runs closed at the authority go to the replica of the home the answer names, with the token of its request, as a simulated world gives them (worldCertified:, which ends the home's leadership where the commit of a closure finds it lost; TM6's slices 6c and 6k2); a lookup's answer goes to the home it names (lookedUp:; TM5's slice 5i2); a refusal is noted. A grant the holder takes shows the authority answering again, so the lookups it refused while it could not are sent again (sendLookups)."
+	"One answer of the authority: a grant the holder takes makes the voter validate what it holds durably (revalidate) and my next request is asked for at once; a grant it does not take (an old one, or one that fails verification) is ignored; a further range of a home's reservations goes to the replica of the home the answer names (rangeGranted:; TM4's slice 4f5; TM5's slice 5i1); the runs closed at the authority go to the replica of the home the answer names, with the token of its request, as a simulated world gives them (worldCertified:, which ends the home's leadership where the commit of a closure finds it lost; TM6's slices 6c and 6k2); a lookup's answer goes to the home it names (lookedUp:; TM5's slice 5i2); a refusal is noted, and the holder asks under a new ID where it was its request (refused:). A grant the holder takes shows the authority answering again, so the lookups it refused while it could not are sent again (sendLookups)."
 	| kind |
 	kind := anAnswer first.
 	kind = #grant ifTrue: [
@@ -716,7 +716,9 @@ TesseraNodeLoop >> authorityAnswered: anAnswer [
 			selector: #worldCertified:
 			arguments: { { anAnswer at: 5. anAnswer at: 2. anAnswer at: 3 } asReadOnlyCopy } ].
 	kind = #lookedUp ifTrue: [ self lookedUp: anAnswer ].
-	kind = #refused ifTrue: [ self note: { #authorityRefused. anAnswer at: 3 } ]
+	kind = #refused ifTrue: [
+		self note: { #authorityRefused. anAnswer at: 3 }.
+		holder isNil ifFalse: [ holder refused: (anAnswer at: 2) ] ]
 ]
 
 { #category : #accessing }

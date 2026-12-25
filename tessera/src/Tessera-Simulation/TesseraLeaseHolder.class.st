@@ -81,7 +81,7 @@ TesseraLeaseHolder >> remaining [
 
 { #category : #requests }
 TesseraLeaseHolder >> requestDue [
-	"The lease request to send now, { machine. group. request }, or nil: none while my lease is live with more than the margin left; a repeat of the outstanding request once its backoff has passed; otherwise a new request, its first sending now. A request outstanding for a whole lease since its first sending, whose grant could never be live, is replaced by a new one (TM4's slice 4f3), so that an authority back after a long outage grants a lease that is live when it arrives."
+	"The lease request to send now, { machine. group. request }, or nil: none while my lease is live with more than the margin left; a repeat of the outstanding request once its backoff has passed, or a new request in place of one that was refused (refused:); otherwise a new request, its first sending now. A request outstanding for a whole lease since its first sending, whose grant could never be live, is replaced by a new one (TM4's slice 4f3), so that an authority back after a long outage grants a lease that is live when it arrives."
 	| outstanding |
 	self readTimer.
 	(self isLive and: [ self remaining > self margin ]) ifTrue: [ ^ nil ].
@@ -93,8 +93,22 @@ TesseraLeaseHolder >> requestDue [
 	outstanding := requests last.
 	reading - (outstanding at: 3) < (self class backoffMicrosAfter: (outstanding at: 4)) ifTrue: [ ^ nil ].
 	requests removeLast.
-	requests add: { outstanding at: 1. outstanding at: 2. reading. (outstanding at: 4) + 1 } asReadOnlyCopy.
-	^ { machine. group. outstanding at: 1 } asReadOnlyCopy
+	(outstanding at: 1) isNil
+		ifTrue: [
+			counter := counter + 1.
+			requests add: { self requestIdOf: counter. reading. reading. (outstanding at: 4) + 1 } asReadOnlyCopy ]
+		ifFalse: [ requests add: { outstanding at: 1. outstanding at: 2. reading. (outstanding at: 4) + 1 } asReadOnlyCopy ].
+	^ { machine. group. requests last first } asReadOnlyCopy
+]
+
+{ #category : #requests }
+TesseraLeaseHolder >> refused: aRequest [
+	"The authority refused the request aRequest, a request's ID or nil: when that is my outstanding one, a new request takes its place once its backoff has passed, since a repeat would be refused again. So it is where the grant was lost and is older than Δ_guard on the authority's clock, as after a time out of its reach (TM7's slice 7r); the request may be younger than a lease then as I count it, who take the profile's before I have held one. Answers whether it was mine."
+	| outstanding |
+	(aRequest isNil or: [ requests isEmpty or: [ (requests last at: 1) ~= aRequest ] ]) ifTrue: [ ^ false ].
+	outstanding := requests removeLast.
+	requests add: { nil. outstanding at: 2. outstanding at: 3. outstanding at: 4 } asReadOnlyCopy.
+	^ true
 ]
 
 { #category : #requests }
