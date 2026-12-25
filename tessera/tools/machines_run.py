@@ -612,7 +612,9 @@ def revocation(fleet: Fleet) -> dict:
     again.look()
     expect(not any(line.endswith(" ready") for line in again.lines), "it is back", *again.lines)
     again.kill()
-    # Provisioned again, under the next number, it is the same voter with another key.
+    # Provisioned again, under the next number, it is the same voter with another key. §7.10, 'A
+    # suspected secret', asks for the time until it is counted, and for the steps at the machine.
+    began = time.monotonic()
     told = group.operate(f"expect: 'node-{out}' roles: {REPLICA}")
     expect(f"its secret node-{out}.p2" in told, told)
     group.carry(f"node-{out}.prov", "authority", f"node-{out}")
@@ -620,13 +622,18 @@ def revocation(fleet: Fleet) -> dict:
     taken = group.step(f"node-{out}", f"takeIn: 'node-{out}.prov'")
     expect(taken.endswith(f"the secret node-{out}.p2 is here; it takes a new key pair"), taken)
     group.start_again(out)
+    held = time.monotonic() - began
     group.kill(others[0])
-    group.commits(10)
+    group.commits(10)  # two of three voters are up: none of these was made without its vote
+    counted = time.monotonic() - began
     group.start_again(others[0])
     return {
         "result": "the leader was revoked while it committed; another node led on, and the revoked "
         "one did not come back by a restart; provisioned again, it was counted again",
         "revoked": out,
+        "seconds_from_provisioning_until_it_held_the_home": round(held, 1),
+        "seconds_from_provisioning_until_ten_commits_with_its_vote": round(counted, 1),
+        "steps_at_the_machine": ["its .prov file", "its secret", "takeIn:", "the node's start"],
         **group.finish(),
     }
 

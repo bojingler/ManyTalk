@@ -1248,7 +1248,9 @@ fn the_floor_rises_under_load() {
             );
         }
 
-        // Provisioned again, under the next number: the operator carries its two files.
+        // Provisioned again, under the next number: the operator carries its two files. §7.10, 'A
+        // suspected secret', asks a report for the time until it is counted again.
+        let provisioned = Instant::now();
         let told = operate("expect: 'node-3' roles: { TesseraTrustRecords replicaOfGroup: 1 }");
         assert!(told.contains("its secret node-3.p2"), "{told}");
         kill_slot(&mut processes, 2);
@@ -1271,12 +1273,17 @@ fn the_floor_rises_under_load() {
             &lines,
         ));
         wait_until_ready(&received, &mut seen, &mut processes.0[2..3], &[3], &dir);
+        let held = provisioned.elapsed();
         kill_slot(&mut processes, 1);
         wait_for_commits(
             &received,
             &mut seen,
             2,
             ("with it back and another killed", &dir),
+        );
+        println!(
+            "provisioned again, node 3 was ready after {held:?}, and two commits had its vote after {:?}",
+            provisioned.elapsed()
         );
         assert!(
             !seen.iter().any(|line| line.contains("contested")),
