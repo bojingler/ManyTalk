@@ -134,3 +134,31 @@ JsonTest >> testRendersUnicodeAsUtf8 [
 	self assert: text size equals: 4.
 	self assert: text utf8Encoded equals: #[34 195 169 226 130 172 34]
 ]
+
+{ #category : #tests }
+JsonTest >> testAHugeExponentIsReadAtOnce [
+	"No power of ten is computed for it: until 0.9.2 these did not end."
+	self assert: (Json parse: '1e2147483647') equals: Float infinity.
+	self assert: (Json parse: '-1e2147483647') equals: Float infinity negated.
+	self assert: (Json parse: '1e-2147483647') equals: 0.0.
+	self assert: (Json parse: '12.5e99999999999999999999') equals: Float infinity.
+	self assert: (Json parse: '0e2147483647') equals: 0.0.
+	self assert: (Json parse: '0.000e2147483647') equals: 0.0.
+	self assert: ((Json parse: '[1e2147483647, 7]') at: 2) equals: 7
+]
+
+{ #category : #tests }
+JsonTest >> testReadsTheNearestFloatOverTheWholeRange [
+	"Up to the ends of the range, and with more digits than a Float holds."
+	self assert: (Json parse: '1.7976931348623157e308') equals: Float fmax.
+	self assert: (Json parse: '1e309') equals: Float infinity.
+	self assert: (Json parse: '0.1e309') equals: 1.0e308.
+	self assert: (Json parse: '2.2250738585072014e-308') equals: (2.0 raisedTo: -1022).
+	self assert: (Json parse: '5e-324') > 0.0.
+	self assert: (Json parse: '1e-324') equals: 0.0.
+	self assert: (Json parse: (String new: 400 withAll: $1) , 'e-399') equals: 1.1111111111111112.
+	self assert: (Json parse: '0.' , (String new: 400 withAll: $0) , '25e401') equals: 2.5.
+	self assert: (Json parse: '15' , (String new: 307 withAll: $0) , '.5') equals: 1.5e308.
+	self assert: (Json parse: '0.1') equals: 0.1.
+	self assert: (Json parse: '-1234.5') equals: -1234.5
+]

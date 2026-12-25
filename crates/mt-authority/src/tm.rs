@@ -284,6 +284,14 @@ const EMPTY: u32 = u32::MAX;
 /// The ways of the read set's direct-mapped dedup filter, the front of its exact index (WS-K71).
 const READ_FILTER_WAYS: usize = 64;
 
+/// φ · 2⁶⁴ (odd): Knuth's multiplicative-hashing constant.
+const PHI: u64 = 0x9E37_79B9_7F4A_7C15;
+
+/// The longest index of a redo log or of a family's retained reads in which the entries of one
+/// object are neighbours ([`redo_home`]): the longest one that an attempt leaves to the next
+/// ([`RedoBuffer::clear`]), so that a small attempt never finds a longer one.
+const NEAR_SLOTS: usize = 2 * KEPT_ENTRIES;
+
 /// The shift that leaves a read key's top six bits, its way of the filter
 /// (`READ_FILTER_WAYS` = 2⁶).
 const READ_WAY_SHIFT: u32 = 64 - READ_FILTER_WAYS.trailing_zeros();
@@ -315,7 +323,29 @@ fn read_key(heap: &SharedHeap, entry: ReadEntry) -> u64 {
         }
         ReadEntry::Stripe { stripe, .. } => (1 << 63) | u64::from(stripe),
     };
-    x.wrapping_mul(0x9E37_79B9_7F4A_7C15)
+    x.wrapping_mul(PHI)
+}
+
+/// The home slot, in an index of `slots` slots (a power of two), of the redo entry that writes unit
+/// `unit` of the object with identity hash `hash`.
+///
+/// Up to [`NEAR_SLOTS`] it is `mix`, which adds the unit after the product: neighbouring units have
+/// neighbouring slots. The entries of a large object are one run then, and an entry of a second
+/// object whose home falls into that run walks to its end at every search. So in a longer index
+/// the home is computed as the read set's is ([`read_key`], [`index_home`]), the unit mixed in
+/// before the product, and the entries lie all over it (ADR-019, the amendment on the redo log's
+/// index).
+///
+/// The rule depends on the index's length alone, and an index gets another length only where all
+/// entries are entered anew ([`RedoBuffer::reindex`]) or where the log is empty
+/// ([`RedoBuffer::clear`]).
+#[inline(always)]
+const fn redo_home(hash: u32, unit: usize, slots: usize) -> usize {
+    if slots <= NEAR_SLOTS {
+        return mix(hash, unit) & (slots - 1);
+    }
+    let key = (((hash as u64) << 20) ^ unit as u64).wrapping_mul(PHI);
+    index_home(key, slots.trailing_zeros())
 }
 
 /// The bound of a family member's read set, [`RETAINED_READS`] (ADR-020 F.6), or in this crate's
@@ -1066,7 +1096,7 @@ pub struct RedoCounts {
 #[derive(Clone, Debug, Default)]
 pub struct RedoBuffer {
     entries: Vec<RedoEntry>,
-    /// Entry numbers by `mix(hash, unit)`, [`EMPTY`] where none — one slot per location, holding
+    /// Entry numbers by [`redo_home`], [`EMPTY`] where none — one slot per location, holding
     /// its newest entry: valid while more than [`LINEAR_REDO`] entries are buffered, a power of
     /// two at least twice their number.
     index: Vec<u32>,
@@ -1375,7 +1405,8 @@ impl RedoBuffer {
             return self.entries.iter().rposition(|e| e.location == location);
         }
         let mask = self.index.len() - 1;
-        let mut slot = mix(heap.ident_hash(location.object()), location.unit()) & mask;
+        let hash = heap.ident_hash(location.object());
+        let mut slot = redo_home(hash, location.unit(), self.index.len());
         loop {
             let k = self.index[slot];
             if k == EMPTY {
@@ -1399,7 +1430,7 @@ impl RedoBuffer {
             return;
         }
         let mask = self.index.len() - 1;
-        let mut slot = mix(entry.hash, entry.location.unit()) & mask;
+        let mut slot = redo_home(entry.hash, entry.location.unit(), self.index.len());
         while self.index[slot] != EMPTY {
             slot = (slot + 1) & mask;
         }
@@ -1412,7 +1443,7 @@ impl RedoBuffer {
     fn slot_of(&self, k: usize) -> Option<usize> {
         let mask = self.index.len() - 1;
         let entry = &self.entries[k];
-        let mut slot = mix(entry.hash, entry.location.unit()) & mask;
+        let mut slot = redo_home(entry.hash, entry.location.unit(), self.index.len());
         loop {
             match self.index[slot] {
                 found if found as usize == k => return Some(slot),
@@ -1442,7 +1473,7 @@ impl RedoBuffer {
                 break;
             }
             let entry = &self.entries[k as usize];
-            let home = mix(entry.hash, entry.location.unit()) & mask;
+            let home = redo_home(entry.hash, entry.location.unit(), self.index.len());
             // The entry stays when its home lies cyclically in (hole, next].
             if (next.wrapping_sub(home) & mask) >= (next.wrapping_sub(hole) & mask) {
                 self.index[hole] = k;
@@ -3253,7 +3284,7 @@ pub struct FrozenRedo {
     oops: Box<[AtomicU64]>,
     /// What each entry holds beside its oops.
     entries: Box<[FrozenEntry]>,
-    /// Entry numbers by `mix(hash, unit)`, [`EMPTY`] where none, each location's newest — the
+    /// Entry numbers by [`redo_home`], [`EMPTY`] where none, each location's newest — the
     /// redo buffer's index as frozen —; empty for [`LINEAR_REDO`] entries or fewer, which are
     /// searched from the newest.
     index: Box<[u32]>,
@@ -3371,7 +3402,8 @@ impl FrozenRedo {
                 .find(|&k| self.location(k) == location);
         }
         let mask = self.index.len() - 1;
-        let mut slot = mix(heap.ident_hash(location.object()), location.unit()) & mask;
+        let hash = heap.ident_hash(location.object());
+        let mut slot = redo_home(hash, location.unit(), self.index.len());
         loop {
             let k = self.index[slot];
             if k == EMPTY {
@@ -3520,16 +3552,23 @@ impl FrozenReads {
     }
 }
 
-/// The key of read entry `entry` among a family's retained reads: the orec it names — a cell's or
-/// a binding's object by identity hash and unit, a stripe by its index — and its version,
-/// address-free, so a collection changes no key (ADR-019 M).
-fn retained_key(heap: &SharedHeap, entry: ReadEntry) -> usize {
+/// The home slot of read entry `entry` among a family's retained reads, whose index has `slots`
+/// slots. Up to [`NEAR_SLOTS`] it comes from the orec the entry names — a cell's or a binding's
+/// object by identity hash and unit, a stripe by its index — and from its version. In a longer
+/// index it is a read set's ([`read_key`], [`index_home`]), for the reason that [`redo_home`]
+/// gives; the version is no part of that key, since a family never retains two versions of an orec
+/// (ADR-019, the amendment on the indexes). Address-free, so a collection changes no home
+/// (ADR-019 M).
+fn retained_home(heap: &SharedHeap, entry: ReadEntry, slots: usize) -> usize {
+    if slots > NEAR_SLOTS {
+        return index_home(read_key(heap, entry), slots.trailing_zeros());
+    }
     let orec = match entry {
         ReadEntry::Cell { storage, index, .. } => mix(heap.ident_hash(storage), index as usize),
         ReadEntry::Binding { binding, .. } => mix(heap.ident_hash(binding), global_binding::VALUE),
         ReadEntry::Stripe { stripe, .. } => mix(stripe, usize::MAX),
     };
-    orec ^ (entry.version() as usize).wrapping_mul(0x9E37_79B9_7F4A_7C15)
+    (orec ^ entry.version().wrapping_mul(PHI) as usize) & (slots - 1)
 }
 
 /// A family's retained reads R_est (ADR-020 C.1, C.6, D.4, D.6, F.6): the read sets of the members
@@ -3544,7 +3583,7 @@ fn retained_key(heap: &SharedHeap, entry: ReadEntry) -> usize {
 #[derive(Clone, Debug, Default)]
 pub struct RetainedReads {
     entries: Vec<ReadEntry>,
-    /// Entry numbers by [`retained_key`], [`EMPTY`] where none: a power of two at least twice the
+    /// Entry numbers by [`retained_home`], [`EMPTY`] where none: a power of two at least twice the
     /// entries, or empty before the first.
     index: Vec<u32>,
 }
@@ -3612,8 +3651,7 @@ impl RetainedReads {
 
     /// Adds `entry` unless it is held already.
     fn insert(&mut self, heap: &SharedHeap, entry: ReadEntry) -> Result<(), Conflict> {
-        let key = retained_key(heap, entry);
-        if self.slot(key, entry).1 {
+        if self.slot(heap, entry).1 {
             return Ok(());
         }
         let n = self.entries.len();
@@ -3628,18 +3666,18 @@ impl RetainedReads {
             self.rebuild(heap);
         }
         self.entries.push(entry);
-        let (slot, _) = self.slot(key, entry);
+        let (slot, _) = self.slot(heap, entry);
         self.index[slot] = n as u32;
         Ok(())
     }
 
-    /// The slot `entry` with `key` occupies, `true`, or the free slot it would take, `false`.
-    fn slot(&self, key: usize, entry: ReadEntry) -> (usize, bool) {
+    /// The slot `entry` occupies, `true`, or the free slot it would take, `false`.
+    fn slot(&self, heap: &SharedHeap, entry: ReadEntry) -> (usize, bool) {
         if self.index.is_empty() {
             return (0, false);
         }
         let mask = self.index.len() - 1;
-        let mut slot = key & mask;
+        let mut slot = retained_home(heap, entry, self.index.len());
         loop {
             match self.index[slot] {
                 EMPTY => return (slot, false),
@@ -3654,7 +3692,7 @@ impl RetainedReads {
         self.index.fill(EMPTY);
         for k in 0..self.entries.len() {
             let entry = self.entries[k];
-            let (slot, _) = self.slot(retained_key(heap, entry), entry);
+            let (slot, _) = self.slot(heap, entry);
             self.index[slot] = k as u32;
         }
     }
@@ -7256,7 +7294,7 @@ mod tests {
             redo.put_layered(&heap, cell(s, i), int(i as i64), None, 0);
         }
         let mask = redo.index.len() - 1;
-        let home = |i: usize| mix(heap.ident_hash(s), i) & mask;
+        let home = |i: usize| redo_home(heap.ident_hash(s), i, mask + 1);
         // 55 cells over 32 slots: two share a home.
         let (a, b) = (9..64)
             .flat_map(|a| (a + 1..64).map(move |b| (a, b)))
@@ -7277,6 +7315,184 @@ mod tests {
         for i in 0..9 {
             assert_eq!(newest(&heap, &redo, cell(s, i)), Some(int(i as i64)));
         }
+    }
+
+    /// Of eight storages of `cells` cells the two whose runs of `mix` lie closest in an index of
+    /// `slots` slots, the one that begins first first: at most an eighth of the index apart.
+    fn closest(heap: &mut Heap, roots: &mut RootSet, cells: usize, slots: usize) -> [Oop; 2] {
+        let all = storages(heap, roots, 8, cells);
+        let run = |s: Oop| mix(heap.ident_hash(s), 0) & (slots - 1);
+        let gap = |a: Oop, b: Oop| run(b).wrapping_sub(run(a)) & (slots - 1);
+        let (a, b) = all
+            .iter()
+            .flat_map(|&a| all.iter().map(move |&b| (a, b)))
+            .filter(|(a, b)| a != b)
+            .min_by_key(|&(a, b)| gap(a, b))
+            .unwrap();
+        assert!(gap(a, b) <= slots / 8, "of eight on a circle");
+        [a, b]
+    }
+
+    #[test]
+    fn the_entries_of_two_large_objects_do_not_meet_in_the_index() {
+        // ADR-019, the amendment on the redo log's index. With homes at `mix(hash, unit)` the
+        // entries of one object are one run, and those of these two storages overlap by half at
+        // least: each search for an entry of the one walked over 2 048 entries of the other or
+        // more. Counted here as every entry's distance from its home, which its search walks, in a
+        // redo log and in a family's retained reads.
+        const CELLS: usize = NEAR_SLOTS / 2;
+        const SLOTS: usize = 2 * NEAR_SLOTS;
+        // Eight steps an entry; with `mix` they would be more than a thousand.
+        const FEW: usize = 8 * 2 * CELLS;
+        let mut heap = layered_heap();
+        let mut roots = RootSet::new();
+        let pair = closest(&mut heap, &mut roots, CELLS, SLOTS);
+        let walked = |slot: usize, home: usize| slot.wrapping_sub(home) & (SLOTS - 1);
+        for in_turn in [false, true] {
+            let cells = (0..2 * CELLS).map(|k| match in_turn {
+                true => (pair[k % 2], k / 2),
+                false => (pair[k / CELLS], k % CELLS),
+            });
+            let mut redo = RedoBuffer::new();
+            let mut retained = RetainedReads::new();
+            for (s, i) in cells {
+                redo.put_layered(&heap, cell(s, i), int(i as i64), None, 0);
+                let read = ReadEntry::Cell {
+                    storage: s,
+                    index: i as u32,
+                    version: 7,
+                };
+                retained.join(&heap, &[read]).unwrap();
+            }
+            assert_eq!((redo.index.len(), retained.index.len()), (SLOTS, SLOTS));
+            let steps: usize = (0..redo.len())
+                .map(|k| {
+                    let entry = redo.entries[k];
+                    let home = redo_home(entry.hash, entry.location.unit(), SLOTS);
+                    walked(redo.slot_of(k).unwrap(), home)
+                })
+                .sum();
+            assert!(steps <= FEW, "in turn {in_turn}: {steps} steps");
+            let steps: usize = retained
+                .entries()
+                .iter()
+                .map(|&entry| {
+                    let (slot, held) = retained.slot(&heap, entry);
+                    assert!(held);
+                    walked(slot, retained_home(&heap, entry, SLOTS))
+                })
+                .sum();
+            assert!(steps <= FEW, "retained, in turn {in_turn}: {steps} steps");
+        }
+    }
+
+    #[test]
+    fn an_index_changes_its_homes_with_its_length_and_loses_no_entry() {
+        // ADR-019, the amendment on the redo log's index: up to `NEAR_SLOTS` the home is `mix`, as
+        // it always was; above, the spread one. Each way to an index of another length crosses the
+        // bound here: growth in a layer that shadows, that layer's discard and its merge, which
+        // keep the longer index, a frozen buffer and its thaw, the next attempt and a reservation.
+        // Every state is compared with a plain map of the values.
+        use std::collections::HashMap;
+        const NEAR: usize = NEAR_SLOTS / 2;
+        const CELLS: usize = NEAR + 200;
+        let mut heap = layered_heap();
+        let mut roots = RootSet::new();
+        let s = storage(&mut heap, &mut roots, CELLS);
+        let hash = heap.ident_hash(s);
+        for slots in [INDEX_MIN, 256, NEAR_SLOTS] {
+            assert!((0..CELLS).all(|i| redo_home(hash, i, slots) == mix(hash, i) & (slots - 1)));
+        }
+        let far = |i| redo_home(hash, i, 2 * NEAR_SLOTS);
+        assert!((1..CELLS).any(|i| far(i) != (far(0) + i) & (2 * NEAR_SLOTS - 1)));
+
+        type Map = HashMap<usize, i64>;
+        let agrees = |redo: &RedoBuffer, map: &Map, slots: usize, when: &str| {
+            assert_eq!(redo.index.len(), slots, "{when}");
+            for i in 0..CELLS {
+                let expected = map.get(&i).map(|&value| int(value));
+                assert_eq!(
+                    newest(&heap, redo, cell(s, i)),
+                    expected,
+                    "{when}: cell {i}"
+                );
+            }
+            let held = redo.index.iter().filter(|&&k| k != EMPTY).count();
+            assert_eq!(held, map.len(), "{when}: one slot for each location");
+        };
+        let put =
+            |redo: &mut RedoBuffer, map: &mut Map, cells: std::ops::Range<usize>, plus, mark| {
+                for i in cells {
+                    redo.put_layered(&heap, cell(s, i), int(i as i64 + plus), None, mark);
+                    map.insert(i, i as i64 + plus);
+                }
+            };
+
+        let (mut redo, mut below) = (RedoBuffer::new(), Map::new());
+        put(&mut redo, &mut below, 0..NEAR - 100, 0, 0);
+        let (mark, mut layer) = (redo.mark(), below.clone());
+        put(&mut redo, &mut layer, 0..50, 10_000, mark);
+        put(&mut redo, &mut layer, NEAR - 100..NEAR - 50, 10_000, mark);
+        assert_eq!(redo.len(), NEAR);
+        agrees(&redo, &layer, NEAR_SLOTS, "a layer at the bound");
+        put(&mut redo, &mut layer, NEAR - 60..CELLS, 20_000, mark);
+        put(&mut redo, &mut layer, 40..60, 30_000, mark);
+        agrees(&redo, &layer, 2 * NEAR_SLOTS, "grown in the layer");
+        let mut merged = redo.clone();
+        redo.truncate_to(mark);
+        agrees(&redo, &below, 2 * NEAR_SLOTS, "after the layer's discard");
+        merged.fold_above(mark, 0);
+        assert_eq!(merged.len(), layer.len());
+        agrees(&merged, &layer, 2 * NEAR_SLOTS, "after the layer's merge");
+        put(&mut redo, &mut below, 0..CELLS, 40_000, 0);
+        agrees(
+            &redo,
+            &below,
+            2 * NEAR_SLOTS,
+            "written again after the discard",
+        );
+
+        // Frozen and thawed: the few entries into the longer index, the many into the shorter one.
+        let found = |frozen: &FrozenRedo, map: &Map| {
+            for i in 0..CELLS {
+                let value = frozen.find(&heap, cell(s, i)).map(|k| frozen.value(k));
+                assert_eq!(
+                    value,
+                    map.get(&i).map(|&value| int(value)),
+                    "frozen: cell {i}"
+                );
+            }
+        };
+        let (mut few, mut hundred) = (RedoBuffer::new(), Map::new());
+        put(&mut few, &mut hundred, 0..100, 50_000, 0);
+        let short = few.index.len();
+        let many = FrozenRedo::freeze(&mut merged).unwrap();
+        let small = FrozenRedo::freeze(&mut few).unwrap();
+        found(&many, &layer);
+        found(&small, &hundred);
+        small.thaw(&mut merged);
+        agrees(
+            &merged,
+            &hundred,
+            2 * NEAR_SLOTS,
+            "a few thawed into the longer index",
+        );
+        assert!(short < NEAR_SLOTS && few.index.len() == short);
+        many.thaw(&mut few);
+        agrees(
+            &few,
+            &layer,
+            2 * NEAR_SLOTS,
+            "many thawed into the shorter index",
+        );
+
+        // The next attempt starts below the bound, whatever this one needed.
+        redo.clear();
+        let mut next = Map::new();
+        put(&mut redo, &mut next, 0..100, 60_000, 0);
+        agrees(&redo, &next, short, "the next attempt");
+        redo.try_reserve(NEAR).unwrap();
+        agrees(&redo, &next, 2 * NEAR_SLOTS, "after a reservation");
     }
 
     /// The reference the layered redo is held to (ADR-020 B.2): the attempt's writes and each

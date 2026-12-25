@@ -10,12 +10,13 @@ repository's history (`git show v0.4.0:docs/roadmap.md`).
 
 ## Where things stand
 
-**ManyTalk 0.9.2** (2026-12-24), the 0.9 series' second patch release (D215), is the current release:
+**ManyTalk 0.9.3** (2026-12-25), the 0.9 series' third patch release (D217), is the current release:
 both release gates passed but for the full baseline D207 leaves to 0.10.0 and one test's time budget
-on a loaded machine, which passed when repeated, and the administrator accepted it (D216). It fixes
-what a comparison of the specification with the code found: regions refuse allocation once sealed or
-handed over, a transaction takes returned authority only under a view with the return, and comparing
-deep or shared values neither crashes nor stalls. 0.9.1 made cleanups and cancellations whole.
+on a loaded machine, which passed when its stage was repeated, and the administrator accepted it
+(D218). It fixes what the comparison of the specification with the code went on to find: a `^` in a
+nested block of a child signals `CannotReturn`, storage lent on returns to its lender alone, waits
+for borrowed storage end, and very large transactions no longer make others fail. 0.9.2 made regions
+refuse allocation once sealed or handed over, 0.9.1 made cleanups and cancellations whole.
 0.9.0 opened the series, whose theme is size: the symbol table and the method dictionaries are
 hashed (image format 2, ADR-038, ADR-039), and a heap that runs low says so before it is full
 (D200). The 0.9 series is the one supported series (D45).
@@ -37,13 +38,28 @@ hashed (image format 2, ADR-038, ADR-039), and a heap that runs low says so befo
 - **MCP:** `manytalk mcp`, `serve --mcp`, application projects and the Claude Code plugin
   `manytalk` with its guide ([ADR-035](adr/ADR-035-claude-code-mcp.md)).
 
-**Released in 0.9.2** (the CHANGELOG's `[0.9.2]` has each), without an optimization (D211), each slice
-reviewed:
-- **Allocation under a selected region that is sealed or was handed over is refused**, and the
-  refusal reaches the program (WS-RG; ADR-018); capabilities a program forged are refused with it.
-- **An attempt takes authority given back while it runs only under a view with the event** (WS-RA;
-  ADR-019): the return of a borrow and of an allocation lease, and an actor's acceptance of a unit.
-- **Comparing values is linear in their stored size and needs no native stack** (WS-EQ; ADR-001).
+**Released in 0.9.3** (the CHANGELOG's `[0.9.3]` has each), without an optimization (D211), each
+slice reviewed:
+- **A `^` in a nested block of a child signals `CannotReturn`** (ADR-011's amendment on the home of
+  a child's body): it ended the child as succeeded.
+- **Shared storage lent on returns to its lender alone** (ADR-018's amendment on sub-leases of a
+  storage), and a transaction notices the return.
+- **Waits for borrowed storage** (ADR-019, ADR-020): woken when the grants they wait for are gone,
+  passed by only while a grant keeps them waiting, their place kept when they are woken early,
+  nothing left behind when they are cancelled.
+- **A selection and a binding end with their call**, a copy of a range checks it before it
+  allocates, a `#boundedSequence` takes an Array alone, a forwarded `Warning` aborts the enclosing
+  transaction, a cancelled test run loses no test, and output that nobody reads doesn't hold up a
+  collection.
+- **Very large transactions** (ADR-019's amendments on a commit's stripes and on the indexes of a
+  large attempt): their commits are linear in what they write, and two large objects in one
+  transaction no longer meet in its index.
+- **A number's exponent costs no more than Float's range needs**, and the nearest Float is read.
+
+**Released in 0.9.2:** allocation refused in a region sealed or handed over, forged capabilities
+refused, a transaction's view kept when authority comes back to it, and comparisons linear in the
+values' stored size. The CHANGELOG has it in short, and `git show v0.9.3:docs/roadmap.md` the slices
+one by one.
 
 **Released in 0.9.1:** cleanups that run whole, a cancellation that goes on after an error in one,
 limits that answer beside a cleanup that never ends, wakes for nothing outlasted, and six stale
@@ -185,6 +201,18 @@ two sentences for §8.3 (both below) can be settled in the same revision.
 ### Smaller items
 
 Each is recorded in the documents for the stream that next works there:
+- **A wait for a commit that ends in an error** (0.9.3's known limit; ADR-019 D.6): who waits for
+  another commit's hold gives up after a fixed number of looks, with a wrong error or a fatal one.
+  0.9.3 made the holds short, so that it takes ten million slots or more; the wait itself should
+  last as long as the commit does.
+- **A worker that is held up keeps its queue** (0.9.3's known limit; §27.2): `pick_parallel` looks
+  into another worker's queue only when its own and the injection queue are empty. The queue handed
+  on before a call that may block costs nothing on a pick; a look every so many picks covers long
+  primitives too and has to be timed.
+- **A child's default lease beneath a quota under `--low-latency`** (0.9.3's known limit; ADR-018
+  C.6): the local route doesn't look at the quota.
+- **What `--level0` runs ahead of a pending error** (0.9.3's known limit; §2.6): an allocation that
+  cannot succeed, and a loop without a barrier.
 - **A lease returned inside a nested selection** (RV-RG): the end of the inner `select:during:`
   signals `OwnershipError`, since the outer selection's lease is gone, and the inner region stays
   selected until the outer block ends. The outer selection should be restored as a refusing one,
