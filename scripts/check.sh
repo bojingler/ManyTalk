@@ -13,7 +13,7 @@
 #      the memory allow (tools/machine.py), then the doc tests; L, every clippy run and rustdoc,
 #      under nice; P, the Python checks, the tools' tests eight modules at once
 #      (tools/tool_tests.py); I, `lint corpus`, since slice WS-CC1 the Claude Code plugin's check
-#      (tools/plugin_check.py, which needs the binary; ADR-035 H.5), on the branch TESSERA the
+#      (tools/plugin_check.py, which needs the binary; ADR-035 H.5), the
 #      plugin tessera's (tessera/tools/plugin_check.py, T36) and the TESSERA tools' tests, and
 #      Conformance-LevelZero under the reference executor, deterministic per seed whatever runs
 #      beside them, then the
@@ -41,8 +41,9 @@
 #         words poisoned —, and the JIT's gates: the
 #         exit stress in two shards, the verifying binary with the JIT on, the differential (its
 #         level0_diff runs eight at once), since slice WS-Y2 the suite with the JIT on and
-#         `--low-latency`; then the `--low-latency` legs' pairing, their local spaces' counts and
-#         the JIT's pairing;
+#         `--low-latency`; TESSERA's suite over an image of its project, under the reference
+#         executor, two workers and the parallel executor, and its two peers; then the
+#         `--low-latency` legs' pairing, their local spaces' counts and the JIT's pairing;
 #   4. the verdict: every lane's and run's outcome; `all gates passed` only when every one passed.
 # An interrupt (SIGINT, SIGHUP, SIGTERM) stops every process the check started, and only those
 # (below).
@@ -510,7 +511,7 @@ lane_i() {
     step "the Claude Code plugin (tools/plugin_check.py, ADR-035 H.5)"
     python3 -B tools/plugin_check.py --manytalk ./target/debug/manytalk --image "$image"
 
-    # The branch TESSERA's decision T36: the plugin `tessera` against the TESSERA project — its
+    # TESSERA's decision T36: the plugin `tessera` against the TESSERA project — its
     # manifests at the workspace's version, its references the renderings of tessera/docs/'s
     # pages, every class it names a class of the project, every example a skill marks evaluated
     # in the project's image (built over this binary into a scratch directory).
@@ -867,7 +868,8 @@ esac
 jit_off=$("${jit_clean[@]}" "$jit_release" run --image "$image" --parallel --jit on --eval nil 2>&1 > /dev/null \
     | grep 'the JIT is off' || true)
 tail_runs=(legs parallel verify_reference verify_workers compact_region compact_noregion
-    low_latency_reference low_latency_interp low_latency_compact low_latency_stress)
+    low_latency_reference low_latency_interp low_latency_compact low_latency_stress
+    tessera_reference tessera_workers tessera_parallel tessera_peers)
 if [[ $jit_compiles -eq 0 ]]; then
     echo "check.sh: the JIT's gates skip on this system ($jit_system), where --jit on runs interpreted (the JIT compiles for macOS on arm64 and Windows on x86-64): ${jit_off:-no notice}"
 elif [[ -n $jit_off ]]; then
@@ -956,6 +958,40 @@ tail_jit_differential() {
     step "done"
     return $failed
 }
+
+# TESSERA (tessera/, an application project over the kernel; T36, T60): its suite under the reference
+# executor, under two workers and under the parallel executor with the JIT's default, each in a few
+# sessions side by side, over one image of the project; and the run of two peers that share no code
+# (TESSERA §7.10), the project's processes against the test peer in Python. Together about as long as
+# the JIT's legs beside them. The kernel's own classes are not asked again: some of their tests hold
+# for an image of the kernel alone.
+tessera_image=$check_dir/tessera.mtimage
+tessera_suite() {
+    ./target/release/manytalk test --image "$tessera_image" --filter Tessera- "$@"
+}
+tail_tessera_reference() {
+    step "TESSERA's suite, the reference executor"
+    tessera_suite --jobs 4
+    step "done"
+}
+tail_tessera_workers() {
+    step "TESSERA's suite, two workers"
+    tessera_suite --workers 2 --timeout 60 --jobs 3
+    step "done"
+}
+tail_tessera_parallel() {
+    step "TESSERA's suite, the parallel executor"
+    tessera_suite --parallel --timeout 60 --jobs 2
+    step "done"
+}
+tail_tessera_peers() {
+    step "TESSERA's two peers (tessera/tools/two_peer_run.py; TESSERA §7.10)"
+    python3 -B tessera/tools/two_peer_run.py --manytalk ./target/release/manytalk \
+        --image "$tessera_image" --jobs 4
+    step "done"
+}
+step "the image of the project TESSERA, for its suite and its two peers"
+./target/release/manytalk build --project tessera --kernel corpus -o "$tessera_image"
 
 step "the tail side by side: ${tail_runs[*]} (slice WS-K85; each suite runs its tests one at a time)"
 mkdir -p "$check_dir/tail"

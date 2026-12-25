@@ -264,10 +264,9 @@ The administrator agreed on 2026-12-25 that TESSERA merges once the security lay
 is merged in, and one full check passes on the exact tree. The branch also delivers:
 - the hood as separate commits, each with its ADR amendment;
 - ADR-T01 and the decisions T1 onward, listed for their ADR and D numbers;
-- the extension's tests in `scripts/check.sh` under both executors, added by the merge itself:
-  main's check cannot run them before (the administrator, 2026-12-15); until then every push of
-  the branch runs them from the files under the reference executor, the parallel one and two
-  workers;
+- the extension's tests and the run of its two peers in `scripts/check.sh`, under the reference
+  executor, two workers and the parallel one; they came with the merge itself, since main's check could
+  not run them before (the administrator, 2026-12-15);
 - the hood's entries from [CHANGELOG.md](CHANGELOG.md), copied into ManyTalk's changelog;
 - the `tessera` plugin beside `manytalk`.
 
