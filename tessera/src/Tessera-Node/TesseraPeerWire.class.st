@@ -21,7 +21,7 @@ TesseraPeerWire class >> bytesOf: aMessage [
 { #category : #codes }
 TesseraPeerWire class >> is: aField a: aKind [
 	"Whether aField is of aKind, a word of shapes."
-	aKind = #count ifTrue: [ ^ aField isInteger and: [ aField >= 0 ] ].
+	aKind = #count ifTrue: [ ^ TesseraTrustRecords isUnsigned: aField ].
 	aKind = #flag ifTrue: [ ^ aField == true or: [ aField == false ] ].
 	aKind = #entries ifTrue: [ ^ aField isKindOf: Array ].
 	aKind = #copies ifTrue: [ ^ (aField isKindOf: Array) and: [ aField inject: true into: [ :ok :each | ok and: [ self isCopy: each size: 3 ] ] ] ].

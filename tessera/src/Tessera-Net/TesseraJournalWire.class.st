@@ -107,7 +107,7 @@ TesseraJournalWire class >> requestFrom: someBytes [
 	"{ #call. { home. target. operation. arguments. token } } or { #notes. from }, read-only at every level. A call names deliver: of the recipient or another operation of the journal, with the arguments its operation takes (arities)."
 	| structure target operation arguments |
 	structure := self structureOf: someBytes.
-	(structure first = 2 and: [ structure size = 2 and: [ (structure at: 2) isInteger and: [ (structure at: 2) >= 1 ] ] ]) ifTrue: [ ^ self readOnly: { #notes. structure at: 2 } ].
+	(structure first = 2 and: [ structure size = 2 and: [ (TesseraTrustRecords isUnsigned: (structure at: 2)) and: [ (structure at: 2) >= 1 ] ] ]) ifTrue: [ ^ self readOnly: { #notes. structure at: 2 } ].
 	(structure first = 1 and: [ structure size = 6 and: [ (structure at: 2) isInteger and: [ (#(1 2) includes: (structure at: 3)) and: [ (structure at: 4) class == ByteArray and: [ (structure at: 6) isInteger ] ] ] ] ]) ifFalse: [ ^ self refuse: 'no request of the journal''s wire' ].
 	target := self targets at: (structure at: 3).
 	operation := self operationOf: (structure at: 4).

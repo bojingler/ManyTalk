@@ -93,3 +93,18 @@ TesseraPeerWireTest >> testAnAnswersCopyCrossesToAnotherActor [
 	cell nextPut: { 2. back at: 6 } asReadOnlyCopy.
 	self assert: (cell next last = (back at: 6)) description: 'the copies cross as they came'
 ]
+
+{ #category : #tests }
+TesseraPeerWireTest >> testNoFalsificationIsTakenIll [
+	"Whatever stands in place of a voter's message, the wire reads it or answers nil."
+	| copy sum |
+	copy := { #[1 2 3]. 5. ByteArray new: 16 }.
+	sum := ByteArray new: 16.
+	self
+		assert: (TesseraFalsifier
+			refutationsOf: ({ #(#requestVote 3 1 5 2). { #append. 3. 1. 4. 2. { self entry: 5. self entry: 6 }. 4 }. { #appended. 3. 2. true. 6. { copy }. 6 }. { #snapshot. 3. 1. 9. 2. { { #[1]. 9. sum. #[4] } } } }
+				collect: [ :each | { each first asString. TesseraPeerWire bytesOf: each } ])
+			refusing: #()
+			do: [ :bytes | TesseraPeerWire messageOf: bytes ])
+		equals: ''
+]

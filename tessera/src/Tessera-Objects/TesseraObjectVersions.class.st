@@ -13,6 +13,37 @@ TesseraObjectVersions class >> check: aVersion [
 ]
 
 { #category : #reading }
+TesseraObjectVersions class >> checkForeign: aVersion [
+	"aVersion, which another machine sent, once each of its fields is of its kind (R3); TesseraEncodingError otherwise. What this home encoded itself needs check: alone."
+	| format indexed |
+	self check: aVersion.
+	((self isOid: (aVersion at: 2)) and: [ self isOid: (aVersion at: 3) ]) ifFalse: [ ^ self refuse: 'an OID is 16 bytes' ].
+	((aVersion at: 4) isInteger and: [ (aVersion at: 4) >= 0 and: [ (aVersion at: 5) = 0 or: [ (aVersion at: 5) = 1 ] ] ]) ifFalse: [ ^ self refuse: 'a shape or a flag of another kind' ].
+	(aVersion at: 7) class == Dictionary ifFalse: [ ^ self refuse: 'named fields that are no map' ].
+	format := aVersion at: 6.
+	indexed := aVersion at: 8.
+	((format = 0 and: [ indexed isNil ]) or: [ (format = 1 and: [ indexed isArray ]) or: [ format = 2 and: [ indexed class == ByteArray ] ] ])
+		ifFalse: [ ^ self refuse: 'an indexed part that is not its format''s' ].
+	((aVersion at: 7) values allSatisfy: [ :each | self isReadable: each ]) ifFalse: [ ^ self refuse: 'a field that holds no value' ].
+	(format = 1 and: [ (indexed allSatisfy: [ :each | self isReadable: each ]) not ]) ifTrue: [ ^ self refuse: 'an indexed value that is none' ].
+	^ aVersion
+]
+
+{ #category : #reading }
+TesseraObjectVersions class >> isOid: anObject [
+	^ anObject class == ByteArray and: [ anObject size = 16 ]
+]
+
+{ #category : #reading }
+TesseraObjectVersions class >> isReadable: aValue [
+	"Whether referencesIn:into: can walk aValue: a stored reference names an OID, and a tuple holds an array of such values."
+	(aValue isArray and: [ aValue notEmpty ]) ifFalse: [ ^ true ].
+	aValue first = 6 ifTrue: [ ^ aValue size = 2 and: [ self isOid: (aValue at: 2) ] ].
+	aValue first = 5 ifTrue: [ ^ aValue size = 2 and: [ (aValue at: 2) isArray and: [ (aValue at: 2) allSatisfy: [ :each | self isReadable: each ] ] ] ].
+	^ true
+]
+
+{ #category : #reading }
 TesseraObjectVersions class >> checksumOf: aVersion [
 	"C(TCE(OBJ)) (R3)."
 	^ (TesseraSha384 digestOf: (TesseraTce encode: aVersion)) copyFrom: 1 to: 16

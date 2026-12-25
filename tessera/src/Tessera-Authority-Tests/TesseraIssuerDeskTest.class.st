@@ -244,3 +244,25 @@ TesseraIssuerDeskTest >> with: anIndex as: aValue in: someBytes [
 	parts at: anIndex put: aValue.
 	^ TesseraTce encode: parts asArray
 ]
+
+{ #category : #'tests - bytes from outside' }
+TesseraIssuerDeskTest >> testNoFalsificationIsTakenIll [
+	"Whatever a stranger sends in place of a request to certify a key, the desk refuses it with TesseraTrustRefused, or answers where nothing that counts was changed; and so does a machine with what comes in place of the answer."
+	| trust asking request answer |
+	records provision: 'node-1' utf8Encoded roles: { self voter }.
+	trust := self provisioned: 'node-1'.
+	asking := self asking: trust on: 1.
+	request := self bodyOf: (asking enroll: 'node-1').
+	self
+		assert: (TesseraFalsifier refutationsOf: { { 'request'. request } } refusing: { TesseraTrustRefused } do: [ :bytes |
+			TesseraIssuerDesk isRequest: bytes.
+			desk answer: bytes exporter: (self exporter: 1) ])
+		equals: ''.
+	answer := self bodyOf: (desk answer: request exporter: (self exporter: 1)).
+	self
+		assert: (TesseraFalsifier refutationsOf: { { 'answer'. answer } } refusing: { TesseraTrustRefused } do: [ :bytes | | again |
+			again := self asking: trust on: 1.
+			again enroll: 'node-1'.
+			again receive: bytes ])
+		equals: ''
+]

@@ -186,7 +186,7 @@ TesseraHome >> queryFrom: someBytes [
 	(query isArray and: [ query size = 5 and: [ query first = 12 ] ]) ifFalse: [ ^ nil ].
 	(self isOwnReference: (query at: 2)) ifFalse: [ ^ nil ].
 	operation := query at: 3.
-	(operation isArray and: [ operation size = 2 and: [ operation first = 1 and: [ (operation at: 2) class == ByteArray ] ] ]) ifFalse: [ ^ nil ].
+	(operation isArray and: [ operation size = 2 and: [ operation first = 1 and: [ (operation at: 2) class == ByteArray and: [ TesseraValues isText: (operation at: 2) ] ] ] ]) ifFalse: [ ^ nil ].
 	(query at: 4) isArray ifFalse: [ ^ nil ].
 	([ TesseraRecords checkDeclared: (query at: 5) ] on: TesseraEncodingError do: [ :e | e return: nil ]) ifNil: [ ^ nil ].
 	^ query
@@ -2127,7 +2127,7 @@ TesseraHome >> areMembersOf: aBundle staging: aStaging root: anOid position: aPo
 	(aBundle items select: [ :each | each first = 1 ]) do: [ :each | sent at: (each at: 2) put: (each at: 4) ].
 	received := Dictionary new.
 	(aBundle members allSatisfy: [ :each | | version oid |
-		version := TesseraTce decode: each.
+		version := TesseraObjectVersions checkForeign: (TesseraTce decode: each).
 		oid := TesseraObjectVersions oidOf: version.
 		received at: oid put: true.
 		(sent at: oid ifAbsent: [ nil ]) = (TesseraSha384 digestOf: each)

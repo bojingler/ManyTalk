@@ -300,3 +300,21 @@ TesseraOpeningTest >> testAFirstContactAndOneAfterARenewal [
 			self assert: theirs ownCredential equals: (pair at: 2) credential identity.
 			self assert: theirs peerCredential equals: pair first credential identity ] ]
 ]
+
+{ #category : #tests }
+TesseraOpeningTest >> testNoFalsificationIsTakenIll [
+	"Whatever a stranger sends in place of an opening message, before anything of it is verified, either side refuses it with TesseraTrustRefused: the decoding, the context, the issuer, the floor, the credential and the proof, each read from bytes that nobody vouches for yet."
+	| one two sent answered first |
+	one := self voterNamed: 'node-1'.
+	two := self voterNamed: 'node-2'.
+	first := self initiate: one to: 'node-2'.
+	sent := self bodyOf: first message.
+	self
+		assert: (TesseraFalsifier refutationsOf: { { 'sent'. sent } } refusing: { TesseraTrustRefused } do: [ :bytes | (self respond: two) receive: bytes ])
+		equals: ''.
+	answered := self respond: two.
+	answered receive: sent.
+	self
+		assert: (TesseraFalsifier refutationsOf: { { 'answered'. self bodyOf: answered message } } refusing: { TesseraTrustRefused } do: [ :bytes | (self initiate: one to: 'node-2') receive: bytes ])
+		equals: ''
+]

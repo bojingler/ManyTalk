@@ -338,7 +338,8 @@ manytalk run --project tessera --kernel corpus \
 
 and the same for nodes 2 and 3, with their own id, directories and grants. A node writes
 `tessera node <n> ready` once it listens on both ports, and runs until its process is stopped. If the
-part of it that serves the callers fails, the process ends with that error: start it again. What else
+part of it that serves the callers fails, the process ends with that error, and is to be started
+again ("What starts a process again" below). What else
 a node is told stands before `; run`, the same for every node of the group.
 
 - **The machine** says which deployment a node belongs to. A node does not start on a machine that
@@ -393,6 +394,12 @@ a node is told stands before `; run`, the same for every node of the group.
   ended and why; and `tessera node <n>, callers: ended <machine> <why>` for a caller's channel. It is
   for finding out what a run did; without it a node says only what an operator has to know.
 - **Stopping**: `SIGTERM` or `SIGINT` ends a node; so does `SIGKILL`, which is a crash.
+- **What starts a process again.** Nothing in TESSERA does: a node, the authority or the journal whose
+  process ended stays down until somebody starts it with the same command. Have the operating system do
+  it: a systemd unit with `Restart=always` and `RestartSec=2`, a launchd job with `KeepAlive`, a service
+  on Windows. It is safe at any time and after any end, since what a process promised is on its disk
+  before it is said. A process that ends again and again needs a person: its standard error says why
+  ("What survives a node's end").
 - **One process per data directory**, enforced: two nodes over one directory would corrupt each
   other's log and could vote twice in a term (§2.1), so `run` locks its directory, and a second
   `run` over it exits 1 with `in use by another process` before its image loads (decision T48).

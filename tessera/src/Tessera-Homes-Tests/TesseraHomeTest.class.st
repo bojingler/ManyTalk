@@ -1066,3 +1066,39 @@ TesseraHomeTest >> openSessionsAtTheProfilesCount [
 	refused := self use: 'first' of: issuances last.
 	^ { refused text. count. SystemClock continuousMicros - started }
 ]
+
+{ #category : #'tests - bytes from outside' }
+TesseraHomeTest >> testNoFalsifiedRequestIsTakenIll [
+	"Whatever a caller puts in place of the key, the binding or the statement of an attempt, or of a query, the home answers: no turn of it fails."
+	| attempt |
+	attempt := self attempt: #stock:count: with: { 'widget'. 1 } token: 't1'.
+	self
+		assert: (TesseraFalsifier refutationsOf: { { 'key'. attempt key } } refusing: #() do: [ :bytes |
+			self ask: home to: #lookUp: with: (TesseraAttempt key: bytes binding: attempt binding statement: statement attempt: 1).
+			self ask: home to: #submit: with: (TesseraAttempt key: bytes binding: attempt binding statement: statement attempt: 1) ])
+		equals: ''.
+	self
+		assert: (TesseraFalsifier refutationsOf: { { 'binding'. attempt binding } } refusing: #() do: [ :bytes |
+			self ask: home to: #lookUp: with: (TesseraAttempt key: attempt key binding: bytes statement: statement attempt: 1).
+			self ask: home to: #submit: with: (TesseraAttempt key: attempt key binding: bytes statement: statement attempt: 1) ])
+		equals: ''
+]
+
+{ #category : #'tests - bytes from outside' }
+TesseraHomeTest >> testNoFalsifiedStatementOrQueryIsTakenIll [
+	"As testNoFalsifiedRequestIsTakenIll, of the statement of a session's issuance and of a strict query."
+	| attempt query |
+	attempt := self attempt: #stock:count: with: { 'widget'. 1 } token: 't1'.
+	self
+		assert: (TesseraFalsifier refutationsOf: { { 'statement'. statement } } refusing: #() do: [ :bytes |
+			self ask: home to: #submit: with: (TesseraAttempt key: attempt key binding: attempt binding statement: bytes attempt: 1) ])
+		equals: ''.
+	query := TesseraTce encode: (TesseraRecords
+		queryReceiver: (TesseraQualifiedReference timeline: 1 oid: (TesseraOids oidOfHome: configuration home serial: 1))
+		operation: (TesseraRecords sendOperation: #count)
+		arguments: { 'widget'. 1.5. #(1 2) }
+		declared: #()).
+	self
+		assert: (TesseraFalsifier refutationsOf: { { 'query'. query } } refusing: #() do: [ :bytes | self ask: home to: #query: with: bytes ])
+		equals: ''
+]

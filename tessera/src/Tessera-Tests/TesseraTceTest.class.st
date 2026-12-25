@@ -120,3 +120,60 @@ TesseraTceTest >> testTheByteWriterJoinsPartsInOrder [
 	self assert: (TesseraByteWriter join: { #[]. #[] }) equals: #[].
 	self assert: (TesseraByteWriter join: (OrderedCollection with: #[4] with: #[5 6])) equals: #[4 5 6]
 ]
+
+{ #category : #'tests - bytes from outside' }
+TesseraTceTest >> testACountBeyondTheBytesIsRefused [
+	"Nothing a head claims is reserved before the bytes that are left were asked: an array of 2^32 elements in nine bytes, of 2^63, a map and a byte string of as many; nor where each of 26,000 arrays in each other claims nearly all that is left."
+	| buffer count |
+	#('9b0000000100000000' '9b8000000000000000' '9bffffffffffffffff' 'bb0000000100000000' 'bbffffffffffffffff' '5b8000000000000000' '8181' '830101' '820182' 'a101' 'a2010203' '9a00000002' '42ff' 'c2' 'c258')
+		do: [ :hex | self assertRefused: hex named: hex ].
+	count := 26000.
+	buffer := ByteBuffer new: count * 5 withAll: 246.
+	0 to: count - 1 do: [ :i | | left |
+		left := count - i * 5 - 5.
+		buffer at: i * 5 + 1 put: 16r9A; at: i * 5 + 2 put: 0; at: i * 5 + 3 put: (left bitShift: -16); at: i * 5 + 4 put: ((left bitShift: -8) bitAnd: 255); at: i * 5 + 5 put: (left bitAnd: 255) ].
+	self should: [ TesseraTce decode: buffer asByteArray ] raise: TesseraEncodingError
+]
+
+{ #category : #'tests - bytes from outside' }
+TesseraTceTest >> testABignumIsAsWideAsAnIntegerMayBe [
+	"512 bytes, for a magnitude below 2^4096 (R2), and not one more, read or written; a long one is refused before it is read."
+	| widest buffer |
+	widest := (1 bitShift: 4096) - 1.
+	{ widest. widest negated. 1 bitShift: 64. (1 bitShift: 64) negated - 1. (1 bitShift: 448) - 1. 1 bitShift: 448. (1 bitShift: 4088) + 255 } do: [ :each |
+		self assert: (TesseraTce decode: (TesseraTce encode: each)) = each description: 'an Integer of ' , each printString size printString , ' digits does not come back' ].
+	self should: [ TesseraTce encode: widest + 1 ] raise: TesseraEncodingError.
+	self should: [ TesseraTce encode: widest negated - 2 ] raise: TesseraEncodingError.
+	self assertRefused: 'c2590201' , (TesseraTce hexOf: (ByteBuffer new: 513 withAll: 1) asByteArray) named: '513 bytes'.
+	buffer := ByteBuffer new: 131060 withAll: 255.
+	buffer at: 1 put: 16rC2; at: 2 put: 16r5A; at: 3 put: 0; at: 4 put: 1; at: 5 put: 255; at: 6 put: 238.
+	self should: [ TesseraTce decode: buffer asByteArray ] raise: TesseraEncodingError
+]
+
+{ #category : #'tests - bytes from outside' }
+TesseraTceTest >> testNestingHasABound [
+	"As deep as nestingBound both ways and no deeper, whatever arrays, maps and a tag before a tag are nested."
+	| nested bound |
+	bound := TesseraTce nestingBound.
+	nested := [ :depth | (ByteBuffer new: depth withAll: 16r81) asByteArray , #[1] ].
+	self assert: (TesseraTce encode: (TesseraTce decode: (nested value: bound))) equals: (nested value: bound).
+	self should: [ TesseraTce decode: (nested value: bound + 1) ] raise: TesseraEncodingError.
+	self should: [ TesseraTce encode: { TesseraTce decode: (nested value: bound) } ] raise: TesseraEncodingError.
+	self should: [ TesseraTce decode: (ByteBuffer new: 131072 withAll: 16r81) asByteArray ] raise: TesseraEncodingError.
+	self should: [ TesseraTce decode: (ByteBuffer new: 131072 withAll: 16rC2) asByteArray ] raise: TesseraEncodingError.
+	self should: [ TesseraTce decode: ((1 to: 20000) inject: (ByteBuffer new: 40000 withAll: 0) into: [ :all :i | all at: 2 * i - 1 put: 16rA1. all ]) asByteArray ] raise: TesseraEncodingError
+]
+
+{ #category : #'tests - bytes from outside' }
+TesseraTceTest >> testNoFalsificationIsTakenIll [
+	"A decoder answers or refuses, whatever stands where."
+	| map |
+	map := Dictionary new.
+	map at: 1 put: { 1. #[1 2]. nil }; at: 300 put: (1 bitShift: 70).
+	self
+		assert: (TesseraFalsifier
+			refutationsOf: { { 'a structure'. TesseraTce encode: { 1. -5. 1.5. #[1 2 3]. { true. false. nil }. map. { { { 1 bitShift: 200 } } } } } }
+			refusing: { TesseraEncodingError }
+			do: [ :bytes | TesseraTce decode: bytes ])
+		equals: ''
+]

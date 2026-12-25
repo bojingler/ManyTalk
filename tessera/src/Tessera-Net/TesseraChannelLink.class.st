@@ -145,6 +145,13 @@ TesseraChannelLink >> socket [
 ]
 
 { #category : #opening }
+TesseraChannelLink >> judging: aBlock [
+	"aBlock's answer, where it reads what a party sent that has proved nothing yet. Each reader refuses what it cannot read; where one of them meets a value of a kind that it did not expect all the same, that is a TesseraTrustRefused here, so that no such message ends more than its connection. Nothing else is taken for the message's fault: what this machine lacks or cannot write stays what it is, and ends the process if nobody handles it, as a stop does."
+	^ aBlock on: MessageNotUnderstood, SubscriptOutOfBounds, KeyNotFound, InvalidArgument, TesseraEncodingError do: [ :e |
+		e return: (TesseraTrustRefused new signal: 'malformed: ' , e class name , ', ' , (e messageText ifNil: [ '' ])) ]
+]
+
+{ #category : #opening }
 TesseraChannelLink >> stepAt: aReading [
 	"Move the opening on, the monotonic timer reading aReading; the open channel, or nil while the opening is under way, and on a connection on which a key was asked for (isDone). My class comment names the failures."
 	| body |
@@ -161,11 +168,11 @@ TesseraChannelLink >> stepAt: aReading [
 	body := self nextOpeningMessage.
 	body isNil ifTrue: [ ^ nil ].
 	(opening side = 1 and: [ socket available > 0 ]) ifTrue: [ ^ TesseraTrustRefused new signal: 'bytes behind an opening message that is not answered yet' ].
-	(desk notNil and: [ desk isRequest: body ]) ifTrue: [
-		self send: (desk answer: body exporter: [ :context | socket exporterFor: context ]).
+	(desk notNil and: [ self judging: [ desk isRequest: body ] ]) ifTrue: [
+		self send: (self judging: [ desk answer: body exporter: [ :context | socket exporterFor: context ] ]).
 		done := true.
 		^ nil ].
-	opening receive: body.
+	self judging: [ opening receive: body ].
 	opening channel isNil ifTrue: [
 		done := true.
 		self close.

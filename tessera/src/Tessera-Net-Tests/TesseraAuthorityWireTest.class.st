@@ -150,3 +150,35 @@ TesseraAuthorityWireTest >> testACloseAndTheClosedRunsCrossTheWire [
 	self should: [ TesseraAuthorityWire answerFrom: (TesseraTce encode: { 4. #(). true. 2 }) ] raise: TesseraFrameError.
 	self should: [ TesseraAuthorityWire answerFrom: (TesseraTce encode: { 3. 7 }) ] raise: TesseraFrameError
 ]
+
+{ #category : #tests }
+TesseraAuthorityWireTest >> testNoFalsificationIsTakenIll [
+	"Whatever a peer writes in place of a request or an answer, the wire reads it or refuses it with a TesseraFrameError."
+	self
+		assert: (TesseraFalsifier
+			refutationsOf: {
+				{ 'session'. TesseraAuthorityWire sessionRequest: 'alice' }.
+				{ 'close'. TesseraAuthorityWire closeRequest: 'alice' session: 5 }.
+				{ 'lease'. TesseraAuthorityWire leaseRequest: { 'node-2' utf8Encoded. 1. (ByteArray new: 16) } }.
+				{ 'range'. TesseraAuthorityWire rangeRequest: { 1. 1. #effectIds. 2 } }.
+				{ 'lookup'. TesseraAuthorityWire lookUpRequest: { 1. 2. { ByteArray new: 16 } } }.
+				{ 'runs'. TesseraAuthorityWire runsRequest: 1 limit: 9 home: 1 token: 4 }.
+				{ 'attest'. TesseraAuthorityWire attestRequest: 'alice' session: 5 }.
+				{ 'rotating'. TesseraAuthorityWire rotatingRequest: true }.
+				{ 'act'. TesseraAuthorityWire actRequest: TesseraAuthorityWire acts first argument: { 'node-1' utf8Encoded } key: (ByteArray new: 16) } }
+			refusing: { TesseraFrameError }
+			do: [ :bytes | TesseraAuthorityWire requestFrom: bytes ])
+		equals: ''.
+	self
+		assert: (TesseraFalsifier
+			refutationsOf: {
+				{ 'facts'. TesseraAuthorityWire factsBytes: self facts , { { { 2. #(1 2). #(3 4) } } } }.
+				{ 'grant'. TesseraAuthorityWire grantBytes: (ByteArray new: 16) statement: #[8 9] }.
+				{ 'refused'. TesseraAuthorityWire refusedBytes: (ByteArray new: 16) text: 'no' }.
+				{ 'range'. TesseraAuthorityWire rangeBytes: #oids number: 2 range: #(1048577 2097152) home: 3 }.
+				{ 'runs'. TesseraAuthorityWire runsBytes: { #[1]. #[2] } more: true home: 1 token: 2 }.
+				{ 'looked up'. TesseraAuthorityWire lookedUpBytes: 1 token: 2 answers: { { ByteArray new: 16. nil } } } }
+			refusing: { TesseraFrameError }
+			do: [ :bytes | TesseraAuthorityWire answerFrom: bytes ])
+		equals: ''
+]

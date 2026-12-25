@@ -318,3 +318,31 @@ TesseraRecordsTest >> testTheSnapshotRecordOfThePortsEdition [
 	self should: [ TesseraRecords checkSnapshot: { 90. 7. root. #(). #(). #() } ] raise: TesseraEncodingError.
 	self should: [ TesseraRecords checkSnapshot: { 91. 7. root. #(). { version }. #() } ] raise: TesseraEncodingError
 ]
+
+{ #category : #'tests - bytes from outside' }
+TesseraRecordsTest >> testNoFalsifiedValueIsTakenIll [
+	"A reader of values answers or refuses, whatever stands where: text that is not UTF-8 among it, which the kernel would mend in silence."
+	self
+		assert: (TesseraFalsifier
+			refutationsOf: { { 'values'. TesseraTce encode: { 5. { { 1. 97 }. { 2. 'ab' utf8Encoded }. { 3. 'c' utf8Encoded }. { 4. #[1] }. { 5. { 7 } }. { 6. ByteArray new: 16 }. { 7. 1. ByteArray new: 16 }. { 8. 1. ByteArray new: 16. 3 }. { 9. ByteArray new: 48. { { 5. { 1 } } } }. { 64. { 1. { 64. { 2 } } } } } } } }
+			refusing: { TesseraEncodingError }
+			do: [ :bytes | TesseraValues decode: bytes ])
+		equals: ''.
+	self should: [ TesseraValues decode: (TesseraTce encode: { 2. #[97 255] }) ] raise: TesseraEncodingError.
+	self should: [ TesseraValues decode: (TesseraTce encode: { 3. #[195] }) ] raise: TesseraEncodingError.
+	self assert: (TesseraValues decode: (TesseraTce encode: { 2. #[239 191 189] })) size equals: 1
+]
+
+{ #category : #'tests - bytes from outside' }
+TesseraRecordsTest >> testNoFalsifiedSnapshotIsTakenIll [
+	"A copy's snapshot comes from another home: it is read or refused, whatever stands where."
+	| oid version |
+	oid := ByteArray new: 16.
+	version := TesseraObjectVersions oid: oid classOid: oid shape: 1 immutable: true format: 1 named: (Dictionary new at: 1 put: { 6. oid }; yourself) indexed: { 2. { 5. { { 6. oid }. nil } } }.
+	self
+		assert: (TesseraFalsifier
+			refutationsOf: { { 'snapshot'. TesseraTce encode: { 90. 3. oid. { { oid. 'A' utf8Encoded. { 'a' utf8Encoded } } }. { version }. { oid } } } }
+			refusing: { TesseraEncodingError }
+			do: [ :bytes | ((TesseraRecords checkSnapshot: (TesseraTce decode: bytes)) at: 5) do: [ :each | TesseraObjectVersions referencesOf: each; isImmutable: each ] ])
+		equals: ''
+]

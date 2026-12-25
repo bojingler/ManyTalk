@@ -52,14 +52,14 @@ TesseraRecords class >> chargeOfBinding: aBinding dependencies: aCount objects: 
 TesseraRecords class >> checkBinding: aBinding [
 	| operation |
 	(aBinding isArray and: [ aBinding size = 6 and: [ aBinding first = 11 ] ]) ifFalse: [ ^ self refuse: 'not a binding' ].
-	((aBinding at: 2) isArray and: [ (aBinding at: 2) first = 7 ]) ifFalse: [ ^ self refuse: 'a receiver that is not a qualified reference' ].
+	((aBinding at: 2) isArray and: [ (aBinding at: 2) notEmpty and: [ (aBinding at: 2) first = 7 ] ]) ifFalse: [ ^ self refuse: 'a receiver that is not a qualified reference' ].
 	operation := aBinding at: 3.
 	((operation isArray and: [ operation size = 2 ]) and: [
-		(operation first = 1 and: [ (operation at: 2) class == ByteArray ])
-			or: [ operation first = 2 and: [ (operation at: 2) isArray and: [ (operation at: 2) first = 9 ] ] ] ])
+		(operation first = 1 and: [ (operation at: 2) class == ByteArray and: [ TesseraValues isText: (operation at: 2) ] ])
+			or: [ operation first = 2 and: [ (operation at: 2) isArray and: [ (operation at: 2) size = 3 and: [ (operation at: 2) first = 9 ] ] ] ] ])
 				ifFalse: [ ^ self refuse: 'an operation that is neither [1, selector] nor [2, block]' ].
 	(aBinding at: 4) isArray ifFalse: [ ^ self refuse: 'arguments that are not an array' ].
-	((aBinding at: 5) isArray and: [ (aBinding at: 5) allSatisfy: [ :each | each isArray and: [ each first = 9 ] ] ])
+	((aBinding at: 5) isArray and: [ (aBinding at: 5) allSatisfy: [ :each | each isArray and: [ each size = 3 and: [ each first = 9 ] ] ] ])
 		ifFalse: [ ^ self refuse: 'preconditions that are not blocks' ].
 	self checkDeclared: (aBinding at: 6).
 	(self encode: aBinding) size > TesseraProfile bindingBound ifTrue: [ ^ self refuse: 'a binding past the binding bound' ].
@@ -308,7 +308,7 @@ TesseraRecords class >> checkSnapshot: aStructure [
 	((aStructure at: 2) isInteger and: [ (aStructure at: 3) class == ByteArray and: [ (aStructure at: 4) isArray and: [ (aStructure at: 5) isArray and: [ (aStructure at: 6) isArray ] ] ] ]) ifFalse: [ ^ self refuse: 'a snapshot with a field of another kind' ].
 	(aStructure at: 4) do: [ :each |
 		(each isArray and: [ each size = 3 and: [ (each at: 1) class == ByteArray and: [ (each at: 2) class == ByteArray and: [ (each at: 3) isArray ] ] ] ]) ifFalse: [ ^ self refuse: 'a snapshot class entry of another form' ] ].
-	(aStructure at: 5) do: [ :each | TesseraObjectVersions check: each ].
+	(aStructure at: 5) do: [ :each | TesseraObjectVersions checkForeign: each ].
 	root := aStructure at: 3.
 	((aStructure at: 5) anySatisfy: [ :each | (TesseraObjectVersions oidOf: each) = root ]) ifFalse: [ ^ self refuse: 'a snapshot without its root' ].
 	((aStructure at: 6) allSatisfy: [ :each | each class == ByteArray ]) ifFalse: [ ^ self refuse: 'a snapshot with an outside OID of another kind' ].

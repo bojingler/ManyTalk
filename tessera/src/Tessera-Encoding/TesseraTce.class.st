@@ -1,4 +1,4 @@
-"I am TESSERA's canonical encoding TCE-1 (edition 17, R1) with the port's float type (decision T12), class side only and pure. encode: takes nil, false, true, an Integer (a bignum, tag 2 or 3, beyond 64 bits), a Float, a ByteArray (a byte string), an Array, or a Dictionary whose keys are unsigned Integers (written in ascending order); every length and integer has the shortest head. A Float is CBOR's binary64 item, major type 7 with additional information 27 and its eight IEEE 754 bytes, and nothing else of floating point: never half or single precision, one NaN (7ff8000000000000, the one NaN ManyTalk has), the two zeros apart. decode: is strict: it refuses text strings, floats of other widths and simple values other than false, true and null, indefinite lengths, tags other than 2 and 3, a map key that is not an unsigned Integer or repeats, and trailing bytes while it reads, and every other non-canonical form — a longer head, keys out of order, a bignum that fits a head or has a leading zero, a NaN with another payload — by encoding its result again and comparing the bytes, as edition 17's reference program does. Refusals are TesseraEncodingError. TESSERA's typed values (R2) and records (R3 to R8) are arrays of these; TesseraValues maps ManyTalk's values onto them."
+"I am TESSERA's canonical encoding TCE-1 (edition 17, R1) with the port's float type (decision T12), class side only and pure. encode: takes nil, false, true, an Integer (a bignum, tag 2 or 3, beyond 64 bits), a Float, a ByteArray (a byte string), an Array, or a Dictionary whose keys are unsigned Integers (written in ascending order); every length and integer has the shortest head. A Float is CBOR's binary64 item, major type 7 with additional information 27 and its eight IEEE 754 bytes, and nothing else of floating point: never half or single precision, one NaN (7ff8000000000000, the one NaN ManyTalk has), the two zeros apart. decode: is strict: it refuses text strings, floats of other widths and simple values other than false, true and null, indefinite lengths, tags other than 2 and 3, a map key that is not an unsigned Integer or repeats, and trailing bytes while it reads, and every other non-canonical form — a longer head, keys out of order, a bignum that fits a head or has a leading zero, a NaN with another payload — by encoding its result again and comparing the bytes, as edition 17's reference program does. The bytes may come from anybody, so nothing they state is believed before it is checked: a count never beyond what the bytes that are left can hold, those that the arrays and maps around it still need set aside; a bignum of at most bignumBytes; arrays and maps at most nestingBound deep, which encode: refuses too. So a decoding allocates no more slots than there are bytes, and its work grows as they do. Refusals are TesseraEncodingError. TESSERA's typed values (R2) and records (R3 to R8) are arrays of these; TesseraValues maps ManyTalk's values onto them."
 Class {
 	#name : #TesseraTce,
 	#superclass : #ValueObject,
@@ -6,15 +6,33 @@ Class {
 	#category : 'Tessera-Encoding'
 }
 
+{ #category : #bounds }
+TesseraTce class >> bignumBytes [
+	"The most bytes of a bignum: 512, for an Integer of magnitude below 2^4096, as R2 bounds it."
+	^ 512
+]
+
 { #category : #encoding }
 TesseraTce class >> bytesOf: aPositiveInteger [
-	"Its big-endian bytes, with no leading zero byte."
-	| var count buffer |
-	count := 0.
-	[ (aPositiveInteger bitShift: count * -8) > 0 ] whileTrue: [ count := count + 1 ].
-	buffer := ByteBuffer new: count.
-	1 to: count do: [ :i | buffer at: i put: ((aPositiveInteger bitShift: (count - i) * -8) bitAnd: 255) ].
-	^ buffer asByteArray
+	"Its big-endian bytes, with no leading zero byte, taken seven at a time."
+	| var rest digits buffer var first |
+	digits := OrderedCollection new.
+	rest := aPositiveInteger.
+	[ rest > 0 ] whileTrue: [
+		digits addFirst: (rest bitAnd: 72057594037927935).
+		rest := rest bitShift: -56 ].
+	buffer := ByteBuffer new: digits size * 7.
+	digits doWithIndex: [ :digit :i |
+		1 to: 7 do: [ :k | buffer at: i - 1 * 7 + k put: ((digit bitShift: (7 - k) * -8) bitAnd: 255) ] ].
+	first := 1.
+	[ first <= buffer size and: [ (buffer at: first) = 0 ] ] whileTrue: [ first := first + 1 ].
+	^ buffer byteArrayFrom: first to: buffer size
+]
+
+{ #category : #bounds }
+TesseraTce class >> checkDepth: anInteger [
+	"Refuse an array or a map that stands deeper than nestingBound."
+	anInteger > self nestingBound ifTrue: [ ^ self refuse: 'arrays and maps nested more than ' , self nestingBound printString , ' deep' ]
 ]
 
 { #category : #decoding }
@@ -22,7 +40,7 @@ TesseraTce class >> decode: aByteArray [
 	"The value whose canonical bytes aByteArray is; TesseraEncodingError for anything else."
 	| reader value |
 	reader := ReadStream on: aByteArray.
-	value := self readFrom: reader.
+	value := self readFrom: reader owed: 0 depth: 1.
 	reader atEnd ifFalse: [ ^ self refuse: 'trailing bytes' ].
 	(self encode: value) = aByteArray ifFalse: [ ^ self refuse: 'not the canonical encoding of its value' ].
 	^ value
@@ -33,12 +51,19 @@ TesseraTce class >> encode: aValue [
 	"The canonical bytes of aValue."
 	| writer |
 	writer := TesseraByteWriter new.
-	self put: aValue on: writer.
+	self put: aValue on: writer depth: 1.
 	^ writer contents
 ]
 
+{ #category : #bounds }
+TesseraTce class >> nestingBound [
+	"How deep arrays and maps may stand in each other: 4,096. The edition states no bound; reading and writing take a place on the process's stack for each level, so the port needs one, and it is far beyond what a record or a value of an application has."
+	^ 4096
+]
+
 { #category : #encoding }
-TesseraTce class >> put: aValue on: aStream [
+TesseraTce class >> put: aValue on: aStream depth: anInteger [
+	"Write aValue; an array or a map of it stands anInteger deep."
 	aValue isNil ifTrue: [ ^ aStream nextPut: 246 ].
 	aValue == false ifTrue: [ ^ aStream nextPut: 244 ].
 	aValue == true ifTrue: [ ^ aStream nextPut: 245 ].
@@ -46,9 +71,10 @@ TesseraTce class >> put: aValue on: aStream [
 	(aValue isKindOf: Float) ifTrue: [ ^ self putFloat: aValue on: aStream ].
 	aValue class == ByteArray ifTrue: [ ^ self putBytes: aValue on: aStream ].
 	aValue isArray ifTrue: [
+		self checkDepth: anInteger.
 		self putHead: 4 count: aValue size on: aStream.
-		^ aValue do: [ :each | self put: each on: aStream ] ].
-	aValue class == Dictionary ifTrue: [ ^ self putMap: aValue on: aStream ].
+		^ aValue do: [ :each | self put: each on: aStream depth: anInteger + 1 ] ].
+	aValue class == Dictionary ifTrue: [ ^ self putMap: aValue on: aStream depth: anInteger ].
 	^ self refuse: 'no canonical encoding for a ' , aValue class name
 ]
 
@@ -89,21 +115,23 @@ TesseraTce class >> putInteger: anInteger on: aStream [
 	(anInteger >= 0 and: [ anInteger < limit ]) ifTrue: [ ^ self putHead: 0 count: anInteger on: aStream ].
 	(anInteger < 0 and: [ anInteger >= limit negated ]) ifTrue: [ ^ self putHead: 1 count: -1 - anInteger on: aStream ].
 	magnitude := anInteger > 0 ifTrue: [ anInteger ] ifFalse: [ -1 - anInteger ].
+	magnitude < (1 bitShift: 8 * self bignumBytes) ifFalse: [ ^ self refuse: 'a bignum of more than ' , self bignumBytes printString , ' bytes' ].
 	self putHead: 6 count: (anInteger > 0 ifTrue: [ 2 ] ifFalse: [ 3 ]) on: aStream.
 	^ self putBytes: (self bytesOf: magnitude) on: aStream
 ]
 
 { #category : #encoding }
-TesseraTce class >> putMap: aDictionary on: aStream [
+TesseraTce class >> putMap: aDictionary on: aStream depth: anInteger [
 	"Keys are unsigned Integers, each once, in ascending order."
 	| keys |
+	self checkDepth: anInteger.
 	aDictionary keysDo: [ :key |
 		(key isInteger and: [ key >= 0 ]) ifFalse: [ ^ self refuse: 'a map key that is not an unsigned Integer' ] ].
 	keys := aDictionary keys asArray sorted.
 	self putHead: 5 count: keys size on: aStream.
 	keys do: [ :key |
-		self put: key on: aStream.
-		self put: (aDictionary at: key) on: aStream ]
+		self putInteger: key on: aStream.
+		self put: (aDictionary at: key) on: aStream depth: anInteger + 1 ]
 ]
 
 { #category : #decoding }
@@ -119,24 +147,49 @@ TesseraTce class >> readArgument: anInfo from: aStream [
 ]
 
 { #category : #decoding }
-TesseraTce class >> readArray: aCount from: aStream [
+TesseraTce class >> readArray: aCount from: aStream owed: anotherCount depth: anInteger [
+	"An array of aCount elements, each at least a byte long; anotherCount bytes at least belong to what follows it."
 	| array |
+	self checkDepth: anInteger.
+	aCount <= (aStream tesseraLeft - anotherCount) ifFalse: [ ^ self refuse: 'truncated' ].
 	array := Array new: aCount.
-	1 to: aCount do: [ :i | array at: i put: (self readFrom: aStream) ].
+	1 to: aCount do: [ :i | array at: i put: (self readFrom: aStream owed: anotherCount + aCount - i depth: anInteger + 1) ].
 	^ array
+]
+
+{ #category : #decoding }
+TesseraTce class >> readBignum: aTag from: aStream [
+	"The Integer of the bignum tag aTag: a byte string of at most bignumBytes, folded seven bytes at a time."
+	| initial count bytes var sum var digit |
+	(aTag = 2 or: [ aTag = 3 ]) ifFalse: [ ^ self refuse: 'a tag other than 2 and 3' ].
+	aStream atEnd ifTrue: [ ^ self refuse: 'truncated' ].
+	initial := aStream next.
+	(initial bitShift: -5) = 2 ifFalse: [ ^ self refuse: 'a bignum whose content is not a byte string' ].
+	count := self readArgument: (initial bitAnd: 31) from: aStream.
+	count <= self bignumBytes ifFalse: [ ^ self refuse: 'a bignum of more than ' , self bignumBytes printString , ' bytes' ].
+	bytes := self readBytes: count from: aStream.
+	sum := 0.
+	digit := 0.
+	1 to: count do: [ :i |
+		digit := (digit bitShift: 8) + (bytes at: i).
+		(count - i) \\ 7 = 0 ifTrue: [
+			sum := (sum bitShift: 56) + digit.
+			digit := 0 ] ].
+	^ aTag = 2 ifTrue: [ sum ] ifFalse: [ -1 - sum ]
 ]
 
 { #category : #decoding }
 TesseraTce class >> readBytes: aCount from: aStream [
 	"A byte string's aCount bytes, taken in one copy (ReadStream >> next:, the collection's copyFrom:to:, ByteArray's primitive since H11), a ByteArray whatever the stream's collection."
 	| bytes |
+	aCount <= aStream tesseraLeft ifFalse: [ ^ self refuse: 'truncated' ].
 	bytes := aStream next: aCount.
-	bytes size = aCount ifFalse: [ ^ self refuse: 'truncated' ].
 	^ bytes class == ByteArray ifTrue: [ bytes ] ifFalse: [ bytes asByteArray ]
 ]
 
 { #category : #decoding }
-TesseraTce class >> readFrom: aStream [
+TesseraTce class >> readFrom: aStream owed: aCount depth: anInteger [
+	"The next item, an array or a map of which would stand anInteger deep. aCount is how many bytes at least belong to what follows the item: one for each element that the arrays and maps around it still wait for."
 	| initial major info count |
 	aStream atEnd ifTrue: [ ^ self refuse: 'truncated' ].
 	initial := aStream next.
@@ -148,20 +201,24 @@ TesseraTce class >> readFrom: aStream [
 	major = 1 ifTrue: [ ^ -1 - count ].
 	major = 2 ifTrue: [ ^ self readBytes: count from: aStream ].
 	major = 3 ifTrue: [ ^ self refuse: 'a text string' ].
-	major = 4 ifTrue: [ ^ self readArray: count from: aStream ].
-	major = 5 ifTrue: [ ^ self readMap: count from: aStream ].
-	^ self readTagged: count from: aStream
+	major = 4 ifTrue: [ ^ self readArray: count from: aStream owed: aCount depth: anInteger ].
+	major = 5 ifTrue: [ ^ self readMap: count from: aStream owed: aCount depth: anInteger ].
+	^ self readBignum: count from: aStream
 ]
 
 { #category : #decoding }
-TesseraTce class >> readMap: aCount from: aStream [
+TesseraTce class >> readMap: aCount from: aStream owed: anotherCount depth: anInteger [
+	"A map of aCount entries, each at least two bytes long; anotherCount bytes at least belong to what follows it."
 	| map |
+	self checkDepth: anInteger.
+	2 * aCount <= (aStream tesseraLeft - anotherCount) ifFalse: [ ^ self refuse: 'truncated' ].
 	map := Dictionary new.
-	1 to: aCount do: [ :i | | key |
-		key := self readFrom: aStream.
+	1 to: aCount do: [ :i | | key owed |
+		owed := anotherCount + (2 * (aCount - i)).
+		key := self readFrom: aStream owed: owed + 1 depth: anInteger + 1.
 		((key isInteger and: [ key >= 0 ]) and: [ (map includesKey: key) not ])
 			ifFalse: [ ^ self refuse: 'a map key that is not an unsigned Integer, or repeated' ].
-		map at: key put: (self readFrom: aStream) ].
+		map at: key put: (self readFrom: aStream owed: owed depth: anInteger + 1) ].
 	^ map
 ]
 
@@ -173,16 +230,6 @@ TesseraTce class >> readSimple: anInfo from: aStream [
 	anInfo = 22 ifTrue: [ ^ nil ].
 	anInfo = 27 ifTrue: [ ^ Float fromIeeeBytes: (self readBytes: 8 from: aStream) ].
 	^ self refuse: 'a simple value other than false, true and null, or a float other than binary64'
-]
-
-{ #category : #decoding }
-TesseraTce class >> readTagged: aTag from: aStream [
-	| content magnitude |
-	(aTag = 2 or: [ aTag = 3 ]) ifFalse: [ ^ self refuse: 'a tag other than 2 and 3' ].
-	content := self readFrom: aStream.
-	content class == ByteArray ifFalse: [ ^ self refuse: 'a bignum whose content is not a byte string' ].
-	magnitude := content inject: 0 into: [ :sum :byte | (sum bitShift: 8) + byte ].
-	^ aTag = 2 ifTrue: [ magnitude ] ifFalse: [ -1 - magnitude ]
 ]
 
 { #category : #decoding }

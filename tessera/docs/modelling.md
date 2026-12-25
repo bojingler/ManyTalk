@@ -17,6 +17,9 @@ three kinds (`TesseraObjectCodec`, ADR-T01 E.5):
 | **The kernel's collections** | `OrderedCollection`, `Array`, `Set`, `Dictionary`, `ByteBuffer`, exactly these classes and not their subclasses | each is an object of its own with an OID of the home, encoded by its contents (decision T16) | never: the home's own |
 | **Values** | `nil`, `true`, `false`, an `Integer` of magnitude below 2^4096, a `Float`, a `Character`, a `String`, a `Symbol`, a `ByteArray`, an array literal such as `#(1 2)`, and a stand-in of another home's object | held by value; a stand-in held in a field is a bare OID (§1.1.1) | copied |
 
+Arrays may hold arrays, about 2,000 deep: the encoding of a value stops at 4,096 levels, and an array
+takes two.
+
 Anything else in a field when the turn ends — a block, an instance of an ordinary class, a
 `Fraction`, an instance of a declared value class — cannot be persisted: the request is recorded
 as rejected (`#notPersistable`) and nothing it wrote is kept. So **every class whose instances a

@@ -668,6 +668,26 @@ there, each line behind the seconds since the tests began.
 all the cases of a program at once, and `tessera_relay` then needs more: processes and relays end with
 "Too many open files". `ulimit -Sn "$(ulimit -Hn)"` before the run raises it for that shell alone.
 
+## Bytes from outside
+
+What reads bytes that another machine sent answers or refuses, and nothing else: an error that nobody
+expects ends the process. `TesseraFalsifier` makes the messages for a test of such a reader. It takes a
+valid message and replaces each element at each depth, those inside a signed object among them, by a
+value of every other kind; it empties, shortens and lengthens every array, and changes and cuts the
+bytes. `refutationsOf:refusing:do:` answers what a reader took ill, in words:
+
+```smalltalk
+self
+	assert: (TesseraFalsifier
+		refutationsOf: { { 'submit'. TesseraWire submit: attempt } }
+		refusing: { TesseraFrameError }
+		do: [ :bytes | TesseraWire deliveryFrom: bytes ])
+	equals: ''
+```
+
+A wire, a signed record or a message that is added gets such a test. `TesseraLoopRequestsTest` sends the
+worst of them through a connection to a loop that has to go on.
+
 ## What to assert
 
 - A retry under the same key answers the **same receipt** (§1.4), wherever it is sent.

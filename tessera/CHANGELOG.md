@@ -13,6 +13,17 @@ hood slice, and the decisions T1 onward. What comes next is [ROADMAP.md](ROADMAP
 
 ### The security layer (TM7, 2026-12-25)
 
+- **A message can end no more than its own connection** (found by the review before the merge with `main`).
+  The decoder of TCE-1 believed the counts that a message states, and it reads the first message of a
+  connection before anybody has proved who they are: nine bytes ended a node or the authority, and a bignum
+  of 131,000 bytes held it for two minutes. No count is believed now beyond the bytes that are left, those
+  that the arrays around it still need set aside; a bignum has at most 512 bytes (R2's bound), and arrays
+  and maps stand at most 4,096 deep in each other, written or read. The callers' wire, a binding, a
+  statement, a text that is not UTF-8 and the object versions of another home are checked field by field,
+  every number of a request is an unsigned integer below 2^64, and an error in the judging of an opening
+  closes that connection. `TesseraFalsifier` tests every reader with thousands of falsified messages
+  ([docs/testing.md](docs/testing.md), "Bytes from outside").
+  [docs/deploying.md](docs/deploying.md) says what starts a process again that ended.
 - **TM7 is closed** (slice 7z; §6.5, §7.10). Version 6 of the port's profile is published with the edition
   MT-3 ([docs/profile.md](docs/profile.md), [docs/edition.md](docs/edition.md)), and the report of Phase
   0b claims the trust layer's half with its runs and its numbers
