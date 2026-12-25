@@ -9640,8 +9640,9 @@ in an Integer)`, before any power is computed. So a method and a doit get their 
 - **Why not 1000**, the scale's bound and the least that §1.11 allows: the exponent counts in the
   literal's radix, so `2r1e4096` is 2⁴⁰⁹⁶, a number that programs write. With 10 000 the slowest way to
   read a literal, one multiplication by the radix after the other, takes some ten million steps.
-- **A Float literal has none.** Beyond the range it is infinity or 0, and no power is computed for it
-  (ADR-008). An integer mantissa with a negative exponent that leaves a remainder is such a literal:
+- **A Float literal has none** but the 2 147 483 647 that both lexers have always had. Beyond the range
+  it is infinity or 0, and no power is computed for it (`NumberParts class >> floatOf:digits:scale:`).
+  An integer mantissa whose trailing zeros do not cover a negative exponent is such a literal:
   `1e-20000` is 0.0.
 - **A computed Integer has none** (§1.8.4): `10 raisedTo: 50000` answers what it did. JSON's numbers are
   Floats where they have an exponent.

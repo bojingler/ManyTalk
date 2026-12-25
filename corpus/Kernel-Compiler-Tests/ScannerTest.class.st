@@ -97,7 +97,8 @@ ScannerTest >> testAnIntegersExponentHasALimit [
 		self assertError: text contains: 'at most 10000'.
 		self assert: (NumberParts parse: text) isNil.
 		self assert: text asNumber isNil.
-		self should: [ Number readFrom: text ] raise: InvalidArgument ].
+		self should: [ Number readFrom: text ] raise: InvalidArgument.
+		self should: [ Compiler evaluate: text ] raise: CompilationError ].
 	zeros := String new: 10001 withAll: $0.
 	self assert: (NumberParts parse: '1' , zeros , 'e-10000') integerValue equals: 10.
 	self assertError: '1' , zeros , 'e-10001' contains: 'at most 10000'.

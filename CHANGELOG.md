@@ -172,7 +172,8 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
   practically without end; 0.9.3 named this as a known limit. A greater exponent is refused now: a
   `CompilationError` in source text, `InvalidArgument` from `Number readFrom:`, nil from `asNumber`.
   It counts in the literal's radix, so `2r1e4096` is 2 to the power of 4096. A Float literal and a
-  computed number have no such limit: in place of `1e20000` write `10 raisedTo: 20000`.
+  computed number have no such limit: in place of `1e20000` write `10 raisedTo: 20000`. A method with
+  such a literal in an image that exists runs on, but can't be compiled again.
 - **A cancellation may end a transaction between two of its attempts** (§8.4; F-34.3-688). The text
   spoke of the new attempt alone. ManyTalk does as before: a request that was made while a cleanup block
   of the discarded attempt ran is delivered once that attempt is undone, and no further attempt begins.

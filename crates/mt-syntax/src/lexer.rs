@@ -802,9 +802,10 @@ mod tests {
     #[test]
     fn an_integer_literals_exponent_has_a_limit() {
         // §1.11: the magnitude of the exponent, whatever the radix and the digits before it.
-        for text in ["1e10000", "-36rZ1e10000", "0e10000", "2r1e4096"] {
+        for text in ["1e10000", "-13rC1e10000", "0e10000", "2r1e4096"] {
             let parts = NumberParts::parse(text).unwrap();
             assert_eq!(parts.kind(), NumberKind::Integer, "{text}");
+            assert!(parts.exponent.is_some(), "{text}");
         }
         for text in ["1e10001", "0e10001", "2r1e2147483647", "-7d99999"] {
             let error = lex_error(text);
