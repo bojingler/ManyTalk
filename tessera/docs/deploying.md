@@ -556,8 +556,10 @@ is such a caller, and it keeps what it sends and receives as the checker's histo
   than the margin stops no commit; once every voter's lease has ended, nothing commits until the
   authority is back and grants again (§7.2). While it is down no session is issued.
 - **Damage stops a node** (§2.1, §7.3): a record that fails its checksum, anywhere but a half
-  written tail, leaves the node silent; it is never skipped or repaired by guessing. The group
-  goes on without it. Rebuilding it from its peers is not yet a command.
+  written tail, stops its voter; it is never skipped or repaired by guessing. The process runs on and
+  answers nobody, and says so in one line: `tessera node 2 at 512 ms: stopped the log of node 2 …`. Watch
+  for it: the group goes on without the node, and bears no other loss meanwhile. Rebuilding a voter from
+  its peers is not yet a command.
 - **Do not empty a node's data directory** to have it start again. What a voter acknowledged and whom it
   voted for would be gone, and requests that were answered could be lost with it. A node whose `raft`
   directory was emptied finds the file `raft-begun` beside it and does not begin anew. Its place in the
@@ -576,6 +578,16 @@ keys where nobody else can read them, and exclude a machine as soon as you doubt
 
 ## Limits on this branch
 
+- **TESSERA is new and has run in tests only.** Do not keep anything in it that you have nowhere else.
+- **A node stores 64 MiB** (`TesseraNodeMain quota`), its log and its checkpoints together. A home may take an
+  eighth of it, **8 MiB** with its log and its pending effects, and all homes together 70 percent. A home
+  that is full refuses what would make it larger, and goes on answering ([guide.md](guide.md), "Limits").
+- **The classes whose objects a home stores keep their instance variables.** A node that is started with a
+  class of another shape ends with `a version of <class> with another shape`, and so does the next one: start them
+  with the earlier class again, nothing is lost. For another shape, add a class and move the state by a
+  request. Methods may change: stop every node, then start all of them with the new code.
+- **A node at rest uses about a quarter of a processor core** and 500 MB of memory: its loop looks at its
+  connections every 5 ms.
 - Where a path forgets its connections, only the side that made a channel finds it out by the
   silence ("When a machine is not reached"). The other side's half keeps its place until a newer
   channel of the same voter comes, or of the same machine where it stays at the authority; or until

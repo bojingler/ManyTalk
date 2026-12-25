@@ -40,6 +40,9 @@ hood slice, and the decisions T1 onward. What comes next is [ROADMAP.md](ROADMAP
 - **A checkpoint beyond 16 MiB arrives** (the same review; §2.1). A leader sends the copies of all homes of a
   group in one message, and one larger than a frame was never sent: a voter that had been away too long
   stayed behind for good. It goes in pieces of 256 KiB now (`TesseraPieces`), and heartbeats between them.
+- **A node says when its voter stops, and why** (the same review; §2.1). A node with a damaged log ran on in
+  silence. The user pages name the hard limits now: 8 MiB for a home, stored classes that keep their
+  instance variables, and that TESSERA is new.
 - **The guide no longer advises to put the authority's backup back** (the same review; §6.4.1). An authority
   that runs from an older copy gives out sessions and ranges a second time.
 - **TM7 is closed** (slice 7z; §6.5, §7.10). Version 6 of the port's profile is published with the edition

@@ -194,7 +194,8 @@ the item leaves the outbox (§6.4.1). That a recipient acts once is the recipien
   reconciliation, which resolves it or authorizes one more attempt (§6.4.5).
 
 The outbox is bounded: a request whose effects do not fit what is left of its home's outbox quota
-(Appendix A: 32 MiB a home, 256 MiB a group) is refused `NotAdmitted(OutboxBacklogExceeded)` after
+(Appendix A: 32 MiB a home, 256 MiB a group; on a node, whose store has 64 MiB, a home's share of 8 MiB
+for all that it holds comes first) is refused `NotAdmitted(OutboxBacklogExceeded)` after
 its evaluation, and nothing is recorded under its key; work without effects goes on (§2.4). So
 keep instructions small, and do not let a turn's correctness depend on when its effect arrives.
 In Phase 0 the outbox runs against a test journal and a test recipient (NonProduction mode); how
