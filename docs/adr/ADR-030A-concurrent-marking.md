@@ -887,7 +887,9 @@ older image's field reads answer `NoSuchSlot`.
 
 The runtime's own weak tables (`WeakTable` of `World`, allocation-weak, tag 0) only compare entries
 under their locks: such a read keeps no reference and needs no gate; its entries are cleared in
-Clearing like any weak slots.
+Clearing like any weak slots. *(Since 0.10.0 a question takes no lock: ADR-019 L.5. It relies on a
+stopped world for every move and every clearing, so a collector that does either beside the workers
+has to give it something in that place.)*
 
 **O.4 Ephemerons: the fixpoint.** Discovered ephemerons wait on their key in the marker's own index
 (a hash map from key to ephemerons, the collector's own data rather than today's H1 threading). Once

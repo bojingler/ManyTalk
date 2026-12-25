@@ -2,6 +2,7 @@
 
 **Modules:** `crates/mt-tx` · `crates/mt-interp/src/transactions.rs` ·
 `crates/mt-interp/src/families.rs` · `crates/mt-interp/src/local_grants.rs` ·
+`crates/mt-interp/src/non_resumable.rs` ·
 `crates/mt-process/src/attempt.rs` · `crates/mt-process/src/family.rs` ·
 `crates/mt-authority/src/tm.rs` · `crates/mt-authority/src/orecs.rs` ·
 `crates/mt-authority/src/shared.rs` · `crates/mt-authority/src/grants/access_queues.rs` ·
@@ -572,14 +573,17 @@ The export is three pieces (ADR-019 L.3–L.7; WS-X1.1):
   encoder makes the description it carries again for the new recipient (`children::carried_description`),
   and the arming takes the tag and the origin from it.
 
-**Non-resumable records.** The non-resumable record keeps two weak tables, one per `NonResumable`
-kind. A typed reconstruction at a boundary takes an entry of the boundary kind, while a
-`TransactionFailure` is of that kind by its class, so the reservations take none and the delivery
-under exhaustion allocates nothing. `exceptionResume` dispatches on the kind
-(`TransactionBoundaryError` or `ProtectedSemanticsError`) and, by arity, serves
-`Exception >> resume:`'s check before `isResumable`. `isResumable` answers false for such an exception,
-whatever its class says, by the primitive `exceptionIsResumable`, which runs before every method of that
-name (`Interpreter::resolve_method`).
+**Non-resumable records** (`mt_interp::non_resumable`). The non-resumable record keeps two weak
+tables, one per `NonResumable` kind, hashed by identity. Every signal asks them, so a question
+takes no lock and looks at two or three places on average, however many reconstructions live or
+have died since the last collection (ADR-019 L.5): a table is replaced, never rearranged, when half
+its places have held an entry, and only a stopped world moves or clears one. A typed reconstruction
+at a boundary takes an entry of the boundary kind, while a `TransactionFailure` is of that kind by
+its class, so the reservations take none and the delivery under exhaustion allocates nothing.
+`exceptionResume` dispatches on the kind (`TransactionBoundaryError` or `ProtectedSemanticsError`)
+and, by arity, serves `Exception >> resume:`'s check before `isResumable`. `isResumable` answers
+false for such an exception, whatever its class says, by the primitive `exceptionIsResumable`,
+which runs before every method of that name (`Interpreter::resolve_method`).
 
 ### A handler that leaves a transaction
 
