@@ -141,6 +141,15 @@ BlockClosure >> privateGovernedBy: anAnswerPlan [
 ]
 
 { #category : #'*Kernel-Exceptions' }
+BlockClosure >> privateGovernedBy: anAnswerPlan with: anObject [
+	"As privateGovernedBy:, for the body of a TaskScope, which takes its scope."
+	<primitive: #planMarker>
+	| counts |
+	counts := anAnswerPlan privateCounts.
+	^ self value: anObject
+]
+
+{ #category : #'*Kernel-Exceptions' }
 BlockClosure >> on: exceptionSelector do: handlerBlock on: secondSelector do: secondHandler [
 	^ [ self on: exceptionSelector do: handlerBlock ] on: secondSelector do: secondHandler
 ]

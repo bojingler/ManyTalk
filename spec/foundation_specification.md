@@ -10707,7 +10707,7 @@ Three forms of recovery follow:
 
 | Form | When the choice is made | Where it applies |
 |---|---|---|
-| Answer plan (§19.12.6) | Before the governed block runs | Process boundaries, abort boundaries, and the extent of a flattened inner `atomic:` |
+| Answer plan (§19.12.6) | Before the governed block runs | Process boundaries, abort boundaries, the extent of a flattened inner `atomic:`, and the body of a task scope |
 | Live offer (§§19.12.8–19.12.9) | While the offering child is suspended at its signal point | Process boundaries with an offer channel |
 | Answered re-execution (§19.12.11) | After the failure has been delivered | Every boundary |
 
@@ -10911,15 +10911,17 @@ The binding is runtime state of the offer, held in the offering execution. It is
 A **governed block** is:
 
 - the body of a logical process, bounded by its process boundary;
-- a transaction scope with an abort boundary (§18.1), bounded by that boundary; or
-- a flattened inner `atomic:` block to which an answer plan was supplied, bounded by its dynamic extent (§19.12.6).
+- a transaction scope with an abort boundary (§18.1), bounded by that boundary;
+- a flattened inner `atomic:` block to which an answer plan was supplied, bounded by its dynamic extent (§19.12.6); or
+- the body of a task scope to which an answer plan was supplied, bounded by its dynamic extent (§19.12.6).
 
-The first two kinds end at a boundary that a failure crosses. The third has no boundary. It is part of the enclosing transaction and is a governed block only for the plan supplied to it. A flattened inner `atomic:` without a plan is not a governed block.
+The first two kinds end at a process boundary or an abort boundary. The other two have neither. A flattened block is part of the enclosing transaction, and the body of a scope is part of its process. Each is a governed block only for the plan supplied to it, and without a plan it is not one.
 
 An **offer point** arises when a signal raised in a governed block has found no accepting handler within it and:
 
-- would otherwise end a process body, the body of a task scope, or a transaction scope as a failure; or
-- would otherwise continue its handler search beyond a flattened block, in the enclosing transaction.
+- would otherwise end a process body, the body of a task scope, or a transaction scope as a failure;
+- would otherwise continue its handler search beyond a flattened block, in the enclosing transaction; or
+- would otherwise leave the body of a task scope to which an answer plan was supplied.
 
 **Forwarded exceptions:** The offer point is that of the signal which is propagating, and a block has one only for a signal that was raised within it. A handler that forwards determines that signal (§5.5.5):
 
@@ -10946,6 +10948,10 @@ At an offer point the runtime proceeds in this order:
 Step 2 is omitted for a process whose cancellation control transfer is under way, and inside a cleanup block for a process with a deferred cancellation request (§8.4).
 
 At the offer point of a flattened block, only step 1 applies. Without an applicable entry nothing lapses and no failure description is built. Handler search continues in the enclosing transaction with the signal unchanged, including its identity and resumability (§18.1). If the signal finds no accepting handler in the enclosing governed block either, that block has its own offer point, and the offer there is determined for that block.
+
+At the offer point that the plan of a scope body has, only step 1 applies as well. Without an applicable entry the signal goes on as it would without the plan (§10.8). For a `Warning` or a `Notification` the plan of a scope body is asked only when no handler accepts it and its default action would end the process.
+
+Where scopes with plans are nested, their plans are consulted from the innermost scope outwards, for the signal as it was raised and before any of the bodies fails. The offer point of the process body follows, with its plan and its offer channel. Each plan chooses only among the restarts established in the body that it governs, the bodies nested in it included. For an exception that is not an `Error`, the handlers between two scopes are asked before the plan of the outer one.
 
 In every step, application code runs only in its own execution: a restart’s block in the offering execution, and any deciding handler in the receiving execution.
 
@@ -11022,11 +11028,13 @@ A plan is descriptive. It does not itself:
 
 Its argument values are passed as an answer’s are. A plan holds them: they are reachable for as long as the plan is reachable or governs an execution that has not settled (§4.12.4). A reference among them reaches every execution the plan governs, and every holder the plan is passed to, with what its own protocol conveys (§19.12.5, §19.12.14).
 
-A plan governs one block (§19.12.4): the body of each child an operation creates, or the block of one `atomic:` or `atomicNested:`. That block is a transaction scope with an abort boundary, or a flattened inner `atomic:`.
+A plan governs one block (§19.12.4): the body of each child an operation creates, the block of one `atomic:` or `atomicNested:`, or the body of one task scope. The block of a transaction is a transaction scope with an abort boundary, or a flattened inner `atomic:`.
 
-The same answer-plan facility must be available to futures, tasks, structured forks, parallel collection and reduction operations, `atomic:`, and `atomicNested:`. Transfer-result collection is one of these operations (§11.9.8).
+The same answer-plan facility must be available to futures, tasks, structured forks, task-scope bodies, parallel collection and reduction operations, `atomic:`, and `atomicNested:`. Transfer-result collection is one of these operations (§11.9.8).
 
 A plan supplied at child creation crosses as data. Its arguments are validated for the child during the facility’s boundary setup, and inadmissible arguments reject the creation before acceptance (§6.8.9). A plan supplied at transaction entry crosses no process boundary.
+
+A plan supplied to a task scope governs the body alone. It governs no child of the scope, and it chooses among the restarts established in the body. The plan of a scope body is consulted for a signal of a cleanup block of that body as well. Once the exit of the body has begun, only the restarts established within the cleanup block can be chosen. An entry that applies continues the cleanup block and not the body: the exit continues when the cleanup block completes.
 
 ##### Selecting by class
 
@@ -15336,6 +15344,9 @@ Where A aborts, this outcome is a **B** test. Where A retries, it is an **I** te
 - **B** leaving a supervised collection from an offer handler cancelling and settling every invocation before the transfer completes;
 - **B** an offer pending at task-scope body exit being abandoned, and implicit join delivering none;
 - **B** a supervised process whose scope body signals an `Error` that no handler within the body accepts: the offer made before the body fails, a restart inside the body that the supervisor chooses continuing the body, and after a decline the scope failure signaled outside;
+- **B** a task scope whose body signals an `Error` that no handler within it accepts, under a plan with an entry for it: the restart in the body invoked, the body continuing, no child cancelled, and neither the plan of the process nor its supervisor asked; and, with no applicable entry, the outcome that the scope has without a plan;
+- **B** nested task scopes in a process that is governed by a plan as well, with an `Error` in the inner body that no handler within that body accepts, and a restart in the inner body for each of the three plans to choose: the restart of the inner scope’s plan invoked when all three have an applicable entry, that of the outer scope’s plan when the inner one has none, and that of the process’s plan when neither scope’s plan has one, each time with the inner body continuing and no child cancelled; and, for an exception that is not an `Error`, a handler between the two scopes running although the plan of the outer one has an applicable entry;
+- **B** a cleanup block of a failing scope body that signals an `Error` which no handler within the block accepts, under a plan of that body: with an entry that names a restart established within the cleanup block, that restart invoked, the cleanup block completing, and the scope failure containing the original failure; and with an entry that names only a restart established in the body outside the cleanup block, that restart not invoked, and the scope failure containing the `Error` of the cleanup block;
 - **B** cancellation of a child in an offer wait withdrawing the offer, with a racing answer either taking effect or failing, never both;
 - **B** an established sibling failure cancelling a child in an offer wait;
 - **B** supervising-process termination abandoning the pending offer of an independent supervised future;

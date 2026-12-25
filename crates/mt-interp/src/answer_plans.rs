@@ -16,7 +16,8 @@
 //! raised by the ordinary store of the attempt all the same. Two callers: `Interpreter::offer_point`,
 //! for the plan of a process body, which is asked for the body of a task scope too (§10.8), or of a
 //! transaction's scope ([`governing`]), and the search for a
-//! handler, for the plan of an inner `atomic:`, which has no boundary ([`Interpreter::ask_flattened`]).
+//! handler, for the plan of an inner `atomic:`, which has no boundary, and for that of the body of a task
+//! scope ([`Interpreter::ask_flattened`], [`Interpreter::ask_scopes_below`]).
 //!
 //! **The selectors** are kept as class objects and schemas, never as names and never as the
 //! `ExceptionSet` they were written with: a class that is bound to another name, or a set that is
@@ -384,8 +385,9 @@ pub(crate) fn governing(process: &Process, base: Option<usize>) -> Option<usize>
     }
 }
 
-/// Whether the activation `index` carries the plan of a block without a boundary, an inner `atomic:`
-/// evaluated in place (§18.1, §19.12.4).
+/// Whether the activation `index` carries the plan of a block that the search for a handler asks on its
+/// way: an inner `atomic:` evaluated in place, which has no boundary (§18.1, §19.12.4), or the body of a
+/// task scope ([`governs_scope_body`]).
 pub(crate) fn governs_in_place(process: &Process, index: usize) -> bool {
     let boundary = |distance| {
         (index.checked_sub(distance)).filter(|&i| process.frames[i].marker == Marker::AbortBoundary)
@@ -395,11 +397,65 @@ pub(crate) fn governs_in_place(process: &Process, index: usize) -> bool {
             .is_none_or(|boundary| governing(process, Some(boundary)) != Some(index))
 }
 
+/// Whether the activation `index` carries the plan of the body of a task scope (§19.12.4): it lies above
+/// the scope's boundary, with the block of `TaskScope class >> governed:by:` between.
+pub(crate) fn governs_scope_body(process: &Process, index: usize) -> bool {
+    process.frames[index].marker == Marker::Governed { body: false }
+        && (index.checked_sub(2)).is_some_and(|i| process.frames[i].marker == Marker::ScopeBoundary)
+}
+
 impl Interpreter {
-    /// The plan of a block without a boundary, whose activation is `governed`, is asked for the signal
-    /// `exception` is in, which is about to leave the block (§19.12.4, §19.12.6): `None` when no entry
-    /// applies, and the search goes on.
+    /// The plan of a block that is no scope of an abort boundary, whose activation is `governed`, is
+    /// asked for the signal `exception` is in, which is about to leave the block (§19.12.4, §19.12.6):
+    /// `None` when no entry applies, and the search goes on. The plan of a task scope's body is not
+    /// asked here for a `Warning` or a `Notification`: a handler outside may take it, and its default
+    /// action may go on ([`ask_scopes_below`](Self::ask_scopes_below)).
     pub(crate) fn ask_flattened(
+        &mut self,
+        heap: &mut Heap,
+        process: &mut Process,
+        exception: Oop,
+        governed: usize,
+    ) -> Option<Step> {
+        if governs_scope_body(process, governed) && self.has_quiet_default(heap, exception) {
+            return None;
+        }
+        self.ask_plan_at(heap, process, exception, governed)
+    }
+
+    /// Whether `exception` is a `Warning` or a `Notification`, whose default action goes on unless a class
+    /// overrides it (§18.1, §19.12.4).
+    pub(crate) fn has_quiet_default(&self, heap: &Heap, exception: Oop) -> bool {
+        self.is_kind_of_global(heap, exception, "Warning")
+            || self.is_kind_of_global(heap, exception, "Notification")
+    }
+
+    /// The plans of the task scopes whose bodies lie below the frame `below` are asked, from the innermost
+    /// outwards, for the signal `exception` is in (§19.12.4), before the process's own. An `Error` that
+    /// is about to end the body of a scope inside them comes here, for the search asks no handler beyond
+    /// that scope; and a `Warning` or a `Notification` whose default action is about to end the process.
+    pub(crate) fn ask_scopes_below(
+        &mut self,
+        heap: &mut Heap,
+        process: &mut Process,
+        exception: Oop,
+        mut below: usize,
+    ) -> Option<Step> {
+        loop {
+            below = (0..below)
+                .rev()
+                .take_while(|&i| process.frames[i].marker != Marker::AbortBoundary)
+                .find(|&i| governs_scope_body(process, i))?;
+            let applied = self.ask_plan_at(heap, process, exception, below);
+            if applied.is_some() {
+                return applied;
+            }
+        }
+    }
+
+    /// The plan that the activation `governed` carries is asked for the signal `exception` is in, with the
+    /// restarts established in its block.
+    fn ask_plan_at(
         &mut self,
         heap: &mut Heap,
         process: &mut Process,

@@ -2896,8 +2896,7 @@ impl Interpreter {
             })
         );
         signalled
-            && (self.is_kind_of_global(heap, exception, "Warning")
-                || self.is_kind_of_global(heap, exception, "Notification"))
+            && self.has_quiet_default(heap, exception)
             && !self.delivers_a_crossing(process, exception, search, boundary)
     }
 

@@ -95,6 +95,39 @@ TaskScope class >> run: aBlock [
 	^ self privateRun: aBlock
 ]
 
+{ #category : #running }
+TaskScope class >> run: aBlock answering: anAnswerPlan [
+	"run:, aBlock governed by anAnswerPlan (spec §19.12.4, §19.12.6; ADR-041 E). When an exception has found no
+	handler in aBlock, the plan is asked: an entry that applies chooses a restart established in aBlock, which
+	goes on, and none of my forks is cancelled.
+
+		TaskScope
+			run: [ :scope | lines do: [ :each |
+				[ self parse: each ] withRestart: #skip offering: #() do: [ rejected add: each ] ] ]
+			answering: (AnswerPlan on: ParseError choose: #skip with: #() times: 100)
+
+	Where no entry applies everything is as without the plan: for an Error the plans of the scopes around are
+	asked, from the inside outwards, then the one that the process runs under, and whoever supervises the
+	process; the handlers outside take the ScopeFailure. Any other exception goes to the handlers outside. A
+	Warning or a Notification goes there first, and the plan is asked only when its default action would end
+	the process. In a cleanup block of the failing aBlock an entry finds the restarts of that cleanup block.
+
+	My forks are not governed. The failure that join signals is, for it is a signal of aBlock. Every evaluation
+	counts anew. InvalidArgument, before anything has begun, for anything but a block that takes the scope and
+	an AnswerPlan."
+	^ self privateRun: (self governed: aBlock by: anAnswerPlan)
+]
+
+{ #category : #private }
+TaskScope class >> governed: aBlock by: anAnswerPlan [
+	"A block that evaluates aBlock with its scope, governed by anAnswerPlan. The search for a handler knows the
+	activation that carries the plan by its place, two above the boundary of the scope."
+	((aBlock isKindOf: BlockClosure) and: [ aBlock numArgs = 1 ])
+		ifFalse: [ ^ InvalidArgument signal: 'TaskScope run: takes a block of one argument, the scope' ].
+	AnswerPlan checked: anAnswerPlan.
+	^ [ :scope | aBlock privateGovernedBy: anAnswerPlan with: scope ]
+]
+
 { #category : #plans }
 TaskScope class >> plan: aPlan for: anOperation [
 	"aPlan — a CapturePlan, BorrowRequest, AllocationRequest, an Array of Symbols or nil

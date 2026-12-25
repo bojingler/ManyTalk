@@ -104,11 +104,14 @@ frame from the part it passes over too. No walk begins there: it would not know 
 an operation creates under a plan begins in such an activation, a method of its safe callable
 (`Interpreter::activate_governed`): the marker says `body: true` where the child's own base is below it,
 and `false` for a closed child, whose base is an abort boundary.
-`Transaction atomic:answering:` governs the block it evaluates.
+`Transaction atomic:answering:` governs the block it evaluates, and `TaskScope run:answering:` the scope's
+body: its activation lies two above the scope's boundary, by which `governs_scope_body` knows it.
 
 The offer point (`mt-interp/src/offers.rs`) asks the plan of a process body, for an `Error` that is about to
 end the body of a task scope in it too, or of a transaction's scope;
-the search for a handler (`step_handler_search`) asks that of an inner `atomic:`, which has no boundary.
+the search for a handler (`step_handler_search`) asks that of an inner `atomic:`, which has no boundary, and
+that of the body of a task scope. Where the search ends inside further scopes, or the default action of a
+`Warning` ends the process, `ask_scopes_below` asks the plans of the scopes around before the process's.
 Both ask for a signal raised in the block: once a handler has forwarded with `pass`, the frame of the
 signal that is passed decides (`Process::signal_passed_by`).
 `apply_plan` compares classes by their superclass slots and arguments by the declared kinds, sends

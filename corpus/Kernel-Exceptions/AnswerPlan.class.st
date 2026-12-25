@@ -24,7 +24,10 @@ I am read-only, and only the runtime makes me, which reads everything when I am 
 Array that changes later does not change me. What is no selector, name or number of times is
 InvalidArgument then. My arguments are looked at when I go somewhere: a child takes me only when each of
 them may enter it (§7), and the operation is refused before anything of it is accepted. Whoever holds me
-holds my arguments. I give nobody any authority, and children of a governed block are not governed by me."
+holds my arguments. I give nobody any authority, and children of a governed block are not governed by me.
+
+Futures, tasks, forks, parallel operations and transactions take me, and the body of a TaskScope
+(run:answering:)."
 Class {
 	#name : #AnswerPlan,
 	#superclass : #IdentityObject,

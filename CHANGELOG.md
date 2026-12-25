@@ -86,6 +86,14 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
   a plan for executing the operation again. Four examples of §33.6 show it (E-33.6-32, -34, -35, -56),
   each with a page in `docs/programming-model/`: failed callbacks of a collection completed, a
   transaction kept, a transaction executed again with an answer, and `outer` beside `pass` under a plan.
+- **The body of a task scope takes an answer plan: `TaskScope run: [ … ] answering: aPlan`** (§19.12.4,
+  §19.12.6; ADR-041 E). An entry that applies chooses a restart in the body, which goes on, and no child is
+  cancelled. Where none applies everything is as without the plan. The plan is asked before the plans of the
+  scopes around, before that of the process, and before a handler outside the scope. A `Warning` or a
+  `Notification` goes to the handlers outside first, and the plan is asked only where its default action
+  would end the process. The children are not governed; the failure that `join` signals in the body is. After
+  a failure, `TaskScope run: body answering: (failure cause lapsedOffer planChoosing: #skip)` runs the same
+  work again under a choice that the body had on offer.
 - **A failure tells what was on offer: `lapsedOffer`** (§19.12.3, §19.12.11; ADR-041 H;
   `docs/programming-model/37-hidden-offer.md`, `38-withheld-ledger.md`). When an exception leaves a
   transaction, a closed child or a process, the restarts established there with

@@ -843,8 +843,12 @@ impl Interpreter {
             // reach the handlers below the scope. It ends the body that it unwinds first, that of this
             // scope or of one inside it, which a handler of this body has opened and forwards from
             // (§10.8): that scope settles and signals its failure. The signal has the offer point first
-            // that it would have if it ended the process; an answer lets the body go on.
+            // that it would have if it ended the process; an answer lets the body go on. The plans of
+            // the scopes around come before the process's (§19.12.4).
             Marker::ScopeBoundary => {
+                if let Some(step) = self.ask_scopes_below(heap, process, exception, i) {
+                    return step;
+                }
                 return match self.offer_point(heap, process, exception) {
                     Ok(failed) => self.end_signal(heap, process, failed),
                     Err(step) => step,
@@ -1717,6 +1721,14 @@ impl Interpreter {
         process: &mut Process,
         exception: Oop,
     ) -> Step {
+        // §19.12.4: the plans of the scopes that a `Warning` or a `Notification` would leave are asked
+        // here, where no handler has taken it and its default action does not go on.
+        if self.has_quiet_default(heap, exception)
+            && let Some(signal) = process.signal_of(exception)
+            && let Some(step) = self.ask_scopes_below(heap, process, exception, signal)
+        {
+            return step;
+        }
         let failed = match self.offer_point(heap, process, exception) {
             Ok(failed) => failed,
             Err(step) => return step,

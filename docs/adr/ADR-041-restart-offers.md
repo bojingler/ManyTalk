@@ -44,7 +44,7 @@ has gone when the outside handler runs. §19.12 lets the choice cross as data, i
 ### A. The offer point
 
 One function of the interpreter, `offer_point`, runs the steps of §19.12.4: the plan, the live
-offer, the lapse. It is called at four places:
+offer, the lapse. It is called for the first three rows. The last two name plans that the search asks:
 
 | Governed block | Called | Steps |
 |---|---|---|
@@ -52,6 +52,7 @@ offer, the lapse. It is called at four places:
 | The same, for an `Error` in the body of a task scope | Where the search meets the scope's boundary, before the unwinding and before the children are cancelled | Plan, live offer |
 | Transaction, layer, closed child | Where the search meets the abort boundary, before the in-scope unwinding | Plan, lapse |
 | Flattened `atomic:` with a plan | Where the search meets the plan's activation (section E) | Plan |
+| Body of a task scope with a plan | The same; for a `Warning` or a `Notification` in `Interpreter::unhandled`, before the first row | Plan |
 
 - **In a process body the default action has run first.** A signal reaches the offer point if it
   "would otherwise end a process body as a failure". Only the default action knows that: a
@@ -230,6 +231,22 @@ process's default allocation domain.
   `pass`. `Process::signal_passed_by` finds the frame of the signal in both places. Where the exception
   is itself the reconstruction of one that another handler passed out of a transaction, it is the signal
   forwarded there: two handlers that pass raise as little as one.
+- **The body of a task scope** (`TaskScope run:answering:`, decided on 2026-12-25). `governed:by:` wraps the
+  block, as that of `Transaction` does, so there is no new frame and no new marker. Its place tells the
+  plan of such a body: two activations above `Marker::ScopeBoundary` (`governs_scope_body`). The search
+  asks it like that of a flattened block, on its way out of the body. Two rules differ:
+  - *A `Warning` or a `Notification`* passes the plan. A handler outside the scope may take it, and its
+    default action may go on. Where that would end the process, `unhandled` asks the plans of all scopes
+    around the signal, from the inside outwards, and then goes to the process's offer point
+    (`ask_scopes_below`).
+  - *An `Error`* ends its search at the innermost scope. The plans of the scopes around that one are asked
+    there by the same function, before the process's own plan and its channel. Each chooses among the
+    restarts above its activation, those of the inner bodies included. For any other exception the search
+    goes on, so a handler between two scopes comes before the plan of the outer one.
+  - *In a cleanup block of the failing body* the plan is found although the exit has begun, as in a
+    transaction, and only the restarts of the cleanup block are live. The exit goes on after the block.
+  - *A child* has a stack of its own and does not see the plan. The failure that `join` signals is a signal
+    of the body.
 - **What is not covered:** a signal raised in a child, by that second `signal`, ends with the child. The
   plan of a further block around the child, which the handler has entered as well, is then not asked for
   the reconstruction, although the signal was raised in that block too. It would take a record in
@@ -443,8 +460,8 @@ what the failure carries, costs little.
 boundary: the `ScopeFailure` holds the exception itself as its cause, in the same process. So the
 exception's own slot `lapsedOffer` gets the offer, when the scope's exit is over and before the
 `ScopeFailure` is made (`Interpreter::keep_lapsed_offer`). The `ScopeFailure` has none through this. A
-handler outside the scope can make a plan of `failure cause lapsedOffer` and run the work again in a new
-process.
+handler outside the scope can make a plan of `failure cause lapsedOffer` and run the work again, in a new
+process or by `TaskScope run:answering:`.
 
 - *Described then.* A declined or abandoned offer has its description. The record of one that nobody was
   asked about is described at the exit, `#unanswered`, by the encoder. That costs the description of the
