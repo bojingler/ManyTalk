@@ -644,6 +644,12 @@ The cancellation is recorded as that of an owner who cancels a scope (`CancelSou
 the operation contains. An error that leaves the handler is one of these transfers and no failure of
 the operation: its own handlers were asked before anything unwound.
 
+The exit frame requests it once the handler's cleanups have run, since a cleanup of a return or a `retry` can
+still choose another way. Two exits are certain and request it before (0.10.0): the invoker's own
+cancellation, accepted in the handler (§8.6; `Interpreter::cancel_bodies_above`), and a failure that nobody
+handles, on its way to the end of the body or the process around (`Interpreter::cancel_failing_body`). Until
+then a cleanup of the handler that waited for another invocation waited for ever.
+
 **J.4 As data.** `awaitOutcomeOrOffer` of a supervised future or task waits in the same way and
 answers the live offer or the `Outcome`. It signals neither.
 

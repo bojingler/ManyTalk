@@ -885,8 +885,8 @@ inner one, whose `ScopeFailure` the outer body may take. The outer scope's child
 although its body went on, and the inner scope's were not asked before the inner body's cleanups ran. Nor
 were those of a scope whose body ends by an exception that is no `Error` and that nobody handles, whose
 search passes the boundary; a cleanup that waited for such a child waited for ever. Now the unwinder asks,
-before each cleanup that an unhandled failure runs, for the scope whose boundary is the next one that it
-meets (`Interpreter::cancel_failing_body`), and an exit frame that it reaches without a cleanup asks for
+before each cleanup that an unhandled failure runs, for the next scope whose body it leaves
+(`Interpreter::cancel_failing_body`), and an exit frame that it reaches without a cleanup asks for
 itself, as before. For an `Error` that the body signals this is the same step as before.
 
 The owner's cancellation differs in one point: nobody can stop it, so it ends the body of every scope that the
@@ -897,7 +897,8 @@ after the cleanups of its body had run: one that waited for a child whose work h
 and the owner with it. A cleanup that joins now finds the scope cancelled: the join waits for the children to
 settle and delivers the cancellation, which ends that cleanup, and the owner's transfer goes on (§8.4, §8.9). A
 cancellation that ends one cleanup only asks for the scopes which that cleanup opened. The children of a
-collection or a reduction are asked by its join, as before (E.5).
+collection or a reduction are asked by its join (E.5), or here where the invoker handles an offer above that
+join (ADR-041 J.3).
 
 The frame waits for settlement like a join (`WaitReason::Scope`). The scope reaches `Exited`;
 afterwards `fork:`, `join` and the other control operations signal `ScopeStateError`, and owner

@@ -1585,17 +1585,34 @@ impl Interpreter {
         self.ledger.close_scope(scope);
     }
 
-    /// A failure that nobody has handled unwinds from the top of the stack, and the frame at
-    /// `boundary` is the innermost boundary that it meets. If that is a task scope's, the scope's body
-    /// fails, and the cancellation of its unfinished children is requested here, before the first
-    /// cleanup of the body: one may wait for a child to end. The scopes around it are not asked yet,
-    /// for a handler between may take the `ScopeFailure` (§10.8; E.6). Asked again before each of
-    /// the body's cleanups, which changes nothing.
-    pub(crate) fn cancel_failing_body(&self, process: &Process, boundary: usize) {
-        if let FrameKind::Native(NativeKind::ScopeExit { scope, .. }) =
-            process.frames[boundary].kind
-        {
-            self.cancel_structured(scope, CancelSource::Body { cancelled: false });
+    /// A failure that nobody has handled unwinds from the top of the stack and ends the body of the
+    /// first task scope that it leaves. The cancellation of the scope's unfinished children is
+    /// requested here, before the first cleanup of the body: one may wait for a child to end. The
+    /// scopes around it are not asked yet, for a handler between may take the `ScopeFailure` (§10.8;
+    /// E.6). A collection or a reduction on the way, whose offer the handler that fails has handled, is
+    /// left for certain, and its exit asks its children, so they are asked here too (§19.12.9; J.3).
+    /// Asked again before each of the body's cleanups, which changes nothing.
+    pub(crate) fn cancel_failing_body(&self, process: &Process) {
+        for frame in process.frames.iter().rev() {
+            match frame.kind {
+                FrameKind::Native(NativeKind::ScopeExit {
+                    scope,
+                    phase: ScopePhase::Body,
+                }) => {
+                    self.cancel_structured(scope, CancelSource::Body { cancelled: false });
+                    return;
+                }
+                FrameKind::Native(NativeKind::StructuredJoin {
+                    scope,
+                    delivery: JoinDelivery::Operation,
+                    ..
+                }) => {
+                    self.cancel_structured(scope, CancelSource::Scope);
+                }
+                // What leaves a transaction is another signal, outside it (§18.2).
+                _ if frame.marker == Marker::AbortBoundary => return,
+                _ => {}
+            }
         }
     }
 
@@ -1603,14 +1620,22 @@ impl Interpreter {
     /// those whose exit frame lies at or above `floor`, which is 0 but for a cancellation that ends
     /// one cleanup only (§8.4). Nobody can stop it, so the unfinished children of all of them are
     /// asked to end where it begins (§8.6, §10.8), and a cleanup of an inner body may wait for the
-    /// children of an outer one. A scope that a cleanup opens later is not concerned (§8.4), and the
-    /// children of a collection or a reduction are its join's to ask (E.5, J.3).
+    /// children of an outer one. So are those of a collection or a reduction, if the cancellation is
+    /// accepted while its invoker handles an offer (§19.12.9; J.3); while the invoker waits, the
+    /// join asks them (E.5). A scope that a cleanup opens later is not concerned (§8.4).
     pub(crate) fn cancel_bodies_above(&self, process: &Process, floor: usize) {
         for frame in process.frames.get(floor..).into_iter().flatten() {
-            if let FrameKind::Native(NativeKind::ScopeExit {
-                scope,
-                phase: ScopePhase::Body,
-            }) = frame.kind
+            if let FrameKind::Native(
+                NativeKind::ScopeExit {
+                    scope,
+                    phase: ScopePhase::Body,
+                }
+                | NativeKind::StructuredJoin {
+                    scope,
+                    delivery: JoinDelivery::Operation,
+                    ..
+                },
+            ) = frame.kind
             {
                 self.cancel_structured(scope, CancelSource::Body { cancelled: true });
             }

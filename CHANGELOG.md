@@ -542,9 +542,17 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
   changes for a program:** such a block finds its child cancelled where it found its result. Read `child
   outcome`, which tells how the child ended. A `join` in it delivers the cancellation, so that the rest of the
   block does not run, also where every child has finished or none was forked. **What to write:** `ensure: [
-  [ scope join ] ensure: [ self close ] ]`. And the cleanup blocks of the owner and of its children may run at
-  the same time, where the children's came after the owner's: if both write to one collection, give each its
-  own, or use an actor or a transaction.
+  [ scope join ] ensure: [ self close ] ]`. `child value` signals `NoResult`; if nothing handles it, the owner
+  ends as failed where it ended as cancelled. A fork into the scope that is ending no longer runs: the block
+  opens a scope of its own. A block that waits for a child's work by a flag or a queue, and not through the
+  child, waits for ever if the child was cancelled before that point: wait for the child itself, `child
+  outcome`. And the cleanup blocks of the owner and of its children may run at the same time, where the
+  children's came after the owner's: if both write to one collection, give each its own, or use an actor or a
+  transaction.
+- **So can a cleanup block in the handler of a collection's restart offer** (§8.6, §11.9.8, §19.12.9; ADR-041 J.3).
+  Where the invoker of `parallelCollectSupervised:` or of a supervised reduction is cancelled in that handler,
+  or fails there and nobody handles it, the other callbacks are cancelled before the handler's cleanup blocks
+  run. They were cancelled afterwards, and a block that waited for one of them stood still.
 - **Under `--level0` and `--level0=broad` a process that waits no longer waits for itself** (§26.3;
   ADR-022's amendment of H.3). While a send ran ahead on a helper, its process could come to a cell or
   an object that a transaction had lent, and waited for it. If the send was to signal, and the handler

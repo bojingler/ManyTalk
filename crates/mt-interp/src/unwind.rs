@@ -307,12 +307,12 @@ impl Interpreter {
             return Step::Continue;
         }
         if let Some(i) = cleanup {
-            // §10.8 (ADR-018 E.6): a failure ends the body of the scope whose boundary it meets first,
-            // and that one's children are asked to end before the body's cleanups run.
-            if let Some(boundary) = boundary
+            // §10.8 (ADR-018 E.6): a failure ends the body of the scope that it leaves first, and that
+            // one's children are asked to end before the body's cleanups run.
+            if boundary.is_some()
                 && matches!(pending, Pending::Terminate(Termination::Unhandled(_)))
             {
-                self.cancel_failing_body(process, boundary);
+                self.cancel_failing_body(process);
             }
             let location = process.arm_cleanup(i, pending, self.nil, context::NAMED_SLOTS);
             let block = match self.read_location(heap, process, location) {

@@ -93,6 +93,56 @@ ConformanceOfferEndingTest >> leaveWhileAnotherAsks: aSymbol logs: logs [
 ]
 
 { #category : #fixtures }
+ConformanceOfferEndingTest class >> run: anOperation telling: flags [
+	"A supervised operation of two invocations. The first asks once the other has begun, which runs until it is
+	cancelled. It sets the first flag as it begins and the second as it has ended."
+	| plan |
+	plan := CapturePlan supervised.
+	anOperation == #reduction ifTrue: [ ^ #(1 2 3)
+		parallelReduceFixed: [ :left :right | self askIf: left = 0 telling: flags ] initial: 0 under: plan ].
+	anOperation == #transfers ifTrue: [
+		^ #(0 1) parallelCollectTransfer: [ :each | self askIf: each = 0 telling: flags ] under: plan ].
+	^ #(0 1) parallelCollect: [ :each | self askIf: each = 0 telling: flags ] under: plan
+]
+
+{ #category : #fixtures }
+ConformanceOfferEndingTest class >> askIf: aBoolean telling: flags [
+	aBoolean ifTrue: [
+		self waitForFlag: (flags at: 1).
+		^ [ Error signal: 'asking' ] withRestart: #skip offering: #() do: [ 0 ] ].
+	^ [ (flags at: 1) at: 1 put: 1. self spinUntilCancelled ] ensure: [ (flags at: 2) at: 1 put: 1 ]
+]
+
+{ #category : #fixtures }
+ConformanceOfferEndingTest class >> sees: aFlag [
+	"Whether aFlag is set within many turns. A request that was not made shows as false and not as a wait for
+	ever."
+	1 to: 20000 do: [ :turn |
+		(aFlag at: 1) = 0 ifFalse: [ ^ true ].
+		Processor yield ].
+	^ false
+]
+
+{ #category : #fixtures }
+ConformanceOfferEndingTest class >> end: aWay inTheHandlerOf: anOperation log: aLog started: aFlag [
+	"In the body of a scope with a running child, the invoker of a supervised operation handles the offer of
+	one invocation, and there it is cancelled or signals what nobody handles. aLog gets whether the handler's
+	cleanup block sees the other invocation end, and the child."
+	^ TaskScope run: [ :scope | | invocation child |
+		invocation := { SharedStorage size: 1 initial: 0. SharedStorage size: 1 initial: 0 } asReadOnlyCopy.
+		child := { SharedStorage size: 1 initial: 0. SharedStorage size: 1 initial: 0 } asReadOnlyCopy.
+		scope fork: [ self askIf: false telling: child ].
+		self waitForFlag: (child at: 1).
+		[ self run: anOperation telling: invocation ] on: RestartOffered do: [ :offered |
+			[ aFlag at: 1 put: 1.
+			aWay == #error ifTrue: [ ZeroDivide signal ].
+			aWay == #noError ifTrue: [ TestFailure new signal ].
+			self spinUntilCancelled ] ensure: [
+				self logEntry: (self sees: (invocation at: 2)) in: aLog.
+				self logEntry: (self sees: (child at: 2)) in: aLog ] ] ]
+]
+
+{ #category : #fixtures }
 ConformanceOfferEndingTest >> threeLogs [
 	^ { self newLog. self newLog. self newLog } asReadOnlyCopy
 ]
@@ -541,6 +591,30 @@ ConformanceOfferEndingTest >> testAnotherOfferInACleanupBlockReplacesTheTransfer
 	self assert: #abandoned equals: failure failures first lapsedOffer disposition.
 	self assertSettled: logs since: before.
 	self assert: #(#asked #inner #outer) asArray equals: (self entriesOf: (logs at: 2))
+]
+
+{ #category : #'tests - leaving a collection' }
+ConformanceOfferEndingTest >> testWhatEndsTheInvokerInItsHandlerCancelsTheOtherInvocations [
+	"§8.6, §11.9.8 ('enclosing cancellation is accepted'), §19.12.9 ('Unfinished invocations are cancelled'): a
+	cancellation that the invoker accepts in the handler of an offer, and a failure there that nobody handles,
+	leave the operation and the body around it for certain. Both are asked before the handler's cleanup
+	blocks run, which may wait for an invocation, or for a child of the scope."
+	#(#collection #reduction #transfers) do: [ :operation |
+		{ #cancelled -> nil. #error -> #ZeroDivide. #noError -> #TestFailure } do: [ :row |
+			| log started owner outcome |
+			log := self newLog.
+			started := self newFlag.
+			owner := Task execute: [
+				ConformanceOfferEndingTest end: row key inTheHandlerOf: operation log: log started: started ].
+			self class waitForFlag: started.
+			row key == #cancelled ifTrue: [ owner cancel ].
+			outcome := owner observation awaitOutcome.
+			self assert: #(true true) asArray equals: (self entriesOf: log).
+			row key == #cancelled
+				ifTrue: [ self assert: outcome isCancelled ]
+				ifFalse: [
+					self assert: #ScopeFailure equals: outcome failureDescription className.
+					self assert: row value equals: outcome failureDescription causes first className ] ] ]
 ]
 
 { #category : #'tests - closing' }

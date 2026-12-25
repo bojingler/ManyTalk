@@ -1070,9 +1070,12 @@ ConformanceScopeTest class >> waitInACleanup: aWay log: aLog started: aFlag [
 	Then the block waits for the inner child to end, or joins one of the scopes, and the log gets how the
 	child ended, and before what settle:in:childEnding:by:log: logs. #childFails: the inner child ends by a
 	failure. A block that finds its children not cancelled does not wait, for that would be for ever."
-	TaskScope run: [ :outer | | outerEnded |
+	TaskScope run: [ :outer | | outerBegan outerEnded |
+		outerBegan := SharedStorage size: 1 initial: 0.
 		outerEnded := SharedStorage size: 1 initial: 0.
-		outer fork: [ [ self spinUntilCancelled ] ensure: [ outerEnded at: 1 put: 1 ] ].
+		outer fork: [
+			[ outerBegan at: 1 put: 1. self spinUntilCancelled ] ensure: [ outerEnded at: 1 put: 1 ] ].
+		self waitForFlag: outerBegan.
 		TaskScope run: [ :inner | | began ended child |
 			began := SharedStorage size: 1 initial: 0.
 			ended := SharedStorage size: 1 initial: 0.
