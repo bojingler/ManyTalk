@@ -26,8 +26,8 @@ Slice WS-T1.3 adds the effect gate (ADR-019 H.1-H.3: a primitive of each categor
 transactional variant refused before effect whatever its state, a parallel collection naming its
 staging, diagnostics and the process's own state running; another process's name, priority and
 termination refused — an explicit lease return is ConformanceLeaseReturnTest's —), the boundary's rule for exceptions (L.1: a Warning or Notification no
-handler inside accepts stays inside, one an inner handler forwards with outer, pass or signal
-crosses as a non-resumable reconstruction, a forwarded Notification subclass without a schema
+handler inside accepts stays inside, signalled for the first time or again, one an inner handler forwards
+with outer or pass crosses as a non-resumable reconstruction, a forwarded Notification subclass without a schema
 crosses as a TransactionFailure that answers nil unhandled, a failed assertion and a skip cross
 as themselves, a hold at
 #atomicAbortIntercepted precedes the in-scope unwinding), deferred effects (H.4: afterCommit:
@@ -623,10 +623,11 @@ TransactionTest >> testAWarningInsideStaysInside [
 TransactionTest >> testANotificationInsideStaysInsideAndAForwardedOneCrosses [
 	"§18.1 as revised (ADR-019 L.1): a Notification no handler inside accepts answers nil and the
 	transaction commits, the handler outside never running; one an inner handler forwards with
-	outer, pass or signal crosses, aborting the transaction — an owned write and a var cell back
+	outer or pass crosses, aborting the transaction — an owned write and a var cell back
 	at their entry values — and the handler outside receives a fresh Notification with the
-	text, which cannot be resumed; unhandled outside, the forwarded one answers nil from atomic:."
-	| var cell owned outside stayed answers |
+	text, which cannot be resumed; unhandled outside, the forwarded one answers nil from atomic:.
+	One the inner handler signals again with signal is a new signal inside: it stays."
+	| var cell owned outside var stayed answers |
 	cell := 0.
 	owned := Array with: #entry.
 	outside := OrderedCollection new.
@@ -635,7 +636,7 @@ TransactionTest >> testANotificationInsideStaysInsideAndAForwardedOneCrosses [
 	self assert: stayed isNil.
 	self assert: 1 equals: cell.
 	self assert: outside isEmpty.
-	answers := { [ :n | n outer ]. [ :n | n pass ]. [ :n | n signal ] } collect: [ :forward |
+	answers := { [ :n | n outer ]. [ :n | n pass ] } collect: [ :forward |
 		cell := 0.
 		[ Transaction atomic: [
 				cell := 1.
@@ -646,7 +647,13 @@ TransactionTest >> testANotificationInsideStaysInsideAndAForwardedOneCrosses [
 				[ n resume: 5. #resumed ] on: TransactionBoundaryError do: [ :b | b return: #refused ] } ] ].
 	answers do: [ :each |
 		self assert: { Notification. 'forwarded'. 0. #entry. #refused } equals: each ].
-	self assert: (Transaction atomic: [ [ Notification signal: 'unhandled' ] on: Notification do: [ :n | n pass ] ]) isNil
+	self assert: (Transaction atomic: [ [ Notification signal: 'unhandled' ] on: Notification do: [ :n | n pass ] ]) isNil.
+	stayed := [ Transaction atomic: [
+			cell := 2.
+			[ Notification signal: 'again' ] on: Notification do: [ :n | { n signal. #goesOn } ] ] ]
+		on: Notification do: [ :n | n return: #outside ].
+	self assert: { nil. #goesOn } equals: stayed.
+	self assert: 2 equals: cell
 ]
 
 { #category : #tests }

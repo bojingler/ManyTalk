@@ -261,6 +261,20 @@ pub enum Pending {
     Terminate(Termination),
 }
 
+/// The operation that began a handler search (§5.5.5). `signal` searches from its signal point and
+/// forwards nothing; `outer` and `pass` forward the exception that a running handler handles, and
+/// search below that handler. An abort boundary tells them apart by this (§18.1).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SearchBy {
+    /// `signal`: a new signal, whether or not the exception was signalled before.
+    Signal,
+    /// `outer` of a resumable exception: a signal of its own.
+    Outer,
+    /// `pass`, and `outer` of an exception that cannot be resumed: the exception's signal stays the
+    /// one below.
+    Pass,
+}
+
 /// The state of a native continuation frame.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum NativeKind {
@@ -272,8 +286,8 @@ pub enum NativeKind {
         exception: Oop,
         /// Frames at or above this index are not searched.
         cursor: u32,
-        /// Whether `pass` searches: the exception's signal stays the one below (§5.5.5).
-        pass: bool,
+        /// What began the search.
+        begun_by: SearchBy,
     },
     /// The runtime continuation above the signal context while a handler block runs; a normal
     /// return of the handler block becomes `exceptionReturn` of its value, a resumption makes

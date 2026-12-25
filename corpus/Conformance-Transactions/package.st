@@ -16,7 +16,9 @@ ConformanceTransferredBlockTest the blocks that such a handler's operation or a 
 out (F-34.3-393, F-34.3-394, F-34.3-396, F-34.3-397), with one method of BlockClosure as its fixture;
 ConformanceAnsweredTransactionTest the plan of a transaction and of a flattened atomic: (F-34.3-723, F-34.3-726
 to F-34.3-729) and what outer meets on its way out, §18.5 (F-34.3-400 to F-34.3-403), with the signal
-ConformanceResumableSignal, which offers #resume; ConformanceTransactionEffectTest the
+ConformanceResumableSignal, which offers #resume; ConformanceResignalTest a Warning or Notification that
+a handler signals again with signal, which stays in the transaction (§18.1, F-34.3-829), with the fixtures
+ConformanceAnsweringWarning and ConformanceSelectingBlock; ConformanceTransactionEffectTest the
 rejection of observations of terminal
 producers (F-34.3-111). ConformanceTransactionCase is the shared harness, ConformanceTransactionalPair
 and ConformanceCleanupFailure its fixtures.

@@ -802,7 +802,9 @@ itself, because its body is the default action.
   activation of `signal`, `outer` or `pass` whose search found no handler and which runs the default
   action. Both come after the others, so no tag byte moves. The marker stays 2 bytes.
 - **`NativeKind::HandlerSearch` and `HandlerRun`** gain the flag `pass`: the search was begun by
-  `pass`, which signals nothing (§5.5.5). `NativeKind` stays 48 bytes.
+  `pass`, which signals nothing (§5.5.5). `NativeKind` stays 48 bytes. *Since 2026-12-25* the search
+  names what began it, `begun_by: SearchBy` (`Signal`, `Outer`, `Pass`), in the place of its flag: at an
+  abort boundary `outer` forwards and `signal` does not (§18.1; ADR-019 L.1). The size stays.
 - **`Pending::Resume`** names the frame of the signal (`signal`), a handler's or a default action's,
   where it named the handler's (`run`). **`Pending::Restart { frame, arguments }`** is new: the
   transfer to an establishing activation. `Pending` stays 32 bytes.

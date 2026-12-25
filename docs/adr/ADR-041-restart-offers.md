@@ -57,9 +57,9 @@ offer, the lapse. It is called at three places:
   `Warning`, a `Notification` and a plain `Exception` answer from it, and an application may
   override it. So the offer point is where the default action gives up (question 2). At an abort
   boundary no default action runs, today as before.
-- **What stays inside a transaction reaches no offer point there**: an unforwarded `Warning` or
-  `Notification` (`stays_inside_attempt`, §18.1). The same test decides at a flattened block
-  (question 4).
+- **What stays inside a transaction reaches no offer point there**: a `Warning` or `Notification` that
+  `signal` signals, for the first time or again (`stays_inside_attempt`, §18.1). The same test decides
+  at a flattened block (question 4).
 - **Which signal.** The offer point is that of `signal_of(e)` (ADR-040 B). The block has one only if
   that signal's frame lies above the block's base. A `pass` from inside of a signal raised outside
   therefore has none, and an `outer` has one (§18.5, F-34.3-400 to F-34.3-403). The base is the
@@ -841,7 +841,8 @@ administrator as proposed wording, and the text stays as it is until they decide
 4. **§19.12.6, a `Warning` or `Notification` that leaves a flattened block governed by a plan.** Its
    handler search goes on in the enclosing transaction, which §19.12.4 calls an offer point; the
    same section says that one whose default action continues reaches none. *Settled:* the second:
-   the plan is not asked, as at an abort boundary (§18.1). A forwarded one is asked in both places.
+   the plan is not asked, as at an abort boundary (§18.1). One that `pass` or `outer` forwards is asked
+   in both places; one that a handler signals again with `signal` in neither.
 5. **§19.12.3, more restarts than the limit.** *Settled:* what the description does not
    list is not on offer, for a plan either. The limit is 32, innermost first, and the cut is marked.
 6. **§19.12.12, the error of a supervised transfer producer with a foreign receiver.** The text

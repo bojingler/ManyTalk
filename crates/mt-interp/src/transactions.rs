@@ -97,11 +97,11 @@
 //!   execution's state for another receiver — `processName`, `processPriority`,
 //!   `processIsTerminated` — refuse such a receiver in their `fun_in_attempt` arms.
 //! - **The boundary's rule for exceptions** (L.1; §18.1 as revised, decision D33): the handler
-//!   search ends at the boundary for a `Warning` or `Notification` that no handler inside is
-//!   handling (`Interpreter::stays_inside_attempt`) — its default action runs at the signal
-//!   point inside the attempt —, and every other exception, a forwarded `Warning` or
-//!   `Notification` included, crosses, arriving at `#atomicAbortIntercepted` before the in-scope
-//!   unwinding (`Interpreter::abort_intercepted`).
+//!   search ends at the boundary for a `Warning` or `Notification` that `signal` signals, for the
+//!   first time or again (`Interpreter::stays_inside_attempt`) — its default action runs at the
+//!   signal point inside the attempt —, and every other exception, a `Warning` or `Notification`
+//!   that `pass` or `outer` forwards included, crosses, arriving at `#atomicAbortIntercepted`
+//!   before the in-scope unwinding (`Interpreter::abort_intercepted`).
 //! - **Deferred effects** (H.4; §30.3): `Transaction afterCommit:` registers a block in the
 //!   attempt's record ([`prim_after_commit_in_attempt`]); the commit moves the registrations
 //!   onto the boundary frame's operand stack, and after `#atomicCommitted` the frame's
@@ -283,8 +283,8 @@ use mt_process::attempt::{ChunkRanges, EntryCheckpoint, Labels, UndoEntry, Undon
 use mt_process::family::{MemberOutcome, SlotView, TxFamily};
 use mt_process::{
     AtomicPhase, Attempt, ChildPhase, ExitTransfer, Failed, FaultCompletion, FrameKind, FrameRef,
-    Layer, Marker, MemberMode, NativeKind, NestedPhase, Pending, Process, RetryWait, Termination,
-    WaitReason,
+    Layer, Marker, MemberMode, NativeKind, NestedPhase, Pending, Process, RetryWait, SearchBy,
+    Termination, WaitReason,
 };
 
 use crate::primitives::{PrimCall, PrimResult};
@@ -2859,63 +2859,76 @@ impl Interpreter {
         false
     }
 
-    /// L.1's rule at the abort boundary (§18.1 as revised on 2026-10-20, decision D33; WS-T1.3):
-    /// whether `exception`, whose handler search inside the attempt reached the boundary frame at
-    /// `boundary` with no handler inside accepting it, stays inside the attempt. It does when it
-    /// is a `Warning` or a `Notification` — an instance of either or of a subclass, by the class
-    /// test, since the boundary runs no application method — that no handler inside the attempt
-    /// is handling: its search then ends there unhandled and its default action runs at the
-    /// signal point, inside the attempt, in the attempt's mode, the transaction going on. One a
-    /// handler inside forwards — `pass`, `outer` (which `pass` reaches) or `signal` of the
-    /// exception it handles — still has its handler activation above the boundary
-    /// (`Process::find_handler`), and crosses; so does every other exception. A new exception
-    /// signalled inside a handler block has no activation of its own and is treated like any
-    /// other exception signalled inside the attempt; one whose active handler lies below the
-    /// boundary (an attempt entered in a handler block) and that is signalled anew with `signal` is
-    /// not forwarded either. `pass` and `outer` of that one do not come here: they cross (§18.5).
-    /// What crossed a layer in this way was forwarded by a handler of the attempt, whose search
-    /// goes on in it with the reconstruction (`NativeKind::Forwarded`): that one crosses too.
-    /// The abort of an `atomicNested:` block takes the forwarding handler's activation with it, and
-    /// its reconstruction is still the forwarded exception for the attempt around it: it crosses
-    /// that one's boundary too ([`signalled_by_an_abort`](Self::signalled_by_an_abort)).
+    /// L.1's rule at the abort boundary (§18.1): whether `exception`, whose handler search at the
+    /// frame `search` reached the boundary frame at `boundary` with no handler inside accepting it,
+    /// stays inside the attempt. It does when it is a `Warning` or a `Notification` — an instance
+    /// of either or of a subclass, by the class test, since the boundary runs no application
+    /// method — and `signal` began the search: its default action then runs at the signal point,
+    /// inside the attempt, in the attempt's mode, the transaction going on.
+    ///
+    /// How the search was begun decides, and not which handlers are running. `signal` forwards
+    /// nothing, whoever sends it: a handler of the attempt to the exception that it handles, one
+    /// established beyond the boundary, a selection predicate, a cleanup block. `pass` and `outer`
+    /// forward: with them a handler inside takes the exception out, as every other exception goes
+    /// out. (A handler beyond the boundary that forwards from inside does not come here,
+    /// `Interpreter::step_handler_search`; §18.5.)
+    ///
+    /// One `signal` is no signal of the program: the one by which the abort of an `atomicNested:`
+    /// block delivers the reconstruction of what a handler had forwarded out of the block. That
+    /// handler is a handler of the attempt around it as well, so its exception crosses this
+    /// boundary too ([`delivers_a_crossing`](Self::delivers_a_crossing)).
+    ///
+    /// The same test decides at the answer plan of a flattened block, whose activation is then
+    /// `boundary`: what stays inside is not asked for (§19.12.4).
     pub(crate) fn stays_inside_attempt(
         &self,
         heap: &Heap,
         process: &Process,
         exception: Oop,
+        search: usize,
         boundary: usize,
     ) -> bool {
-        if !(self.is_kind_of_global(heap, exception, "Warning")
-            || self.is_kind_of_global(heap, exception, "Notification"))
-        {
-            return false;
-        }
-        let crossed_a_layer = |frame: &mt_process::Frame| {
-            matches!(frame.kind, FrameKind::Native(NativeKind::Forwarded { exception: crossed, .. })
-                if crossed == exception)
-        };
-        let forwarded = process.frames[boundary..].iter().any(crossed_a_layer)
-            || process
-                .find_handler(exception)
-                .and_then(|activation| process.live_index(activation.handler))
-                .is_some_and(|handler| handler > boundary);
-        !forwarded && !self.signalled_by_an_abort(process, exception, boundary)
+        let signalled = matches!(
+            process.frames[search].kind,
+            FrameKind::Native(NativeKind::HandlerSearch {
+                begun_by: SearchBy::Signal,
+                ..
+            })
+        );
+        signalled
+            && (self.is_kind_of_global(heap, exception, "Warning")
+                || self.is_kind_of_global(heap, exception, "Notification"))
+            && !self.delivers_a_crossing(process, exception, search, boundary)
     }
 
-    /// Whether the abort of a nested attempt above the boundary frame at `boundary` signalled
-    /// `exception`, its reconstruction, at the `atomicNested:` send, and that signal still runs:
-    /// the exception is recorded as reconstructed at an abort boundary, and its `signal` stands on
-    /// the continuation [`signal_existing`](Self::signal_existing) pushed. The same exception
-    /// signalled again by the program stands on the program's own frame, unless it is signalled
-    /// again while that first signal still runs (by a handler's selection predicate, say).
-    fn signalled_by_an_abort(&self, process: &Process, exception: Oop, boundary: usize) -> bool {
-        self.non_resumable_kind(exception) == Some(NonResumable::Boundary)
-            && process.frames[boundary + 1..].windows(2).any(|pair| {
-                matches!(
-                    pair[0].kind,
-                    FrameKind::Native(NativeKind::AfterFault(FaultCompletion::PushValue))
-                ) && pair[1].receiver == exception
-            })
+    /// Whether the search at the frame `search` is that of the `signal` which delivers `exception`,
+    /// a reconstruction, at the `atomicNested:` send above the boundary frame at `boundary` whose
+    /// block it left: the first search for it above the continuation that the delivery pushed. That
+    /// is [`NativeKind::Forwarded`] where a handler of the attempt had entered the block and
+    /// forwarded the exception out of it, and [`signal_existing`](Self::signal_existing)'s
+    /// `AfterFault` where the handler lay in the block; the abort's record of the reconstruction
+    /// tells the latter from every other exception that is signalled so.
+    ///
+    /// Who receives the reconstruction and signals it again begins another search, while the first
+    /// is still on the stack or after it: a signal of the attempt.
+    fn delivers_a_crossing(
+        &self,
+        process: &Process,
+        exception: Oop,
+        search: usize,
+        boundary: usize,
+    ) -> bool {
+        (boundary + 1..search).any(|below| {
+            let delivery = match process.frames[below].kind {
+                FrameKind::Native(NativeKind::Forwarded { exception: of, .. }) => of == exception,
+                FrameKind::Native(NativeKind::AfterFault(FaultCompletion::PushValue)) => {
+                    process.frames[below + 1].receiver == exception
+                        && self.non_resumable_kind(exception) == Some(NonResumable::Boundary)
+                }
+                _ => false,
+            };
+            delivery && !process.searched_between(below, search, exception)
+        })
     }
 
     /// The arrival at `#atomicAbortIntercepted` (ADR-019 P, L.1; WS-T1.3): an exception crossing

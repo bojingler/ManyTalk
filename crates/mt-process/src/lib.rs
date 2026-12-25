@@ -139,7 +139,7 @@ pub use attempt::{
 pub use frame::{
     AtomicPhase, ChildPhase, ExitTransfer, Failed, FaultCompletion, Frame, FrameKind, FrameRef,
     FrameStack, JoinDelivery, Level0Phase, Marker, NativeKind, NestedPhase, OfferPhase, Pending,
-    ReExecuteWait, RuleScope, ScopePhase, TempLocation, Termination,
+    ReExecuteWait, RuleScope, ScopePhase, SearchBy, TempLocation, Termination,
 };
 pub use level0::{DropCause, LEVEL0_SLOTS, Level0Issue, Level0Ref, Level0State, Level0Table};
 pub use mt_authority::PendingKey;
@@ -1364,27 +1364,39 @@ impl Process {
     /// `pass` pushed, which signals nothing. None while it is not signalled in this process, or
     /// when its signal has ended with an exit ([`live_frames_below`](Self::live_frames_below)).
     pub fn signal_of(&self, exception: Oop) -> Option<usize> {
-        self.live_frames_below(self.frames.len()).find(|&index| {
-            let frame = &self.frames[index];
-            match frame.kind {
-                FrameKind::Native(
-                    NativeKind::HandlerSearch {
-                        exception: of,
-                        pass,
-                        ..
-                    }
-                    | NativeKind::HandlerRun {
-                        exception: of,
-                        pass,
-                        ..
-                    },
-                ) => of == exception && !pass,
-                _ => {
-                    frame.marker == Marker::DefaultAction { pass: false }
-                        && frame.receiver == exception
-                }
-            }
-        })
+        self.live_frames_below(self.frames.len())
+            .find(|&index| self.signal_frame(index, exception) == Some(false))
+    }
+
+    /// Whether the frame `index` is a signal frame of `exception` (ADR-040 B) — a search for its
+    /// handler, a handler of it or its default action —, and then whether `pass` pushed it.
+    fn signal_frame(&self, index: usize, exception: Oop) -> Option<bool> {
+        let frame = &self.frames[index];
+        let (of, pass) = match (frame.kind, frame.marker) {
+            (
+                FrameKind::Native(NativeKind::HandlerSearch {
+                    exception,
+                    begun_by,
+                    ..
+                }),
+                _,
+            ) => (exception, begun_by == SearchBy::Pass),
+            (
+                FrameKind::Native(NativeKind::HandlerRun {
+                    exception, pass, ..
+                }),
+                _,
+            ) => (exception, pass),
+            (_, Marker::DefaultAction { pass }) => (frame.receiver, pass),
+            _ => return None,
+        };
+        (of == exception).then_some(pass)
+    }
+
+    /// Whether a signal frame of `exception` lies between the frames `low` and `high`: the search at
+    /// `high` is then not the first since `low`.
+    pub fn searched_between(&self, low: usize, high: usize, exception: Oop) -> bool {
+        (low + 1..high).any(|index| self.signal_frame(index, exception).is_some())
     }
 
     /// The frame of the signal that the running handler of the `on:do:` frame `handler` handles.
@@ -2081,29 +2093,33 @@ mod tests {
         let bottom = marked_frames(&mut p, &[Marker::Handler { active: true }]);
         let handler = p.frame_ref(bottom);
         let e = int(5);
-        let search = |p: &mut Process, exception, pass| {
+        let search = |p: &mut Process, exception, begun_by| {
             let kind = NativeKind::HandlerSearch {
                 exception,
                 cursor: 0,
-                pass,
+                begun_by,
             };
             p.push_native_fresh(kind, Marker::None, exception);
             p.frames.len() - 1
         };
         assert_eq!(p.signal_of(e), None);
-        let first = search(&mut p, e, false);
+        let first = search(&mut p, e, SearchBy::Signal);
         p.frames[first].kind = FrameKind::Native(NativeKind::HandlerRun {
             exception: e,
             handler,
             pass: false,
         });
-        let other = search(&mut p, int(6), false);
+        let other = search(&mut p, int(6), SearchBy::Signal);
         assert_eq!(
             (p.signal_of(e), p.signal_of(int(6))),
             (Some(first), Some(other))
         );
-        search(&mut p, e, true);
+        assert!(!p.searched_between(first, other, e));
+        assert!(p.searched_between(bottom, other, e));
+        let passing = search(&mut p, e, SearchBy::Pass);
         assert_eq!(p.signal_of(e), Some(first), "pass signals nothing");
+        assert!(p.searched_between(first, passing + 1, e), "but it searches");
+        assert!(!p.searched_between(first, passing, e));
         assert_eq!(p.signal_handled_by(handler), None);
         p.push_handler(HandlerActivation {
             exception: e,
@@ -2111,7 +2127,7 @@ mod tests {
             run: p.frame_ref(first),
         });
         assert_eq!(p.signal_handled_by(handler), Some(first));
-        let outer = search(&mut p, e, false);
+        let outer = search(&mut p, e, SearchBy::Outer);
         assert_eq!(p.signal_of(e), Some(outer));
         p.drop_frames_above(outer - 1);
         assert_eq!(p.signal_of(e), Some(first), "the earlier signal again");

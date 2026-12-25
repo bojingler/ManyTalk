@@ -29,13 +29,6 @@ ConformanceHandlerTransferTest class >> handled [
 	^ Handled
 ]
 
-{ #category : #fixtures }
-ConformanceHandlerTransferTest >> forward: anException with: aSymbol [
-	aSymbol == #pass ifTrue: [ ^ anException pass ].
-	aSymbol == #outer ifTrue: [ ^ anException outer ].
-	^ anException signal
-]
-
 { #category : #tests }
 ConformanceHandlerTransferTest >> testReturnInsideATransactionAbandonsIt [
 	<conforms: 'F-34.3-390'>
@@ -385,7 +378,7 @@ ConformanceHandlerTransferTest >> testRestartsForAWarningThatAChildForwarded [
 	"§18.1, §18.5, §5.5.8: a handler in the child forwards the Warning. A handler outside the transaction
 	finds the restart there and no other. One in the transaction, around the child, finds that of the
 	transaction as well: with it the transaction goes on, and with the one outside it is abandoned."
-	#(#pass #outer #signal) do: [ :operation |
+	#(#pass #outer) do: [ :operation |
 		#(#(#inside #inside #parent) #(#inside #outside #entry) #(#outside #outside #entry)) do: [ :row | | pair answer choose |
 			pair := self pair.
 			choose := [ :place :w |
@@ -410,8 +403,8 @@ ConformanceHandlerTransferTest >> testRestartsForAWarningThatAChildForwarded [
 				do: [ :w | choose value: #outside value: w ].
 			self assert: (row at: 2) equals: answer.
 			self assert: { row at: 3. #entry } equals: { pair left. pair right } ] ].
-	self assert: 6 equals: (self arrivalsAt: #(#inside #outside) asArray printString asSymbol).
-	self assert: 3 equals: (self arrivalsAt: #(#outside) asArray printString asSymbol)
+	self assert: 4 equals: (self arrivalsAt: #(#inside #outside) asArray printString asSymbol).
+	self assert: 2 equals: (self arrivalsAt: #(#outside) asArray printString asSymbol)
 ]
 
 { #category : #tests }
@@ -420,7 +413,7 @@ ConformanceHandlerTransferTest >> testAPlanWithoutAnAnswerLetsAForwardedWarningG
 	govern the child, the transaction or both name a restart that nobody offers."
 	| plan |
 	plan := AnswerPlan onEveryExceptionChoose: #nobodyOffersIt with: #().
-	#(#pass #outer #signal) do: [ :operation |
+	#(#pass #outer) do: [ :operation |
 		#(#(true false) #(false true) #(true true)) do: [ :governed | | pair child body answer |
 			pair := self pair.
 			child := [

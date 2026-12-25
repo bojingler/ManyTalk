@@ -23,8 +23,9 @@ transaction: the rollback restores every owner-only and shared location it wrote
 allocations, and restores its dynamic bindings, process-local state, allocation domain and process
 name; the handlers outside then receive a fresh reconstruction — a typed instance of the original
 class, as its escape schema declares, or a TransactionFailure — that cannot be resumed (§18.1–18.3,
-§19). A Warning or a Notification stays inside unless a handler there forwards it with pass, outer
-or signal (§18.1 as revised on 2026-10-20).
+§19). A Warning or a Notification stays inside unless a handler there forwards it with pass or outer.
+signal forwards nothing: a handler that sends it to the warning it handles goes on with the value of the
+default action, and the transaction can commit (§18.1).
 
 A handler that enters a transaction. A handler completes outside the transactions that it has
 entered: return:, retry, retryUsing: and resume: of the exception it handles, sent inside the
@@ -229,7 +230,8 @@ Transaction class >> atomicNested: aBlock [
 	process-local state and its allocation domain — and reaches the enclosing transaction's
 	handlers as a fresh reconstruction of its class (or a TransactionFailure), signalled at this
 	send: they may recover and commit, and resuming it signals TransactionBoundaryError (§18.3).
-	A Warning or Notification no handler inside forwards stays inside, as at atomic:'s boundary.
+	A Warning or Notification that no handler inside forwards with pass or outer stays inside, as at
+	atomic:'s boundary.
 	A cancellation discards the block's writes and goes on outward. A conflict retries the whole
 	enclosing transaction. Outside a transaction, as atomic: in every respect.
 

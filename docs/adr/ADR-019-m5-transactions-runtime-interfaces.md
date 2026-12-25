@@ -1457,31 +1457,42 @@ to a concurrent writer costs a recomputation, which the cache's contract allows.
 **L.1 Interception (§18.1–18.2 as revised on 2026-10-20; hook 3's remainder).** Inside an attempt
 `step_handler_search` ends the in-scope search at the abort boundary (its break at
 `Marker::AbortBoundary`, `unwind.rs`). What happens there is §18.1's rule, which the administrator's
-decision on open question 9 added to the Foundation (roadmap D33):
+decision on open question 9 added to the Foundation (roadmap D33) and their decision of 2026-12-25 on
+`signal` amended:
 
 - **A `Warning` or `Notification` stays inside unless forwarded.** The search reaches the marker
   for an instance of `Warning`, `Notification` or a subclass — a class test like
   `Interpreter::is_error`'s, since the boundary runs no application method, `isResumable`
-  included —, and no handler inside the attempt is handling that exception. Then the search ends
-  there unhandled, as at the bottom of any search (`native_fail_into_body`): `defaultAction` runs
+  included —, and `signal` began it. Then the search ends there unhandled, as at the bottom of any search (`native_fail_into_body`): `defaultAction` runs
   at the signal point, inside the attempt and in the `InAttempt` mode. A `Warning` prints through
   the `Transcript`, which defers to the commit (H.4), and `signal` answers nil; a `Notification`
   answers nil; the transaction goes on, and no outside handler, predicate or `ensure:` block runs.
 - **Forwarded, it crosses.** A handler inside the attempt forwards the exception it handles by
-  sending it `pass`, `outer` (which `pass` reaches) or `signal`. The search then continues from the
-  handler's `on:do:` frame, or from the top of the stack for `signal`, and when it reaches the
-  marker with no further inside handler accepting, the exception still has its handler activation
-  above the boundary: `Process::find_handler` answers one whose handler frame lies above the
-  marker. That is the test, and the boundary begins the final abort as for an `Error` below. A new
-  exception signalled inside a handler block is not forwarded: it is treated like any other
-  exception signalled inside the attempt, so a handler that reports a warning and carries on does
-  not abort its transaction. *Amended after 0.9.2:* the abort of an `atomicNested:` block takes the
-  forwarding handler's activation with it, and its reconstruction crossed no further boundary: the
-  enclosing transaction ran the default action and committed without the layer's part. A handler in
-  a layer is within the enclosing transaction (§18.1), so the reconstruction a layer's abort signals
-  is a forwarded exception there. The test is the record of the boundary (L.5) and the abort's own
-  continuation (`AfterFault`) under the running `signal` (`Interpreter::signalled_by_an_abort`); the
-  same exception signalled again by the program, once that signal has ended, is not forwarded.
+  sending it `pass` or `outer`. The search then continues from the handler's `on:do:` frame, and when
+  it reaches the marker with no further inside handler accepting, the boundary begins the final abort
+  as for an `Error` below. A new exception signalled inside a handler block is not forwarded: it is
+  treated like any other exception signalled inside the attempt, so a handler that reports a warning
+  and carries on does not abort its transaction.
+- **`signal` forwards nothing** (*amended for 0.10.0*, §18.1 as revised on 2026-12-25). A handler that
+  sends `signal` to the exception it handles begins a new signal of the transaction. When no other
+  handler inside takes a `Warning` or `Notification` signalled so, its default action runs at that
+  expression, the handler goes on with the value, and the transaction can commit. It was a third way to
+  forward, for a handler established inside the attempt alone; for one established beyond the boundary
+  that had entered the transaction it was none. Every other exception crosses, signalled again or not.
+
+  So the test is how the search was begun, and not whether a handler of the exception is running above
+  the marker: `NativeKind::HandlerSearch` records it (`SearchBy`: `Signal`, `Outer`, `Pass`), and
+  `Interpreter::stays_inside_attempt` reads it. Where in the handler the signal is sent makes no
+  difference: twice in a row, in a cleanup block, or by the predicate of another handler that the
+  search asks. The test also decides at a flattened block with an answer plan, which is asked for what
+  `pass` or `outer` forwards and not for what stays inside (ADR-041, question 4).
+- **What crosses a layer goes on crossing** (*amended after 0.9.2*). A handler in an `atomicNested:`
+  block is within the enclosing transaction too (§18.1), so what it forwards out of the block crosses the
+  transaction's boundary as well when no handler between takes it. The layer's abort delivers the
+  reconstruction with a `signal` of its own, which no program sent. `Interpreter::delivers_a_crossing`
+  tells that one: it is the first search for the reconstruction above the continuation that the delivery
+  pushed, `Forwarded`, or `AfterFault` with the boundary's record (L.5). A handler of the transaction that
+  receives the reconstruction and signals it again begins another search, which stays inside.
 - **Every other exception crosses.** An `Error`, SUnit's `TestFailure` and `TestSkipped`, a plain
   `Exception` — any exception but a `Warning` or `Notification` — that no in-scope handler accepted
   is intercepted before any handler-selection predicate of the receiving domain runs (§18.2: "when
@@ -1761,7 +1772,7 @@ interleaving row names its orders, one test method each.
 | F-34.3-198 | shared-memory | interleaving `otherWriterBeforeAbort` | T2 | an attempt reads and writes a cell and holds; another process writes the cell; the attempt aborts: the other value stands. Lexical leg: a child's snapshot of a `var` cell, written by the child, is untouched by the parent's abort |
 | R-17.2-01 | rollback-coverage | interleaving `retryRestartsFromZero` | T1 | §17.2's example: every forced retry starts from 0, success leaves 1, a final abort 0 |
 | F-34.3-229 | attempts | sunit | T1 | inside `Transaction atomic:` a `Warning` and a `Notification` that no inner handler accepts: the transaction continues and commits, `signal` answers nil, the warning's text appears on the `Transcript` at the commit and not at all after a forced abort, and the outer `on: Warning do:` and `on: Notification do:` never run; a new `Warning` signalled inside an inner `on: ZeroDivide do:` block also stays inside |
-| F-34.3-230 | attempts | sunit | T1 (with X1) | an inner `on: Warning do:` forwards with `pass`, `outer` and `signal` in turn: each aborts the transaction (owned and shared writes back at their entry values), the outer `on: Warning do:` receives a fresh `Warning` with the message text, resuming it signals `TransactionBoundaryError`, and `retry` in the outer handler runs a new transaction that commits |
+| F-34.3-230 | attempts | sunit | T1 (with X1) | an inner `on: Warning do:` forwards with `pass` and `outer` in turn (until 0.10.0 with `signal` too, L.1): each aborts the transaction (owned and shared writes back at their entry values), the outer `on: Warning do:` receives a fresh `Warning` with the message text, resuming it signals `TransactionBoundaryError`, and `retry` in the outer handler runs a new transaction that commits |
 
 **Conformance-SharedAccess** (new, 9):
 

@@ -29,15 +29,16 @@ document order between F-34.3-066 and F-34.3-067, and no other row moved. The re
 F-34.3-201: F-34.3-231 to F-34.3-233, stage 1, in `ValueEqualityTest`.
 
 The revision of 2026-12-24 marks every bullet of §34.3 with its class (B, F or I, with the feature
-or the path that an F or I test belongs to), divides the section under headings, and adds 595
-bullets: F-34.3-234 to F-34.3-827, in document order, and F-34.3-828 after F-34.3-681. It also
-adds 29 examples to §33.6 (E-33.6-31 to E-33.6-59) and two rows to §27.6.10 (X-27.6.10-09 and
-X-27.6.10-10). It withdraws F-34.3-194, "nested parallel collections inside a transaction", for
-F-34.3-380 to F-34.3-385. Eight rows have a new wording and keep their identifiers; `REWORDED` in `tools/spec_matrix.py` holds each with its new
-text. Three of these rows lost their leg on a transaction's retry to an implementation-path row:
-F-34.3-014 to F-34.3-234, F-34.3-135 to F-34.3-626 and F-34.3-155 to F-34.3-627. Two rows, one of the
-eight among them, now ask for an extension that ManyTalk does not provide, so that their tests show
-less than the rows say. The tests stay and show a seeded row each:
+or the path that an F or I test belongs to), divides the section under headings, and adds 596
+bullets: F-34.3-234 to F-34.3-827, in document order, F-34.3-828 after F-34.3-681, and, since
+2026-12-25, F-34.3-829 after F-34.3-230. It also adds 29 examples to §33.6 (E-33.6-31 to E-33.6-59)
+and two rows to §27.6.10 (X-27.6.10-09 and X-27.6.10-10). It withdraws F-34.3-194, "nested parallel
+collections inside a transaction", for F-34.3-380 to F-34.3-385. Ten rows have a new wording and
+keep their identifiers; `REWORDED` in `tools/spec_matrix.py` holds each with its new text. Three of
+these rows lost their leg on a transaction's retry to an implementation-path row: F-34.3-014 to
+F-34.3-234, F-34.3-135 to F-34.3-626 and F-34.3-155 to F-34.3-627. Two rows, one of the ten among
+them, now ask for an extension that ManyTalk does not provide, so that their tests show less than
+the rows say. The tests stay and show a seeded row each:
 
 - F-34.3-198 (another process writes a captured cell between snapshot and abort) needs live shared
   lexical bindings; the test over a shared cell is R-17.2-02's;

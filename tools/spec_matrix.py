@@ -404,6 +404,8 @@ REWORDED = {
                   "cleanup block, being delivered as the observer’s own cancellation",
     "F-34.3-216": "a waiting shared-storage write suspended by an ordinary read-only borrow proceeding, revalidated, "
                   "once the borrow returns, waiting writes to the same slot proceeding in the order they began waiting",
+    "F-34.3-230": "a `Warning` forwarded with `pass` or `outer` by a handler within a transaction aborting the "
+                  "transaction and reaching an outside handler as a non-resumable reconstruction",
     "F-34.3-688": "a cancellation request recorded while a cleanup block of a transaction attempt runs, the attempt "
                   "then being discarded: the request delivered at the first cancellation point that the new attempt "
                   "reaches outside a cleanup block, or before the new attempt begins",

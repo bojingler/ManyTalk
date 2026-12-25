@@ -349,11 +349,12 @@ NestedTransactionTest >> testAnExceptionForwardedInALayerCrossesTheTransactionTo
 	Notification it forwards that no further handler there accepts crosses that transaction's
 	boundary as well, whatever the number of layers: nothing is committed and the handler outside
 	receives it, or the default action runs outside. The discard of the layer used to end the
-	forwarding, and the transaction committed without the layer's part."
+	forwarding, and the transaction committed without the layer's part. signal forwards nothing: the
+	signal in a layer has its default action there, and all the layers' writes are committed."
 	| cell |
 	cell := SharedStorage size: 2 initial: 0.
 	{ Warning. Notification } do: [ :class |
-		{ [ :e | e pass ]. [ :e | e outer ]. [ :e | e signal ] } do: [ :forward |
+		{ [ :e | e pass ]. [ :e | e outer ] } do: [ :forward |
 			0 to: 3 do: [ :layers | | answer |
 				answer := [ Transaction atomic: [
 					cell at: 1 put: 1.
@@ -363,14 +364,24 @@ NestedTransactionTest >> testAnExceptionForwardedInALayerCrossesTheTransactionTo
 		cell at: 1 put: 1.
 		self forward: [ :e | e pass ] class: Notification layers: 1 in: cell.
 		#committed ]) isNil.
-	self assert: 0 equals: (cell at: 1)
+	self assert: 0 equals: (cell at: 1).
+	0 to: 3 do: [ :layers | | answer |
+		cell at: 2 put: 0.
+		answer := [ Transaction atomic: [
+			cell at: 1 put: 1.
+			self forward: [ :e | { e signal. #goesOn } ] class: Notification layers: layers in: cell ] ]
+				on: Notification
+				do: [ :e | e return: #outside ].
+		self assert: { nil. #goesOn } equals: answer.
+		self assert: { 1. 2 } equals: { cell at: 1. cell at: 2 } ]
 ]
 
 { #category : #'tests - discard' }
 NestedTransactionTest >> testAForwardedExceptionTakenBetweenKeepsTheTransaction [
 	"The enclosing transaction's own handler takes what a layer forwards, and the transaction
-	commits without the layer's part. The same exception signalled again by the program is
-	forwarded by nobody: its default action runs inside, and the transaction commits."
+	commits without the layer's part. The same exception signalled again by the program, in that
+	handler or after it, is forwarded by nobody: its default action runs inside, and the transaction
+	commits."
 	| cell answer |
 	cell := SharedStorage size: 2 initial: 0.
 	answer := Transaction atomic: [ | var kept |
@@ -378,7 +389,7 @@ NestedTransactionTest >> testAForwardedExceptionTakenBetweenKeepsTheTransaction 
 		cell at: 1 put: 1.
 		[ self forward: [ :e | e pass ] class: Notification layers: 2 in: cell ]
 			on: Notification
-			do: [ :e | kept := e. e return: nil ].
+			do: [ :e | kept := e. e signal. e return: nil ].
 		{ kept class. kept signal } ].
 	self assert: { Notification. nil } equals: answer.
 	self assert: { 1. 0 } equals: { cell at: 1. cell at: 2 }

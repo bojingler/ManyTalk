@@ -162,6 +162,14 @@ ConformanceTransactionCase >> run: aBlock in: aSymbol [
 		ifFalse: [ Transaction atomic: aBlock ]
 ]
 
+{ #category : #fixtures }
+ConformanceTransactionCase >> forward: anException with: aSymbol [
+	"Hand anException, which a running handler handles, on with pass or outer, or signal it again."
+	aSymbol == #pass ifTrue: [ ^ anException pass ].
+	aSymbol == #outer ifTrue: [ ^ anException outer ].
+	^ anException signal
+]
+
 { #category : #faults }
 ConformanceTransactionCase >> refusalOf: aBlock [
 	"The class name of the error aBlock signals, and whether anything had unwound when it did: the

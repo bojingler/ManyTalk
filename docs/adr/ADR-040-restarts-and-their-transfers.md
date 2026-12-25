@@ -94,8 +94,8 @@ A **signal frame** of exception *e* is one of:
 - the activation of the body that runs when no handler accepted, stamped `Marker::DefaultAction`,
   whose receiver is *e*.
 
-Each says whether it was pushed by `pass`: a flag in the two native kinds, the marker's payload byte
-in the third. The new primitive `exceptionPass` pushes a search that carries it.
+Each says whether it was pushed by `pass`: a flag in `HandlerRun`, `SearchBy::Pass` in `HandlerSearch`
+(which also tells `outer` from `signal`, ADR-019 L.1), the marker's payload byte in the third. The new primitive `exceptionPass` pushes a search that carries it.
 
 > The signal of an exception is its innermost live signal frame that is not a `pass`.
 
@@ -310,7 +310,7 @@ receiving label and answers the final operands or the refusal. The body is `mt-t
 exception.
 
 `mt-process` gains `Marker::Restart`, `Marker::DefaultAction { pass }`, `Pending::Restart` and the
-flag `pass` in `HandlerSearch` and `HandlerRun`. The object header, the bytecode (version 2), the
+flag `pass` in `HandlerSearch` (since 2026-12-25 `begun_by: SearchBy`) and `HandlerRun`. The object header, the bytecode (version 2), the
 image format and the runtime layout do not change through this decision.
 
 ## Stages

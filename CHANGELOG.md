@@ -174,6 +174,22 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
   It counts in the literal's radix, so `2r1e4096` is 2 to the power of 4096. A Float literal and a
   computed number have no such limit: in place of `1e20000` write `10 raisedTo: 20000`. A method with
   such a literal in an image that exists runs on, but can't be compiled again.
+- **A `Warning` or `Notification` that a handler signals again with `signal` stays in its transaction**
+  (§18.1, §5.5.5; F-34.3-829; ADR-019 L.1). `signal` is a new signal and forwards nothing. If no other
+  handler in the transaction takes the exception, its default action runs at that expression, a
+  `Warning` printing its text, and the handler goes on with the value.
+
+  ```smalltalk
+  Transaction atomic: [
+      ledger post: entry.
+      [ self checkStock ] on: Warning do: [ :low | self note: low. low signal ] ]
+  ```
+
+  Until 0.9.3 the `low signal` aborted the transaction, and a handler outside received the warning. Now the
+  transaction commits: **what was discarded before is kept.** `atomicNested:` does the same for its block. A
+  handler outside the transaction that entered it, and signalled its warning again there, always had the new
+  behaviour. **What to write instead** where the transaction is to be given up: `low pass`, or `low outer`.
+  Every other exception leaves the transaction as before, signalled again or not.
 - **A cancellation may end a transaction between two of its attempts** (§8.4; F-34.3-688). The text
   spoke of the new attempt alone. ManyTalk does as before: a request that was made while a cleanup block
   of the discarded attempt ran is delivered once that attempt is undone, and no further attempt begins.
@@ -237,8 +253,8 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
 - **The Foundation Specification and the Companion of 2026-12-24.** No section is renumbered and no
   conformance ID changes its meaning. §34.3 gives each required test a class: observable by any
   program (B), of an optional feature (F), or of an implementation path that test instrumentation
-  forces (I). The conformance matrix gains 630 rows, 944 in all: 595 tests of §34.3, 29 examples of
-  §33.6, two exhaustion rows of §27.6.10 and four hand-selected ones. 409 of the new rows are to be
+  forces (I). The conformance matrix gains 631 rows, 945 in all: 596 tests of §34.3, 29 examples of
+  §33.6, two exhaustion rows of §27.6.10 and four hand-selected ones. 410 of the new rows are to be
   shown before the next release; 19 of them have a test already.
 - **ManyTalk no longer claims full conformance.** The new text requires what ManyTalk does not meet
   yet, finalizers, transfer arguments of messages and a layout change that reaches existing instances

@@ -537,11 +537,11 @@ allocation. A reservation is armed only when it is delivered.
 
 ### Crossing the abort boundary
 
-**Which exceptions cross** (Foundation §18.1 as revised by D33). The handler search decides at the
-boundary marker by class tests and the handler bookkeeping alone: a `Warning` or `Notification`
-with no handler activation above the boundary stays inside, unless the abort of an `atomicNested:`
-block just signalled it, which its handler had forwarded; anything else crosses through
-`#atomicAbortIntercepted`.
+**Which exceptions cross** (Foundation §18.1). The handler search decides at the
+boundary marker by class tests and by what began the search (`SearchBy`): a `Warning` or
+`Notification` that `signal` signals, for the first time or again, stays inside, unless that `signal`
+is the one by which the abort of an `atomicNested:` block delivers what its handler had forwarded;
+anything else crosses through `#atomicAbortIntercepted`, what `pass` or `outer` forwards included.
 
 The export is three pieces (ADR-019 L.3–L.7; WS-X1.1):
 
