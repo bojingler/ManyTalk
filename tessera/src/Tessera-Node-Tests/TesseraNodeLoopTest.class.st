@@ -271,7 +271,7 @@ TesseraNodeLoopTest >> nodeMain: anId [
 
 { #category : #tests }
 TesseraNodeLoopTest >> testAVoterThatStopsSaysWhy [
-	"A node whose voter's store is damaged runs on and answers nobody (§2.1, §7.3): it says so, once, with the store's reason."
+	"A node whose voter's store is damaged runs on and answers nobody (§2.1, §7.3): it says so, once, with the store's reason. The wait does not sleep: the loops that setUp started have I/O pending, and on a virtual clock no sleep ends while that is so (sleepsInRealTime)."
 	| disk loop told deadline |
 	disk := TesseraMemoryDisk empty.
 	TesseraFileStore node: 1 disk: disk quota: 1000000.
@@ -288,7 +288,7 @@ TesseraNodeLoopTest >> testAVoterThatStopsSaysWhy [
 	loop telling: [ :each | (each at: 2) = #stopped ifTrue: [ told add: each ] ].
 	loop start.
 	deadline := SystemClock monotonicMillis + 5000.
-	[ told isEmpty and: [ SystemClock monotonicMillis < deadline ] ] whileTrue: [ loop pass. SystemClock sleepMillis: 1 ].
+	[ told isEmpty and: [ SystemClock monotonicMillis < deadline ] ] whileTrue: [ loop pass ].
 	3 timesRepeat: [ loop pass ].
 	loop stop.
 	self assert: told size equals: 1.
