@@ -897,6 +897,16 @@ impl<'vm> Executor<'vm> {
                 .put_aside(id, || precedence.pauses_ordered().alone())
     }
 
+    /// Whether the driver `id` of `scope` starts another position after the run of one. That process
+    /// may have ended fatally and have been reported while a transaction began to run alone
+    /// (§16.8.2), so the worker looks as at a pick; the transaction's own drivers go on.
+    fn starts_another(&self, id: Pid, scope: ScopeIdx) -> bool {
+        self.sched.run_on(self.worker);
+        let precedence = self.interp.authority.precedence();
+        !precedence.pauses_ordered().alone()
+            || precedence.is_family(id, self.family_at((None, Some(scope))))
+    }
+
     /// Nothing was left to pick while a pause or a debt stands (§16.8.2): with no other worker
     /// running anything either, the transaction that has the token waits for somebody, or the
     /// processes that are owed steps cannot run; whether that changed anything. Before a deadlock is
@@ -919,8 +929,9 @@ impl<'vm> Executor<'vm> {
     }
 
     /// `process` has run `steps` while a pause or a debt stands (§16.8.2): a process of the
-    /// transaction that has the token spends them of its pause, any other pays the debt. Whether the
-    /// process's run ends here, since a transaction runs alone and it is none of its family.
+    /// transaction that has the token spends them of its pause, after the pause they pay the debt.
+    /// Whether the process's run ends here, since a transaction runs alone and it is none of its
+    /// family.
     #[cold]
     #[inline(never)]
     fn account(&self, process: &Process, steps: u64) -> bool {
@@ -950,11 +961,20 @@ impl<'vm> Executor<'vm> {
             {
                 self.sched.wake(next);
             }
-            if let Some(ended) = precedence.end_of(pid, self.family_of(&process)) {
-                self.interp.pause_ended(ended);
-            }
+            self.end_pause_of(pid, &process);
         }
         let _ = self.sched.park(pid, process, reason);
+    }
+
+    /// `process` is about to wait for somebody outside its family: the pause ends if its transaction
+    /// has the token.
+    fn end_pause_of(&self, pid: Pid, process: &Process) {
+        let precedence = self.interp.authority.precedence();
+        if !precedence.pauses().none()
+            && let Some(ended) = precedence.end_of(pid, self.family_of(process))
+        {
+            self.interp.pause_ended(ended);
+        }
     }
 
     /// [`run_one`](Self::run_one)'s decision and the run it leads to.
@@ -1706,7 +1726,7 @@ impl<'vm> Executor<'vm> {
         let takes_authority = self.interp.takes_authority(self.heap, scope);
         let mut anchor = Process::new(0, Oop::NULL, mt_authority::AuthorityContext::unbound(0));
         let started = if parallel {
-            self.run_claimed(&mut anchor, scope, &claimed[..n], takes_authority)
+            self.run_claimed(id, &mut anchor, scope, &claimed[..n], takes_authority)
         } else {
             self.interp
                 .materialise_claimed(
@@ -1794,7 +1814,7 @@ impl<'vm> Executor<'vm> {
                 Step::Parked(_) | Step::Done(_) | Step::Terminated(_) | Step::Error(_)
             );
             self.end_run(pid, process, step);
-            if !goes_on {
+            if !goes_on || !self.starts_another(id, scope) {
                 break;
             }
         }
@@ -1811,10 +1831,12 @@ impl<'vm> Executor<'vm> {
     /// scheduled process — requeued, or parked in its slot — and the positions still claimed
     /// are materialised at once as processes runnable on this worker, where thieves may take
     /// them (G.1): no claimed position waits behind an invocation that waits or spins (§27.4).
+    /// So are they when a transaction runs alone by now ([`starts_another`](Self::starts_another)).
     /// Answers the steps run; a fault settles the rest of the claim cancelled
     /// (`Interpreter::materialise_claimed`).
     fn run_claimed(
         &mut self,
+        id: Pid,
         anchor: &mut Process,
         scope: mt_core::ScopeIdx,
         claimed: &[u32],
@@ -1849,7 +1871,7 @@ impl<'vm> Executor<'vm> {
             ran += process.steps.saturating_sub(before);
             let settled = matches!(step, Step::Done(_) | Step::Terminated(_) | Step::Error(_));
             self.end_run(pid, process, step);
-            if !settled {
+            if !settled || !self.starts_another(id, scope) {
                 self.interp.materialise_claimed(
                     self.heap,
                     anchor,
@@ -1881,10 +1903,22 @@ impl<'vm> Executor<'vm> {
         if let Step::Error(error) = raw
             && !process.hosted
         {
+            // §16.8.2: the report waits for its reader, who may be held back.
+            self.end_pause_of(pid, &process);
             let report = self.fatal_report(&process, &error);
             self.interp.in_host(self.heap, &mut process, |host| {
                 host.report_unhandled(&report);
             });
+        }
+        // §16.8.2: a transaction may have begun to run alone during the report. The settlement is not
+        // set aside: the process's creator and its siblings learn of its end now (§10.5). It can
+        // discard one attempt of the transaction, whose next one waits for this run. After a second
+        // report, those further down, the worker may count as away again: no version may change
+        // from there on.
+        self.sched.run_on(self.worker);
+        let precedence = self.interp.authority.precedence();
+        if precedence.pauses_ordered().alone() {
+            precedence.fatal_end();
         }
         self.interp
             .end_attempt_at_settlement(self.heap, &mut process);

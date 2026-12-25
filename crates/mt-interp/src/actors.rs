@@ -1552,7 +1552,8 @@ pub fn prim_spawn(
     let started = interp.start_init_turn(heap, process, aid, queued);
     let control = interp.scratch.pop().expect("pushed above");
     started?;
-    Ok(PrimResult::Return(control))
+    // A turn that could not start was reported through the host.
+    Ok(interp.answer_after_a_call(process, call, control))
 }
 
 /// `ActorReference >> privateSend: aSymbol arguments: anArray kind: aKind` and
@@ -2251,7 +2252,9 @@ pub fn prim_close(
     if let Some(out) = interp.runtime_checkpoint(heap, process, call, "actorClosed", true) {
         return out;
     }
-    Ok(PrimResult::Return(call.receiver(process)))
+    // A discarded message may have been reported through the host.
+    let answer = call.receiver(process);
+    Ok(interp.answer_after_a_call(process, call, answer))
 }
 
 /// `ActorReference >> state`, `ActorControl >> state`: the lifecycle Symbol.

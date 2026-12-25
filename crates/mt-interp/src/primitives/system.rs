@@ -768,7 +768,8 @@ pub fn transcript_write(
     interp.in_host(heap, process, |host| {
         host.transcript_write(&bytes);
     });
-    Ok(PrimResult::Return(call.receiver(process)))
+    let answer = call.receiver(process);
+    Ok(interp.answer_after_a_call(process, call, answer))
 }
 
 /// `TranscriptStream >> flush`.
@@ -779,7 +780,8 @@ pub fn transcript_flush(
     call: &PrimCall,
 ) -> Out {
     interp.in_host(heap, process, |host| host.transcript_flush());
-    Ok(PrimResult::Return(call.receiver(process)))
+    let answer = call.receiver(process);
+    Ok(interp.answer_after_a_call(process, call, answer))
 }
 
 /// Runs `f` with the host taken out of the interpreter so that both the process and the
@@ -1108,7 +1110,8 @@ pub fn host_operation(
         })
     };
     Ok(match result {
-        Ok(v) => PrimResult::Return(v),
+        Ok(v) => interp.answer_after_a_call(process, call, v),
+        // The method's body begins with a push, after which the loop looks for a requested yield.
         Err(_) => PrimResult::Fail,
     })
 }

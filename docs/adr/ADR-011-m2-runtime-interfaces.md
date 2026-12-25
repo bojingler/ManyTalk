@@ -4962,8 +4962,10 @@ scheduler.
 - **A worker's published word** (`WorkerRun::turn`): it runs something, or nothing, or it is *away*,
   in a call of the host that may wait in the operating system. The pick sets it before it asks whether
   a transaction runs alone, and the transaction asks for the words after it has changed the state, so
-  one of the two sees the other. It is not the word of the diagnostics and is never answered to a
-  program.
+  one of the two sees the other. A worker whose call returns beside a transaction that runs alone
+  stays away until its run ends, but counts as running for what goes on in that run: the settlement of
+  a process that ended fatally, and a driver's look before its next position (`Scheduler::run_on`). It
+  is not the word of the diagnostics and is never answered to a program.
 - **Entries set aside** (`Scheduler::put_aside`, `take_back`): while a transaction runs alone, a pick
   that is not of its family leaves the queues and stays `#runnable`. The end of the pause queues all
   of them again, in the order they were picked.

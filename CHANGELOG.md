@@ -536,11 +536,15 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
   a ByteBuffer eight bytes at a time, and every change of code counts as one. So a transaction whose own
   data nobody touched could be discarded again and again, for as long as another process wrote a
   neighbouring byte or installed methods. So could one that lends a storage on more than once while
-  others keep writing it. Now at most 32 attempts are lost that way, and one more for
-  each doubling of the block's length beyond 65 536 steps. After 16 the transaction holds back whoever
-  causes it, for a moment, and everybody else goes on; after 32 it runs alone. A process held back shows
-  the wait kind `#precedence` in `RuntimeDiagnostics processes`. A transaction that others really
-  interfere with has no such promise (§16.8.4), as before.
+  others keep writing it. Now at most 32 attempts are lost that way, one more for each doubling of the
+  block's length beyond 65 536 steps, and a few more that a program can count
+  (`docs/architecture/transactions.md`, "The bound on discards"). After 16 the transaction holds back
+  whoever causes it, for a moment, and everybody else goes on; after 32 it runs alone. **While it runs
+  alone all other processes stand still.** If the pause was too short for its block, they go on for as
+  many steps, and the next pause is twice as long. So a block that computes for long is better split,
+  or its computation done before the transaction. A process held back shows the wait kind `#precedence`
+  in `RuntimeDiagnostics processes`. A transaction that others really interfere with has no such promise
+  (§16.8.4), as before.
 - **The holder of an allocation lease can signal an exception that a settled child left in the lease's
   storage** (§4.21.9; F-34.3-505). `signal` was refused with `BoundaryViolation`. Such an exception,
   and one that a process borrows exclusively, names no context: its `signalContext` is nil.

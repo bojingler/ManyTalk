@@ -5471,7 +5471,10 @@ none of these.
 - at most 32 attempts,
 - one more for each doubling from 2^16 steps up to the length of its body, its closed children
   included,
-- one more for each time it waited for another process while the others were paused for it.
+- one more for each time it waited for another process while the others were paused for it, or a child
+  of its own ended fatally then,
+- one more for each process that ended fatally beside it while it ran alone, out of memory say. That
+  is at most one for every other worker until the others go on.
 
 `docs/architecture/transactions.md` publishes it.
 
@@ -5509,7 +5512,8 @@ attempt discarded. A transaction that lends a storage on twice, beside processes
 it, lost every attempt that way, for as long as they went on. It accesses none of the cells itself
 and waits for nobody's grant, so nothing of §16.8.1's table has happened to it, and §16.8.2 holds.
 
-- Such a discard counts. It has no mark, so with the token it leads to stage 2.
+- Such a discard counts. It leaves no mark and does not lead to stage 2 by itself: an access that the
+  transaction does not pass goes once, and running alone would not spare it that.
 - *The holder of the token passes the ordinary accesses that began to wait after the transaction
   began*, in the plan of a lending and at a regrant in input order
   (`PendingRegistration::holds_back`). It lets one go first that waited before. So does a transaction
@@ -5518,9 +5522,12 @@ and waits for nobody's grant, so nothing of §16.8.1's table has happened to it,
 - *One clock.* The transaction began when its first attempt drew its id, which is its age (ADR-020
   A.1); a retry changes nothing. An access began to wait when its process registered for the
   footprint, and the registration notes the id that the next attempt would get
-  (`PendingRegistration::since`). It is kept when the access is issued again and waits on, for another
-  grant too, and it goes with the wait: a wait after a cancellation, and the next access of the same
-  process, are new ones.
+  (`PendingRegistration::since`). It lasts as long as the wait, whatever holds the access back when it
+  is issued again: another lending, a mark, or one after the other. A queued access that meets an
+  ordinary borrow is not registered during that, since the borrower must not wait for it, and registers
+  after it with its first moment (`AccessTicket::since`). A wait after a cancellation, and the next
+  access of the same process, are new ones. An access that meets a mark before any lending waits for
+  the end of one pause and passes the marks then; it is registered from its first lending on.
 - *It passes no older transaction*, not alone either. A lending that an older one holds back is
   discarded, and the transaction waits for it at its retry point as before.
 
@@ -5551,7 +5558,7 @@ its one change, which costs one discard more, and D's protocol alone decides wha
 | Who is held back | Where |
 |---|---|
 | an ordinary write to shared storage | `shared::plain_write` and `plain_write_unit`, the only two ways of the plain mode, before the orec is claimed |
-| a primitive that writes several elements of a shared object | before its first write, for its whole range |
+| a primitive that writes several slots of shared objects | before its first write, for all of them (`Interpreter::pass_for`) |
 | the commit of another transaction | after `#atomicBeforeCommit`, before the first lock |
 | a release of broader Level 0 | before the first lock; it answers a conflict, and the segment's writes run as ordinary code |
 | a change of code | the first line of the primitive, before the world stop |
@@ -5560,6 +5567,12 @@ its one change, which costs one discard more, and D's protocol alone decides wha
 Each waits before any effect, on `WaitReason::Precedence` (kind `#precedence`), a cancellation point,
 and is then issued again from its start. **Who was held back once passes the next time without a
 test.** One pause at most delays each write.
+
+*A mark never holds a primitive back between two of its writes.* Marks are set without a stop of the
+world, so one may be set after a primitive has looked for those that stand. It enters its pass all the
+same, whether a pause stands or not. Without that an append to a shared `StringBuilder` waited before
+its last count and then appended a second time. It is the only primitive that writes more than one
+shared location in ordinary code. Grants cannot come between: they are installed in a stop.
 
 *What could go round the test.* Compiled code stores in place only for a tag in the process's write
 set, which a shared region's tag never enters; every other store is the interpreter's or a primitive's.
@@ -5574,21 +5587,38 @@ foreign run is left, so nobody disturbs it from its start on.
 
 *The wait for that* is part of the pause for the others and not for the family. One instruction of
 another worker bounds it from below, a primitive over a large object say, and nothing bounds that.
-So the attempt has all the steps of its pause, however long the wait was, and the others are owed
-both. The wait has a limit of its own, as many steps as the pause. If it ends there, the others go
-on, and the next pause, wait and attempt, is twice as long, as after a discard; but no attempt was
-made, so the bound above does not count it. An instruction that ends is outlasted in the end.
+So the attempt has all the steps of its pause, however long the wait was, and both are owed. The wait
+has a limit of its own, as many steps as the pause. If it ends there, the others go on, and the next
+pause, wait and attempt, is twice as long, as after a discard; but no attempt was made, so the bound
+above does not count it. An instruction that ends is outlasted in the end.
 
 A worker in a call of the host may wait for as long as the operating system likes: for the reader of
 the command's output, or for a free thread of the service pool. Such a run counts as none
 (`Scheduler::go_away`, `progress::Away`). At the call's return the worker sets its word and then
 reads the state; the token's holder changes the state and then reads the words, all in one order, so
 one of the two sees the other. If a pause stands, the worker counts as away on and the process is set
-aside before its next instruction. It does not wait inside the call: a process of the transaction
-that ends fatally reports that before its attempt is undone, and would wait for its own pause. The
-guard lets go when the call panics. A stop of the world does not wait for output
+aside before its next instruction: the primitive's send ends the step with its answer in place
+(`Interpreter::answer_after_a_call`), and the unwinding of an exception that nobody handles begins with
+the next step after its report (`Process::unwind_next`). It does not wait inside the call: the executor
+alone can tell whether the caller is of the transaction's family. No code of an attempt calls the host.
+The guard lets go when the call panics. A stop of the world does not wait for output
 (`Interpreter::in_host`). *Not cured:* it still waits for a worker in one of the host's synchronous
 services, transaction or not.
+
+*A fatal end beside it.* The report of a fatal end is such a call too, and the process has nothing
+left to run. It is not set aside: its creator and its siblings learn of its end at once (§10.5). Its
+settlement returns grants, which changes versions, and can discard an attempt. That is
+
+- one discard at most: the worker counts as running from there on (`Scheduler::run_on`), and the next
+  attempt waits for the end of that run. It has a pause of its own, as long as this one
+  (`Precedence::excuses`), not what this one left of it: the body may fit into a whole pause only.
+  This rests on a premise. A second report inside a settlement, of a turn's end say, makes the worker
+  away again, and no version changes after it. A change that returns a grant there breaks the bound;
+- one process at most for each worker: its next pick sets aside what it finds, and a driver looks
+  before it starts another position (`Executor::starts_another`).
+
+*A fatal end of its own.* A process of the family that ends fatally ends the pause before the report:
+the report waits for its reader, who may be held back.
 
 **When a pause ends:**
 
@@ -5604,9 +5634,12 @@ services, transaction or not.
    (§§4.14.2, 16.9). The family's own waits, `#scope` and `#turn`, keep it. Behind them stands a
    member that runs, or one whose own wait has given the token back.
 
-The token and the marks go back with every end. Then the others are owed as many steps as the pause
-took, one quantum at least, before the next pause begins, whoever asks for it. Nothing is owed any
-more when none of them can run.
+The token and the marks go back with every end. Then as many steps are owed as the pause took, one
+quantum at least, before the next pause begins, whoever asks for it. Every process's steps count, and
+the scheduler serves all of them by turns, as without a pause (§27.2). The former holder's count too:
+beside a body of its that never ends, and with nobody else to run, a debt of the others alone would
+never be paid, and the next transaction would wait for the token for ever. Nothing is owed any more
+when nothing can run.
 
 *Whether anything can run* an idle worker asks before it ends a pause or cancels a debt
 (`Scheduler::nothing_can_run`). The queues and what the workers publish are not one observation: a
@@ -5619,6 +5652,16 @@ nothing that could run at the first reading has parked since, and what is on its
 shows in its slot. The pause or the debt that ends is the one that stood before the look; a second
 idle worker, late with its answer, ends nothing.
 
+*What lies between two pauses.* The debt, whoever has the second one. The only pauses without it are
+those that follow a discard by a fatal end (above), at once and in the same length. Each such end leaves
+its worker with nothing to run, so others are held back in one go for at most as many pauses as there
+are workers.
+
+*How long a pause may become.* Each discard that counts doubles it, from 16 on in the first stage and
+from 32 on in the second; one by a fatal end beside it does not count. Nothing caps it: a finite body
+that is longer than a cap would never have a whole pause, and §16.8.2 promises its completion. Steps
+are those of all processes of the family together, on whichever worker they run.
+
 **The family is never held back.** Members write into redo buffers and establish only
 transaction-local grants, so they reach none of the points above, and the commit of the token's holder
 passes. While it runs alone, the pick asks a process for its family and a driver for its operation's.
@@ -5628,7 +5671,8 @@ the transaction. Where the count reaches 16 or 32 that way, the outermost attemp
 that the transaction comes to its retry point. A member that runs again because of what its own
 transaction did before it does not count. That happens once to each: n members take at most 2n runs.
 
-**Alone, no cause is left.** Every site that discards an attempt:
+**Alone, no cause is left** but the fatal end of a process of others (above), which the bound counts.
+Every site that discards an attempt:
 
 | Site | Why not while the transaction runs alone |
 |---|---|
@@ -5675,7 +5719,8 @@ first pause, a cancellation of the one held back, two transactions that both ask
 `Level0ProgressTest` for speculative accesses (F-34.3-432). `TransactionPrecedenceWaitTest`: a
 storage lent once more while its transaction waits for the token, and a cancellation of that wait;
 who goes first where the token's holder lends a storage behind which somebody waits, an access that
-waited before, one beside two transactions that take the token by turns, and an older transaction.
-In `mt-interp` `tests/transactions.rs` the wait for another worker's long step, in `mt-sched` the
-look at whether anything can run, in `mt-authority` `precedence::tests`, in `mt-process` the
-classification of the waits.
+waited before, one beside two transactions that take the token by turns, an older transaction, and a
+write that a mark holds back behind a lending. In `mt-interp` `tests/transactions.rs` the wait for
+another worker's long step, a call of the host and what follows it, and a mark set in the middle of an
+append; in `mt-sched` the look at whether anything can run, in `mt-authority` `precedence::tests`, in
+`mt-process` the classification of the waits.

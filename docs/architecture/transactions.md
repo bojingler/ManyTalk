@@ -295,20 +295,25 @@ unit of a byte object, two locations on one stripe, any change of code, an orec 
 access of another process that waits for a storage the transaction lends more than once.
 **The published bound** (§16.8.2): when nothing that §16.8.1 lists happens to a transaction, at most 32
 of its attempts are discarded; one more for each doubling from 2^16 steps up to the length of its body
-with its closed children; and one more for each time it waited for another process during a pause.
+with its closed children; one more for each time it waited for another process during a pause, or a
+child of its own ended fatally then; and one more for each process that ended fatally beside it while
+it ran alone, out of memory say, which is at most one for every other worker until the others go on.
 
 1. **From 16 discards on** the transaction has the session's one token. Each cause of a further discard
    is marked, 8 at most. Whoever is about to change something marked waits before any effect
    (`#precedence`), passes when it is issued again, and so waits for one pause at most. An access that
    waits for a storage the transaction has lent goes before its next lending only if it began to
-   wait before the transaction's first attempt began. Everybody else goes on.
+   wait before the transaction's first attempt began, whatever holds it back in between. Everybody
+   else goes on.
 2. **From 32 on**, or when a cause has no mark or no place, workers run its processes alone. The
    attempt begins when no other run is left. It has all the steps of its pause, however long that
-   took; a pause that ends before is no attempt, and the next one is twice as long.
+   took; a pause that ends before is no attempt, and the next one is twice as long. A worker in a call
+   of the operating system counts as at rest. Its process is set aside when the call returns, before
+   its next instruction. A process that ends fatally settles at once.
 
 A pause ends with the transaction, with its steps (2^16, doubled with each further discard), or when a
-process of the family waits for anything but the family. The others are then owed as many steps before
-the next pause. A transaction asks for the token at its retry point, in no attempt, and the oldest one
+process of the family waits for anything but the family. Then as many steps must run, everybody's,
+before the next pause. A transaction asks for the token at its retry point, in no attempt, and the oldest one
 has it next. One that waits there for anything else, a borrow say, keeps nobody from it.
 
 While no pause stands, an ordinary write to shared storage, a commit that writes, a quantum's end and

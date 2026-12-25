@@ -298,6 +298,9 @@ pub struct AccessTicket {
     /// arrives there again before anything else, so that only the hold's release — never a wake
     /// meant for the queue — lets it go on.
     pub held: bool,
+    /// When the access began to wait, in the clock of the ages: its registrations' own moment
+    /// ([`PendingRegistration::since`]), whatever it waited for in between.
+    pub since: AttemptId,
     /// What the access has waited for since its last look: a transaction-local grant of another
     /// transaction (ADR-019 F.3), or, `false`, an ordinary grant. A ticket that waits for a
     /// transaction-local grant is registered as an ordinary waiter in the storage's pending count
@@ -578,6 +581,7 @@ impl AccessQueues {
         local: bool,
     ) -> (AccessWaitIdx, u64) {
         let slot = self.queue_for(storage);
+        let since = self.attempts.upcoming();
         let entry = &mut self.slots[slot];
         let queue = entry.queue.as_mut().expect("the slot's queue lives");
         let ticket = queue.next_ticket;
@@ -587,15 +591,19 @@ impl AccessQueues {
             pid,
             op,
             held: false,
+            since,
             local,
         });
         let index = AccessWaitIdx::new(slot as u32, entry.generation);
         if local {
-            self.register_count(
+            self.register(
                 PendingKey::Storage(storage),
                 &Coverage::SharedCells { storage },
-                pid,
-                PendingWaiter::Ordinary,
+                PendingRegistration {
+                    pid,
+                    waiter: PendingWaiter::Ordinary,
+                    since,
+                },
             );
         }
         (index, ticket)
@@ -621,13 +629,17 @@ impl AccessQueues {
             return None;
         }
         t.local = local;
-        let pid = t.pid;
+        let (pid, since) = (t.pid, t.since);
         let key = PendingKey::Storage(storage);
         if !local {
             return self.release_count(key, pid);
         }
-        let coverage = Coverage::SharedCells { storage };
-        self.register_count(key, &coverage, pid, PendingWaiter::Ordinary);
+        let registration = PendingRegistration {
+            pid,
+            waiter: PendingWaiter::Ordinary,
+            since,
+        };
+        self.register(key, &Coverage::SharedCells { storage }, registration);
         None
     }
 
@@ -648,9 +660,9 @@ impl AccessQueues {
             .and_then(|slot| self.slots[slot].queue.as_ref())
     }
 
-    /// Registers `pid` as `waiter` in the pending count of `key`, which covers `coverage` —
-    /// created when it has none (ADR-020 I.5). A process registered already keeps its
-    /// registration, its kind replaced. Answers the count's queue. May allocate: the
+    /// Registers `pid`, which begins to wait now, as `waiter` in the pending count of `key`, which
+    /// covers `coverage` — created when it has none (ADR-020 I.5). A process registered already
+    /// keeps its registration, its kind replaced. Answers the count's queue. May allocate: the
     /// registration is the waiting side's.
     pub fn register_count(
         &mut self,
@@ -659,18 +671,28 @@ impl AccessQueues {
         pid: Pid,
         waiter: PendingWaiter,
     ) -> AccessWaitIdx {
-        let slot = self.queue_for_key(QueueKey::Count(key));
         let since = self.attempts.upcoming();
+        self.register(key, coverage, PendingRegistration { pid, waiter, since })
+    }
+
+    /// [`register_count`](Self::register_count) for a process that began to wait at
+    /// `registration.since`.
+    fn register(
+        &mut self,
+        key: PendingKey,
+        coverage: &Coverage,
+        registration: PendingRegistration,
+    ) -> AccessWaitIdx {
+        let slot = self.queue_for_key(QueueKey::Count(key));
         let entry = &mut self.slots[slot];
         let queue = entry.queue.as_mut().expect("the slot's queue lives");
         if queue.coverage.is_none() {
             queue.coverage = Some(coverage.clone());
         }
-        match queue.registrations.iter_mut().find(|r| r.pid == pid) {
-            Some(registered) => registered.waiter = waiter,
-            None => queue
-                .registrations
-                .push(PendingRegistration { pid, waiter, since }),
+        let registrations = &mut queue.registrations;
+        match registrations.iter_mut().find(|r| r.pid == registration.pid) {
+            Some(registered) => registered.waiter = registration.waiter,
+            None => registrations.push(registration),
         }
         AccessWaitIdx::new(slot as u32, entry.generation)
     }
@@ -1507,6 +1529,29 @@ mod tests {
             tables.take_retry_waiters(moved_c).entries(),
             [(Pid(11), Access::Write)]
         );
+    }
+
+    #[test]
+    fn a_queued_access_keeps_the_moment_it_began_to_wait() {
+        // §4.16.6: the access waits for a lending, then for a borrow, during which it is not
+        // registered, and then for a lending again. A transaction that began after it does not pass
+        // it, with the token or without.
+        let mut t = AuthorityTables::new();
+        let storage = storage(1);
+        let key = PendingKey::Storage(storage);
+        for local in [true, false] {
+            let (queue, ticket) = t.enqueue_access(storage, Pid(10), Access::Write, local);
+            let later = t.access_queues.attempts.draw().expect("ids are left");
+            if local {
+                assert!(t.set_access_local(queue, ticket, false).is_some());
+            }
+            assert!(!t.access_queues.count_blocks(key, later, true));
+            assert!(t.set_access_local(queue, ticket, true).is_none());
+            for urgent in [false, true] {
+                assert!(t.access_queues.count_blocks(key, later, urgent));
+            }
+            let _ = t.leave_access_queue(queue, ticket);
+        }
     }
 
     #[test]

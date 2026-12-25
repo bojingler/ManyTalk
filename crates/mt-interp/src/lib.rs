@@ -201,6 +201,9 @@ pub mod placeholders;
 mod plans;
 pub mod primitives;
 mod progress;
+#[cfg(debug_assertions)]
+#[doc(hidden)]
+pub use progress::in_appends;
 pub mod retirement;
 pub mod rules;
 pub mod runtime;

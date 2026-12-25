@@ -4,14 +4,15 @@ runtime's own: the specification leaves the way open.
 
 The process named 'first' runs a transaction whose first 16 attempts a neighbour's writes discard.
 Attempt 17 has the token. It takes many steps and then waits for a borrow, so it gives the token
-back, and the others are owed as many steps. When the borrow returns, the process stands at its
-retry point and waits for its next pause, wait kind #precedence. Nobody else spins then, so what is
-owed is paid by the steps of the test alone, and it is far more than the few that the test needs for
-its next move: that the process waits, and what comes next, does not depend on time.
+back, and as many steps must run before the next pause. When the borrow returns, the process stands
+at its retry point and waits for its next pause, wait kind #precedence. Nobody else spins then, so
+what is owed is paid by the steps of the test alone, and it is far more than the few that the test
+needs for its next move: that the process waits, and what comes next, does not depend on time.
 
 The tests of the second part (category 'tests - lendings') are about who goes first where the
 transaction with the token lends a storage behind which somebody waits (§4.16.6; ADR-020 I.5): an
-ordinary access that waited before the transaction began, and an older transaction."
+ordinary access that waited before the transaction began, also when a mark held it back in between,
+and an older transaction."
 Class {
 	#name : #TransactionPrecedenceWaitTest,
 	#superclass : #ConformanceTransactionCase,
@@ -270,6 +271,114 @@ TransactionPrecedenceWaitTest class >> holderLending: bytes in: anExchange [
 		{ k. (storage at: 1) at: 1 } asLiteralArray ]
 ]
 
+{ #category : #lendings }
+TransactionPrecedenceWaitTest class >> read: anObject [
+	"The first element of an Array, by a primitive, or the left field of a pair, by an instruction."
+	^ anObject isArray ifTrue: [ anObject at: 1 ] ifFalse: [ anObject left ]
+]
+
+{ #category : #lendings }
+TransactionPrecedenceWaitTest class >> write: aValue in: anObject [
+	"Write what read: reads. A primitive and an instruction wait each in a way of its own."
+	anObject isArray
+		ifTrue: [ anObject at: 1 put: aValue ]
+		ifFalse: [ anObject left: aValue ]
+]
+
+{ #category : #lendings }
+TransactionPrecedenceWaitTest class >> change: anExchange [
+	"The 17 changes of the object in anExchange for holdBackWritersIn:."
+	| object |
+	Checkpoint await: #made.
+	object := anExchange at: 1.
+	1 to: 17 do: [ :k |
+		self until: #attemptP passed: k.
+		self write: k in: object.
+		self note: #changedP ].
+	^ #written
+]
+
+{ #category : #lendings }
+TransactionPrecedenceWaitTest class >> holdBackWritersIn: anExchange [
+	"A transaction that reads the object in anExchange. A change of it discards each of the first 17
+	attempts, and the last of them has the token. So whoever is about to change the object waits during
+	attempt 18, which lasts until #enough. It looks for that seldom: a look costs hundreds of steps, and
+	the pause ends after 65536. Answer the number of the attempt that was published."
+	| object own |
+	Checkpoint await: #made.
+	object := anExchange at: 1.
+	own := SharedStorage size: 1 initial: 0.
+	^ Transaction atomic: [ | k |
+		self read: object.
+		self note: #attemptP.
+		k := ConformanceProgressTest passesOf: #attemptP.
+		k <= 17
+			ifTrue: [ self until: #changedP passed: k ]
+			ifFalse: [
+				self note: #holds.
+				[ (ConformanceProgressTest passesOf: #enough) > 0 ]
+					whileFalse: [ 50 timesRepeat: [ Processor yield ] ] ].
+		own at: 1 put: k.
+		k ]
+]
+
+{ #category : #lendings }
+TransactionPrecedenceWaitTest class >> lateWriterIn: anExchange [
+	"The process 'late' writes the object in anExchange once it is lent."
+	Processor activeProcess name: 'late'.
+	Checkpoint await: #lent.
+	self write: 99 in: (anExchange at: 1).
+	self note: #wrote.
+	^ #written
+]
+
+{ #category : #lendings }
+TransactionPrecedenceWaitTest class >> lend: anObject of: aRegion in: anExchange [
+	"The process 'lender' runs two transactions that lend anObject. The first one ends when 'late' waits
+	for it. The second begins when that one has been woken and a mark holds it back. Answer whether that
+	was seen, and what the second one read in anObject."
+	| request seen read |
+	request := BorrowRequest exclusive: (aRegion registerSubregionContaining: { anObject }).
+	anExchange at: 1 put: anObject.
+	self note: #made.
+	ConformanceProgressTest waitForPass: #holds.
+	Transaction atomic: [
+		#(1)
+			parallelDo: [ :i |
+				self note: #lent.
+				self until: 'late' waitsOn: #access ]
+			under: request ].
+	[
+		(self is: 'late' waitingOn: #precedence)
+			or: [ (ConformanceProgressTest passesOf: #wrote) > 0 ] ]
+		whileFalse: [ Processor yield ].
+	seen := (ConformanceProgressTest passesOf: #wrote) = 0.
+	read := Transaction atomic: [
+		#(1) parallelDo: [ :i | i ] under: request.
+		self read: anObject ].
+	self note: #publishedlender.
+	^ { seen. read } asLiteralArray
+]
+
+{ #category : #lendings }
+TransactionPrecedenceWaitTest class >> lendAnArrayIn: anExchange [
+	| region |
+	Processor activeProcess name: 'lender'.
+	region := SharedRegion create.
+	^ self lend: (region allocateDuring: [ Array with: 0 ]) of: region in: anExchange
+]
+
+{ #category : #lendings }
+TransactionPrecedenceWaitTest class >> lendAPairIn: anExchange [
+	| region |
+	Processor activeProcess name: 'lender'.
+	region := SharedRegion create.
+	^ self
+		lend: (region allocateDuring: [ ConformanceTransactionalPair left: 0 right: 0 ])
+		of: region
+		in: anExchange
+]
+
 { #category : #waiting }
 TransactionPrecedenceWaitTest class >> is: aString waitingOn: aSymbol [
 	"Whether the process named aString waits, and for aSymbol."
@@ -389,6 +498,47 @@ TransactionPrecedenceWaitTest >> testAnAccessThatWaitedBeforeTheTransactionBegan
 		TransactionPrecedenceWaitTest let: 'late' goOnce: 'lender' waitsOrPublished: 1.
 		self assert: #written equals: late observation value.
 		self assert: #(18 7) equals: lender observation value ]
+]
+
+{ #category : #running }
+TransactionPrecedenceWaitTest >> assertAWriterHeldBackGoesFirst: aSelector [
+	"The process 'lender' lends an object by aSelector. Its second transaction began after 'late' had
+	begun to wait, so it waits for the write, and the pause that holds the write back ends only then."
+	| exchange pauser changer late lender answer |
+	exchange := SharedStorage size: 1 initial: nil.
+	pauser := self start: [ TransactionPrecedenceWaitTest holdBackWritersIn: exchange ].
+	changer := self start: [ TransactionPrecedenceWaitTest change: exchange ].
+	late := self start: [ TransactionPrecedenceWaitTest lateWriterIn: exchange ].
+	lender := self start: [ TransactionPrecedenceWaitTest perform: aSelector with: exchange ].
+	self assert: #written equals: changer observation value.
+	TransactionPrecedenceWaitTest until: #holds passed: 1.
+	[
+		(TransactionPrecedenceWaitTest is: 'lender' waitingOn: #access)
+			or: [ (ConformanceProgressTest passesOf: #publishedlender) > 0 ] ]
+		whileFalse: [ Processor yield ].
+	TransactionPrecedenceWaitTest note: #enough.
+	answer := lender observation value.
+	self assert: 99 equals: (answer at: 2).
+	self assert: #written equals: late observation value.
+	self assert: pauser observation value >= 18.
+	(RuntimeDiagnostics workers at: 1) = #reference ifTrue: [
+		self assert: (answer at: 1).
+		self assert: 18 equals: pauser observation value ]
+]
+
+{ #category : #'tests - lendings' }
+TransactionPrecedenceWaitTest >> testAPrimitivesWriteThatAMarkHoldsBackKeepsItsPlace [
+	"§4.16.6. A write waits for a lending. When that has returned, a transaction with the token holds the
+	write back. A transaction that began later lends the object: the write still goes first. On several
+	workers the pause may end early, by its steps, and the write goes at once; the reference executor
+	shows the wait."
+	self assertAWriterHeldBackGoesFirst: #lendAnArrayIn:
+]
+
+{ #category : #'tests - lendings' }
+TransactionPrecedenceWaitTest >> testAnInstructionsWriteThatAMarkHoldsBackKeepsItsPlace [
+	"As above for a store into an instance variable."
+	self assertAWriterHeldBackGoesFirst: #lendAPairIn:
 ]
 
 { #category : #'tests - lendings' }

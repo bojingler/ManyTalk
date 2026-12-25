@@ -1169,6 +1169,18 @@ impl Process {
         );
     }
 
+    /// The transfer `pending` begins with the process's next step, not in this one (§16.8.2): pushes
+    /// the frame that [`arm_cleanup`](Self::arm_cleanup) leaves below a cleanup, as if one had just
+    /// ended. Cancellation is masked until then, as it is while a cleanup runs.
+    pub fn unwind_next(&mut self, pending: Pending, nil: Oop) {
+        self.cancel.mask_depth += 1;
+        self.push_native_fresh(
+            NativeKind::UnwindContinue(pending),
+            Marker::RuntimeCleanup,
+            nil,
+        );
+    }
+
     /// The frames below `from`, innermost first, each with whether it has ended with an exit whose
     /// cleanup runs above it (§8.3, §18.4; slice NF1, the walk of ADR-040 C). What a process
     /// established — its handlers, and whatever else an activation marks — ends when its

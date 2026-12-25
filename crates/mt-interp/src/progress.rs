@@ -7,7 +7,7 @@
 //! | Who is held back | Where | How it waits |
 //! |---|---|---|
 //! | an ordinary write to shared storage | `mt_authority::shared::plain_write`, `plain_write_unit` | a bytecode under a `ReExecute` frame, a primitive under its `Resend` frame |
-//! | a primitive that writes several bytes of a shared object | before its first write | as a primitive |
+//! | a primitive that writes several slots of a shared object | before its first write, for all of them ([`Interpreter::pass_for`]) | as a primitive |
 //! | another transaction's commit | after `#atomicBeforeCommit`, before the first lock | its boundary frame |
 //! | a release of broader Level 0 | before the first lock | it answers a conflict, and the segment's writes run as ordinary code |
 //! | a change of code, an ordinary grant | the primitive's first line, its plan | as a primitive |
@@ -30,12 +30,13 @@ use std::sync::atomic::Ordering;
 
 use mt_authority::precedence::{ALONE_AFTER, Answer, Ended, HOLD_AFTER, Mark, Pass, Precedence};
 use mt_authority::tm::{self, Conflict, Validation};
-use mt_core::{AttemptId, Pid, WorkerId};
+use mt_core::{AttemptId, Oop, Pid, WorkerId};
 use mt_heap::Heap;
 use mt_process::family::TxRoot;
 use mt_process::{Attempt, Marker, NativeKind, Process, ReExecuteWait, WaitReason};
 use mt_sched::Scheduler;
 
+use crate::primitives::PrimCall;
 use crate::transactions::tx;
 use crate::{Interpreter, PrimResult, Step};
 
@@ -91,8 +92,11 @@ impl Drop for Away {
 
 impl Interpreter {
     /// Runs `call`, a call of the host that may wait in the operating system, with the worker
-    /// [`Away`]. Should a transaction run alone when it returns, the process's quantum ends after
-    /// the current instruction, and the executor sets it aside until the pause is over.
+    /// [`Away`]. Should a transaction run alone when it returns, a yield is requested, and the
+    /// executor sets the process aside until the pause is over. The caller ends the step with what
+    /// the call answered, before the next instruction: a primitive by
+    /// [`answer_after_a_call`](Self::answer_after_a_call), since a send that follows a send does not
+    /// look for the request.
     ///
     /// It does not wait for the end of the pause here: the caller may be of that transaction's
     /// family, and only the executor can tell. No code of an attempt calls the host, but a process
@@ -104,6 +108,22 @@ impl Interpreter {
             self.yield_requested = true;
         }
         answer
+    }
+
+    /// The end of the primitive `call` that has called the host: its answer is `value`. Beside a
+    /// transaction that runs alone (§16.8.2) the step ends with the answer in its place.
+    pub(crate) fn answer_after_a_call(
+        &mut self,
+        process: &mut Process,
+        call: &PrimCall,
+        value: Oop,
+    ) -> PrimResult {
+        if !std::mem::take(&mut self.yield_requested) {
+            return PrimResult::Return(value);
+        }
+        process.stack.truncate(call.base - 1);
+        process.stack.push(value);
+        PrimResult::Control(Step::Yield)
     }
 
     /// A pause is over: whom the executor set aside and whom a mark held back goes on, and the next
@@ -165,12 +185,46 @@ impl Interpreter {
         Some(Pass::enter())
     }
 
+    /// The pass of a primitive that is about to write several slots or units of the objects in
+    /// `writes` in ordinary code: `Err` names the mark that holds one of them back, and the primitive
+    /// parks before any effect ([`park_held_back`](Self::park_held_back)). From the answer on it
+    /// passes every mark, one set meanwhile too: it could not wait between two of its writes, since
+    /// it is issued again from its start. `None` in an attempt, whose writes no mark holds back, and
+    /// when none of the objects is shared.
+    ///
+    /// The append to a `StringBuilder` is the only such primitive.
+    #[inline]
+    pub(crate) fn pass_for<const N: usize>(
+        &self,
+        heap: &Heap,
+        process: &Process,
+        writes: [(Oop, std::ops::Range<usize>); N],
+    ) -> Result<Option<Pass>, Mark> {
+        let shared = |object| mt_authority::shares(&self.authority, heap, object);
+        if process.txn.is_some() || !writes.iter().any(|&(object, _)| shared(object)) {
+            return Ok(None);
+        }
+        let precedence = self.authority.precedence();
+        for (object, slots) in writes {
+            if shared(object)
+                && let Some(mark) = precedence.held_back_range(&self.authority, heap, object, slots)
+            {
+                return Err(mark);
+            }
+        }
+        Ok(Some(Pass::enter()))
+    }
+
     /// The write of a primitive, or what else it is about to change, waits by `mark`
     /// (`AccessFault::HeldBack`), before any effect and with its receiver and arguments in place:
     /// the primitive parks, and its `Resend` frame issues the send again once the pause is over.
+    ///
+    /// An access that waited behind a lending before keeps its registration in the pending count
+    /// (ADR-020 I.5): it is no verdict that a mark holds it back.
     #[cold]
     #[inline(never)]
     pub fn park_held_back(&mut self, process: &mut Process, mark: Mark) -> PrimResult {
+        self.pending_renewed = true;
         let pid = Pid(process.pid);
         if !self.authority.precedence().hold(pid, [mark]) {
             // Over already: the send is issued again at once.
@@ -188,6 +242,7 @@ impl Interpreter {
         if !self.authority.precedence().hold(Pid(process.pid), [mark]) {
             return Step::Continue;
         }
+        self.pending_renewed = true;
         let nil = self.nil;
         process.push_native_fresh(
             NativeKind::ReExecute {
@@ -366,5 +421,37 @@ impl Interpreter {
             .precedence()
             .holds_back(Mark::CODE)
             .then(|| self.park_held_back(process, Mark::CODE))
+    }
+}
+
+/// What a test runs in the middle of an append to a `StringBuilder`, before each of its two counts is
+/// written: with the builder and the slot.
+#[cfg(debug_assertions)]
+pub type InAnAppend = Box<dyn FnMut(&Interpreter, &Heap, Oop, usize)>;
+
+#[cfg(debug_assertions)]
+thread_local! {
+    static IN_APPENDS: std::cell::Cell<Option<InAnAppend>> = const { std::cell::Cell::new(None) };
+}
+
+/// Debug builds, for the tests: has this thread run `step`, in place of another worker's, in the
+/// middle of every append until it is set anew; `None` for nothing.
+#[cfg(debug_assertions)]
+#[doc(hidden)]
+pub fn in_appends(step: Option<InAnAppend>) {
+    IN_APPENDS.set(step);
+}
+
+/// Runs what [`in_appends`] set.
+#[cfg(debug_assertions)]
+pub(crate) fn before_an_append_writes(
+    interp: &Interpreter,
+    heap: &Heap,
+    builder: Oop,
+    slot: usize,
+) {
+    if let Some(mut step) = IN_APPENDS.take() {
+        step(interp, heap, builder, slot);
+        IN_APPENDS.set(Some(step));
     }
 }

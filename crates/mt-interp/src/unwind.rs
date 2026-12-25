@@ -1581,11 +1581,14 @@ impl Interpreter {
             offer: self.scratch[mark + 1],
         };
         self.scratch.truncate(mark);
-        self.unwind(
-            heap,
-            process,
-            Pending::Terminate(Termination::Unhandled(failed)),
-        )
+        let pending = Pending::Terminate(Termination::Unhandled(failed));
+        if std::mem::take(&mut self.yield_requested) {
+            // §16.8.2: a transaction runs alone since the report. The unwinding, which may return
+            // grants, begins with the process's next step.
+            process.unwind_next(pending, self.nil);
+            return Step::Yield;
+        }
+        self.unwind(heap, process, pending)
     }
 
     /// `ClassName: messageText` plus the logical stack of the process, for diagnostics.

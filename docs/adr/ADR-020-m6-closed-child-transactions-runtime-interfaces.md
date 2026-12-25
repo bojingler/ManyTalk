@@ -2855,7 +2855,9 @@ TL2. `tx_grants.rs` moved to the local forms.
 - **The holder of the session's token** (§16.8.2; ADR-019's amendment on the bound on discards) is
   held back by an ordinary registration only when the access began to wait before the transaction's
   first attempt began. A registration notes that moment in the clock of the ages
-  (`PendingRegistration::since`) and keeps it as long as the wait goes on, re-issued or not. Older
+  (`PendingRegistration::since`) and keeps it as long as the wait goes on, whatever holds the access
+  back when it is issued again; a queued one that waits for an ordinary borrow in between registers
+  after that with its first moment. Older
   transactions hold the holder back as they do any other. An establishment and a regrant ask this
   first (`PendingRegistration::holds_back`); a regrant asks whether a live transaction-local grant
   keeps the waiter waiting after that, for the holder too. An establishment that a count refuses is a

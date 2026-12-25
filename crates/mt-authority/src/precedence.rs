@@ -16,8 +16,10 @@
 //! **A pause ends** with the transaction, when a process of the transaction parks for anything but its
 //! own family, and after a number of steps of the family that doubles with each further discard. The
 //! token goes back then, and the marks with it. The oldest transaction that asked has it next, once
-//! the others have run as many steps as the pause took, one quantum at least (the *debt*), or when
-//! none of them can run. Whoever waits for anything but the token has asked for nothing.
+//! as many steps have run outside any pause as the pause took, one quantum at least (the *debt*), or
+//! when nothing can run. Every process pays, the former holder too: beside a body of its that never
+//! ends, and with nobody else to run, a debt of the others alone would never be paid. Whoever waits
+//! for anything but the token has asked for nothing.
 //!
 //! **The wait to run alone.** A step of another worker that began before the pause goes on in it,
 //! so the transaction waits until none is left. The others are paused meanwhile, so the wait counts
@@ -66,7 +68,7 @@ pub const FIRST_PAUSE: u64 = 1 << 16;
 const HOLDS: u32 = 1;
 /// Workers run the family's processes alone.
 const ALONE: u32 = 2;
-/// The others are owed steps after a pause.
+/// Steps are owed after a pause.
 const DEBT: u32 = 4;
 /// A transaction waits for the token.
 const ASKED: u32 = 8;
@@ -126,8 +128,8 @@ thread_local! {
 /// While it lives, the writes of this thread pass the marks: whoever was held back once issues its
 /// access again under it, so that one pause at most delays each.
 ///
-/// A primitive that writes several locations enters it too, once it has asked for all of them: it
-/// could not wait between two writes.
+/// A primitive that writes several shared locations enters it each time, once it has asked for all
+/// of them: it could not wait between two writes.
 #[derive(Debug)]
 pub struct Pass {
     /// Whether an outer pass goes on.
@@ -172,7 +174,7 @@ impl Pauses {
         self.0 & ALONE != 0
     }
 
-    /// The others are owed steps.
+    /// Steps are owed.
     #[inline]
     pub const fn owes(self) -> bool {
         self.0 & DEBT != 0
@@ -209,13 +211,16 @@ struct Holder {
     /// The steps the family has run since `limit` was set, and those it may.
     spent: u64,
     limit: u64,
-    /// Those it ran in this pause before that: in stage 1, or while it waited to run alone.
+    /// Those it ran in this pause before that: in stage 1, while it waited to run alone, or in an
+    /// attempt that ran alone and was discarded.
     before: u64,
     alone: bool,
     /// Stage 2 stands and the attempt has not begun: another worker is still inside a step.
     waits: bool,
     /// How many pauses ended while it waited so ([`Asker::missed`]).
     missed: u32,
+    /// A process of others has ended fatally while it ran alone ([`Precedence::fatal_end`]).
+    disturbed: bool,
     /// A cause had no mark, or no place was left: stage 2 comes with the next attempt.
     escalates: bool,
 }
@@ -233,7 +238,7 @@ struct Asker {
 #[derive(Debug, Default)]
 struct Inner {
     holder: Option<Holder>,
-    /// The steps the others are owed.
+    /// The steps owed: those that run before the next pause begins.
     debt: u64,
     askers: Vec<Asker>,
     /// The processes that marks hold back.
@@ -360,7 +365,9 @@ impl Precedence {
     }
 
     /// [`held_back`](Self::held_back) for a primitive about to write several slots or units of
-    /// `object`, before the first of them: it could not wait between two.
+    /// `object` in ordinary code, before the first of them. It must enter a [`Pass`] next, whether a
+    /// pause stands or not: a mark that is set between two of its writes would make it wait there,
+    /// and it is issued again from its start.
     #[inline]
     pub fn held_back_range(
         &self,
@@ -450,6 +457,7 @@ impl Precedence {
             alone,
             waits: alone,
             missed,
+            disturbed: false,
             escalates: false,
         });
         self.turns();
@@ -467,6 +475,36 @@ impl Precedence {
             holder.waits = false;
             holder.before += std::mem::take(&mut holder.spent);
         }
+    }
+
+    /// A process outside the family has ended fatally while a transaction runs alone, and its
+    /// settlement begins. That may discard the attempt ([`excuses`](Self::excuses)).
+    pub fn fatal_end(&self) {
+        let mut inner = self.lock();
+        if let Some(holder) = inner.holder.as_mut().filter(|holder| holder.alone) {
+            holder.disturbed = true;
+        }
+    }
+
+    /// An attempt of the transaction `age` is discarded: whether that is put down to a
+    /// [`fatal_end`](Self::fatal_end) beside it while it ran alone. It says nothing about the length
+    /// of the body then, so it does not count towards the next pause's, and the attempt that follows
+    /// has a pause of its own at once, as long as this one. Once for each such end, so that a cause
+    /// nobody knows of cannot keep the others waiting for ever.
+    pub fn excuses(&self, age: AttemptId) -> bool {
+        if !self.has(age) {
+            return false;
+        }
+        let mut inner = self.lock();
+        let Some(holder) = inner.holder.as_mut().filter(|h| h.age == age && !h.waits) else {
+            return false;
+        };
+        if !std::mem::take(&mut holder.disturbed) {
+            return false;
+        }
+        holder.waits = true;
+        holder.before += std::mem::take(&mut holder.spent);
+        true
     }
 
     /// The wait of the transaction `age` for the token has ended without it, by a cancellation.
@@ -550,8 +588,8 @@ impl Precedence {
         Some(self.end_locked(&mut inner))
     }
 
-    /// Processes outside the family have run `steps`: they pay the debt. Answers the transaction that
-    /// can have the token once nothing is owed.
+    /// `steps` have run outside any pause: they pay the debt. Answers the transaction that can have
+    /// the token once nothing is owed.
     pub fn pay(&self, steps: u64) -> Option<Pid> {
         let mut inner = self.lock();
         if inner.debt == 0 {
@@ -597,7 +635,7 @@ impl Precedence {
         Some(self.end_locked(&mut inner))
     }
 
-    /// The pause that stands ends: the marks go, the others are owed its steps.
+    /// The pause that stands ends: the marks go, and its steps are owed.
     fn end_locked(&self, inner: &mut Inner) -> Ended {
         let taken = |holder: Holder| holder.before.saturating_add(holder.spent);
         let spent = inner.holder.take().map_or(0, taken);
@@ -816,6 +854,38 @@ mod tests {
         assert_eq!(p.ask(B, Pid(2), HOLD_AFTER), Answer::Waits);
         assert_eq!(p.pay(2 * FIRST_PAUSE + 8), None);
         assert_eq!(p.pay(1), Some(Pid(2)));
+    }
+
+    #[test]
+    fn an_attempt_that_a_fatal_end_discards_is_followed_by_one_with_a_whole_pause() {
+        // The end of a process of others can discard an attempt that runs alone. The next one has all
+        // the steps that this one had, and no more. What both ran is owed.
+        let p = Precedence::default();
+        p.fatal_end();
+        assert_eq!(p.ask(A, Pid(1), ALONE_AFTER), Answer::Alone);
+        assert!(!p.excuses(A), "it has not begun");
+        p.begins(A);
+        assert!(p.spend(FIRST_PAUSE - 1).is_none());
+        p.fatal_end();
+        assert!(!p.excuses(B));
+        assert!(p.excuses(A));
+        assert_eq!(p.ask(A, Pid(1), ALONE_AFTER), Answer::Alone);
+        p.begins(A);
+        assert!(!p.excuses(A), "once for each end");
+        assert!(p.spend(FIRST_PAUSE - 1).is_none());
+        assert!(p.spend(1).is_some());
+        assert!(!p.excuses(A), "the pause is over");
+        assert_eq!(p.ask(B, Pid(2), HOLD_AFTER), Answer::Waits);
+        assert_eq!(p.pay(2 * FIRST_PAUSE - 2), None);
+        assert_eq!(p.pay(1), Some(Pid(2)));
+        // Any other discard leaves the attempt that follows what is left.
+        let _ = p.leave(B);
+        assert_eq!(p.ask(A, Pid(1), ALONE_AFTER + 1), Answer::Alone);
+        p.begins(A);
+        assert!(p.spend(2 * FIRST_PAUSE - 1).is_none());
+        assert!(!p.excuses(A));
+        assert_eq!(p.ask(A, Pid(1), ALONE_AFTER + 2), Answer::Alone);
+        assert!(p.spend(1).is_some());
     }
 
     #[test]

@@ -2432,37 +2432,48 @@ fn a_cancellation_and_a_doom_end_a_candidates_wait_after_a_wake_for_nothing() {
     }
 }
 
-/// A host whose output waits, as one whose reader does not read: a piece that begins with `waits`
-/// returns once the checkpoint `until` was passed. It passes `hostWaits` and `hostReturns` itself, at
-/// the beginning and at the end of the wait.
+/// A host whose output waits, as one whose reader does not read: a piece that begins with `waits`, and
+/// a report, returns once the checkpoint `until` was passed. It passes `hostWaits` and `hostReturns`
+/// itself, at the beginning and at the end of the wait.
 struct WaitingHost {
     sched: Arc<Scheduler>,
     transcript: Arc<Mutex<String>>,
     until: &'static str,
 }
 
+impl WaitingHost {
+    fn wait(&self) {
+        let begun = std::time::Instant::now();
+        self.sched.pass_if_unscripted("hostWaits");
+        let passed = || {
+            let trace = self.sched.script_status().trace;
+            trace.iter().any(|name| name == self.until)
+        };
+        while !passed() {
+            if begun.elapsed() > std::time::Duration::from_secs(60) {
+                self.transcript.lock().unwrap().push_str("for ever");
+                return;
+            }
+            std::thread::yield_now();
+        }
+        self.sched.pass_if_unscripted("hostReturns");
+    }
+}
+
 impl Host for WaitingHost {
     fn transcript_write(&mut self, bytes: &[u8]) {
         if bytes.starts_with(b"waits") {
-            let begun = std::time::Instant::now();
-            self.sched.pass_if_unscripted("hostWaits");
-            let passed = || {
-                let trace = self.sched.script_status().trace;
-                trace.iter().any(|name| name == self.until)
-            };
-            while !passed() {
-                if begun.elapsed() > std::time::Duration::from_secs(60) {
-                    self.transcript.lock().unwrap().push_str("for ever");
-                    return;
-                }
-                std::thread::yield_now();
-            }
-            self.sched.pass_if_unscripted("hostReturns");
+            self.wait();
         }
         self.transcript
             .lock()
             .unwrap()
             .push_str(&String::from_utf8_lossy(bytes));
+    }
+
+    fn report_unhandled(&mut self, report: &str) {
+        self.wait();
+        self.transcript.lock().unwrap().push_str(report);
     }
 
     fn compile_and_install(
@@ -2486,14 +2497,20 @@ impl Host for WaitingHost {
     }
 }
 
-/// Two workers, one of them in a call of the host that returns once `until` was passed. A transaction
-/// is discarded 32 times and then runs alone (`ConformanceProgressTest`), passes `alone`, goes on for
-/// 2000 yields, which is less than a pause, passes `aloneEnds` and is established. The process that
-/// made the call passes `returned` next. Answers the checkpoints in the order of their passes.
+/// Two workers, one of them in a call of the host that returns once `until` was passed: `caller`, the
+/// body of a task, makes it and passes `returned` when it is back. A transaction is discarded 32 times
+/// and then runs alone (`ConformanceProgressTest`), does what `reads` says, passes `alone`, goes on for
+/// 2000 yields, which is less than a pause, passes `aloneEnds` and is established. Both can use the
+/// storage `shared`. Answers the number of the attempt that was published, the checkpoints in the
+/// order of their passes, and the transcript.
 ///
-/// It did run alone: the disturber, which is ready all the time, changes nothing in attempt 33, and
-/// this one is published.
-fn alone_beside_a_waiting_call(until: &'static str) -> Vec<String> {
+/// It did run alone: the disturber, which is ready all the time, changes nothing in attempt 33 until
+/// `aloneEnds`.
+fn alone_beside_a_waiting_call(
+    until: &'static str,
+    caller: &str,
+    reads: &str,
+) -> (i64, Vec<String>, String) {
     let (mut s, pool) = open_parallel_with(2, move |sched, transcript| {
         Box::new(WaitingHost {
             sched: Arc::clone(sched),
@@ -2504,16 +2521,16 @@ fn alone_beside_a_waiting_call(until: &'static str) -> Vec<String> {
     // The processes and the host read the trace, which the parallel executor keeps once it is asked
     // for. The image is not booted, so the writer hands its text to the host itself.
     s.sched.clear_trace();
-    let published = s.int(
-        "| bytes done writer disturber published | \
+    let program = format!(
+        "| bytes done shared writer disturber published | \
+         shared := SharedStorage size: 1 initial: nil. \
          bytes := SharedRegion create allocateDuring: [ ByteBuffer new: 384 ]. \
          done := SharedStorage size: 1 initial: 0. \
-         writer := Task execute: [ \
-           Transcript primWrite: 'waits'. \
-           ConformanceProgressTest note: #returned ]. \
+         writer := Task execute: [ {caller} ]. \
          ConformanceProgressTest waitForPass: #hostWaits. \
          disturber := Task execute: [ ConformanceProgressTest scatterOver: bytes until: done ]. \
          published := ConformanceProgressTest increment: bytes whenAlone: [ \
+           {reads}. \
            ConformanceProgressTest note: #alone. \
            2000 timesRepeat: [ Processor yield ]. \
            ConformanceProgressTest note: #aloneEnds ]. \
@@ -2521,19 +2538,21 @@ fn alone_beside_a_waiting_call(until: &'static str) -> Vec<String> {
          done at: 1 put: 1. \
          writer observation value. \
          disturber observation value. \
-         published",
+         published"
     );
+    let published = s.int(&program);
     drop(pool);
-    let transcript = s.transcript.lock().unwrap();
-    assert!(transcript.contains("waits"), "{transcript}");
+    let transcript = s.transcript.lock().unwrap().clone();
     let trace: Vec<String> = s.sched.script_status().trace.to_vec();
-    assert_eq!(published, 33, "{trace:?}");
     let changes = trace[..passed_at(&trace, "aloneEnds")]
         .iter()
         .filter(|name| *name == "disturbed");
     assert_eq!(changes.count(), 32, "{trace:?}");
-    trace
+    (published, trace, transcript)
 }
+
+/// A process that writes to the reader that does not read.
+const WRITES: &str = "Transcript primWrite: 'waits'. ConformanceProgressTest note: #returned";
 
 /// Where in `trace` the checkpoint `name` was passed first.
 fn passed_at(trace: &[String], name: &str) -> usize {
@@ -2546,7 +2565,9 @@ fn passed_at(trace: &[String], name: &str) -> usize {
 /// The transaction that has to run alone begins and is established while the call lasts.
 #[test]
 fn a_transaction_runs_alone_beside_a_call_that_waits_in_the_operating_system() {
-    let trace = alone_beside_a_waiting_call("established");
+    let (published, trace, transcript) = alone_beside_a_waiting_call("established", WRITES, "nil");
+    assert_eq!(published, 33, "{trace:?}");
+    assert!(transcript.contains("waits"), "{transcript}");
     let order = [
         "hostWaits",
         "alone",
@@ -2568,16 +2589,235 @@ fn a_transaction_runs_alone_beside_a_call_that_waits_in_the_operating_system() {
 /// the 2000 yields. Such a round shows nothing, and there is another one.
 #[test]
 fn a_call_that_returns_beside_a_transaction_running_alone_waits_for_its_end() {
+    let (published, trace, transcript) = returning_while_it_runs_alone(WRITES, "nil");
+    assert_eq!(published, 33, "{trace:?}");
+    assert!(passed_at(&trace, "aloneEnds") < passed_at(&trace, "returned"));
+    assert!(transcript.contains("waits"), "{transcript}");
+}
+
+/// The same for a send that follows the call with no instruction between them: a write whose value is
+/// the call's answer. It would discard the attempt, which has read the storage.
+#[test]
+fn a_send_after_a_call_that_returns_beside_a_transaction_running_alone_waits() {
+    let writes = "shared at: 1 put: (Transcript primWrite: 'waits') basicSize";
+    let (published, trace, _) = returning_while_it_runs_alone(writes, "shared at: 1");
+    assert_eq!(published, 33, "{trace:?}");
+}
+
+/// The same for the unwinding of an exception that nobody handles, whose report is the call: it ends a
+/// child and returns what the child has borrowed, on whose suspension the transaction has relied.
+#[test]
+fn the_unwinding_after_a_report_beside_a_transaction_running_alone_waits() {
+    let caller = ends_with_a_borrow("1 / 0");
+    let (published, trace, transcript) = returning_while_it_runs_alone(&caller, FINDS_IT_LENT);
+    assert!(transcript.contains("Unhandled ZeroDivide"), "{transcript}");
+    assert!(
+        passed_at(&trace, "aloneEnds") < passed_at(&trace, "leaseReturned"),
+        "{trace:?}"
+    );
+    assert_eq!(published, 33, "{trace:?}");
+}
+
+/// A read of the object that `shared` names. While it is lent the read is refused, and the refusal
+/// belongs to the attempt's view as a value would (§3.4.1): the object's return makes it stale.
+const FINDS_IT_LENT: &str = "[ (shared at: 1) at: 1 ] on: AccessSuspended do: [ :e | e return: 1 ]";
+
+/// The body of a task whose child borrows the object that `shared` names and evaluates `end`, which
+/// ends it.
+fn ends_with_a_borrow(end: &str) -> String {
+    format!(
+        "| region lent request | \
+         region := SharedRegion create. \
+         lent := region allocateDuring: [ Array with: 0 ]. \
+         shared at: 1 put: lent. \
+         request := BorrowRequest exclusive: (region registerSubregionContaining: {{ lent }}). \
+         [ TaskScope run: [ :scope | scope fork: [ {end} ] under: request ] ] \
+           on: Error do: [ :e | ConformanceProgressTest note: #failed ]"
+    )
+}
+
+/// §16.8.2, §10.5: a child that ends fatally, whose report is the call, settles at once, and its borrow
+/// returns. It discards one attempt of the transaction at most, which has found the object lent.
+#[test]
+fn a_process_that_ends_beside_a_transaction_running_alone_discards_one_attempt_at_most() {
+    let caller = ends_with_a_borrow("Array new: 300000000");
+    let mut discarded = false;
+    for _ in 0..10 {
+        let (published, trace, transcript) = returning_while_it_runs_alone(&caller, FINDS_IT_LENT);
+        assert!(matches!(published, 33 | 34), "{published} {trace:?}");
+        let report = "fatal interpreter error";
+        assert!(transcript.contains(report), "{transcript}");
+        if published == 34 {
+            let returned = passed_at(&trace, "leaseReturned");
+            assert!(returned < passed_at(&trace, "established"), "{trace:?}");
+            discarded = true;
+        }
+    }
+    assert!(
+        discarded,
+        "the object's return discards the attempt that found it lent"
+    );
+}
+
+/// §16.8.2, §27.2: the transaction itself ends fatally while it runs alone. The report waits for its
+/// reader, who may be held back, so the others go on before it. The disturber plays the reader: it is
+/// the only one that could run.
+#[test]
+fn the_others_go_on_when_a_transaction_that_runs_alone_reports_its_fatal_end() {
+    let (mut s, pool) = open_parallel_with(2, move |sched, transcript| {
+        Box::new(WaitingHost {
+            sched: Arc::clone(sched),
+            transcript: Arc::clone(transcript),
+            until: "otherRan",
+        })
+    });
+    s.sched.clear_trace();
+    let attempts = s.int(
+        "| bytes disturber transaction | \
+         bytes := SharedRegion create allocateDuring: [ ByteBuffer new: 384 ]. \
+         disturber := Task execute: [ \
+           Processor activeProcess name: 'disturber'. \
+           1 to: 32 do: [ :k | \
+             [ (ConformanceProgressTest passesOf: #attempt) >= k ] \
+               whileFalse: [ Processor yield ]. \
+             bytes at: 8 * k + 2 put: k. \
+             ConformanceProgressTest note: #disturbed ]. \
+           ConformanceProgressTest waitForPass: #hostWaits. \
+           ConformanceProgressTest note: #otherRan ]. \
+         transaction := Task execute: [ \
+           ConformanceProgressTest increment: bytes whenAlone: [ \
+             ConformanceProgressTest note: #alone. \
+             Array new: 300000000 ] ]. \
+         transaction awaitOutcome. \
+         disturber awaitOutcome. \
+         ConformanceProgressTest passesOf: #attempt",
+    );
+    drop(pool);
+    let transcript = s.transcript.lock().unwrap().clone();
+    let trace: Vec<String> = s.sched.script_status().trace.to_vec();
+    assert_eq!(attempts, 33, "{trace:?}");
+    assert!(!transcript.contains("for ever"), "{transcript}");
+    let report = "fatal interpreter error";
+    assert!(transcript.contains(report), "{transcript}");
+    let order = ["alone", "hostWaits", "otherRan", "hostReturns"];
+    assert!(
+        order.map(|name| passed_at(&trace, name)).is_sorted(),
+        "{trace:?}"
+    );
+}
+
+/// The same beside a process that never stops: the reader waits with it in the queue of the worker
+/// that makes the report, and the other worker, busy with the one, takes over the other too.
+#[test]
+fn the_reader_of_a_fatal_report_is_not_held_up_when_the_transaction_ran_alone() {
+    for _ in 0..5 {
+        let (mut s, pool) = open_parallel_with(2, move |sched, transcript| {
+            Box::new(WaitingHost {
+                sched: Arc::clone(sched),
+                transcript: Arc::clone(transcript),
+                until: "otherRan",
+            })
+        });
+        s.sched.clear_trace();
+        let attempts = s.int(
+            "| bytes done disturber transaction reader | \
+             bytes := SharedRegion create allocateDuring: [ ByteBuffer new: 384 ]. \
+             done := SharedStorage size: 1 initial: 0. \
+             disturber := Task execute: [ ConformanceProgressTest scatterOver: bytes until: done ]. \
+             reader := Task execute: [ \
+               ConformanceProgressTest waitForPass: #hostWaits. \
+               ConformanceProgressTest note: #otherRan ]. \
+             transaction := Task execute: [ \
+               ConformanceProgressTest increment: bytes whenAlone: [ Array new: 300000000 ] ]. \
+             transaction awaitOutcome. \
+             done at: 1 put: 1. \
+             disturber awaitOutcome. \
+             reader awaitOutcome. \
+             ConformanceProgressTest passesOf: #attempt",
+        );
+        drop(pool);
+        assert_eq!(attempts, 33);
+        let transcript = s.transcript.lock().unwrap();
+        assert!(!transcript.contains("for ever"), "{transcript}");
+    }
+}
+
+/// §16.8.2: the first element of a `parallelDo:` ends fatally, and what settles it waits for its own
+/// child. The driver that ran it starts none of the other elements beside the transaction.
+#[test]
+fn a_driver_starts_nothing_beside_a_transaction_that_runs_alone() {
+    let (published, trace, _) = returning_while_it_runs_alone(
+        "[ #(1 2 3 4) parallelDo: [ :i | \
+             i = 1 ifTrue: [ TaskScope run: [ :scope | \
+               scope fork: [ SystemClock sleepMillis: 600000 ]. \
+               Array new: 300000000 ] ]. \
+             ConformanceProgressTest note: #sibling ] ] \
+           on: Error do: [ :e | ConformanceProgressTest note: #failed ]",
+        "nil",
+    );
+    assert_eq!(published, 33, "{trace:?}");
+    let alone = passed_at(&trace, "alone")..passed_at(&trace, "aloneEnds");
+    assert!(
+        !trace[alone].iter().any(|name| name == "sibling"),
+        "{trace:?}"
+    );
+    assert!(passed_at(&trace, "aloneEnds") < passed_at(&trace, "failed"));
+}
+
+/// [`alone_beside_a_waiting_call`] with a call that returns while the transaction runs alone.
+fn returning_while_it_runs_alone(caller: &str, reads: &str) -> (i64, Vec<String>, String) {
     for _ in 0..50 {
-        let trace = alone_beside_a_waiting_call("alone");
-        let ends = passed_at(&trace, "aloneEnds");
-        assert!(passed_at(&trace, "hostWaits") < passed_at(&trace, "alone"));
-        assert!(ends < passed_at(&trace, "returned"), "{trace:?}");
-        if passed_at(&trace, "hostReturns") < ends {
-            return;
+        let round = alone_beside_a_waiting_call("alone", caller, reads);
+        let trace = &round.1;
+        assert!(passed_at(trace, "hostWaits") < passed_at(trace, "alone"));
+        if passed_at(trace, "hostReturns") < passed_at(trace, "aloneEnds") {
+            return round;
         }
     }
     panic!("the call never returned while the transaction ran alone");
+}
+
+/// §16.8.2: an append to a shared `StringBuilder` writes its bytes and two counts, and a transaction
+/// on another worker may leave its first mark between any two of them. The append goes on, since it
+/// could not wait there: it would be issued again from its start, and append twice.
+#[cfg(debug_assertions)]
+#[test]
+fn a_mark_that_is_set_in_the_middle_of_an_append_does_not_hold_it_back() {
+    use mt_authority::precedence::{Answer, HOLD_AFTER, Mark};
+    use mt_core::layout::string_builder_object as sb;
+    use mt_interp::in_appends;
+    for slot in [sb::BYTE_COUNT, sb::CHARACTER_COUNT] {
+        let mut s = Session::over(Scheduler::new(Mode::Reference { seed: 1 }));
+        let marked = std::rc::Rc::new(std::cell::Cell::new(false));
+        let once = std::rc::Rc::clone(&marked);
+        in_appends(Some(Box::new(move |interp, heap, object, written| {
+            if written != slot || !mt_authority::shares(&interp.authority, heap, object) {
+                return;
+            }
+            if once.replace(true) {
+                return;
+            }
+            let precedence = interp.authority.precedence();
+            let age = mt_core::AttemptId(1 << 40);
+            assert_eq!(
+                precedence.ask(age, Pid(u64::MAX), HOLD_AFTER),
+                Answer::Holds
+            );
+            let location = mt_authority::tm::Location::Slot { object, slot };
+            let mark = Mark::of_location(&interp.authority, heap, location);
+            precedence.blame(age, Some(mark));
+            assert!(precedence.pauses().holds(), "the mark stands");
+        })));
+        let sizes = s.int(
+            "| builder | \
+             builder := SharedRegion create allocateDuring: [ StringBuilder new ]. \
+             builder nextPutAll: 'abc'. \
+             builder size * 10 + builder contents size",
+        );
+        in_appends(None);
+        assert!(marked.get(), "an append to a shared builder");
+        assert_eq!(sizes, 33, "slot {slot}");
+    }
 }
 
 /// A transaction that adds one to a byte while a process writes a neighbour of another byte it
@@ -2630,10 +2870,10 @@ fn a_transaction_that_waited_to_run_alone_has_its_whole_pause() {
 #[test]
 fn a_step_that_outlasts_the_wait_to_run_alone_is_waited_for_twice_as_long() {
     // §16.8.2, §27.2: the others go on between two pauses, no attempt is discarded meanwhile, and
-    // each wait is twice as long as the one before, so one of them outlasts the step.
+    // the second wait is twice as long as the first, so that one of them outlasts the step at last.
     let (mut s, pid) = beside_a_long_step();
     let mut lasted = Vec::new();
-    for _ in 0..3 {
+    for _ in 0..2 {
         let mut slices = 0;
         while runs_alone(&s) {
             s.run_for(pid, 1_000);

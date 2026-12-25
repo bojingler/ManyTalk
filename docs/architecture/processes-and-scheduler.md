@@ -213,11 +213,14 @@ A transaction that conflicts keep discarding first holds back those who cause it
   that is not of its family is set aside (`Scheduler::put_aside`). A foreign run ends with its quantum.
 - **The beginning.** The transaction begins its attempt when every other worker rests or is *away*
   (`Scheduler::others_rest`): in a call of the host that may wait in the operating system
-  (`progress::Away`). A worker that comes back while the pause stands goes on being away until the pause
-  is over.
+  (`progress::Away`). A worker that comes back while the pause stands counts as away on until its run
+  ends, which it does before its process's next instruction. A process that ended fatally, whose report
+  was the call, settles at once, and the worker counts as running for that (`Scheduler::run_on`); a
+  driver that ran it looks again before it starts another position (`Executor::starts_another`).
 - **The end.** After each quantum the family's steps are counted. A park of the family for anything
   but the family ends the pause, before the process is published as waiting. What was set aside is
-  queued again, who was held back is woken, and the others' steps pay the debt before the next pause.
+  queued again, who was held back is woken, and the steps of all processes pay the debt before the
+  next pause.
 - **Nobody left to run.** An idle worker ends a pause whose family waits, and cancels a debt that
   nobody can pay, when nothing can run (`Scheduler::nothing_can_run`). It reads the workers' words
   twice and the queues and the slots in between, so that a process on its way into a run or out of

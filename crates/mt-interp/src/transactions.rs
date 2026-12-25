@@ -3798,6 +3798,7 @@ impl Interpreter {
         // §16.8.1's table has happened. It has no mark; the token's holder passes such accesses. A
         // discard behind another execution's grant does not count: that is in the table.
         let discards = match wait {
+            RetryWait::None if self.authority.precedence().excuses(age) => discards,
             RetryWait::None => {
                 self.blame_conflict(heap, process, conflict);
                 discards.saturating_add(1)

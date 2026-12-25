@@ -3,7 +3,6 @@
 
 use mt_authority::{Access, AccessFault, Denied, Trusted, read_bytes, write_byte_trusted};
 use std::borrow::Cow;
-use std::sync::Arc;
 
 use mt_core::Tag;
 use mt_heap::AllocRequest;
@@ -715,6 +714,21 @@ fn append_to_builder<M: Mode>(
     ) {
         return Ok(Some(fault(interp, heap, process, call, f)));
     }
+    // §16.8.2 (`crate::progress`): the append writes several units and slots, and a mark may hold it
+    // back before the first of them only. A buffer that grows is not written, but replaced by one
+    // that nobody else knows.
+    const FIRST: usize = sb::PLACEHOLDER_BUFFER;
+    const { assert!(FIRST < sb::PLACEHOLDER_BYTE_COUNT && FIRST < sb::PLACEHOLDER_CHARACTER_COUNT) };
+    let units = if grow {
+        0..0
+    } else {
+        count / 8..(count + bytes.len()).div_ceil(8)
+    };
+    let slots = FIRST..sb::PLACEHOLDER_BYTE_COUNT.max(sb::PLACEHOLDER_CHARACTER_COUNT) + 1;
+    let _pass = match interp.pass_for(heap, process, [(buffer, units), (builder, slots)]) {
+        Ok(pass) => pass,
+        Err(mark) => return Ok(Some(interp.park_held_back(process, mark))),
+    };
     if grow {
         let new_len = (capacity * 2).max(count + bytes.len()).max(16);
         let class = heap.class_index(buffer);
@@ -783,24 +797,6 @@ fn append_to_builder<M: Mode>(
     // region's byte object (J.3) — is written unit by unit through the mode's shared write
     // instead: `Plain`'s versioned writes, an attempt's redo entries, which an abort drops.
     let shared = mt_authority::shares(&interp.authority, heap, buffer);
-    // §16.8.2 (`crate::progress`): the append writes several units and slots and could not wait
-    // between two, so it asks for all of them before the first, and then passes.
-    let units = count / 8..(count + bytes.len()).div_ceil(8);
-    let counts = sb::PLACEHOLDER_BYTE_COUNT.min(sb::PLACEHOLDER_CHARACTER_COUNT)
-        ..sb::PLACEHOLDER_BYTE_COUNT.max(sb::PLACEHOLDER_CHARACTER_COUNT) + 1;
-    let precedence = Arc::clone(interp.authority.precedence());
-    let mut pass = None;
-    if precedence.pauses().holds() && process.txn.is_none() {
-        let held_back = |object, slots| {
-            mt_authority::shares(&interp.authority, heap, object)
-                .then(|| precedence.held_back_range(&interp.authority, heap, object, slots))
-                .flatten()
-        };
-        if let Some(mark) = held_back(buffer, units).or_else(|| held_back(builder, counts)) {
-            return Ok(Some(interp.park_held_back(process, mark)));
-        }
-        pass = Some(mt_authority::precedence::Pass::enter());
-    }
     for (i, b) in bytes.iter().enumerate() {
         let appended = {
             let mut mode = M::access(&mut process.attempt);
@@ -833,6 +829,8 @@ fn append_to_builder<M: Mode>(
         ),
         (sb::PLACEHOLDER_CHARACTER_COUNT, small(chars_before + chars)),
     ] {
+        #[cfg(debug_assertions)]
+        crate::progress::before_an_append_writes(interp, heap, builder, slot);
         // ADR-037 F.3 (slice WS-Y2): in the mode's form, its off form testing nothing.
         let written = mt_authority::write_slot_resolving_as::<_, M::Store>(
             &mut M::access(&mut process.attempt),
@@ -852,7 +850,6 @@ fn append_to_builder<M: Mode>(
             Err(f) => return Ok(Some(fault(interp, heap, process, call, f))),
         }
     }
-    drop(pass);
     Ok(None)
 }
 

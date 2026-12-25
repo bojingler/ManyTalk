@@ -4260,6 +4260,18 @@ impl Scheduler {
         }
     }
 
+    /// `worker` goes on with more than the end of its run after a call that
+    /// [`come_back`](Self::come_back) found a transaction running alone, so that it still counts as
+    /// away: it counts as running from here on. One relaxed load otherwise.
+    #[inline]
+    pub fn run_on(&self, worker: WorkerId) {
+        if let Some(run) = self.runs.get(worker.0 as usize)
+            && run.turn.load(Ordering::Relaxed) & TURN == AWAY
+        {
+            self.begin_run(worker);
+        }
+    }
+
     /// `worker` has ended what it ran: whoever sees it finds all the run wrote.
     #[inline]
     pub fn rest(&self, worker: WorkerId) {
@@ -6162,6 +6174,27 @@ mod tests {
         sched.park(pid, process, WaitReason::Precedence);
         sched.rest(WorkerId(0));
         assert!(sched.nothing_can_run(WorkerId(1)));
+    }
+
+    #[test]
+    fn who_goes_on_beside_a_transaction_running_alone_is_waited_for() {
+        // §16.8.2: a call returned beside the transaction, and its worker still counts as away. It
+        // counts as running once it goes on, and a worker at rest stays at rest.
+        let sched = parallel(2);
+        sched.begin_run(WorkerId(0));
+        let ran = sched.go_away(WorkerId(0));
+        sched.come_back(WorkerId(0), ran);
+        assert!(!sched.others_rest(WorkerId(1)), "it is back");
+        sched.go_away(WorkerId(0));
+        assert!(
+            sched.others_rest(WorkerId(1)),
+            "it leaves the transaction alone"
+        );
+        sched.run_on(WorkerId(0));
+        assert!(!sched.others_rest(WorkerId(1)), "it goes on");
+        sched.rest(WorkerId(0));
+        sched.run_on(WorkerId(0));
+        assert!(sched.others_rest(WorkerId(1)), "it runs nothing");
     }
 
     #[test]
