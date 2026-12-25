@@ -13,6 +13,11 @@ hood slice, and the decisions T1 onward. What comes next is [ROADMAP.md](ROADMAP
 
 ### The security layer (TM7, in progress)
 
+- **The model of machine trust follows the eleventh draft** (slice 7r; §6.5.3, §7.10). New are a forced rise
+  that waits an opening deadline at most, a renewal while a key rotation waits, a new secret for a machine
+  that has not learned yet that it was provisioned again, and an order that outlives a provisioning. All
+  keep every property, and the first three have a variant each that breaks one. One case is left with the
+  text: two machines that rotate while the floor's list is full ([docs/checker.md](docs/checker.md)).
 - **A key or data directory that is given back is free at once** (T48, T69). The lock went with the closing
   of its file, of which a process that is just being started has a copy. No node was affected: it holds
   its directories for its whole life.

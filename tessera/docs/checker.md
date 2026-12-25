@@ -1676,17 +1676,20 @@ out, by running its own rules from every state; no channel kept, and nothing act
 credential that the floor refuses, and a channel at once between two machines that it accepts; the
 contested mark set by each refusal for a key, and by no request of an honest machine but a late one
 over a replaced key; nothing for an excluded machine; a transition whole or not at all; a floor list
-within its bound; no rise that refuses a machine in reach; and at most three credentials of a
-machine standing. A new secret after a lost master secret is among the events, with a rotation under
-way too. A small model beside it counts the epochs in time: at most three stand, and no credential
-serves past two rotation periods.
+within its bound; no rise that refuses a machine in reach that asked in time; nothing that forces the
+floor up held up for more than an opening deadline; and at most three credentials of a machine
+standing. A new secret after a lost master secret is among the events, with a rotation under way too,
+and for a machine that has not learned yet that it was provisioned again. While its rotation has no
+answer a machine renews over its old key, or does not. A small model beside it counts the epochs in
+time: at most three stand, and no credential serves past two rotation periods.
 
 Each broken rule is a test of its own (`fault_…`) that names the properties it must break. Of the
-variants that the tenth draft added to §7.10 (L3215 to L3224) eight are among them, and the file's
-header has the table; the ninth, a sender that waits for a peer that does not read, is
-`TesseraConnectionsTest`'s. A test `finding_…` shows what follows where the text says nothing: a
-forced rise waits for a machine in reach that has no new secret yet, and the revocation with it.
-Three longer runs are ignored by default (`-- --include-ignored`, about a minute). Roles, the bounds
+ten variants of §7.10 from L3215 to L3224 nine are among them, and the file's header has the table;
+the tenth, a sender that waits for a peer that does not read, is `TesseraConnectionsTest`'s. Three
+more break what the eleventh draft added. A test `finding_…` shows what follows where the text says
+nothing, or two things: of two machines that ask for a key rotation while the floor's list is full, a
+forced rise refuses one until its own rotation is made (L1845), though it asked in time (L3083).
+Four longer runs are ignored by default (`-- --include-ignored`, about a minute). Roles, the bounds
 on pending connections, signed statements, a second lineage and fairness are not modelled; the
 file's header lists all it leaves out.
 

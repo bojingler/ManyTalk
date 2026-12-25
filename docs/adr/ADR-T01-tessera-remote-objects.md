@@ -6993,3 +6993,39 @@ machines"). Eight went as written. The ninth lost one opening of 84, and that wa
   one 0.2, and one over loopback no longer than ever; on a machine without a filter the first was as quick
   as the others (6 of 6). A node asks again by itself. The program asked once; now it asks again and says
   how often.
+
+## Implementation notes of slice 7r, the model of machine trust (TM7; 2026-12-25)
+
+§6.5.3, §7.10. [tessera_trust_model.rs](../../crates/mt-conformance/tests/tessera_trust_model.rs)
+follows the eleventh draft, again from the text alone (T27). What slice 7o's model had left open, a
+revocation that waits for a machine without its new secret, is a rule now, with a property of its own:
+what forces the floor up is held up for an opening deadline at most (L1845, L3084).
+
+- **Time stays abstract.** The deadline passes once each machine in reach has asked for what its rules
+  have it ask, and was answered where the issuer can. It passes a machine that has no new secret and does
+  not renew meanwhile, and one that is only late. The first comes back by its rotation, the second by an
+  enrollment.
+- **Renewing while a rotation waits is safe** (L1926). The model has the renewal on a channel of its own,
+  with each request and each answer lost, held back or overtaken by the other's. A rotation that is made
+  later revokes what was renewed, and the machine asks for the rotation again. A machine that takes the
+  renewal's answer for the rotation's is locked out.
+- **What a new secret says of the record is needed both ways** (L1863). A machine that always keeps its
+  pair is refused for good if it was provisioned again and had not learned it. One that always discards it
+  is refused for good if it was enrolled.
+- **An unused order outlives a provisioning** (L1924) without harm. The model had it so before: a
+  provisioning touches no order. A run now has to show it.
+
+Open, and with the administrator:
+
+- **Two rotations while the list is full.** Each needs the forced rise, and each rise waits for the other
+  machine's credential at the newest epoch. At the deadline one rotation is made, and the other machine is
+  refused by its peers until its own is, though it asked in time (L3083). L1845 has it so. If a machine
+  whose rotation gets no answer always renewed meanwhile, which L1926 only allows, none would be refused.
+- **L3084 names a machine that does not enroll.** One whose rotation waits for its new secret asks for the
+  rotation again (L1867), and comes back only once it has the secret (L1863).
+- **From when a key rotation waits.** L1845 counts the deadline from the revocation. In a key rotation
+  nothing is revoked before the rise, and the connection that asks ends at the same deadline (L1977). The
+  model counts from the first request. An issuer that counted anew for each request would not rotate the
+  key while a machine in reach does not ask and the list stays full.
+- **A key rotation can list three credentials**, where L1946 has one or two: after an early advance three
+  stand (L1590).

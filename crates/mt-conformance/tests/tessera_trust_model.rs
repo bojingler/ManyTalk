@@ -1,11 +1,11 @@
 //! An executable model of TESSERA's machine trust on `stateright` (TM7's slice 7k, the branch's
-//! decision T27, and slice 7o for the tenth draft): the credential floor, enrollment and key
-//! rotation of §6.5.3, with the opening and the ending of a secure channel of §6.5.4, as far as
-//! they have interleavings. §7.8 leaves machine trust out of its model on purpose (L2813: "Machine
-//! trust is assumed, and said to be"), and §7.10 tests the layer; this model is the port's own
-//! addition to both. Written from the specification (v1.6's tenth draft, with Appendix A.1 of
-//! edition 17) alone, never from the implementation; line numbers are the specification's, and
-//! "R9.3" to "R9.6" are the appendix's.
+//! decision T27; slice 7o for the tenth draft, slice 7r for the eleventh): the credential floor,
+//! enrollment and key rotation of §6.5.3, with the opening and the ending of a secure channel of
+//! §6.5.4, as far as they have interleavings. §7.8 leaves machine trust out of its model on purpose
+//! (L2813: "Machine trust is assumed, and said to be"), and §7.10 tests the layer; this model is
+//! the port's own addition to both. Written from the specification (v1.6's eleventh draft, with
+//! Appendix A.1 of edition 17) alone, never from the implementation; line numbers are the
+//! specification's, and "R9.3" to "R9.6" are the appendix's.
 //!
 //! # What is modelled
 //!
@@ -22,15 +22,19 @@
 //! renewal (L1913, L1918). An operator revokes one credential, which disables its record (L1889),
 //! disables a record, provisions again once no credential of the machine stands, places and
 //! withdraws an order, retires the old suite, and gives a new secret where the master secret was
-//! lost (L1863). The issuer advances the epoch, raises the floor, and is forced up by a full list
-//! (L1843–L1847).
+//! lost, saying whether the record holds a certified key (L1863). The issuer advances the epoch,
+//! raises the floor, and is forced to raise it by a full list (L1843–L1847). The revocation or the
+//! key rotation that forces it waits until each machine in reach has a credential of the newest
+//! epoch, or has not asked for one by the opening deadline (L1845).
 //!
 //! **A machine** keeps its key pair, the new pair and the order of a rotation that it asks for, its
 //! credential and its floor. What it asks for next is what the text has it ask: the same rotation
 //! again while it has no answer (L1867, L1936), a renewal while its floor accepts its credential,
-//! and else an enrollment, over the key of its last credential. A machine with an old floor, whose
-//! opening the issuer refuses without a word, enrolls too (L1865). It may lose its key pair, be out
-//! of the issuer's reach, and crash between any two steps.
+//! and else an enrollment, over the key of its last credential. While its rotation has no answer it
+//! may renew over its old key on a channel of its own, or not: both, in every state of a run that
+//! has it (`meanwhile`; L1926). A machine with an old floor, whose opening the issuer refuses
+//! without a word, enrolls too (L1865). It may lose its key pair, be out of the issuer's reach, and
+//! crash between any two steps.
 //!
 //! **The network** loses a request or an answer at any time, replays a recorded request on another
 //! connection, holds a request back, and brings a machine any statement signed so far, in any order
@@ -76,31 +80,43 @@
 //! - **(10)** an excluded machine is issued nothing until it is provisioned again (L1889);
 //! - **(11)** a rotation's transition is held whole or not at all, by the four halves of L3132;
 //! - **(12)** no statement lists more than the bound (L1845);
-//! - **(13)** no rise of the floor refuses a machine in reach (L1843, L1845), but one that asks for a
-//!   rotation and whose new secret took longer than a rotation period (L1863);
+//! - **(13)** no rise of the floor refuses a machine that is in reach and asked in time: within the
+//!   rotation period (L1843), or the opening deadline of a forced rise (L1845, L3083). One that
+//!   asks for a rotation without its new secret, and does not renew meanwhile, has not asked
+//!   (L1863, L3084);
 //! - **(14)** nothing is issued that the floor refuses, or renewed under such (L1880, L1884);
 //! - **(15)** at most three credentials of a machine stand at once (L1590);
 //! - **(16)** two machines open a channel at once where the newer of their floors accepts both
-//!   credentials, at a first contact and after a renewal (L1968, L3043).
+//!   credentials, at a first contact and after a renewal (L1968, L3043);
+//! - **(17)** the revocation that forces the floor up, or the key rotation, is held up for an
+//!   opening deadline at most (L1845, L3084).
 //!
 //! [`Epochs`] is a small model of its own, of the epochs and the floor in time: at most three epochs
 //! stand, and no credential serves past two rotation periods (L1843, L3167).
 //!
 //! # What is assumed
 //!
-//! Provisioning is a trusted step (L1859), here one event at the issuer and at the machine. A
-//! rotation period is long enough for a machine in reach: the floor rises to an epoch only when
-//! each of them that the issuer would renew holds a credential of it. A regular advance of the
-//! epoch waits for the floor to have risen to the newest one, as L1843 has it in time. A request
-//! that its machine has given up is judged no more, unless the run has it held back. Storage keeps
-//! what it acknowledged. A second party's request is one step, of which it loses no answer. The
-//! issuer's own machine always holds a credential that stands.
+//! Provisioning is a trusted step (L1859), here one event at the issuer and at the machine, or two
+//! where a run has the machine take it in later (`posted`); what is brought to a machine replaces
+//! what it has not taken in. A rotation period is long enough for a machine in reach: the floor
+//! rises to an epoch only when each of them that the issuer would renew holds a credential of it.
+//! The opening deadline of a forced rise is long enough for one that asks: it passes only once each
+//! machine in reach has asked for what its rules have it ask, and was answered where the issuer
+//! can. It passes a machine whose secret the issuer takes no more, one whose rotation waits for the
+//! same rise, and, as often as a run says, one that did not ask (`QUIET`). A key rotation that
+//! forces the floor up waits from its first request on, whatever becomes of the connection. One
+//! forced rise is waited for at a time. A machine may renew from the moment that it learned of an
+//! order, a little before L1926 lets it. A regular advance of the epoch waits for the floor to have
+//! risen to the newest one, as L1843 has it in time. A request that its machine has given up is
+//! judged no more, unless the run has it held back. Storage keeps what it acknowledged. A second
+//! party's request is one step, of which it loses no answer. The issuer's own machine always holds
+//! a credential that stands.
 //!
 //! # Deliberate faults
 //!
 //! Each [`Fault`] breaks one rule, and the tests named `fault_…` name the properties that it must
 //! break, find each by the exhaustive search, and print a shortest run to it. The variants that the
-//! tenth draft added to §7.10's list:
+//! tenth draft added to §7.10's list, the last of which the eleventh made two:
 //!
 //! | Line | Test |
 //! |---|---|
@@ -112,32 +128,44 @@
 //! | L3220, a new key pair stored without its order | `fault_a_key_pair_stored_without_its_order` |
 //! | L3221, a machine that refuses a higher epoch for an omitted revocation | `fault_a_machine_that_refuses_every_omission` |
 //! | L3222, a floor statement that drops a retired suite | `fault_a_retired_suite_dropped` |
-//! | L3223 and L3224, a floor or a rotation period out of pace | `fault_a_floor_or_a_period_out_of_pace` |
+//! | L3223, a floor that rises only at the next advance | `fault_a_floor_that_rises_at_an_advance_alone` |
+//! | L3224, a rotation period counted from a regular advance alone | `fault_a_period_from_a_regular_advance_alone` |
+//!
+//! The rules that the eleventh draft states have no variant in that list. Here they have:
+//!
+//! | Rule | Test, and what it breaks |
+//! |---|---|
+//! | L1845, a forced rise waits an opening deadline at most | `fault_a_forced_rise_that_waits_without_end`: (17) |
+//! | L1926, a renewal tells nothing of the rotation | `fault_a_renewal_that_ends_a_rotation`: (7), (9b) |
+//! | L1863, a new secret says whether the record holds a certified key | `fault_a_new_secret_that_does_not_say`: (7), (9b) |
 //!
 //! # Open in the text
 //!
-//! A test named `finding_…` shows what follows where the text says nothing. One is left: a forced
-//! rise waits for a machine in reach that cannot renew, and the revocation with it.
+//! A test named `finding_…` shows what follows where the text says nothing, or two things. One is
+//! left: L3083 has no machine refused that asked within the opening deadline, and a forced rise
+//! refuses one that asked for a key rotation which waits for the same rise.
 //!
 //! # Not modelled, and why
 //!
 //! Signatures, codes, the order in which they are checked, and the answers' own proofs: abstract
 //! here (L2813), and §7.10's to test. The issuer's machine in an answer, and the machine that is
 //! its own issuer. Roles, which are fixed, so that a change of roles between two issues is not
-//! seen. The bounds on pending connections, the pools, the deadlines, the unsent bound and the
-//! rekey of a channel (§6.5.4 L1972, L1975–L1980): they decide no trust; that a rekey keeps no
-//! channel follows here from channels being bound to the credentials that opened them. Credential
-//! records, statements that a machine signs, and staged evidence (§6.5.5). The change of the suite
-//! itself (§6.5.6) beyond the retired suite that a statement carries. A second recovery lineage,
-//! its trust root and its provisioning (§6.4.3). An operator's requests as keyed requests with
-//! outcomes of their own (§6.3): each is one event. The mark cleared by an operator (L1909), and the
-//! notice that a deployment gives. Progress under a fairness assumption: (7) and (16) are runs of
-//! the machines' own rules from each state, and not a claim about every fair behaviour.
+//! seen. The bounds on pending connections, the pools, the deadlines but for that of a forced rise,
+//! the unsent bound and the rekey of a channel (§6.5.4 L1972, L1975–L1980): they decide no trust;
+//! that a rekey keeps no channel follows here from channels being bound to the credentials that
+//! opened them. Credential records, statements that a machine signs, and staged evidence (§6.5.5).
+//! The change of the suite itself (§6.5.6) beyond the retired suite that a statement carries. A
+//! second recovery lineage, its trust root and its provisioning (§6.4.3). An operator's requests as
+//! keyed requests with outcomes of their own (§6.3): each is one event. The mark cleared by an
+//! operator (L1909), and the notice that a deployment gives. Progress under a fairness assumption:
+//! (7) and (16) are runs of the machines' own rules from each state, and not a claim about every
+//! fair behaviour.
 
 use std::collections::HashMap;
 use std::collections::VecDeque;
 use std::collections::hash_map::Entry;
 use std::fmt;
+use std::hash::{Hash, Hasher};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Instant;
@@ -169,9 +197,10 @@ const P14: u32 = 1 << 19;
 const P15: u32 = 1 << 20;
 const P16: u32 = 1 << 21;
 const P2C: u32 = 1 << 22;
+const P17: u32 = 1 << 23;
 
 /// Each property by its bit; the header says what each means and where the text has it.
-const PROPERTIES: [(u32, &str); 23] = [
+const PROPERTIES: [(u32, &str); 24] = [
     (
         P1,
         "(1) one holder: one certified key, and every credential that stands is over it",
@@ -241,7 +270,7 @@ const PROPERTIES: [(u32, &str); 23] = [
     (P12, "(12) a floor statement lists no more than the bound"),
     (
         P13,
-        "(13) a rise of the floor refuses no machine that is in reach",
+        "(13) a rise of the floor refuses no machine in reach that asked in time",
     ),
     (
         P14,
@@ -254,6 +283,10 @@ const PROPERTIES: [(u32, &str); 23] = [
     (
         P16,
         "(16) two machines that the newer of their floors accepts open a channel",
+    ),
+    (
+        P17,
+        "(17) what forces the floor up waits for it an opening deadline at most",
     ),
 ];
 
@@ -454,7 +487,8 @@ const RETIRE: usize = 14;
 const OPEN: usize = 15;
 const SEND: usize = 16;
 const OTHER: usize = 17;
-const BUDGETS: usize = 18;
+const QUIET: usize = 18;
+const BUDGETS: usize = 19;
 
 /// A rule broken on purpose; the test of each has its section.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -488,6 +522,7 @@ enum Fault {
     OldKeyDestroyed,
     FirstKeyNotStored,
     OrderNotStored,
+    RenewalEndsRotation,
     RefusalAsProof,
     PendingKept,
     ExclusionLeavesEnabled,
@@ -495,6 +530,7 @@ enum Fault {
     RiseEarly,
     AdvanceBeforeTheRise,
     ForcedAtOnce,
+    WaitsWithoutEnd,
     NoAdvanceAhead,
     RefusesAnyOmission,
     /// The issuer's statement leaves out what an earlier one revoked, as it raises the epoch or
@@ -512,6 +548,11 @@ enum Fault {
     AnyNumber,
     FirstByNumber,
     NewSecretClearsKey,
+    /// A machine that is not told whether its record holds a certified key: it keeps its key pair
+    /// whenever it is given a new secret, or discards it.
+    NewSecretBlind {
+        keeps: bool,
+    },
     NoBinding,
     NoMark,
     MarkVolatile,
@@ -524,6 +565,16 @@ enum Fault {
     InitiatorNamesPeer {
         known: bool,
     },
+}
+
+/// How a machine renews while its rotation waits (L1926): whether it does is open in each state.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Meanwhile {
+    Never,
+    /// The request and the answer are one step.
+    InOneStep,
+    /// Each is a step, between any two of the rotation's, and may be lost.
+    InSteps,
 }
 
 #[derive(Clone, Debug)]
@@ -550,9 +601,18 @@ struct Config {
     /// A machine may enroll while its floor and the issuer's accept its credential, because it
     /// cannot open a channel to the issuer for another reason (L1865).
     may: bool,
-    /// A rotation period may end before a machine that asks for a rotation has its new secret
-    /// (L1863).
+    /// A rotation period may end before a machine that asks for a rotation, and does not renew
+    /// meanwhile, has its new secret (L1863).
     late_secret: bool,
+    /// Whether a machine may renew over its old key while its rotation has no answer (L1926).
+    beside: Meanwhile,
+    /// A machine that gets no answer to its rotation does renew meanwhile, within the deadline of a
+    /// forced rise: more than the text asks for.
+    steady: bool,
+    /// What an operator brings to a machine, when it is provisioned again, reaches it later.
+    posted: bool,
+    /// Orders are placed before any machine is provisioned again, and not after.
+    orders_first: bool,
     fault: Fault,
 }
 
@@ -572,6 +632,10 @@ impl Config {
             window: false,
             may: false,
             late_secret: false,
+            beside: Meanwhile::Never,
+            steady: false,
+            posted: false,
+            orders_first: false,
             fault: Fault::None,
         }
     }
@@ -616,6 +680,16 @@ impl Config {
         self
     }
 
+    fn meanwhile(mut self) -> Self {
+        self.beside = Meanwhile::InOneStep;
+        self
+    }
+
+    fn posted(mut self) -> Self {
+        self.posted = true;
+        self
+    }
+
     fn window(mut self) -> Self {
         self.window = true;
         self
@@ -634,7 +708,7 @@ impl Config {
 // ----- the state ---------------------------------------------------------------------------------
 
 /// The enrollment record of a machine identity (L1861).
-#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
 struct Record {
     /// The provisioning number; 0 is an identity with no record.
     number: u8,
@@ -645,6 +719,24 @@ struct Record {
     fresh: bool,
 }
 
+/// Half of a run's time is spent on hashes, and most runs have one machine or two: a record or a
+/// machine that a run does not have, which has no number and never changes, costs a byte.
+impl Hash for Record {
+    fn hash<H: Hasher>(&self, h: &mut H) {
+        let Self {
+            number,
+            enabled,
+            certified,
+            contested,
+            fresh,
+        } = self;
+        number.hash(h);
+        if *number != 0 {
+            (enabled, certified, contested, fresh).hash(h);
+        }
+    }
+}
+
 /// A rotation order (L1924).
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, Default)]
 struct Order {
@@ -652,6 +744,26 @@ struct Order {
     withdrawn: bool,
     /// The old key and the new of the rotation that used it.
     used: Option<(Key, Key)>,
+}
+
+/// What waits for the floor to be forced up (L1845): the issuer first issues at the newest epoch to
+/// every machine in reach, for an opening deadline at most.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+enum Held {
+    /// The revocation that an operator asked for.
+    Revocation(Cred),
+    /// The key rotation that this machine asks for.
+    Rotation(u8),
+}
+
+/// What an operator brings to a machine, out of band (L1853, L1863).
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+enum Given {
+    Provisioning,
+    /// A new secret, and whether the record holds a certified key.
+    NewSecret {
+        certified: bool,
+    },
 }
 
 /// What the issuer holds: durable, but for a fault that answers before it stores.
@@ -703,7 +815,16 @@ enum Conn {
     Answered(Answer),
 }
 
+/// A renewal that a machine asks for on a channel under its credential, while the request of its
+/// rotation has a connection of its own (L1926).
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+struct Beside {
+    under: Cred,
+    /// The answer that is on its way: the credential, and the sequence of the floor beside it.
+    answer: Option<(Cred, u8)>,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
 struct Machine {
     /// The provisioning number of the secret that it holds.
     number: u8,
@@ -715,12 +836,41 @@ struct Machine {
     floor: Option<Floor>,
     /// Its connection, its reach and, under the faults that use them, two flags in memory.
     conn: Conn,
+    beside: Option<Beside>,
     away: bool,
     torn: bool,
     asked: bool,
-    /// The highest sequence that it met, and that it has lost its key pair: for the checks alone.
+    /// The highest sequence that it met, that it has lost its key pair, and that it has renewed
+    /// since it learned of its order: for the checks alone.
     top: u8,
     lost: bool,
+    renewed: bool,
+}
+
+impl Hash for Machine {
+    fn hash<H: Hasher>(&self, h: &mut H) {
+        let Self {
+            number,
+            key,
+            next,
+            made,
+            cred,
+            floor,
+            conn,
+            beside,
+            away,
+            torn,
+            asked,
+            top,
+            lost,
+            renewed,
+        } = self;
+        number.hash(h);
+        if *number != 0 {
+            (key, next, made, cred, floor).hash(h);
+            (conn, beside, away, torn, asked, top, lost, renewed).hash(h);
+        }
+    }
 }
 
 /// A request that the network holds back past the end of its connection at the machine, or
@@ -754,11 +904,15 @@ struct State {
     disk: Option<Issuer>,
     /// Each statement the issuer gave out, in order: the network has them all.
     signed: Vec<Floor>,
+    held: Option<Held>,
+    /// Within the step that ends the wait alone: the machines in reach that did not ask, as bits.
+    over: Option<u8>,
+    given: [Option<Given>; MACHINES],
     machines: [Machine; MACHINES],
     late: Vec<Late>,
     channels: [Option<Channel>; 2],
-    /// The credential of each peer that each machine names, under `InitiatorNamesPeer` alone.
-    named: [[Option<Cred>; MACHINES]; MACHINES],
+    /// The credential of each peer that each machine names, under `InitiatorNamesPeer`; else empty.
+    named: Vec<[Option<Cred>; MACHINES]>,
     /// The second party: the number of the secret it took of each machine, and the keys it holds.
     secrets: [u8; MACHINES],
     keys: u32,
@@ -798,6 +952,11 @@ enum Action {
     GiveUp(u8),
     HeldBack(u8),
     JudgeLate(u8),
+    /// A machine renews over its old key while its rotation has no answer (L1926).
+    AskBeside(u8),
+    JudgeBeside(u8),
+    ReceiveBeside(u8),
+    LoseBeside(u8),
     /// The network records the request in flight, to replay it.
     Record(u8),
     /// The issuer tells the machine of an order, and the machine stores a new key pair.
@@ -805,9 +964,12 @@ enum Action {
     Advance,
     Rise(u8),
     Revoke(Cred),
+    /// The wait for a forced rise ends (L1845), each machine in reach having asked but this one.
+    WaitEnds(Option<u8>),
     Disable(u8),
     Provision(u8),
-    /// A new secret (L1863): the record's number is raised; and the secret reaches the machine.
+    /// A new secret (L1863): the record's number is raised. And what the machine is given, then or
+    /// when it was provisioned again, reaches it.
     NewNumber(u8),
     SecretArrives(u8),
     Order(u8),
@@ -844,7 +1006,8 @@ enum Verdict {
     Refused,
     /// The connection is closed, nothing is sent and nothing written.
     Silent,
-    /// The issuer issues at the newest epoch first (L1845), and has not reached every machine.
+    /// The issuer issues at the newest epoch first (L1845), and has not reached every machine that
+    /// it waits for.
     Waits,
     /// Past the bounds of the run.
     Beyond,
@@ -921,9 +1084,19 @@ const W_LEFT_OUT: u64 = 1 << 42;
 const W_REFUSED_ENROLLS: u64 = 1 << 43;
 const W_ROTATED_NONE: u64 = 1 << 44;
 const W_LATE_SECRET: u64 = 1 << 45;
-const W_HELD_UP: u64 = 1 << 46;
+const W_PASSED_SECRET: u64 = 1 << 46;
+const W_PASSED_QUIET: u64 = 1 << 47;
+const W_MEANWHILE: u64 = 1 << 48;
+const W_MEANWHILE_SECRET: u64 = 1 << 49;
+const W_MEANWHILE_REVOKED: u64 = 1 << 50;
+const W_MEANWHILE_LATE: u64 = 1 << 51;
+const W_MEANWHILE_CROSSED: u64 = 1 << 52;
+const W_DISCARDED: u64 = 1 << 53;
+const W_NEW_WINDOW: u64 = 1 << 54;
+const W_OUTLIVED: u64 = 1 << 55;
+const W_ROTATED_THREE: u64 = 1 << 56;
 
-const WITNESSES: [(u64, &str); 47] = [
+const WITNESSES: [(u64, &str); 57] = [
     (W_FIRST, "a first enrollment"),
     (
         W_REPEATED,
@@ -1031,9 +1204,43 @@ const WITNESSES: [(u64, &str); 47] = [
         "a machine refused at a rise while it waits for its new secret",
     ),
     (
-        W_HELD_UP,
-        "a forced rise that waits for a machine without its new secret",
+        W_PASSED_SECRET,
+        "a forced rise that passes a machine in reach without its new secret",
     ),
+    (
+        W_PASSED_QUIET,
+        "a forced rise that passes a machine in reach that did not ask",
+    ),
+    (W_MEANWHILE, "a renewal while a rotation waits"),
+    (
+        W_MEANWHILE_SECRET,
+        "a renewal while a rotation waits for a new secret",
+    ),
+    (
+        W_MEANWHILE_REVOKED,
+        "a key rotation that revokes what was renewed while it waited",
+    ),
+    (
+        W_MEANWHILE_LATE,
+        "the same, by a request that the network held back",
+    ),
+    (
+        W_MEANWHILE_CROSSED,
+        "a key rotation made while the answer of a renewal is under way",
+    ),
+    (
+        W_DISCARDED,
+        "a key pair of an earlier provisioning discarded on a new secret",
+    ),
+    (
+        W_NEW_WINDOW,
+        "a second party granted before the first enrollment, on a new secret",
+    ),
+    (
+        W_OUTLIVED,
+        "a key rotation on an order from before a provisioning again",
+    ),
+    (W_ROTATED_THREE, "a key rotation that lists three"),
 ];
 
 struct Trust {
@@ -1067,7 +1274,8 @@ impl Trust {
 
     /// The credentials of a machine that stand at the issuer's floor.
     fn standing(issuer: &Issuer, m: usize) -> Creds {
-        issuer.issued.of(m).only(|c| !issuer.floor.refuses(c))
+        let mine = |c: Cred| c.machine() == m;
+        issuer.issued.only(|c| mine(c) && !issuer.floor.refuses(c))
     }
 
     fn unused(&self, order: &Order) -> bool {
@@ -1166,47 +1374,54 @@ impl Trust {
         true
     }
 
-    /// Whether each machine in reach, but `but`, holds a credential at `epoch` or later, where
-    /// it holds one that stands and the issuer would renew it: what a rotation period gives
-    /// every machine time for (L1843), and what a forced rise waits for (L1845).
-    fn reached(&self, s: &State, epoch: u8, but: Option<usize>) -> bool {
-        (0..self.cfg.machines).filter(|m| Some(*m) != but).all(|m| {
-            let Some(c) = s.machines[m].cred else {
-                return true;
-            };
-            if self.cfg.late_secret && Self::waits_for_a_secret(s, m) {
-                return true;
-            }
-            s.machines[m].away
-                || !s.issuer.rec[m].enabled
-                || s.issuer.floor.refuses(c)
-                || c.epoch() >= epoch
-                || !self.would_renew(s, m, c)
+    /// The machines in reach, but these, that hold a credential that stands and none of `epoch` or
+    /// later, where the issuer would renew it. A rotation period gives each of them the time for it
+    /// (L1843), and a forced rise waits for them, for an opening deadline (L1845).
+    fn unreached<'a>(
+        &'a self,
+        s: &'a State,
+        epoch: u8,
+        but: [Option<usize>; 2],
+    ) -> impl Iterator<Item = usize> + 'a {
+        (0..self.cfg.machines).filter(move |m| {
+            let mach = &s.machines[*m];
+            let stale = |c: Cred| !s.issuer.floor.refuses(c) && c.epoch() < epoch;
+            !but.contains(&Some(*m))
+                && !mach.away
+                && mach
+                    .cred
+                    .is_some_and(|c| stale(c) && self.renews(&s.issuer, *m, c))
         })
     }
 
-    /// The machine asks for a key rotation, and in place of it for no renewal, with a secret that
-    /// the issuer takes no more (L1863).
+    /// The machine asks for a key rotation with a secret that the issuer takes no more (L1863).
     fn waits_for_a_secret(s: &State, m: usize) -> bool {
         s.machines[m].next.is_some() && s.machines[m].number != s.issuer.rec[m].number
     }
 
-    fn would_renew(&self, s: &State, m: usize, c: Cred) -> bool {
-        let renewal = Request::Renew {
-            under: c,
-            over: c.key(),
+    /// The issuer has the machine's request, for a key rotation, and answers it only after the rise
+    /// that it waits for itself.
+    fn asks_in_vain(&self, s: &State, m: usize) -> bool {
+        let Conn::Asked(request) = s.machines[m].conn else {
+            return false;
         };
-        let mut probe = s.clone();
-        matches!(
-            self.judge(&mut probe, m, renewal, By::Machine, true, true),
-            Verdict::Granted(..)
-        )
+        let verdict = self.judge(&mut s.clone(), m, request, By::Machine, true, false);
+        verdict == Verdict::Waits
+    }
+
+    /// Whether the issuer grants a renewal over the key of this credential (L1889, L1913, L1918).
+    fn renews(&self, i: &Issuer, m: usize, under: Cred) -> bool {
+        i.rec[m].enabled
+            && !(self.cfg.is(Fault::MarkRefuses) && i.rec[m].contested)
+            && (!i.floor.refuses(under) || self.cfg.is(Fault::RenewalUnderARefused))
+            && i.rec[m].certified == Some(under.key())
     }
 
     /// (13): each machine in reach whose credential stood and that the new floor refuses, but one
-    /// whose new secret took longer than a period (L1863).
-    fn check_rise(&self, s: &mut State, epoch: u8, but: Option<usize>) {
-        for m in (0..self.cfg.machines).filter(|m| Some(*m) != but) {
+    /// that a forced rise passes because it did not ask in time (L1845, L3084), and one whose new
+    /// secret took longer than a period (L1863).
+    fn check_rise(&self, s: &mut State, epoch: u8, but: [Option<usize>; 2], forced: bool) {
+        for m in (0..self.cfg.machines).filter(|m| !but.contains(&Some(*m))) {
             let mach = &s.machines[m];
             let refused = mach
                 .cred
@@ -1214,12 +1429,29 @@ impl Trust {
             if mach.away || !s.issuer.rec[m].enabled || !refused {
                 continue;
             }
-            if self.cfg.late_secret && Self::waits_for_a_secret(s, m) {
+            let no_secret = Self::waits_for_a_secret(s, m);
+            if forced && s.over.is_some_and(|silent| silent >> m & 1 != 0) {
+                self.saw(if no_secret {
+                    W_PASSED_SECRET
+                } else {
+                    W_PASSED_QUIET
+                });
+            } else if !forced && self.cfg.late_secret && no_secret {
                 self.saw(W_LATE_SECRET);
             } else {
                 s.broke |= P13;
             }
         }
+    }
+
+    /// The machines that a forced rise does not wait for: the one whose request needs it, and the
+    /// one whose revocation does.
+    fn not_waited_for(s: &State, but: usize) -> [Option<usize>; 2] {
+        let revoked = match s.held {
+            Some(Held::Revocation(c)) => Some(c.machine()),
+            _ => None,
+        };
+        [Some(but), revoked]
     }
 
     /// The rise that a statement with these revocations needs: none, or the forced one to the
@@ -1230,17 +1462,61 @@ impl Trust {
             return Some(floor.epoch);
         }
         let newest = s.issuer.epoch;
-        if !probe && !self.cfg.is(Fault::ForcedAtOnce) && !self.reached(s, newest, Some(but)) {
-            let mut others = (0..self.cfg.machines).filter(|m| *m != but);
-            if others.any(|m| Self::waits_for_a_secret(s, m) && !s.machines[m].away) {
-                self.saw(W_HELD_UP);
-            }
+        if probe {
+            return Some(newest);
+        }
+        let but = Self::not_waited_for(s, but);
+        let over = s.over.is_some() && !self.cfg.is(Fault::WaitsWithoutEnd);
+        if !over
+            && !self.cfg.is(Fault::ForcedAtOnce)
+            && self.unreached(s, newest, but).next().is_some()
+        {
             return None;
         }
-        if !probe {
-            self.check_rise(s, newest, Some(but));
-        }
+        self.check_rise(s, newest, but, true);
         Some(newest)
+    }
+
+    /// The machines in reach that have not asked as the opening deadline passes, as bits, or `None`
+    /// where it has not passed yet: each machine asks within it for what its rules have it ask, and
+    /// is answered, but for one whose secret the issuer takes no more, one whose rotation waits for
+    /// the same rise, and `quiet`.
+    fn silent_at_the_deadline(&self, s: &State, quiet: Option<u8>) -> Option<u8> {
+        let but = match s.held? {
+            Held::Revocation(c) => c.machine(),
+            Held::Rotation(m) => usize::from(m),
+        };
+        let mut silent = 0;
+        for m in self.unreached(s, s.issuer.epoch, [Some(but), None]) {
+            let is_quiet = quiet == Some(m as u8) && s.machines[m].conn == Conn::None;
+            if is_quiet || Self::waits_for_a_secret(s, m) {
+                silent |= 1 << m;
+            } else if self.cfg.steady || !self.asks_in_vain(s, m) {
+                return None;
+            }
+        }
+        (quiet.is_none_or(|m| silent >> m & 1 != 0)).then_some(silent)
+    }
+
+    /// The operator's revocation of a credential, with the exclusion of its machine (L1889): signed
+    /// (or, `false`, past the bounds of the run), or `None` where it waits for a forced rise.
+    fn revoke(&self, s: &mut State, c: Cred) -> Option<bool> {
+        let m = c.machine();
+        // A rise since it was asked for may have passed the credential: no statement lists it.
+        let fallen = s.issuer.floor.refuses(c);
+        let mut signed = true;
+        if !fallen {
+            let epoch = self.rise_for(s, Creds::one(c), m, false)?;
+            if epoch > s.issuer.floor.epoch {
+                self.saw(W_FORCED);
+            }
+            signed = self.sign(s, epoch, Creds::one(c), false, false);
+        }
+        if !self.cfg.is(Fault::ExclusionLeavesEnabled) {
+            s.issuer.rec[m].enabled = false;
+        }
+        s.excluded[m] = true;
+        Some(signed)
     }
 
     /// The refusal of a request that names this key as the one the record should hold. It marks
@@ -1371,11 +1647,7 @@ impl Trust {
                 verdict
             }
             Request::Renew { under, over } => {
-                let refused = s.issuer.floor.refuses(under);
-                if refused && !cfg.is(Fault::RenewalUnderARefused) {
-                    return Verdict::Silent;
-                }
-                if rec.certified != Some(under.key()) {
+                if !self.renews(&s.issuer, m, under) {
                     return Verdict::Silent;
                 }
                 if over != under.key() {
@@ -1387,7 +1659,7 @@ impl Trust {
                     }
                     self.certify(&mut s.issuer, m, over);
                 }
-                if refused {
+                if s.issuer.floor.refuses(under) {
                     s.broke |= P14;
                 }
                 let issued = self.issue(s, m, over);
@@ -1411,7 +1683,6 @@ impl Trust {
             revoke = revoke.at_or_above(s.issuer.epoch);
         }
         let Some(epoch) = self.rise_for(s, revoke, m, probe) else {
-            self.saw(W_WAITED);
             return Verdict::Waits;
         };
         let forced = epoch > s.issuer.floor.epoch;
@@ -1425,6 +1696,9 @@ impl Trust {
         }
         s.replaced |= old.bit();
         s.issuer.orders[order].used = Some((old, new));
+        if self.cfg.orders_first && s.dropped != 0 && !probe {
+            self.saw(W_OUTLIVED);
+        }
         s.made_on[order] = Some((old, new));
         s.spent[order] = true;
         let issued = self.issue(s, m, new);
@@ -1472,13 +1746,31 @@ impl Trust {
                 (How::First, _) => W_FIRST,
                 (How::Enrolled, _) => W_REPEATED,
                 (How::Lapsed, _) => W_LAPSED,
+                (How::Renewed, By::Machine) if s.machines[m].next.is_some() => {
+                    let no_secret = Self::waits_for_a_secret(s, m);
+                    W_RENEWED | W_MEANWHILE | if no_secret { W_MEANWHILE_SECRET } else { 0 }
+                }
                 (How::Renewed, _) => W_RENEWED,
-                (How::Rotated(n, forced), _) => {
+                (How::Rotated(n, forced), by) => {
                     let mut w = match n {
                         0 => W_ROTATED_NONE,
                         1 => W_ROTATED_ONE,
+                        3 if !forced => W_ROTATED_THREE | W_ROTATED_TWO,
                         _ => W_ROTATED_TWO,
                     };
+                    let mach = &s.machines[m];
+                    if n > 0 && by != By::Party {
+                        if mach.renewed && mach.cred.is_some_and(|c| s.issuer.floor.revoked.has(c))
+                        {
+                            w |= W_MEANWHILE_REVOKED;
+                            if by == By::Late {
+                                w |= W_MEANWHILE_LATE;
+                            }
+                        }
+                        if mach.beside.is_some_and(|b| b.answer.is_some()) {
+                            w |= W_MEANWHILE_CROSSED;
+                        }
+                    }
                     if forced {
                         w |= W_FORCED_ROTATION;
                     }
@@ -1531,6 +1823,9 @@ impl Trust {
                     How::Rotated(..) => W_NEW_ROTATED,
                     How::Enrolled | How::NotRotated => 0,
                 })
+            }
+            (Verdict::Granted(_, How::First), _, By::Party) if number > 1 && s.dropped == 0 => {
+                self.saw(W_NEW_WINDOW)
             }
             (
                 Verdict::Silent,
@@ -1619,6 +1914,10 @@ impl Trust {
             mach.torn = put != new;
         }
         mach.floor = Some(put);
+        // The channel of a renewal under way closes as any other does (L1973).
+        if mach.beside.is_some_and(|b| put.refuses(b.under)) {
+            mach.beside = None;
+        }
         self.end_channels(s, m, probe);
         true
     }
@@ -1726,7 +2025,124 @@ impl Trust {
             }
         }
         mach.asked = false;
+        mach.renewed = false;
         mach.cred = Some(c);
+    }
+
+    /// The machine opens a channel to the issuer under its credential, and asks for a renewal over
+    /// its old key on it, while its rotation has no answer (L1926). A refusal of the opening tells
+    /// it nothing.
+    fn ask_beside(&self, s: &mut State, m: usize) -> bool {
+        let Some(under) = s.machines[m].cred else {
+            return false;
+        };
+        let newest = s.issuer.floor;
+        if newest.refuses(under) || !self.install(s, m, newest, false) {
+            return false;
+        }
+        s.machines[m].beside = Some(Beside {
+            under,
+            answer: None,
+        });
+        if self.cfg.beside == Meanwhile::InOneStep {
+            self.judge_beside(s, m);
+            self.receive_beside(s, m);
+        }
+        true
+    }
+
+    fn judge_beside(&self, s: &mut State, m: usize) {
+        let Some(Beside { under, .. }) = s.machines[m].beside else {
+            return;
+        };
+        let request = Request::Renew {
+            under,
+            over: under.key(),
+        };
+        let verdict = self.judge(s, m, request, By::Machine, true, false);
+        self.note(s, m, request, By::Machine, verdict);
+        s.machines[m].beside = match verdict {
+            Verdict::Granted(a, _) => Some(Beside {
+                under,
+                answer: Some((a.issued, a.floor.seq)),
+            }),
+            _ => None,
+        };
+    }
+
+    /// The answer to it: the machine keeps both key pairs and the order (L1926).
+    fn receive_beside(&self, s: &mut State, m: usize) {
+        let answer = s.machines[m].beside.take().and_then(|b| b.answer);
+        let floor = answer.and_then(|(_, seq)| s.signed.iter().find(|f| f.seq == seq).copied());
+        let (Some((issued, _)), Some(floor)) = (answer, floor) else {
+            return;
+        };
+        if !self.install(s, m, floor, false) {
+            return;
+        }
+        let mach = &mut s.machines[m];
+        if mach.floor.is_none_or(|f| f.refuses(issued)) {
+            return;
+        }
+        mach.cred = Some(issued);
+        mach.renewed = mach.next.is_some();
+        if self.cfg.is(Fault::RenewalEndsRotation) {
+            mach.next = None;
+        }
+    }
+
+    /// The issuer judges what the machine has asked for on its connection. False past the bounds of
+    /// the run, `None` where the request waits for a forced rise.
+    fn judge_asked(&self, s: &mut State, m: usize) -> Option<bool> {
+        let Conn::Asked(request) = s.machines[m].conn else {
+            return Some(false);
+        };
+        let verdict = self.judge(s, m, request, By::Machine, true, false);
+        self.note(s, m, request, By::Machine, verdict);
+        match verdict {
+            Verdict::Granted(a, _) if self.cfg.swift => self.receive(s, m, a, false),
+            Verdict::Granted(a, _) => s.machines[m].conn = Conn::Answered(a),
+            Verdict::Refused | Verdict::Silent => s.machines[m].conn = Conn::None,
+            Verdict::Waits => return None,
+            Verdict::Beyond => return Some(false),
+        }
+        Some(true)
+    }
+
+    /// What an operator brings reaches the machine. With a provisioning, and with a new secret for
+    /// a record that holds no certified key, it discards any key pair that it holds, and its next
+    /// enrollment is its first (L1859, L1863).
+    fn take_in(&self, s: &mut State, m: usize) -> bool {
+        let Some(given) = s.given[m].take() else {
+            return false;
+        };
+        let rec = &s.issuer.rec[m];
+        let mach = &mut s.machines[m];
+        mach.number = rec.number;
+        let discards = match (given, self.cfg.fault) {
+            (Given::Provisioning, _) => true,
+            (_, Fault::NewSecretBlind { keeps }) => !keeps,
+            (Given::NewSecret { certified }, _) => !certified,
+        };
+        if discards {
+            if given != Given::Provisioning
+                && mach.key.is_some_and(|k| s.issuer.certified & k.bit() != 0)
+            {
+                self.saw(W_DISCARDED);
+            }
+            mach.conn = Conn::None;
+            mach.beside = None;
+            mach.cred = None;
+            mach.lost = false;
+            mach.renewed = false;
+            if !(self.cfg.is(Fault::PendingKept) && mach.next.is_some()) {
+                mach.key = None;
+                mach.next = None;
+            }
+        } else if mach.next.is_some_and(|(k, _)| rec.certified == Some(k)) {
+            self.saw(W_BETWEEN);
+        }
+        true
     }
 
     // ----- channels ------------------------------------------------------------------------------
@@ -1792,14 +2208,20 @@ impl Trust {
     /// Whether the machine, left alone with an issuer that answers, comes to hold a credential
     /// that stands: its own rules run from this state (7).
     fn recovers(&self, s: &State, m: usize) -> bool {
+        let served = |s: &State| {
+            let mach = &s.machines[m];
+            mach.next.is_none()
+                && Self::accepted(mach)
+                && mach.cred.is_some_and(|c| !s.issuer.floor.refuses(c))
+        };
+        if served(s) {
+            return true;
+        }
         let mut t = s.clone();
         t.machines[m].conn = Conn::None;
+        t.machines[m].beside = None;
         for _ in 0..8 {
-            let mach = t.machines[m];
-            if mach.next.is_none()
-                && Self::accepted(&mach)
-                && mach.cred.is_some_and(|c| !t.issuer.floor.refuses(c))
-            {
+            if served(&t) {
                 return true;
             }
             if !self.ask(&mut t, m, true) {
@@ -1835,10 +2257,10 @@ impl Trust {
         let mut machines = 0..self.cfg.machines;
         match bit {
             P1 => machines.any(|m| {
-                let standing = s.out.of(m).only(|c| !i.floor.refuses(c));
-                let mut keys = standing.iter().map(Cred::key);
+                let mine = |c: &Cred| c.machine() == m && !i.floor.refuses(*c);
+                let mut keys = s.out.iter().filter(mine).map(Cred::key);
                 let first = i.rec[m].certified.or_else(|| keys.next());
-                keys.any(|k| Some(k) != first) || standing.iter().any(|c| Some(c.key()) != first)
+                keys.any(|k| Some(k) != first)
             }),
             P3C => machines.any(|m| {
                 let mach = &s.machines[m];
@@ -1958,6 +2380,15 @@ impl Trust {
         let cfg = &self.cfg;
         let before = s.issuer;
         let done = self.step_inner(s, action);
+        // A rotation that waits is gone with its connection; a revocation stays asked for.
+        if let Some(Held::Rotation(m)) = s.held
+            && !matches!(
+                s.machines[usize::from(m)].conn,
+                Conn::Asked(Request::Rotate { .. })
+            )
+        {
+            s.held = None;
+        }
         if done
             && cfg.is(Fault::AnswerBeforeStore)
             && s.issuer != before
@@ -1978,16 +2409,11 @@ impl Trust {
                 if !self.ask(s, m, false) {
                     return false;
                 }
-                if cfg.swift
-                    && let Conn::Asked(request) = s.machines[m].conn
-                {
-                    s.machines[m].conn = Conn::None;
-                    let verdict = self.judge(s, m, request, By::Machine, true, false);
-                    self.note(s, m, request, By::Machine, verdict);
-                    match verdict {
-                        Verdict::Granted(a, _) => self.receive(s, m, a, false),
-                        Verdict::Refused | Verdict::Silent => return true,
-                        Verdict::Waits | Verdict::Beyond => return false,
+                if cfg.swift && matches!(s.machines[m].conn, Conn::Asked(_)) {
+                    match self.judge_asked(s, m) {
+                        Some(true) => {}
+                        Some(false) => return false,
+                        None => s.held = s.held.or(Some(Held::Rotation(m as u8))),
                     }
                 }
                 s.machines[m] != before
@@ -2011,20 +2437,14 @@ impl Trust {
                 s.machines[m].conn = Conn::Asked(Request::Renew { under, over });
                 Self::spend(s, OTHER)
             }
-            Action::Judge(m) => {
-                let m = usize::from(m);
-                let Conn::Asked(request) = s.machines[m].conn else {
-                    return false;
-                };
-                let verdict = self.judge(s, m, request, By::Machine, true, false);
-                self.note(s, m, request, By::Machine, verdict);
-                s.machines[m].conn = match verdict {
-                    Verdict::Granted(a, _) => Conn::Answered(a),
-                    Verdict::Refused | Verdict::Silent => Conn::None,
-                    Verdict::Waits | Verdict::Beyond => return false,
-                };
-                true
-            }
+            Action::Judge(m) => match self.judge_asked(s, usize::from(m)) {
+                Some(done) => done,
+                None if s.held.is_some() => false,
+                None => {
+                    s.held = Some(Held::Rotation(m));
+                    true
+                }
+            },
             Action::Receive(m) => {
                 let m = usize::from(m);
                 let Conn::Answered(a) = s.machines[m].conn else {
@@ -2037,6 +2457,16 @@ impl Trust {
                 s.machines[usize::from(m)].conn = Conn::None;
                 true
             }
+            Action::AskBeside(m) => self.ask_beside(s, usize::from(m)),
+            Action::JudgeBeside(m) => {
+                self.judge_beside(s, usize::from(m));
+                true
+            }
+            Action::ReceiveBeside(m) => {
+                self.receive_beside(s, usize::from(m));
+                true
+            }
+            Action::LoseBeside(m) => s.machines[usize::from(m)].beside.take().is_some(),
             Action::HeldBack(m) | Action::Record(m) => {
                 let own = matches!(action, Action::HeldBack(_));
                 let Conn::Asked(request) = s.machines[usize::from(m)].conn else {
@@ -2072,26 +2502,43 @@ impl Trust {
                 true
             }
             Action::Rise(epoch) => {
-                if !cfg.is(Fault::RiseEarly) && !self.reached(s, epoch, None) {
+                let all = [None; 2];
+                let in_time = |m| {
+                    cfg.late_secret && Self::waits_for_a_secret(s, m) || cfg.is(Fault::RiseEarly)
+                };
+                if !self.unreached(s, epoch, all).all(in_time) {
                     return false;
                 }
-                self.check_rise(s, epoch, None);
+                self.check_rise(s, epoch, all, false);
                 self.sign(s, epoch, Creds::default(), false, false)
             }
             Action::Revoke(c) => {
-                let m = c.machine();
-                let Some(epoch) = self.rise_for(s, Creds::one(c), m, false) else {
+                let done = self.revoke(s, c);
+                if done.is_none() {
                     self.saw(W_WAITED);
+                    if s.held.is_some() {
+                        return false;
+                    }
+                    s.held = Some(Held::Revocation(c));
+                }
+                done != Some(false) && Self::spend(s, REVOKE)
+            }
+            Action::WaitEnds(quiet) => {
+                let Some(silent) = self.silent_at_the_deadline(s, quiet) else {
                     return false;
                 };
-                if epoch > s.issuer.floor.epoch {
-                    self.saw(W_FORCED);
+                s.over = Some(silent);
+                let done = match s.held.expect("what waits") {
+                    Held::Revocation(c) => self.revoke(s, c),
+                    Held::Rotation(m) => self.judge_asked(s, usize::from(m)),
+                };
+                s.over = None;
+                if done.is_some() {
+                    s.held = None;
+                } else {
+                    s.broke |= P17;
                 }
-                if !cfg.is(Fault::ExclusionLeavesEnabled) {
-                    s.issuer.rec[m].enabled = false;
-                }
-                s.excluded[m] = true;
-                Self::spend(s, REVOKE) && self.sign(s, epoch, Creds::one(c), false, false)
+                done != Some(false) && (quiet.is_none() || Self::spend(s, QUIET))
             }
             Action::Disable(m) => {
                 s.issuer.rec[usize::from(m)].enabled = false;
@@ -2101,6 +2548,9 @@ impl Trust {
             Action::Provision(m) => self.provision(s, usize::from(m)),
             Action::NewNumber(m) => {
                 let rec = &mut s.issuer.rec[usize::from(m)];
+                s.given[usize::from(m)] = Some(Given::NewSecret {
+                    certified: rec.certified.is_some(),
+                });
                 rec.number += 1;
                 rec.fresh = cfg.is(Fault::FirstByNumber);
                 if cfg.is(Fault::NewSecretClearsKey) {
@@ -2108,17 +2558,7 @@ impl Trust {
                 }
                 Self::spend(s, MASTER)
             }
-            Action::SecretArrives(m) => {
-                let m = usize::from(m);
-                let mach = &mut s.machines[m];
-                mach.number = s.issuer.rec[m].number;
-                if let Some((next, _)) = mach.next
-                    && s.issuer.rec[m].certified == Some(next)
-                {
-                    self.saw(W_BETWEEN);
-                }
-                true
-            }
+            Action::SecretArrives(m) => self.take_in(s, usize::from(m)),
             Action::Order(m) => {
                 let free = s.issuer.orders.iter().position(|o| o.names.is_none());
                 let Some(o) = free else {
@@ -2140,6 +2580,7 @@ impl Trust {
                 let mach = &mut s.machines[usize::from(m)];
                 mach.away = true;
                 mach.conn = Conn::None;
+                mach.beside = None;
                 Self::spend(s, AWAY)
             }
             Action::Return(m) => {
@@ -2152,6 +2593,8 @@ impl Trust {
                 mach.next = None;
                 mach.cred = None;
                 mach.conn = Conn::None;
+                mach.beside = None;
+                mach.renewed = false;
                 mach.lost = true;
                 Self::spend(s, LOSE)
             }
@@ -2166,6 +2609,7 @@ impl Trust {
                     if matches!(mach.conn, Conn::Asked(_)) {
                         mach.conn = Conn::None;
                     }
+                    mach.beside = mach.beside.filter(|b| b.answer.is_some());
                 }
                 s.late.clear();
                 Self::spend(s, ICRASH)
@@ -2174,6 +2618,7 @@ impl Trust {
             Action::MachineCrash(m) => {
                 let mach = &mut s.machines[usize::from(m)];
                 mach.conn = Conn::None;
+                mach.beside = None;
                 mach.torn = false;
                 if cfg.is(Fault::FirstKeyNotStored) && mach.cred.is_none() {
                     mach.key = None;
@@ -2182,6 +2627,7 @@ impl Trust {
                     // It holds a second key pair, and no order to ask with: it goes on over the
                     // first.
                     mach.next = None;
+                    mach.renewed = false;
                 }
                 for ch in &mut s.channels {
                     if ch.is_some_and(|ch| ch.ends.contains(&m)) {
@@ -2254,7 +2700,8 @@ impl Trust {
     }
 
     /// Provisioned again after an exclusion, once no credential of the machine stands: a higher
-    /// number, a new secret, and the machine discards its key pairs (L1859, L1889).
+    /// number, a new secret, and the machine discards its key pairs (L1859, L1889). Its orders stay
+    /// (L1924).
     fn provision(&self, s: &mut State, m: usize) -> bool {
         let beside = matches!(
             self.cfg.fault,
@@ -2275,14 +2722,9 @@ impl Trust {
         s.excluded[m] = false;
         s.taken[m] = false;
         s.to_mark[m] = false;
-        let mach = &mut s.machines[m];
-        mach.number = rec.number;
-        mach.conn = Conn::None;
-        mach.cred = None;
-        mach.lost = false;
-        if !(self.cfg.is(Fault::PendingKept) && mach.next.is_some()) {
-            mach.key = None;
-            mach.next = None;
+        s.given[m] = Some(Given::Provisioning);
+        if !self.cfg.posted {
+            self.take_in(s, m);
         }
         Self::spend(s, PROVISION)
     }
@@ -2445,11 +2887,13 @@ impl Model for Trust {
             cred: None,
             floor: None,
             conn: Conn::None,
+            beside: None,
             away: cfg.apart,
             torn: false,
             asked: false,
             top: 0,
             lost: false,
+            renewed: false,
         }; MACHINES];
         let mut enrolled = [None; MACHINES];
         for m in 0..cfg.machines {
@@ -2470,14 +2914,20 @@ impl Model for Trust {
                 mach.top = 1;
             }
         }
-        let mut named = [[None; MACHINES]; MACHINES];
-        if cfg.is(Fault::InitiatorNamesPeer { known: true }) {
-            named = [machines.map(|mach| mach.cred); MACHINES];
-        }
+        let named = match cfg.fault {
+            Fault::InitiatorNamesPeer { known: true } => {
+                vec![machines.map(|mach| mach.cred); MACHINES]
+            }
+            Fault::InitiatorNamesPeer { known: false } => vec![[None; MACHINES]; MACHINES],
+            _ => Vec::new(),
+        };
         vec![State {
             issuer,
             disk: None,
             signed: vec![first],
+            held: None,
+            over: None,
+            given: [None; MACHINES],
             machines,
             late: Vec::new(),
             channels: [None; 2],
@@ -2530,6 +2980,9 @@ impl Model for Trust {
                     }
                 }
                 Conn::None => {}
+                // Where an exchange is one step, only a rotation that waits is seen here. Its
+                // connection may end before it is answered, and the same request comes again.
+                Conn::Asked(_) if cfg.swift => out.push(Action::Judge(n)),
                 Conn::Asked(_) => {
                     out.push(Action::Judge(n));
                     out.push(Action::GiveUp(n));
@@ -2543,6 +2996,27 @@ impl Model for Trust {
                 Conn::Answered(_) => {
                     out.push(Action::Receive(n));
                     out.push(Action::GiveUp(n));
+                }
+            }
+            match mach.beside {
+                None if mach.next.is_some()
+                    && !mach.away
+                    && cfg.beside != Meanwhile::Never
+                    && Self::accepted(mach)
+                    && mach
+                        .cred
+                        .is_some_and(|c| c.epoch() < i.epoch && !i.floor.refuses(c)) =>
+                {
+                    out.push(Action::AskBeside(n));
+                }
+                None => {}
+                Some(b) => {
+                    out.push(if b.answer.is_some() {
+                        Action::ReceiveBeside(n)
+                    } else {
+                        Action::JudgeBeside(n)
+                    });
+                    out.push(Action::LoseBeside(n));
                 }
             }
             if cfg.meet {
@@ -2577,10 +3051,10 @@ impl Model for Trust {
             if s.left[MASTER] > 0 && rec.enabled {
                 out.push(Action::NewNumber(n));
             }
-            if mach.number != rec.number {
+            if s.given[m].is_some() {
                 out.push(Action::SecretArrives(n));
             }
-            if s.left[ORDER] > 0 {
+            if s.left[ORDER] > 0 && !(cfg.orders_first && s.dropped != 0) {
                 out.push(Action::Order(n));
             }
             if s.left[SECRET] > 0
@@ -2605,6 +3079,12 @@ impl Model for Trust {
         if s.left[REVOKE] > 0 {
             for m in 0..cfg.machines {
                 out.extend(Self::standing(i, m).iter().map(Action::Revoke));
+            }
+        }
+        if s.held.is_some() {
+            out.push(Action::WaitEnds(None));
+            if s.left[QUIET] > 0 {
+                out.extend((0..cfg.machines as u8).map(|m| Action::WaitEnds(Some(m))));
             }
         }
         if s.left[RETIRE] > 0 {
@@ -2645,7 +3125,7 @@ impl Model for Trust {
                 })),*]
             };
         }
-        always!(P1 P2 P2B P2C P3 P3C P3S P4 P5 P6 P6K P7 P7R P8 P9A P9B P10 P11 P12 P13 P14 P15 P16)
+        always!(P1 P2 P2B P2C P3 P3C P3S P4 P5 P6 P6K P7 P7R P8 P9A P9B P10 P11 P12 P13 P14 P15 P16 P17)
     }
 }
 
@@ -2746,11 +3226,11 @@ impl Trust {
                 let by = if late.own { By::Late } else { By::Machine };
                 judged(usize::from(late.m), late.request, by, true)
             }
-            Action::Receive(m) => {
+            Action::Receive(m) | Action::AskBeside(m) | Action::ReceiveBeside(m) => {
                 let mach = after.machines[usize::from(m)];
                 format!("{action:?}: holds {:?}, {:?}", mach.cred, mach.floor)
             }
-            Action::Rise(_) | Action::Revoke(_) => {
+            Action::Rise(_) | Action::Revoke(_) | Action::WaitEnds(_) => {
                 let i = &after.issuer;
                 format!("{action:?}: {:?}, newest epoch {}", i.floor, i.epoch)
             }
@@ -2961,18 +3441,29 @@ fn key_rotation() {
         .with(WITHDRAW, 1)
         .with(ICRASH, 1)
         .with(MCRASH, 1)
+        .meanwhile()
         .meeting();
     holds(
         "key rotation",
         &cfg,
-        W_ROTATED_ONE | W_ROTATED_TWO | W_ALREADY | W_ALREADY_LATER | W_NOT_ROTATED | W_LAPSED,
+        W_ROTATED_ONE
+            | W_ROTATED_TWO
+            | W_ALREADY
+            | W_ALREADY_LATER
+            | W_NOT_ROTATED
+            | W_LAPSED
+            | W_MEANWHILE,
     );
 }
 
 /// Two machines, each asked to rotate, their requests interleaved with a renewal and a rise.
 #[test]
 fn key_rotation_of_two_machines() {
-    let cfg = Config::new(2, true).epochs(2).seqs(4).with(ORDER, 2);
+    let cfg = Config::new(2, true)
+        .epochs(2)
+        .seqs(4)
+        .with(ORDER, 2)
+        .meanwhile();
     holds(
         "key rotation of two machines",
         &cfg,
@@ -3026,6 +3517,7 @@ fn a_key_taken_without_the_secret() {
         .with(KEY, 2)
         .with(ORDER, 2)
         .with(WITHDRAW, 1)
+        .meanwhile()
         .meeting();
     holds(
         "a key taken without the secret",
@@ -3060,7 +3552,8 @@ fn a_lost_key_pair() {
         .with(LOSE, 1)
         .with(ORDER, 1)
         .with(REVOKE, 2)
-        .with(PROVISION, 1);
+        .with(PROVISION, 1)
+        .meanwhile();
     holds("a lost key pair", &cfg, W_LOST_PAIR | W_AGAIN);
 }
 
@@ -3127,6 +3620,7 @@ fn channels_between_two_machines() {
         .with(ORDER, 1)
         .with(OPEN, 1)
         .with(SEND, 2)
+        .meanwhile()
         .meeting();
     holds(
         "channels between two machines",
@@ -3188,7 +3682,8 @@ fn every_event_of_one_machine() {
         .with(WITHDRAW, 1)
         .with(ICRASH, 1)
         .with(LOSE, 1)
-        .with(OTHER, 1);
+        .with(OTHER, 1)
+        .meanwhile();
     holds("every event of one machine", &cfg, W_AGAIN | W_LOST_PAIR);
 }
 
@@ -3214,7 +3709,7 @@ fn every_event_with_a_second_party() {
     );
 }
 
-// ----- the rules that the tenth draft states -----------------------------------------------------
+// ----- the rules that the tenth draft added ------------------------------------------------------
 
 /// L1907, the third cause of the mark: the network holds a request of an honest machine back past
 /// the end of its connection at the machine, and it reaches the issuer once a rotation has
@@ -3289,6 +3784,17 @@ fn three_credentials_stand_at_most() {
         .with(REVOKE, 2)
         .with(ORDER, 1);
     holds("credentials that stand", &cfg, W_EARLY | W_THREE);
+    // A key rotation then lists the three of them, one more than L1946 counts.
+    let cfg = Config::new(2, true)
+        .swift()
+        .bound(6)
+        .with(REVOKE, 1)
+        .with(ORDER, 2);
+    holds(
+        "three credentials listed",
+        &cfg,
+        W_EARLY | W_THREE | W_ROTATED_THREE,
+    );
 }
 
 /// L1843, L2030, §7.10 L3166: a statement carries on each revocation at or above its epoch and
@@ -3315,9 +3821,9 @@ fn carrying() -> Config {
 }
 
 /// L1863, §7.10 L3110: the master secret is lost, and not disclosed. An enabled record gets a
-/// higher number and nothing else of it changes; the machine keeps its key pair and a rotation
-/// under way, and is given the new secret some time after. It is no provisioning again, and the
-/// record's certified key says that no first enrollment follows.
+/// higher number and nothing else of it changes; the machine is given the new secret some time
+/// after. Where the record holds a certified key, it keeps its key pair and a rotation under way:
+/// no first enrollment follows. Where it holds none, it makes a new pair for that enrollment.
 fn new_secret(machines: usize, enrolled: bool) -> Config {
     Config::new(machines, enrolled).with(MASTER, 1)
 }
@@ -3331,17 +3837,25 @@ fn a_new_secret_in_a_rotation() {
         .with(ORDER, 1)
         .with(ICRASH, 1)
         .with(MCRASH, 1)
+        .meanwhile()
         .meeting();
     holds(
         "a new secret in a rotation",
         &cfg,
-        W_NEW_RENEWAL | W_NEW_LAPSE | W_NEW_ALREADY | W_NEW_ROTATED | W_BETWEEN | W_OLD_NUMBER,
+        W_NEW_RENEWAL
+            | W_NEW_LAPSE
+            | W_NEW_ALREADY
+            | W_NEW_ROTATED
+            | W_BETWEEN
+            | W_OLD_NUMBER
+            | W_MEANWHILE_SECRET,
     );
     let mut cfg = new_secret(1, true)
         .with(MASTER, 2)
         .with(AWAY, 1)
         .with(ORDER, 2)
-        .with(WITHDRAW, 1);
+        .with(WITHDRAW, 1)
+        .meanwhile();
     cfg.may = true;
     holds(
         "two new secrets, two orders",
@@ -3363,7 +3877,7 @@ fn a_new_secret_before_the_first_enrollment() {
     holds(
         "a new secret before the first enrollment",
         &cfg,
-        W_NEW_FIRST | W_OLD_NUMBER | W_OLD_SECRET | W_WINDOW,
+        W_NEW_FIRST | W_OLD_NUMBER | W_OLD_SECRET | W_WINDOW | W_NEW_WINDOW,
     );
 }
 
@@ -3415,7 +3929,8 @@ fn a_new_secret_and_a_second_party() {
         .with(AWAY, 1)
         .with(ORDER, 1)
         .with(SECRET, 2)
-        .with(KEY, 1);
+        .with(KEY, 1)
+        .meanwhile();
     holds(
         "a new secret and a second party",
         &cfg,
@@ -3461,39 +3976,155 @@ fn a_new_secret_and_a_forced_rise() {
     );
 }
 
-/// L1863, "Past that": a machine that asks for a rotation does not renew (L1926), and is not
-/// answered before it has its new secret. Where a rotation period ends in between, the rise
-/// refuses it, and (13) sets it apart; it then rotates and comes back by itself, by (7).
+/// L1863, "Past that": a machine that asks for a rotation is not answered before it has its new
+/// secret. Where it renews meanwhile it stays in service. Where it does not, and a rotation period
+/// ends in between, the rise refuses it, and (13) sets it apart; it then rotates and comes back by
+/// itself, by (7).
 #[test]
 fn a_new_secret_later_than_a_period() {
     let mut cfg = new_secret(1, true)
         .with(AWAY, 1)
         .with(ORDER, 1)
-        .with(ICRASH, 1);
+        .with(ICRASH, 1)
+        .meanwhile();
     cfg.late_secret = true;
     holds(
         "a new secret later than a period",
         &cfg,
-        W_LATE_SECRET | W_ROTATED_NONE | W_NEW_ROTATED | W_BETWEEN,
+        W_LATE_SECRET | W_MEANWHILE_SECRET | W_ROTATED_NONE | W_NEW_ROTATED | W_BETWEEN,
     );
 }
 
-// ----- open in the tenth draft -------------------------------------------------------------------
+// ----- the rules that the eleventh draft added ---------------------------------------------------
 
-/// L1845 lets the floor be forced up once the issuer has issued at the newest epoch "to every
-/// machine in reach", and bounds the wait for none. A machine that asks for a rotation asks for
-/// that in place of a renewal (L1926), and is not answered before it has its new secret (L1863).
-/// While it is in reach the forced rise waits for it, and with the rise the revocation that needs
-/// it, for up to the rotation period in which the deployment gives it the secret.
+/// L1845, L1863, §7.10 L3083, L3084: a forced rise waits for a machine in reach that does not ask,
+/// and the revocation with it, for an opening deadline and no longer. One such machine has no new
+/// secret for its rotation yet, and does not renew meanwhile; it comes back by its rotation, once
+/// it has the secret (7). Another is only late; it enrolls again by itself.
 #[test]
-fn finding_a_revocation_waits_for_a_new_secret() {
-    let cfg = new_secret(3, true)
+fn a_forced_rise_waits_a_deadline_at_most() {
+    let no_secret = waiting().with(MASTER, 1).with(ORDER, 1);
+    holds(
+        "a forced rise and a machine without its new secret",
+        &no_secret,
+        W_FORCED | W_WAITED | W_PASSED_SECRET | W_ROTATED_NONE | W_NEW_ROTATED | W_MEANWHILE_SECRET,
+    );
+    let late = waiting().with(QUIET, 1).with(ORDER, 1);
+    holds(
+        "a forced rise and a machine that does not ask",
+        &late,
+        W_FORCED | W_WAITED | W_PASSED_QUIET | W_LAPSED | W_REFUSED_ENROLLS | W_FORCED_ROTATION,
+    );
+}
+
+/// Two revocations that pass a bound of 1, with a third machine in reach.
+fn waiting() -> Config {
+    Config::new(3, true)
         .swift()
         .epochs(2)
         .bound(1)
         .with(REVOKE, 2)
-        .with(ORDER, 1);
-    holds("a revocation and a new secret", &cfg, W_FORCED | W_HELD_UP);
+        .meanwhile()
+}
+
+/// L1926: a machine renews over its old key while its rotation has no answer, or does not, with the
+/// request and the answer of each lost, held back and overtaken by the other's. A rotation that is
+/// made later revokes what was renewed with the rest, and the machine asks for it again.
+#[test]
+fn a_renewal_while_a_rotation_waits() {
+    let mut cfg = Config::new(1, true)
+        .with(AWAY, 1)
+        .with(ORDER, 1)
+        .with(WITHDRAW, 1)
+        .with(LATE, 1)
+        .with(MCRASH, 1);
+    cfg.beside = Meanwhile::InSteps;
+    let met = W_MEANWHILE | W_MEANWHILE_REVOKED | W_MEANWHILE_LATE | W_MEANWHILE_CROSSED;
+    holds(
+        "a renewal while a rotation waits",
+        &cfg,
+        met | W_ALREADY | W_ALREADY_LATER | W_NOT_ROTATED,
+    );
+}
+
+/// The same with a new secret, two orders, crashes of both ends and any statement met at any time.
+/// About 15 s, and so not run by default.
+#[test]
+#[ignore]
+fn a_renewal_beside_every_event_of_a_rotation() {
+    let mut cfg = new_secret(1, true)
+        .steps(60_000_000)
+        .with(AWAY, 1)
+        .with(ORDER, 2)
+        .with(WITHDRAW, 1)
+        .with(LATE, 1)
+        .with(ICRASH, 1)
+        .with(MCRASH, 1)
+        .meeting();
+    cfg.beside = Meanwhile::InSteps;
+    cfg.late_secret = true;
+    holds(
+        "a renewal beside every event of a rotation",
+        &cfg,
+        W_MEANWHILE_LATE | W_MEANWHILE_CROSSED | W_MEANWHILE_SECRET | W_LATE_SECRET,
+    );
+}
+
+/// L1863, §7.10 L3110: excluded and provisioned again, a machine is given a new secret before it
+/// took that provisioning in. It learns with the secret that its record holds no certified key,
+/// discards its old pair and enrolls over a new one. The window that the provisioning opened stays
+/// open, for a second party with the new secret too.
+#[test]
+fn a_new_secret_for_a_record_without_a_certified_key() {
+    let cfg = new_secret(1, true)
+        .posted()
+        .window()
+        .epochs(2)
+        .with(ORDER, 1)
+        .with(REVOKE, 2)
+        .with(PROVISION, 1)
+        .with(SECRET, 1);
+    holds(
+        "a new secret for a record without a certified key",
+        &cfg,
+        W_DISCARDED | W_NEW_FIRST | W_AGAIN | W_WINDOW | W_BETWEEN,
+    );
+}
+
+/// L1924: an order that no rotation used stays through an exclusion and a provisioning again, and
+/// the machine rotates the key of its new first enrollment once more.
+#[test]
+fn an_order_outlives_a_provisioning() {
+    let mut cfg = Config::new(1, true)
+        .with(ORDER, 1)
+        .with(REVOKE, 2)
+        .with(PROVISION, 1);
+    cfg.orders_first = true;
+    holds(
+        "an order outlives a provisioning",
+        &cfg,
+        W_OUTLIVED | W_AGAIN,
+    );
+}
+
+// ----- open in the eleventh draft ----------------------------------------------------------------
+
+/// L3083 has no machine refused that was in reach and asked within the opening deadline. Two
+/// machines that ask for a key rotation as the list is full wait for each other: each rotation
+/// needs the rise, and each rise the other's credential at the newest epoch. At the deadline one is
+/// made, and the other machine is refused, though it asked. L1845 has it so ("holds no credential
+/// at that epoch by then"). Where a machine whose rotation gets no answer does renew meanwhile, as
+/// L1926 lets it, none is refused.
+#[test]
+fn finding_a_forced_rise_refuses_a_machine_that_asked_to_rotate() {
+    let mut cfg = waiting().with(REVOKE, 1).with(ORDER, 2);
+    holds_but("two rotations at a full list", &cfg, P13, W_FORCED_ROTATION);
+    cfg.steady = true;
+    holds(
+        "two rotations at a full list, renewing",
+        &cfg,
+        W_FORCED_ROTATION,
+    );
 }
 
 // ----- the epochs in time ------------------------------------------------------------------------
@@ -3987,6 +4618,15 @@ fn fault_a_key_pair_stored_without_its_order() {
     fails("a key pair stored without its order", &cfg, P7 | P9B);
 }
 
+/// L1926: a machine that takes the answer of a renewal for that of its rotation, and drops the new
+/// key pair and the order. Where the rotation is made, it is locked out, and marks its record.
+#[test]
+fn fault_a_renewal_that_ends_a_rotation() {
+    let mut cfg = one().with(ORDER, 1).faulty(Fault::RenewalEndsRotation);
+    cfg.beside = Meanwhile::InSteps;
+    fails("a renewal that ends a rotation", &cfg, P7 | P9B);
+}
+
 /// L1865, §7.10 L3079: a machine with an old floor, by which its credential stands, whose opening
 /// the issuer refuses. A refusal sends nothing, so one that waits for a newer floor is locked out.
 #[test]
@@ -4079,36 +4719,40 @@ fn fault_an_advance_before_the_rise() {
     fails("an advance before the rise", &cfg, P15);
 }
 
-/// §7.10 L3223, L3224: a floor that rises only when the issuer next advances the epoch, and a rotation
-/// period counted from a regular advance alone. The variant's words name two consequences for the
-/// two of them, and by this model each has one: under the first a credential serves past two
-/// periods, and under the second more than three epochs stand, two more than the units of time in
-/// a period, so that nothing bounds them but how soon one early advance may follow another.
+/// §7.10 L3223: a floor that rises only when the issuer next advances the epoch. After an early
+/// advance a credential serves past two rotation periods; three epochs stay the most.
+#[test]
+fn fault_a_floor_that_rises_at_an_advance_alone() {
+    let pace = Pace {
+        from_any: true,
+        rise: RiseWhen::AtAnAdvance,
+    };
+    let broken = breaks_at("a floor that rises at an advance alone", pace);
+    assert_eq!(broken, (false, true));
+}
+
+/// §7.10 L3224: a rotation period counted from a regular advance alone. After an early advance more
+/// than three epochs stand, two more than the units of time in a period, so that nothing bounds
+/// them but how soon one early advance may follow another; no credential serves past two periods.
+#[test]
+fn fault_a_period_from_a_regular_advance_alone() {
+    let pace = Pace {
+        from_any: false,
+        rise: RiseWhen::Due,
+    };
+    let broken = breaks_at("a period from a regular advance alone", pace);
+    assert_eq!(broken, (true, false));
+}
+
 /// L1843's third rule, that a due rise goes before the next advance, is needed for the count too.
 #[test]
-fn fault_a_floor_or_a_period_out_of_pace() {
-    for (name, from_any, rise, broken) in [
-        (
-            "a floor that rises at an advance alone",
-            true,
-            RiseWhen::AtAnAdvance,
-            (false, true),
-        ),
-        (
-            "a period from a regular advance alone",
-            false,
-            RiseWhen::Due,
-            (true, false),
-        ),
-        (
-            "a due rise after an advance",
-            true,
-            RiseWhen::AfterAnAdvance,
-            (true, false),
-        ),
-    ] {
-        assert_eq!(breaks_at(name, Pace { from_any, rise }), broken, "{name}");
-    }
+fn fault_a_due_rise_after_an_advance() {
+    let pace = Pace {
+        from_any: true,
+        rise: RiseWhen::AfterAnAdvance,
+    };
+    let broken = breaks_at("a due rise after an advance", pace);
+    assert_eq!(broken, (true, false));
 }
 
 /// L1843: the floor raised before a rotation period has passed.
@@ -4134,6 +4778,18 @@ fn fault_a_forced_rise_without_the_issue() {
             .faulty(Fault::ForcedAtOnce);
         fails(&format!("a forced rise at once, by {how}"), &cfg, P13);
     }
+}
+
+/// L1845, §7.10 L3084: an issuer that waits without end for a machine in reach that does not ask.
+/// The revocation that needs the rise is never signed, nor the key rotation that needs it made.
+#[test]
+fn fault_a_forced_rise_that_waits_without_end() {
+    let cfg = waiting().with(MASTER, 1).with(ORDER, 1);
+    let cfg = cfg.faulty(Fault::WaitsWithoutEnd);
+    holds_but("a revocation that waits without end", &cfg, P17, W_WAITED);
+    let cfg = waiting().with(REVOKE, 1).with(QUIET, 1).with(ORDER, 1);
+    let cfg = cfg.faulty(Fault::WaitsWithoutEnd);
+    holds_but("a rotation that waits without end", &cfg, P17, W_WAITED);
 }
 
 /// L1847: the issuer leaves the early advance out where the newest epoch is ahead of the floor.
@@ -4197,6 +4853,22 @@ fn fault_a_new_secret_that_clears_the_certified_key() {
         &cfg,
         P7 | P9B | P13,
     );
+}
+
+/// L1863: a machine that is not told with its new secret whether its record holds a certified key.
+/// If it always keeps its key pair, one that was provisioned again and had not learned it asks over
+/// its old key, and if it always discards it, one that is enrolled asks over a new one. Either is
+/// refused for good, and an honest machine's record is marked.
+#[test]
+fn fault_a_new_secret_that_does_not_say() {
+    let cfg = new_secret(1, true)
+        .posted()
+        .with(REVOKE, 1)
+        .with(PROVISION, 1)
+        .faulty(Fault::NewSecretBlind { keeps: true });
+    fails("an old key pair kept", &cfg, P7 | P9B);
+    let cfg = new_secret(1, true).faulty(Fault::NewSecretBlind { keeps: false });
+    fails("a certified key pair discarded", &cfg, P7 | P9B);
 }
 
 /// L1874, §7.10 L3092: a recorded request of an honest machine is judged on another connection.
