@@ -866,7 +866,9 @@ tick, no validation (its reads describe one state, D.3), only B.10's code-epoch 
 inside one step that neither allocates nor reaches a safepoint:
 
 1. **lock**: CAS each distinct orec of the redo buffer from `Unlocked(v)` to `TxLocked(age)`
-   (A.1), remembering `v`; an orec another commit holds is settled by age (B.9); a `Granted` orec,
+   (A.1), remembering `v` — a stripe's in a scratch of the stripes held, which is not searched
+   before step 3, when it is sorted (the amendment "A commit does not search its stripes for
+   each write") —; an orec another commit holds is settled by age (B.9); a `Granted` orec,
    or a storage or region whose live grants now suspend the write (the storage's `STATE`, a shared
    region's grant count, J.6), fails the commit: authority changed under the attempt (§4.15.6);
 2. **clock**: `wv := GVC.fetch_add(1) + 1` (D.8);
@@ -5015,3 +5017,39 @@ woken for it. `testFreeOrdinaryStrangers` forces no schedule. In `mt-authority`
 `a_waiting_access_that_ends_fatally_passes_the_turn_on`, whose access now ends after it was woken; in
 `mt-conformance` `an_independent_authority_change_is_caught_at_revalidation` and
 `a_waiting_write_goes_on_to_wait_for_the_transaction_local_grant_that_is_left`.
+
+## Amendment (a commit does not search its stripes for each write, 2026-12-24)
+
+D.5's step 1 locks each distinct orec once. Slots of ordinary objects lie under stripes, of which
+the session has 2¹⁸ unless told otherwise (D.1), so in a large transaction many writes meet a
+stripe that the commit holds already. For each of them the commit searched the list of its stripes
+from the start, to copy the version that the stripe had carried into the redo entry. The list grows
+with the writes until it has every stripe, so the search made step 1 quadratic, with everything
+locked: the slots of one Array lie under consecutive stripes, so its first 2¹⁸ writes met none
+twice, but 400 000 writes took 9.5 · 10⁹ steps of the search and 1 000 000 writes 9.2 · 10¹⁰. The
+slots of many objects meet earlier: 400 000 writes to 40 000 objects of ten slots, 1.5 · 10¹⁰.
+(Counted from D.1's mapping of slots to stripes, not measured.)
+
+Nobody read those copies. Step 3 and the releases look a stripe's version up in the list itself,
+sorted by then. So step 1 no longer searches: the first entry of a stripe puts it on the list, and
+a later one that finds the orec held with the commit's own age goes on. `RedoEntry::locked` is an
+inline orec's version alone. Level 0's release (ADR-028 D.3) shares step 1. Its own validation
+still searches the segment's writes for each read of a cell or a binding that the segment wrote; a
+chain has 4 096 log entries at most.
+
+*What stays.* Step 3 looks up the redo entry of each cell and binding that the transaction read and
+also wrote, with everything locked. The redo log's index places a location at `mix(hash, unit)` and
+probes linearly from there, so the entries of one large storage form one run. When the runs of two
+storages meet, which depends on their identity hashes, a look for an entry of the one can walk over
+the entries of the other. For two storages of n cells each, all of them read and written, that is
+up to about n² steps. The slots of ordinary objects are not looked up there while they are locked,
+only by the transaction's own reads and writes before the commit.
+
+The search also found a stripe that carried the commit's age without its lock, which would be a
+corrupt word. Debug builds check that after the sort, for every entry
+(`RedoBuffer::holds_the_stripes_of`).
+
+*Layout.* None changes.
+
+Tests: `locations_that_share_a_stripe_are_locked_once_and_a_colliding_write_is_a_false_conflict`
+and `many_writes_over_few_stripes_lock_each_once_and_validate_their_reads` in `mt-authority`.

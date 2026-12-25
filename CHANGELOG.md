@@ -140,6 +140,11 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
     in the process of its method return as before.
   - `Context >> home` answers `nil` for the body of a child or of a safe callable's invocation and for
     the blocks made in it, where it answered the body's own context; `isBlockContext` answers true.
+- **A very large commit no longer searches the list of its locks for each write** (ADR-019's
+  amendment on a commit's stripes). A commit has everything that it writes locked. For each write
+  that shared its lock with an earlier one it searched the list of its locks meanwhile: 400,000
+  written slots of one Array made that 9.5 billion steps, 1,000,000 made it 92 billion. In 0.9.2 and
+  before.
 
 ### Known limits
 
