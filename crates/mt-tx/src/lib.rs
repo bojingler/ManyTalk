@@ -324,7 +324,8 @@ mod tests {
         // what an offerable restart declares (transactional, as a managed read and an allocation);
         // `planMarker` and `answerPlanMake`, answer plans (ADR-041 M), an activation's mark and a
         // construction (transactional); `exceptionIsResumable` (ADR-040 G), an immutable read
-        // (transactional).
+        // (transactional); `numberAsFloat`, the nearest Float of a Fraction or a ScaledDecimal
+        // (transactional, as every arithmetic row).
         // `deliveryMarker` (ADR-041 J.2, M), the marker of an offer's handling, is a placeholder as
         // the other markers are (transactional); `offerAwait` (a suspension), `offerAnswer` and
         // `offerDecline` (the state of another process), are forbidden (§19.12.9); `offerDescription`,
@@ -336,7 +337,7 @@ mod tests {
         let entries: Vec<&PrimitiveEntry> = (0..registry.len())
             .map(|i| registry.entry(i as u16))
             .collect();
-        assert_eq!(entries.len(), 330);
+        assert_eq!(entries.len(), 331);
         let mut classes = BTreeMap::new();
         for entry in &entries {
             *classes.entry(entry.tx.symbol()).or_insert(0) += 1;
@@ -346,7 +347,7 @@ mod tests {
             BTreeMap::from([
                 ("diagnostic", 50),
                 ("forbidden", 103),
-                ("transactional", 177),
+                ("transactional", 178),
             ])
         );
         let mut exceptions: Vec<(&str, TxClass)> = entries
@@ -434,7 +435,7 @@ mod tests {
             .collect();
         assert_eq!(
             admitted.len(),
-            71,
+            72,
             "the kernel table's third column (WS-L1.1)"
         );
         assert!(
