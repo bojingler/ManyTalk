@@ -1487,6 +1487,7 @@ pub fn prim_scope_state(
 // ---------------------------------------------------------------------------------------------
 
 /// What a scope's exit does once its children have settled (§10.8).
+#[derive(Clone, Copy)]
 enum ExitAction {
     /// Complete the transfer that reached the frame.
     Complete,
@@ -1541,11 +1542,18 @@ impl Interpreter {
     /// A failure that took the place of the owner's cancellation — an exception that escaped a
     /// cleanup of it — is F with C, so the scope's failure retains the cancellation (§8.9; slices
     /// WS-CX and NF1).
+    ///
+    /// `mark` is that of a cleanup in the frame's place (`Process::cleanup_mark`), taken while the
+    /// frames above were there. The exit of an operation keeps it where the body around is ending, by a
+    /// failure or by the owner's cancellation: the operation is left on the way, and what the body had
+    /// established has ended (§10.8, §5.4, §8.3). A task scope contains the failure of its body, and the
+    /// body around it has not failed.
     pub(crate) fn begin_scope_exit(
         &mut self,
         process: &mut Process,
         index: usize,
         transfer: ExitTransfer,
+        mark: Marker,
     ) {
         let (scope, operation) = match process.frames[index].kind {
             FrameKind::Native(NativeKind::ScopeExit { scope, .. }) => (scope, false),
@@ -1571,7 +1579,11 @@ impl Interpreter {
             scope,
             phase: ScopePhase::Exit { transfer, accepts },
         });
-        process.frames[index].marker = Marker::RuntimeCleanup;
+        process.frames[index].marker = if operation && ends_body(mark) {
+            mark
+        } else {
+            Marker::RuntimeCleanup
+        };
         if let Some(source) = request {
             self.cancel_structured(scope, source);
         }
@@ -1679,7 +1691,7 @@ impl Interpreter {
         let accepts = match phase {
             ScopePhase::Body => {
                 // The block returned: its value is on the frame's operand stack.
-                self.begin_scope_exit(process, index, ExitTransfer::Normal);
+                self.begin_scope_exit(process, index, ExitTransfer::Normal, Marker::RuntimeCleanup);
                 return Step::Continue;
             }
             ScopePhase::Exit { accepts, .. } => accepts,
@@ -1890,6 +1902,9 @@ impl Interpreter {
         if let Some(credits) = ledger.free_scope(scope) {
             self.authority.return_tag_credits(credits);
         }
+        if ends_body(process.frames[index].marker) {
+            return self.go_on_ending(heap, process, index, action, transfer);
+        }
         match (action, transfer) {
             (ExitAction::Complete, ExitTransfer::Normal) => {
                 let value = process
@@ -1914,6 +1929,58 @@ impl Interpreter {
             }
         }
     }
+
+    /// The exit of an operation at `index` is over, which the end of the body around has left on its
+    /// way ([`begin_scope_exit`](Self::begin_scope_exit)). The frame becomes that of a cleanup which
+    /// has ended and hands its mark on, as `Interpreter::end_cleanup` leaves one. A failure that the
+    /// exit delivers takes the outcome's place and does not undo the end of the body: it is signalled
+    /// above the frame, where no handler and no restart of the body is found (§10.8, §5.4, §8.9). A
+    /// failure that was leaving stands where the owner's cancellation is accepted meanwhile (§8.9: "An
+    /// established failure takes precedence").
+    fn go_on_ending(
+        &mut self,
+        heap: &mut Heap,
+        process: &mut Process,
+        index: usize,
+        action: ExitAction,
+        transfer: ExitTransfer,
+    ) -> Step {
+        let failing = |failure: Oop| Pending::Terminate(Termination::Unhandled(failure.into()));
+        let pending = match (action, transfer) {
+            (ExitAction::Signal(failure), _) => failing(failure),
+            (ExitAction::Complete, ExitTransfer::Pending(pending))
+            | (
+                ExitAction::Cancel,
+                ExitTransfer::Pending(pending @ Pending::Terminate(Termination::Unhandled(_))),
+            ) => pending,
+            (ExitAction::Cancel, _) => Pending::Terminate(Termination::Cancelled),
+            (ExitAction::Complete, ExitTransfer::Normal) => {
+                return Step::Error(VmError::Layout("a body that ends without a transfer"));
+            }
+        };
+        let frame = &mut process.frames[index];
+        frame.kind = FrameKind::Native(NativeKind::UnwindContinue(pending));
+        if process.cancel.is_under_way() {
+            frame.marker = Marker::CancellationCleanup;
+        }
+        let operands = frame.operand_base();
+        process.stack.truncate(operands);
+        match action {
+            ExitAction::Signal(failure) => self.signal_existing(
+                heap,
+                process,
+                failure,
+                mt_process::FaultCompletion::PushValue,
+            ),
+            _ => self.unwind(heap, process, pending),
+        }
+    }
+}
+
+/// Whether `mark` is that of a cleanup which the end of a body runs, by a failure or by the owner's
+/// cancellation (`Process::cleanup_mark`).
+fn ends_body(mark: Marker) -> bool {
+    matches!(mark, Marker::CancellationCleanup | Marker::FailureCleanup)
 }
 
 /// How a transfer collection's handoff went (F.5).
@@ -2006,6 +2073,11 @@ impl Interpreter {
             return Step::Error(VmError::Layout("a delivery without its scope"));
         };
         let mut recorded = recorded.unwrap_or(RecordedOutcome::Failed);
+        // Only an exit cancels a collection or a reduction so (J.3), and no exit comes back.
+        debug_assert!(
+            kind == ScopeKind::Forks || recorded != RecordedOutcome::CancelledByOwner,
+            "the join of an operation that its invoker has left"
+        );
         // Authority returns before the outcome becomes visible (D.3): the operation's own grants,
         // a sequential lending's record, and the leases of positions that never started
         // (§4.16.2) — for a transfer collection before its handoff, which allocates in the

@@ -283,6 +283,7 @@ impl Interpreter {
         if let Some(boundary) = boundary
             && cleanup.is_none_or(|i| boundary > i)
         {
+            let mark = process.cleanup_mark(boundary, pending);
             process.drop_frames_above(boundary);
             let transfer = mt_process::ExitTransfer::Pending(pending);
             match process.frames[boundary].kind {
@@ -302,7 +303,7 @@ impl Interpreter {
                 FrameKind::Native(NativeKind::ChildBoundary { .. }) => {
                     self.begin_child_exit(process, boundary, transfer);
                 }
-                _ => self.begin_scope_exit(process, boundary, transfer),
+                _ => self.begin_scope_exit(process, boundary, transfer, mark),
             }
             return Step::Continue;
         }

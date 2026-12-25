@@ -95,7 +95,8 @@ ConformanceOfferEndingTest >> leaveWhileAnotherAsks: aSymbol logs: logs [
 { #category : #fixtures }
 ConformanceOfferEndingTest class >> run: anOperation telling: flags [
 	"A supervised operation of two invocations. The first asks once the other has begun, which runs until it is
-	cancelled. It sets the first flag as it begins and the second as it has ended."
+	cancelled. It sets the first flag as it begins and the second as it has ended. If there is a third one, its
+	cleanup block then signals a failure."
 	| plan |
 	plan := CapturePlan supervised.
 	anOperation == #reduction ifTrue: [ ^ #(1 2 3)
@@ -110,7 +111,9 @@ ConformanceOfferEndingTest class >> askIf: aBoolean telling: flags [
 	aBoolean ifTrue: [
 		self waitForFlag: (flags at: 1).
 		^ [ Error signal: 'asking' ] withRestart: #skip offering: #() do: [ 0 ] ].
-	^ [ (flags at: 1) at: 1 put: 1. self spinUntilCancelled ] ensure: [ (flags at: 2) at: 1 put: 1 ]
+	^ [ (flags at: 1) at: 1 put: 1. self spinUntilCancelled ] ensure: [
+		(flags at: 2) at: 1 put: 1.
+		flags size = 3 ifTrue: [ Error signal: 'the cleanup of an invocation' ] ]
 ]
 
 { #category : #fixtures }

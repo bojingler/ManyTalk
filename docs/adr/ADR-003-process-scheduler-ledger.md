@@ -807,6 +807,16 @@ cancellation (§8.3) and in an abortive exit (§18.4).
   `Process::exit_mark` tells it from a transfer out of a body that has not failed by the frame of the failure's
   cleanup above the `ScopeBoundary`. So `Interpreter::end_cleanup` leaves that frame on the stack until the next
   cleanup is armed, as it does with a cancellation's.
+- **An operation on the way** hands the mark on. A body can fail, or its process be cancelled, in the handler of
+  the offer of a collection or a reduction (ADR-041 J.3). The operation's exit settles its other children in the
+  middle of the end of that body, and drops the frames above it, those of the cleanups among them. So
+  `Interpreter::unwind` takes the mark before (`Process::cleanup_mark`), and the exit frame keeps it. When the
+  exit is over the frame becomes that of a cleanup which has ended (`Interpreter::go_on_ending`): the transfer
+  goes on from it, and a failure of the operation, which takes the transfer's place, is signalled above it. The
+  handlers and restarts of the body are found neither by that failure nor by the cleanups that remain. A
+  failure that was leaving stands where the process is cancelled during the operation's exit (§8.9). At every
+  other boundary the end of the body is over or has not begun: a task scope contains the failure of its body,
+  and an exception that crosses a transaction's boundary is signalled anew outside, where it may be handled.
 
 *A scope's body.* An `Error` that no handler in the body takes is offered to nobody outside: the search ends
 at the boundary, the children of the scope that the unwinding meets first are cancelled (ADR-018 E.6), and once

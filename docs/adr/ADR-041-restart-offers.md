@@ -650,6 +650,11 @@ cancellation, accepted in the handler (§8.6; `Interpreter::cancel_bodies_above`
 handles, on its way to the end of the body or the process around (`Interpreter::cancel_failing_body`). Until
 then a cleanup of the handler that waited for another invocation waited for ever.
 
+Neither of the two is undone by the exit: a failure of another invocation takes the place of what was leaving
+and is found by no handler of the body, which has failed or been cancelled (ADR-003's amendment on the end of
+a body, "An operation on the way"). A handler there would otherwise go on in a body whose children had been
+cancelled, and an operation around it would answer without the results of the invocations it had asked to end.
+
 **J.4 As data.** `awaitOutcomeOrOffer` of a supervised future or task waits in the same way and
 answers the live offer or the `Outcome`. It signals neither.
 

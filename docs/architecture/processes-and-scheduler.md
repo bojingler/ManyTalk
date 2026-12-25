@@ -60,7 +60,8 @@ for handlers**. The `UnwindContinue` frame of a cancellation's cleanup carries
 `Marker::AbortCleanup`, and that of a cleanup of a failure which nobody has handled and which ends the
 process or the body of a task scope `Marker::FailureCleanup`. A transfer that leaves such a cleanup and takes the exit's place marks the
 cleanups that it runs inside it as well (`Process::exit_mark`), so what the left cleanup block had
-established ends with it. `Process::live_frames_below` is the one walk every search for a handler reads:
+established ends with it. The exit frame of a collection or a reduction that is left on such a way keeps
+the mark and hands it on (`Process::cleanup_mark`). `Process::live_frames_below` is the one walk every search for a handler reads:
 it ends at the first mark, jumps from the second to the boundary of the scope that is left, and ends at the
 third or jumps to the boundary of the task scope. So an
 error in a cancellation's cleanup asks no handler outside the cleanup; it takes the cancelled

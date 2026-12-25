@@ -1337,26 +1337,18 @@ impl Process {
         }
     }
 
-    /// Arms the cleanup of the `Unwind` frame `index` for the pending transfer: drops the frames
-    /// above it, marks it done, raises the cancellation mask and pushes an `UnwindContinue` native
-    /// frame (receiver slot `nil`) that will continue `pending` when the cleanup returns, marked
-    /// [`Marker::CancellationCleanup`] when an accepted cancellation runs it: `pending` is the
-    /// cancellation, or a failure that takes its place (§8.5). Such a failure finds a frame so
-    /// marked above `index`, whose cleanup it left or ran before — the unwinder leaves that frame
-    /// on the stack until here —, or it is still inside the cleanup that it leaves. Any other
-    /// transfer that abandons the transaction or the layer the frame runs in marks it
+    /// How the frame at `index` is marked, a cleanup's or the exit of an operation, that `pending`
+    /// reaches on its way: [`Marker::CancellationCleanup`] when an accepted cancellation runs it.
+    /// `pending` is the cancellation then, or a failure that takes its place (§8.5). Such a failure
+    /// finds a frame so marked above `index`, whose cleanup it left or ran before — the unwinder
+    /// leaves that frame on the stack until here —, or it is still inside the cleanup that it leaves.
+    /// Any other transfer that abandons the transaction or the layer the frame runs in marks it
     /// [`Marker::AbortCleanup`], and any other failure, or a transfer that leaves a task scope in
     /// the place of one, [`Marker::FailureCleanup`]: that one looks for the frame of the failure's
-    /// cleanup, which the unwinder leaves on the stack until here too. Answers the location of the
-    /// frame's first argument, the cleanup block.
-    pub fn arm_cleanup(
-        &mut self,
-        index: usize,
-        pending: Pending,
-        nil: Oop,
-        context_named_slots: usize,
-    ) -> TempLocation {
-        let marker = match pending {
+    /// cleanup, which the unwinder leaves on the stack until here too. So it is asked before the
+    /// frames above `index` go. [`Marker::RuntimeCleanup`] for every other transfer.
+    pub fn cleanup_mark(&self, index: usize, pending: Pending) -> Marker {
+        match pending {
             Pending::Terminate(Termination::Cancelled) => Marker::CancellationCleanup,
             Pending::Terminate(Termination::Unhandled(_))
                 if self.cancellation_cleanup_above(index).is_some() =>
@@ -1366,7 +1358,22 @@ impl Process {
             _ => self
                 .exit_mark(index, pending)
                 .unwrap_or(Marker::RuntimeCleanup),
-        };
+        }
+    }
+
+    /// Arms the cleanup of the `Unwind` frame `index` for the pending transfer: drops the frames
+    /// above it, marks it done, raises the cancellation mask and pushes an `UnwindContinue` native
+    /// frame (receiver slot `nil`) that will continue `pending` when the cleanup returns, with its
+    /// mark ([`cleanup_mark`](Self::cleanup_mark)). Answers the location of the frame's first
+    /// argument, the cleanup block.
+    pub fn arm_cleanup(
+        &mut self,
+        index: usize,
+        pending: Pending,
+        nil: Oop,
+        context_named_slots: usize,
+    ) -> TempLocation {
+        let marker = self.cleanup_mark(index, pending);
         self.drop_frames_above(index);
         self.frames[index].marker = Marker::Unwind { done: true };
         self.cancel.mask_depth += 1;

@@ -96,7 +96,9 @@ pub enum Marker {
     /// ends here. No non-local return goes past it:
     /// one whose home lies below ends the cleanup, and the frame's own termination goes on
     /// (`Interpreter::unwind`). Set by [`Process::arm_cleanup`](crate::Process::arm_cleanup) and
-    /// [`Process::continue_cancellation`](crate::Process::continue_cancellation).
+    /// [`Process::continue_cancellation`](crate::Process::continue_cancellation). So is the exit frame
+    /// of a collection or a reduction marked that the transfer leaves through the handler of an offer
+    /// ([`Process::cleanup_mark`](crate::Process::cleanup_mark)).
     CancellationCleanup,
     /// The [`NativeKind::UnwindContinue`] frame of a cleanup that the abortive exit of a
     /// transaction or of an `atomicNested:` layer runs, whether a failure or the completion of a
@@ -131,7 +133,8 @@ pub enum Marker {
     /// handled and which ends the process or the body of a task scope (§5.4, §10.8), or that a
     /// transfer runs which leaves the scope in the place of such a failure: what is true
     /// below a [`Marker::CancellationCleanup`] is true here, for a scope's body down to its
-    /// [`Marker::ScopeBoundary`]. Set by [`Process::arm_cleanup`](crate::Process::arm_cleanup).
+    /// [`Marker::ScopeBoundary`]. Set by [`Process::arm_cleanup`](crate::Process::arm_cleanup), and
+    /// for the exit frame of an operation as [`Marker::CancellationCleanup`] is.
     FailureCleanup,
 }
 
