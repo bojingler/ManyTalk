@@ -653,6 +653,7 @@ ConformanceAnsweredTransactionTest >> testOuterInAFlattenedBlock [
 
 { #category : #'tests - forwarding' }
 ConformanceAnsweredTransactionTest >> testAnExceptionPassedOutOfAChildInAFlattenedBlock [
+	<conforms: 'F-34.3-830'>
 	"The reconstruction that leaves a child is a signal at the entry of the child, in the blocks around it
 	(§18.5, 'After a crossing'). After outer the plan of each block between the child and the forwarding
 	handler is asked; after pass that of a block in which the exception was signalled, and no other: for one
@@ -716,6 +717,7 @@ ConformanceAnsweredTransactionTest >> testAnExceptionPassedOutOfTwoChildrenInAFl
 
 { #category : #'tests - forwarding' }
 ConformanceAnsweredTransactionTest >> testAnExceptionPassedOutOfAChildInAGovernedChild [
+	<conforms: 'F-34.3-830'>
 	"§19.12.4: a closed child that the forwarding handler has entered has no offer point after pass, out of a
 	child in it either: its plan is not asked, 'The reconstructed failure carries no offer of the scope'
 	(§18.5). After outer the plan is asked, and one that does not apply leaves a lapsed offer."

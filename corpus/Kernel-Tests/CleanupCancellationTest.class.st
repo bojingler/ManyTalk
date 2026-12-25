@@ -742,6 +742,26 @@ CleanupCancellationTest >> testTheCleanupOfAHandlerFindsItsExceptionNotActive [
 ]
 
 { #category : #'tests - accepted' }
+CleanupCancellationTest >> testAnUnhandledCompletionInTheCleanupFailsTheProcess [
+	"§8.3: where the cleanup does not handle the CannotReturn of such an operation, it 'escapes the cleanup
+	like any failure, and the execution ends as a failure'."
+	#(#return #retry #retryUsing #resume #pass #outer) do: [ :way | | log task outcome |
+		log := self newLog.
+		task := self start: [
+			CleanupCancellationTest startIn: log.
+			[ Warning new signal ] on: Warning do: [ :e |
+				[ CleanupCancellationTest cancelIn: log ] ensure: [
+					CleanupCancellationTest note: 2 in: log.
+					CleanupCancellationTest leave: e by: way.
+					CleanupCancellationTest note: 6 in: log ] ].
+			CleanupCancellationTest note: 4 in: log ].
+		outcome := self outcomeOf: task in: log.
+		self assert: outcome isFailed description: way.
+		self assert: 'CannotReturn' equals: outcome failureDescription className asString.
+		self assert: 12 equals: (log at: 2) ]
+]
+
+{ #category : #'tests - accepted' }
 CleanupCancellationTest >> testTheHandlerForwards [
 	"pass, outer and signal search on from a handler of the cleanup; they find none outside it."
 	#(#pass #outer #signal) do: [ :way | | log task |

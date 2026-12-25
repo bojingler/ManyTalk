@@ -844,8 +844,9 @@ close a channel, which R7 calls under the endpoint's lock. Neither takes another
 
 ## Questions on the text, and how they were settled
 
-The readings below are what is built. The third follows from the text. The others go to the
-administrator as proposed wording, and the text stays as it is until they decide.
+The readings below are what is built. The administrator approved wording for them on 2026-12-25, and the
+text says it now; for the third they decided otherwise: the
+answer is to be recorded when the exception is signalled.
 
 1. **§19.12.10, a pending offer when the scope's body fails.** The section says both that a failure
    of the owning scope's body cancels a waiting child "and withdraws its offer", and that the

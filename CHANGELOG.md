@@ -25,8 +25,7 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
 - **`CapabilityUnavailable`, and `Transaction atomicWaiting:` that signals it** (§16.9.1;
   R-21.1-09). Condition waits are an optional capability that ManyTalk does not provide. The entry
   of a waiting transaction is now refused by an error of its own, inside a transaction and outside
-  one, and its block is not evaluated; it was a `MessageNotUnderstood`. The specification leaves the
-  error open, so the category is ManyTalk's until §4.11.4 names one.
+  one, and its block is not evaluated; it was a `MessageNotUnderstood`. §4.11.4 names the category.
 - **Nine programming-model examples of §33.6** (E-33.6-39, -40, -41, -45, -47, -50, -51, -53, -55), each
   with a page in `docs/programming-model/`: the wrapped private result, a cleanup block that waits
   while cancellation is requested, the handler for a scope failure, a copy that fails, a cancelled
@@ -257,9 +256,16 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
 - **The Foundation Specification and the Companion of 2026-12-24.** No section is renumbered and no
   conformance ID changes its meaning. §34.3 gives each required test a class: observable by any
   program (B), of an optional feature (F), or of an implementation path that test instrumentation
-  forces (I). The conformance matrix gains 631 rows, 945 in all: 596 tests of §34.3, 29 examples of
+  forces (I). The conformance matrix gains 632 rows, 946 in all: 597 tests of §34.3, 29 examples of
   §33.6, two exhaustion rows of §27.6.10 and four hand-selected ones. 410 of the new rows are to be
   shown before the next release; 19 of them have a test already.
+- **The Foundation Specification says more clearly what 0.10.0 does** (approved on 2026-12-25). No rule
+  that ManyTalk follows changes with these sentences. They name two error categories, `CapabilityUnavailable`
+  and `InvalidArgument` (§4.11.4), and settle, among others: how long a signal is active (§5.5.6); that a
+  completion whose handler has ended signals `CannotReturn` (§8.3, §18.4); which return leaves a cleanup
+  block (§18.4); when a child's offer ends as withdrawn and when as abandoned (§10.8, §19.12.10); that a
+  default action does not run again after a declined offer (§19.12.10); and what answers an offer, and with
+  which error (§19.12.5, §19.12.6, §19.12.9, §19.12.11).
 - **ManyTalk no longer claims full conformance.** The new text requires what ManyTalk does not meet
   yet, finalizers, transfer arguments of messages and a layout change that reaches existing instances
   among it. The staged-conformance statement (`docs/conformance.md`) lists these **known deviations**,

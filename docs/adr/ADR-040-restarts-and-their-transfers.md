@@ -439,8 +439,8 @@ same for completions, whose machinery this is.
 
 ## Questions on the text, and how they were settled
 
-The readings below are what is built. The first and the last go to the administrator as wording, the
-seventh as a question of the text.
+The readings below are what is built. The administrator approved the wording for 1 to 3, 5, 6 and 8 on
+2026-12-25, and the text says it now. The seventh is still a question of the text.
 
 1. **§5.5.5, a default action that returns after a non-resumable exception was forwarded.** The text
    gives the `outer` expression that value "for a resumable exception" and is silent on the other
