@@ -792,7 +792,8 @@ of the row. Three tests belong to no row:
   first order of F-34.3-031, which that row shows.
 
 Races (684, 738, 746, 747) are ordered with checkpoints and `ScheduleScript`. The tests of R4 read
-the lapsed offer; that a listed restart can be chosen (701) is completed by R5.
+the lapsed offer. That a listed restart can be chosen (701) needs R5 and R6: ConformanceFallbackOfferTest
+shows it for each reason of a fallback summary and for each way in which an offer reaches its reader.
 
 What a stage hands to the next one: R4 the list of section B as one function, the description and
 `offer_point`; R5 nothing that R6 needs; R6 the two functions that end the offer of a process and

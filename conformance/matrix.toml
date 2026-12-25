@@ -7245,8 +7245,8 @@ text = "a fallback summary leaving the offered restarts listed and answerable, a
 source = "spec/foundation_specification.md:15255"
 class = "B"
 stage = 1
-tests = []
-status = "missing"
+tests = ["Conformance-Schemas.ConformanceFallbackOfferTest>>testAFailureInsideTheFailureOfAnOperation", "Conformance-Schemas.ConformanceFallbackOfferTest>>testAFailureThatLeavesAProcess", "Conformance-Schemas.ConformanceFallbackOfferTest>>testAFailureThatLeavesATransaction", "Conformance-Schemas.ConformanceFallbackOfferTest>>testAnOfferAtTheWaitOfEveryFacility", "Conformance-Schemas.ConformanceFallbackOfferTest>>testAnOfferOfAWaitingChild", "Conformance-Schemas.ConformanceFallbackOfferTest>>testTheResumeOfTheSignal"]
+status = "planned"
 
 [[requirement]]
 id = "F-34.3-702"

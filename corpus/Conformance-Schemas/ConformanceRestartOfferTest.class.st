@@ -1,10 +1,11 @@
 "The rows of §34.3 on what a failing process or transaction offers to the outside when nobody answers
 (spec §19.12.2 to §19.12.4, §19.12.11, §18.3, §18.5; ADR-041 A to C, H): which restarts the lapsed
 offer of the failure lists (F-34.3-641, F-34.3-690, F-34.3-695), that they have ended (F-34.3-650,
-F-34.3-696), and what its summary holds of the exception (F-34.3-698 to F-34.3-703, F-34.3-705 to
-F-34.3-707). Each failure leaves a transaction, a closed child of one, or a future (#transaction,
-#child, #future). F-34.3-701 asks as well that the listed restarts can be answered, which waits for
-answer plans; ConformanceRestartExitTest has F-34.3-646, that a cancellation makes no offer."
+F-34.3-696), and what its summary holds of the exception (F-34.3-698 to F-34.3-700, F-34.3-702,
+F-34.3-703, F-34.3-705 to F-34.3-707). Each failure leaves a transaction, a closed child of one, or a
+future (#transaction, #child, #future). ConformanceFallbackOfferTest has F-34.3-701, that nothing but the
+summary suffers from a fallback, and ConformanceRestartExitTest F-34.3-646, that a cancellation makes no
+offer."
 Class {
 	#name : #ConformanceRestartOfferTest,
 	#superclass : #TestCase,
@@ -509,26 +510,6 @@ ConformanceRestartOfferTest >> testAChildsFailureKeepsWhatItsSummaryLeavesOut [
 		self assert: #ConformancePayloadFailure equals: summary tag.
 		self assert: 'strict' equals: summary messageText.
 		self deny: (self class has: failure lapsedOffer with: [ :each | each == ledger ]) ]
-]
-
-{ #category : #'tests - the summary' }
-ConformanceRestartOfferTest >> testAFallbackLeavesTheRestAsItWas [
-	"The first and the last part of F-34.3-701: the restarts are listed, and the failure is complete.
-	That one of them can be answered needs an answer plan."
-	#(#transaction #child) do: [ :way | | kept failure |
-		kept := Array with: 1.
-		failure := self
-			failureOf: (self class offering: [
-				(ConformancePayloadFailure new setPayload: 1 -> 'two' reference: kept items: #(3 4); yourself) signal: 'whole' ])
-			in: way.
-		self assert: failure lapsedOffer summary isFallback.
-		self assert: (failure lapsedOffer includes: #use).
-		self assert: #(#(given completedValue)) equals: (failure lapsedOffer restarts at: 1) parameters.
-		self assert: ConformancePayloadFailure equals: failure class.
-		self assert: 'whole' equals: failure messageText.
-		self assert: 1 -> 'two' equals: failure payload.
-		self assert: failure reference == kept.
-		self assert: 2 equals: failure items size ]
 ]
 
 { #category : #'tests - the summary' }
