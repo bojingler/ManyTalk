@@ -270,8 +270,10 @@ impl Interpreter {
                     == small(mt_core::Pid(process.pid).as_small());
         }
         // The mark that an offer was omitted does not say where. A boundary sets it in the exceptions
-        // that it makes, which are recorded, and in an `IndependentFailure`.
-        self.refuses_resumption(heap, exception).is_none()
+        // that it makes, which are recorded, and in an `IndependentFailure`. Anything else in the field
+        // is no offer, and stays.
+        offer == self.true_object
+            && self.refuses_resumption(heap, exception).is_none()
             && !self.is_instance_of_well_known(
                 heap,
                 exception,
