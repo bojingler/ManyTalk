@@ -295,6 +295,9 @@ manytalk run --project tessera --kernel corpus \
   storage: …` and takes no part. Its place stays empty until a change of the group's members is
   supported. The group goes on with the other two, and bears no further loss: plan the move of its state to
   a new deployment. A directory that you move to another disk whole is the same storage.
+- **Never start a node from an older copy of its data directory**, as little as the authority. The copy lacks what
+  the node acknowledged since, and nothing finds that out: requests that were answered can be lost. To move a
+  directory, stop the node first, copy it, start the node from the copy, and never start the old one again.
 - **A revoked voter counts as one that is down**: a group of three goes on with two, and stops if
   another one ends. Bring it back soon.
 - **A restored backup or a copied disk** may hold a key that was used elsewhere: revoke the machine.

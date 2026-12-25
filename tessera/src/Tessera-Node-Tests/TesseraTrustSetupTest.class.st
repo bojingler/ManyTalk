@@ -418,7 +418,7 @@ TesseraTrustSetupTest >> testAStoppedReplacementIsCompleted [
 	| var count var stopped |
 	count := 0.
 	stopped := true.
-	[ stopped ] whileTrue: [ | secrets steps master ring issuer number |
+	[ stopped ] whileTrue: [ | secrets steps master ring issuer number raised |
 		self setUp.
 		secrets := self loseNothingYet.
 		steps := self on: authority.
@@ -436,10 +436,11 @@ TesseraTrustSetupTest >> testAStoppedReplacementIsCompleted [
 				stopped := [ steps replaceLostMasterSecret. false ] on: TesseraAuthorityUnavailable do: [ :e | e return: true ].
 				authority changesLeft: nil ].
 		master := secrets at: TesseraTrustSuite masterSecretName ifAbsent: [ nil ].
+		raised := (self authorityAgain issuer enrollmentOf: (self nameOf: 1) utf8Encoded) provisioning = 2.
 		steps replaceLostMasterSecret.
 		master isNil ifFalse: [ self assert: (secrets at: TesseraTrustSuite masterSecretName) = master ].
 		issuer := self authorityAgain issuer.
-		number := count = 0 ifTrue: [ 3 ] ifFalse: [ 2 ].
+		number := (raised and: [ master isNil ]) ifTrue: [ 3 ] ifFalse: [ 2 ].
 		#(1 2) do: [ :each | | name |
 			name := self nameOf: each.
 			self assert: (issuer enrollmentOf: name utf8Encoded) provisioning equals: number.

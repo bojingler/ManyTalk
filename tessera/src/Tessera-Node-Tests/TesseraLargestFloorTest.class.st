@@ -13,8 +13,8 @@ TesseraLargestFloorTest class >> testSelectors [
 
 { #category : #tests }
 TesseraLargestFloorTest >> testAStopWhileTheLargestFloorIsInstalled [
-	"The next start holds the earlier statement whole or the new one whole: the bytes that the issuer signed, never a sequence without its revocations. Whatever it holds, the floor can be installed again."
-	| path disk var store earlier many largest size whole starts |
+	"The next start holds the earlier statement whole or the new one whole: the bytes that the issuer signed, never a sequence without its revocations. Whatever it holds, the floor can be installed again. The journal counts the statement only once it is there (TesseraAuthorityJournal markHeld)."
+	| path disk var store earlier many largest size whole starts counted |
 	path := 'trust/log/000000000001'.
 	disk := TesseraStoppingDisk empty.
 	self live: (self storeOn: disk).
@@ -34,6 +34,7 @@ TesseraLargestFloorTest >> testAStopWhileTheLargestFloorIsInstalled [
 	self assert: (self storeOn: disk) trust floor signed equals: earlier.
 
 	store := self storeOn: disk.
+	counted := disk bytesOf: 'trust/eligible'.
 	store trust meetFloor: largest issuer: store trust issuer.
 	whole := disk bytesOf: path.
 	self assert: whole size > (size + largest size).
@@ -43,6 +44,7 @@ TesseraLargestFloorTest >> testAStopWhileTheLargestFloorIsInstalled [
 			(disk list: (directory copyFrom: 1 to: directory size - 1)) do: [ :each |
 				each value ifFalse: [ again replace: directory , each key bytes: (disk bytesOf: directory , each key) ] ] ].
 		again replace: path bytes: (whole copyFrom: 1 to: count).
+		again replace: 'trust/eligible' bytes: counted.
 		again ].
 	self assert: (self storeOn: (starts value: whole size)) trust floor signed equals: largest.
 	{ size + 1. size + 8. size + 100. size + 25000. whole size - 48. whole size - 1 } do: [ :count | | again next |

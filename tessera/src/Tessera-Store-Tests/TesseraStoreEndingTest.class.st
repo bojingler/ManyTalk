@@ -256,8 +256,8 @@ TesseraStoreEndingTest >> testOneCopyOfTheIdentityIsEnough [
 
 { #category : #tests }
 TesseraStoreEndingTest >> testAJournalWhoseLogIsGoneIsNoNewOne [
-	"The identity authority's journal has no voter's record of what it acknowledged; it says itself how many entries it held when it was opened, and that it has any. With its log file gone, or empty, it stops, and does not begin the deployment's history again."
-	{ [ :disk :path | disk delete: path ]. [ :disk :path | disk truncate: path to: 0 ] } do: [ :loss |
+	"The identity authority's journal says after each entry how many it holds. With its log file gone, empty, or short of its last entry or half of it, it stops, and does not give out again what it had given out."
+	{ [ :disk :path | disk delete: path ]. [ :disk :path | disk truncate: path to: 0 ]. [ :disk :path | disk truncate: path to: (disk sizeOf: path) - 1 ]. [ :disk :path | disk truncate: path to: (disk sizeOf: path) // 2 ] } do: [ :loss |
 		{ 1. 3 } do: [ :count | | disk store journal |
 			disk := TesseraMemoryDisk empty.
 			store := TesseraFileStore node: 0 disk: disk prefix: 'authority' segmentBytes: 8388608 quota: 1000000.

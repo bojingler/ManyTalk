@@ -308,8 +308,8 @@ TesseraAuthorityTest >> testAJournalOfAnotherDeploymentIsRefused [
 
 { #category : #tests }
 TesseraAuthorityTest >> testAFileJournalCutsATornLastRecord [
-	"L1571, §7.3: the journal in files (TesseraFileStore under the prefix authority) syncs each record before the act is answered; a crash during an append leaves a torn last record, which opening cuts, and the authority goes on from the records before it."
-	| disk authority path again |
+	"L1571, §7.3: the journal in files (TesseraFileStore under the prefix authority) syncs each record before the act is answered; a crash during an append leaves a torn last record, which the journal does not count yet and opening cuts, and the authority goes on from the records before it. With a record torn that it counts, one that was answered, it stops."
+	| disk authority path again counted |
 	disk := TesseraMemoryDisk empty.
 	authority := TesseraAuthority new
 		setDeployment: 'deployment-1' utf8Encoded
@@ -317,10 +317,13 @@ TesseraAuthorityTest >> testAFileJournalCutsATornLastRecord [
 		lease: TesseraProfile leaseDurationMicros
 		journal: (TesseraAuthorityJournal on: (TesseraFileStore node: 0 disk: disk prefix: 'authority' segmentBytes: 1048576 quota: 1000000) incarnation: 1).
 	self assert: authority createHome equals: 1.
+	counted := disk bytesOf: 'authority/eligible'.
 	self assert: authority createHome equals: 2.
 	path := authority journal store segmentPaths last.
 	self assert: (path beginsWith: 'authority/').
 	disk cut: path by: 5.
+	self assert: (TesseraFileStore node: 0 disk: disk deepCopy prefix: 'authority' segmentBytes: 1048576 quota: 1000000) isStopped.
+	disk replace: 'authority/eligible' bytes: counted.
 	again := TesseraAuthority new
 		setDeployment: 'deployment-1' utf8Encoded
 		machines: #()
