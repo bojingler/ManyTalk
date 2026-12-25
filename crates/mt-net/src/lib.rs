@@ -38,9 +38,8 @@
 //!   [`NetErrorKind::NotSecured`] and closes it, nothing sent and nothing given, and no listener on
 //!   such an address reads a request or a secret before its accept answers ([`address`]; T70).
 //! - Every wait inside a pool thread is bounded by a slice ([`WAIT_SLICE`], [`ACCEPT_POLL`]),
-//!   so [`ServicePool::shutdown`] always terminates and closing a handle wakes its users. Two
-//!   waits are bounded otherwise: a connect without a timeout by the operating system's own limit
-//!   ([`Operation::Connect`]), and a Windows send by its timeout (the `pool` module).
+//!   so [`ServicePool::shutdown`] always terminates and closing a handle wakes its users. One wait is
+//!   bounded otherwise: a Windows send by its timeout (the `pool` module).
 //! - A listener's accept never fails for lack of descriptors: it closes the oldest connection
 //!   that waits for its request, if any, and backs off up to [`EXHAUSTED_BACKOFF`]; and a host
 //!   may hold the listeners it has the image bind to an [`AdmissionRule`]

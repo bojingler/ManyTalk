@@ -15,16 +15,15 @@
 //! announces it until the completion of the `Close` operation on it; the table refuses every
 //! other use with [`NetErrorKind::InvalidHandle`].
 //!
-//! Every wait inside a worker is bounded by [`WAIT_SLICE`] (reads, writes, sleeps, the attempts of
-//! a connect with a timeout — on Windows one attempt for the whole time, see `connect_attempt`)
-//! or [`ACCEPT_POLL`] (accepts, because `std` offers no accept with timeout), after which the
-//! worker re-checks the deadline, the handle's closed flag and the pool's stop flag. This is what
-//! makes [`ServicePool::shutdown`] terminate; replacing the polling with `poll(2)`/kqueue would
-//! need a dependency and an ADR-007 amendment. A connect without a timeout
-//! ([`Operation::Connect`]) is one blocking attempt under the operating system's own limit (on
-//! macOS `net.inet.tcp.keepinit`, 75 s by default), which on loopback answers at once —
-//! connected, or refused (on Windows after about two seconds of its own retries) — unless the
-//! attempt is dropped unanswered; `shutdown` may wait for that limit then.
+//! Every wait inside a worker is bounded by [`WAIT_SLICE`] (reads, writes, sleeps, a connect, which a
+//! thread of its own makes in one attempt; the module `attempt`) or [`ACCEPT_POLL`] (accepts, because
+//! `std` offers no accept with timeout), after which the worker re-checks the deadline, the handle's
+//! closed flag and the pool's stop flag. This is what makes [`ServicePool::shutdown`] terminate;
+//! replacing the polling with `poll(2)`/kqueue would need a dependency and an ADR-007 amendment. A
+//! connect without a timeout ([`Operation::Connect`]) ends under the operating system's own limit (on
+//! macOS `net.inet.tcp.keepinit`, 75 s by default); on loopback it is answered at once, connected or
+//! refused (on Windows after about two seconds of its own retries), unless the attempt is dropped
+//! unanswered. `shutdown` waits for no connect: its thread ends by itself.
 //!
 //! Connections (ADR-T01 F row H4): [`Operation::Connect`] (`netConnect`) connects to a loopback
 //! address, or to one beyond that the host granted ([`ServicePool::grant`]) — any other is refused,
@@ -193,9 +192,8 @@ pub enum Operation {
     Connect {
         /// The address, with a port from 1 to 65535.
         addr: SocketAddr,
-        /// How long to try before answering [`Outcome::ConnectTimedOut`]: attempts of at most
-        /// [`WAIT_SLICE`] each, the first made even for a timeout of zero; `None` makes one
-        /// blocking attempt under the operating system's own limit.
+        /// How long to try before answering [`Outcome::ConnectTimedOut`]: one attempt for all of it, of
+        /// a millisecond at least; `None` leaves it to the operating system's own limit.
         timeout: Option<Duration>,
     },
     /// `netConnectBegin` — begin a connection to an address that [`Operation::Connect`] may reach, and
@@ -1095,8 +1093,8 @@ impl ServicePool {
         lock(&self.shared.exposed).insert(address);
     }
 
-    /// Makes a connection begun to `address` ([`Operation::Begin`]) take `round_trip` before it is
-    /// made or refused, as one to a distant machine does. It is for tests, whose machines are all
+    /// Makes a connection to `address` ([`Operation::Connect`], [`Operation::Begin`]) take `round_trip`
+    /// before it is made or refused, as one to a distant machine does. It is for tests, whose machines are all
     /// this one.
     pub fn distance(&self, address: IpAddr, round_trip: Duration) {
         lock(&self.shared.distances).insert(address, round_trip);
@@ -1321,24 +1319,6 @@ fn slice(remaining: Option<Duration>, slice: Duration) -> Duration {
     remaining
         .map_or(slice, |remaining| remaining.min(slice))
         .max(Duration::from_millis(1))
-}
-
-/// How long one attempt of a connect with a timeout takes, `left` of the timeout remaining: a
-/// slice ([`WAIT_SLICE`]), so that the deadline and the pool's stop are looked at between them.
-#[cfg(not(windows))]
-fn connect_attempt(left: Duration) -> Duration {
-    slice(Some(left), WAIT_SLICE)
-}
-
-/// How long one attempt of a connect with a timeout takes on Windows: all of `left`. Windows
-/// answers a loopback connect to a port nothing listens on only after its own retries of the
-/// attempt, about two seconds, and every new attempt starts them over, so attempts of a slice
-/// would never see the refusal and would end every such connect at its deadline instead (found on
-/// Windows 11, 2026-12-01). One attempt is answered by the refusal as soon as Windows gives it;
-/// the pool's `shutdown` may wait for it, as it waits for a connect without a timeout.
-#[cfg(windows)]
-fn connect_attempt(left: Duration) -> Duration {
-    left.max(Duration::from_millis(1))
 }
 
 fn is_retry(error: &io::Error) -> bool {
@@ -1635,54 +1615,6 @@ impl Shared {
             return Err(pool_shut_down());
         }
         Ok(())
-    }
-
-    /// `netConnect` (ADR-T01 F row H4): a connection to `addr`, entered in the handle table as an
-    /// accepted connection is, where [`may_connect`](Self::may_connect) admits it. With a timeout each
-    /// attempt takes at most a slice ([`WAIT_SLICE`]) and one that ends unanswered is made again,
-    /// so that the deadline and the pool's stop are looked at as every other wait looks at them;
-    /// a timeout of zero makes one attempt of a millisecond. On Windows the attempt is one, for
-    /// the whole time ([`connect_attempt`]). Without a timeout, the one attempt is the operating
-    /// system's blocking connect under its own limit (the module's note). A refusal and an
-    /// attempt not made in time are outcomes; any other failure — no descriptor left, no ephemeral
-    /// port — is the error.
-    fn connect(&self, addr: SocketAddr, timeout: Option<Duration>) -> Result<Outcome, NetError> {
-        self.may_connect(addr)?;
-        let stream = match timeout {
-            None => match TcpStream::connect(addr) {
-                Ok(stream) => stream,
-                Err(error) if is_refusal(&error) => return Ok(Outcome::ConnectRefused),
-                Err(error) if error.kind() == io::ErrorKind::TimedOut => {
-                    return Ok(Outcome::ConnectTimedOut);
-                }
-                Err(error) => return Err(error.into()),
-            },
-            Some(timeout) => {
-                let deadline = Instant::now() + timeout;
-                loop {
-                    let left = deadline.saturating_duration_since(Instant::now());
-                    match TcpStream::connect_timeout(&addr, connect_attempt(left)) {
-                        Ok(stream) => break stream,
-                        Err(error) if is_refusal(&error) => return Ok(Outcome::ConnectRefused),
-                        Err(error) if is_retry(&error) => {
-                            if Instant::now() >= deadline {
-                                return Ok(Outcome::ConnectTimedOut);
-                            }
-                            if self.stopping.load(Ordering::Acquire) {
-                                return Err(pool_shut_down());
-                            }
-                        }
-                        Err(error) => return Err(error.into()),
-                    }
-                }
-            }
-        };
-        // `connect_timeout` leaves the stream in blocking mode, which reads and writes rely on,
-        // as `connect` does; small writes go out at once, as an accepted connection's do.
-        let _ = stream.set_nodelay(true);
-        let exposed = self.goes_beyond(&stream, addr);
-        let connection = lock(&self.handles).insert_connection(stream, Vec::new(), exposed);
-        Ok(Outcome::Connected { connection })
     }
 
     fn read(

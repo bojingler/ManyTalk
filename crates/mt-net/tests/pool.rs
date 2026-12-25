@@ -627,8 +627,7 @@ fn an_admitted_listener_answers_only_connections_that_sent_a_request() {
     let _connection = accept(&pool, plain);
 }
 
-/// ADR-T01 F row H4: a connect with a time limit waits in attempts of a slice each, so the pool's
-/// stop ends it as it ends a blocked accept — here an attempt macOS never answers (127.0.0.2 is
+/// ADR-T01 F row H4: a connect is waited for in slices, so the pool's stop ends it as it ends a blocked accept — here an attempt macOS never answers (127.0.0.2 is
 /// loopback to the rule but configured on no interface; Linux refuses it at once, so the test is
 /// macOS's).
 #[cfg(target_os = "macos")]

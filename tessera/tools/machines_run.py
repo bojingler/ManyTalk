@@ -459,8 +459,8 @@ def enrolled(fleet: Fleet, name: str, members: dict[str, str]) -> Deployment:
 
 def enroll(parties: Deployment, who: str) -> None:
     """Its machine asks for its credential, and asks again where the opening took longer than its
-    deadline, as a node does by itself. On macOS that befalls a program that is new there: the
-    first opening beyond loopback that its file takes part in was seen to take 5 to 11 seconds."""
+    deadline, as a node does by itself. It befalls a program that a machine's network filter does
+    not know yet: one held up the first opening of a new file for 5 to 11 seconds."""
     place = parties.authority_place
     for _ in range(3):
         (said,) = parties.said(who, f"TesseraGatePeer enrollAt: {place.literal}", [place])
@@ -864,7 +864,10 @@ class SecondPeer:
     def judge(self, variant: str, wanted: str, said: list[str], events: list[dict]) -> None:
         try:
             if variant:
-                two_peers.expect_played(variant, events)
+                try:
+                    two_peers.expect_played(variant, events)
+                except two_peers.Failed as failure:
+                    raise Failed(f"{failure}; the port: {said}") from None
             if wanted:
                 expect(len(said) == 1, said, events)
                 two_peers.expect_reason(wanted, said[0], events)

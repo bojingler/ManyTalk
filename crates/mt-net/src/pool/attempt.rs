@@ -1,5 +1,6 @@
-//! A connection that is begun and answered at once: `netConnectBegin` (ADR-T01 F row H4's
-//! amendment; slice tessera-network, on the branch TESSERA).
+//! A connection to another place, waited for (`netConnect`) or begun and answered at once
+//! (`netConnectBegin`): ADR-T01 F row H4 and its amendment (slice tessera-network, on the branch
+//! TESSERA).
 //!
 //! `netConnect` waits for the connection. Over loopback it has it at once; over a network it takes a
 //! round trip, and where nobody answers its whole time. A loop that keeps connections to several
@@ -21,6 +22,12 @@
 //! connection to. The thread waits in one system call that nothing ends early; it holds nothing of
 //! the pool, whose shutdown does not wait for it, and drops a connection that nobody has a handle
 //! for any more.
+//!
+//! **One attempt each.** `netConnect` has such a thread too, for which its worker waits in slices, so
+//! that it sees the pool's stop. The attempt itself is one, for all of the time: until TM7's slice 7r
+//! it was made anew every 25 ms, so that no machine farther off than that could be reached, and one
+//! nearly so far saw connections that ended as they were made. Loopback, which takes no time, had
+//! hidden it. (Windows had one attempt before, since a new one starts its retries over.)
 
 use super::*;
 
@@ -61,7 +68,7 @@ struct Made {
     done: Condvar,
 }
 
-/// One of the attempts under way, given back when its thread ends.
+/// One of the attempts begun and under way, given back when its thread ends.
 struct Under(Arc<AtomicUsize>);
 
 impl Under {
@@ -120,6 +127,66 @@ fn make(addr: SocketAddr, timeout: Option<Duration>, far: Duration) -> io::Resul
 }
 
 impl Shared {
+    /// A thread of its own that makes the connection to `addr`, and what it leaves; `under` is given
+    /// back when it ends.
+    fn attempt(
+        &self,
+        addr: SocketAddr,
+        timeout: Option<Duration>,
+        under: Option<Under>,
+    ) -> io::Result<Arc<Made>> {
+        let far = lock(&self.distances).get(&addr.ip()).copied();
+        let made = Arc::new(Made::default());
+        let theirs = Arc::clone(&made);
+        thread::Builder::new()
+            .name("mt-net-connect".to_string())
+            .spawn(move || {
+                let result = make(addr, timeout, far.unwrap_or_default());
+                *lock(&theirs.result) = Some(result);
+                theirs.done.notify_all();
+                drop(under);
+            })?;
+        Ok(made)
+    }
+
+    /// `netConnect` (ADR-T01 F row H4): a connection to `addr`, entered in the handle table as an
+    /// accepted connection is, where [`may_connect`](Self::may_connect) admits it. A refusal and a
+    /// connection not made in time are outcomes; any other failure — no descriptor left, no
+    /// ephemeral port — is the error. The pool's stop ends the wait and not the attempt, whose
+    /// thread drops what it still makes. These attempts are not counted: each has a worker that
+    /// waits for it.
+    pub(super) fn connect(
+        &self,
+        addr: SocketAddr,
+        timeout: Option<Duration>,
+    ) -> Result<Outcome, NetError> {
+        self.may_connect(addr)?;
+        let made = self.attempt(addr, timeout, None)?;
+        let mut result = lock(&made.result);
+        let stream = loop {
+            match result.take() {
+                Some(Ok(stream)) => break stream,
+                Some(Err(error)) if is_refusal(&error) => return Ok(Outcome::ConnectRefused),
+                Some(Err(error)) if is_retry(&error) => return Ok(Outcome::ConnectTimedOut),
+                Some(Err(error)) => return Err(error.into()),
+                None => {}
+            }
+            if self.stopping.load(Ordering::Acquire) {
+                return Err(pool_shut_down());
+            }
+            result = match made.done.wait_timeout(result, WAIT_SLICE) {
+                Ok((result, _)) => result,
+                Err(poisoned) => poisoned.into_inner().0,
+            };
+        };
+        // `connect_timeout` leaves the stream in blocking mode, which reads and writes rely on,
+        // as `connect` does; small writes go out at once, as an accepted connection's do.
+        let _ = stream.set_nodelay(true);
+        let exposed = self.goes_beyond(&stream, addr);
+        let connection = lock(&self.handles).insert_connection(stream, Vec::new(), exposed);
+        Ok(Outcome::Connected { connection })
+    }
+
     /// `netConnectBegin`: a handle for a connection to `addr` that a thread of its own makes, within
     /// `timeout` or the operating system's own limit. An address that a connect would be refused is
     /// refused before the thread begins.
@@ -135,17 +202,7 @@ impl Shared {
                 format!("{MAX_ATTEMPTS} connections are being made already"),
             ));
         };
-        let far = lock(&self.distances).get(&addr.ip()).copied();
-        let made = Arc::new(Made::default());
-        let theirs = Arc::clone(&made);
-        thread::Builder::new()
-            .name("mt-net-connect".to_string())
-            .spawn(move || {
-                let result = make(addr, timeout, far.unwrap_or_default());
-                *lock(&theirs.result) = Some(result);
-                theirs.done.notify_all();
-                drop(under);
-            })?;
+        let made = self.attempt(addr, timeout, Some(under))?;
         let mut handles = lock(&self.handles);
         let handle = handles.allocate();
         handles.attempts.insert(

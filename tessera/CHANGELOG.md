@@ -28,8 +28,8 @@ hood slice, and the decisions T1 onward. What comes next is [ROADMAP.md](ROADMAP
   `tessera/tools/machines_run.py`; [testing.md](docs/testing.md), "On several machines"). It founds a
   deployment as an operator does, each machine making its keys itself, starts a node on each of three
   machines, and plays nine cases that need more than one, §8's decisive case among them; four more wait
-  for somebody at a machine. **It ran on three directories of one machine so far**; no other machine
-  was spoken to. Beyond loopback it opens nothing unless it is told to, and names the addresses first.
+  for somebody at a machine. It ran on three directories of one machine at first, and between three
+  machines in slice 7r. Beyond loopback it opens nothing unless it is told to, and names the addresses first.
   - *An enrollment secret* goes from the authority's machine to its own over the program's memory; it
     is printed, logged and kept nowhere. Processes end at a deadline on their own machine, and by the
     exact id that was written there; what was made is removed, or named where it could not be.
@@ -80,9 +80,16 @@ hood slice, and the decisions T1 onward. What comes next is [ROADMAP.md](ROADMAP
   enrolled since it was last provisioned, the machine makes a key pair for its first enrollment, whatever it
   held. Write a file that was not taken in yet anew. An unused rotation order outlives an exclusion, and a
   forced rise waits an opening deadline at most, as before; the cases cite the text now.
+- **The first deployment between machines** (slice 7r; T70): nine runs between two Macs and a Linux machine,
+  §8's decisive case, a revocation, a key rotation, a copied data directory and the second peer among
+  them. The histories were accepted by the checker written apart. What the runs found is repaired:
+  - *A caller or an operator could not reach a machine farther off than 25 ms*, and lost a connection now
+    and then to one nearly so far: `netConnect` with a time limit gave each attempt 25 ms and began anew.
+    It makes one attempt for all of the time now (`mt-net`). Nodes connect in another way and were not
+    concerned.
 - **The program for several machines asks again where an enrollment's opening was late** (slice 7r), as a
-  node does by itself, and its report counts it. On macOS the first opening of a new `manytalk` file beyond
-  loopback was seen to take 5 to 11 seconds; [deploying.md](docs/deploying.md) says so.
+  node does by itself, and its report counts it. A network filter that judges each program was seen to hold up the
+  first opening of a new `manytalk` file for 5 to 11 seconds ([deploying.md](docs/deploying.md)).
 - **TESSERA v1.6's eleventh draft** (2026-12-25), in which the administrator answers the ten findings that
   TM7 had against the tenth. No value, encoding or edition changes; ADR-T01 lists what each finding became.
 - **TESSERA v1.6's tenth draft, with edition 17 of its reproducibility part and `P0-default-23`**

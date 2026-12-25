@@ -1533,7 +1533,8 @@ branch until the merge (decision T29).
   millisecond. Without one (`nil`, the brief's "OS default") the one attempt is a blocking
   `TcpStream::connect` under the operating system's own limit (on macOS `net.inet.tcp.keepinit`,
   75 s): the one wait of the pool besides Windows' send that no slice bounds, so a shutdown may
-  wait that long for it. On loopback it answers at once — connected or refused — unless the
+  wait that long for it. (Until TM7's slice 7r, whose notes say why: one attempt now, for all of the
+  time, on a thread of its own.) On loopback it answers at once — connected or refused — unless the
   attempt goes unanswered. std only (ADR-007), as the supervisor's hop already connects.
 - **What answers `nil`**: `Outcome::ConnectRefused` — `ConnectionRefused` (nothing listens), and
   `ConnectionReset`, macOS's answer to some attempts on a listener whose backlog is full (the
@@ -6966,3 +6967,29 @@ show them cite the text now.
 - **A revocation that waited behind another's rise gets its own opening deadline** where the floor must rise
   a second time for it (`TesseraAuthorityLoop isDue:`): it forces that rise from then on, and the machines in
   reach have to be issued a newer epoch once more.
+
+## Implementation notes of slice 7r, what the first runs between machines found (TM7; 2026-12-25)
+
+The nine unattended runs of `machines_run.py` were played between three machines, two under macOS and
+one under Linux, some 16 ms apart at most ([testing.md](../../tessera/docs/testing.md), "On several
+machines"). Eight went as written. The ninth lost one opening of 84, and that was a fault of the hood.
+
+- **A waiting connect reached no machine farther off than 25 ms** (F row H4; `mt_net`'s
+  `Operation::Connect`). It was made in attempts of one of the pool's slices, each begun anew, so that
+  the worker saw the pool's stop. A TCP connection takes a round trip. One of nearly a slice was
+  sometimes given up in the very moment in which it was made: the other machine then saw a connection
+  that ended at once. Over a longer one no attempt could succeed. A caller and an operator's act connect
+  so (`TesseraConnections connectAt:millis:`); a node begins its connections (`netConnectBegin`), whose
+  attempt always had its whole time, and was not concerned.
+- **Loopback had hidden it.** There a connection takes no time, and the relay of the tests delays what a
+  connection carries, not its making.
+- **Now one attempt for all of the time**, on a thread of its own as `netConnectBegin`'s is, for which the
+  worker waits in slices. On Windows it was one attempt before, for another reason; the two are one rule
+  now, and the pool's stop waits for no connect. `ServicePool::distance`, by which a test puts loopback
+  far away, holds for both kinds, and the new case fails under the old rule.
+- **A network filter held up a new program.** The very first run stopped at an enrollment whose opening took
+  more than ten seconds. One of the machines has filters that judge each program's connections: there the
+  first opening of a new file of `manytalk` beyond loopback took 5 to 11 seconds (12 of 12 copies), a later
+  one 0.2, and one over loopback no longer than ever; on a machine without a filter the first was as quick
+  as the others (6 of 6). A node asks again by itself. The program asked once; now it asks again and says
+  how often.

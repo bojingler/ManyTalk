@@ -170,9 +170,9 @@ Every process then gets its directory of secrets as well, the authority's proces
 
 - **The secret is the one thing you carry that nobody else may see.** Carry it over a way that you
   trust, and remove what is left of it on the way. `takeIn:` says whether it is there.
-- **On macOS the first start of a new program is slower.** The first opening beyond loopback that a new
-  `manytalk` file takes part in was seen to take 5 to 11 seconds, once for each file. Past ten seconds
-  the opening is refused; the process asks again by itself.
+- **A network filter may slow the first start.** One that judges each program's connections was seen to
+  hold up the first opening of a new `manytalk` file for 5 to 11 seconds, once for each file. Past ten
+  seconds the opening is refused; the process asks again by itself.
 - **Start the machine's process soon.** Until the machine has enrolled, whoever has its secret can
   ask first and take its identity over (§6.5.3, "What a disclosed secret can do"). Afterwards the
   secret alone gains nothing: the authority certifies no second key.
@@ -453,9 +453,10 @@ runAuthority: '192.0.2.1:7400'`.
   callers, and the authority's port from everybody of the deployment. ManyTalk changes no setting. A
   machine whose incoming connections are blocked while its outgoing ones pass cannot lead its group:
   it steps down after some four seconds, and another node leads.
-- **Not yet run between machines.** The cases ran on loopback, a relay standing for the network.
-  `tessera/tools/machines_run.py` plays these steps and a group's cases on the machines that an
-  inventory names (`tessera/docs/testing.md`, "On several machines").
+- **What was tried.** `tessera/tools/machines_run.py` plays these steps and a group's cases on the machines
+  that an inventory names (`tessera/docs/testing.md`, "On several machines"). It did so on 2026-12-25 between
+  two Macs and a Linux machine of one network. Longer and slower paths were tried with a relay on one
+  machine; no node has run on Windows between machines.
 - **A slow path** delays the node behind it, not the group. A node that was away until its peers dropped
   the log that it lacks gets a checkpoint whole, then the entries since, each once; the leader stays
   meanwhile. A path that carries less than its group commits keeps the node behind: it counts toward no
@@ -540,7 +541,6 @@ is such a caller, and it keeps what it sends and receives as the checker's histo
 
 ## Limits on this branch
 
-- A deployment on several machines is built and was not run between machines yet (TM7's slice 7l).
 - Where a path forgets its connections, only the side that made a channel finds it out by the
   silence ("When a machine is not reached"). The other side's half keeps its place until a newer
   channel of the same voter comes, or of the same machine where it stays at the authority; or until

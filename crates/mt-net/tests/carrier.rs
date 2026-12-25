@@ -1022,6 +1022,33 @@ fn silent_port() -> u16 {
     listener.local_addr().unwrap().port()
 }
 
+/// A connect that waits makes one attempt for all of its time (TM7's slice 7r): it reaches a machine
+/// that is several of the pool's slices away, which sees one connection and no other, and hears of
+/// a refusal and of its own time limit from there.
+#[test]
+fn a_waiting_connect_reaches_a_machine_far_off() {
+    let (pool, _) = distant_pool(120);
+    let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+    listener.set_nonblocking(true).unwrap();
+    let addr = listener.local_addr().unwrap();
+    let connect = |addr, millis| {
+        let timeout = Some(Duration::from_millis(millis));
+        run(&pool, Operation::Connect { addr, timeout })
+    };
+    assert!(matches!(
+        connect(addr, 5_000),
+        Ok(Outcome::Connected { .. })
+    ));
+    assert!(listener.accept().is_ok());
+    assert_eq!(
+        listener.accept().unwrap_err().kind(),
+        std::io::ErrorKind::WouldBlock
+    );
+    assert_eq!(connect(addr, 60), Ok(Outcome::ConnectTimedOut));
+    let silent = (Ipv4Addr::LOCALHOST, silent_port()).into();
+    assert_eq!(connect(silent, 5_000), Ok(Outcome::ConnectRefused));
+}
+
 /// What a loop of a machine far off does: it begins a connection and secures it, goes on with its
 /// other connections meanwhile, and hears of the one it began when its handshake is over.
 #[test]

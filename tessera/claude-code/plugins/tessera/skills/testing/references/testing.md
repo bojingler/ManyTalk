@@ -614,10 +614,11 @@ machines that have those processes too, and each machine has:
   supervisor wrote, never by a name. After the runs, a failure or an interrupt it removes its
   directories, and it says what is left. Only where the program itself is killed do the directories
   stay, and the next run refuses them until you remove them.
-- **A new program on macOS** is slow once: the first opening beyond loopback that its file takes part in
-  was seen to take 5 to 11 seconds, and 0.2 from then on (12 new copies of one binary against one used
-  before; none of 10 new ones on loopback). Past ten seconds the opening is refused. A node asks again by
-  itself; so does the program where a machine enrolls, and the report counts it (`enrollments_asked_again`).
+- **A network filter on a machine**, one that judges each program's connections, may hold up a program
+  that it does not know. On a Mac with such filters the first opening beyond loopback of a new `manytalk`
+  file took 5 to 11 seconds and each later one 0.2; on one without, the first was as quick as the others.
+  Past ten seconds the opening is refused. A node asks again by itself; so does this program where a machine
+  enrolls, and the report counts it (`enrollments_asked_again`).
 - **`--only M3-03`** plays one run, `--list` names them all, `--report` writes the results as JSON,
   `--histories` keeps the histories. They go to the checker, which `cargo` builds here.
 
