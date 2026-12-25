@@ -1,7 +1,8 @@
-"I am the identity authority's loop for a test that runs it in a Task of its own and has to act on its records there, or see them (TESSERA §7.10; TM7's slice 7z). Besides my superclass's questions I answer: #order with a machine's name, an operator's order for another key; #records, what the issuer recorded (report); and #revokeAll, after which nobody reaches me any more (revokeAll)."
+"I am the identity authority's loop for a test that runs it in a Task of its own and has to act on its records there, or see them (TESSERA §7.10; TM7's slice 7z). Besides my superclass's questions I answer: #order with a machine's name, an operator's order for another key, with the process's milliseconds when it was placed; #records, what the issuer recorded (report); and #revokeAll, after which nobody reaches me any more (revokeAll)."
 Class {
 	#name : #TesseraOperatedAuthorityLoop,
 	#superclass : #TesseraAuthorityLoop,
+	#instVars : [ 'toldAt' ],
 	#category : 'Tessera-Node-Tests'
 }
 
@@ -21,23 +22,44 @@ TesseraOperatedAuthorityLoop >> answer: aQuestion [
 	| selector cell |
 	selector := aQuestion first.
 	cell := aQuestion at: 3.
-	selector = #order ifTrue: [ | name |
+	selector = #order ifTrue: [ | name began |
+		began := SystemClock monotonicMillis.
 		name := (aQuestion at: 2) first utf8Encoded.
 		authority order: name caller: 'ops' utf8Encoded key: name.
 		self tellOrdersTo: name.
-		^ self reply: true to: cell ].
+		^ self reply: began to: cell ].
 	selector = #records ifTrue: [ ^ self reply: self report to: cell ].
 	selector = #revokeAll ifTrue: [ ^ self reply: self revokeAll to: cell ].
 	super answer: aQuestion
 ]
 
 { #category : #reporting }
+TesseraOperatedAuthorityLoop >> note: anEvent [
+	"As my superclass's. Where I told the machines of another floor, in the pass that made it, I keep that floor's sequence and the process's milliseconds (toldOf:)."
+	super note: anEvent.
+	anEvent first == #told ifTrue: [
+		toldAt isNil ifTrue: [ toldAt := OrderedCollection new ].
+		toldAt add: { authority issuer floor sequence. SystemClock monotonicMillis } ]
+]
+
+{ #category : #reporting }
+TesseraOperatedAuthorityLoop >> toldOf: aSequence [
+	"The process's milliseconds when I first told the machines of a floor of aSequence or a later one, since an epoch that ends in the same pass makes the next; nil where I have not."
+	| first |
+	toldAt isNil ifTrue: [ ^ nil ].
+	first := toldAt detect: [ :each | each first >= aSequence ] ifNone: [ nil ].
+	^ first isNil ifTrue: [ nil ] ifFalse: [ first at: 2 ]
+]
+
+{ #category : #reporting }
 TesseraOperatedAuthorityLoop >> report [
-	"{ the transitions of key rotations, each { machine. the revocations that its floor lists }. how many epochs were advanced early. the credentials issued by an enrollment. the machines with a contested mark. the issuer's epoch. the epoch of its floor }, read-only at every level."
+	"{ the transitions of key rotations, each { machine. the revocations that its floor lists. its floor's sequence. the process's milliseconds when the machines were told of it, or nil }. how many epochs were advanced early. the credentials issued by an enrollment. the machines with a contested mark. the issuer's epoch. the epoch of its floor }, read-only at every level."
 	| of |
 	of := [ :kind | authority journal records select: [ :each | each first = kind ] ].
 	^ {
-		((of value: 95) collect: [ :each | { each at: 2. (TesseraFloor fromSigned: (each at: 7)) revoked size } asReadOnlyCopy ]) asArray asReadOnlyCopy.
+		((of value: 95) collect: [ :each | | floor |
+			floor := TesseraFloor fromSigned: (each at: 7).
+			{ each at: 2. floor revoked size. floor sequence. self toldOf: floor sequence } asReadOnlyCopy ]) asArray asReadOnlyCopy.
 		((of value: 99) select: [ :each | each at: 4 ]) size.
 		((of value: 94) select: [ :each | (each at: 3) = 1 ]) size.
 		authority contestedMachines size.
