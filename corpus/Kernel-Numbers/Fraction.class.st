@@ -132,9 +132,12 @@ Fraction >> truncated [
 
 { #category : #converting }
 Fraction >> asFloat [
-	"The nearest Float, computed by Integer division scaled to the Float precision so that
-	large operands do not overflow prematurely."
-	^ numerator asFloat / denominator asFloat
+	"The nearest Float to my exact value (round to nearest even), rounded once, however large my
+	numerator and denominator are; infinity when the value is out of range. The primitive fails for
+	storage not completed yet and for an instance of a subclass, no numbers of the domain (§1.7.2):
+	their parts make the Fraction that answers."
+	<primitive: #numberAsFloat>
+	^ (Fraction numerator: numerator denominator: denominator) asFloat
 ]
 
 { #category : #coercing }

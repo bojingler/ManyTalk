@@ -1696,6 +1696,10 @@ pub static PRIMITIVES: &[PrimitiveEntry] = &[
     .safe(),
     // The handling of an offer (§19.12.9; ADR-041 J.2). The marker is the interpreter's.
     PrimitiveEntry::placeholder("deliveryMarker", E::Pure),
+    // The nearest Float of a Fraction or a ScaledDecimal, appended so that no row's index moves.
+    entry("numberAsFloat", E::Pure, numbers::number_as_float)
+        .speculative(numbers::number_as_float)
+        .safe(),
 ];
 
 /// The primitive registry of one interpreter (ADR-011 C.4): the tables in order, every name
@@ -2305,8 +2309,9 @@ mod tests {
             assert_eq!(L0Class::of_entry(entry), expected, "{}", entry.name);
         }
         // 70 since WS-L1.1; slice WS-K76's three reads of the globals and the class list; without
-        // `identityEqual` and `identityHash`, which the runtime answers itself (§1.7.4).
-        assert_eq!(with_column, 71, "the third column of the kernel table");
+        // `identityEqual` and `identityHash`, which the runtime answers itself (§1.7.4); and
+        // `numberAsFloat`.
+        assert_eq!(with_column, 72, "the third column of the kernel table");
         let object_id = PRIMITIVES
             .iter()
             .find(|e| e.name == "objectId")
@@ -2560,7 +2565,7 @@ mod tests {
         // one may do (§4.9.4, §4.9.5, §6.4); the five of the restarts (§5.5, ADR-040 G) and
         // `restartDeclaration` (§19.12.2, ADR-041 D); the two of answer plans (§19.12.6, ADR-041 M) and
         // `deliveryMarker` (§19.12.9, ADR-041 J.2); `exceptionIsResumable`, which knows a reconstruction
-        // (§18.3, ADR-040 G);
+        // (§18.3, ADR-040 G); `numberAsFloat`, the nearest Float of a Fraction or a ScaledDecimal;
         // without `identityEqual` and `identityHash`, operations of the runtime (§1.7.4).
         assert_eq!(
             PRIMITIVES.len(),
@@ -2595,6 +2600,7 @@ mod tests {
                 + 5
                 + 1
                 + 2
+                + 1
                 + 1
                 + 1
         );

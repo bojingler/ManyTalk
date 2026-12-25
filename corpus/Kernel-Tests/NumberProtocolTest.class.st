@@ -54,6 +54,44 @@ NumberProtocolTest >> testConversions [
 ]
 
 { #category : #tests }
+NumberProtocolTest >> testAsFloatRoundsAnExactValueOnce [
+	"asFloat of a Fraction or a ScaledDecimal is the nearest Float, round to nearest even. The
+	quotient of its two rounded parts is another one: 3002399751580332.0 in the first case; infinity
+	by infinity, or a number by infinity, where a part is beyond the range."
+	| large least |
+	self assert: 3002399751580331.5 equals: (9007199254740995 / 3) asFloat.
+	self assert: -3002399751580331.5 equals: (-9007199254740995 / 3) asFloat.
+	self assert: 3002399751580331.5 equals: (9007199254740995 / 3 asScaledDecimal: 2) asFloat.
+	large := 10 raisedTo: 400.
+	self assert: 1.0 equals: ((large + 1) / large) asFloat.
+	self assert: 1.0 equals: ((large + 1) / large asScaledDecimal: 400) asFloat.
+	self assert: 10.0 equals: ((large + 1) / (10 raisedTo: 399)) asFloat.
+	self assert: 1.0e-100 equals: ((10 raisedTo: 300) / (large + 1)) asFloat.
+	self assert: Float infinity equals: ((large + 1) / 3) asFloat.
+	self assert: Float negativeInfinity equals: ((large + 1) / -3) asFloat.
+	"The least subnormal is 1 / 2^1074: just under one and a half of it is it, not the double."
+	least := Float fminDenormalized.
+	self assert: least equals: (1 / (2 raisedTo: 1074)) asFloat.
+	self assert: least equals: (3 * (2 raisedTo: 59) - 1 / (2 raisedTo: 1134)) asFloat.
+	self assert: 2.0 * least equals: (3 / (2 raisedTo: 1075)) asFloat.
+	self assert: 0.0 equals: (1 / (2 raisedTo: 1075)) asFloat.
+	"The IEEE relations compare the nearest Floats (§1.5); = and hash are exact and convert nothing."
+	self assert: (9007199254740995 / 3 ieeeEquals: 3002399751580331.5).
+	self deny: (9007199254740995 / 3 ieeeLessThan: 3002399751580331.5).
+	self deny: 9007199254740995 / 3 = 3002399751580331.5
+]
+
+{ #category : #tests }
+NumberProtocolTest >> testAsFloatWhereThePrimitiveFails [
+	"Storage not completed yet is no number to the runtime; the method's body converts its parts, and
+	the scale beyond maxScale does not matter."
+	self assert: 3002399751580331.5
+		equals: (Fraction basicNew setNumerator: 9007199254740995 denominator: 3; yourself) asFloat.
+	self assert: 3002399751580331.5
+		equals: (ScaledDecimal basicNew setNumerator: 9007199254740995 denominator: 3 scale: 1001; yourself) asFloat
+]
+
+{ #category : #tests }
 NumberProtocolTest >> testPowersAndReciprocals [
 	self assert: 1024 equals: (2 raisedToInteger: 10).
 	self assert: (1/4) equals: (2 raisedToInteger: -2).

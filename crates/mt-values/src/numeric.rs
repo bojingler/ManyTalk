@@ -1,8 +1,8 @@
 //! The baseline numeric domain (§1.5, §1.8.4; `Number` class comment; `corpus/PRIMITIVES.md`
 //! "Numbers"): one domain-wide equality relation, hash and total order over the five admitted
 //! representations (SmallInteger and LargeInteger, Fraction, ScaledDecimal, Float), plus the pure arithmetic the interpreter's `integerArithmetic`,
-//! `integerCompare`, `numberCompare`, `integerAsFloat`, `floatTruncated` and `floatPrintString`
-//! primitives call.
+//! `integerCompare`, `numberCompare`, `integerAsFloat`, `numberAsFloat`, `floatTruncated` and
+//! `floatPrintString` primitives call.
 //!
 //! # Domain contract (§1.8.4)
 //!
@@ -153,13 +153,17 @@ pub fn float_exact(f: f64) -> Exact {
     }
 }
 
-/// Correctly rounded `num / den` for a normal result (`den > 0`).
+/// The nearest Float to `num / den` (`den > 0`), round to nearest even: ±infinity beyond the range,
+/// a subnormal or zero below it. The quotient is taken to 55 or 56 bits, a remainder kept in the
+/// lowest, but to no finer unit than 2^-1076, a quarter of the least subnormal: with those two bits
+/// beyond the result's last, rounding first to a Float's 53 bits and then to the subnormals' unit
+/// answers what one rounding does.
 fn rational_to_f64(num: &Integer, den: &Integer) -> f64 {
     if num.is_zero() {
         return 0.0;
     }
     let a = num.abs();
-    let shift = 55 + den.bit_length() as i64 - a.bit_length() as i64;
+    let shift = (55 + den.bit_length() as i64 - a.bit_length() as i64).min(1076);
     let (a2, b2) = if shift >= 0 {
         (&a << shift as u64, den.clone())
     } else {
@@ -888,6 +892,78 @@ mod tests {
         assert_eq!(int(7).to_f64(), 7.0);
         assert!(fl(f64::NAN).is_nan() && !int(1).is_nan());
         assert_eq!(ArithmeticError::ZeroDivide.to_string(), "division by zero");
+    }
+
+    /// `asFloat` rounds once, to nearest even, over the whole range: decimal fractions of every
+    /// magnitude against the parser of `f64`, which is correctly rounded, and the ends themselves.
+    #[test]
+    fn a_rational_converts_to_the_nearest_float_at_both_ends_of_the_range() {
+        let ten = Integer::from_i64(10);
+        let mut powers = vec![Integer::one()];
+        while powers.len() <= 400 {
+            powers.push(powers.last().unwrap() * &ten);
+        }
+        let mut state = 0x9E37_79B9_7F4A_7C15u64;
+        for round in 0..20_000usize {
+            state ^= state << 13;
+            state ^= state >> 7;
+            state ^= state << 17;
+            let mantissa = state >> (round % 60);
+            let num = Integer::from_u64(mantissa);
+            // Every exponent from below the least subnormal to beyond the greatest Float.
+            let e = (round * 7919 % 680) as i64 - 350;
+            let expected: f64 = format!("{mantissa}e{e}").parse().unwrap();
+            let up = (e + 350).unsigned_abs() as usize;
+            let (num, den) = if up >= 350 {
+                (&num * &powers[up - 350 + 7], powers[7].clone())
+            } else {
+                (num, powers[350 - up].clone())
+            };
+            assert_eq!(rational_to_f64(&num, &den), expected, "{mantissa}e{e}");
+            assert_eq!(rational_to_f64(&-&num, &den), -expected, "-{mantissa}e{e}");
+        }
+
+        let least = f64::from_bits(1);
+        let unit = |bits: i64| &Integer::from_i64(bits) << 60;
+        let of = |num: &Integer, power: u64| rational_to_f64(num, &Integer::pow2(power + 60));
+        let one = Integer::one();
+        // Ties and their neighbours at the least subnormal: 1/2, 3/2 and 5/2 of it.
+        assert_eq!(of(&unit(1), 1075), 0.0);
+        assert_eq!(of(&(&unit(1) + &one), 1075), least);
+        assert_eq!(of(&(&unit(3) - &one), 1075), least, "rounded once");
+        assert_eq!(of(&unit(3), 1075), 2.0 * least);
+        assert_eq!(of(&unit(5), 1075), 2.0 * least);
+        assert_eq!(of(&(&unit(5) + &one), 1075), 3.0 * least, "rounded once");
+        assert_eq!(rational_to_f64(&one, &Integer::pow2(5000)), 0.0);
+        // The least normal Float and the tie beneath it.
+        let normal = &Integer::pow2(54) - &one;
+        assert_eq!(
+            rational_to_f64(&normal, &Integer::pow2(1076)),
+            f64::MIN_POSITIVE
+        );
+        assert_eq!(
+            rational_to_f64(&one, &Integer::pow2(1022)),
+            f64::MIN_POSITIVE
+        );
+        // The greatest Float: half a unit beyond it is infinity, anything less is it.
+        let three = Integer::from_i64(3);
+        let tie = &Integer::pow2(1024) - &Integer::pow2(970);
+        assert_eq!(rational_to_f64(&(&tie * &three), &three), f64::INFINITY);
+        assert_eq!(
+            rational_to_f64(&(&(&tie * &three) - &one), &three),
+            f64::MAX
+        );
+        assert_eq!(
+            rational_to_f64(&-&(&tie * &three), &three),
+            f64::NEG_INFINITY
+        );
+        // Both parts beyond the range, and a quotient within it.
+        let beyond = Integer::pow2(3000);
+        assert_eq!(rational_to_f64(&(&beyond + &one), &beyond), 1.0);
+        assert_eq!(
+            rational_to_f64(&(&beyond + &one), &(&beyond * &three)),
+            1.0 / 3.0
+        );
     }
 
     #[test]

@@ -89,9 +89,9 @@ have it (ADR-010), and never compare equal.
 ## The library's everyday protocol
 
 Three primitives serve selectors the corpus cannot write alone (WS-L1a; D174;
-`docs/library-audit.md`, L1a), and a fourth is `copy`'s test for a shared receiver (WS-K72; D178;
-"Copies" under the shared regions). They are appended at the end of the table, so that no row's
-index moves.
+`docs/library-audit.md`, L1a), a fourth is `copy`'s test for a shared receiver (WS-K72; D178;
+"Copies" under the shared regions), and a fifth rounds an exact number. They are appended at the
+end of the table, so that no row's index moves.
 
 - **`objectIsInRegion`** (WS-K75; D180), `Object >> basicIsInRegion`, answers whether an object
   is an identity object whose tag names a region's subdivision — the caller's, another
@@ -113,6 +113,11 @@ index moves.
   are dropped and their cleanups run; the `HandlerRun` frame is popped without a value, its
   handler armed again by `prune_handlers`; the replacement's signal block is invoked over the
   waiting `signal`, whose value becomes the block's.
+- **`numberAsFloat`**, `Fraction >> asFloat` and `ScaledDecimal >> asFloat`, answers the nearest
+  Float to the exact value (`mt_values::Number::to_f64`). The quotient of the two parts' Floats, the
+  method before it, is rounded three times, and is no number when both parts are out of range. The
+  runtime's conversion rounds once: it divides to 55 bits, or to a quarter of the least subnormal,
+  and keeps a remainder in the last bit.
 - **An exception that no handler is handling** (`Process::find_handler`) has no signal to act on:
   the completions, `outer`, `pass` and `isNested` signal `CannotReturn` where they are sent (§5.5.6;
   `Exception >> signalNotActive:`).

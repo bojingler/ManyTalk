@@ -249,6 +249,7 @@ selector (`primAddSelector:withMethod:` and kin, System's) does.
 | `integerArithmetic` | `Integer >> + - * // \\ quo: rem: bitAnd: bitOr: bitXor: bitShift:` with an Integer argument | Exact arithmetic on any two Integers (SmallInteger or LargeInteger either side), result normalised (SmallInteger whenever it fits). `//` and `\\` floor, `quo:`/`rem:` truncate; `bitShift:` is arithmetic. Division selectors signal `ZeroDivide` for a zero argument. | argument not an Integer (body coerces) | pure |
 | `integerCompare` | `Integer >> < > <= >=` against any number | Exact ordering of two Integers; against a Fraction or Float the total order of the numeric domain (§1.8.4). | argument not a number | pure |
 | `integerAsFloat` | `Integer >> asFloat` | Nearest binary64, round to nearest even; ±infinity when out of range. | never | pure |
+| `numberAsFloat` | `Fraction >> asFloat`, `ScaledDecimal >> asFloat` | Nearest binary64 to the exact value, rounded once to nearest even, however large its parts; ±infinity when out of range, a subnormal or zero near zero. | a receiver that is no completed number of the domain (the body makes a Fraction of its parts and converts that) | pure |
 | `smallIntegerMaxVal` | `SmallInteger class >> maxVal` | The largest immediate Integer (at least 2^60 - 1). | never | pure |
 | `floatArithmetic` | `Float >> + - * /` with a Float argument | IEEE 754 binary64 arithmetic, round to nearest even; `/` by zero answers an infinity or NaN. | argument not a Float (body coerces) | pure |
 | `floatCompare` | `Float >> < > <= >=` against any number; `Float >> ieeeEquals: ieeeLessThan: ieeeLessOrEqual:` with a Float argument | `< > <= >=`: the total order of the numeric domain (§1.8.4), exact across representations, every NaN above every other number and equal to every NaN. The `ieee` selectors: IEEE 754, a comparison involving a NaN false, `0.0 ieeeEquals: -0.0` true (§1.5). | `< > <= >=`: argument not a number; `ieee…`: argument not a Float (body converts it) | pure |
@@ -802,15 +803,15 @@ other), and the send re-executes inline. Every row's third column is one of thre
 - **shared** — the row's own function serves: storage-free, or reading only immediates, completed
   values, headers and runtime metadata that only code modification changes (a moved epoch drops
   the attempt at its next safepoint), allocating fresh storage into the attempt's chunks; the
-  string rows read their bytes through the guarded barrier. The 33 rows: `basicSize`,
+  string rows read their bytes through the guarded barrier. The 34 rows: `basicSize`,
   `blockValue`, `blockValueWithArguments`, `byteBufferAsByteArray`, `bytesDecodeUtf8`,
   `characterCodePoint`, `characterFromCodePoint`, `classSideDeclarations`, `floatArithmetic`,
   `floatCompare`, `floatFunction`, `floatPrintString`, `floatTruncated`, `globalIncludesKey`,
   `globalKeys`, `integerArithmetic`, `integerAsFloat`,
   `integerCompare`, `linkedClassNamed`, `linkedClassesByName` (slice WS-K76's: the class list
   is runtime metadata only code modification changes, its cache a fill no answer can tell),
-  `numberCompare`, `objectClass`, `objectIsReadOnly`, `performWithArguments`, `semanticEqual`,
-  `semanticHash`, `smallIntegerMaxVal`, `stringAsSymbol`, `stringAt`,
+  `numberAsFloat`, `numberCompare`, `objectClass`, `objectIsReadOnly`, `performWithArguments`,
+  `semanticEqual`, `semanticHash`, `smallIntegerMaxVal`, `stringAsSymbol`, `stringAt`,
   `stringEncodeUtf8`, `stringSize`, `symbolAsString`, `valueIsCompleted`. The three block rows,
   of category *(that of the block)*, run the block or the send in the attempt's own mode, under
   its guards (B.2: blocks whose home is an attempt frame are evaluated there).
@@ -928,7 +929,7 @@ and code — stay global.
 | safe | `stringAsSymbol` | copies the bytes; the Symbol, global (ADR-037 B.1, B.3), enters the hashed symbol table through `mt_heap::symbols`' insertion under the table's lock (ADR-038 B: a probe, no entry shifted, a rare rehash) — a store into a global holder through the store site, so a Symbol escapes there in any case |
 | safe | `symbolAsString`, `stringEncodeUtf8`, `bytesDecodeUtf8`, `byteBufferAsByteArray` | copy bytes into a fresh completed byte value (`new_byte_value`, `new_string`): no reference stored |
 | safe | `stringBuilderNextPut`, `stringBuilderNextPutAll` | write bytes into the builder's buffer and its counts; a grown buffer is stored into the builder through `write_slot_resolving`, the store site, and a region-0 builder refuses a process-owned buffer (`BoundaryViolation`) |
-| safe | `integerArithmetic`, `integerCompare`, `integerAsFloat`, `smallIntegerMaxVal`, `floatArithmetic`, `floatCompare`, `numberCompare`, `floatFunction`, `floatTruncated` | immediates, or fresh boxes of words (`alloc_float`, `alloc_integer`, the big integers' operations; ADR-030 D.1's number boxes): no reference stored |
+| safe | `integerArithmetic`, `integerCompare`, `integerAsFloat`, `numberAsFloat`, `smallIntegerMaxVal`, `floatArithmetic`, `floatCompare`, `numberCompare`, `floatFunction`, `floatTruncated` | immediates, or fresh boxes of words (`alloc_float`, `alloc_integer`, the big integers' operations; ADR-030 D.1's number boxes): no reference stored |
 | safe | `floatPrintString` | a fresh completed String (`new_string`) |
 | safe | `globalAt` | a binding's value read through the mode (`rt_binding_value`) |
 | safe | `codeModificationState` | the code-modification epoch, or a binding's or a declarations record's tag: reads only |

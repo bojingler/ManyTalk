@@ -277,6 +277,26 @@ pub fn integer_as_float(
     Ok(PrimResult::Return(alloc_float(interp, heap, process, f)?))
 }
 
+/// `Fraction >> asFloat`, `ScaledDecimal >> asFloat`: the nearest Float to the exact value, rounded
+/// once, whatever the size of its parts.
+pub fn number_as_float(
+    interp: &mut Interpreter,
+    heap: &mut Heap,
+    process: &mut Process,
+    call: &PrimCall,
+) -> Out {
+    let Some(n) = values(interp, heap).and_then(|v| v.number_of(heap, call.receiver(process)))
+    else {
+        return Ok(PrimResult::Fail);
+    };
+    Ok(PrimResult::Return(alloc_float(
+        interp,
+        heap,
+        process,
+        n.to_f64(),
+    )?))
+}
+
 /// `Float >> + - * /` with a Float argument (IEEE 754 binary64; `/` by zero answers an infinity
 /// or NaN).
 pub fn float_arithmetic(

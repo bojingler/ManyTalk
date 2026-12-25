@@ -1199,6 +1199,6 @@ fn the_contract_states_every_rows_third_column() {
     );
     // 70 since WS-L1.1; slice WS-K76's `globalBoundClasses` (built), `linkedClassesByName` and
     // `linkedClassNamed` (shared); without `identityEqual` and `identityHash`, operations of the
-    // runtime (§1.7.4).
-    assert_eq!(shared.len() + built.len(), 71);
+    // runtime (§1.7.4); `numberAsFloat` (shared).
+    assert_eq!(shared.len() + built.len(), 72);
 }

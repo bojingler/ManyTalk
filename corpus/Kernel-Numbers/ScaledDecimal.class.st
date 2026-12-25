@@ -184,6 +184,10 @@ ScaledDecimal >> asFraction [
 
 { #category : #converting }
 ScaledDecimal >> asFloat [
+	"The nearest Float to my exact value, whatever my scale (Fraction >> asFloat). The primitive fails
+	for what it takes for no number, storage not completed yet or an object of a crafted image with a
+	scale beyond maxScale: my value as a Fraction answers."
+	<primitive: #numberAsFloat>
 	^ self asFraction asFloat
 ]
 

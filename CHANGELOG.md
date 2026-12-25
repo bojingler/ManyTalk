@@ -717,6 +717,15 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
   shows the old state. No program has been seen to meet it: 900,000 claims in 0.9.2, each about the time
   its producer failed, met none. In 0.9.2 and before.
 
+- **`asFloat` of a Fraction and of a ScaledDecimal answers the nearest Float**, as its comment said.
+  It divided the numerator's Float by the denominator's, three roundings:
+  `(9007199254740995 / 3) asFloat` was 3002399751580332.0 and is 3002399751580331.5. Where a part was
+  beyond the range of a Float the answer could be far off:
+  `((10 raisedTo: 400) + 1 / (10 raisedTo: 400)) asFloat` was not a number and is 1.0. `sqrt`, `ln`,
+  the arithmetic of a Fraction with a Float and `ieeeEquals:`, `ieeeLessThan:` and `ieeeLessOrEqual:`
+  convert with it, so their answers can change; `=`, `hash` and `<` are exact and do not. In 0.9.2 and
+  before too.
+
 ### Known limits
 
 In 0.9.2 and before too:

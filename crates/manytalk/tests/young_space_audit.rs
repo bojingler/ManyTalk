@@ -108,9 +108,9 @@ fn the_contract_states_every_rows_escape_class() {
     // `collectLocalGarbage`; slice WS-Y3b's 47 safe rows and 6 handover rows (`childCreate`,
     // `actorSpawn`, `scopeFork`, `actorClose`, `sharedStorageCreate`, `regionCreate`); slice
     // WS-RG's safe `allocationDomainAdmits`; without `identityEqual` and `identityHash`, which the
-    // runtime answers itself (§1.7.4); the safe `exceptionIsResumable` (§18.3). A change of the audit
-    // changes the counts here, in ADR-037 B.2 and in the table together.
-    assert_eq!((safe.len(), escape_args.len(), handover.len()), (125, 2, 6));
+    // runtime answers itself (§1.7.4); the safe `exceptionIsResumable` (§18.3) and `numberAsFloat`.
+    // A change of the audit changes the counts here, in ADR-037 B.2 and in the table together.
+    assert_eq!((safe.len(), escape_args.len(), handover.len()), (126, 2, 6));
     let names: BTreeSet<&str> = rows().into_iter().map(|row| row.name).collect();
     for name in safe.iter().chain(&escape_args).chain(&handover) {
         assert!(names.contains(name.as_str()), "{name} is a row");
@@ -258,6 +258,7 @@ const SAFE_PROBES: &[(&str, &str)] = &[
         "(SmallInteger maxVal + i) < (SmallInteger maxVal + 7)",
     ),
     ("integerAsFloat", "(SmallInteger maxVal + i) asFloat"),
+    ("numberAsFloat", "(i/7) asFloat"),
     ("smallIntegerMaxVal", "SmallInteger maxVal"),
     ("floatArithmetic", "(1.0e300 + i) * 2.5"),
     ("floatCompare", "(1.0e300 + i) < 2.5"),
