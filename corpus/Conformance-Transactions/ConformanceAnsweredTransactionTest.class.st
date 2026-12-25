@@ -4,6 +4,7 @@ an exception that a handler forwards from inside (§18.5; F-34.3-400 to F-34.3-4
 Transaction atomic:answering: or atomicNested:answering: in a transaction, whose boundary the plan
 governs in the same way. A failure has the offer of the last boundary it crossed (§19.12.11), so a test
 that looks at it stands in failureOf:in:, which receives a child's failure in the transaction around.
+A plan that does not apply brings no handler back that an exit has ended (§8.3, §18.4; F-34.3-665).
 
 What a plan is made of and selects, and the plans of children, are ConformanceAnswerPlanTest's."
 Class {
@@ -30,6 +31,27 @@ ConformanceAnsweredTransactionTest class >> spinInAFlattenedBlock: aCell layered
 					withRestart: #around offering: #() do: [ self note: #around ] ]
 			answering: (AnswerPlan on: ZeroDivide choose: #inside with: #() times: 9)
 				, (AnswerPlan on: ZeroDivide choose: #around with: #() times: 9) ].
+	self note: #returned
+]
+
+{ #category : #fixtures }
+ConformanceAnsweredTransactionTest class >> spinUnderAHandler: aCell answered: aBoolean [
+	"In a task: a transaction that waits for its cancellation in an inner atomic: whose plan has no
+	applicable entry. The cleanup block signals. Around the block lie a handler from before the
+	cancellation and another inner atomic:, whose plan names the cleanup block's restart if aBoolean."
+	Transaction atomic: [
+		aCell at: 1 put: #tentative.
+		Transaction
+			atomic: [
+				[ Transaction
+					atomic: [
+						[ self note: #spinning. self spinUntilCancelled ] ensure: [
+							[ ZeroDivide signal ] withRestart: #inside offering: #() do: [ self note: #inside ].
+							self note: #cleanupEnded ] ]
+					answering: (AnswerPlan on: ZeroDivide choose: #other with: #()) ]
+						on: ZeroDivide
+						do: [ :e | self note: #scopeHandler. #handled ] ]
+			answering: (AnswerPlan on: ZeroDivide choose: (aBoolean ifTrue: [ #inside ] ifFalse: [ #other ]) with: #()) ].
 	self note: #returned
 ]
 
@@ -325,6 +347,148 @@ ConformanceAnsweredTransactionTest >> testThePlanOfAFlattenedBlockInACancellatio
 	self assert: #entry equals: (cell at: 1).
 	self assert: 0 equals: (self arrivalsAt: #around).
 	self assert: 0 equals: (self arrivalsAt: #returned)
+]
+
+{ #category : #'tests - a flattened block' }
+ConformanceAnsweredTransactionTest >> testAPlanThatDoesNotApplyLetsNoTransactionCommit [
+	<conforms: 'F-34.3-665'>
+	"§18.4: the handlers of a scope end as its abortive exit begins. A cleanup block's signal reaches none
+	of them, whether or not the plan of an inner atomic: around that block has been asked before (§19.12.4:
+	without an applicable entry 'handler search continues in the enclosing transaction'). The signal
+	crosses the boundary in the first failure's place, and nothing is published."
+	| outcome |
+	outcome := [ :plan :way | | shared caught |
+		shared := SharedStorage size: 1 initial: #entry.
+		caught := [ self
+				run: [
+					shared at: 1 put: #tentative.
+					[ self
+						enter: [
+							[ Error signal: 'the first' ]
+								ensure: [ ConformanceCleanupFailure signal: 'the cleanup' ] ]
+						by: plan
+						in: #transaction ]
+							on: Error
+							do: [ :e |
+								self class note: #scopeHandler.
+								e messageText = 'the first' ifTrue: [ e pass ].
+								#handled ] ]
+				in: way ]
+			on: Error
+			do: [ :e | e return: { e class. e messageText } ].
+		{ caught. shared at: 1 } ].
+	#(#transaction #child) do: [ :way |
+		{ nil.
+			self planSkipping: KeyNotFound.
+			AnswerPlan onEveryExceptionChoose: #other with: #() } do: [ :plan |
+				self
+					assert: { { ConformanceCleanupFailure. 'the cleanup' }. #entry }
+					equals: (outcome value: plan value: way) ] ].
+	self assert: 6 equals: (self arrivalsAt: #scopeHandler)
+]
+
+{ #category : #'tests - a flattened block' }
+ConformanceAnsweredTransactionTest >> testAPlanBeyondAnEndedHandlerAnswersACleanupsSignal [
+	"§18.4, §19.12.7: a handler of the scope lies between two inner atomic: blocks. The plan of the inner one
+	does not apply to a cleanup block's signal, that of the outer one does: the handler, which has ended, is
+	not asked, the cleanup block goes on, and the exit with the first failure."
+	| shared caught |
+	shared := SharedStorage size: 1 initial: #entry.
+	caught := [ Transaction atomic: [
+			shared at: 1 put: #tentative.
+			Transaction
+				atomic: [
+					[ Transaction
+						atomic: [
+							[ Error signal: 'the first' ] ensure: [
+								[ ZeroDivide signal ]
+									withRestart: #inside offering: #() do: [ self class note: #inside ].
+								self class note: #cleanupEnded ] ]
+						answering: (AnswerPlan on: ZeroDivide choose: #other with: #()) ]
+							on: ZeroDivide
+							do: [ :e | self class note: #scopeHandler. #handled ] ]
+				answering: (AnswerPlan on: ZeroDivide choose: #inside with: #()) ] ]
+		on: Error
+		do: [ :e | e return: e messageText ].
+	self assert: 'the first' equals: caught.
+	self assert: #entry equals: (shared at: 1).
+	self assert: 0 equals: (self arrivalsAt: #scopeHandler).
+	self assert: 1 equals: (self arrivalsAt: #inside).
+	self assert: 1 equals: (self arrivalsAt: #cleanupEnded)
+]
+
+{ #category : #'tests - a flattened block' }
+ConformanceAnsweredTransactionTest >> testASecondExitWithinTheCleanupUnderPlans [
+	"§18.4: the cleanup block of a transaction's exit enters a closed child, whose own exit begins with a second
+	failure and runs a cleanup block that signals as well. Around each cleanup block lies an inner atomic:
+	whose plan does not apply. The child's handler has ended with the child's exit, the transaction's with
+	that of the transaction; the one that the first cleanup block established is live. Where it takes the
+	exception, the first failure goes on; without it the last one leaves."
+	| none caught |
+	none := AnswerPlan onEveryExceptionChoose: #other with: #() times: 9.
+	caught := [ :handled | | shared child |
+		shared := SharedStorage size: 1 initial: #entry.
+		child := [ Transaction atomicNested: [
+				[ Transaction
+					atomic: [ [ Error signal: 'the second' ] ensure: [ Error signal: 'the last' ] ]
+					answering: none ]
+						on: Error
+						do: [ :e |
+							self class note: 'child: ' , e messageText.
+							e messageText = 'the second' ifTrue: [ e pass ].
+							#handled ] ] ].
+		{ [ Transaction atomic: [
+				shared at: 1 put: #tentative.
+				[ Transaction
+					atomic: [
+						[ Error signal: 'the first' ] ensure: [
+							handled
+								ifTrue: [ child on: Error do: [ :e | self class note: 'cleanup: ' , e messageText ] ]
+								ifFalse: [ child value ].
+							self class note: #cleanupEnded ] ]
+					answering: none ]
+						on: Error
+						do: [ :e |
+							self class note: 'scope: ' , e messageText.
+							e messageText = 'the first' ifTrue: [ e pass ].
+							#handled ] ] ]
+			on: Error
+			do: [ :e | e return: e messageText ].
+			shared at: 1 } ].
+	self assert: { 'the first'. #entry } equals: (caught value: true).
+	self assert: 1 equals: (self arrivalsAt: #'cleanup: the last').
+	self assert: 1 equals: (self arrivalsAt: #cleanupEnded).
+	self assert: { 'the last'. #entry } equals: (caught value: false).
+	self assert: 1 equals: (self arrivalsAt: #cleanupEnded).
+	self assert: 2 equals: (self arrivalsAt: #'scope: the first').
+	self assert: 2 equals: (self arrivalsAt: #'child: the second').
+	self assert: 0 equals: (self arrivalsAt: #'scope: the last').
+	self assert: 0 equals: (self arrivalsAt: #'child: the last')
+]
+
+{ #category : #'tests - a flattened block' }
+ConformanceAnsweredTransactionTest >> testNoPlanBringsAHandlerBackInACancellationsCleanup [
+	"§8.3: the handlers of a process end as its cancellation transfer begins. The signal of a cleanup block that
+	the cancellation runs leaves an inner atomic: whose plan does not apply, and the handler around that is
+	not asked. Beyond it lies the plan of another. Where that applies, the cleanup block goes on and the
+	process ends as cancelled; otherwise the failure takes the outcome's place (§8.5)."
+	| cell outcome |
+	cell := SharedStorage size: 1 initial: #entry.
+	outcome := [ :answered :spinning | | task |
+		task := Task execute: [
+			ConformanceAnsweredTransactionTest spinUnderAHandler: cell answered: answered ].
+		self waitForArrivals: spinning at: #spinning.
+		task cancel.
+		task observation awaitOutcome ].
+	self assert: (outcome value: true value: 1) isCancelled.
+	self assert: 1 equals: (self arrivalsAt: #inside).
+	self assert: 1 equals: (self arrivalsAt: #cleanupEnded).
+	self assert: #ZeroDivide equals: (outcome value: false value: 2) failureDescription className.
+	self assert: 1 equals: (self arrivalsAt: #inside).
+	self assert: 1 equals: (self arrivalsAt: #cleanupEnded).
+	self assert: 0 equals: (self arrivalsAt: #scopeHandler).
+	self assert: 0 equals: (self arrivalsAt: #returned).
+	self assert: #entry equals: (cell at: 1)
 ]
 
 { #category : #'tests - forwarding' }

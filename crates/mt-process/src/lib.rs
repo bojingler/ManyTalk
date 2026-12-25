@@ -1221,21 +1221,45 @@ impl Process {
     /// [`Marker::AbortBoundary`] below, and what lies from there on is live. Every search for an
     /// establishment reads this walk, so one rule ends them all; what outlives the exit reads the
     /// ended frames too.
+    ///
+    /// A walk knows an exit by the frame of its cleanup, which it must have passed. It begins at the
+    /// top, or at a frame that a walk from there finds live: a handler or a signal. A governed block is
+    /// no such frame, because no exit ends it ([`live_frames_below`](Self::live_frames_below)).
     pub fn frames_below(&self, from: usize) -> impl Iterator<Item = (usize, bool)> + '_ {
+        // Only a cleanup has such a frame below it, and the mask is up while one runs.
+        debug_assert!(
+            self.cancel.mask_depth == 0 || self.exit_running(from) == Marker::None,
+            "a walk that begins among frames that have ended"
+        );
         let mut exit = Marker::None;
         (0..from).rev().map(move |index| {
-            let marker = self.frames[index].marker;
-            if marker == Marker::AbortBoundary && exit == Marker::AbortCleanup {
-                exit = Marker::None;
-            }
-            let ended = exit != Marker::None;
-            if matches!(marker, Marker::CancellationCleanup | Marker::AbortCleanup)
-                && exit != Marker::CancellationCleanup
-            {
-                exit = marker;
-            }
+            let ended;
+            (ended, exit) = self.exit_past(index, exit);
             (index, ended)
         })
+    }
+
+    /// One step of the walk, which has come to the frame `index` and knows of `exit`: whether the frame
+    /// has ended, and the exit that ends what lies below it.
+    fn exit_past(&self, index: usize, mut exit: Marker) -> (bool, Marker) {
+        let marker = self.frames[index].marker;
+        if marker == Marker::AbortBoundary && exit == Marker::AbortCleanup {
+            exit = Marker::None;
+        }
+        let ended = exit != Marker::None;
+        if matches!(marker, Marker::CancellationCleanup | Marker::AbortCleanup)
+            && exit != Marker::CancellationCleanup
+        {
+            exit = marker;
+        }
+        (ended, exit)
+    }
+
+    /// The exit that ends what lies below the frame `from`, as a walk from the top finds it.
+    fn exit_running(&self, from: usize) -> Marker {
+        (from..self.frames.len())
+            .rev()
+            .fold(Marker::None, |exit, index| self.exit_past(index, exit).1)
     }
 
     /// The indices of [`frames_below`](Self::frames_below) that have not ended, and those of the blocks
@@ -2081,6 +2105,11 @@ mod tests {
             let walked: Vec<_> = live(&p).into_iter().filter(|&i| i >= at).collect();
             assert_eq!(walked, expected.iter().map(|i| at + i).collect::<Vec<_>>());
             assert!(p.frame_ended(at + 5) && !p.frame_ended(at + 4));
+            // No walk begins at the block or at the restart: only one from above knows the exit.
+            assert_eq!(
+                [4, 5, 7].map(|i| p.exit_running(at + i)),
+                [exit, exit, Marker::None]
+            );
             assert_eq!(p.restarts_below(p.frames.len()).next(), None);
         }
     }

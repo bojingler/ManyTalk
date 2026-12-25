@@ -6880,7 +6880,7 @@ text = "a cleanup block signaling during an abortive exit, with a handler for th
 source = "spec/foundation_specification.md:15221"
 class = "B"
 stage = 1
-tests = ["Conformance-Transactions.ConformanceAbortiveExitTest>>testAHandlerOfTheScopeIsNotAskedForACleanupsSignal"]
+tests = ["Conformance-Transactions.ConformanceAbortiveExitTest>>testAHandlerOfTheScopeIsNotAskedForACleanupsSignal", "Conformance-Transactions.ConformanceAnsweredTransactionTest>>testAPlanThatDoesNotApplyLetsNoTransactionCommit"]
 status = "planned"
 
 [[requirement]]

@@ -673,7 +673,9 @@ impl Interpreter {
         // returned (§5.5.5; ADR-040 B).
         let unhandled = Marker::DefaultAction { pass };
         let mut pass = pass;
-        // Where the search goes on: below the handler it asked last, or a plan that did not apply.
+        // Where the search goes on: below the handler it asked last, or a plan that did not apply. The
+        // walk begins at that handler each time, which is live: a plan is asked in a cleanup of an exit
+        // too, and what lies below it may have ended with the exit (`Process::live_frames_below`).
         let mut from = cursor;
         let i = loop {
             let boundary = |i: usize| match process.frames[i].marker {
@@ -708,13 +710,14 @@ impl Interpreter {
             };
             let plan = |i: usize| governs_in_place(process, i);
             let mut found = process
-                .live_frames_below(from)
-                .find(|i| stops(i) || plan(*i));
+                .live_frames_below(cursor)
+                .find(|i| *i < from && (stops(i) || plan(*i)));
             // Below the cleanup of a cancellation there is no handler, but the boundaries there are
             // the failure's to cross as they were the cancellation's.
             if process.cancel.mask_depth != 0 && found.is_none_or(plan) {
                 let crossed = || (0..from).rev().find(|&i| boundary(i));
-                let stop = process.live_frames_below(from).find(stops);
+                let mut live = process.live_frames_below(cursor);
+                let stop = live.find(|i| *i < from && stops(i));
                 found = found.max(stop.or_else(crossed));
             }
             let Some(i) = found else {

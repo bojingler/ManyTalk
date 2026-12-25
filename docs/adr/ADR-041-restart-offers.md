@@ -186,6 +186,12 @@ process's default allocation domain.
   execution that is exiting. It must not skip plans: in a cleanup block an applicable entry is still
   applied (§8.4, §19.12.7, F-34.3-687). The walk therefore yields a `Governed` activation from an
   ended range too, and what can be chosen there is limited by section B alone.
+- **After a plan that did not apply the walk begins at a live frame again.** It knows an exit by the
+  frame of its cleanup, which lies above the plan's activation. Begun below that activation, it would
+  find the ended handlers of the scope live, and one that took a cleanup block's signal would let the
+  transaction commit (§18.4). So the search begins each time at the handler it asked last, and passes
+  over what is not below the plan. A debug build asserts where a walk begins
+  (`Process::frames_below`).
 - **`body: true`** marks the activation around a process body. The search passes over it, because
   the default action comes first (section A), and `unhandled` consults it. Every other one is
   consulted by the search.
