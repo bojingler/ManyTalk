@@ -123,7 +123,7 @@ RemoteObject >> deepCopy [
 	read-only resident, a deeply immutable one, is its own copy. A stand-in it meets goes to its
 	class's route once the walk is complete (RemoteDeepCopies, RemoteStandIn >> deepCopyIn:,
 	ADR-T01 D.11); a stand-in's own deepCopy is its protocol's."
-	^ RemoteDeepCopies deepCopyOf: self
+	^ LocalDeepCopies deepCopyOf: self
 ]
 
 { #category : #copying }

@@ -423,6 +423,22 @@ TESSERA's decisive test (§8) is `TesseraGroupTest >> testTheDecisiveTest`. The 
 the checker written apart from the implementation (`tessera/docs/checker.md`,
 `tessera/docs/history-format.md`).
 
+### Random schedules
+
+`TesseraGroupScheduleTest` runs a group through a schedule that a seed draws: requests, repeated and
+looked up at any node, while voters crash, are cut off, sleep or are rebuilt. In the end every answer that
+a caller got has to agree with how its request ended, and the stock with the sum of them. A test runs one
+seed. Run many after a change to the voter, the log, admission or recovery, as several processes:
+
+```sh
+manytalk run --image tessera.mtimage --no-step-limit \
+    --eval "TesseraGroupScheduleTest runSeeds: 1 to: 100 mode: #rebuild"
+```
+
+The modes are `#plain`, `#rebuild` and `#retire`, a seed takes about three seconds, and a seed that breaks
+something is named with what it broke. `TesseraRaftNodeTest runSchedule:steps:` does the same for the
+voters alone, some twenty times as fast.
+
 ## Nodes in one image
 
 `TesseraNodeLoopTest` (in `Tessera-Node-Tests`) runs three real node loops in one process of

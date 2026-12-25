@@ -599,3 +599,53 @@ RemoteStandInTest >> testACopyOfASharedResidentIsMadeInOneTransaction [
 	self assert: arrivals value equals: 1.
 	self deny: shared copy == shared
 ]
+
+{ #category : #tests }
+RemoteStandInTest >> testADeepCopyWithoutStandInsIsMainsWalk [
+	"A program without remote objects pays nothing for them at any referent (LocalDeepCopies): the
+	map asks what DeepCopies' own asks, and the walk is complete with it, outside a transaction and
+	inside one."
+	| graph |
+	#(#defersCopyOf: #copyOf:inSlot:of: #copyOfMember:occurrences:of: #copyOfKey:value:into:) do: [ :each |
+		self deny: (LocalDeepCopies includesSelector: each) description: each printString ].
+	graph := Array with: (Set with: 1 with: (OrderedCollection with: 2)) with: (Dictionary new at: 1 put: (Array with: 3); yourself).
+	self deny: (LocalDeepCopies walkOf: graph) isNil.
+	self deny: (Transaction atomic: [ LocalDeepCopies walkOf: graph ]) isNil.
+	self assert: ((LocalDeepCopies walkOf: graph) result at: 2) values first asArray equals: { 3 }
+]
+
+{ #category : #tests }
+RemoteStandInTest >> testADeepCopyBeginsAnewWhereItMeetsAStandIn [
+	"Wherever the stand-in stands — a slot, a member, a key, a value, deep in the graph or in an
+	object another execution may write — the walk that knows nothing of it is abandoned, no message
+	goes to its home, and its route is asked once, outside the walk's transaction."
+	| standIn shared graphs |
+	standIn := self standIn.
+	shared := SharedRegion create allocateDuring: [ Array new: 1 ].
+	Transaction atomic: [ shared at: 1 put: standIn ].
+	graphs := {
+		Array with: 1 with: standIn.
+		Set with: 1 with: standIn.
+		(Bag new add: standIn withOccurrences: 2; yourself).
+		(IdentityDictionary new at: standIn put: 1; yourself).
+		(Dictionary new at: 1 put: standIn; yourself).
+		Array with: (OrderedCollection with: (Array with: standIn)).
+		Array with: shared }.
+	graphs do: [ :graph |
+		self assert: (LocalDeepCopies walkOf: graph) isNil.
+		self assert: (Transaction atomic: [ LocalDeepCopies walkOf: graph ]) isNil ].
+	self assert: ((graphs first deepCopy at: 2) copyFrom: 1 to: 2) equals: { #copied. #inGraph }.
+	self assert: ((graphs at: 2) deepCopy anySatisfy: [ :each | each class == Array and: [ (each at: 1) = #copied ] ]).
+	self assert: (((graphs last deepCopy at: 1) at: 1) at: 4) equals: false.
+	self assert: (Transaction atomic: [ ((graphs last deepCopy at: 1) at: 1) at: 4 ]) equals: true
+]
+
+{ #category : #tests }
+RemoteStandInTest >> testAWeakDictionaryRefusesAStandInBeforeItsBlock [
+	| dictionary var ran |
+	dictionary := WeakIdentityKeyDictionary new.
+	ran := false.
+	self should: [ dictionary at: self standIn ifAbsentPut: [ ran := true. 5 ] ] raise: InvalidArgument.
+	self deny: ran.
+	self assert: dictionary size equals: 0
+]

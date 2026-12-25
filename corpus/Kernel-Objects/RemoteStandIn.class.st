@@ -166,8 +166,10 @@ RemoteStandIn >> deepCopyIn: copies [
 	D.11, the decision T57): TESSERA's copies a deeply immutable remote object in and refuses a
 	mutable one with DeepCopyRefused, since the one pass would read each stand-in at its own
 	revision. The route records my copy in copies before filling it, so that sharing and cycles
-	are kept. A deep copy's walk sends me this only once it is complete (RemoteDeepCopies >>
-	afterWalk), outside the walk's transaction when it needed one."
+	are kept. A deep copy's walk sends me this once it is complete (RemoteDeepCopies >> afterWalk),
+	outside the walk's transaction when it needed one; the walk a deep copy begins with, which knows
+	nothing of me, is abandoned here for one that does (LocalDeepCopies)."
+	((Behavior classOf: copies) == LocalDeepCopies and: [ copies isWalking ]) ifTrue: [ ^ copies meetStandIn ].
 	^ copies at: self ifAbsent: [
 		(copies at: copies ifAbsent: [ nil ]) == #level1
 			ifTrue: [ copies at: self put: self ]

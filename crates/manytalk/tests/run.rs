@@ -1967,3 +1967,37 @@ fn an_extension_of_the_deep_copy_goes_on_working() {
         "#(#late false 2 #late)",
     );
 }
+
+/// An extension that copies what it deferred with the same walk may meet stand-ins again, below
+/// its referents and beside them as a key or a value (ADR-T01 D.11): each gets its copy, and no
+/// placeholder is left. The fixture's copy of a stand-in is an `Array`.
+#[test]
+fn an_extension_of_the_deep_copy_may_walk_on_over_stand_ins() {
+    let Some(image) = kernel("deep-copy-extension-walks") else {
+        return;
+    };
+    expect(
+        &image,
+        "| add standIn names a b c | \
+         add := [ :source | | method | \
+             method := Compiler compile: source in: DeepCopies classified: #'*App'. \
+             DeepCopies primAddSelector: method selector withMethod: method ]. \
+         add value: 'defersCopyOf: anObject ^ anObject isKindOf: OrderedCollection'. \
+         add value: 'afterWalk | mine | mine := deferred. deferred := nil. mine isNil ifTrue: [ ^ self ]. \
+             mine do: [ :each | | copy role referent extra late | \
+                 copy := each at: 1. role := each at: 2. referent := each at: 3. extra := each at: 4. \
+                 late := referent deepCopyIn: self. \
+                 role == #slot ifTrue: [ copy at: extra put: late ]. \
+                 role == #value ifTrue: [ copy at: extra put: late ]. \
+                 role == #key ifTrue: [ copy removeKey: referent. copy at: late put: extra ] ]'. \
+         standIn := [ :n | RemoteStandIn for: RemoteStandInFixture oid: (ByteArray withAll: (1 to: 16) asArray) timeline: n ]. \
+         names := [ :some | (some collect: [ :each | (Behavior classOf: each) name ]) asArray ]. \
+         a := (Array with: (OrderedCollection with: (standIn value: 1) with: (Set with: (standIn value: 2)))) deepCopy first. \
+         b := (IdentityDictionary new at: (standIn value: 3) put: (OrderedCollection with: 7); yourself) deepCopy. \
+         c := (IdentityDictionary new at: (OrderedCollection with: 8) put: (standIn value: 4); yourself) deepCopy. \
+         { names value: a asArray. names value: (a at: 2) asArray. \
+             b size. names value: b keys. names value: b values. \
+             c size. names value: c keys. names value: c values }",
+        "#(#(#Array #Set) #(#Array) 1 #(#Array) #(#OrderedCollection) 1 #(#OrderedCollection) #(#Array))",
+    );
+}

@@ -543,8 +543,9 @@ holding the caller's objects. An object the caller may not read fails the walk a
 (`OwnershipError`, or `AccessSuspended` while the caller's own object is lent). A class's own
 `deepCopyInto:` runs inside that transaction when the graph reaches a shared object, so its effects
 are refused there (§16.6). The walk's parts — `walk:`, `afterWalk`, `defersCopyOf:` — are methods an
-extension may redefine; the kernel's add nothing, and the walk's own class for the stand-ins of remote
-objects, `RemoteDeepCopies`, asks an extension's for whatever is no stand-in and runs its `afterWalk` last. `defersCopyOf:` is asked for every slot,
+extension may redefine; the kernel's add nothing. Every deep copy begins with `LocalDeepCopies`, which adds
+nothing either and abandons its walk at the first stand-in of a remote object; `RemoteDeepCopies` then walks
+again, defers the stand-ins, asks an extension's hooks for whatever is none and runs its `afterWalk` last. `defersCopyOf:` is asked for every slot,
 member and dictionary entry a copy holds (the hashed collections and `Bag` ask the map for each
 member), and a deferred referent's place is recorded as `{ copy. role. referent. extra }` for
 `afterWalk`. For a shared receiver a copy may retry without bound (no serial mode, ADR-019 B.9), an

@@ -133,10 +133,13 @@ WeakIdentityKeyDictionary >> at: aKey ifPresent: aBlock [
 WeakIdentityKeyDictionary >> at: aKey ifAbsentPut: aBlock [
 	"aKey's value; when aKey is not a key, aBlock's value stored under it and answered. nil and
 	every value are refused as the key with InvalidArgument before aBlock is evaluated (ADR-023
-	A.3, D47). A managed write when it stores."
+	A.3, D47), and so is a stand-in of a remote object, by the store that is tried for it (ADR-T01
+	D.4). A managed write when it stores."
 	aKey isNil ifTrue: [ ^ self refuseNilKey ].
 	aKey isValue ifTrue: [ ^ self refuseValueKey: aKey ].
-	^ self at: aKey ifAbsent: [ self at: aKey put: aBlock value ]
+	^ self at: aKey ifAbsent: [
+		((Behavior classOf: aKey) describesRemoteObjects and: [ aKey isRemote ]) ifTrue: [ ^ self at: aKey put: nil ].
+		self at: aKey put: aBlock value ]
 ]
 
 { #category : #accessing }

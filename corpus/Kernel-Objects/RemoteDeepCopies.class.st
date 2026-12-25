@@ -1,7 +1,7 @@
 "I am the map of copies of one deep copy and its walk, as DeepCopies is (Object >> deepCopy, D180;
 slice WS-K75), extended on the branch TESSERA for the stand-ins of remote objects (ADR-T01 D.11, the
-decisions T53 to T57): every deep copy of the image walks with me (IdentityObject >> deepCopy,
-RemoteObject >> deepCopy), a level1 copy with my subclass RemoteLevel1Copies.
+decisions T53 to T57): a deep copy that meets one walks with me (LocalDeepCopies, with which each
+begins), a level1 copy with my subclass RemoteLevel1Copies.
 
 A stand-in's copy is its class's route's (RemoteStandIn >> deepCopyIn:, remoteCopyOf:mode:in:,
 mode #inGraph): TESSERA's copies a deeply immutable remote object in and refuses a mutable one
@@ -28,11 +28,12 @@ resolves only deeply immutable remote objects, outside a transaction or from a t
 
 An extension of DeepCopies that defers referents of its own (its defersCopyOf: and afterWalk) goes on
 working: I ask it for every referent that is no stand-in, and its afterWalk runs after mine, with its
-own records in deferred.
+own records in deferred, which name the copies where a stand-in was a key or a value beside the
+referent. Where it goes on walking with me and meets stand-ins again, they are copied after it.
 
-A deep copy that meets no stand-in is DeepCopies' own: defersCopyOf: sends a referent's class one
-message (describesRemoteObjects, false but for RemoteObject's subclasses) and a remote object one
-more (isRemote, which a stand-in answers from its own protocol). A copy the route answers is put in
+defersCopyOf: sends a referent's class one message (describesRemoteObjects, false but for
+RemoteObject's subclasses) and a remote object one more (isRemote, which a stand-in answers from its
+own protocol). A copy the route answers is put in
 place as it is: an equality Set or Bag that holds two remote objects whose copies are equal ends
 with one of them, as a rebuild of copies that are equal does."
 Class {
@@ -95,11 +96,26 @@ RemoteDeepCopies >> copyOfKey: aKey value: aValue into: aDictionary [
 
 { #category : #hooks }
 RemoteDeepCopies >> afterWalk [
+	"The stand-ins' copies put in place (replaceStandIns), then what an extension of DeepCopies does
+	with the records that are its own. What it walks with me may defer stand-ins again: then both once
+	more, with the records that are new, until no stand-in is left."
+	| var seen |
+	seen := nil.
+	[ self replaceStandIns.
+	seen := self deferred.
+	super afterWalk.
+	self deferred notNil and: [ self deferred anySatisfy: [ :record | self isStandIn: (record at: 3) ] ] ] whileTrue: [
+		seen isNil ifFalse: [
+			deferred := self deferred reject: [ :record | seen anySatisfy: [ :each | each == record ] ] ] ]
+]
+
+{ #category : #private }
+RemoteDeepCopies >> replaceStandIns [
 	"Each deferred stand-in's copy, asked of its route once, put in every place the walk kept the
 	stand-in or its placeholder, in the order the walk met them. A copy the route answers inside a
 	TESSERA turn is walked with me too (the staged copy's deepCopyIn:), and what that walk defers is
-	put in place after. What else was deferred is an extension's of DeepCopies: its records stay in
-	deferred, in their order, for its own afterWalk, which runs last."
+	put in place after. What else was deferred stays in deferred, in its order, each record naming
+	what is stored now: the copy, where a stand-in was the key or the value beside its referent."
 	| var others |
 	others := nil.
 	[ self deferred notNil ] whileTrue: [
@@ -112,8 +128,11 @@ RemoteDeepCopies >> afterWalk [
 				ifFalse: [
 					others isNil ifTrue: [ others := OrderedCollection new ].
 					others add: record ] ] ].
-	deferred := others.
-	super afterWalk
+	others isNil ifTrue: [ ^ self ].
+	others do: [ :record |
+		(record at: 2) == #value ifTrue: [ record at: 4 put: (self keyStoredFor: (record at: 4)) ].
+		((record at: 2) == #key and: [ self isStandIn: (record at: 4) ]) ifTrue: [ record at: 4 put: ((record at: 4) deepCopyIn: self) ] ].
+	deferred := others
 ]
 
 { #category : #private }
