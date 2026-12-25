@@ -10,8 +10,8 @@ Class {
 
 { #category : #accessing }
 TesseraForcedRiseTest class >> testSelectors [
-	"My own case alone, not those of my superclass."
-	^ #(#testMachinesOutOfReachComeBackByThemselves)
+	"My own cases alone, not those of my superclass."
+	^ #(#testMachinesOutOfReachComeBackByThemselves #testTwoRotationsWhileTheListIsFull)
 ]
 
 { #category : #helpers }
@@ -159,6 +159,35 @@ TesseraForcedRiseTest >> testMachinesOutOfReachComeBackByThemselves [
 		self assert: (self issued: 1 to: (outNames at: index)) equals: 1.
 		self deny: (self peerTakes: (out at: index) connections) ].
 	Transcript show: 'a forced rise, machines out of reach: 8 machines through ' , TesseraFewPlaces places printString , ' pending places (at most ' , mostPending printString , ' taken); the last counted again ' , took printString , ' ms after the routes returned, 2 in reach never enrolled again, 3 revoked stay out; acts of an operator: ' , (self actsOfAnOperator - acts) printString; cr
+]
+
+{ #category : #tests }
+TesseraForcedRiseTest >> testTwoRotationsWhileTheListIsFull [
+	"§7.10, 'Ordinary revocation', and §6.5.3, 'Key rotation' 3: the floor's list is full, and two machines whose credentials are of the epoch before are ordered to change their keys. Each rotation needs the forced rise, which waits for the other machine. Each asks, gets no answer, and renews over its old key, so that nobody waits for the deadline, here ten minutes: both rotations are made. As the first of them raises the floor the other machine holds a credential at the new epoch, and the peer takes a channel from both. Nobody enrolls."
+	| peerKeeper names both risen later |
+	peerKeeper := self stayingKeeperOf: 'node-4'.
+	names := #('node-5' 'node-6').
+	both := names collect: [ :each | self stayingKeeperOf: each ].
+	self listenAs: peerKeeper.
+	loop waitForMachines: 600000000.
+	self revokeSpares: 2.
+	self assert: { authority epoch. authority issuer floor epoch. authority issuer floor revoked size } equals: #(2 1 2).
+	names do: [ :each | self order: each ].
+	both do: [ :each | self assert: each trust credential epoch equals: 1 ].
+	self stepUntil: [ self rotations = 1 ].
+	self assert: authority issuer floor epoch >= 2.
+	risen := self placeInJournalOf: [ :each | each first = 95 ].
+	names do: [ :name |
+		self assert: (self placeInJournalOf: [ :each | each first = 94 and: [ (each at: 2) = name utf8Encoded and: [ (each at: 3) = 2 ] ] ]) < risen ].
+	later := both at: ((1 to: 2) detect: [ :index | (self issued: 3 to: (names at: index)) = 0 ]).
+	self assert: later store isRotating.
+	self deny: (authority issuer floor refuses: later trust credential).
+	1 to: 2 do: [ :index | self untilOneKey: (both at: index) of: (names at: index) ].
+	self stepUntil: [ peerKeeper trust floor sequence = authority issuer floor sequence ].
+	both do: [ :each | self assert: (self peerTakes: each connections) ].
+	self assert: refusals isEmpty.
+	self assert: self rotations equals: 2.
+	self assert: authority issuer floor revoked size <= 2
 ]
 
 { #category : #helpers }

@@ -9,9 +9,9 @@ decisions are T1, T2, …: it gets its ADR number, and they their D-numbers, whe
 into `main`, which is its outcome (T5).
 Date: 2026-11-24
 Spec: TESSERA v1.6, its twelfth draft since 2026-12-25 03:15 (its eleventh from an hour before, its tenth
-from 2026-12-24, its ninth from 2026-12-23 12:42, its eighth from that noon, its seventh from that morning, its sixth from 2026-12-18
-13:19, its fifth from that noon, its fourth from that morning, its third from 2026-12-17, its second
-from 2026-12-15; v1.5's fourteenth draft until 2026-12-05)
+from 2026-12-24, its ninth from 2026-12-23 12:42, its eighth from that noon, its seventh from that
+morning, its sixth from 2026-12-18 13:19, its fifth from that noon, its fourth from that morning, its
+third from 2026-12-17, its second from 2026-12-15; v1.5's fourteenth draft until 2026-12-05)
 ([`spec/TESSERA_foundation_specification.md`](../../spec/TESSERA_foundation_specification.md))
 §0 to §2, §6.1 to §6.5, §7.1, §8, Appendix A; its reproducibility part, edition 17
 ([`spec/TESSERA-A1-edition-17.md`](../../spec/TESSERA-A1-edition-17.md); edition 16 until the tenth
