@@ -94,6 +94,27 @@ browser tools.
   home (§1.5); closing it at one home closes it there alone. Its keys that never ran then answer
   `ClosedSession`, the proof that they never ran ([answers.md](answers.md), 'Closing a session').
 
+## Sending from another process
+
+In one image a request needs no more than the above. Between processes every connection is a secure
+channel, on which both sides prove who they are (§6.5.4), so an application's process needs a machine
+identity of its own. An operator prepares it once; your code sees little of it:
+
+- **The operator admits the machine for its callers.** `expect: 'shop-1' roles: { TesseraTrustRecords
+  caller: 'alice' utf8Encoded }` lets that machine speak for the caller `alice` and for nobody else. It
+  enrolls when it starts and renews its credential by itself ([deploying.md](deploying.md), "Letting
+  machines enroll" and "A caller").
+- **Begin with the keeper**, `TesseraCredentialKeeper startOn:suite:at:telling:`, and open your
+  channels over its `connections`: one to the identity authority for the session, one to a node for the
+  requests. `TesseraNodeExample exchangeWithNode:port:authorityPort:` is a whole caller in one method.
+- **Use one session for many requests.** The authority issues a caller at most as many sessions a minute
+  as the deployment states, 600 unless told otherwise, and keeps each open for seven days at most.
+- **A process that runs for days** calls the keeper's `step` from time to time, which renews its
+  credential. Nothing in a request, a key or an answer changes with a credential.
+
+What the authority and a channel may answer is in [answers.md](answers.md), "From the identity
+authority".
+
 ## Reading without changing
 
 - A message to a stand-in outside a turn is a strict query: logged, read on the leader, against

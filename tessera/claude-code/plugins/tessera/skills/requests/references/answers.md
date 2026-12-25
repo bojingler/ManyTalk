@@ -77,6 +77,25 @@ A caller below the façade — a raw delivery (`Tessera attemptOn:…`), another
 | `#stale` | — | a stale read's result at `revision` of one replica, `text` { timeline. lineage } (T25) | use it as of that revision |
 | `#noCachedValue` | no | the replica has not reached the minimum position asked | another replica, or later |
 
+## From the identity authority
+
+A caller in a process of its own asks the authority for its sessions (`TesseraAuthorityClient`). What it
+refuses signals `TesseraAuthorityRefused` with the reason as text, and records nothing. In one image the
+two bounds have classes of their own under it.
+
+| You get | It means | Next |
+|---|---|---|
+| a session's statement | the session is issued to this caller | use it for many requests |
+| `TesseraAuthorityRefused`, `LimitExceeded(sessionRate)` (`TesseraSessionRateExceeded`) | the caller had as many sessions within the last minute as the deployment allows (§1.5) | go on under a session you have; otherwise ask again within a minute |
+| `TesseraAuthorityRefused`, `LimitExceeded(openSessions)` (`TesseraOpenSessionsExceeded`) | as many sessions are open at the authority as the profile allows, 100,000 (§1.5) | ask again later; close sessions that you have finished with |
+| `TesseraAuthorityRefused` with another text | the authority does not do this for the caller on this channel, as a session for another caller | a bug in the caller, or a role that the operator has not given its machine |
+| `TesseraTrustRefused` | this machine does not trust the other one, or holds no credential that stands | the keeper's `refreshWithin:`, which asks for a credential at once; then the operator |
+| `NetError`, or no channel | nobody took the connection, it broke, or the other side refused this machine, which it does not say | try again; whether the machine still stands the operator reads with `stateOf:` (`tessera/docs/deploying.md`) |
+
+`#notAdmitted` with `SessionUnverified` says that the home cannot verify the session's statement, since
+the credential that signed it fell below the floor. Ask the authority for the statement anew
+(`TesseraAuthorityClient attest:as:`; §6.5.5), and send the request again under the same request ID.
+
 ## Copies of remote objects (`DeepCopyRefused`)
 
 A stand-in's `deepCopy` and `level1Copy`, and a deep copy of a local object that holds stand-ins,

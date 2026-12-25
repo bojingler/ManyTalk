@@ -90,14 +90,12 @@ Appendix B are beyond this plan's horizon.
 | TM4 | Phase 0a complete | §7.2 and §7.3 for 0a | done 2026-12-04 |
 | TM5 | Phase 0b's staging: several homes | §7.8's staging model; §7.2's staging cases | done 2026-12-05 |
 | TM6 | Phase 0c | the outbox lifecycle against the test journal and recipient | done 2026-12-17 |
-| TM7 | The security layer (§6.5) | the `TS` vectors, the two-peer run of §7.10 | |
+| TM7 | The security layer (§6.5), and machines beyond one | the `TS` vectors, the two-peer run and the cases of §7.10 | built; the close-out is open |
 | TM8 | The merge with `main` | one full check on the exact tree; the hood as separate commits | the administrator's call |
 
 ## Left open by TM3 and TM4
 
-- **A session's close across processes**: the close and the identity authority's certification
-  of a closed session are carried in one image and on a simulated group, not yet between
-  processes (the profile's difference 21).
+- **A session's close across processes** came with TM6 (slice 6k; the profile's difference 21).
 - **A simulated case that stops its world**: `TesseraGroupCase`'s `tearDown` stops none of the
   world's actors, harmless under the test runner (a process a test) but not for many cases in
   one process.
@@ -227,16 +225,28 @@ without a scaling clause scaled in the suites with one run at the profile's coun
 
 ## TM7: the security layer
 
-In progress since 2026-12-24. The trust suite `TS-1` (H8) replaces the open stub suite behind the
-seam that exists since TM1: TLS from `rustls` over pure-Rust primitives, linked in every `manytalk`
-(T67, T68), with private keys in files of a directory only their owner reads (T69). It brings:
-- secure channels, credentials and the floor;
-- enrollment, renewal and key rotation;
-- signed statements, the identity authority's signed once for each maximal run of closed sessions
-  and reused until the run grows, so that a close of a session already closed and a request for
-  runs cost no signature of their own (T65);
-- the `TS` vectors and §7.10's two-peer run;
-- machines beyond one, with addresses beyond loopback, and test cases of their own (T70).
+Begun 2026-12-24, and built but for its close-out. The trust suite `TS-1` (H8) stands behind the seam
+that exists since TM1, in place of the open stub suite: TLS from `rustls` over pure-Rust primitives,
+linked in every `manytalk` (T67, T68), with private keys in files of a directory only their owner reads
+(T69). The simulated world and the histories keep the stub suite.
+
+| Part | Slices | State |
+|---|---|---|
+| The suite, its vectors, keys and secrets in files | 7a, 7b | done |
+| Secure channels between all processes, and what each role may ask for | 7c, 7d, 7n | done |
+| The issuer, enrollment, renewal, the floor, revocation | 7e to 7g | done |
+| Key rotation, the authority's own among them | 7h | done |
+| Statements signed once for each run of closed sessions (T65) | 7i | done |
+| The model of machine trust, written apart (T27) | 7k | done; it follows the eleventh draft next |
+| Addresses beyond loopback, long and slow paths, runs on several machines (T70) | 7l, 7m, 7p, 7r | done but for the runs that need somebody at a machine |
+| The second peer, written apart, and §7.10's two-peer run | 7j, 7o | done |
+| What the tenth and the eleventh draft ask | 7o, 7r | done |
+| §7.10's cases, sentence by sentence | 7z | done |
+| The profile's version 6, the conformance report, the run's transcripts | 7z | open |
+
+Open for the administrator: when somebody can take a machine off the network, put one to sleep, set its
+clock, and leave all of them alone for an hour ([docs/testing.md](docs/testing.md), "On several
+machines", M3-04, 05, 06 and 13).
 
 ## TM8: the merge with `main`
 
@@ -255,13 +265,12 @@ statement. TESSERA is maintained on `main` afterwards.
 
 ## Hood items still to build
 
-Built so far: H1, H2, H3, H4, H5, H6, H9, H10, H11, H12, H13 and H14 (see
+Built so far: H1 to H6 and H8 to H14 (see
 [CHANGELOG.md](CHANGELOG.md)).
 
 | Item | What | When |
 |---|---|---|
 | H7 | Waiting on many long-lived peer links without one pool thread each | on evidence |
-| H8 | The trust suite `TS-1` and addresses beyond loopback | TM7 |
 | optional | Identity by OID inside `==`; a strict gate on diagnostics in a turn; a reply hook converting residents | on evidence |
 
 ## Pages and plugin for application developers
@@ -275,7 +284,7 @@ describe.
 | done | [guide.md](docs/guide.md), [answers.md](docs/answers.md) | the skill `requests`; the case `rule-retry-under-the-same-key` |
 | TM3, done | [testing.md](docs/testing.md), [deploying.md](docs/deploying.md) | the skills `testing` and `operating`; the check `tessera/tools/plugin_check.py`, which runs the skills' examples in the project's image |
 | TM4, done | [profile.md](docs/profile.md), [edition.md](docs/edition.md), [modelling.md](docs/modelling.md), [conformance-0a.md](docs/conformance-0a.md) | the skill `modelling` |
-| TM5, TM7 | updated for staging and for the security layer | updated |
+| TM5, TM7, done | updated for staging and for the security layer | updated |
 | TM8 | — | the plugin beside `manytalk`; `manytalk`'s language and concurrency skills told of the third root and the turn |
 
 ## Open questions on the specification's text

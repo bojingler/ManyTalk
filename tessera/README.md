@@ -4,7 +4,7 @@ An extension of ManyTalk with **remote objects**: persistent objects grouped int
 home with one serial history kept by a replicated log, requests that run at most once per key, and
 honest answers under failure. Its contract is the TESSERA specification,
 [`spec/TESSERA_foundation_specification.md`](../spec/TESSERA_foundation_specification.md) (version
-1.5), with its reproducibility part, edition 17
+1.6), with its reproducibility part, edition 17
 ([`spec/TESSERA-A1-edition-17.md`](../spec/TESSERA-A1-edition-17.md), the vectors and the reference
 program beside it).
 
@@ -15,76 +15,23 @@ done on branch `TESSERA`, whose outcome is its merge into `main`.
 
 ## Status
 
-Milestone TM1, one home in one image, is complete (2026-11-27; ADR-T01's notes of milestone TM1),
-and so is TM2, three replicas simulated in one image (2026-12-01; ADR-T01's notes of milestone
-TM2): TESSERA §8's decisive test passes on a simulated group of three, with §6.2's coalescing by
-key, §7.2's receipt, coalescing, allocation and leader-change cases, §7.3's crash and corruption
-cases, stale reads (§2.3) and expected versions (§2.1). TM3, three processes on one machine, is
-complete too (2026-12-02; ADR-T01's notes of milestone TM3): §8's decisive test passes across
-three node processes, each over its own files, with their leaders killed and restarted
-(`crates/manytalk/tests/tessera_nodes.rs`), and the checker written apart accepts the run's
-history. TM4, Phase 0a, is complete (2026-12-04; ADR-T01's notes of milestone TM4): it is claimed
-under the port's profile MT-P0-1 ([docs/profile.md](docs/profile.md)) in the conformance report
-[docs/conformance-0a.md](docs/conformance-0a.md), with retirement and the ledger of elapsed time,
-session lifetime, compaction, the profile's bounds and fencing mechanism 3. TM5, Phase 0b's
-staging half, is complete (2026-12-05; ADR-T01's notes of milestone TM5): it is claimed under the
-profile's version 2 in the conformance report
-[docs/conformance-0b.md](docs/conformance-0b.md), the trust layer's half waiting for TM7.
-Several homes share one group (with the history format's version 3 and the
-checker for it), a request declares what it reads at other homes, and a replica supplies what a
-stager fetches as a closure bundle under a statement of type 14, which a home's leader verifies
-and stages before the turn, within its staging places, bound and deadline, and the turn reads
-what was staged: a declared mutable object or an undeclared one rejects it as TESSERA says; the
-simulated world hosts several groups on the same machines, and a staging reaches another group's
-replicas; a staging place is held no longer than its deadline when suppliers are slow or silent,
-and a run reports its reply times and holds; a leader probes the homes it stages from, and sheds
-the attempts that wait for a place where its own probe of their home has just failed; and the
-home an OID belongs to answers another home's request for an observation of publication from
-one logged entry, whether something is published under the OID, nothing is, or it is spent;
-an attempt that finds nothing published under a declared OID awaits that answer, and a turn
-that sends to the object is recorded `NotYetPublished` or `ObjectGone`; once an answer shows the
-object published, a supplier that lags it declines and the fetch goes to the next supplier;
-an attempt that still awaits at its deadline gives up its place and waits at its position, gives
-way to another delivery on a full queue, and ends `ClosedSession` when its session closes; an
-OID that no home holds is looked up at the identity authority, and a send to it is recorded
-`NotYetPublished` at the turn's own home; every answer is kept with the record of what answered,
-and a rise of the floor drops the answers it refuses and asks for them again, or ends an attempt
-that staged a member under a refused credential before it is evaluated; under a full queue
-of the home's own work, each request is still answered within two of its entries, and the home's
-ledger ticks while its entry waits; more attempts than one request names are named over several
-requests, whole and in the order of their positions, each within the rounds §2.3 bounds; and a
-staging keeps up to 16 fetches on their way, their limits together within the staged-byte bound,
-and an attempt that awaits more OIDs than one request holds is named k at a time, each next
-request at once; an attempt begins a further wait for a home whenever a fetch of it finds nothing
-published, while another home still holds its fetches back too, an answer from before a commit
-decides no later key, and a chain that alternates between two homes behind a lagging replica is
-awaited once, every fetch after the answer naming its revision; and a home's leader may keep a
-cache of the objects and facts it verified, from which it stages a later attempt with the same
-outcome and the same count toward the bound, and spares from early shedding an attempt whose
-declaration it holds; and a strict query declares what it reads at other homes and is staged
-as a request is, failing as a turn would be recorded, or answered `Unavailable` where what it
-declares cannot be staged or does not fit; one evaluation serves the deliveries of a query key
-that arrived before every fact it relied on, which could have changed, was requested, and the
-others are served by the key's next attempt, staged afresh; a supplier whose answer states
-another recovery lineage or timeline is refused, even signed; and across processes three node
-processes run a replica of each of two homes of one group and stage across them, a lookup going
-to the identity authority's process, through a lost reply and its leader's crash.
-Since TM5 the port takes TESSERA v1.6 (2026-12-05) in slices 5k to 5q (ROADMAP, 'Left open by
-TM5'): among them, a turn records its dependency set, each published object of its own home that
-it read, tested or stored into, with the version it read, which every replica checks before it
-installs the turn (the kernel's read set, H14; the history format's version 5).
-TM6, Phase 0c, is complete (2026-12-17; ADR-T01's notes of milestone TM6): it is claimed under the
-profile's version 5 in the conformance report [docs/conformance-0c.md](docs/conformance-0c.md),
-with two of §7.3's runs named as not yet run (decision T66). A home asks the identity authority
-for the certification of closed sessions, records certified ranges as coverage and compacts them
-to retired ranges below a horizon, within the bound on open sessions; its outbox is registered,
-dispatched, resolved and compacted against a test journal and a test recipient, with
-reconciliation for what stays unresolved and §7.3's drain test across processes against the
-journal's own process; and two models of §7.8, for reclamation and the outbox, are written apart
-from the implementation.
-The design record is
-[ADR-T01](../docs/adr/ADR-T01-tessera-remote-objects.md), Accepted. Built so far, each package
-with its tests (`Tessera-Tests` and `Tessera-<package>-Tests`):
+As of 2026-12-25, on the branch `TESSERA`:
+
+- **Phase 0 is built.** Its steps 0a, 0b and 0c are claimed in conformance reports
+  ([0a](docs/conformance-0a.md), [0b](docs/conformance-0b.md), [0c](docs/conformance-0c.md)).
+- **The security layer (§6.5) is built and tested**, also in a deployment on three machines. Its
+  conformance report and version 6 of the port's profile are still to be published.
+- **Not there yet:** a production journal for the outbox (a test journal stands in), changing code through
+  a home's log, changing a group's members, more than one group in a deployment, and Phases 1 to 3.
+- **Next** is the merge into `main`.
+
+What comes next is in [ROADMAP.md](ROADMAP.md), and what each step brought in
+[CHANGELOG.md](CHANGELOG.md).
+
+## What it consists of
+
+The design record is [ADR-T01](../docs/adr/ADR-T01-tessera-remote-objects.md), Accepted. Each package
+has its tests (`Tessera-Tests` and `Tessera-<package>-Tests`):
 
 | Package | What it holds |
 |---|---|
@@ -112,16 +59,6 @@ and the trust suite's records are reproduced byte for byte, and the port's float
 tests of its own. A block shipped in a request has the port's code identity (T22), since turns run
 ManyTalk bytecode, not `TIS-1` (T1): edition 17's `CODE` vectors are not reproduced.
 
-| Milestone | What it brings |
-|---|---|
-| TM0 | the design record, and spikes in the running image that test its load-bearing assumptions |
-| TM1 | one home in one image: the object model and the request contract (TESSERA §1), the first outcome |
-| TM2 | three replicas in one image, simulated: the decisive test of TESSERA §8 |
-| TM3 | three processes on one machine |
-| TM4 to TM6 | TESSERA's Phase 0, steps 0a to 0c |
-| TM7 | the security layer (TESSERA §6.5) |
-| TM8 | the merge into `main` |
-
 ## For application developers
 
 - [CHANGELOG.md](CHANGELOG.md) and [ROADMAP.md](ROADMAP.md): what changed, milestone by milestone,
@@ -134,8 +71,8 @@ ManyTalk bytecode, not `TIS-1` (T1): edition 17's `CODE` vectors are not reprodu
   hold, what crosses, deep immutability, the collections' hashed order, what a turn costs.
 - [docs/testing.md](docs/testing.md): testing an application under faults, from one home in one
   image to node processes killed and restarted.
-- [docs/deploying.md](docs/deploying.md): running a group as node processes, a caller, and what
-  survives a node's end.
+- [docs/deploying.md](docs/deploying.md): running a group as node processes, on one machine or on
+  several, with its keys, credentials and operator's acts; a caller; and what survives a node's end.
 - [docs/profile.md](docs/profile.md): the port's execution profile MT-P0-1 (§1.3), every bound
   and every difference from TESSERA as written; [docs/edition.md](docs/edition.md), the port's
   edition of the reproducibility part beside edition 17.
@@ -152,11 +89,10 @@ ManyTalk bytecode, not `TIS-1` (T1): edition 17's `CODE` vectors are not reprodu
 ## Histories
 
 From TM2 on, the gate runs write what happened as a history in the format of
-[docs/history-format.md](docs/history-format.md), now its version 2 with retirement, session
-control, ticks, checkpoints and further ranges, which a checker written apart from the
-implementation reads (TESSERA §7.1, §7.2, §7.8). `python3 tessera/tools/export_histories.py`
-writes the six scenarios' histories to `tessera/build/histories/`, and with `--every` those of
-all 77 simulated group cases, and the checker in `crates/mt-conformance`
+[docs/history-format.md](docs/history-format.md), now its version 12, which a checker written apart
+from the implementation reads (TESSERA §7.1, §7.2, §7.8). `python3 tessera/tools/export_histories.py`
+writes the six scenarios' histories to `tessera/build/histories/`, and with `--every` those of all
+simulated group cases (264 on 2026-12-24), and the checker in `crates/mt-conformance`
 ([docs/checker.md](docs/checker.md)) accepts every one. The gate runs across processes write
 their runs' histories too, from their callers' deliveries and the group's committed log, and
 check them with the same checker.
