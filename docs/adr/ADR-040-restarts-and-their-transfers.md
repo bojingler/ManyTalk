@@ -381,6 +381,11 @@ Built: A to E, without step 3 of E. What the sections above leave open:
   That holds wherever in the transaction the handler was established. A handler around the child has
   entered it, and `NativeKind::Forwarded` below the reconstruction's signal names its frame. A handler
   within the child goes with it; ADR-019 L.1, as amended, has the test for that one.
+- **Which searches `NativeKind::Forwarded` directs.** Those that go on with the signal that delivers the
+  reconstruction: that signal's own, and that of a `pass` of it by a handler which the exception's class
+  establishes in its own method `signal`. Otherwise such a class would let a handler be asked that the
+  forwarding one established around the transaction (§18.5), and only behind a transaction. A second
+  `signal` begins at its own signal point (`Process::goes_on_with`).
 - **`isResumable` answers false for a reconstruction** (§5.5.5, §18.3), so that a handler that asks it
   need not try `resume:`. The kernel's three methods that answer true do so after the primitive
   `exceptionIsResumable`. A class of an application that overrides `isResumable` answers for itself.

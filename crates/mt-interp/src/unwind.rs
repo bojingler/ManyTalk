@@ -689,7 +689,7 @@ impl Interpreter {
                     exception: crossed,
                     handler,
                     pass,
-                }) if crossed == exception && !process.searched_between(i, index, exception) => {
+                }) if crossed == exception && process.goes_on_with(i, index, exception) => {
                     process.live_index(handler).map(|i| (i, pass))
                 }
                 _ => None,

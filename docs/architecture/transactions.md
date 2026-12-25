@@ -606,7 +606,8 @@ slice NF1, ADR-040 F); only the block's value and a non-local return commit.
   which drops the transfer, and a valid one is rolled back. Then the unwind goes on below.
 - **`pass` and `outer`** cross as a failure that names the forwarding handler's frame
   (`Pending::Forward`). `NativeKind::Forwarded` below the reconstruction's signal makes its search go
-  on below that handler, so handlers it established around the transaction are not asked. Where
+  on below that handler, so handlers it established around the transaction are not asked; so does a
+  search that goes on with that signal after a `pass` (`Process::goes_on_with`). Where
   nobody takes the reconstruction, the value of its default action comes back to this frame: it is the
   value of the transaction's expression, or after `pass` of the signal that was passed (§5.5.5).
 - **During an exit.** A cleanup that such an unwind runs is one of the scope's abortive exit

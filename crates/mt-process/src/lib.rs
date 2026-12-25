@@ -1417,10 +1417,14 @@ impl Process {
         (of == exception).then_some(pass)
     }
 
-    /// Whether a signal frame of `exception` lies between the frames `low` and `high`: the search at
-    /// `high` is then not the first since `low`.
-    pub fn searched_between(&self, low: usize, high: usize, exception: Oop) -> bool {
-        (low + 1..high).any(|index| self.signal_frame(index, exception).is_some())
+    /// Whether the search at the frame `search` goes on with the signal by which a transaction
+    /// delivered the reconstruction `exception` above the frame `delivery` (§18.5): it is the first
+    /// signal of the exception there, or a `pass` of that one by a handler in the exception's own
+    /// `signal`. A second `signal` is another one (§5.5.5), and `outer` of a reconstruction is `pass`.
+    pub fn goes_on_with(&self, delivery: usize, search: usize, exception: Oop) -> bool {
+        let signals = (delivery + 1..=search)
+            .filter(|&index| self.signal_frame(index, exception) == Some(false));
+        signals.count() == 1
     }
 
     /// The frame of the signal that the running handler of the `on:do:` frame `handler` handles.
@@ -2174,12 +2178,10 @@ mod tests {
             (p.signal_of(e), p.signal_of(int(6))),
             (Some(first), Some(other))
         );
-        assert!(!p.searched_between(first, other, e));
-        assert!(p.searched_between(bottom, other, e));
+        assert!(p.goes_on_with(bottom, first, e));
         let passing = search(&mut p, e, SearchBy::Pass);
         assert_eq!(p.signal_of(e), Some(first), "pass signals nothing");
-        assert!(p.searched_between(first, passing + 1, e), "but it searches");
-        assert!(!p.searched_between(first, passing, e));
+        assert!(p.goes_on_with(bottom, passing, e), "it goes on with it");
         assert_eq!(p.signal_handled_by(handler), None);
         p.push_handler(HandlerActivation {
             exception: e,
@@ -2215,6 +2217,7 @@ mod tests {
         }
         let outer = search(&mut p, e, SearchBy::Outer);
         assert_eq!(p.signal_of(e), Some(outer));
+        assert!(!p.goes_on_with(bottom, outer, e), "a second signal");
         p.drop_frames_above(outer - 1);
         assert_eq!(p.signal_of(e), Some(first), "the earlier signal again");
         // Default actions: after a pass, then of a signal.

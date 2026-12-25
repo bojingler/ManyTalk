@@ -2927,7 +2927,7 @@ impl Interpreter {
                 }
                 _ => false,
             };
-            delivery && !process.searched_between(below, search, exception)
+            delivery && process.goes_on_with(below, search, exception)
         })
     }
 

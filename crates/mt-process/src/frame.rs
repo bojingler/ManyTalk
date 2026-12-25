@@ -310,9 +310,11 @@ pub enum NativeKind {
     /// Below the signal of `exception`, the reconstruction of one that `handler` forwarded out of a
     /// transaction (§18.5; slice NF1). When the search of that signal comes to this frame, it goes on
     /// below `handler`, so that no handler is asked that this one established around the
-    /// transaction. A later search for the same exception, begun by whoever received it, passes over
-    /// the frame: its signal point lies above those handlers (§5.5.5). The value of the signal, which only a default action gives it, is that of the
-    /// transaction's expression, or after `pass` of the signal that was passed (§5.5.5).
+    /// transaction. Whoever received the exception and signals it again begins another search, which
+    /// passes over the frame: its signal point lies above those handlers (§5.5.5). A handler in the
+    /// exception's own `signal` that passes it goes on with this one. The value of the signal, which
+    /// only a default action gives it, is that of the transaction's expression, or after `pass` of the
+    /// signal that was passed (§5.5.5).
     Forwarded {
         /// The reconstruction.
         exception: Oop,
