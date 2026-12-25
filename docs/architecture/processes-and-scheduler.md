@@ -68,7 +68,8 @@ error in a cancellation's cleanup asks no handler outside the cleanup; it takes 
 outcome's place, the cleanups that remain run, and the process ends as failed with the cancellation
 retained in its description. A failure that a scope, a parallel operation or a transaction delivers to
 a cancelled owner goes the same way (`Interpreter::signal_failure`). A `^` out of any of these cleanups ends
-the cleanup, and the exit goes on (§5.4, §8.3, §8.9, §10.8, §18.4; ADR-003's amendments of slice NF1 and of
+the cleanup, and the exit goes on; only the `^` of a handler outside a failing scope, which has taken a
+signal of the cleanup, is a transfer of that handler and is performed (`Process::return_stops_at`; §5.4, §8.3, §8.9, §10.8, §18.4; ADR-003's amendments of slice NF1 and of
 2026-12-25).
 
 **Handlers, signals and restarts are frames** ([ADR-040](../adr/ADR-040-restarts-and-their-transfers.md)

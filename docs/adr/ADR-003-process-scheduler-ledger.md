@@ -794,10 +794,23 @@ cancellation (§8.3) and in an abortive exit (§18.4).
   around the scope stays in force. The completions and the restarts follow, because they read the walk:
   `CannotReturn` for `return:` and its kin, no restart from before in `restarts`, in an offer or for a plan.
   A plan itself ends with no exit (§19.12.7).
-- **A `^` out of the cleanup** is not performed: `Process::exit_cleanup_above` is the one place that says as
+- **A `^` out of the cleanup** is not performed: `Process::return_stops_at` is the one place that says as
   far as what a return goes. The block ends, its value is discarded, and the exit goes on with the cleanup
   blocks that remain. That is so for a home that an earlier cleanup block of the exit had entered, and for
   `ifCurtailed:` as for `ensure:`. A `^` to a method that the cleanup block itself has called is performed.
+- **A `^` that a handler outside a failing scope performs** is none of the cleanup block's (§10.8). The handler
+  has taken a signal of that block, and its `^` replaces the failure as its `return:` does: the cleanups that
+  remain run, the children settle, and a child's failure or a cancellation of the owner takes its place. Who
+  performs it is read off the frames (`Process::return_stops_at`): the innermost handler that runs above the
+  frame of the cleanup, `NativeKind::HandlerRun`, has its `on:do:` below the scope's `ScopeBoundary`. Where that
+  `on:do:` lies above the cleanup's frame, the handler belongs to what established it, and the question is
+  asked again from there. A block counts with the handler that evaluates it. One failing scope around another
+  decides for itself, so a handler that a cleanup of the outer one has set up leaves the inner scope only. A
+  process that ends, a cancellation and an abortive exit have no such handler: theirs have ended.
+  This is decided once, where the `^` begins (`Interpreter::begin_return`), because the handler's frames go on
+  the way, and `Interpreter::unwind` asks no more. The transfer needs no flag for it, and no record changes.
+  A cleanup block of the handler's own, which its transfer runs above the signal, is not the body's: it gets no
+  mark, and the handlers and the `^` in it are as anywhere.
 - **What leaves a cleanup block** takes the failure's place, as before, and ends what that block had set up:
   the cleanups on its way carry the mark too. The host has reported the first failure of a process
   (`Host::report_unhandled`). A cleanup block of a scope's body can choose a restart outside the scope, or

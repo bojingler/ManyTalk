@@ -1159,6 +1159,47 @@ ConformanceScopeTest >> testTheChildrenAreCancelledBeforeACancelledBodysCleanup 
 					self assert: #ScopeFailure equals: failure causes first className ] ]
 ]
 
+{ #category : #support }
+ConformanceScopeTest class >> leaveAFailingScopeBy: aWay leaving: aFlag released: aRelease [
+	"A transfer takes the place of the body's failure and arrives with #left once the scope has settled: return:
+	and ^ of a handler outside, or a restart outside. aFlag is set as it begins, and the child's cleanup block
+	waits for aRelease."
+	Processor activeProcess name: 'leavingOwner'.
+	^ [ [ [ Notification signal ] on: Notification do: [ :entered |
+		TaskScope run: [ :scope | | began |
+			began := SharedStorage size: 1 initial: 0.
+			scope fork: [ [ began at: 1 put: 1. self spinUntilCancelled ] ensure: [ self waitForFlag: aRelease ] ].
+			self waitForFlag: began.
+			[ ZeroDivide signal ] ensure: [
+				aFlag at: 1 put: 1.
+				aWay == #completion ifTrue: [ entered return: #left ].
+				aWay == #restart ifTrue: [ [ Error signal ] on: Error do: [ :e | e invokeRestart: #outside ] ].
+				Warning signal ] ] ] ]
+					withRestart: #outside do: [ #left ] ]
+						on: Warning do: [ :e | ^ #left ]
+]
+
+{ #category : #tests }
+ConformanceScopeTest >> testAnOwnersCancellationPrecedesATransferOutOfAFailingBody [
+	"§10.8: 'Where a transfer replaces that failure, the transfer completes after settlement, unless a child
+	failure or a cancellation of the owner itself takes precedence'. The owner is cancelled while the transfer
+	waits for the child, and ends as cancelled; without that the transfer arrives."
+	#(#completion #restart #return) do: [ :way |
+		#(true false) do: [ :cancels | | leaving release owner |
+			leaving := self newFlag.
+			release := self newFlag.
+			owner := Task execute: [
+				ConformanceScopeTest leaveAFailingScopeBy: way leaving: leaving released: release ].
+			self class waitForFlag: leaving.
+			self waitUntil: [ self isProcessNamed: 'leavingOwner' waitingOn: #scope ].
+			cancels ifTrue: [ owner cancel ].
+			release at: 1 put: 1.
+			self settle: owner observation.
+			cancels
+				ifTrue: [ self assert: owner observation isCancelled ]
+				ifFalse: [ self assert: #left equals: owner observation value ] ] ]
+]
+
 { #category : #tests }
 ConformanceScopeTest >> testAClosedActorsTurnWaitsForItsChildrenInACleanup [
 	"The same for a turn, whose cancellation closing the actor requests (§15.7)."

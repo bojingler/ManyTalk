@@ -340,7 +340,9 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
   body could take a second error and let the body go on without them. That does not change when a cleanup block
   leaves the scope in the error's place, by a restart outside, say. The handlers around the scope are in force
   as before and receive the `ScopeFailure`: **what to write**, `[ TaskScope run: [ … ] ] on:
-  ScopeFailure do: [ :e | e return: nil ]`.
+  ScopeFailure do: [ :e | e return: nil ]`. A handler around the scope can also take a signal of such a cleanup,
+  a `Warning` say. It goes on as it decides: `e return: nil` and `^ nil` leave the scope once the children have
+  ended, unless one of them fails.
 - **What leaves a cleanup ends the handlers and restarts of that cleanup** (§8.3, §8.5, §18.4; ADR-003's
   amendment of slice NF1). While a cancellation or a failing transaction runs a cleanup block, a second
   failure can escape that block. An `on:do:` that the block had put around it was still asked by an

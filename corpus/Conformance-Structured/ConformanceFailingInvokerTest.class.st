@@ -26,13 +26,14 @@ ConformanceFailingInvokerTest class >> flags: aBoolean [
 { #category : #fixtures }
 ConformanceFailingInvokerTest class >> failBy: aWay [
 	"#passed: a handler here forwards it. #restart: a cleanup block on the way leaves the scope by a restart
-	outside. #inATransaction: a cleanup block on the way puts the failure of a transaction in its place, whose
+	outside. #return: it signals what a handler outside takes, which leaves by ^. #inATransaction: a cleanup block on the way puts the failure of a transaction in its place, whose
 	own collection has failed."
 	aWay == #error ifTrue: [ ZeroDivide signal ].
 	aWay == #noError ifTrue: [ TestFailure new signal ].
 	aWay == #passed ifTrue: [ [ ZeroDivide signal ] on: ZeroDivide do: [ :e | e pass ] ].
 	aWay == #restart ifTrue: [
 		[ ZeroDivide signal ] ensure: [ [ Error signal ] on: Error do: [ :e | e invokeRestart: #outside ] ] ].
+	aWay == #return ifTrue: [ [ ZeroDivide signal ] ensure: [ Notification signal ] ].
 	[ ZeroDivide signal ] ensure: [
 		Transaction atomic: [ #(1 2) parallelCollect: [ :each | KeyNotFound signal ] ] ]
 ]
@@ -64,8 +65,9 @@ ConformanceFailingInvokerTest class >> run: anOperation at: aPlace by: aWay then
 	the body of the process."
 	aPlace == #process ifTrue: [ ^ self body: anOperation by: aWay then: anEvent log: aLog ].
 	aPlace == #scope ifTrue: [
-		^ [ TaskScope run: [ :scope | self body: anOperation by: aWay then: anEvent log: aLog ] ]
-			withRestart: #outside do: [ #outside ] ].
+		^ [ [ TaskScope run: [ :scope | self body: anOperation by: aWay then: anEvent log: aLog ] ]
+			on: Notification do: [ :e | ^ #outside ] ]
+				withRestart: #outside do: [ #outside ] ].
 	^ [ ConformanceOfferEndingTest run: #collection telling: (self flags: false) ] on: RestartOffered do: [ :offered |
 		self body: anOperation by: aWay then: anEvent log: aLog.
 		offered answer: #skip ]
@@ -118,17 +120,17 @@ ConformanceFailingInvokerTest >> testTheFailureGoesOnWhereNoInvocationFails [
 
 { #category : #tests }
 ConformanceFailingInvokerTest >> testATransferInTheFailuresPlaceThroughTheOperation [
-	"§10.8: a cleanup block in the handler leaves the scope by a restart outside. That does not undo the end of
-	the body, on the other side of the operation as well: neither for a cleanup block after it, nor for the
-	operation's own failure."
-	| log |
-	log := self newLog.
-	self
-		assert: { #value. #outside }
-		equals: (self endOf: #collection at: #scope by: #restart then: #nothing log: log).
-	self assert: #(#ended) asArray equals: (self entriesOf: log).
-	self assert: #collection at: #scope by: #restart then: #cleanupFails endsWith: #KeyNotFound.
-	self assert: #collection at: #scope by: #restart then: #invocationFails endsWith: #CollectionFailure
+	"§10.8: a cleanup block in the handler leaves the scope by a restart outside, or a handler outside that has
+	taken its signal by ^. That does not undo the end of the body, on the other side of the operation as well:
+	neither for a cleanup block after it, nor for the operation's own failure."
+	#(#restart #return) do: [ :way | | log |
+		log := self newLog.
+		self
+			assert: { #value. #outside }
+			equals: (self endOf: #collection at: #scope by: way then: #nothing log: log).
+		self assert: #(#ended) asArray equals: (self entriesOf: log).
+		self assert: #collection at: #scope by: way then: #cleanupFails endsWith: #KeyNotFound.
+		self assert: #collection at: #scope by: way then: #invocationFails endsWith: #CollectionFailure ]
 ]
 
 { #category : #fixtures }

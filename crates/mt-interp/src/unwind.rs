@@ -165,10 +165,8 @@ impl Interpreter {
 
     /// Starts or continues the unwind of `pending`: runs the innermost pending cleanup above the
     /// transfer's floor (one per call, through an `UnwindContinue` frame), or completes the
-    /// transfer when none is left. A non-local return that would leave a cleanup of an accepted
-    /// cancellation, or of a transaction scope's abortive exit, goes as far as that cleanup and
-    /// ends it, its value dropped: the exit goes on in its place (§8.3, §18.4). The completion of a
-    /// handler beyond the scope's boundary takes the exit's place instead (§18.4).
+    /// transfer when none is left. A non-local return begins in [`begin_return`](Self::begin_return),
+    /// which decides whether it leaves the cleanup of an exit.
     ///
     /// A cancellation's unwinding in a member of a doomed transaction abandons instead, its frames
     /// above its boundary dropped without their cleanups (ADR-020 E.3; slice WS-F4.2;
@@ -219,8 +217,7 @@ impl Interpreter {
             }
             _ => None,
         };
-        let mut pending = pending;
-        let mut floor = match pending {
+        let floor = match pending {
             Pending::Return { home, .. } => match process.live_index(home) {
                 Some(i) => i,
                 None => return self.cannot_return(heap, process, FaultCompletion::Discard),
@@ -251,27 +248,6 @@ impl Interpreter {
         };
         if begins || within.is_some() {
             self.cancel_bodies_above(process, floor);
-        }
-        // §8.3, §18.4, §5.5.3 (ADR-003's amendments of slices WS-CX and NF1): a cleanup of a
-        // cancellation, of a scope's abortive exit or of a failure that ends a body is as far as a
-        // non-local return goes. One whose home lies
-        // below it is not performed — it would commit the scope —: it is turned to the frame that
-        // continues the cleanup, which `complete_unwind` ends there. Where a failure has left that
-        // cleanup, the one the failure runs is marked too and is the innermost. What it meets above
-        // — a cleanup inside the cleanup, a scope or a transaction it opened — acts first, as for
-        // every transfer: such a transaction commits. The mask is up in every such cleanup, so an
-        // unmasked process has none. A completion finds its handler only where the handler has not
-        // ended (`Process::find_handler`): in the cleanup, or beyond the scope's boundary, and
-        // then it replaces the exit and discards the scope in its place.
-        if process.cancel.mask_depth != 0
-            && matches!(pending, Pending::Return { .. })
-            && let Some(running) = process.exit_cleanup_above(floor)
-        {
-            pending = Pending::Return {
-                home: process.frame_ref(running),
-                value: self.nil,
-            };
-            floor = running;
         }
         let cleanup = process.next_cleanup_above(floor);
         let boundary = crate::structured::innermost_boundary(process, floor);
@@ -1237,9 +1213,41 @@ impl Interpreter {
         self.send_in::<M>(heap, process, at_put, 2, None)
     }
 
+    /// A non-local return of `value` to `home`, a live home activation of this process, begins (§5.4).
+    /// A cleanup of a cancellation, of a scope's abortive exit or of a failure that ends a body is as
+    /// far as it goes (§8.3, §18.4, §10.8; ADR-003's amendments of slices WS-CX and NF1). One whose
+    /// home lies below it is not performed — it would commit the scope, or lose the failure —: it is
+    /// turned to the frame that continues the cleanup, which `complete_unwind` ends there. What it
+    /// meets above — a cleanup inside the cleanup, a scope or a transaction it opened — acts first, as
+    /// for every transfer: such a transaction commits. The mask is up in every such cleanup, so an
+    /// unmasked process has none. `Process::return_stops_at` knows the one that is performed all the
+    /// same, by a handler from outside a failing scope. A completion meets no such test: it finds its
+    /// handler only where the handler has not ended (`Process::find_handler`), in the cleanup or beyond
+    /// the scope's boundary, and then it replaces the exit and discards the scope in its place.
+    pub(crate) fn begin_return(
+        &mut self,
+        heap: &mut Heap,
+        process: &mut Process,
+        home: FrameRef,
+        value: Oop,
+    ) -> Step {
+        let stops = match process.live_index(home) {
+            Some(floor) if process.cancel.mask_depth != 0 => process.return_stops_at(floor),
+            _ => None,
+        };
+        let pending = match stops {
+            Some(running) => Pending::Return {
+                home: process.frame_ref(running),
+                value: self.nil,
+            },
+            None => Pending::Return { home, value },
+        };
+        self.unwind(heap, process, pending)
+    }
+
     /// A non-local return to `home`, a home activation that has returned or is another process's:
-    /// `CannotReturn` (§5.4) — but for one that leaves a cleanup of a cancellation or of a
-    /// transaction scope's abortive exit, which is not performed whatever its home, its validity
+    /// `CannotReturn` (§5.4) — but for one that leaves a cleanup of an exit
+    /// ([`begin_return`](Self::begin_return)), which is not performed whatever its home, its validity
     /// not examined: the cleanup ends and the exit goes on (§8.3, §18.4). It leaves the cleanup
     /// unless its home was entered while the cleanup ran, by this process.
     pub(crate) fn invalid_return(
@@ -1249,7 +1257,7 @@ impl Interpreter {
         home: Oop,
     ) -> Step {
         if process.cancel.mask_depth != 0
-            && let Some(running) = process.exit_cleanup_above(0)
+            && let Some(running) = process.return_stops_at(0)
         {
             let inside = match self.home_generation(heap, process, home) {
                 Ok(generation) => {
