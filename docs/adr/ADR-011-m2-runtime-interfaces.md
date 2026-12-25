@@ -4233,11 +4233,12 @@ and the runner's step budget were fixed, and every test of a run shared one sess
   does. The test knob `MANYTALK_TEST_STEP_BUDGET` sets a smaller budget at scale 1 for the runner's
   own tests (`a_tests_step_budget_counts_none_of_an_earlier_tests_steps`).
 - **Limits in proportion to the image.** The step budget, A.1's 10 s and the grace are multiplied by
-  the image's scale, its methods over 12 000 or its classes over 1 000, whichever is larger, at
-  least 1 (`test::Limits`); an explicit `--timeout` is not scaled. A deviation from the approved
-  plan's methods over 10 000, accepted by the integrator: today's image holds exactly 10 000 methods
-  (and 667 classes), so that over 10 000 the next method added would scale it by 1.1. Today's image
-  keeps the unscaled limits. A scaled run states its scale and lists the tests that passed only
+  the image's scale, its methods over 16 000 or its classes over 1 000, whichever is larger, at
+  least 1 (`test::Limits`); an explicit `--timeout` is not scaled. Until 0.9 it was 12 000 methods, a
+  deviation from the approved plan's 10 000, accepted by the integrator: the image then held exactly
+  10 000 methods (and 667 classes), so that over 10 000 the next method added would have scaled it by
+  1.1. The image of 0.10 passed 12 000 (12 071, and 805 classes). Today's image keeps the unscaled
+  limits. A scaled run states its scale and lists the tests that passed only
   within the scaled limits (`slow at size`), a report, so that a walk whose cost grows faster than
   the image still shows.
 

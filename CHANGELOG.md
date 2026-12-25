@@ -441,6 +441,10 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
 - **The depth of a value is no limit at a boundary** (§1.4). A value that holds identity references which
   may cross was refused with `BoundaryViolation` beyond 64 levels or 65536 parts. It crosses now, however
   deep.
+- **`manytalk test` scales its limits from 16,000 methods on** (ADR-011), no longer from 12,000, which the
+  kernel's own image has passed. An image with more methods than 12,000 so has up to a quarter less of the
+  step budget and of the time limit than before, unless its classes, more than 1,000, decide. Give
+  `--timeout` where a test needs longer.
 
 ### Fixed
 

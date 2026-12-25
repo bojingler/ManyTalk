@@ -116,7 +116,7 @@
 //! grows with the image — a walk of every class or method, the corpus's sources — ended at the
 //! fixed step budget or time limit once the image was large enough. The step budget, the parallel
 //! executor's default time limit and the grace are multiplied by the image's scale, its methods
-//! over 12 000 or its classes over 1 000, whichever is larger, at least 1 (`Limits`); an explicit
+//! over 16 000 or its classes over 1 000, whichever is larger, at least 1 (`Limits`); an explicit
 //! `--timeout` is not scaled. Today's image lies below both, so its limits are the unscaled ones. A
 //! scale above 1 is stated in the summary line (`limits ×30.7 for 30667 classes and 310000
 //! methods`, the audit's application size) and the results (`run.limits_scale`), and every test
@@ -484,9 +484,10 @@ const REPORTED_TURN_ACTORS: usize = 5;
 
 /// The image size the per-test limits are made for (slice WS-K77; the size-sensitivity audit's
 /// F10): an image of at most this many methods and classes runs its tests under the unscaled
-/// limits, a larger one under limits in proportion ([`Limits`]). Today's image (0.8: about 10 000
-/// methods, 660 classes) lies below both, so its limits are the unscaled ones.
-const REFERENCE_METHODS: usize = 12_000;
+/// limits, a larger one under limits in proportion ([`Limits`]). Today's image (0.10: about 12 100
+/// methods, 810 classes) lies below both, so its limits are the unscaled ones. 12 000 methods until
+/// 0.9, for an image of about 10 000.
+const REFERENCE_METHODS: usize = 16_000;
 /// See [`REFERENCE_METHODS`].
 const REFERENCE_CLASSES: usize = 1_000;
 
@@ -3002,13 +3003,13 @@ mod tests {
     #[test]
     fn the_limits_grow_in_proportion_to_the_image_from_the_reference_size_on() {
         // Slice WS-K77 (the size audit's F10): today's image keeps the unscaled limits; past
-        // 12 000 methods or 1 000 classes they grow by the larger ratio, rounded up to a tenth;
+        // 16 000 methods or 1 000 classes they grow by the larger ratio, rounded up to a tenth;
         // an explicit `--timeout` is never scaled; the reference executor has no time limit.
         let parallel = RuntimeOptions {
             executor: crate::session::ExecutorMode::Parallel { workers: 2 },
             ..RuntimeOptions::default()
         };
-        let today = Limits::new(&parallel, 656, 9_884);
+        let today = Limits::new(&parallel, 805, 12_071);
         assert!(!today.scaled());
         assert_eq!(
             (today.timeout, today.budget, today.grace),
@@ -3018,7 +3019,7 @@ mod tests {
         let app = Limits::new(&parallel, 30_667, 310_000);
         assert_eq!(
             app.scale, 30.7,
-            "classes 30.667 > methods 25.83, up to a tenth"
+            "classes 30.667 > methods 19.375, up to a tenth"
         );
         assert_eq!(app.timeout, Some(Duration::from_secs_f64(307.0)));
         assert_eq!(app.unscaled_timeout, Some(PARALLEL_TIMEOUT));
@@ -3028,7 +3029,7 @@ mod tests {
             app.scaled_note(),
             " (6140000000 steps, the limits scaled ×30.7)"
         );
-        assert_eq!(Limits::new(&parallel, 1_656, 109_884).scale, 9.2);
+        assert_eq!(Limits::new(&parallel, 1_656, 109_884).scale, 6.9);
         let explicit = RuntimeOptions {
             timeout: Some(Duration::from_secs(3)),
             ..parallel.clone()

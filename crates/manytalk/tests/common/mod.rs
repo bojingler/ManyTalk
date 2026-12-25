@@ -62,6 +62,15 @@ pub fn kernel_from_check(image: &std::path::Path) -> bool {
     true
 }
 
+/// The size of the kernel image's file at `image` and `room` MiB more, in MiB: the value of
+/// `--heap-fixed` or `--heap-limit` for a test that needs a given room beside the image. A size of
+/// its own would leave less from one change of the corpus to the next.
+#[allow(dead_code)]
+pub fn mib_beside(image: impl AsRef<std::path::Path>, room: u64) -> u64 {
+    let bytes = std::fs::metadata(image).expect("the kernel image").len();
+    bytes.div_ceil(1 << 20) + room
+}
+
 /// `manytalk` as [`manytalk_command`] starts it, under a soft limit of `limit` open descriptors
 /// (slice WS-RJ3): on POSIX through `/bin/sh -c 'ulimit -S -n <limit> && exec "$0" "$@"'`, the
 /// arguments added after it reaching the binary, which keeps the shell's process; elsewhere —

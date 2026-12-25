@@ -951,7 +951,7 @@ under the reference executor (ADR-011 A.1) or, with `--parallel` or `--workers N
 one (A.2: `run.mode` `parallel`, a seed is a repetition, 10 s per test unless `--timeout`), once
 per seed. The step budget (200 million steps, counted over the test's process and every process
 begun after it), the parallel executor's 10 s and the grace below grow in proportion to the image —
-its methods over 12 000 or its classes over 1 000, whichever is larger, at least 1; an explicit
+its methods over 16 000 or its classes over 1 000, whichever is larger, at least 1; an explicit
 `--timeout` is not scaled —, so today's image keeps them unscaled (slice WS-K77; the
 size-sensitivity audit's F10). **The selection is the MCP tool `run_tests`'** (ADR-035 E.3; slice
 WS-K64): every subclass of `TestCase` that answers `false` to `isAbstract`, and of each the

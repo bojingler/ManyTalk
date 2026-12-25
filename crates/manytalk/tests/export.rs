@@ -250,6 +250,7 @@ fn an_exported_package_lists_its_classes_sorted_and_each_reads_back() {
     assert_eq!(
         paths,
         [
+            "Kernel-Transfer/EndpointOutcome.class.st",
             "Kernel-Transfer/TransferAbandoned.class.st",
             "Kernel-Transfer/TransferReceiver.class.st",
             "Kernel-Transfer/TransferResult.class.st",
@@ -259,7 +260,7 @@ fn an_exported_package_lists_its_classes_sorted_and_each_reads_back() {
     );
     // The first file's Tonel reads back as the corpus class file.
     let first = evaluated_string(&image, &doit("(result at: 'files') first at: 'tonel'"));
-    let corpus_path = repo_root().join("corpus/Kernel-Transfer/TransferAbandoned.class.st");
+    let corpus_path = repo_root().join("corpus").join(paths[0]);
     let corpus = parse_class(
         &corpus_path,
         &std::fs::read_to_string(&corpus_path).unwrap(),

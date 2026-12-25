@@ -7,7 +7,9 @@
 //! progressing (§27.6.8). Each case of slice WS-K15's runs under both: `--heap-fixed 32M` (its
 //! old `--heap-limit 32M`) and `--heap-limit 64M`, twice the size, whose bound was the same 32 MiB
 //! (the review's minor finding 8) and is, since slice WS-RC2 and `--gc-compact auto`, C′, about
-//! 62.6 MiB (ADR-034 C.1): its cases end at that bound as they did at 32 MiB. ADR-034 E.4's checks
+//! 62.6 MiB (ADR-034 C.1): its cases end at that bound as they did at 32 MiB. Both sizes are those
+//! for an image of 21 MiB: they are taken from the kernel image's ([`bounds`]), which grows with the
+//! corpus, so that a case has the same room beside it. ADR-034 E.4's checks
 //! of this file (slice WS-RC2): a live set above half the ceiling runs under `auto` and is out of
 //! memory under `never`; out of memory falls at C′; `--heap-fixed` under `always`.
 
@@ -61,9 +63,19 @@ fn kernel() -> Option<&'static str> {
         .as_deref()
 }
 
-/// The two bounds of 32 MiB a semispace, about 2.5 times the image: the fixed heap, and the
-/// ceiling twice it (ADR-032 E.8).
-const BOUNDS: [[&str; 2]; 2] = [["--heap-fixed", "32M"], ["--heap-limit", "64M"]];
+/// The room the fixed heap leaves beside the image, in MiB: 32 MiB for an image of 21.
+const FIXED_ROOM: u64 = 11;
+/// The room the ceiling leaves beside the image, in MiB: 64 MiB for an image of 21.
+const CEILING_ROOM: u64 = 43;
+
+/// The two bounds beside the kernel image `image`: the fixed heap, and the ceiling (ADR-032 E.8).
+fn bounds(image: &str) -> [[&'static str; 2]; 2] {
+    static SIZES: OnceLock<[String; 2]> = OnceLock::new();
+    let [fixed, ceiling] = SIZES.get_or_init(|| {
+        [FIXED_ROOM, CEILING_ROOM].map(|room| format!("{}M", common::mib_beside(image, room)))
+    });
+    [["--heap-fixed", fixed], ["--heap-limit", ceiling]]
+}
 
 /// `run --eval` under `bound` and `extra` runtime options.
 fn limited(image: &str, bound: [&str; 2], expression: &str, extra: &[&str]) -> Output {
@@ -110,9 +122,9 @@ fn requested_words(output: &Output) -> usize {
     words.parse().expect("a word count")
 }
 
-/// ADR-032 E.8 (ADR-031 J.2's hold): `--heap-fixed` holds the heap: at 32 MiB the loop's 64 MiB of
-/// garbage collects, at 512 MiB it does not, and the option's place on the command line is free.
-/// Under the ceiling the rule adapts: `--heap-limit 64M` collects the loop too, the same count
+/// ADR-032 E.8 (ADR-031 J.2's hold): `--heap-fixed` holds the heap: with 11 MiB beside the image the
+/// loop's 64 MiB of garbage collects, at 512 MiB it does not, and the option's place on the command
+/// line is free. Under the ceiling the rule adapts: `--heap-limit` collects the loop too, the same count
 /// wherever the option stands (the reference executor's collection points are counts, E.7).
 #[test]
 fn the_fixed_heap_holds_the_heap_before_and_after_the_command() {
@@ -124,9 +136,10 @@ fn the_fixed_heap_holds_the_heap_before_and_after_the_command() {
         assert_eq!(output.status.code(), Some(0), "{}", stderr(&output));
         stdout(&output).trim().parse::<u64>().unwrap()
     };
+    let [[_, fixed], option] = bounds(image);
     let before = count(&[
         "--heap-fixed",
-        "32M",
+        fixed,
         "run",
         "--image",
         image,
@@ -140,12 +153,11 @@ fn the_fixed_heap_holds_the_heap_before_and_after_the_command() {
         "--eval",
         collections,
         "--heap-fixed",
-        "32M",
+        fixed,
     ]);
-    assert!(before >= 2, "{before} collections under 32 MiB");
+    assert!(before >= 2, "{before} collections under {fixed}");
     assert_eq!(before, after, "the same seed, wherever the option stands");
     let ceiling = |at_end: bool| {
-        let option = ["--heap-limit", "64M"];
         let run = ["run", "--image", image, "--eval", collections];
         count(&if at_end {
             [&run[..], &option[..]].concat()
@@ -154,7 +166,7 @@ fn the_fixed_heap_holds_the_heap_before_and_after_the_command() {
         })
     };
     let (first, second) = (ceiling(false), ceiling(true));
-    assert!(first >= 1, "{first} collections under a 64 MiB ceiling");
+    assert!(first >= 1, "{first} collections under a ceiling");
     assert_eq!(first, second, "the same seed, wherever the option stands");
     let large = count(&[
         "--heap-fixed",
@@ -322,7 +334,7 @@ fn in_plain_code_a_limit_reached_is_the_existing_fatal_error() {
                 [ true ] whileTrue: [ list add: (Array new: 1000) ]. 1";
     let attempt = "Transaction atomic: [ (Array new: 8000000) size ]";
     for executor in EXECUTORS {
-        for bound in BOUNDS {
+        for bound in bounds(image) {
             let output = limited(image, bound, LARGE, executor);
             assert_fatal_out_of_memory(&output, "large");
             assert_eq!(requested_words(&output), 8_000_002);
@@ -338,12 +350,11 @@ fn in_plain_code_a_limit_reached_is_the_existing_fatal_error() {
 /// The presized list leaves `add:` nothing to allocate, so the small request is the closure's:
 /// a million slots under the fixed heap, 3 million under the ceiling, whose bound C′ holds about
 /// twice as many closures under `auto` (ADR-034 C.1; slice WS-RC2). The list has to fit beside the
-/// kernel image, which grows with the corpus, and to outlast the closures: with an image of 21 MiB
-/// from 0.3 to 1.4 million slots do under the fixed heap.
+/// kernel image and to outlast the closures: from 0.3 to 1.4 million slots do under the fixed heap.
 #[test]
 fn a_bytecode_allocation_at_the_limit_is_the_existing_fatal_error() {
     let Some(image) = kernel() else { return };
-    for (bound, presized) in BOUNDS.into_iter().zip([1_000_000, 3_000_000]) {
+    for (bound, presized) in bounds(image).into_iter().zip([1_000_000, 3_000_000]) {
         let closures = format!(
             "| list | list := OrderedCollection new: {presized}. \
              [ true ] whileTrue: [ list add: [ list size ] ]. 1"
@@ -363,8 +374,8 @@ fn capacity_words(output: &Output) -> usize {
     words.parse().expect("a word count")
 }
 
-/// ADR-034 E.4 (`heap_limit.rs`' first check; slice WS-RC2): under a 64 MiB ceiling a live set of
-/// about 50 MiB — 5 000 Arrays of 1 000 slots beside the image —, above the 32 MiB half a copy
+/// ADR-034 E.4 (`heap_limit.rs`' first check; slice WS-RC2): under a ceiling of 43 MiB beside the
+/// image a live set of 38 MiB beside it — 5 000 Arrays of 1 000 slots —, above the half a copy
 /// holds, runs under `auto`, the default, which switched once (B.2) and compacts the collection
 /// requested after it, whose copy would not fit, and is out of memory under `--gc-compact never`,
 /// the copy alone; under both executors.
@@ -374,8 +385,9 @@ fn a_live_set_above_half_the_ceiling_runs_under_auto_and_is_out_of_memory_under_
     let keep = "| keep c | keep := (1 to: 5000) collect: [ :i | Array new: 1000 ]. \
                 RuntimeDiagnostics collectGarbage. c := RuntimeDiagnostics compactions. \
                 (keep size = 5000) & ((c at: 1) > 0) & ((c at: 8) = #auto) & ((c at: 9) = 1)";
+    let [_, ceiling] = bounds(image);
     for executor in EXECUTORS {
-        let output = limited(image, ["--heap-limit", "64M"], keep, executor);
+        let output = limited(image, ceiling, keep, executor);
         assert_eq!(
             output.status.code(),
             Some(0),
@@ -384,10 +396,7 @@ fn a_live_set_above_half_the_ceiling_runs_under_auto_and_is_out_of_memory_under_
         );
         assert_eq!(stdout(&output).trim(), "true", "{executor:?}");
         let never = [executor, &["--gc-compact", "never"]].concat();
-        assert_fatal_out_of_memory(
-            &limited(image, ["--heap-limit", "64M"], keep, &never),
-            "never",
-        );
+        assert_fatal_out_of_memory(&limited(image, ceiling, keep, &never), "never");
     }
 }
 
@@ -462,10 +471,11 @@ fn the_fixed_heap_under_always_compacts_at_the_copys_collection_points() {
                     now = last ifFalse: [ points add: i. last := now ] ]. \
                 c := RuntimeDiagnostics compactions. \
                 { c first. c last. points size. points asArray }";
+    let [[_, fixed], _] = bounds(image);
     let run = |setting: &str| {
         let output = manytalk(&[
             "--heap-fixed",
-            "32M",
+            fixed,
             "--gc-compact",
             setting,
             "run",
@@ -503,8 +513,9 @@ fn the_fixed_heap_under_always_compacts_at_the_copys_collection_points() {
         "every collection compacted: {compacted:?}"
     );
     let side_words = compacted[1];
+    let held = common::mib_beside(image, FIXED_ROOM) << 17;
     assert!(
-        side_words > 0 && side_words <= (32 << 17) * 22 / 1000 + (32 << 17) / 128,
+        side_words > 0 && side_words <= held * 22 / 1000 + held / 128,
         "{side_words} words of side tables"
     );
 }
@@ -525,7 +536,7 @@ fn under_a_lease_a_limit_reached_signals_resource_exhausted() {
                      scope join. \
                      child value ]";
     for executor in EXECUTORS {
-        for bound in BOUNDS {
+        for bound in bounds(image) {
             let output = limited(image, bound, lease, executor);
             assert_eq!(output.status.code(), Some(0), "{}", stderr(&output));
             assert_eq!(stdout(&output).trim(), "#ResourceExhausted");
@@ -551,7 +562,7 @@ fn a_settlement_at_the_limit_still_progresses() {
                       scope join ]. \
                     #noFailure ] on: ScopeFailure do: [ :e | #settled ]";
     for executor in EXECUTORS {
-        for bound in BOUNDS {
+        for bound in bounds(image) {
             let output = limited(image, bound, settle, executor);
             assert_eq!(output.status.code(), Some(0), "{}", stderr(&output));
             assert_eq!(stdout(&output).trim(), "#settled");
@@ -639,7 +650,7 @@ fn a_task_out_of_memory_reports_its_fatal_error() {
     let task = "| t | t := Task execute: [ (Array new: 8000000) size ]. \
                 t awaitOutcome. t observation state";
     for executor in EVERY_EXECUTOR {
-        let output = limited_within(image, ["--heap-fixed", "32M"], task, executor);
+        let output = limited_within(image, bounds(image)[0], task, executor);
         let text = stderr(&output);
         assert_eq!(output.status.code(), Some(0), "{executor:?}: {text}");
         assert_eq!(stdout(&output).trim(), "#failed", "{executor:?}");
@@ -683,7 +694,7 @@ fn an_actor_turn_out_of_memory_reports_its_fatal_error() {
                 8000002 words requested";
     for executor in EVERY_EXECUTOR {
         for (program, answer) in [(&request, "#failed"), (&one_way, "0")] {
-            let output = limited_within(image, ["--heap-fixed", "32M"], program, executor);
+            let output = limited_within(image, bounds(image)[0], program, executor);
             let text = stderr(&output);
             assert_eq!(output.status.code(), Some(0), "{executor:?}: {text}");
             assert_eq!(
@@ -763,7 +774,7 @@ fn out_of_memory_in_a_process_is_resource_exhausted_where_it_was_created() {
     ];
     for executor in EVERY_EXECUTOR {
         for (what, program, answer, requested) in cases {
-            let output = limited_within(image, ["--heap-fixed", "32M"], program, executor);
+            let output = limited_within(image, bounds(image)[0], program, executor);
             let text = stderr(&output);
             assert_eq!(output.status.code(), Some(0), "{what} {executor:?}: {text}");
             assert_eq!(
@@ -784,7 +795,7 @@ fn out_of_memory_in_a_process_is_resource_exhausted_where_it_was_created() {
         let described = "| t d | t := Task execute: [ (Array new: 8000000) size ]. \
                          d := t awaitOutcome failureDescription. \
                          { d tag. d isTyped. d origin. t exception class name. t exception messageText }";
-        let output = limited_within(image, ["--heap-fixed", "32M"], described, executor);
+        let output = limited_within(image, bounds(image)[0], described, executor);
         let text = stderr(&output);
         assert_eq!(output.status.code(), Some(0), "{executor:?}: {text}");
         let line = process_report(&text);
@@ -803,7 +814,7 @@ fn out_of_memory_in_a_process_is_resource_exhausted_where_it_was_created() {
         // Another fatal error keeps the minimal `#vmFault`.
         let too_long = "| t | t := Task execute: [ (Array new: (1 bitShift: 41)) size ]. \
                         t awaitOutcome. t observation exception reason";
-        let output = limited_within(image, ["--heap-fixed", "32M"], too_long, executor);
+        let output = limited_within(image, bounds(image)[0], too_long, executor);
         let text = stderr(&output);
         assert_eq!(output.status.code(), Some(0), "{executor:?}: {text}");
         assert_eq!(stdout(&output).trim(), "#vmFault", "{executor:?}");
@@ -852,7 +863,7 @@ fn a_transactional_member_out_of_memory_is_resource_exhausted_to_its_owner() {
     ];
     for executor in EVERY_EXECUTOR {
         for (what, program, answer) in cases {
-            let output = limited_within(image, ["--heap-fixed", "32M"], program, executor);
+            let output = limited_within(image, bounds(image)[0], program, executor);
             let text = stderr(&output);
             assert_eq!(output.status.code(), Some(0), "{what} {executor:?}: {text}");
             assert_eq!(

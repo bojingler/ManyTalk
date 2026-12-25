@@ -138,7 +138,8 @@ fn a_compaction_takes_space_3_in_every_executor() {
     }
 }
 
-/// A ceiling under the switch (slice WS-Y4): live words between half the ceiling and the ceiling,
+/// A ceiling under the switch (slice WS-Y4): live words between half the ceiling and the ceiling —
+/// 38 MiB beside the image, for which the ceiling leaves 43 —,
 /// so that a copy does not fit and `auto` compacts (ADR-034 B.2) — under `--low-latency` too,
 /// where every collection copied before the slice and the doit ran out of memory —, in every
 /// executor.
@@ -153,9 +154,10 @@ fn a_ceiling_compacts_with_space_3_in_every_executor() {
          1 to: 3000 do: [ :i | small add: (Array with: i) ]. \
          1 to: 3000 do: [ :i | Array new: 3000 ]. \
          { keep size. small size. RuntimeDiagnostics compactions first }";
+    let ceiling = format!("{}M", common::mib_beside(image, 43));
     for executor in EXECUTORS {
         for switch in [&[][..], &["--low-latency"]] {
-            let options = [executor, switch, &["--heap-limit", "64M"]].concat();
+            let options = [executor, switch, &["--heap-limit", &ceiling]].concat();
             let printed = run(image, &options, doit);
             let n = numbers(&printed);
             assert_eq!(&n[..2], &[50, 3000], "{options:?}: {printed}");
