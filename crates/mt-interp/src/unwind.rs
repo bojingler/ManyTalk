@@ -165,7 +165,7 @@ impl Interpreter {
 
     /// Starts or continues the unwind of `pending`: runs the innermost pending cleanup above the
     /// transfer's floor (one per call, through an `UnwindContinue` frame), or completes the
-    /// transfer when none is left. A non-local return begins in [`begin_return`](Self::begin_return),
+    /// transfer when none is left. A non-local return begins in `begin_return`,
     /// which decides whether it leaves the cleanup of an exit.
     ///
     /// A cancellation's unwinding in a member of a doomed transaction abandons instead, its frames
