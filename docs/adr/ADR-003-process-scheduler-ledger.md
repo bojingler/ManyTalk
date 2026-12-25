@@ -809,6 +809,10 @@ itself, because its body is the default action.
   `pass`, which signals nothing (§5.5.5). `NativeKind` stays 48 bytes. *Since 2026-12-25* the search
   names what began it, `begun_by: SearchBy` (`Signal`, `Outer`, `Pass`), in the place of its flag: at an
   abort boundary `outer` forwards and `signal` does not (§18.1; ADR-019 L.1). The size stays.
+- **Whether a signal can be resumed** (*since 2026-12-25*; ADR-040 B) is in its frame: `HandlerSearch` has
+  `resumable: Option<bool>`, and `HandlerRun` and `DefaultAction` have `RunsFor` in the place of the flag
+  `pass`, which is `PassedSignal` or `OwnSignal { resumable }`. It takes the one byte that the flag took, so
+  `Marker` stays 2 bytes and `NativeKind` 48.
 - **`Pending::Resume`** names the frame of the signal (`signal`), a handler's or a default action's,
   where it named the handler's (`run`). **`Pending::Restart { frame, arguments }`** is new: the
   transfer to an establishing activation. `Pending` stays 32 bytes.

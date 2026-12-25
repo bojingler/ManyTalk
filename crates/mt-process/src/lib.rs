@@ -139,7 +139,7 @@ pub use attempt::{
 pub use frame::{
     AtomicPhase, ChildPhase, ExitTransfer, Failed, FaultCompletion, Frame, FrameKind, FrameRef,
     FrameStack, JoinDelivery, Level0Phase, Marker, NativeKind, NestedPhase, OfferPhase, Pending,
-    ReExecuteWait, RuleScope, ScopePhase, SearchBy, TempLocation, Termination,
+    ReExecuteWait, RuleScope, RunsFor, ScopePhase, SearchBy, TempLocation, Termination,
 };
 pub use level0::{DropCause, LEVEL0_SLOTS, Level0Issue, Level0Ref, Level0State, Level0Table};
 pub use mt_authority::PendingKey;
@@ -1389,7 +1389,31 @@ impl Process {
     /// when its signal has ended with an exit ([`live_frames_below`](Self::live_frames_below)).
     pub fn signal_of(&self, exception: Oop) -> Option<usize> {
         self.live_frames_below(self.frames.len())
-            .find(|&index| self.signal_frame(index, exception) == Some(false))
+            .find(|&index| self.signals(index, exception))
+    }
+
+    /// Whether the signal that `exception` is in can be resumed: what its `isResumable` answered as the
+    /// signal began ([`RunsFor::OwnSignal`]). `None` while it is not signalled in this process, and
+    /// while the signal is asking.
+    pub fn signal_resumable(&self, exception: Oop) -> Option<bool> {
+        let frame = &self.frames[self.signal_of(exception)?];
+        match (frame.kind, frame.marker) {
+            (FrameKind::Native(NativeKind::HandlerSearch { resumable, .. }), _) => resumable,
+            (
+                FrameKind::Native(NativeKind::HandlerRun {
+                    signal: RunsFor::OwnSignal { resumable },
+                    ..
+                }),
+                _,
+            )
+            | (_, Marker::DefaultAction(RunsFor::OwnSignal { resumable })) => Some(resumable),
+            _ => None,
+        }
+    }
+
+    /// Whether the frame `index` stands for a signal of `exception`, and not for a `pass` of one.
+    fn signals(&self, index: usize, exception: Oop) -> bool {
+        self.signal_frame(index, exception) == Some(false)
     }
 
     /// Whether the frame `index` is a signal frame of `exception` (ADR-040 B) — a search for its
@@ -1407,11 +1431,11 @@ impl Process {
             ) => (exception, begun_by == SearchBy::Pass),
             (
                 FrameKind::Native(NativeKind::HandlerRun {
-                    exception, pass, ..
+                    exception, signal, ..
                 }),
                 _,
-            ) => (exception, pass),
-            (_, Marker::DefaultAction { pass }) => (frame.receiver, pass),
+            ) => (exception, signal == RunsFor::PassedSignal),
+            (_, Marker::DefaultAction(signal)) => (frame.receiver, signal == RunsFor::PassedSignal),
             _ => return None,
         };
         (of == exception).then_some(pass)
@@ -1422,8 +1446,7 @@ impl Process {
     /// signal of the exception there, or a `pass` of that one by a handler in the exception's own
     /// `signal`. A second `signal` is another one (§5.5.5), and `outer` of a reconstruction is `pass`.
     pub fn goes_on_with(&self, delivery: usize, search: usize, exception: Oop) -> bool {
-        let signals = (delivery + 1..=search)
-            .filter(|&index| self.signal_frame(index, exception) == Some(false));
+        let signals = (delivery + 1..=search).filter(|&index| self.signals(index, exception));
         signals.count() == 1
     }
 
@@ -1445,7 +1468,7 @@ impl Process {
                 .exception;
             let signal = self
                 .live_frames_below(below)
-                .find(|&index| self.signal_frame(index, exception) == Some(false))?;
+                .find(|&index| self.signals(index, exception))?;
             let delivery = self
                 .live_frames_below(signal)
                 .take_while(|&index| self.signal_frame(index, exception).is_none())
@@ -1894,7 +1917,7 @@ mod tests {
             NativeKind::HandlerRun {
                 exception: int(2),
                 handler: bottom,
-                pass: false,
+                signal: RunsFor::OwnSignal { resumable: true },
             },
             Marker::RuntimeCleanup,
             int(2),
@@ -2189,6 +2212,7 @@ mod tests {
                 exception,
                 cursor: 0,
                 begun_by,
+                resumable: None,
             };
             p.push_native_fresh(kind, Marker::None, exception);
             p.frames.len() - 1
@@ -2198,8 +2222,9 @@ mod tests {
         p.frames[first].kind = FrameKind::Native(NativeKind::HandlerRun {
             exception: e,
             handler,
-            pass: false,
+            signal: RunsFor::OwnSignal { resumable: true },
         });
+        assert_eq!(p.signal_resumable(e), Some(true));
         let other = search(&mut p, int(6), SearchBy::Signal);
         assert_eq!(
             (p.signal_of(e), p.signal_of(int(6))),
@@ -2242,19 +2267,31 @@ mod tests {
             assert_eq!(p.signal_passed_by(other_handler, again + 1), Some(again));
             p.drop_frames_above(height - 1);
         }
+        assert_eq!(
+            p.signal_resumable(e),
+            Some(true),
+            "that of the signal passed"
+        );
         let outer = search(&mut p, e, SearchBy::Outer);
         assert_eq!(p.signal_of(e), Some(outer));
+        assert_eq!(
+            p.signal_resumable(e),
+            None,
+            "a signal that has not asked yet"
+        );
         assert!(!p.goes_on_with(bottom, outer, e), "a second signal");
         p.drop_frames_above(outer - 1);
         assert_eq!(p.signal_of(e), Some(first), "the earlier signal again");
         // Default actions: after a pass, then of a signal.
-        for (pass, expected) in [(true, Some(first)), (false, None)] {
+        let own = RunsFor::OwnSignal { resumable: false };
+        for (signal, expected) in [(RunsFor::PassedSignal, Some(first)), (own, None)] {
             p.stack.push(e);
             method_frame(&mut p, 0, 0);
             let at = p.frames.len() - 1;
             p.frames[at].receiver = e;
-            p.frames[at].marker = Marker::DefaultAction { pass };
+            p.frames[at].marker = Marker::DefaultAction(signal);
             assert_eq!(p.signal_of(e), expected.or(Some(at)));
+            assert_eq!(p.signal_resumable(e), Some(expected.is_some()));
         }
         // An exit ends the signals below its cleanup.
         marked_frames(&mut p, &[Marker::CancellationCleanup]);

@@ -198,7 +198,7 @@ Exception >> restarts [
 	signal itself, #resume, is the first when the receiver is resumable."
 	| rows standard found |
 	rows := self primRestarts.
-	standard := rows first and: [ self isResumable ].
+	standard := rows first.
 	found := OrderedCollection new.
 	standard ifTrue: [ found add: RestartDescription standard ].
 	2 to: rows size by: 5 do: [ :i |
@@ -272,9 +272,9 @@ Exception >> primInvokeRestart: aName withArguments: anArray standard: aBoolean 
 
 { #category : #private }
 Exception >> primRestarts [
-	"Whether anything can resume the receiver — a reconstruction nothing can —, then five elements for
-	each restart around the signal, innermost first: name, report text, number of parameters, offer
-	declaration, and whether it lies outside a transaction that contains the signal."
+	"Whether the signal of the receiver can be resumed, then five elements for each restart around it,
+	innermost first: name, report text, number of parameters, offer declaration, and whether it lies
+	outside a transaction that contains the signal."
 	<primitive: #exceptionRestarts>
 	^ self signalNotActive: #restarts
 ]
@@ -478,10 +478,13 @@ Exception >> isOfferOmitted [
 
 { #category : #testing }
 Exception >> isResumable [
-	"Whether the signal that I am in can be resumed (§5.5.5). A reconstruction cannot be, whatever its
-	class: the primitive answers false for it (§18.3). For any other exception the constant below
-	answers, which an offer point reads instead of asking me (§19.12.3). A subclass that overrides me
-	names the primitive as well, or answers true for its reconstructions too."
+	"Whether the signal that I am in can be resumed (§5.5.5). A subclass may compute the answer. It is
+	asked once, as the signal begins, before any handler is asked to take the exception, and only true is
+	a yes. The answer is the signal's and holds until it ends: resume:, restarts, outer and an offer
+	(§19.12.3) go by it, and so does whoever sends isResumable meanwhile, because the runtime answers
+	that send before the method runs, in every subclass. A handler that needs another answer signals the
+	exception again. A reconstruction cannot be resumed, whatever its class says (§18.3). Outside a signal
+	the method runs."
 	<primitive: #exceptionIsResumable>
 	^ true
 ]

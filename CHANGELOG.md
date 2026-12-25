@@ -244,6 +244,18 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
   action returned, `pass` answered that value and the statements after it ran. Now the value is that of
   the `signal` send, as where nobody handled it. A resumable exception behaved so before. **What to
   write instead**: do what is to be done before `pass`.
+- **Whether an exception can be resumed is asked once, as its signal begins** (§5.5.5; ADR-040 B). The
+  answer holds until the signal ends: `resume:`, `restarts`, `hasRestart:` and `outer` go by it, a restart
+  offer lists `#resume` by it (§19.12.3), and a handler that sends `isResumable` gets it. Until now a class
+  that computes its answer was asked at each of these. **What changes for a program:** a handler that
+  changes the exception and then resumes it gets the first answer. With `isResumable ^ attempts < 3`,
+  `[ e signal ] on: RetryableError do: [ :e | e attempts: 0. e resume: 5 ]` resumed even if `attempts` was 3
+  at the signal; now `resume:` is refused as for every exception that cannot be resumed. **What to write
+  instead:** set the state before `signal`. An error in the method comes at the `signal` send, and only
+  `true` is a yes. A method that answers a constant shows no difference.
+- **`isResumable` is false for an exception that has left a transaction or a process, whatever its class
+  says** (§18.3; ADR-040 B). `resume:` refused such an exception before, but a class that overrides
+  `isResumable` still answered true.
 - **`outer` of an exception that is not resumable is `pass`** (§5.5.5), so it does not return either. Of
   a resumable exception it is as before.
 - **`resume:` works in a default action** (§5.5.5, §5.5.6): a signal lasts until its expression ends, so

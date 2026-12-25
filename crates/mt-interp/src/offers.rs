@@ -12,17 +12,13 @@
 //! innermost first, the first of each name; of them those that declare their parameters and were
 //! established in the block. A local restart so hides an outer one of its name. The signal's own
 //! restart, `#resume`, comes before all. It is offered when the escape schema of the exception's
-//! class declares a resumption kind; when it is not, it hides the name.
+//! class declares a resumption kind; when it is not, it hides the name. Whether the signal can be
+//! resumed is not asked here, where nothing is sent to the exception (§19.12.3): the signal has asked as
+//! it began (§5.5.5; `Process::signal_resumable`).
 //!
 //! **The limit is the description's** ([`RESTART_LIMIT`]): it lists the innermost, and whoever chooses
 //! from it chooses among these. An answer plan names a restart without having seen a description, so
 //! where one governs the block it finds every restart on offer.
-//!
-//! **What the runtime knows of resumability.** Nothing is sent to the exception here (§19.12.3). A
-//! reconstruction cannot be resumed. For any other exception the runtime reads the method
-//! `isResumable` of its exact class: one that does nothing but answer `true` or `false` tells. The
-//! kernel's methods do so after the primitive that knows a reconstruction (`IS_RESUMABLE`). Where the
-//! answer is computed, `#resume` is not offered, and hides.
 //!
 //! **What is kept.** An offer that nobody answers lapses (a supervised process waits for an answer
 //! first, `channels`): the restarts are recorded in an Array before their frames go,
@@ -32,17 +28,15 @@
 //! holds the kind of the resumption value in the declaration's place. An offer whose record cannot be
 //! allocated is marked with `true`; the failure then says that one was omitted (§27.6.4).
 
-use mt_bytecode::{Instruction, layout::method};
 use mt_core::layout::{
-    class_object, exception_escape_schema as es, offered_restart, primitive_declaration,
-    well_known_classes,
+    class_object, exception_escape_schema as es, offered_restart, well_known_classes,
 };
 use mt_core::{AllocationClass, FaultOperation, InjectionPoint, Oop};
 use mt_heap::{AllocRequest, Heap};
 use mt_process::{Failed, Frame, FrameKind, Marker, NativeKind, Process};
 
 use crate::answer_plans;
-use crate::runtime::{rt_bytes, rt_set_slot, rt_slot};
+use crate::runtime::{rt_set_slot, rt_slot};
 use crate::unwind::{RESTART_DECLARATION, RESTART_NAME, RESTART_REPORT};
 use crate::{Interpreter, Step, VmError};
 
@@ -55,10 +49,6 @@ pub const RECORD_CUT: usize = 0;
 /// The first element of an offer's record that belongs to a restart: [`offered_restart::LENGTH`]
 /// for each, in that module's order.
 pub const RECORD_ROWS: usize = 1;
-
-/// The primitive before whose failure a method `isResumable` answers for a reconstruction
-/// (`primitives::exceptions::exception_is_resumable`). Its body is read as a method without one is.
-const IS_RESUMABLE: &str = "exceptionIsResumable";
 
 /// The restarts a block offers for one signal ([`Interpreter::offered_restarts`]). The oops are
 /// valid until the next allocation.
@@ -140,7 +130,7 @@ impl Interpreter {
         };
         // The names seen, by their words: a plan's walk may see many.
         let mut names = std::collections::HashSet::new();
-        if let Some((name, kind)) = self.standard_restart(heap, exception)? {
+        if let Some((name, kind)) = self.standard_restart(heap, process, exception)? {
             names.insert(name.raw());
             if let Some(kind) = kind {
                 offered.add(signal, [name, self.nil, kind, self.true_object]);
@@ -171,48 +161,14 @@ impl Interpreter {
     fn standard_restart(
         &self,
         heap: &Heap,
+        process: &Process,
         exception: Oop,
     ) -> Result<Option<(Oop, Option<Oop>)>, VmError> {
-        if self.refuses_resumption(heap, exception).is_some() {
+        if process.signal_resumable(exception) != Some(true) {
             return Ok(None);
         }
-        let class = self.class_of(heap, exception)?;
-        let kind = match self.constant_resumability(heap, class)? {
-            Some(false) => return Ok(None),
-            Some(true) => self.resumption_kind(heap, class)?,
-            None => None,
-        };
+        let kind = self.resumption_kind(heap, self.class_of(heap, exception)?)?;
         Ok(crate::runtime::find_symbol(heap, self, "resume").map(|name| (name, kind)))
-    }
-
-    /// What `isResumable` answers for an instance of `class` that is no reconstruction, when its
-    /// method does nothing but answer it.
-    fn constant_resumability(&self, heap: &Heap, class: Oop) -> Result<Option<bool>, VmError> {
-        let Some(selector) = crate::runtime::find_symbol(heap, self, "isResumable") else {
-            return Ok(None);
-        };
-        let Some(found) = self.lookup_method(heap, class, selector)? else {
-            return Ok(None);
-        };
-        let declaration = rt_slot(heap, found, method::PRIMITIVE)?;
-        if declaration != self.nil {
-            let name = rt_slot(heap, declaration, primitive_declaration::NAME)?;
-            if Some(name) != crate::runtime::find_symbol(heap, self, IS_RESUMABLE) {
-                return Ok(None);
-            }
-        }
-        let code = rt_bytes(heap, rt_slot(heap, found, method::BYTECODES)?)?;
-        let instruction = |pc| Instruction::decode(code, pc).ok();
-        let Some((first, next)) = instruction(0) else {
-            return Ok(None);
-        };
-        let answered = match first {
-            Instruction::PushTrue => true,
-            Instruction::PushFalse => false,
-            _ => return Ok(None),
-        };
-        let returns = matches!(instruction(next), Some((Instruction::ReturnMethod, _)));
-        Ok(returns.then_some(answered))
     }
 
     /// The kind of the value a signal of exactly `class` may be resumed with from outside, as its

@@ -94,10 +94,44 @@ A **signal frame** of exception *e* is one of:
 - the activation of the body that runs when no handler accepted, stamped `Marker::DefaultAction`,
   whose receiver is *e*.
 
-Each says whether it was pushed by `pass`: a flag in `HandlerRun`, `SearchBy::Pass` in `HandlerSearch`
-(which also tells `outer` from `signal`, ADR-019 L.1), the marker's payload byte in the third. The new primitive `exceptionPass` pushes a search that carries it.
+Each says whether it was pushed by `pass`: `SearchBy::Pass` in `HandlerSearch` (which also tells `outer`
+from `signal`, ADR-019 L.1), `RunsFor::PassedSignal` in `HandlerRun` and in the marker's payload byte. The
+new primitive `exceptionPass` pushes a search that carries it.
 
 > The signal of an exception is its innermost live signal frame that is not a `pass`.
+
+**Whether the signal can be resumed is recorded in its frame** (the administrator's decision of
+2026-12-25). §5.5.5 tells a handler to ask `isResumable`, so the answer has to be reliable: a class that
+computes it is asked once, as the signal begins, and the answer holds until the signal ends.
+
+- *When.* The first step of the search asks, before the first handler. For a reconstruction the answer is
+  no (§18.3), and nobody is asked. A method that does nothing but answer `true` or `false` is read; every
+  other one is sent, above the search, as `handles:` is. Only `true` is a yes. What the method signals or
+  waits for happens at the `signal` send, in its handler environment.
+- *Where.* `HandlerSearch { resumable: Option<bool> }`, `None` until the answer is there, and
+  `RunsFor::OwnSignal { resumable }` in `HandlerRun` and `Marker::DefaultAction`. The signal of an `outer`
+  takes the answer over; `pass` has no signal and no answer. `signal` again begins a signal that asks
+  again. The record goes with the frame, so a rollback and a retry need no rule for it. In the exception
+  it would need a slot, an undo entry in a transaction, and a rule for the second signal.
+- *Who reads it* (`Process::signal_resumable`). The offer, which may send nothing (ADR-041 C), `restarts`,
+  and every send of `isResumable`: `exceptionIsResumable` runs before whichever method the lookup finds,
+  answers for a signalled exception what the frame says and `false` for a reconstruction, and fails into
+  the method otherwise. It does so while the signal is asking, or the method would never run, and outside
+  a signal, where the class's own answer is the only one.
+- *How it comes before the method.* `Interpreter::resolve_method`: a miss of the method cache resolves a
+  method found for `isResumable` that names no primitive to this one, as it decides about `hash` (§1.7.4).
+  A hit pays nothing, compiled code and Level 0 take their target from the same resolution, and the method
+  stays as it was compiled: an image needs no rebuilding, and `verify --fixpoint` finds no difference. The
+  rule holds for every class, because the lookup does not know what a class is for. For an object that is
+  no exception the primitive fails, and its method runs. A primitive that the method names itself wins, and
+  such a class answers for itself at each send.
+
+*Rejected:* a check at every send, as for `=`, which takes the method from the class; the primitive in the
+compiled method, which both compilers would have to agree on; asking when somebody wants to know, because
+an offer may not ask, and a handler could change the answer between its question and `resume:`.
+
+*Cost:* a lookup along the superclasses and two instructions read, for each signal; for a class that
+computes, one send, also where nobody asks.
 
 Everything in §5.5.5 and §5.5.6 is read from that one rule (`Process::signal_of`):
 
@@ -304,14 +338,14 @@ receiving label and answers the final operands or the refusal. The body is `mt-t
 | `restartInvoke` | `Exception >> primInvokeRestart:withArguments:standard:` | process state |
 | `exceptionPass` | `Exception >> pass` | process state |
 | `exceptionAnswer` | `Exception >> primAnswer:`, the value of a default action after `pass` or `outer` | process state |
-| `exceptionIsResumable` | `Exception`, `ZeroDivide` and `MessageNotUnderstood >> isResumable`: false for a reconstruction, else the body's constant | immutable read |
+| `exceptionIsResumable` | before every method `isResumable` (section B): false for a reconstruction, the signal's record while there is one, else the method | immutable read |
 
 `exceptionOuter` stays and moves to `Exception >> primOuter`, which `outer` sends for a resumable
 exception.
 
-`mt-process` gains `Marker::Restart`, `Marker::DefaultAction { pass }`, `Pending::Restart` and the
-flag `pass` in `HandlerSearch` (since 2026-12-25 `begun_by: SearchBy`) and `HandlerRun`. The object header, the bytecode (version 2), the
-image format and the runtime layout do not change through this decision.
+`mt-process` gains `Marker::Restart`, `Marker::DefaultAction`, `Pending::Restart` and what the frames of a
+signal say in `HandlerSearch`, `HandlerRun` and that marker (section B). The object header, the bytecode
+(version 2), the image format and the runtime layout do not change through this decision.
 
 ## Stages
 
@@ -387,9 +421,7 @@ Built: A to E, without step 3 of E. What the sections above leave open:
   forwarding one established around the transaction (§18.5), and only behind a transaction. A second
   `signal` begins at its own signal point (`Process::goes_on_with`).
 - **`isResumable` answers false for a reconstruction** (§5.5.5, §18.3), so that a handler that asks it
-  need not try `resume:`. The kernel's three methods that answer true do so after the primitive
-  `exceptionIsResumable`. A class of an application that overrides `isResumable` answers for itself.
-  `resume:` and `resignalAs:` ask the runtime first, as before, and so say where the exception was
+  need not try `resume:`, and whatever the exception's class says (section B). `resume:` and `resignalAs:` ask the runtime first, as before, and so say where the exception was
   reconstructed: `TransactionBoundaryError` or `ProtectedSemanticsError`.
 - **A running default action is recognised by its marker** where the return of an allocation lease asks
   what still uses its storage (§4.21.9; `allocation_lease_in_use`), no longer by the primitive of its

@@ -398,6 +398,9 @@ pub struct KnownSelectors {
     pub does_not_understand: Oop,
     /// `handles:`
     pub handles: Oop,
+    /// `isResumable`, sent to an exception as its signal begins (§5.5.5;
+    /// `Interpreter::resolve_method`).
+    pub is_resumable: Oop,
     /// `mustBeBoolean`
     pub must_be_boolean: Oop,
     /// `signal`
@@ -456,6 +459,7 @@ impl KnownSelectors {
         KnownSelectors {
             does_not_understand: find("doesNotUnderstand:"),
             handles: find("handles:"),
+            is_resumable: find("isResumable"),
             must_be_boolean: find("mustBeBoolean"),
             signal: find("signal"),
             value: find("value"),
@@ -477,6 +481,7 @@ impl KnownSelectors {
         for s in [
             &mut self.does_not_understand,
             &mut self.handles,
+            &mut self.is_resumable,
             &mut self.must_be_boolean,
             &mut self.signal,
             &mut self.value,

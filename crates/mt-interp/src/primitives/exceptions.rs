@@ -240,30 +240,35 @@ pub fn exception_answer(
     answer_signal(interp, heap, process, call, false)
 }
 
-/// `Exception >> isResumable`, and that of the kernel's other resumable exceptions (§5.5.5): `false`
-/// for a reconstruction, which nothing can resume (§18.3). For any other exception it fails into its
-/// body, whose constant is what the class says and what an offer point reads
-/// (`Interpreter::constant_resumability`). Reads no slot of the receiver.
+/// What a send of `isResumable` runs before the method that it finds, whichever class has it
+/// (`Interpreter::resolve_method`; §5.5.5): `false` for a reconstruction, which nothing can resume
+/// (§18.3), and for an exception that is signalled in this process the answer that its signal recorded
+/// as it began. It fails into the method's body in every other case — the signal is asking, or has
+/// ended, or there was none, or the receiver is no exception — and reads no slot of the receiver.
 pub fn exception_is_resumable(
     interp: &mut Interpreter,
     heap: &mut Heap,
     process: &mut Process,
     call: &PrimCall,
 ) -> Out {
-    Ok(
-        match interp.refuses_resumption(heap, call.receiver(process)) {
-            Some(_) => PrimResult::Return(interp.boolean(false)),
-            None => PrimResult::Fail,
-        },
-    )
+    let receiver = call.receiver(process);
+    if !receiver.is_reference() {
+        return Ok(PrimResult::Fail);
+    }
+    if interp.refuses_resumption(heap, receiver).is_some() {
+        return Ok(PrimResult::Return(interp.boolean(false)));
+    }
+    let recorded = process.signal_resumable(receiver);
+    Ok(recorded.map_or(PrimResult::Fail, |resumable| {
+        PrimResult::Return(interp.boolean(resumable))
+    }))
 }
 
 /// `Exception >> primRestarts` (§5.5.3; ADR-040 D): the restarts that the signal of the receiver
-/// sees, as a read-only Array: whether the signal can be resumed as far as the runtime knows — the
-/// receiver is no reconstruction —, then for each selectable restart, innermost first, its name,
-/// report text, parameter count, offer declaration and whether choosing it at the signal point
-/// abandons a transaction. The standard restart is not among them. Fails while the receiver is not
-/// signalled in this process, before anything of it is read (§5.5.6).
+/// sees, as a read-only Array: whether the signal can be resumed, then for each selectable restart,
+/// innermost first, its name, report text, parameter count, offer declaration and whether choosing it
+/// at the signal point abandons a transaction. The standard restart is not among them. Fails while the
+/// receiver is not signalled in this process, before anything of it is read (§5.5.6).
 pub fn exception_restarts(
     interp: &mut Interpreter,
     heap: &mut Heap,
@@ -275,7 +280,7 @@ pub fn exception_restarts(
     let Some(signal) = process.signal_of(exception) else {
         return Ok(PrimResult::Fail);
     };
-    let resumable = interp.refuses_resumption(heap, exception).is_none();
+    let resumable = process.signal_resumable(exception) == Some(true);
     let mut rows = vec![interp.boolean(resumable)];
     for (index, abandons) in process.restarts_below(signal) {
         let slot = |i| interp.read_temp(heap, process, index, i);

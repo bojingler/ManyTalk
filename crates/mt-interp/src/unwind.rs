@@ -44,12 +44,13 @@
 //! `mt_interp::transactions`.
 
 use mt_authority::{AccessFault, AccessMode};
+use mt_bytecode::{Instruction, layout::method};
 use mt_core::layout::{class_object, context, well_known_classes};
 use mt_core::{ClassIndex, Oop};
 use mt_heap::Heap;
 use mt_process::{
     Failed, FaultCompletion, FrameKind, FrameRef, HandlerActivation, Marker, NativeKind, Pending,
-    Process, ProcessState, SearchBy, Termination,
+    Process, ProcessState, RunsFor, SearchBy, Termination,
 };
 
 use crate::answer_plans::governs_in_place;
@@ -457,14 +458,28 @@ impl Interpreter {
                 exception,
                 cursor,
                 begun_by,
-            } => self.step_handler_search::<M>(
-                heap,
-                process,
-                index,
-                exception,
-                cursor as usize,
-                begun_by == SearchBy::Pass,
-            ),
+                resumable,
+            } => {
+                let resumable = match resumable {
+                    Some(resumable) => resumable,
+                    None => match self.ask_resumable::<M>(heap, process, index, exception) {
+                        Ok(resumable) => resumable,
+                        Err(step) => return step,
+                    },
+                };
+                let signal = match begun_by {
+                    SearchBy::Pass => RunsFor::PassedSignal,
+                    _ => RunsFor::OwnSignal { resumable },
+                };
+                self.step_handler_search::<M>(
+                    heap,
+                    process,
+                    index,
+                    exception,
+                    cursor as usize,
+                    signal,
+                )
+            }
             NativeKind::HandlerRun { handler, .. } => {
                 let Some(value) = pop_operand(process, index) else {
                     return Step::Error(VmError::StackUnderflow);
@@ -648,6 +663,71 @@ impl Interpreter {
         }
     }
 
+    /// The first step of a signal, whose search the frame `index` holds (§5.5.5): whether it can be
+    /// resumed, asked once, before a handler is asked to take it. The answer stays in the frame, and
+    /// goes on into those of the handler and of the default action. `Err` with the step that sends
+    /// `isResumable` to `exception`; its value, the next time, is a yes only as `true`.
+    fn ask_resumable<M: Mode>(
+        &mut self,
+        heap: &mut Heap,
+        process: &mut Process,
+        index: usize,
+        exception: Oop,
+    ) -> Result<bool, Step> {
+        let known = match pop_operand(process, index) {
+            Some(answer) => Some(answer == self.true_object),
+            None => self.resumability(heap, exception).map_err(Step::Error)?,
+        };
+        let Some(known) = known else {
+            let selector =
+                require(self.selectors.is_resumable, "isResumable").map_err(Step::Error)?;
+            process.stack.push(exception);
+            return Err(self.send_in::<M>(heap, process, selector, 0, None));
+        };
+        if let FrameKind::Native(NativeKind::HandlerSearch { resumable, .. }) =
+            &mut process.frames[index].kind
+        {
+            *resumable = Some(known);
+        }
+        Ok(known)
+    }
+
+    /// What `isResumable` answers for `exception` as far as the runtime can tell without a send: no for
+    /// a reconstruction, which nothing can resume (§18.3), and for a receiver without the method, and
+    /// else what a method that does nothing but answer `true` or `false` says. `None` for every other
+    /// method.
+    fn resumability(&self, heap: &Heap, exception: Oop) -> Result<Option<bool>, VmError> {
+        if self.refuses_resumption(heap, exception).is_some() {
+            return Ok(Some(false));
+        }
+        let class = self.class_of(heap, exception)?;
+        let selector = self.selectors.is_resumable;
+        let found = if selector.is_null() {
+            None
+        } else {
+            self.lookup_method(heap, class, selector)?
+        };
+        let Some(found) = found else {
+            return Ok(Some(false));
+        };
+        // Another primitive than the runtime's own answers before the body does.
+        if self.resolve_method(heap, selector, found)? != self.is_resumable_primitive() {
+            return Ok(None);
+        }
+        let code = rt_bytes(heap, rt_slot(heap, found, method::BYTECODES)?)?;
+        let instruction = |pc| Instruction::decode(code, pc).ok();
+        let Some((first, next)) = instruction(0) else {
+            return Ok(None);
+        };
+        let answered = match first {
+            Instruction::PushTrue => true,
+            Instruction::PushFalse => false,
+            _ => return Ok(None),
+        };
+        let returns = matches!(instruction(next), Some((Instruction::ReturnMethod, _)));
+        Ok(returns.then_some(answered))
+    }
+
     fn step_handler_search<M: Mode>(
         &mut self,
         heap: &mut Heap,
@@ -655,12 +735,13 @@ impl Interpreter {
         index: usize,
         exception: Oop,
         mut cursor: usize,
-        pass: bool,
+        signal: RunsFor,
     ) -> Step {
         let answer = pop_operand(process, index);
         if answer == Some(self.true_object) {
-            return self.accept_handler(heap, process, index, exception, cursor, pass);
+            return self.accept_handler(heap, process, index, exception, cursor, signal);
         }
+        let pass = signal == RunsFor::PassedSignal;
         // `outer` signals where it stands and searches below the handler that forwards. An answer plan
         // of a block between is asked first (§19.12.4); `pass` signals nothing.
         if answer.is_none()
@@ -672,7 +753,7 @@ impl Interpreter {
         }
         // Nobody accepts: the body runs the default action, and the signal lasts until it has
         // returned (§5.5.5; ADR-040 B).
-        let unhandled = Marker::DefaultAction { pass };
+        let unhandled = Marker::DefaultAction(signal);
         let mut pass = pass;
         // Where the search goes on: below the handler it asked last, or a plan that did not apply. The
         // walk begins at that handler each time, which is live: a plan is asked in a cleanup of an exit
@@ -844,14 +925,14 @@ impl Interpreter {
         index: usize,
         exception: Oop,
         handler_index: usize,
-        pass: bool,
+        signal: RunsFor,
     ) -> Step {
         let handler = process.frame_ref(handler_index);
         let run = process.frame_ref(index);
         process.frames[index].kind = FrameKind::Native(NativeKind::HandlerRun {
             exception,
             handler,
-            pass,
+            signal,
         });
         process.frames[handler_index].marker = Marker::Handler { active: true };
         process.push_handler(HandlerActivation {
@@ -1013,6 +1094,7 @@ impl Interpreter {
                 exception,
                 cursor,
                 begun_by: SearchBy::Signal,
+                resumable: None,
             },
             Marker::None,
             0,
@@ -1054,11 +1136,14 @@ impl Interpreter {
         } else {
             SearchBy::Outer
         };
+        // The signal of an `outer` takes the answer over. After a `pass` it is that of the signal below.
+        let resumable = process.signal_resumable(exception).unwrap_or(false);
         process.push_native(
             NativeKind::HandlerSearch {
                 exception,
                 cursor: handler_index as u32,
                 begun_by,
+                resumable: Some(resumable),
             },
             Marker::None,
             0,

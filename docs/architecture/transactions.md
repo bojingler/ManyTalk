@@ -577,8 +577,9 @@ kind. A typed reconstruction at a boundary takes an entry of the boundary kind, 
 `TransactionFailure` is of that kind by its class, so the reservations take none and the delivery
 under exhaustion allocates nothing. `exceptionResume` dispatches on the kind
 (`TransactionBoundaryError` or `ProtectedSemanticsError`) and, by arity, serves
-`Exception >> resume:`'s check before `isResumable`. `isResumable` of the kernel's classes answers
-false for such an exception, by the primitive `exceptionIsResumable`.
+`Exception >> resume:`'s check before `isResumable`. `isResumable` answers false for such an exception,
+whatever its class says, by the primitive `exceptionIsResumable`, which runs before every method of that
+name (`Interpreter::resolve_method`).
 
 ### A handler that leaves a transaction
 

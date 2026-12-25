@@ -4677,6 +4677,8 @@ are equivalent: the value is returned at the signal point of the signal that the
 
 Signaling a non-resumable exception establishes no standard restart.
 
+**When it is decided:** Whether a signal is resumable is determined once, when the exception is signaled and before any handler is asked. The exception answers `isResumable`, and the answer is recorded with the signal. Only `true` makes the signal resumable, and an error of the method arises at the signal expression. While the signal is active, `isResumable` answers the record, and `resume:`, the standard restart, and restart offers follow it, whatever has become of the state of the exception. `outer` takes the record over. Signaling the exception again determines it anew. A class that answers `true` can therefore rely on `resume:`.
+
 ##### The name `#resume` and resumability
 
 Resumability is a property of a signal. Restart selection goes by name. The two meet only in the standard restart:
@@ -9865,7 +9867,7 @@ The failure information extracted in step 4 retains the scope’s lapsed restart
 
 A reconstructed transaction outcome cannot resume the aborted signal point.
 
-Attempted resumption signals `TransactionBoundaryError`.
+Attempted resumption signals `TransactionBoundaryError`. The signal of a reconstructed exception is recorded as non-resumable, whatever its class answers (§5.5.5).
 
 The same holds for the aborted scope’s restarts. They ended with the scope, and an attempt to invoke one, or to answer its lapsed offer, signals `TransactionBoundaryError` (§18.5).
 
@@ -10726,7 +10728,7 @@ A declaration:
 - is descriptive, runs no application code, and grants nothing;
 - fixes the restart’s report text as immutable text. A computed report is not supported.
 
-The standard restart `#resume` (§5.5.5) is offerable only when the exception class’s escape schema declares a resumption kind (§19.11.2). Otherwise it is local and, like any local restart, hides its name from an offer of its own signal (§19.12.3). It plays no part in an offer of another signal (§5.5.5).
+The standard restart `#resume` (§5.5.5) is offerable only when the exception class’s escape schema declares a resumption kind (§19.11.2). Whether the signal has a standard restart is read from its record (§5.5.5), so that describing an offer runs no application code. Otherwise it is local and, like any local restart, hides its name from an offer of its own signal (§19.12.3). It plays no part in an offer of another signal (§5.5.5).
 
 A facility may establish declared restarts of its own around a child’s body, for example to evaluate the body again or to complete the child with a supplied result. They are ordinary offerable restarts of the child’s process. The facility must document their names, parameters, and effects.
 

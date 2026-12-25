@@ -71,9 +71,11 @@ the cleanup, and the exit goes on (§8.3, §8.9, §18.4; ADR-003's amendment of 
 A, B). An activation of `on:do:` carries `Marker::Handler`, one that establishes a restart
 (`withRestart:do:`, §5.5) `Marker::Restart`, with the name, the text and the block in its argument
 slots. The signal of an exception is the frame of its search or of its running handler, or the
-activation that runs its default action (`Marker::DefaultAction`). `pass` pushes such a frame too, with
-a flag that says it is no signal. `Process::signal_of` answers the innermost live one without the
-flag. From it follow the restarts an exception sees (`Process::restarts_below`), where a resumption
+activation that runs its default action (`Marker::DefaultAction`). `pass` pushes such a frame too, which
+says that it is no signal. `Process::signal_of` answers the innermost live one that is. The frame also
+holds whether the signal can be resumed: its first step asks the exception's class, once
+(`Interpreter::ask_resumable`), and every later question is answered from there
+(`Process::signal_resumable`). From the signal follow the restarts an exception sees (`Process::restarts_below`), where a resumption
 returns to, and whether it is signalled in this process at all. Nothing is kept beside the stack, so a
 rollback, a retry and a new process need no rule for restarts. Choosing one is an unwind like a
 handler's `return:` (`Pending::Restart`): down to the establishing activation, whose marker goes, and the
@@ -349,7 +351,7 @@ See: ADR-011 C.3–C.4; WS-F2.
   `Interpreter::offer_point` walks the restarts that the signal sees, up to the base of the block that the
   failure is about to leave, and records those that were declared for the outside: the innermost of each
   name, at most 32. An answer plan that governs the block is asked before that, and finds the others
-  too. `#resume` comes first when the class's `isResumable` answers a constant `true` and
+  too. `#resume` comes first when the signal can be resumed (`Process::signal_resumable`) and
   its escape schema names a kind of value; no method is evaluated. The record goes with the exception
   (`mt_process::Failed`) to the encoder. Without such a restart nothing is allocated.
 - **Fatal ends.** A process no host admitted that ends in a fatal VM error has it reported on the

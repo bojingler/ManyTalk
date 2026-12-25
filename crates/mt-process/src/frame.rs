@@ -112,10 +112,7 @@ pub enum Marker {
     /// The activation of the body that runs because no handler accepted an exception, its receiver:
     /// of `signal`, `outer` or `pass`. The exception's signal lasts until it returns (§5.5.5;
     /// ADR-040 B).
-    DefaultAction {
-        /// Whether `pass` searched, which signals nothing.
-        pass: bool,
-    },
+    DefaultAction(RunsFor),
     /// The activation of a block that an answer plan governs (§19.12.6; ADR-041 E): the plan in its
     /// argument slot, the counts of its applied entries in the temporary after the arguments. The
     /// search for a handler asks the plan where it comes to the frame. Unlike a handler or a restart
@@ -275,6 +272,19 @@ pub enum SearchBy {
     Pass,
 }
 
+/// The signal that a handler or a default action runs for (§5.5.5; ADR-040 B). One byte.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RunsFor {
+    /// The one that the frame itself stands for.
+    OwnSignal {
+        /// Whether it can be resumed: what the exception's `isResumable` answered as it began, which
+        /// holds until it ends.
+        resumable: bool,
+    },
+    /// One further down: `pass` began the search, which raises none.
+    PassedSignal,
+}
+
 /// The state of a native continuation frame.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum NativeKind {
@@ -288,6 +298,9 @@ pub enum NativeKind {
         cursor: u32,
         /// What began the search.
         begun_by: SearchBy,
+        /// Whether the signal can be resumed ([`RunsFor::OwnSignal`]). `None` until the first step knows
+        /// it: the exception's own `isResumable` may be running above.
+        resumable: Option<bool>,
     },
     /// The runtime continuation above the signal context while a handler block runs; a normal
     /// return of the handler block becomes `exceptionReturn` of its value, a resumption makes
@@ -297,8 +310,8 @@ pub enum NativeKind {
         exception: Oop,
         /// The `on:do:` frame whose handler runs.
         handler: FrameRef,
-        /// Whether the search was one of `pass` (§5.5.5).
-        pass: bool,
+        /// The signal it handles.
+        signal: RunsFor,
     },
     /// Pushed above an `Unwind` frame whose cleanup is running; when the cleanup returns, the
     /// unwind continues with the pending transfer. Decrements the cancellation mask on discard.

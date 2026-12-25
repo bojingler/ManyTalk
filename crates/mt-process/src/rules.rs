@@ -102,7 +102,7 @@ mod tests {
     use mt_authority::{AuthorityContext, RegionId, SubdivisionId};
 
     use super::*;
-    use crate::FrameRef;
+    use crate::{FrameRef, RunsFor};
 
     fn process() -> Process {
         Process::new(
@@ -153,7 +153,7 @@ mod tests {
         let run = |handler| NativeKind::HandlerRun {
             exception: Oop::NULL,
             handler,
-            pass: false,
+            signal: RunsFor::PassedSignal,
         };
         native(&mut p, run(inside));
         assert!(p.rule_restricts());

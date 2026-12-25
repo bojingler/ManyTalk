@@ -93,24 +93,18 @@ the cleanup block are offered (§18.4, §8.3).
 
 ### C. The standard restart
 
-`#resume` is offered when the exception is resumable and its escape schema declares a resumption
-kind. The runtime may send nothing here (§19.12.3), so it cannot ask `isResumable`. It looks the
-method up from the exact class and reads its code. The kernel's methods, and most others, do nothing
-but answer a constant (`Exception`, `ZeroDivide`, `MessageNotUnderstood`: true; `Error`: false). Those
-that answer true name the primitive `exceptionIsResumable`, which answers false for a reconstruction
-(ADR-040 G) and else leaves the answer to the constant, so the runtime reads such a method as one without
-a primitive. A method with any other primitive counts as one that computes its answer:
+`#resume` is offered when the signal can be resumed and the escape schema of the exception's class
+declares a resumption kind. The runtime may send nothing here (§19.12.3), and need not: the class has
+answered `isResumable` as the signal began, and the frame of the signal has the answer (ADR-040 B).
 
-| The method `isResumable` of the exact class | `#resume` |
+| The signal | `#resume` |
 |---|---|
-| Answers the constant `true` | Offered with a resumption kind; else hidden (F-34.3-695) |
-| Answers the constant `false` | There is none; an application's `#resume` is a restart like others |
-| Computes its answer | Not offered, and an application's `#resume` is hidden (question 3) |
-| Any, for a reconstruction | There is none |
+| Can be resumed | Offered with a resumption kind; else hidden (F-34.3-695) |
+| Cannot | There is none; an application's `#resume` is a restart like others |
+| Is that of a reconstruction | There is none |
 
 The class comment of `Exception` says how a class gets `#resume` offered: a resumption kind in its
-schema, and an `isResumable` that answers a constant. An answer to `#resume` is `resume: value`
-(ADR-040 B).
+schema, and an `isResumable` that answers true. An answer to `#resume` is `resume: value` (ADR-040 B).
 
 ### D. Declarations
 
@@ -860,11 +854,10 @@ answer is to be recorded when the exception is signalled.
    behavior runs" (§19.12.10, after a decline) then means the report and the termination, and the
    default action does not run twice.
 3. **§19.12.2 and §19.12.3, `#resume` for a class whose `isResumable` computes its answer.**
-   Building an offer runs no application code, so the runtime cannot ask. *Settled:* the offer does
-   not list `#resume`, and an application's `#resume` is hidden. "An offer lists a name only when
-   invocation by that name at the signal point would reach" the restart (§19.12.3). Listing the name
-   on a guess could break that sentence; leaving it out cannot. A class that wants the offer answers
-   a constant.
+   Building an offer runs no application code, so the runtime cannot ask. Settled at first by leaving
+   `#resume` out. *The administrator's decision of 2026-12-25:* the class is asked once, as the signal
+   begins, and the answer is recorded with the signal (ADR-040 B). The offer reads it, and lists `#resume`
+   for such a class as for any other.
 4. **§19.12.6, a `Warning` or `Notification` that leaves a flattened block governed by a plan.** Its
    handler search goes on in the enclosing transaction, which §19.12.4 calls an offer point; the
    same section says that one whose default action continues reaches none. *Settled:* the second:

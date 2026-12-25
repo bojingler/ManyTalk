@@ -776,7 +776,7 @@ impl Interpreter {
             let Some(method) = self.lookup_method(heap, class, selector)? else {
                 return Ok(None);
             };
-            (method, self.resolve_primitive(heap, method)?)
+            (method, self.resolve_method(heap, selector, method)?)
         };
         let slot = self.cache.put(key, selector, k, method, resolved, epoch);
         Ok(Some((method, resolved, slot)))
@@ -809,6 +809,33 @@ impl Interpreter {
             c = rt_slot(heap, c, class_object::SUPERCLASS)?;
         }
         Ok(false)
+    }
+
+    /// What runs before the body of `method`, found for `selector`: the primitive that it names, and for
+    /// a method `isResumable` without one, whichever class has it, the runtime's own
+    /// ([`is_resumable_primitive`](Self::is_resumable_primitive)). Asked on a miss of the method cache
+    /// alone, as for `hash`, so that the method stays as it was compiled.
+    pub(crate) fn resolve_method(
+        &self,
+        heap: &Heap,
+        selector: Oop,
+        method: Oop,
+    ) -> Result<Resolved, VmError> {
+        let resolved = self.resolve_primitive(heap, method)?;
+        Ok(
+            if resolved == Resolved::Body && selector == self.selectors.is_resumable {
+                self.is_resumable_primitive()
+            } else {
+                resolved
+            },
+        )
+    }
+
+    /// `exceptionIsResumable`, which answers for an exception that is signalled what its signal has
+    /// recorded, and `false` for a reconstruction (§5.5.5, §18.3). It fails into the body for every other
+    /// receiver.
+    pub(crate) fn is_resumable_primitive(&self) -> Resolved {
+        (self.registry.lookup(b"exceptionIsResumable")).map_or(Resolved::Body, Resolved::Primitive)
     }
 
     /// Resolves the `PRIMITIVE` header of `method` against the primitive table.
