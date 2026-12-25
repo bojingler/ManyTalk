@@ -4945,6 +4945,11 @@ still until such a call returns, those behind the caller among them, whatever th
 **Cost, not measured:** two atomic read-modify-writes and a load per host call, one load per 64 workers
 on every eighth pick, one load at a spawn into a polling worker's deque. Where many processes read the
 clock, workers are marked often, and a look then takes a process whose own worker is back at once.
+With many processes that make short calls all the time the turns also get less even: a look does not
+care which deque is short, and whoever sits in a short one comes round more often. Of 400 tasks on 8
+workers that each read the clock and yield, 500 turns each being even, the fewest turns were 140 to 235
+and the most 2,901 to 7,003 in four runs, against 337 to 394 and 927 to 1,297 without the mark. Nobody
+was left out.
 
 **Tests.** `mt-sched`: a worker that always has work empties the deque of a marked one, and does not
 without the mark; of two workers whose processes all make short calls every process goes on running; the

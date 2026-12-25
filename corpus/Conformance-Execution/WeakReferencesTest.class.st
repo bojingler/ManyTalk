@@ -548,13 +548,15 @@ WeakReferencesTest class >> publishIn: aRole region: aSharedRegion field: aField
 WeakReferencesTest class >> readWithoutDelivering: aWeakArray writing: aField ending: aSymbol [
 	"F-34.3-335's attempt: it reads slot 1 of aWeakArray, keeps what it read through a forced
 	collection, notes that, and ends without delivering it: by publishing a write of aField, or by
-	an abort."
+	an abort. A collection between the store and the attempt clears the slot; then there is nothing
+	to read, and it notes nothing."
 	self withoutSpeculation: [
 		[ Transaction atomic: [
 			| read |
 			read := aWeakArray at: 1.
 			RuntimeDiagnostics collectGarbage.
-			self note: ((read notNil and: [ (aWeakArray at: 1) == read ]) ifTrue: [ 'w35:kept' ] ifFalse: [ 'w35:lost' ]).
+			read isNil ifFalse: [
+				self note: ((aWeakArray at: 1) == read ifTrue: [ 'w35:kept' ] ifFalse: [ 'w35:lost' ]) ].
 			aField at: 1 put: aSymbol.
 			aSymbol == #abort ifTrue: [ Error signal: 'abort the attempt' ] ] ]
 			on: Error
@@ -672,12 +674,15 @@ WeakReferencesTest >> testAReferentNoTransactionDeliveredIsCleared [
 	reaches, with a collection forced while the attempt is live' — 'ending without delivering the
 	referent, by a publication or by an abort: a collection forced afterwards clearing the weak
 	reference, and a later transaction reading it as cleared' (§28.4; ADR-023 C.3 a)."
-	#(#publication #abort) do: [ :ending |
-		| array field |
+	#(#publication #abort) doWithIndex: [ :ending :round |
+		| array field var tries |
 		array := WeakArray new: 1.
 		field := SharedStorage size: 1 initial: #unwritten.
-		WeakReferencesTest store: 1 at: 1 in: array.
-		WeakReferencesTest readWithoutDelivering: array writing: field ending: ending.
+		tries := 0.
+		[ (self notesBeginningWith: 'w35:') size < round and: [ tries < 100 ] ] whileTrue: [
+			tries := tries + 1.
+			WeakReferencesTest store: 1 at: 1 in: array.
+			WeakReferencesTest readWithoutDelivering: array writing: field ending: ending ].
 		self assert: (ending == #abort ifTrue: [ #unwritten ] ifFalse: [ #publication ]) equals: (field at: 1).
 		RuntimeDiagnostics collectGarbage.
 		self assert: (Transaction atomic: [ (array at: 1) isNil ]) ].
