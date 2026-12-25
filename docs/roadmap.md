@@ -202,9 +202,10 @@ two sentences for §8.3 (both below) can be settled in the same revision.
 ### Smaller items
 
 Each is recorded in the documents for the stream that next works there:
-- **Commits of very many slots** (0.9.3's known limit; ADR-019 D.6): a commit looks for a stripe it
-  holds already by a linear search, so beyond 2^18 slots its time grows with their square, and those
-  that wait for its hold give up with a wrong error or a fatal one.
+- **A wait for a commit that ends in an error** (0.9.3's known limit; ADR-019 D.6): who waits for
+  another commit's hold gives up after a fixed number of looks, with a wrong error or a fatal one.
+  0.9.3 made the holds short, so that it takes ten million slots or more; the wait itself should
+  last as long as the commit does.
 - **A worker that is held up keeps its queue** (0.9.3's known limit; §27.2): `pick_parallel` looks
   into another worker's queue only when its own and the injection queue are empty. The queue handed
   on before a call that may block costs nothing on a pick; a look every so many picks covers long

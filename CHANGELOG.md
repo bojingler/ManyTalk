@@ -17,7 +17,9 @@ succeeded, and a transaction committed what was written before it; now it signal
 the specification has it. The first entry under "Fixed" says what to write instead. Shared storage
 that a borrower lends on returns to its lender alone, where it was open to everybody afterwards.
 Accesses that wait for borrowed storage are woken when they can go on, keep their turn, and no
-longer wait for each other in a circle. A copy of a range checks the range before it allocates.
+longer wait for each other in a circle. A very large transaction no longer makes others fail while
+it commits, and a number with a huge exponent no longer blocks the process that reads it. A copy of
+a range checks the range before it allocates.
 **Images of 0.9.0 to 0.9.2 run as they are**: image format 2, bytecode 2 and runtime layout 12, as
 there; the fixes of the library's own methods come with a rebuilt image (`manytalk build`, or
 `build --project` for an application's). For macOS on Apple Silicon and Windows 11 on x86_64. Built with
@@ -82,6 +84,23 @@ SHA-256 beside it.
   exponent as NaN, and others with an error in the last digits. `asNumber` and the compiler in the
   image read numbers of more than 300 digits near the upper end as infinity, and could miss the last
   bit below 2.2e-308. The calculation is exact now and rounded once.
+- **A very large transaction no longer makes others fail while it commits** (ADR-019's amendment on a
+  commit's stripes). A transaction that wrote more than about 250 000 slots of shared objects took
+  seconds or longer to commit: for each write that shared its lock with an earlier one it searched
+  the list of its locks, 9.5 billion steps for 400 000 slots of one Array and 92 billion for
+  1 000 000. Others gave up waiting for the locks meanwhile, whatever shared object they used. An
+  ordinary access got a wrong error (`SubscriptOutOfBounds`, or "Improper store into indexable
+  object"). A transaction that committed at that moment got a fatal one that ended its process,
+  without its handlers and cleanups; in the main process that ended the run. The commit no longer
+  searches; the known limits say what remains. In 0.9.2 and before.
+- **Two large shared objects in one transaction no longer get in each other's way** (ADR-019's
+  amendment on the indexes of a large attempt). From some thousand written slots or cells each on,
+  and depending on the objects' identity hashes, an access to the one could walk over all that the
+  transaction had written to the other. The transaction got slow, and a single access could hold up
+  a collection and with it every process. The commit did the same with everything locked: with two
+  `SharedStorage`s of 15 000 cells each, others that used one of these cells meanwhile got
+  `SubscriptOutOfBounds` for a valid index, or `BoundaryViolation` for a value that may be stored.
+  In 0.9.2 and before.
 - **A test of the process list passes with two and three workers**: it took a parallel executor with
   fewer than four workers for the reference executor, on which no member of a collection runs while
   the test asks. The test alone was wrong.
@@ -182,13 +201,14 @@ Found while 0.9.2 was being tested, in 0.9.1 as well:
   `causes` is empty and `isTruncated` answers `false`.
 
 Found since, in 0.9.2 as well:
-- **While a transaction that writes more than about 250 000 slots of shared objects commits, other
-  processes can fail, whatever shared object they use** (ADR-019 D.6). An ordinary access gets a
-  wrong error (`SubscriptOutOfBounds`, or "Improper store into indexable object"), and a transaction
-  that commits at that moment a fatal one that ends its process, without its handlers and cleanups;
-  in the main process that ends the run. Such a commit takes seconds, since beyond that number its
-  time grows with the square of the slots. Write in several transactions, or let nobody else use
-  shared objects meanwhile.
+- **While a transaction that writes ten million slots of shared objects or more commits, another one
+  that commits at that moment can fail** (ADR-019 D.6). It waits for the locks a fixed number of looks
+  and then gets a fatal error that ends its process, without its handlers and cleanups; in the main
+  process that ends the run. In our runs nobody failed beside 8 million slots; beside 16 million, on
+  a busy machine, the main process did, and a slower or busier machine can get there earlier. An
+  ordinary access waits as long at most and would get a wrong error then (`SubscriptOutOfBounds`, or
+  "Improper store into indexable object"); no run showed that. Write in several transactions, or let
+  nobody else use shared objects meanwhile.
 - **An Integer written with an exponent of many millions keeps the process that reads it busy
   practically without end**: `1e2147483647` in source text, in `Compiler evaluate:`, `asNumber` or
   `Number readFrom:`. Its value is exact, so all its digits are computed, and another process can
