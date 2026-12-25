@@ -146,6 +146,10 @@ See: ADR-022 C.5–C.8; WS-L1.1.
   cancellation point.
 - **Cancellation.** A cancellation accepted with live attempts drops them all and is delivered at
   the earliest one's send after the rewind.
+- **Errors.** A fatal error of the continuation ends its process only where no attempt lives. Met
+  beside a live one it rewinds as a cancellation does, and the issuing frame speculates no more: the
+  send before it may signal, so that the reference execution never comes to it (§25.4), or a rewind
+  point may hold the memory it lacks (`Interpreter::level0_error_met`; ADR-022's amendment of C.8).
 
 A dropped attempt **rewinds** the issuing frame to the send (§23.2, §25.4):
 

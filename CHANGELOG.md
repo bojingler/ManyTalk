@@ -448,6 +448,15 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
 
 ### Fixed
 
+- **Under `--level0` and `--level0=broad` a process no longer ends with an error it would not meet
+  without the flag** (§21.4, §25.4; ADR-022's amendment of C.8). While a send ran ahead on a helper,
+  the statements after it could come to a fatal error, such as an allocation beyond every limit,
+  although the send was to signal: `[ 'abc' copyFrom: 5 to: 9. Array new: SmallInteger maxVal ] on:
+  SubscriptOutOfBounds do: [ … ]` ended the process instead of answering the handler's value. The
+  heap could also lack room only because Level 0 kept an array that the program had let go. Such an
+  error now goes back to the send, which runs in its place; an error of the program itself is met
+  again and ends the process as before. Under `--level0=broad` what the process wrote to shared
+  storage before it is now published.
 - **A `#boundedSequence` of a failure is an Array, not any object with fields** (§19.11.4; ADR-016's
   amendment). An exception whose escape schema declares a field so could hold an Interval, a Point, an
   Association or a read-only object of the runtime there. The failure arrived typed, with an Array of

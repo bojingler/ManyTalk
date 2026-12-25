@@ -790,7 +790,9 @@ send and going with the prefix. It does not wait for the helper to stop (the hel
 immutable data and its own chunks) — the slot's generation protects the shell from reuse until the
 helper has handed it back. `mask_depth > 0` issues no
 attempt (C.1) and defers delivery as today (§8.4). A process that terminates with live slots drops
-them the same way; its `Level0Table` is freed with it after the last helper's hand-back.
+them the same way; its `Level0Table` is freed with it after the last helper's hand-back. A fatal
+**error** of the continuation takes the same rewind first (the amendment "an error beside a live
+attempt").
 
 **C.9 Inside transactions: off in M8.** §22.1 allows an attempt inside a transaction that accepts
 into the transaction-local frontier (§16.7.14, §22.5's last line). M8 does not build it: the
@@ -7714,3 +7716,63 @@ A record's `valid` flag became the stamp of the predictor that placed it, and th
 R.1) moves the predictor's stamp instead of emptying the records, so that it costs the same at
 every size; a record of another stamp is an empty way, and a countdown compares the stamp where it
 tested the flag.
+
+## Amendment (C.8: an error beside a live attempt, 2026-12-24)
+
+An instruction may end in a fatal error (`Step::Error`): an allocation the heap can never satisfy, a
+broken layout, a defect of the interpreter. It ends its process. Until this amendment it did so
+while attempts lived too, and the process then ended with an error that the reference execution need
+not meet (§21.4). Two ways lead there:
+
+- A live send may signal (§25.4). In `[ 'abc' copyFrom: 5 to: 9. (Array new: SmallInteger maxVal)
+  size ] on: SubscriptOutOfBounds do: [ … ]` the reference execution answers the handler's value.
+  Under the flag the continuation came to the allocation first, and the process ended.
+- The error may be speculation's own. A slot's snapshot (C.2) keeps alive what the program has let
+  go since the issue, so that a heap may lack room it has without the flag.
+
+**The rule.** An error met while an attempt lives rewinds the issuing frame to the earliest live
+send, as an accepted cancellation does, and every live slot is dropped. From there the process
+issues nothing until the frame that issued that slot has returned, by the suppression ADR-028 F.2
+has for an exhaustion. An error met with no attempt live stands. So it is met again at most once, at
+its own position: the frame of a live slot outlives the slot (D.5), so the error comes before that
+frame's return. Without the suppression the replay would issue its sends again, and an error behind
+many of them would be met, and rewound, once for each.
+
+The arithmetic of large Integers answers no room as it answers a zero divisor, by a failure that the
+method's body signals. The signal would stand, since it resolves the attempts and accepts them. So
+such a failure counts as an error while an attempt lives, and is a failure again in the replay.
+
+No error is told from another. One that is no property of the program is met again if it lasts and
+then ends the process; one that does not last costs a replay. The rewind does not wait for the live
+attempts, since the send runs inline and has its outcome then.
+
+An attempt that a worker still runs outlives the rewind in its slot, whose sweep comes at the next
+candidacy, and the replay has none. So the slot gives up its rewind point where it is abandoned, or
+the array that the replay lets go would still be alive (the review's finding 1: a replay that ran
+out of memory again). What the attempt itself holds, its receiver and arguments on its shell's
+stack, goes when it finds the request at its next safepoint. The replay executes the same sends
+before it comes to the place where it lacked room.
+
+**What the failed instruction leaves behind** is nothing. C.7 rebuilds the frame's temporaries and
+operands from the snapshot and drops the frames above. What the prefix allocated is garbage. No
+quota was charged: a process with an allocation domain selected or a default lease issues nothing
+(C.1 item 3), and selecting one is a barrier (E.1 row 5). An operation with an effect that cannot be
+taken back is a barrier too: it resolves first, and its error stands.
+
+**The form.** `Interpreter::level0_past_error`, at the end of a run of either Level 0 mode and in
+`Interpreter::step`: one test of the step that ended the run, and `level0_error_met` out of line.
+The step budget, a termination and a cancellation are no `Step::Error` and do not come there. An
+attempt's own error drops the attempt as before (C.4).
+
+**Under `broad`** the frontier's segment is recovered as for a barrier inside a primitive (ADR-028
+D.4), its stores undone and its buffered writes discarded, and the released prefix stays. Both are
+made again by the replay, so that what the process wrote before an error that stands is published.
+It went with the process before.
+
+**Tests.** `mt-interp`'s `tests/level0.rs`: the example under both forms; an error of the program
+after three sends, with one rewind; every allocation of three programs failed once by the heap's
+injection; one program for each thing the rewind restores (temporaries, operands, the frames above,
+their handlers, a cleanup's mask, later sends, a block's variable and an array's element under a
+chain); an array that only the rewind point keeps, in a heap that holds one of its size. In
+`level0.rs` itself a running attempt that is abandoned. `Conformance-LevelZero`'s `Level0ErrorTest`
+under both executors.

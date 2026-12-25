@@ -343,6 +343,7 @@ class CommittedStage7PlanTests(unittest.TestCase):
         # `== nil` and inlined `ifNil:ifNotNil:` of a deferred result: 52. The rule of §1.7.4 on `=`
         # added Level0OperandTest's test of an equality with a deferred operand: 53. Answer plans
         # added Level0BarrierTest's test of an entry that counts each signal once: 54.
+        # An error beside a live attempt (ADR-022 C.8 as amended) has Level0ErrorTest's two: 56.
         package = REPO / "corpus" / "Conformance-LevelZero"
         stage8 = set(stage8_tests())
         tests = 0
@@ -371,8 +372,8 @@ class CommittedStage7PlanTests(unittest.TestCase):
                                 "self skip: 'needs WS-L1.1, WS-L1.2 (ADR-022 L)'.")
                 self.assertNotIn(statements[0], merged_alone,
                                  f"{path.name}: {header} waits for merged slices alone")
-        self.assertEqual(tests, 54)
-        self.assertEqual(running, 54)
+        self.assertEqual(tests, 56)
+        self.assertEqual(running, 56)
 
     def test_the_stage7_vocabulary(self):
         # K.1: seven facilities, the new package beside the statement's and the Rust package, the

@@ -1850,8 +1850,14 @@ impl Interpreter {
     /// Drops `slot`, whose send the owner no longer wants (C.7's later slots, C.8): the drop
     /// request stored first (H10 step 6), then an attempt no worker runs — `Issued`, `Preempted`,
     /// `Done` — dropped at once, its shell emptied and its chunks discarded, and the slot freed;
-    /// a running or held one stops at the request and is freed once its shell is back
+    /// a running one stops at the request and is freed once its shell is back
     /// ([`level0_settle_abandoned`](Self::level0_settle_abandoned)).
+    ///
+    /// A running one gives up its rewind point here. Nobody reads it any more: the caller has
+    /// restored the owner from it, where it did, before it abandoned the slot, and the attempt
+    /// has its receiver and arguments on its shell's stack. Left in the table, which the owner's
+    /// collections trace, it would keep alive what the replay lets go, until the next candidacy's
+    /// sweep, and the replay after an error issues none.
     ///
     /// The order is C.8's ("first marks every live slot dropped"), which `level0_model.rs` checks:
     /// the request and the compare-and-swaps are the Dekker pair of the helper's publication and
@@ -1886,6 +1892,11 @@ impl Interpreter {
             table.empty_shell(slot);
             let _ = heap.discard_attempt(AttemptId(attempt));
             table.free(slot);
+        } else {
+            table.with_issue(slot, |issue| {
+                issue.temps.clear();
+                issue.operands.clear();
+            });
         }
     }
 
@@ -2468,6 +2479,75 @@ impl Interpreter {
         for &slot in &wanted {
             self.level0_abandon(heap, &table, slot, DropCause::Cancelled);
         }
+    }
+
+    /// `step`, the end of a run of the continuation, but for an error met while attempts live:
+    /// then `Step::ModeSwitch`, the frame rewound to the earliest live send
+    /// ([`level0_error_met`](Self::level0_error_met); ADR-022 C.8 as amended). One test of the
+    /// step at the end of a run.
+    #[inline]
+    pub(crate) fn level0_past_error(
+        &mut self,
+        heap: &mut Heap,
+        process: &mut Process,
+        step: Step,
+    ) -> Step {
+        if matches!(step, Step::Error(_)) && self.level0_error_met(heap, process) {
+            return Step::ModeSwitch;
+        }
+        step
+    }
+
+    /// Whether an error that `process` meets now goes back to the send of a live attempt
+    /// ([`level0_error_met`](Self::level0_error_met)), so that it does not end the process.
+    pub(crate) fn level0_error_goes_back(process: &Process) -> bool {
+        !process.kind.is_shell()
+            && process
+                .level0
+                .as_ref()
+                .is_some_and(|table| table.earliest().is_some())
+    }
+
+    /// An error of the continuation — a `Step::Error`, which ends its process — met while attempts
+    /// live (ADR-022 C.8 as amended; §21.4, §25.4). A live send may still signal, so that the
+    /// reference execution never comes to the instruction that failed, or the error may be
+    /// speculation's own: a rewind point keeps alive what the program has let go. So no error is
+    /// told from another. The continuation goes back to the earliest live send as an accepted
+    /// cancellation does, and from there runs without attempts until the frame that issued it
+    /// returns, by the suppression of ADR-028 F.2. No attempt lives where the error is met again,
+    /// and then it stands: one replay at the most. Answers whether an attempt lived.
+    ///
+    /// The instruction that failed leaves nothing behind. The issuing frame's temporaries and
+    /// operands are those of the issue ([`level0_restore`](Self::level0_restore)) and the frames
+    /// above it are gone; what it allocated is garbage, or under a chain discarded with the
+    /// segment, whose stores are undone. No quota was charged: a process issues only while it
+    /// allocates in its home domain with no lease (C.1 item 3), and selecting another is a barrier.
+    /// An effect that cannot be taken back is a barrier too, so an operation that has one meets its
+    /// error with no attempt live.
+    ///
+    /// Under an open chain the frontier's segment is recovered as for a barrier inside a primitive
+    /// ([`level0_chain_recover_frontier`](Self::level0_chain_recover_frontier)): the released
+    /// prefix stays, and the result of a finished callee stands. The step budget, a termination
+    /// and a cancellation are no errors of a step and do not come here.
+    #[cold]
+    #[inline(never)]
+    fn level0_error_met(&mut self, heap: &mut Heap, process: &mut Process) -> bool {
+        let Some(table) = process.level0.clone() else {
+            return false;
+        };
+        let Some(earliest) = table.earliest() else {
+            return false;
+        };
+        let frame = table.with_issue(earliest, |issue| issue.frame);
+        if process.level0_chain_open() {
+            let _ = self.level0_chain_recover_frontier(heap, process);
+        } else {
+            self.level0_cancel(heap, process);
+        }
+        if table.set_exhaustion_frame(Some(frame)).is_none() {
+            process.level0_off = process.level0_off.saturating_add(1);
+        }
+        true
     }
 
     /// C.8's termination: a process that ends — settled, terminated, failed — drops its live
@@ -3055,6 +3135,58 @@ mod tests {
                 mode_name(Level0Form::Restricted)
             ),
             ("disabled", "restricted")
+        );
+    }
+
+    #[test]
+    fn an_abandoned_attempt_that_still_runs_keeps_no_rewind_point_alive() {
+        // ADR-022 C.8 as amended (the review of nextf-level0, finding 1): the owner abandons an
+        // attempt that a worker runs. The slot stays until the shell is back, and nothing sweeps
+        // it while the replay after an error issues nothing; the owner's collections trace it.
+        let mut heap = Heap::new(mt_heap::HeapConfig {
+            initial_words: 1 << 12,
+            max_words: 1 << 16,
+            ..mt_heap::HeapConfig::default()
+        });
+        let mut interp = Interpreter::new(&heap);
+        let mut shell = Process::new(
+            7,
+            Oop::NULL,
+            mt_authority::AuthorityContext::new(
+                7,
+                mt_authority::RegionId(1),
+                mt_authority::SubdivisionId(3),
+            ),
+        );
+        shell.kind = mt_process::ProcessKind::Shell { owner: 7, slot: 0 };
+        let table = Level0Table::new(7);
+        let kept = Oop::small_integer(41).expect("small");
+        let reference = table.issue(0, Box::new(shell), |issue| {
+            issue.temps.push(kept);
+            issue.operands.push(kept);
+        });
+        let running = table.claim(reference, false).expect("a worker claims it");
+        // The issue raised the live gauge.
+        let counters = interp.world.level0_counters().worker(interp.worker);
+        counters.live_attempts.fetch_add(1, Ordering::Relaxed);
+        let traced = |table: &Level0Table| {
+            let mut seen = 0;
+            table.trace(mt_heap::Visit::Mark, &mut |_| seen += 1);
+            seen
+        };
+        assert_eq!(traced(&table), 2, "the rewind point of a live attempt");
+        interp.level0_abandon(&mut heap, &table, 0, DropCause::Cancelled);
+        assert_eq!(table.state(0), Level0State::Running);
+        assert_eq!(table.drop_requested(0), Some(DropCause::Cancelled));
+        assert_eq!(traced(&table), 0, "nothing of an abandoned one");
+        // Its shell is back: the owner's next look frees the slot.
+        table.drop_attempt(reference, running, DropCause::Cancelled);
+        interp.level0_settle_abandoned(&mut heap, &table, 0);
+        assert_eq!(table.state(0), Level0State::Free);
+        assert_eq!(
+            interp.world.level0_counters().snapshot()[13],
+            0,
+            "liveAttempts"
         );
     }
 

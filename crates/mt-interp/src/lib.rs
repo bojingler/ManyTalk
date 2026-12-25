@@ -2031,6 +2031,10 @@ impl Interpreter {
     /// wherever it is wired — the command line refuses it as a usage error, and this asserts it
     /// for any other wiring (a `World` given a Level 0 form over such a heap), one load per Level
     /// 0 quantum.
+    ///
+    /// An error the continuation meets while attempts live rewinds to the earliest live send, which
+    /// runs inline, in either form ([`level0_past_error`](Self::level0_past_error)): the error is
+    /// the process's only where the sends before it have their outcomes (§21.4, §25.4).
     #[inline(never)]
     fn run_level0(&mut self, heap: &mut Heap, process: &mut Process, left: &mut u32) -> Step {
         assert!(
@@ -2055,9 +2059,10 @@ impl Interpreter {
             {
                 return bound;
             }
-            return step;
+            return self.level0_past_error(heap, process, step);
         }
-        self.run_mode::<transactions::Level0>(heap, process, left)
+        let step = self.run_mode::<transactions::Level0>(heap, process, left);
+        self.level0_past_error(heap, process, step)
     }
 
     /// The steps of mode `M` (ADR-019 C.1), at most `left` of them: answers `Step::Yield` when
@@ -2113,11 +2118,12 @@ impl Interpreter {
                 "Level 0 with the process-local young space engaged (ADR-037 F.3, J.6)"
             );
             // ADR-028 B.5 (slice WS-L2.1): a process with an open chain steps in its mode.
-            if process.level0_chain_open() {
+            let step = if process.level0_chain_open() {
                 exec::step::<transactions::Level0Chain>(self, heap, process)
             } else {
                 exec::step::<transactions::Level0>(self, heap, process)
-            }
+            };
+            self.level0_past_error(heap, process, step)
         } else if heap.low_latency() {
             // ADR-037 F.3 (slice WS-Y2): `Plain`'s on twin under `--low-latency`.
             exec::step::<transactions::PlainLowLatency>(self, heap, process)

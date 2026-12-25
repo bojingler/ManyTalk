@@ -9,7 +9,9 @@
 //! extent (N.1, F.2) and a method the predictor suppresses until the epoch moves (H.2's
 //! suppression bit); since slice WS-L1.5 a refusal of the operands teaching the method's record,
 //! a slot freed at its acceptance and, in the measuring build `level0-stats`, the per-method
-//! attribution summing to the session's counters. Every answer is the inline execution's: each
+//! attribution summing to the session's counters. An error the continuation meets while attempts
+//! live (C.8 as amended, §21.4), under both forms: the program's own stands where the inline
+//! execution meets it, one met once costs a replay. Every answer is the inline execution's: each
 //! doit runs with the flag and without it, and the two answers' `printString`s are equal. The
 //! image is built once per test binary.
 
@@ -17,10 +19,10 @@ use std::path::Path;
 use std::sync::{Arc, Mutex, OnceLock};
 
 use mt_boot::{
-    BootOptions, ValuesCompleter, build_image_bytes, compile_doit_into_image,
-    compile_method_into_image, open_image_bytes, plan_corpus,
+    BootOptions, OpenedImage, ValuesCompleter, build_image_bytes, compile_doit_into_image,
+    compile_method_into_image, open_image_bytes, open_image_bytes_with, plan_corpus,
 };
-use mt_core::Oop;
+use mt_core::{AllocationClass, Oop, Pid};
 use mt_heap::{Heap, HeapConfig, Roots};
 use mt_interp::Level0Form;
 use mt_interp::level0::LEVEL0_DROP_BACKOFF_MAX;
@@ -278,6 +280,9 @@ impl Counts {
     }
 }
 
+/// What [`Session::ending`] answers for a process that an unhandled exception ended.
+const UNHANDLED: &str = "unhandled exception";
+
 struct Session {
     heap: Heap,
     interp: Interpreter,
@@ -300,9 +305,23 @@ impl Session {
         session
     }
 
+    /// [`in_form`](Self::in_form) in a heap held at `words` (`--heap-fixed`, ADR-032 E.8).
+    fn in_words(seed: u64, form: Level0Form, words: usize) -> Session {
+        let opened = open_image_bytes_with(image_bytes(), HeapConfig::fixed(words))
+            .expect("the image opens");
+        let session = Session::of(opened, seed, false);
+        session.interp.world.set_level0_form(form);
+        session
+    }
+
     /// [`open`](Self::open) over the image `bytes`.
     fn over(bytes: &[u8], seed: u64, level0: bool) -> Session {
         let opened = open_image_bytes(bytes, HeapConfig::default().base).expect("the image opens");
+        Session::of(opened, seed, level0)
+    }
+
+    /// [`open`](Self::open) over an image opened already.
+    fn of(opened: OpenedImage, seed: u64, level0: bool) -> Session {
         let persisted = opened.roots.clone();
         let heap = opened.heap;
         let values = Arc::new(opened.values);
@@ -375,22 +394,40 @@ impl Session {
     /// Runs `source` in a process of its own and answers its value, a SmallInteger — no
     /// `printString` after it, whose own candidate sends would count beside `source`'s.
     fn eval_integer(&mut self, source: &str) -> i64 {
-        let wrapped = format!("[ {source} ] value");
-        let method = self.compile(&wrapped);
+        self.ending(source, None)
+            .unwrap_or_else(|error| panic!("{source}: {error}"))
+    }
+
+    /// How a process that runs `source` ends: its value, a SmallInteger, or the words of the fatal
+    /// error that ended it, [`UNHANDLED`] for an exception. `failing` makes one application
+    /// allocation of the run fail, the one after that many others.
+    fn ending(&mut self, source: &str, failing: Option<u64>) -> Result<i64, String> {
+        let method = self.compile(&format!("[ {source} ] value"));
         let nil = self.interp.nil();
         let process = self
             .interp
             .spawn(&mut self.heap, nil, method, &[])
             .expect("spawn");
-        let pid = Executor::new(&mut self.interp, &mut self.heap)
+        let pid: Pid = Executor::new(&mut self.interp, &mut self.heap)
             .admit(process)
             .expect("admitted");
-        match Executor::new(&mut self.interp, &mut self.heap).run_until(
-            pid,
-            Some(200_000_000),
-            None,
-        ) {
-            Run::Done(v) if v.is_small_integer() => v.small_integer_value().expect("an integer"),
+        if let Some(after) = failing {
+            self.heap
+                .inject_allocation_failure(AllocationClass::Application, after);
+        }
+        let run =
+            Executor::new(&mut self.interp, &mut self.heap).run_until(pid, Some(200_000_000), None);
+        if failing.is_some() {
+            // Disarms what the run did not reach.
+            self.heap
+                .inject_allocation_failure(AllocationClass::Settlement, u64::MAX);
+        }
+        match run {
+            Run::Done(v) if v.is_small_integer() => {
+                Ok(v.small_integer_value().expect("an integer"))
+            }
+            Run::Error(error) => Err(error.to_string()),
+            Run::Terminated(_) => Err(UNHANDLED.to_string()),
             other => panic!("{source}: {other:?}\n{}", self.transcript.lock().unwrap()),
         }
     }
@@ -1032,6 +1069,300 @@ fn collections_with_attempts_live_trace_the_table_and_the_shells() {
     let counts = flagged.counts();
     assert!(counts.accepted >= 1, "{counts:?}");
     assert_eq!(counts.live, 0);
+}
+
+/// The two forms of the flag.
+const FORMS: [Level0Form; 2] = [Level0Form::Restricted, Level0Form::Broad];
+
+#[test]
+fn an_error_after_a_send_that_signals_is_never_met() {
+    // ADR-022 C.8 as amended, §21.4, §25.4: the inline execution signals at `copyFrom:to:` and
+    // never comes to the allocation, whose element count is beyond the limit, a fatal error. The
+    // continuation comes to it while the attempt lives: it goes back to the send, which signals
+    // into the handler, whichever state the attempt is in.
+    let source = "[ Array new: 1. 'abc' copyFrom: 5 to: 9. (Array new: SmallInteger maxVal) size ] \
+                  on: SubscriptOutOfBounds do: [ :e | e return: e index ]";
+    assert_eq!(Session::open(1, false).ending(source, None), Ok(5));
+    for form in FORMS {
+        for seed in 1..=6 {
+            let mut s = Session::in_form(seed, form);
+            assert_eq!(s.ending(source, None), Ok(5), "{form:?}, seed {seed}");
+            assert!(s.count("rewinds") >= 1, "{form:?}, seed {seed}");
+            assert_eq!(s.count("liveAttempts"), 0, "{form:?}, seed {seed}");
+        }
+    }
+}
+
+#[test]
+fn an_error_of_the_program_is_met_again_after_one_replay_and_stands() {
+    // ADR-022 C.8 as amended: the error the inline execution ends with ends the flagged one, in
+    // the same words. The frame of the three sends speculates no more after the first replay, so
+    // that there is no second: with attempts issued again each would be rewound to in turn.
+    let source = "| a b c | Array new: 1. a := Level0Fixture slowPure: 1. \
+                  b := Level0Fixture slowPure: 2. c := Level0Fixture slowPure: 3. \
+                  (Array new: SmallInteger maxVal) size + a + b + c";
+    let inline = Session::open(1, false).ending(source, None);
+    assert!(
+        inline.as_ref().is_err_and(|e| e.contains("element count")),
+        "{inline:?}"
+    );
+    for form in FORMS {
+        for seed in 1..=6 {
+            let mut s = Session::in_form(seed, form);
+            assert_eq!(s.ending(source, None), inline, "{form:?}, seed {seed}");
+            assert_eq!(s.count("attempts"), 3, "{form:?}, seed {seed}");
+            assert_eq!(s.count("liveAttempts"), 0, "{form:?}, seed {seed}");
+            match form {
+                Level0Form::Broad => assert_eq!(s.count("recovered"), 1, "seed {seed}"),
+                _ => assert_eq!(s.count("rewinds"), 1, "seed {seed}"),
+            }
+        }
+    }
+}
+
+#[test]
+fn an_allocation_that_fails_once_costs_a_replay_where_an_attempt_lives() {
+    // ADR-022 C.8 as amended, with the heap's injected failure: each application allocation of the
+    // run fails once, in turn. Without the flag every one ends the process. With it, one met while
+    // an attempt lives is not met again: the frame stands as at the send — the receiver pending
+    // under it, which the cascade's last part has consumed since, too — and the answer is the
+    // inline execution's, its stores made once. One met before the send, or behind a barrier — for
+    // restricted Level 0 the stores of the second program —, ends the process as without the flag:
+    // by the error, or by the exception that the creation of the SharedStorage signals for it.
+    // Each program: its answer, and how many of its allocations an attempt lives beside at least,
+    // under restricted and under broader Level 0.
+    let programs = [
+        (
+            "| f a b | Array new: 1. f := Level0Fixture slowPure: 1. a := Array new: 3. \
+             b := Array with: a size with: 5. f + (b at: 2) + a size",
+            9,
+            [2, 2],
+        ),
+        (
+            "| cell log f a | cell := SharedStorage size: 1 initial: 0. log := Array with: 0. \
+             f := Level0Fixture slowPure: 1. log at: 1 put: (log at: 1) + 1. \
+             cell at: 1 put: (cell at: 1) + 1. a := Array new: 3. \
+             (cell at: 1) * 100 + ((log at: 1) * 10) + f",
+            111,
+            [0, 1],
+        ),
+        (
+            "| f a | Array new: 1. f := Level0Fixture slowPure: 1; slowPure: 2. \
+             a := Array new: 3. f + a size",
+            5,
+            [1, 1],
+        ),
+    ];
+    for (source, answer, beside) in programs {
+        for (form, beside) in FORMS.into_iter().zip(beside) {
+            let mut replays = 0;
+            for after in 0.. {
+                let inline = Session::open(1, false).ending(source, Some(after));
+                let Err(error) = inline else {
+                    assert_eq!(inline, Ok(answer), "{source}");
+                    break;
+                };
+                let expected = error.contains("injected") || error == UNHANDLED;
+                assert!(expected, "{source}: {error}");
+                let mut s = Session::in_form(1, form);
+                let ending = s.ending(source, Some(after));
+                let what = format!("{form:?}, allocation {after}: {source}");
+                if ending.is_ok() {
+                    assert_eq!(ending, Ok(answer), "{what}");
+                    assert!(s.count("rewinds") + s.count("recovered") >= 1, "{what}");
+                    replays += 1;
+                } else {
+                    assert_eq!(ending, Err(error), "{what}");
+                }
+                assert_eq!(s.count("liveAttempts"), 0, "{what}");
+            }
+            assert!(replays >= beside, "{form:?}, {replays} replays: {source}");
+        }
+    }
+}
+
+#[test]
+fn the_replay_after_an_error_starts_from_what_the_send_found() {
+    // ADR-022 C.7, C.8 as amended: one program for each thing the rewind restores or takes back.
+    // As above each allocation of a run fails once, in turn; where the program goes on, its answer
+    // is the inline execution's. Each: what is at stake, the program, its answer, whether an
+    // attempt lives beside the allocation under restricted Level 0, whose barriers are stores into
+    // the heap; one does under broader Level 0 in each. A literal block sent `value:` has no frame
+    // of its own, and creating a block is a barrier: so `beside` makes the blocks `b` and `c` in
+    // another frame than the body's.
+    let slow = "Level0Fixture slowPure:";
+    let beside = |b: &str, c: &str, body: &str| {
+        format!("| p q k | p := {b}. q := {c}. k := [ :b :c | | f r | {body} ]. ")
+    };
+    let programs = [
+        (
+            "a temporary assigned after the send",
+            format!("| var t f | t := 1. f := {slow} 1. t := t + 10. Array new: 3. t * 100 + f"),
+            1101,
+            true,
+        ),
+        (
+            "the operands pending under the send",
+            format!(
+                "| a | a := Array with: 7 with: ({slow} 1) with: (Array new: 3) size. \
+                 (a at: 1) * 100 + ((a at: 2) * 10) + (a at: 3)"
+            ),
+            713,
+            true,
+        ),
+        (
+            "the frames above the send's",
+            beside(
+                "[ :x | x value + 2 ]",
+                "[ (Array new: 3) size ]",
+                &format!("f := {slow} 1. r := b value: c. r * 10 + f"),
+            ) + "k value: p value: q",
+            51,
+            true,
+        ),
+        (
+            "the handlers of those frames",
+            beside(
+                "[ (Array new: 3) size ]",
+                "[ :e | e return: 50 ]",
+                &format!("f := {slow} 1. r := b on: ZeroDivide do: c. f + (r // 0)"),
+            ) + "[ k value: p value: q ] on: ZeroDivide do: [ :e | e return: 9 ]",
+            9,
+            true,
+        ),
+        (
+            // A masked process issues nothing: the second pass has its attempt.
+            "the mask of a cleanup",
+            beside(
+                "[ 4 ]",
+                "[ Array new: 3 ]",
+                &format!("f := {slow} 1. r := b ensure: c. r * 10 + f"),
+            ) + "(k value: p value: q) + (k value: p value: q)",
+            82,
+            true,
+        ),
+        (
+            "the later sends, in the same frame",
+            format!(
+                "| a b c | a := {slow} 1. b := {slow} 2. c := {slow} 3. Array new: 3. \
+                 a * 100 + (b * 10) + c"
+            ),
+            123,
+            true,
+        ),
+        (
+            "a later send in a frame above",
+            beside(
+                &format!("[ :x | | g | g := {slow} x. (Array new: 3) size + g ]"),
+                "2",
+                &format!("f := {slow} 1. r := b value: c. r * 10 + f"),
+            ) + "k value: p value: q",
+            51,
+            true,
+        ),
+        (
+            "a variable that a block assigns",
+            format!(
+                "| var n p k | n := 0. p := [ n := n + 1 ]. \
+                 k := [ :b | | f | f := {slow} 1. b value. Array new: 3. f ]. \
+                 (k value: p) + (n * 10)"
+            ),
+            11,
+            false,
+        ),
+        (
+            "an element of an Array",
+            format!(
+                "| log f | log := Array with: 0. f := {slow} 1. log at: 1 put: (log at: 1) + 1. \
+                 Array new: 3. (log at: 1) * 10 + f"
+            ),
+            11,
+            false,
+        ),
+    ];
+    for (what, body, answer, restricted) in programs {
+        let source = format!("Array new: 1. [ {body} ] value");
+        for (form, lives) in FORMS.into_iter().zip([restricted, true]) {
+            let mut replays = 0;
+            for after in 0.. {
+                let mut s = Session::in_form(1, form);
+                let ending = s.ending(&source, Some(after));
+                assert_eq!(s.count("liveAttempts"), 0, "{form:?}, {what}, {after}");
+                let taken_back = s.count("rewinds") + s.count("recovered") > 0;
+                match Session::open(1, false).ending(&source, Some(after)) {
+                    Ok(inline) => {
+                        // The run has no such allocation any more.
+                        assert_eq!((inline, ending), (answer, Ok(answer)), "{form:?}, {what}");
+                        break;
+                    }
+                    Err(_) if ending.is_ok() => {
+                        assert_eq!(ending, Ok(answer), "{form:?}, {what}, allocation {after}");
+                        assert!(taken_back, "{form:?}, {what}, allocation {after}");
+                        if what == "the mask of a cleanup" {
+                            assert_eq!(s.count("attempts"), 2, "{form:?}, allocation {after}");
+                        }
+                        replays += 1;
+                    }
+                    Err(error) => {
+                        assert_eq!(ending, Err(error), "{form:?}, {what}, allocation {after}");
+                    }
+                }
+            }
+            assert!(
+                replays >= u32::from(lives),
+                "{form:?}, {what}: {replays} replays"
+            );
+        }
+    }
+}
+
+#[test]
+fn what_only_a_rewind_point_keeps_is_no_lack_of_memory() {
+    // ADR-022 C.8 as amended, C.7: the program lets its first array go before it makes the second,
+    // and the heap holds either, not both. The attempt's rewind point keeps the first, so that the
+    // second allocation runs out of memory while the slot lives; the inline execution has room, and
+    // so has the replay. In the second case the loop between them lets the attempt end first: its
+    // slot, and with it the rewind point, lives until the result is observed.
+    for rounds in [0, 20_000] {
+        let source = format!(
+            "| var big var n f | n := 0. big := Array new: 6000000. \
+             f := Level0Fixture slowPure: 1. big := nil. \
+             1 to: {rounds} do: [ :i | n := n + 1 ]. big := Array new: 6000001. big size + f"
+        );
+        for form in [Level0Form::Off, FORMS[0], FORMS[1]] {
+            let mut s = Session::in_words(1, form, 10 << 20);
+            assert_eq!(
+                s.ending(&source, None),
+                Ok(6_000_002),
+                "{form:?}, {rounds} rounds"
+            );
+            assert_eq!(s.count("liveAttempts"), 0, "{form:?}, {rounds} rounds");
+        }
+    }
+}
+
+#[test]
+fn a_large_integer_that_only_a_rewind_point_keeps_is_no_lack_of_memory() {
+    // As above with an Integer of 45 MB in a heap of 80, whose arithmetic answers no room by a
+    // failure that its method signals: the signal would resolve the attempt and stand.
+    let source = "| var big f | Array new: 1. big := 1 bitShift: 360000000. \
+                  f := Level0Fixture slowPure: 1. big := nil. big := 1 bitShift: 360000008. \
+                  big > 0 ifTrue: [ f ] ifFalse: [ 0 ]";
+    for form in [Level0Form::Off, FORMS[0], FORMS[1]] {
+        let mut s = Session::in_words(1, form, 10 << 20);
+        assert_eq!(s.ending(source, None), Ok(1), "{form:?}");
+        assert_eq!(s.count("liveAttempts"), 0, "{form:?}");
+    }
+    // A failure of the program itself is signalled as before, after one replay.
+    let zero = "| big f | big := 1 bitShift: 100. f := Level0Fixture slowPure: 1. \
+                [ big // 0 ] on: ZeroDivide do: [ :e | e return: f + 6 ]";
+    for form in [Level0Form::Off, FORMS[0], FORMS[1]] {
+        assert_eq!(
+            Session::in_form(1, form).ending(zero, None),
+            Ok(7),
+            "{form:?}"
+        );
+    }
 }
 
 #[test]

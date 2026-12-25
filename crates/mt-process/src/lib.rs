@@ -672,7 +672,9 @@ pub struct Process {
     /// F.2; slice WS-L1.2): candidacy is off while it is not 0, tested at the head of a candidate
     /// send's consideration. Raised by the primitive `level0WithoutDo` when it pushes its
     /// [`NativeKind::Level0Without`] frame, lowered by that frame's drop hook on every exit of
-    /// the block — its return, a non-local return, an unwind, a cancellation.
+    /// the block — its return, a non-local return, an unwind, a cancellation. An exhaustion of
+    /// broader Level 0 and an error met beside a live attempt count here too, until a frame has
+    /// returned ([`Level0Table::exhaustion_frame`](level0::Level0Table::exhaustion_frame)).
     pub level0_off: u16,
     /// The record a process keeps after its first chain of broader Level 0 (ADR-028 B.3; slice
     /// WS-L2.1): its logs cleared — no oop left in them, nothing to trace —, their capacity kept up
