@@ -50,3 +50,7 @@ failure of the scope, which arrives when the children have settled:
 ```smalltalk
 [ TaskScope run: [ :scope | … ] ] on: ScopeFailure do: [ :e | e return: nil ]
 ```
+
+A cleanup block of the failing body may signal something itself, a `Warning` say, and a handler outside the
+scope may take it. That handler decides how the program goes on: `e return: nil`, a restart and `^ nil` leave
+the scope once the children have ended, unless one of them fails.

@@ -1120,10 +1120,63 @@ ConformanceScopeTest class >> settle: inner in: outer childEnding: aFlag by: aWa
 ]
 
 { #category : #support }
+ConformanceScopeTest class >> joinInACleanup: aWay log: aLog started: aFlag [
+	"The body of a scope runs, its child settled, until its process is cancelled. Then a cleanup block joins the
+	scope, or the one around it (#theOuter), or one that it opens (#openedByTheBlock). aLog gets #joined if the
+	join returns, #failed if it signals the scope's failure, which the block handles, and #closed; then what the
+	child answers, or nil."
+	TaskScope run: [ :outer |
+		TaskScope run: [ :inner | | scope child |
+			scope := aWay == #theOuter ifTrue: [ outer ] ifFalse: [ inner ].
+			child := aWay == #noChild ifFalse: [
+				scope fork: [ aWay == #childFailed ifTrue: [ KeyNotFound signal ] ifFalse: [ 6 ] ] ].
+			child ifNotNil: [ [ child isSettled ] whileFalse: [ Processor yield ] ].
+			aWay == #joinedBefore ifTrue: [ inner join ].
+			[ aFlag at: 1 put: 1.
+			self spinUntilCancelled ] ensure: [
+				aWay == #cancelledByTheBlock ifTrue: [ inner cancel ].
+				[ aWay == #openedByTheBlock
+					ifTrue: [ TaskScope run: [ :own | own fork: [ 7 ]. own join ] ]
+					ifFalse: [
+						aWay == #childFailed
+							ifTrue: [ [ scope join ] on: ScopeFailure do: [ :e | self logEntry: #failed in: aLog. e return: nil ] ]
+							ifFalse: [ scope join ] ].
+				self logEntry: #joined in: aLog ] ensure: [
+					self logEntry: #closed in: aLog.
+					(child notNil and: [ aWay ~~ #childFailed ]) ifTrue: [ self logEntry: child value in: aLog ] ] ] ] ]
+]
+
+{ #category : #support }
 ConformanceScopeTest class >> cancelInACleanup: aWay log: aLog started: aFlag [
 	^ Task execute: [
 		Processor activeProcess name: 'ownerInACleanup'.
 		ConformanceScopeTest waitInACleanup: aWay log: aLog started: aFlag ]
+]
+
+{ #category : #tests }
+ConformanceScopeTest >> testAJoinInACancelledBodysCleanupDeliversTheCancellation [
+	<conforms: 'F-34.3-838'>
+	"§10.5, 'a cancellation of the owner accepted before the scope settled': also where every child has finished
+	or none was forked, so that it does not depend on the moment at which the last child ends whether the rest
+	of the block runs. What has to run stands in an ensure: of its own, and the results can still be read. The
+	join returns where the scope had settled before (§10.7), where the owner has cancelled it, and in a scope
+	that the block opens (§8.4). A child's failure is signaled in the block."
+	{ #finished -> #(#closed 6).
+		#noChild -> #(#closed).
+		#theOuter -> #(#closed 6).
+		#joinedBefore -> #(#joined #closed 6).
+		#cancelledByTheBlock -> #(#joined #closed 6).
+		#openedByTheBlock -> #(#joined #closed 6).
+		#childFailed -> #(#failed #joined #closed) } do: [ :row | | log started owner |
+			log := self newLog.
+			started := self newFlag.
+			owner := Task execute: [
+				ConformanceScopeTest joinInACleanup: row key log: log started: started ].
+			self class waitForFlag: started.
+			owner cancel.
+			self settle: owner observation.
+			self assert: row value asArray equals: (self entriesOf: log).
+			self assert: owner observation isCancelled ]
 ]
 
 { #category : #tests }

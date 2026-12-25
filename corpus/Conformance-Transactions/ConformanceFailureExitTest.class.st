@@ -142,6 +142,21 @@ ConformanceFailureExitTest class >> failAnInnerBodyBy: aWay then: anAction [
 ]
 
 { #category : #fixtures }
+ConformanceFailureExitTest class >> answerACleanupBy: anAction [
+	"The cleanup block of a failing body signals a warning while a child runs, and a handler outside the scope
+	leaves by anAction."
+	^ [ [ TaskScope run: [ :scope |
+		self forkChild: #running in: scope.
+		[ ZeroDivide signal ] ensure: [ Warning signal. self note: #notSeen ] ] ]
+			withRestart: #around do: [ #restarted ] ]
+				on: Warning
+				do: [ :w |
+					anAction == #restart ifTrue: [ w invokeRestart: #around ].
+					anAction == #nonLocalReturn ifTrue: [ ^ #returned ].
+					w return: #completed ]
+]
+
+{ #category : #fixtures }
 ConformanceFailureExitTest class >> settle: aScope childEnding: aFlag by: anAction [
 	anAction == #wait ifTrue: [ self waitForFlag: aFlag ].
 	anAction == #join ifTrue: [ aScope join ].
@@ -555,6 +570,16 @@ ConformanceFailureExitTest >> testWhatATransferOutOfTheScopeEndsAndWhatNot [
 ]
 
 { #category : #'tests - a task scope' }
+ConformanceFailureExitTest >> testAHandlerOutsideTheScopeLeavesInThreeWays [
+	<conforms: 'F-34.3-835'>
+	"§10.8: 'A handler that the owner established outside the scope may accept a signal that a cleanup block of
+	the body raises.' Its return:, its restart and its ^ replace the failure of the body alike."
+	{ #return -> #completed. #restart -> #restarted. #nonLocalReturn -> #returned } do: [ :row |
+		self assert: row value equals: (self class answerACleanupBy: row key) ].
+	self assert: 0 equals: (self arrivalsAt: #notSeen)
+]
+
+{ #category : #'tests - a task scope' }
 ConformanceFailureExitTest >> testAHandlerOutsideTheScopeReturns [
 	"§10.8: 'A non-local return that this handler performs is a transfer of the handler and not of the cleanup
 	block. It is performed as return: and a restart transfer are', whatever in the handler performs it, and
@@ -572,6 +597,7 @@ ConformanceFailureExitTest >> testAHandlerOutsideTheScopeReturns [
 
 { #category : #'tests - a task scope' }
 ConformanceFailureExitTest >> testSuchAReturnWaitsForTheChildren [
+	<conforms: 'F-34.3-837'>
 	"§10.8: 'it takes effect after the settlement of the scope, unless a child failure replaces it'. A failure of
 	a cleanup block of the body on its way replaces it too, and no handler of the body is asked."
 	#(#none #finished #waiting #running #cancelled) do: [ :child |
@@ -593,6 +619,7 @@ ConformanceFailureExitTest >> testSuchAReturnWaitsForTheChildren [
 
 { #category : #'tests - a task scope' }
 ConformanceFailureExitTest >> testAReturnOfTheCleanupsOwnHandlerIsNotPerformed [
+	<conforms: 'F-34.3-835'>
 	"The handler was set up inside the cleanup block, so its ^ is the block's, also when a handler outside has
 	been asked in between and has resumed. The failure goes on."
 	| ended |
@@ -716,6 +743,8 @@ ConformanceFailureExitTest >> testTheChildrenAreCancelledBeforeTheBodysCleanup [
 
 { #category : #'tests - a task scope' }
 ConformanceFailureExitTest >> testTheFailureOfABodyCancelsItsScopeAndNotItsOwner [
+	<conforms: 'F-34.3-836'>
+	<conforms: 'F-34.3-837'>
 	"§10.8: 'A failure of the body cancels the scope as its owner would (§10.5). ... without an established
 	child failure, the scope records Cancelled by its owner, and no cancelled child delivers cancellation to
 	the owner. The failure of the body leaves the scope as the scope failure. Where a transfer replaces that

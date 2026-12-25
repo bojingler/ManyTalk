@@ -4681,7 +4681,7 @@ are equivalent: the value is returned at the signal point of the signal that the
 
 Signaling a non-resumable exception establishes no standard restart.
 
-**When it is decided:** Whether a signal is resumable is determined once, when the exception is signaled and before any handler is asked. The exception answers `isResumable`, and the answer is recorded with the signal. Only `true` makes the signal resumable, and an error of the method arises at the signal expression. While the signal is active, `isResumable` answers the record, and `resume:`, the standard restart, and restart offers follow it, whatever has become of the state of the exception. `outer` takes the record over. Signaling the exception again determines it anew. A class that answers `true` can therefore rely on `resume:`.
+**When it is decided:** Whether a signal is resumable is determined once, when the exception is signaled and before any handler is asked. The exception answers `isResumable`, and the answer is recorded with the signal. Only `true` makes the signal resumable, and an error of the method arises at the signal expression. While the signal is active, `isResumable` answers the record in the process that signaled the exception, and `resume:`, the standard restart, and restart offers follow it, whatever has become of the state of the exception. `outer` takes the record over. Signaling the exception again determines it anew. A class that answers `true` can therefore rely on `resume:`.
 
 ##### The name `#resume` and resumability
 
@@ -5983,7 +5983,7 @@ Let:
 - **C** mean that a cancellation of the invoker has been accepted for the enclosing operation, or that a required child has established a cancelled outcome. In a task scope that its owner has cancelled, the cancelled outcome of a child does not count;
 - **O** mean that the owner of a task scope has cancelled the scope before it settled (§10.5). Only a task scope has this condition.
 
-A reportable failure includes an established child failure, an applicable body or operation-level failure, or an exception escaping required cleanup. A provisional signal, discarded candidate outcome, or cancellation request alone is not a reportable failure.
+A reportable failure includes an established child failure, an applicable body or operation-level failure, or an exception escaping required cleanup. A provisional signal, discarded candidate outcome, or cancellation request alone is not a reportable failure. A failure of the body that a transfer has replaced (§10.8) is no longer reportable.
 
 | Established conditions after required settlement | Facility outcome |
 |---|---|
@@ -6624,11 +6624,13 @@ Every accepted borrow is returned before the scope becomes settled.
 
 The scope records one immutable **child settlement outcome** after all accepted children settle.
 
+In this section and in §8.9, a failure of the body that begins its exit before the scope has settled counts as scope cancellation by the owner (§10.8).
+
 | Child outcomes and settlement conditions | Recorded outcome |
 |---|---|
 | One or more established child failures, or a failure of required settlement | Failed |
 | No failure, and scope cancellation by the owner before the scope settled | Cancelled by its owner |
-| No failure and no scope cancellation by the owner, but at least one cancelled child or cancellation accepted while joining | Cancelled |
+| No failure and no scope cancellation by the owner, but at least one cancelled child, or a cancellation of the owner accepted before the scope settled. A scope that a cleanup block opened during the owner’s cancellation control transfer does not count that cancellation (§8.4) | Cancelled |
 | Every child completed successfully, with no accepted cancellation, no scope cancellation by the owner, and no settlement failure | Successful |
 | No children, with no accepted cancellation, no scope cancellation by the owner, and no settlement failure | Successful |
 
@@ -6673,6 +6675,7 @@ Once the scope carries the condition, its recorded outcome can no longer be Succ
 | An established child failure | Failed |
 | An established child cancellation | Cancelled, or Failed when a failure is also established, or Cancelled by its owner when the owner also cancels the scope and no failure is established |
 | Scope cancellation by the owner | Cancelled by its owner, or Failed when a failure is also established |
+| A failure of the body (§10.8) | Cancelled by its owner, or Failed when a child or settlement failure is also established |
 
 For example:
 
@@ -6802,9 +6805,17 @@ If the scope has not settled, exit closes it and settles its children.
 
 A body failure or accepted body cancellation requests cancellation of unfinished children.
 
-**Which handlers are asked:** The search for a handler of an `Error` raised in the body ends at the scope. Where no handler within the body accepts it, the body fails. No handler outside the scope is offered the original exception: after the children have settled, the scope failure that contains it is signaled where the scope was run (table below). An exception that is not an `Error`, such as a `Warning` or a `Notification`, is offered to the handlers outside the scope as it was signaled. A handler that resumes it lets the body continue. One that completes otherwise leaves the body by a transfer (§5.5.5): the body is not failing then, and the paragraph below does not apply.
+A failure of the body cancels the scope as its owner would (§10.5). The cancellation is contained: without an established child failure, the scope records Cancelled by its owner, and no cancelled child delivers cancellation to the owner. The failure of the body leaves the scope as the scope failure. Where a transfer replaces that failure, the transfer completes after settlement, unless a child failure or a cancellation of the owner itself takes precedence.
 
-The exit of a failing body begins when its unwinding begins. From then on a non-local return that leaves a cleanup block of the body is not performed: the cleanup block ends, the value is discarded, and the exit continues with the failure. The handlers and restarts that were established in the body before the exit began have ended. Those that the owner established outside the scope stay in force.
+**Which handlers are asked:** The search for a handler of an `Error` raised in the body ends at the scope. Where no handler within the body accepts it, the body fails. No handler outside the scope is offered the original exception: after the children have settled, the scope failure that contains it is signaled where the scope was run (table below). An exception that is not an `Error`, such as a `Warning` or a `Notification`, is offered to the handlers outside the scope as it was signaled. Where no handler accepts it and its default action would end the process, the body fails, and the scope failure contains it. A handler that resumes it lets the body continue. One that completes otherwise leaves the body by a transfer (§5.5.5): the body is not failing then, and the paragraph below does not apply.
+
+The exit of a failing body begins when its unwinding begins. From then on a non-local return that leaves a cleanup block of the body is not performed: the cleanup block ends, the value is discarded, and the exit continues with the failure. The handlers and restarts that were established in the body before the exit began have ended. Those that the owner established outside the scope stay in force. A handler that the owner established outside the scope may accept a signal that a cleanup block of the body raises. A non-local return that this handler performs is a transfer of the handler and not of the cleanup block. It is performed as `return:` and a restart transfer are: it replaces the failure of the body, and it takes effect after the settlement of the scope, unless a child failure replaces it.
+
+Before the body fails, the signal has the offer point that it would have if it ended the process (§19.12.4). An answer or a plan entry that is applied there continues the body. The scope failure is a signal of its own, with its own offer point. A supervisor that declined the offer for the failure of the body may therefore be asked again for the scope failure, with the restarts that are then still live. The scope failure contains the failure of the body, with its lapsed offer where it made one (§19.12.11). The offer belongs to that entry, beside those of failed children.
+
+What a cleanup block of the body signals follows the same rules. While the body is failing, an `Error` that no handler within the block accepts takes the place of the failure: the scope failure contains it, and it may record the earlier failure in its causal description (§19.10). Any other exception is offered to the handlers outside the scope as it was signaled. During a cancellation control transfer of the owner those handlers have ended, and §8.3 applies.
+
+A transaction draws this line elsewhere (§18.1). An exception that no handler within it accepts crosses its boundary as a reconstructed failure, except that a `Warning` or a `Notification` has its default action inside, unless a handler forwards it with `pass` or `outer`. A scope rolls nothing back, so its body’s state is still valid for a handler outside. An exception that is not an `Error` therefore reaches the handlers outside the scope as it was signaled, a `Warning` or a `Notification` included.
 
 Implicit join delivers no restart offer. Body exit closes the offer channels of the scope’s children. An offer that is still pending is withdrawn where the exit cancels the child, and abandoned otherwise (§19.12.10).
 
@@ -10907,7 +10918,7 @@ The first two kinds end at a boundary that a failure crosses. The third has no b
 
 An **offer point** arises when a signal raised in a governed block has found no accepting handler within it and:
 
-- would otherwise end a process body or a transaction scope as a failure; or
+- would otherwise end a process body, the body of a task scope, or a transaction scope as a failure; or
 - would otherwise continue its handler search beyond a flattened block, in the enclosing transaction.
 
 **Forwarded exceptions:** The offer point is that of the signal which is propagating, and a block has one only for a signal that was raised within it. A handler that forwards determines that signal (§5.5.5):
@@ -11315,7 +11326,7 @@ A lapsed offer is descriptive. It:
 
 An attempt to answer one signals the offer-state error, or `TransactionBoundaryError` for an offer that lapsed at an abort boundary (§18.3). An answer through a description signals the offer-state error also while the offer is still pending: a description is never the answer endpoint.
 
-A name in a lapsed offer denotes an establishment that has ended. It is unrelated to any restart with the same name visible to the receiving handler. Invocation through the delivered failure selects among the receiving execution’s own restarts (§5.5.6, §18.5).
+A name in a lapsed offer denotes an establishment that has ended. It is unrelated to any restart with the same name visible to the receiving handler. Invocation through the delivered failure selects among the receiving execution’s own restarts (§5.5.6, §18.5). A restart that the owner established outside a failed scope may still be live. A handler of the scope failure chooses it by name through that failure (§5.5.4), not through the lapsed offer.
 
 A lapsed offer is available from a safe failure description (§9.8.2), from a typed reconstruction (§19.11.8), and from each entry of a structured failure aggregate.
 
@@ -11336,7 +11347,7 @@ A receiving handler may derive an answer plan from a lapsed offer and execute th
 
 Re-execution is a new execution: a new transaction, a new child, or a new request.
 
-The derived plan carries a restart name that the lapsed offer lists, and arguments that the restart’s declaration admits. Anything else is rejected. The rejection signals `InvalidArgument`, and no plan is constructed. An argument that may not cross the boundary signals `BoundaryViolation`. The plan is bound to no establishment of the lapsed offer. Its entry selects the exact class of the signaled exception: by its tag where that class has an established schema, and otherwise by the class reference that the failure summary carries (§19.12.3, §19.12.6). It never selects every exception. An entry for every exception would apply, in the new execution, to an unrelated signal whose offer happens to list a restart of the same name. A handler that wants the entry to cover a class with its subclasses constructs the plan itself (§19.12.6). In the new execution its entry applies only where a restart of that name is offered, listed or not, and it then invokes the establishment that this offer binds (§§19.12.3, 19.12.6).
+The derived plan carries a restart name that the lapsed offer lists, and arguments that match the restart’s declaration in number and kind. Anything else is rejected. The rejection signals `InvalidArgument`, and no plan is constructed. An argument that may not cross the boundary signals `BoundaryViolation`. The plan is bound to no establishment of the lapsed offer. Its entry selects the exact class of the signaled exception: by its tag where that class has an established schema, and otherwise by the class reference that the failure summary carries (§19.12.3, §19.12.6). It never selects every exception. An entry for every exception would apply, in the new execution, to an unrelated signal whose offer happens to list a restart of the same name. A handler that wants the entry to cover a class with its subclasses constructs the plan itself (§19.12.6). In the new execution its entry applies only where a restart of that name is offered, listed or not, and it then invokes the establishment that this offer binds (§§19.12.3, 19.12.6).
 
 It is not resumption (§18.3). The earlier signal point is gone, effects validly published before the failure remain (§5.1), and nothing guarantees that the new execution reaches the same offer point or makes the same offer.
 
@@ -14794,6 +14805,9 @@ Full baseline conformance includes §6.8, §11.9, and the corpus helper of §33.
 - **B** a new body failure after a caught join failure without duplicate child-failure entries;
 - **B** a cleanup block of a failing scope body signaling again, or returning non-locally: no handler of the body asked, the return not performed, and the scope failure signaled outside after the children have settled;
 - **B** a handler outside a scope offered a `Warning` of the body as signaled, and offered an `Error` of the body only as the scope failure;
+- **B** a handler outside a failing scope that accepts a `Warning` of a cleanup block of the body: its `return:`, its restart and its non-local return each performed after the settlement, in place of the scope failure; and a non-local return of a handler established inside the cleanup block not performed;
+- **B** a failing scope body whose cleanup block joins, with an unfinished child, and with a child cancelled before the failure: the join returning, the scope recording Cancelled by its owner, and the scope failure signaled outside;
+- **B** the failure of a scope body replaced by a `return:`, a restart and a non-local return of a handler outside: where all children have succeeded, and where the failure has cancelled one, the owner continuing with the value after the settlement; and where a child fails during its cleanup, the scope failure in its place;
 - **B** unauthorized scope operations by a child failing before observation or effect;
 - **B** cancellation-only transfer collection settlement discarding unclaimed successful units;
 - **I** (provisional execution) provisional transactional cancellation producing no established sibling-cancellation effect;
@@ -15262,6 +15276,7 @@ Where A aborts, this outcome is a **B** test. Where A retries, it is an **I** te
 - **B** a second cancellation request recorded for a process during its cancellation control transfer, while a cleanup block of the transfer waits in a waiting access: the wait lasting until the access is granted, the cleanup block and the remaining cleanup blocks running once each to completion, and the process ending as cancelled with one terminal outcome;
 - **B** an explicit cancellation check inside a cleanup block with a request pending: the check returning, the cleanup block completing, and the request delivered at the first cancellation point outside the block;
 - **B** a join inside a cleanup block of a scope whose recorded outcome is Cancelled, during a cancellation control transfer that is already under way: the cleanup block ending at the join, a cleanup block nested around the join running, and the remaining cleanup blocks running once each, with the process ending as cancelled;
+- **B** a join inside a cleanup block of a cancelled owner, in a scope that has not settled and whose children had all finished before the cancellation: the cleanup block ending at the join, a cleanup block nested around the join running, and the results of the children remaining observable; and the join returning where the scope had settled before the cancellation;
 - **F** (cancellation of a scope child) the same join on a normal exit, where a child of the scope was cancelled through a cancellation capability and the owner did not cancel the scope: the same observations, with the process ending as cancelled;
 - **B** a task scope opened inside a cleanup block during the cancellation control transfer of its process: its forks accepted without a cancellation request, its children running their bodies, and its join returning the scope;
 - **B** a cancellation request recorded while a cleanup block of a restart transfer runs: the cleanup block completing, and the cancellation accepted either between two cleanup blocks, in place of the transfer, or after the restart’s block has begun, and in neither case inside a cleanup block;
@@ -15320,6 +15335,7 @@ Where A aborts, this outcome is a **B** test. Where A retries, it is an **I** te
 - **B** a handler leaving the observation with the offer pending, and the offer being delivered again at the next delivery point;
 - **B** leaving a supervised collection from an offer handler cancelling and settling every invocation before the transfer completes;
 - **B** an offer pending at task-scope body exit being abandoned, and implicit join delivering none;
+- **B** a supervised process whose scope body signals an `Error` that no handler within the body accepts: the offer made before the body fails, a restart inside the body that the supervisor chooses continuing the body, and after a decline the scope failure signaled outside;
 - **B** cancellation of a child in an offer wait withdrawing the offer, with a racing answer either taking effect or failing, never both;
 - **B** an established sibling failure cancelling a child in an offer wait;
 - **B** supervising-process termination abandoning the pending offer of an independent supervised future;

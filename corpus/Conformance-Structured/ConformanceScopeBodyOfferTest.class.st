@@ -67,6 +67,7 @@ ConformanceScopeBodyOfferTest >> offerOf: aTask [
 
 { #category : #tests }
 ConformanceScopeBodyOfferTest >> testTheSupervisingProcessIsAskedBeforeTheBodyFails [
+	<conforms: 'F-34.3-839'>
 	"The restarts are those that the signal sees in the process, one around the scope included. Nothing has unwound
 	while the offer waits, and the handler outside the scope has not been asked. An answer with the restart inside
 	continues the body, and the scope answers its value. After a decline the body fails: the handler outside takes the
