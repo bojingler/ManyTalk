@@ -995,8 +995,9 @@ pub struct RedoEntry {
     /// a layer above it buffered this one, always the location's next older entry — or [`EMPTY`]:
     /// every entry outside layers, where the buffer holds one entry per location.
     shadows: u32,
-    /// The version the location's orec carried when the commit locked it (D.5 step 1): what a
-    /// failed commit restores and what a read-set entry on the locked orec must match.
+    /// The version the location's inline orec carried when the commit locked it (D.5 step 1): what
+    /// a failed commit restores and what a read-set entry on the locked orec must match. A
+    /// stripe's is in the commit's scratch, where the entries that share the stripe find it.
     locked: u64,
 }
 
@@ -1474,6 +1475,28 @@ impl RedoBuffer {
                 .ok()
                 .map(|i| self.locks[i].1),
         }
+    }
+
+    /// Whether the commit's sorted scratch has the stripe of every entry in `range`: an entry whose
+    /// stripe carried the commit's age already relies on an earlier one having locked it.
+    fn holds_the_stripes_of(
+        &self,
+        heap: &SharedHeap,
+        stripes: &StripeTable,
+        range: std::ops::Range<usize>,
+    ) -> bool {
+        self.entries[range].iter().all(|entry| {
+            let Location::Slot { object, slot } = entry.location else {
+                return true;
+            };
+            shared::stripe_of(stripes, heap, object, slot)
+                .stripe()
+                .is_some_and(|stripe| {
+                    self.locks
+                        .binary_search_by_key(&stripe, |&(index, _)| index)
+                        .is_ok()
+                })
+        })
     }
 
     /// Releases what the commit locked — the inline orecs of the first `locked` entries and every
@@ -2279,6 +2302,7 @@ impl<'a> Tx<'a> {
         let ticked = C::tick();
         // In place, allocation-free: the validation looks a held stripe's version up by index.
         self.redo.locks.sort_unstable_by_key(|&(index, _)| index);
+        debug_assert!(self.redo.holds_the_stripes_of(heap, stripes, 0..n));
         if !self.validate(tables, heap) {
             self.redo.release_unchanged(heap, stripes, n);
             return Err(ModeFault::Conflict(Conflict::ValidationFailed));
@@ -2331,9 +2355,9 @@ impl<'a> Tx<'a> {
             match orec.load() {
                 Some(Orec::Unlocked(v)) => {
                     if orec.compare_exchange(Orec::Unlocked(v), me) {
-                        self.redo.entries[k].locked = v;
-                        if let Some(index) = orec.stripe() {
-                            self.redo.locks.push((index, v));
+                        match orec.stripe() {
+                            Some(index) => self.redo.locks.push((index, v)),
+                            None => self.redo.entries[k].locked = v,
                         }
                         return Ok(());
                     }
@@ -2344,19 +2368,15 @@ impl<'a> Tx<'a> {
                     return Err(ModeFault::Conflict(Conflict::OlderHolder));
                 }
                 // This commit's own lock: a stripe an earlier entry shares (D.1's collision),
-                // whose version that entry's lock remembered. An inline orec has one location and
-                // one entry, so an inline orec that claims so is corrupt.
+                // whose version is in the scratch. It is not looked up here: a commit of many
+                // writes would search a scratch of many stripes for each of them, with everything
+                // locked. An inline orec has one location and one entry, so an inline orec that
+                // claims so is corrupt.
                 Some(Orec::TxLocked(holder)) if holder == self.age.0 => {
-                    let index = orec.stripe().ok_or(ModeFault::Cell(CellError::Corrupt))?;
-                    let (_, v) = self
-                        .redo
-                        .locks
-                        .iter()
-                        .copied()
-                        .find(|&(i, _)| i == index)
-                        .ok_or(ModeFault::Cell(CellError::Corrupt))?;
-                    self.redo.entries[k].locked = v;
-                    return Ok(());
+                    return match orec.stripe() {
+                        Some(_) => Ok(()),
+                        None => Err(ModeFault::Cell(CellError::Corrupt)),
+                    };
                 }
                 // An ordinary writer's hold or a younger commit's: both end within their step.
                 Some(Orec::TxLocked(_)) => {}
@@ -2480,6 +2500,7 @@ impl Tx<'_> {
             }
         }
         self.redo.locks.sort_unstable_by_key(|&(index, _)| index);
+        debug_assert!(self.redo.holds_the_stripes_of(heap, stripes, redo.clone()));
         if !self.validate_range(tables, heap, redo.clone(), reads) {
             self.release_range_unchanged(heap, stripes, redo);
             return Err(ModeFault::Conflict(Conflict::ValidationFailed));
@@ -5439,9 +5460,10 @@ mod tests {
                 Ok(()),
                 "batched {batched}: the commit goes on"
             );
-            let old = tx.redo.entries[1].locked;
+            let held = |&&(index, _): &&(u32, u64)| Some(index) == lower.stripe();
             assert_eq!(
-                old, 0,
+                tx.redo.locks.iter().find(held).map(|&(_, version)| version),
+                Some(0),
                 "the version is the old one: nothing has changed yet"
             );
             let lent = tables.verdict_at(&owner, sub.tag(), Access::Read, || None);
@@ -5746,6 +5768,63 @@ mod tests {
             .store(Orec::TxLocked(2).to_word(), Ordering::SeqCst);
         assert!(!holds(&reads), "a held stripe fails it");
     }
+
+    #[test]
+    fn many_writes_over_few_stripes_lock_each_once_and_validate_their_reads() {
+        // D.5, D.6: a commit whose writes share stripes finds a held stripe's version in its sorted
+        // scratch, for the validation of its reads and for the release, whichever entry locked it.
+        // 200 slots lie under 16 stripes; the transaction has read every one of them. A write by
+        // somebody else to any stripe fails the commit, which gives every stripe back as it was.
+        let _clock = shared::clock_lock();
+        for touched in [None, Some(0), Some(7), Some(15)] {
+            let mut heap = heap_with(1);
+            let mut roots = RootSet::new();
+            let tables = SharedTables::new();
+            let _ = tables.set_stripes(crate::orecs::StripeTable::new(16).unwrap());
+            let o = shared_object(&mut heap, &mut roots, Format::Pointers, 200);
+            let at = |slot| Location::Slot { object: o, slot };
+            let versions = || -> Vec<Orec> {
+                (0..16)
+                    .map(|k| {
+                        let word = tables.stripes().orec(k).load(Ordering::SeqCst);
+                        Orec::from_word(word).unwrap()
+                    })
+                    .collect()
+            };
+            let mut record = Record::new(1);
+            let mut tx = record.tx();
+            for i in 0..200 {
+                tx.read(&tables, &heap, at(i)).unwrap();
+                tx.write(&heap, at(i), int(1_000 + i as i64)).unwrap();
+            }
+            if let Some(slot) = touched {
+                shared::plain_write(&tables, &heap, at(slot), int(-1)).unwrap();
+            }
+            let before = versions();
+            let committed = tx.commit(&tables, &heap);
+            let after = versions();
+            match touched {
+                None => {
+                    assert!(matches!(committed, Ok(Committed::Written { .. })));
+                    for (old, new) in before.iter().zip(&after) {
+                        assert!(new.version().unwrap() > old.version().unwrap());
+                    }
+                    for i in 0..200 {
+                        assert_eq!(heap.slot(o, i), int(1_000 + i as i64));
+                    }
+                }
+                Some(slot) => {
+                    assert_eq!(
+                        committed,
+                        Err(ModeFault::Conflict(Conflict::ValidationFailed))
+                    );
+                    assert_eq!(after, before, "given back as they were");
+                    assert_eq!(heap.slot(o, slot), int(-1));
+                }
+            }
+        }
+    }
+
     /// A `var` binding of layout version 7 — KEY, VALUE, OREC `Unlocked(0)` — holding `value`,
     /// in region 0 and rooted in `roots`.
     fn binding(heap: &mut Heap, roots: &mut RootSet, value: Oop) -> Oop {

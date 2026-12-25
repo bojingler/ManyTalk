@@ -745,10 +745,13 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
   - **What stays:** whoever starts such a transaction holds the others up. While it commits, an
     access to a slot of a shared object waits, an ordinary read as well; from about 250,000 written
     slots on, whichever object it is. The worker of a process that waits runs nothing else
-    meanwhile, and a cancellation is delivered afterwards. Beyond that number the commit takes
-    seconds, since its time grows with the square of the slots. Several smaller transactions hold
-    nobody up for long. The cells of a `SharedStorage` and the `var` bindings have locks of their
-    own.
+    meanwhile, and a cancellation is delivered afterwards. The more it has written, the longer that
+    takes; several smaller transactions hold nobody up for long. The cells of a `SharedStorage` and
+    the `var` bindings have locks of their own.
+- **A very large commit no longer searches the list of its locks for each write** (ADR-019's
+  amendment on a commit's stripes). For each write that shared its lock with an earlier one it
+  searched the list of its locks: 400,000 written slots of one Array made that 9.5 billion steps,
+  with everything locked. In 0.9.2 and before.
 - **A thread that panics inside a commit ends the runtime's process**, with a line on standard
   error. Until now it ended alone and left locked what the commit held. Nothing else would be right:
   released, the locks would show others a part of the transaction; kept, they would hold the others
