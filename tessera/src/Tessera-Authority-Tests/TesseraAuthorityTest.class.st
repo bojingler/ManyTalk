@@ -684,3 +684,26 @@ TesseraAuthorityTest >> testACallerHasSessionsAtTheSessionRate [
 	self assert: (authority issuedLatelyTo: alice) equals: 0.
 	self assert: (authority issuedLatelyTo: bob) equals: 0
 ]
+
+{ #category : #tests }
+TesseraAuthorityTest >> testAVoterThatComesBackOnAnotherStorageGetsNoLease [
+	"§2.1 L901: a voter whose disk is gone has lost what it acknowledged and whom it voted for. Its first grant binds it to the storage that its request named; a request that names another one, or none, is refused then, by an authority started again too, and whatever credential the machine has. A voter that never had a lease begins on any."
+	| store authority on again |
+	store := self memoryStore.
+	authority := self authorityOn: store incarnation: 1 machines: 3.
+	on := [ :voter :id :storage | ((self request: voter id: id) , { (ByteBuffer new: 16 withAll: storage) asByteArray }) asArray ].
+	self assert: (authority requestLease: (on value: 1 value: 1 value: 7) at: 0) equals: #waiting.
+	self assert: (authority requestLease: (on value: 1 value: 2 value: 8) at: 0) equals: #waiting.
+	self assert: (self grantedOf: authority at: 0) equals: { 1 }.
+	self assert: authority waitingCount = 0 description: 'what waited for the other storage is dropped'.
+	self should: [ authority requestLease: (on value: 1 value: 3 value: 8) at: 1 ] raise: TesseraAuthorityRefused.
+	self should: [ authority requestLease: (self request: 1 id: 4) at: 1 ] raise: TesseraAuthorityRefused.
+	self assert: (authority requestLease: (on value: 1 value: 5 value: 7) at: 1) equals: #waiting.
+	self assert: (authority requestLease: (on value: 2 value: 6 value: 8) at: 1) equals: #waiting.
+	self assert: (self grantedOf: authority at: 1) equals: { 5. 6 }.
+	authority crash.
+	again := self authorityOn: store incarnation: 2 machines: 3.
+	self should: [ again requestLease: (on value: 2 value: 9 value: 7) at: 2 ] raise: TesseraAuthorityRefused.
+	self assert: (([ again requestLease: (on value: 1 value: 9 value: 8) at: 2. '' ] on: TesseraAuthorityRefused do: [ :e | e return: e messageText ]) beginsWith: TesseraAuthority otherStorage).
+	self assert: (again requestLease: (on value: 1 value: 9 value: 7) at: 2) equals: #waiting
+]

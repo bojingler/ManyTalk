@@ -182,3 +182,14 @@ TesseraAuthorityWireTest >> testNoFalsificationIsTakenIll [
 			do: [ :bytes | TesseraAuthorityWire answerFrom: bytes ])
 		equals: ''
 ]
+
+{ #category : #tests }
+TesseraAuthorityWireTest >> testALeaseRequestMayNameTheStorageOfItsVoter [
+	| request storage |
+	storage := (ByteBuffer new: 16 withAll: 5) asByteArray.
+	request := TesseraAuthorityWire requestFrom: (TesseraAuthorityWire leaseRequest: { 'node-2' utf8Encoded. 1. ByteArray new: 16. storage }).
+	self assert: request first equals: #lease:.
+	self assert: (request at: 2) first size equals: 4.
+	self assert: ((request at: 2) first at: 4) equals: storage.
+	self should: [ TesseraAuthorityWire requestFrom: (TesseraTce encode: { 5. #[1]. 1. ByteArray new: 16. #[1 2] }) ] raise: TesseraFrameError
+]

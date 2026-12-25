@@ -124,7 +124,9 @@ IdentityObject >> deepCopyInto: copies [
 	override must answer, and record in copies, a copy of its receiver, and write nothing but the
 	copies it makes: when the graph reaches an object another execution may write, it runs inside
 	the deep copy's one transaction (D180), where I/O, actor requests and the other effects of
-	§16.6 are refused (TransactionEffectError), and it may run more than once."
+	§16.6 are refused (TransactionEffectError), and it may run more than once; so it may, in or out
+	of a transaction, when the graph holds a stand-in of a remote object, at which the walk begins
+	anew (LocalDeepCopies, ADR-T01 D.11)."
 	| copy |
 	copy := self shallowCopy.
 	copies at: self put: copy.

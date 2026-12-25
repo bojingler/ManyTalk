@@ -81,8 +81,8 @@ TesseraAuthorityWire class >> isRange: aStructure [
 
 { #category : #requests }
 TesseraAuthorityWire class >> leaseRequest: aRequest [
-	"A voter's lease request { holder. group. request } (TesseraAuthority requestLease:at:)."
-	^ TesseraTce encode: { 5. aRequest at: 1. aRequest at: 2. aRequest at: 3 }
+	"A voter's lease request { holder. group. request }, or with its storage's identity as the fourth (TesseraAuthority requestLease:at:)."
+	^ TesseraTce encode: ({ 5 } , aRequest) asArray
 ]
 
 { #category : #structures }
@@ -114,7 +114,7 @@ TesseraAuthorityWire class >> requestFrom: someBytes [
 		^ self readOnly: { #close:. { { structure at: 2. structure at: 3 } } } ].
 	(structure first = 4 and: [ (structure size = 3 or: [ structure size = 5 ]) and: [ structure allButFirst allSatisfy: [ :each | TesseraTrustRecords isUnsigned: each ] ] ]) ifTrue: [
 		^ self readOnly: { #runs:. { structure allButFirst } } ].
-	(structure first = 5 and: [ structure size = 4 and: [ (structure at: 2) class == ByteArray and: [ (TesseraTrustRecords isUnsigned: (structure at: 3)) and: [ (structure at: 4) class == ByteArray ] ] ] ]) ifTrue: [
+	(structure first = 5 and: [ (structure size = 4 or: [ structure size = 5 and: [ (structure at: 5) class == ByteArray and: [ (structure at: 5) size = 16 ] ] ]) and: [ (structure at: 2) class == ByteArray and: [ (TesseraTrustRecords isUnsigned: (structure at: 3)) and: [ (structure at: 4) class == ByteArray ] ] ] ]) ifTrue: [
 		^ self readOnly: { #lease:. { structure allButFirst } } ].
 	(structure first = 8 and: [ structure size = 5 and: [ (structure allButFirst allSatisfy: [ :each | TesseraTrustRecords isUnsigned: each ]) and: [ #(1 2) includes: (structure at: 4) ] ] ]) ifTrue: [
 		^ self readOnly: { #range:. { { structure at: 2. structure at: 3. #(#oids #effectIds) at: (structure at: 4). structure at: 5 } } } ].

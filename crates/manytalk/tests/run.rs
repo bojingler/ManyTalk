@@ -2001,3 +2001,31 @@ fn an_extension_of_the_deep_copy_may_walk_on_over_stand_ins() {
         "#(#(#Array #Set) #(#Array) 1 #(#Array) #(#OrderedCollection) 1 #(#OrderedCollection) #(#Array))",
     );
 }
+
+/// The same for an extension that leaves its records in `deferred`: what its `afterWalk` defers by
+/// walking on is told from what it had before.
+#[test]
+fn an_extension_of_the_deep_copy_may_keep_its_records() {
+    let Some(image) = kernel("deep-copy-extension-keeps") else {
+        return;
+    };
+    expect(
+        &image,
+        "| add standIn names a b | \
+         add := [ :source | | method | \
+             method := Compiler compile: source in: DeepCopies classified: #'*App'. \
+             DeepCopies primAddSelector: method selector withMethod: method ]. \
+         add value: 'defersCopyOf: anObject ^ anObject isKindOf: OrderedCollection'. \
+         add value: 'afterWalk self deferred isNil ifTrue: [ ^ self ]. \
+             self deferred asArray do: [ :each | \
+                 (each at: 1) at: (each at: 4) put: ((each at: 3) deepCopyIn: self) ]'. \
+         standIn := [ :n | RemoteStandIn for: RemoteStandInFixture oid: (ByteArray withAll: (1 to: 16) asArray) timeline: n ]. \
+         names := [ :some | (some collect: [ :each | (Behavior classOf: each) name ]) asArray ]. \
+         a := (Array with: (OrderedCollection with: (standIn value: 1) with: (Set with: (standIn value: 2))) \
+             with: (standIn value: 3)) deepCopy. \
+         b := (Array with: (OrderedCollection with: (Set with: (standIn value: 2)))) deepCopy. \
+         { names value: a. names value: a first asArray. names value: (a first at: 2) asArray. \
+             names value: (b first at: 1) asArray }",
+        "#(#(#OrderedCollection #Array) #(#Array #Set) #(#Array) #(#Array))",
+    );
+}

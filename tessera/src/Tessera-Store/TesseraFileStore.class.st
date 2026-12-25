@@ -6,7 +6,7 @@ A record is its body's length in four bytes, the most significant first, the fir
 Class {
 	#name : #TesseraFileStore,
 	#superclass : #IdentityObject,
-	#instVars : [ 'node', 'disk', 'prefix', 'segmentBytes', 'quota', 'writer', 'segments', 'tailSize', 'locations', 'term', 'vote', 'epoch', 'voteKnown', 'used', 'fault', 'checkpoints', 'withheld', 'base', 'baseTerm', 'eligibility', 'homes', 'restoring' ],
+	#instVars : [ 'node', 'disk', 'prefix', 'segmentBytes', 'quota', 'writer', 'segments', 'tailSize', 'locations', 'term', 'vote', 'epoch', 'voteKnown', 'used', 'fault', 'checkpoints', 'withheld', 'base', 'baseTerm', 'eligibility', 'homes', 'restoring', 'storageId' ],
 	#category : 'Tessera-Store'
 }
 
@@ -220,7 +220,9 @@ TesseraFileStore >> open [
 	base := 0.
 	baseTerm := 0.
 	eligibility := nil.
+	storageId := nil.
 	self removeStrayFilesIn: prefix.
+	self openBegun.
 	absent := self openTermAndVote.
 	(fault isNil and: [ restoring = 1 ]) ifTrue: [ self letGo ].
 	self openBase.
@@ -232,11 +234,42 @@ TesseraFileStore >> open [
 	(absent and: [ fault isNil ]) ifTrue: [
 		(locations isEmpty and: [ base = 0 ])
 			ifTrue: [
-				(disk sizeOf: self begunPath) isNil
+				storageId isNil
 					ifTrue: [ self writeTerm: 0 vote: nil ]
 					ifFalse: [ self stopWith: 'the files of node ' , node printString , ' under ' , prefix , ' are gone, and with them what it acknowledged and voted for: it stops, and must not begin anew' ] ]
 			ifFalse: [ self stopWith: 'node ' , node printString , ' has log entries but no term-and-vote record: it stops' ] ].
-	(fault isNil and: [ (disk sizeOf: self begunPath) isNil ]) ifTrue: [ disk replace: self begunPath bytes: (self class recordOf: (TesseraTce encode: { node })) ]
+	(fault isNil and: [ storageId isNil ]) ifTrue: [
+		storageId := self class newStorageId.
+		disk replace: self begunPath bytes: (self class recordOf: (TesseraTce encode: { node. storageId })) ]
+]
+
+{ #category : #opening }
+TesseraFileStore >> openBegun [
+	"The file that says that I was begun here, and as which storage (storageId); none on a first start. One that fails stops me: nobody knows then which storage I am."
+	| size body fields |
+	size := disk sizeOf: self begunPath.
+	size isNil ifTrue: [ ^ self ].
+	body := self class bodyOfRecord: (self readWhole: self begunPath size: size).
+	fields := body isNil ifFalse: [ [ TesseraTce decode: body ] on: TesseraEncodingError do: [ :e | e return: nil ] ].
+	((fields isKindOf: Array) and: [ fields size = 2 and: [ fields first = node and: [ (fields at: 2) isKindOf: ByteArray ] ] ])
+		ifFalse: [ ^ self stopWith: 'the file ' , self begunPath , ' of node ' , node printString , ' fails its checksum or is another node''s: it stops' ].
+	storageId := fields at: 2
+]
+
+{ #category : #accessing }
+TesseraFileStore >> storageId [
+	"16 bytes drawn when I was begun, which no other storage has: the identity authority gives a voter's leases to the one storage it had them on before (TesseraAuthority requestLease:at:), so that a voter whose disk is gone does not come back with an empty one as if nothing were missing."
+	^ storageId
+]
+
+{ #category : #opening }
+TesseraFileStore class >> newStorageId [
+	"16 bytes of the operating system's entropy."
+	| source |
+	source := Random new.
+	^ ByteArray withAll: (((1 to: 4) inject: OrderedCollection new into: [ :bytes :each | | word |
+		word := source nextWord.
+		bytes add: (word bitAnd: 255); add: ((word bitShift: -8) bitAnd: 255); add: ((word bitShift: -16) bitAnd: 255); add: ((word bitShift: -24) bitAnd: 255); yourself ]) asArray)
 ]
 
 { #category : #paths }
@@ -592,8 +625,11 @@ TesseraFileStore >> openBase [
 
 { #category : #opening }
 TesseraFileStore >> finishReplacing [
-	"The process ended while a leader's checkpoint took the place of my log (installSnapshot:cut:term:by:): the checkpoint is here and the base names its cut, so what the segments hold goes, all of it, as it would have gone then."
+	"The process ended while a leader's checkpoint took the place of my log (installSnapshot:cut:term:by:): the checkpoint is here and the base names its cut, so what the segments hold goes, all of it, as it would have gone then, and the record of eligibility says no more than the base."
 	(disk list: self logDirectory) do: [ :each | each value ifFalse: [ self drop: self logDirectory , '/' , each key ] ].
+	(disk sizeOf: self eligibilityPath) ifNotNil: [ :size |
+		(self class eligibilityOfRecord: (self readWhole: self eligibilityPath size: size)) ifNotNil: [ :held |
+			(held at: 1) > base ifTrue: [ self writeEligibility: { base. baseTerm. held at: 3. held at: 4 } ] ] ].
 	self writeBase: base term: baseTerm
 ]
 
@@ -778,14 +814,14 @@ TesseraFileStore >> eligibilityPath [
 
 { #category : #opening }
 TesseraFileStore >> openEligibility [
-	"The record of eligibility, from the file eligible: none without the file; one that fails, or that names an entry my log does not hold in that term, stops me (§2.1), since what is eligible is then unknown. One that names an entry before my base, or any other where nothing follows the base, was written before a leader's checkpoint took those entries' place, and the process ended in between: what a checkpoint covers was committed, so my log is eligible through the base, and the term and the vote as recorded."
+	"The record of eligibility, from the file eligible: none without the file; one that fails, or that names an entry my log does not hold in that term, stops me (§2.1), since what is eligible is then unknown. One that names an entry before my base was written before a leader's checkpoint took those entries' place, and the process ended in between: what a checkpoint covers was committed, so my log is eligible through the base, and the term and the vote as recorded. One beyond my last entry says that I acknowledged more than I hold, a segment lost, empty or cut among the reasons."
 	| size held |
 	eligibility := nil.
 	size := disk sizeOf: self eligibilityPath.
 	size isNil ifTrue: [ ^ self ].
 	held := self class eligibilityOfRecord: (self readWhole: self eligibilityPath size: size).
 	held isNil ifTrue: [ ^ self stopWith: 'the record of eligibility of node ' , node printString , ' fails its checksum: it stops' ].
-	((held at: 1) < base or: [ base > 0 and: [ locations isEmpty ] ]) ifTrue: [
+	(held at: 1) < base ifTrue: [
 		^ self writeEligibility: { base. baseTerm. held at: 3. held at: 4 } ].
 	((held at: 1) between: base and: self lastIndex) ifFalse: [ ^ self stopWith: 'the record of eligibility of node ' , node printString , ' names entry ' , (held at: 1) printString , ', which its log does not hold: it stops' ].
 	(self termAt: (held at: 1)) = (held at: 2) ifFalse: [ ^ self stopWith: 'the record of eligibility of node ' , node printString , ' names entry ' , (held at: 1) printString , ' in another term: it stops' ].
