@@ -5077,7 +5077,7 @@ Slices 6a to 6z; 6.0 is the merge of main's batch with D190.
     heartbeats were most of a long case's events, some 140 a simulated second: the expanding
     run's case (step 7) had come within a thousandth of a test's step budget, and the range case
     of steps 6 and 7 past 200 million steps. Both classes now take Raft timing × 10, as the drain
-    test's repeat does; [testing.md](../../tessera/docs/testing.md) says how a case near the budget
+    test's repeat does; `tessera/docs/testing.md` says how a case near the budget
     is found.
   - *Found while reading: two of 0a's ledger cases have no case.* §7.3's 'Leaders that do not stay'
     (L2521 to L2526) and 'A delayed anchor' (L2528 to L2533), items 55 and 56 of TM4's list, were
@@ -5990,10 +5990,10 @@ The node loops, `TesseraChannelLink` among them, do not use it yet: that is slic
 
 §7.8 leaves machine trust out of its model (L2813: it is assumed, and said to be). The branch adds a
 model of its own,
-[tessera_trust_model.rs](../../crates/mt-conformance/tests/tessera_trust_model.rs), written from
+`crates/mt-conformance/tests/tessera_trust_model.rs`, written from
 §6.5.3 and §6.5.4 alone and apart from the port (T27), because the floor, enrollment and key
 rotation have interleavings that §7.10's cases visit one at a time.
-[checker.md](../../tessera/docs/checker.md) says what it checks.
+`tessera/docs/checker.md` says what it checks.
 
 Within its bounds the rules as written keep every property checked but one: three credentials of a
 machine can stand at once, not the two of L1590 and L1946. Three is the most only if an early
@@ -6059,7 +6059,7 @@ make a deployment's keys, and the processes' use of both, come next.
 
 The issuer exists as a program from here on: a trust root on a machine of its own, an identity
 authority that holds the issuer's key, and machines whose first credential an operator carries to
-them. [deploying.md](../../tessera/docs/deploying.md) has the steps.
+them. `tessera/docs/deploying.md` has the steps.
 
 - **A class of its own for the authority with keys.** `TesseraIssuingAuthority` inherits every act
   of `TesseraAuthority` and answers five things otherwise: its suite, its credential, the name of
@@ -6086,7 +6086,7 @@ them. [deploying.md](../../tessera/docs/deploying.md) has the steps.
 ## Implementation notes of slice 7d, second part (every process speaks over channels; TM7; 2026-12-24)
 
 The voters' wire, the authority's, the callers' and the journal's run on slice 7c's carrier, and the
-processes use the keys and credentials of slice 7e. [deploying.md](../../tessera/docs/deploying.md)
+processes use the keys and credentials of slice 7e. `tessera/docs/deploying.md`
 has the operator's side.
 
 - **No unprotected way in.** Every connection of every loop and client is a `TesseraChannelLink`,
@@ -6394,7 +6394,7 @@ listener was opened on another address yet, and no second machine was used.
 - **The relay** (`crates/manytalk/tests/tessera_harness/relay.rs`) stands between every two
   processes of a run and holds no key. It counts, records, delays, throttles, stalls, cuts, repeats,
   exchanges and alters, by the outside of the carrier's records. The cases are `tessera_relay.rs`'s
-  ([testing.md](../../tessera/docs/testing.md), "A relay in the path"), and they hold.
+  (`tessera/docs/testing.md`, "A relay in the path"), and they hold.
   `tessera_nodes.rs` and it share one harness (`tessera_harness`).
 
 **What the relay found.** Two rules were missing, neither of which lets anything false be said. Each
@@ -6436,7 +6436,7 @@ M2-11, M2-12 and part 4):
 - *The same program on each machine*, built there from one commit, its image too; the manifest
   identities compared (M3-12).
 - *The operator's steps apart*: each machine makes its keys itself, and only public files and each
-  machine's own enrollment secret are carried, as [deploying.md](../../tessera/docs/deploying.md)
+  machine's own enrollment secret are carried, as `tessera/docs/deploying.md`
   has it. The harness here copies directories instead.
 - *Starting, stopping and killing by exact process id*, the id written by the process that started
   it, and a deadline on the machine itself, so that nothing goes on when the program loses its way
@@ -6765,7 +6765,7 @@ edition and the second peer, and nothing of the port, as in slice 7d.
 
 §6.5.3, §6.5.4, §7.10; edition 17, R9.4 to R9.6. The tenth draft decided what slice 7k's model had
 left open. Where
-[tessera_trust_model.rs](../../crates/mt-conformance/tests/tessera_trust_model.rs) had readings it
+`crates/mt-conformance/tests/tessera_trust_model.rs` had readings it
 now has the rules, each with a variant that breaks it. Its header maps the variants L3216 to L3225
 to their tests; L3217 is `TesseraConnectionsTest`'s and `tessera_gate.rs`'s.
 
@@ -6792,7 +6792,7 @@ asks for. Everything here ran on loopback of one machine. No other machine was
 spoken to and no other address opened: the administrator has agreed to neither yet.
 
 **The program** is `tessera/tools/machines_run.py`, and what it knows of machines is `machines.py`
-beside it ([testing.md](../../tessera/docs/testing.md), "On several machines").
+beside it (`tessera/docs/testing.md`, "On several machines").
 
 - **One line for each act.** Whatever is asked of a machine is one line of its shell. For a machine
   reached by `ssh` that line is the command `ssh` carries; for one called `here` the same line goes to
@@ -6819,7 +6819,7 @@ beside it ([testing.md](../../tessera/docs/testing.md), "On several machines").
   line may be. The second peer takes `--address`, 127.0.0.1 without it; nothing else of it changed.
 
 **M3-12 compares more than the case asks for.** A home's manifest identity is the digest of the
-deployment's name (`TesseraNodeMain configurationFromFacts:…`; [profile.md](../../tessera/docs/profile.md),
+deployment's name (`TesseraNodeMain configurationFromFacts:…`; `tessera/docs/profile.md`,
 difference 19). Machines that run different code would therefore agree in it. So the run compares what
 `manytalk inspect` says of each image too, in which the hash of the sources stands. Whether anything
 keeps nodes of different sources apart when they meet was not tried.
@@ -6996,7 +6996,7 @@ show them cite the text now.
 ## Implementation notes of slice 7r, what the first runs between machines found (TM7; 2026-12-25)
 
 The nine unattended runs of `machines_run.py` were played between three machines, two under macOS and
-one under Linux, some 16 ms apart at most ([testing.md](../../tessera/docs/testing.md), "On several
+one under Linux, some 16 ms apart at most (`tessera/docs/testing.md`, "On several
 machines"). Eight went as written. The ninth lost one opening of 84, and that was a fault of the hood.
 
 - **A waiting connect reached no machine farther off than 25 ms** (F row H4; `mt_net`'s
@@ -7040,7 +7040,7 @@ machines"). Eight went as written. The ninth lost one opening of 84, and that wa
 
 ## Implementation notes of slice 7r, the model of machine trust (TM7; 2026-12-25)
 
-§6.5.3, §7.10. [tessera_trust_model.rs](../../crates/mt-conformance/tests/tessera_trust_model.rs)
+§6.5.3, §7.10. `crates/mt-conformance/tests/tessera_trust_model.rs`
 follows the eleventh draft, again from the text alone (T27). What slice 7o's model had left open, a
 revocation that waits for a machine without its new secret, is a rule now, with a property of its own:
 what forces the floor up is held up for an opening deadline at most (L1845, L3084).
@@ -7088,7 +7088,7 @@ Main's 811aee640 holds the revision of the Foundation that 0.10.0 brings. What i
   Before, a literal in a home's field was an object of the home, an `Array` with an OID; now it is a
   value. R2 knows the tuple alone, which comes back as a read-only `Array`, so a field would not have held
   what was stored into it. By the rule of T6 the port's edition has a kind of its own for it, 64 (**T74**;
-  [edition.md](../../tessera/docs/edition.md), section 7). A request's argument, a result and an
+  `tessera/docs/edition.md`, section 7). A request's argument, a result and an
   instruction cross in the same way: a literal arrives as the literal, an `Array` as a tuple. The vectors
   of edition 17 are tuples, so the tests write them with braces. No code of the extension stored into a
   literal or asked for its class.
@@ -7107,7 +7107,7 @@ Main's 811aee640 holds the revision of the Foundation that 0.10.0 brings. What i
 ## Implementation notes of slice 7z, TM7's close-out (2026-12-25)
 
 - **The profile's version 6 is published**, with the edition MT-3 and the trust layer's half of Phase 0b in
-  [conformance-0b.md](../../tessera/docs/conformance-0b.md). The administrator waived §7.10's requirement of a
+  `tessera/docs/conformance-0b.md`. The administrator waived §7.10's requirement of a
   second implementation, since none is known (**T72**): the two peers of the gate are the port and a test
   peer written apart, and the transcripts of their run are not published.
 - **The last three runs between machines** took a Windows machine in the Linux machine's place (**T73**).

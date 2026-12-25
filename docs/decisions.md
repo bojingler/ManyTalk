@@ -245,7 +245,7 @@ word.
 
 ## TESSERA's decisions, T1 onward
 
-[TESSERA](../tessera/README.md) was developed on a branch of its own from 2026-11-24, with a series of
+TESSERA (`tessera/`) was developed on a branch of its own from 2026-11-24, with a series of
 decisions of its own that its records, code comments and tests cite by T-number. They are here as they
 were written, ordered by number; the third column names the record that carries each. Most are the
 administrator's answers. What the TESSERA session decided within an accepted record says so. Times with an
@@ -332,6 +332,9 @@ administrator's answers. What the TESSERA session decided within an accepted rec
 | T77 | **Weak structures refuse a stand-in**, as they refuse a value (D47); a compiled super send tests no receiver; a stand-in answers `mustBeBoolean` itself. Main agreed on 2026-12-25. Decided by the TESSERA session. | ADR-T01, notes of the review; ADR-023 A.3; ADR-036 |
 | T78 | **A deep copy begins with a walk that asks nothing about stand-ins**, and gives way to the one that does where it meets one: a program without remote objects pays nothing a referent (main's request). Decided by the TESSERA session. (2026-12-25) | ADR-T01, notes of the review |
 | T79 | **A voter has its leases on one storage** (the review before the merge, second round). A store draws an identity when it is begun; the authority binds the voter to it with the first grant and refuses any other, so that no voter comes back with an empty disk (§2.1, L901). Its place stays empty until a change of the group's members is supported. Decided by the TESSERA session. (2026-12-25) | ADR-T01, notes of the review; `tessera/docs/deploying.md` |
+| T80 | **0.10.0 goes out without TESSERA first, then TESSERA is merged into main.** The administrator: "I confirm 0.10.0 without TESSERA first, then the merge." The merge itself still needs their yes. (2026-12-26 00:16) | docs/roadmap.md |
+| T81 | **The branch's history goes into main unchanged**, with the 277 commits of 2026-11-25 to 12-06 that carry a "Claude-Session" line. The administrator, same message: "We will then keep the history." (2026-12-26 00:16) | none |
+| T82 | **TESSERA is not in the release archive before the merge.** The administrator: "No, TESSERA shall not yet ship in the release archive before the merge." So 0.10.0's archive has none of it. Read by the TESSERA session as: the merged tree builds its archive without `tessera/` too, until the administrator says that a release ships it. (2026-12-26 00:30) | CHANGELOG.md |
 
 ## The decision queue (all decided)
 

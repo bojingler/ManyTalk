@@ -10,17 +10,18 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
 ### TESSERA: remote objects
 
 - **Persistent objects that live in one place and are used from many: TESSERA**
-  ([tessera/README.md](tessera/README.md); the [specification](spec/TESSERA_foundation_specification.md),
+  (`tessera/README.md`; the [specification](spec/TESSERA_foundation_specification.md),
   version 1.6). Objects are grouped into homes. Each home has one serial history, which a replicated log
   keeps on three machines. A request runs at most once under its key, whatever is lost or tried again, and
   an answer says honestly what is known. Phases 0a to 0c are claimed in three
-  [conformance reports](tessera/docs/conformance-0b.md), under a [profile](tessera/docs/profile.md) that
+  conformance reports (`tessera/docs/conformance-0b.md`), under a profile (`tessera/docs/profile.md`) that
   states every difference from the specification. Machines prove who they are, and everything between them
   goes over TLS 1.3 with keys that stand up to quantum computers.
 - **It is an application project in this repository**, `tessera/`, built over the kernel with `--project`.
-  A kernel image holds none of its classes. Its own [changelog](tessera/CHANGELOG.md) tells how it came
-  about, its [roadmap](tessera/ROADMAP.md) what is left, and its pages for developers begin with the
-  [guide](tessera/docs/guide.md). A Claude Code plugin of its own, `tessera`, stands beside `manytalk`.
+  A kernel image holds none of its classes, and the release archive does not hold the project yet: it is
+  in the repository. Its own changelog (`tessera/CHANGELOG.md`) tells how it came about, its roadmap
+  (`tessera/ROADMAP.md`) what is left, and its pages for developers begin with the guide
+  (`tessera/docs/guide.md`). A Claude Code plugin of its own, `tessera`, stands beside `manytalk`.
 
 What it needed under the hood is part of ManyTalk (the design record
 [ADR-T01](docs/adr/ADR-T01-tessera-remote-objects.md), whose table F names each item):

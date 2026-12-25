@@ -1026,7 +1026,7 @@ one grant.
 closes the connection until `NetSocket >> secureAs:` has given it TLS 1.3, whatever the image's code
 does. TLS does not say who the other end is ([SECURITY.md](../SECURITY.md)); TESSERA proves that over
 the connection. The nodes of a TESSERA group on three machines are in
-[deploying.md](../tessera/docs/deploying.md).
+`tessera/docs/deploying.md`.
 
 The system's firewall may ask when a process first listens on a network address. ManyTalk changes no
 setting of it.
