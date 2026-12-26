@@ -116,8 +116,11 @@ Each round starts on the administrator's word. Since D167 the JIT's slices run i
 (D241), and what is left is the full §34.4 baseline (D207), a night of a quiet machine, and both release
 gates.
 
-**Soon after 0.10.0**, in a small release or with 0.11: the registration of a range asks whether a living child still
-holds the object under its default allocation lease, and answers `BorrowConflict` (§4.21.5; a known limit of 0.10.0).
+**Soon after 0.10.0**, in a small release or with 0.11, two repairs for known limits of 0.10.0:
+- the registration of a range asks whether a living child still holds the object under its default allocation lease,
+  and answers `BorrowConflict` (§4.21.5);
+- the registrations that take an Array ask for the right to read it, copy it once and use the copy alone (§4.13.2,
+  §4.13.3).
 
 **0.11** takes up what 0.10.0 leaves:
 - a part of a shared storage that can be lent, first of all (§4.14.1, D247), with the waiting order for each slot
