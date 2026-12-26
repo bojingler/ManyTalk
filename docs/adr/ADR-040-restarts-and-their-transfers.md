@@ -503,7 +503,7 @@ same for completions, whose machinery this is.
 ## Questions on the text, and how they were settled
 
 The readings below are what is built. The administrator approved the wording for 1 to 3, 5, 6 and 8 on
-2026-12-25, and the text says it now. The seventh is still a question of the text.
+2026-12-25, and the text says it now. The seventh was decided on 2026-12-26, for 0.11.
 
 1. **§5.5.5, a default action that returns after a non-resumable exception was forwarded.** The text
    gives the `outer` expression that value "for a resumable exception" and is silent on the other
@@ -542,6 +542,7 @@ The readings below are what is built. The administrator approved the wording for
    asks the handlers between the first signal point and that `on:do:`, which the first search has
    passed. The text does not decide it. *Settled for 0.10.0:* unchanged. R2 pins today's behaviour
    with a test whose comment says that it is no rule of the text.
+   *Decided for 0.11* (D249): the ANSI rule; the handlers in between are not asked.
 8. **§18.5, the receiver of a carried block that is itself a block of the scope.** The table has the
    receiver "extracted as an argument is", and the second rule below it counts a receiver that is a
    block with what can be exported; the last rule names only "the blocks that its bindings hold".

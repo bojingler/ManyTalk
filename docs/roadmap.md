@@ -117,6 +117,11 @@ Each round starts on the administrator's word. Since D167 the JIT's slices run i
 gates.
 
 **0.11** takes up what 0.10.0 leaves:
+- a part of a shared storage that can be lent, first of all (§4.14.1, D247), with the waiting order for each slot
+  and the waiting accesses of the ten cases below;
+- the other answers of 2026-12-26: footprint descriptors that name what they cover and hold nothing of it, for a
+  failure summary (D248); no handler in between for an error inside a handler's block (D249); parts of a graph that
+  children built (D250); finalizers as an optional facility (D252);
 - `TransactionFailure` for an exception that left a transaction and that nobody handles (D228);
 - the ten cases that D221 puts off, the known deviations of stage 10 among them;
 - an evaluation, in the workspace or over MCP, that waits at its error on request until somebody chooses how it goes
@@ -125,10 +130,9 @@ gates.
 - a wait for the next settled child of a task scope, which takes the first result whichever child has it (§10.3, D246);
 - a failed assertion in a child counted as a failure of the test, a real error beside it as an error (D245), and results
   that name the child and its error;
-- the consolidation of the specification into its nine layers, with its one renumbering (D227);
-- a sentence of §10.8 that can be read in two ways: a handler outside a failing scope fails in its own block, one
-  of its cleanup blocks chooses a restart outside, and a further one leaves with `^`. The runtime completes the
-  restart and drops the `^`; no failure is lost either way;
+- the consolidation of the specification into its nine layers, with its one renumbering (D227, D253);
+- a `^` in a cleanup of a scope that is failing, which never overrides the handler or the restart that is leaving it
+  (§10.8, D251): the runtime drops it in one of the two cases, and the other is repaired;
 - a faster multiplication of large Integers, quadratic today, which also shortens the time in which one
   product holds its worker;
 - for the readings: nested blocks whose answer plans do not apply walk the frames again for each plan,
@@ -503,15 +507,7 @@ Each is recorded in the documents for the stream that next works there:
 
 ## Open questions for the administrator
 
-Four on the Foundation, none of which 0.10.0 waits for; until they are decided, what is built stays:
-- **Which handlers an error inside a handler block reaches** (§5.5.5): in ManyTalk also those between the
-  handler and the signal, by the ANSI rule not.
-- **Subregions over objects that children built**, once the children's leases have been returned
-  (§4.13.2): refused today.
-- **Footprint descriptors of ranges, subregions and shared storage in an offer's summary** (§19.12.3):
-  withheld today; the cure changes a layout.
-- **Lending a part of a shared storage** (§4.14.2 speaks of it, and no protocol does it): it belongs with
-  the waiting accesses (§4.14.5).
+None on the Foundation: the four that stood here are decided (D247 to D250) and come with 0.11.
 - **The decision queue:** no question in it is open. Its thirteen items are decided
   ([decisions.md](decisions.md), "The decision queue").
 
