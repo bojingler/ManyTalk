@@ -630,6 +630,12 @@ The failure export reads what the execution that fails sees (§19.2; ADR-019 L.3
   the process's mode built over `Process.attempt` (`rt_shared_slot`, `rt_shared_bytes`, which
   answer the mode's refusal as the mode gave it), and owner-only storage plainly. An exception
   living in region 0 is thus read through the attempt's mode.
+- **What the process may read.** Trusted reads meet no barrier, so the encoder asks for the authority of the
+  encoding process first (`Encoder::readable`): for every cause, for the list of a structured failure's
+  children, and for every object that a projection opens. A cause that may not be read ends the chain with
+  `TRUNCATED`, an object is marked unreadable. The exception itself is asked for by `FailureDescription of:`
+  alone. A candidate that meets an earlier position's grant there gives up and runs again at its turn
+  (ADR-020 J.3, F.6; `WitnessLog::give_up`), since an export cannot park.
 - **Which view.** The abort boundary exports before the rollback with the attempt's record in
   place, and a `FailureDescription of:` inside an attempt runs in it, so both read in the attempt's
   view: its own redo first, every other read a read-set entry, an extension past `rv` revalidating

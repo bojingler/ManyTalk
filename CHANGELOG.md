@@ -541,6 +541,20 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
 
 ### Fixed
 
+- **A failure's description no longer tells of a cause that the describing process may not read** (§19.11.5;
+  ADR-011's amendment; 0.9.3 and before too). While a child has an exception on loan, `theirs messageText` is
+  `AccessSuspended` for the owner and `FailureDescription of: theirs` is refused. Yet with `own cause: theirs`
+  the description of `own` had the text and the class of `theirs`, and so had the outcome of a task and what
+  leaves a transaction. The causes now end before such an exception, and `isTruncated` answers true. **What
+  changes for a program:** a child that gives a borrow back before it fails has no cause from there in its
+  outcome. Give it back afterwards, or leave that to the end of the child.
+- **`failures` of a structured failure holds what a program has put there** (`instVarNamed:put:`, or a method of
+  a subclass): a list that the process may not read no longer leaves a transaction with the failure, and
+  something that is no Array no longer ends the run with a fatal interpreter error. Both are left out, and
+  `isTruncated` answers true. 0.9.3 has neither: it did not describe the children there.
+- **What an invocation of a parallel collection in a transaction describes does not depend on how fast it is**
+  (ADR-020 J.3; 0.9.3 and before too). An object in a `#projection` field that an earlier invocation has
+  borrowed was described as unreadable if that one was still at work. The later one now waits for its turn.
 - **A transaction no longer commits when a cleanup block sends `return:` to the exception whose handler has
   entered it, while an error leaves it** (§18.4; ADR-003's amendment of slice NF1). `[ Error signal ] on:
   Error do: [ :e | Transaction atomic: [ cell at: 1 put: #tentative. [ ZeroDivide signal ] ensure: [ e

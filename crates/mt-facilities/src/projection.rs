@@ -114,6 +114,7 @@
 
 use std::collections::HashMap;
 
+use mt_authority::tm::Conflict;
 use mt_authority::{Access, AccessFault};
 use mt_core::layout::{
     association_object, class_object, export_projection as ep, projected_description as pd,
@@ -760,14 +761,19 @@ impl Encoder<'_> {
         self.frozen_array(interp, heap, process, pins, &encoded)
     }
 
-    /// Whether the failing execution may read `object` (§19.11.5): the producer's authority. No
+    /// Whether the failing execution may read `object`, one that it describes, a cause, or the list
+    /// of a failure's children (§19.11.5): the producer's authority. No
     /// read of a location, so nothing joins an attempt's read set here: authority is not snapshot
     /// data (§16.7.2), and an object a grant coordinates or suspends for the producer reads as
     /// unreadable rather than waiting (ADR-019 F.3, I.1). Authority that came back during the
     /// attempt and that no consistent view of it can take (§3.4.1; ADR-019 C.2) marks the export a
     /// retry, as a read that cannot be made consistent does, never an unreadable object; an export
     /// that met a conflict before asks for nothing more.
-    fn readable(
+    ///
+    /// A candidate that meets the grant of an earlier position may not learn of it (ADR-020 J.3), and
+    /// an export cannot wait. The candidate gives its speculation up, as for an exhausted witness
+    /// (F.6): it waits for its turn, and describes the failure when it has run again as the head.
+    pub(crate) fn readable(
         &mut self,
         interp: &Interpreter,
         heap: &Heap,
@@ -787,6 +793,13 @@ impl Encoder<'_> {
             Ok(_) => true,
             Err(AccessFault::Conflict(conflict)) => {
                 self.conflicted(conflict);
+                false
+            }
+            Err(AccessFault::Turn) => {
+                if let Some(attempt) = process.attempt.as_deref_mut() {
+                    attempt.witness.give_up();
+                }
+                self.conflicted(Conflict::Exhausted);
                 false
             }
             Err(_) => false,
