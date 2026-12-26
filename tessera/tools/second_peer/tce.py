@@ -1,16 +1,20 @@
-"""`TCE-1`, the canonical encoding of edition 17 (R1): an encoder and a strict decoder.
+"""`TCE-1`, the canonical encoding of edition 18 (R1): an encoder and a strict decoder.
 
 A value is an int, a bytes, a list, a dict with unsigned integers as keys, True, False or None.
 """
+
+import sys
 
 
 class Malformed(Exception):
     """Bytes that are not the one encoding of a value, or a value that `TCE-1` does not hold."""
 
 
-# TCE-1 sets no limit on nesting. No record of R9 nests deeper than five, and a decoder that follows
-# a hostile nest to its end runs out of stack, so this one stops here.
-DEEPEST = 64
+# R1's two bounds: how deep arrays and maps stand in each other, the outermost at 1, and how many
+# bytes a bignum's byte string holds. Both directions of this file recurse once a level, in Python.
+DEEPEST = 4096
+WIDEST = 512
+sys.setrecursionlimit(max(sys.getrecursionlimit(), 4 * DEEPEST + 1000))
 
 _FALSE, _TRUE, _NULL = 0xF4, 0xF5, 0xF6
 
@@ -29,11 +33,13 @@ def _integer(value: int) -> bytes:
     if number < 1 << 64:
         return _head(major, number)
     digits = number.to_bytes((number.bit_length() + 7) // 8, "big")
+    if len(digits) > WIDEST:
+        raise Malformed("a bignum longer than R1 allows")
     return bytes([0xC2 + major]) + _head(2, len(digits)) + digits
 
 
-def encode(value) -> bytes:
-    """The canonical encoding of `value`."""
+def encode(value, depth: int = 1) -> bytes:
+    """The canonical encoding of `value`, which stands at `depth` if it is an array or a map."""
     if value is None:
         return bytes([_NULL])
     if value is True:
@@ -44,12 +50,14 @@ def encode(value) -> bytes:
         return _integer(value)
     if isinstance(value, (bytes, bytearray)):
         return _head(2, len(value)) + bytes(value)
+    if isinstance(value, (list, tuple, dict)) and depth > DEEPEST:
+        raise Malformed("nested too deep")
     if isinstance(value, (list, tuple)):
-        return _head(4, len(value)) + b"".join(encode(item) for item in value)
+        return _head(4, len(value)) + b"".join([encode(item, depth + 1) for item in value])
     if isinstance(value, dict):
         if not all(type(key) is int and key >= 0 for key in value):
             raise Malformed("a map's keys are unsigned integers")
-        pairs = (encode(key) + encode(value[key]) for key in sorted(value))
+        pairs = [encode(key) + encode(value[key], depth + 1) for key in sorted(value)]
         return _head(5, len(value)) + b"".join(pairs)
     raise Malformed(f"TCE-1 has no {type(value).__name__}")
 
@@ -80,9 +88,10 @@ class _Reader:
         return major, info, number
 
     def value(self, depth: int):
-        if depth > DEEPEST:
-            raise Malformed("nested too deep")
+        """The next value, which stands at `depth` if it is an array or a map."""
         major, info, number = self.head()
+        if major in (4, 5) and depth > DEEPEST:
+            raise Malformed("nested too deep")
         if major == 0:
             return number
         if major == 1:
@@ -118,6 +127,8 @@ class _Reader:
         major, _, length = self.head()
         if major != 2:
             raise Malformed("a bignum that is no byte string")
+        if length > WIDEST:
+            raise Malformed("a bignum longer than R1 allows")
         digits = self.take(length)
         if len(digits) <= 8 or digits[0] == 0:
             raise Malformed("a bignum that a head holds, or with a leading zero")
@@ -128,7 +139,7 @@ class _Reader:
 def decode(data: bytes):
     """The value that `data` encodes. Raises `Malformed` for anything but its one encoding."""
     reader = _Reader(bytes(data))
-    value = reader.value(0)
+    value = reader.value(1)
     if reader.at != len(reader.data):
         raise Malformed("bytes after the value")
     return value

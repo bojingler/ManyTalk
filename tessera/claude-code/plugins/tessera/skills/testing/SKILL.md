@@ -221,24 +221,24 @@ ShopGroupTest >> testARetryAfterTheLeaderCrashedSellsOnce [
   floor past those identities (`answerRecords` gives them): refused answers are dropped and asked
   again (`#answerDropped`), and an attempt that staged a member under one ends
   `UnstagedDependency`.
-- **Requests and rounds** (§2.3; §7.2 L2292–L2295): `requesterRecords` gives each request's named
+- **Requests and rounds** (§2.3; §7.2 L2296–L2299): `requesterRecords` gives each request's named
   and left attempts (by key digest, as `placeHolds` names a hold's attempt), when it was sent and
   answered, and what was still awaited after the answer. Scale the stager's queue
   (`withQueueOf:groupsOf:`) and `k` (`withObservationOids:`) and report both;
   `{ #holdObservations. home }` holds the requests to a home until `#releaseObservations`. Refill
   freed positions one per reply, never into a full queue. `TesseraObservationRoundsTest` is the
   example.
-- **The fetch window** (§1.2 rule 6; §7.2 L2296): up to 16 fetches of a staging on their way at
+- **The fetch window** (§1.2 rule 6; §7.2 L2300): up to 16 fetches of a staging on their way at
   once (`fetchWindow`, not scaled), their limits shares of what the bound has left; `fetchLog` gives
   the limits and the arrivals (a probe's limit is zero). `{ #holdFetchesOf. oid }` holds a root's
   fetches until `#releaseFetchesOf`, and `publishBlob:` makes a root too large for a share.
   `TesseraFetchWindowTest` is the example.
-- **More than a request holds** (§7.2 L2302): 60 objects of B behind one of a third home, B's
+- **More than a request holds** (§7.2 L2306): 60 objects of B behind one of a third home, B's
   replica on the stager's machine cut off before B publishes them, `k` scaled to 40
   (`withObservationOids:`; at 478 the case passes the step budget) and the profile's deadline;
   an attempt named in part shows a named count below what it awaits in `requesterRecords`.
   `TesseraMoreThanARequestTest` is the example.
-- **Further waits, a chain behind a lagging replica** (§7.2 L2297 to L2299, L2301, L2304):
+- **Further waits, a chain behind a lagging replica** (§7.2 L2301 to L2303, L2305, L2308):
   `TesseraLaggingReplicaCase` cuts B's replica on the stager's machine off
   (`cutOffTheStagersSupplier`) and publishes at B and a third home C
   (`publishAtB:with:reading:token:`, `publishAtC:with:reading:token:`); the cases with a collected
@@ -247,14 +247,14 @@ ShopGroupTest >> testARetryAfterTheLeaderCrashedSellsOnce [
   only while its turn does not wait for its proposal (`waitsForProposal:`), or the question and the
   run wait for each other. `TesseraFurtherWaitTest` and `TesseraChainBehindALaggingReplicaTest` are
   the examples.
-- **The cache** (§1.2 rule 8; §7.2 L2211, L2212, L2237, L2258, L2313): off unless a configuration
+- **The cache** (§1.2 rule 8; §7.2 L2215, L2216, L2241, L2262, L2317): off unless a configuration
   gives it room (`withCacheBytes:`; 3 MiB at the gate staging scale). The leader answers
   `cacheReport` (`{ entries. bytes. hits. kept. evicted. dropped }`) and `evictCache`, asked only
   while its turn does not wait for its proposal; `placeHolds` ends with each hold's count toward
   the bound. A case that needs a failed probe lets two deadlines pass after the last answered
   one. `TesseraCacheTest` is the example.
 - **Strict queries with declared dependencies** (§2.3, 'Queries that read across homes'; §6.2;
-  §7.2 L2314–L2318, L2331–L2343): deliver a QUERY built with `declared` as `#query:`; its
+  §7.2 L2318–L2322, L2335–L2347): deliver a QUERY built with `declared` as `#query:`; its
   arguments' stand-ins arrive as qualified references, so reach another home's object through a
   field of the root (`TesseraShopFixture keep:`). Count `readsAt:` and `noOpsAt:` in the
   committed log. For joined deliveries, hold a second dependency at a third home
@@ -268,7 +268,7 @@ ShopGroupTest >> testARetryAfterTheLeaderCrashedSellsOnce [
   1,000 bytes; `recipientMode` `#idempotent` or `#nonIdempotent`). Faults: `{ #journal.
   #unavailable }`, `#available`, `#loseReply`, `#ambiguous`, the same for `#recipient`, and
   `{ #recipient. #crashBetweenSeenAndCreate }`; `reconcile: effectId as: #resolve` or `#another`
-  takes the operator's part, `forget: effectId` makes the journal lose an item (§6.4.1 L1620).
+  takes the operator's part, `forget: effectId` makes the journal lose an item (§6.4.1 L1623).
   Read `journalRecordOf:`, `ordersOf:`, `statesAt:` and `codesOfControls` (1 Registered, 2
   Dispatching, 3 Resolved, 4 UnresolvedDelivery, 5 compacted). A fault fires at the world's next
   run, so `runFor:` after it. `TesseraDispatchTest`, `TesseraUnresolvedDeliveryTest` and

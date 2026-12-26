@@ -236,7 +236,7 @@ def _other_machine(end: str):
 
 for _name, _change, _at_responder in (
     ("suite", _replaced(suite=2), "context-suite"),
-    ("profile", _replaced(profile=b"MT-P0-1-v5"), "context-profile"),
+    ("profile", _replaced(profile=b"MT-P0-1-v6"), "context-profile"),
     ("lineage", lambda play, c: dataclasses.replace(c, lineage=c.lineage + 1), "context-lineage"),
     ("deployment", _replaced(deployment=b"another"), "context-lineage"),
     ("initiator", _other_machine("initiator"), "credential"),
@@ -322,6 +322,11 @@ _variant(
 _variant(
     "length-at-bound", EVERYWHERE, "deadline", "a length at the bound, and nothing after it",
     first_bytes=_prefix(OPENING_BOUND),
+)
+_variant(
+    "deep-nesting", EVERYWHERE, "shape",
+    "a message of the opening bound that is arrays in each other, deeper than R1 allows",
+    first_bytes=_prefix(OPENING_BOUND, b"\x81" * (OPENING_BOUND - 1) + b"\x80"),
 )
 _variant(
     "silent", EVERYWHERE, "deadline", "the handshake, and nothing after it",

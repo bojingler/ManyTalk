@@ -348,7 +348,7 @@ TesseraTrustSetupTest >> testRotatingWithTrueKeys [
 
 { #category : #tests }
 TesseraTrustSetupTest >> testTheOperatorStatesTheSessionRate [
-	"§1.5 L821 (TM7's slice 7o): the deployment states its session rate at the authority's machine, whose process does not run; the authority that starts there next keeps it, and until it is stated the profile's stands."
+	"§1.5 L824 (TM7's slice 7o): the deployment states its session rate at the authority's machine, whose process does not run; the authority that starts there next keeps it, and until it is stated the profile's stands."
 	self beginAuthority.
 	self assert: self authorityAgain sessionRate equals: TesseraProfile sessionRate.
 	self assert: ((self on: authority) sessionRate: 20) equals: 'at most 20 sessions a minute to one caller'.

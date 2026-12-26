@@ -1,4 +1,4 @@
-"I build the records of TESSERA edition 17, R6 to R8, as the structures TesseraTce encodes, class side only and pure: the request key (KEY, 10), the binding (BIND, 11) with its operation — a send [1, selector] or a block [2, block] — and its declared dependencies in ascending order of their references' canonical bytes, the strict query (QUERY, 12) and the preimage of its query key (SKEY, 13); the result (RES, 20), the recorded rejection (REJ, 21) with a constructor for each reason of R7, the receipt (RCPT, 22); the compared part of a completion (CMP, 30), the observation (OBS, 31) of a key's status or of a strict read, the self-contained outbox item (OBX, 32) and the journal registration (JREG, 33), with the transition identity they carry; and the transition charge of R5.5. A status observation's answers are R8's 0 to 7: the answer names the status alone, RetiredRequest's 4 whatever its disposition, which the key's retirement evidence gives (TESSERA v1.6 L920; slice 5o withdrew the port's own answers 8 and 9 of decision T40, which carried it). Arguments and results are ManyTalk values, mapped by TesseraValues. A binding that R6 calls malformed — declarations out of order or repeated, a declaration of another kind, a binding past the profile's binding bound — is refused with TesseraEncodingError, whether it is built or decoded (bindingFromBytes:). A retry matches its key's binding when the bytes are the same (R6), so records are compared by their bytes; the value classes of the requests' side are built over me."
+"I build the records of TESSERA edition 18, R6 to R8, as the structures TesseraTce encodes, class side only and pure: the request key (KEY, 10), the binding (BIND, 11) with its operation — a send [1, selector] or a block [2, block] — and its declared dependencies in ascending order of their references' canonical bytes, the strict query (QUERY, 12) and the preimage of its query key (SKEY, 13); the result (RES, 20), the recorded rejection (REJ, 21) with a constructor for each reason of R7, the receipt (RCPT, 22); the compared part of a completion (CMP, 30), the observation (OBS, 31) of a key's status or of a strict read, the self-contained outbox item (OBX, 32) and the journal registration (JREG, 33), with the transition identity they carry; and the transition charge of R5.5. A status observation's answers are R8's 0 to 7: the answer names the status alone, RetiredRequest's 4 whatever its disposition, which the key's retirement evidence gives (TESSERA v1.6 L923; slice 5o withdrew the port's own answers 8 and 9 of decision T40, which carried it). Arguments and results are ManyTalk values, mapped by TesseraValues. A binding that R6 calls malformed — declarations out of order or repeated, a declaration of another kind, a binding past the profile's binding bound — is refused with TesseraEncodingError, whether it is built or decoded (bindingFromBytes:). A retry matches its key's binding when the bytes are the same (R6), so records are compared by their bytes; the value classes of the requests' side are built over me."
 Class {
 	#name : #TesseraRecords,
 	#superclass : #ValueObject,
@@ -15,7 +15,7 @@ TesseraRecords class >> applicationFailure: aValue [
 TesseraRecords class >> bindingFromBytes: aByteArray [
 	"The binding whose bytes these are, or TesseraEncodingError for a malformed one (R6)."
 	aByteArray size > TesseraProfile bindingBound ifTrue: [ ^ self refuse: 'a binding past the binding bound' ].
-	^ self checkBinding: (TesseraTce decode: aByteArray)
+	^ self checkBinding: (TesseraTce decodeHeld: aByteArray)
 ]
 
 { #category : #bindings }
@@ -238,9 +238,15 @@ TesseraRecords class >> rejection: aReason detail: aDetail [
 
 { #category : #results }
 TesseraRecords class >> result: aValue [
-	"RES (R7): schema 1, version 1, a value of kinds nil to 5, 7 and 8 (and the port's floats)."
+	"RES (R7): schema 1, version 1, a value of kinds nil to 5, 7 and 8 (and the port's floats). One that must be longer than the result bound is refused before it is encoded (TesseraLengthError)."
+	^ self result: aValue within: (TesseraByteBudget of: TesseraProfile resultBound)
+]
+
+{ #category : #results }
+TesseraRecords class >> result: aValue within: aBudget [
+	"The RES of aValue, which stands one deeper than its record, its bytes counted in aBudget."
 	| structure |
-	structure := TesseraValues structureOf: aValue.
+	structure := TesseraValues structureOf: aValue depth: TesseraTce heldDepth + 1 within: aBudget.
 	(self isResultValue: structure) ifFalse: [ ^ self refuse: 'a result holding a stored reference or a block' ].
 	^ { 20. 1. 1. structure }
 ]
@@ -253,7 +259,7 @@ TesseraRecords class >> sendOperation: aSymbol [
 
 { #category : #records }
 TesseraRecords class >> statusAnswer: aSymbol [
-	"The answer code of a status observation (R8): 0 Unrecorded to 7 SessionRetired with HadAdmissions. The answer names the status alone, and RetiredRequest is 4 whatever its disposition, which is the key's retirement evidence (TESSERA v1.6 L920; slice 5o withdrew the port's answers 8 and 9 of decision T40, which carried it)."
+	"The answer code of a status observation (R8): 0 Unrecorded to 7 SessionRetired with HadAdmissions. The answer names the status alone, and RetiredRequest is 4 whatever its disposition, which is the key's retirement evidence (TESSERA v1.6 L923; slice 5o withdrew the port's answers 8 and 9 of decision T40, which carried it)."
 	^ (#(#unrecorded #committed #rejected #closedSession #retiredRequest #sessionRetired #sessionRetiredNoAdmissions #sessionRetiredHadAdmissions) indexOf: aSymbol) - 1
 ]
 
@@ -323,7 +329,7 @@ TesseraRecords class >> classesSelector [
 
 { #category : #records }
 TesseraRecords class >> journalRegistrationOf: someOutboxItems [
-	"JREG (R8) of one key's complete association, from its OBX items alone (§6.4.1 L1602–L1606, §1.5: the self-contained item holds all of it; TM6's slice 6h): the key, binding, transition and receipt digest the items share, and their effects as [ordinal, effectId, instruction] in the order of their ordinals. someOutboxItems are the decoded OBX structures, [32, KEY, BIND, H(RCPT), transition, [ordinal, count, effectId], instruction]."
+	"JREG (R8) of one key's complete association, from its OBX items alone (§6.4.1 L1605–L1609, §1.5: the self-contained item holds all of it; TM6's slice 6h): the key, binding, transition and receipt digest the items share, and their effects as [ordinal, effectId, instruction] in the order of their ordinals. someOutboxItems are the decoded OBX structures, [32, KEY, BIND, H(RCPT), transition, [ordinal, count, effectId], instruction]."
 	| items first |
 	items := someOutboxItems asArray sorted: [ :a :b | ((a at: 6) at: 1) <= ((b at: 6) at: 1) ].
 	first := items first.

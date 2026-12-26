@@ -139,14 +139,14 @@ TesseraShopFixture >> shipAndFail: aLabel [
 
 { #category : #effects }
 TesseraShopFixture >> enqueueBlock [
-	"An instruction that is no value (edition 17 R8)."
+	"An instruction that is no value (edition 18 R8)."
 	TesseraOutbox enqueue: [ 1 ].
 	^ 0
 ]
 
 { #category : #effects }
 TesseraShopFixture >> enqueueMany: anInteger [
-	"More effects than the profile allows a request (P0-default-23: 16)."
+	"More effects than the profile allows a request (P0-default-24: 16)."
 	1 to: anInteger do: [ :i | TesseraOutbox enqueue: i ].
 	^ anInteger
 ]
@@ -283,7 +283,7 @@ TesseraShopFixture >> isPriceListImmutable [
 
 { #category : #'receipt cases' }
 TesseraShopFixture >> hold: aCount of: aSize thenPublishLittle: aLabel [
-	"§7.2, what the transition charge counts: aCount new objects of about aSize bytes held until the evaluation ends (up to the private-allocation bound, P0-default-23: 4 MiB and 10,000 objects) and then dropped, and one small object published."
+	"§7.2, what the transition charge counts: aCount new objects of about aSize bytes held until the evaluation ends (up to the private-allocation bound, P0-default-24: 4 MiB and 10,000 objects) and then dropped, and one small object published."
 	| held |
 	held := self priceListOf: aCount entriesOf: aSize.
 	{ aLabel } publishDeeplyImmutable.
@@ -409,7 +409,7 @@ TesseraShopFixture >> publishShelfHolding: anObject [
 
 { #category : #staging }
 TesseraShopFixture >> publishChainOf: aCount [
-	"TM5's slice 5d1: a deeply immutable chain of aCount shelves, published with the turn and answered as a live reference to the first — each labelled with its place from 1 and holding the next as its contents, the last none —, so that each child's OID is learned only from its parent (§7.2 L2244, a cold chain A → B → C)."
+	"TM5's slice 5d1: a deeply immutable chain of aCount shelves, published with the turn and answered as a live reference to the first — each labelled with its place from 1 and holding the next as its contents, the last none —, so that each child's OID is learned only from its parent (§7.2 L2248, a cold chain A → B → C)."
 	^ ((aCount to: 1 by: -1) inject: nil into: [ :inner :each | TesseraShelfFixture label: each contents: inner ]) publishDeeplyImmutable
 ]
 
@@ -423,14 +423,14 @@ TesseraShopFixture >> sumAlong: aShelf [
 
 { #category : #staging }
 TesseraShopFixture >> publishMarkedShelf [
-	"TM5's slice 5e4b (§7.2 L2287, 'The home's own state first'): one turn publishes a deeply immutable shelf and sets the flag this home's mutable root holds — the shelf kept in large — in the same commit; answers the shelf, a live reference."
+	"TM5's slice 5e4b (§7.2 L2291, 'The home's own state first'): one turn publishes a deeply immutable shelf and sets the flag this home's mutable root holds — the shelf kept in large — in the same commit; answers the shelf, a live reference."
 	large := (TesseraShelfFixture label: 'marked' contents: nil) publishDeeplyImmutable.
 	^ large
 ]
 
 { #category : #staging }
 TesseraShopFixture >> testIfMarked: anObject [
-	"TM5's slice 5e4b (§7.2 L2287): tests anObject's flag only if the flag this home's root holds is set (publishMarkedShelf), #notMarked where it is not, anObject then untested."
+	"TM5's slice 5e4b (§7.2 L2291): tests anObject's flag only if the flag this home's root holds is set (publishMarkedShelf), #notMarked where it is not, anObject then untested."
 	large isNil ifTrue: [ ^ #notMarked ].
 	^ anObject isDeeplyImmutable
 ]
@@ -443,7 +443,7 @@ TesseraShopFixture >> publishBlob: aSize [
 
 { #category : #staging }
 TesseraShopFixture >> publishLeaves: aCount [
-	"TM5's slice 5e5c: aCount small deeply immutable objects and a root that references them (§7.2 L2313), published with the turn and answered as a live reference to the root — a shelf whose contents are a new Array of aCount leaves, each a shelf labelled with its place from 1 and holding nothing: 2 + aCount objects."
+	"TM5's slice 5e5c: aCount small deeply immutable objects and a root that references them (§7.2 L2317), published with the turn and answered as a live reference to the root — a shelf whose contents are a new Array of aCount leaves, each a shelf labelled with its place from 1 and holding nothing: 2 + aCount objects."
 	| leaves |
 	leaves := Array new: aCount.
 	1 to: aCount do: [ :i | leaves at: i put: (TesseraShelfFixture label: i contents: nil) ].
@@ -452,26 +452,26 @@ TesseraShopFixture >> publishLeaves: aCount [
 
 { #category : #staging }
 TesseraShopFixture >> publishHolderOf: aShelf [
-	"TM5's slice 5e5c: a deeply immutable object of this home that holds references to every entry of aShelf, an object of another home this turn declares for reading (§7.2 L2313) — a shelf labelled 'holder' whose contents are a new Array of them —, published with the turn and answered as a live reference; each entry is held as its object's stored reference and takes its flag from what was staged (TESSERA §1.1.3, §1.1.4)."
+	"TM5's slice 5e5c: a deeply immutable object of this home that holds references to every entry of aShelf, an object of another home this turn declares for reading (§7.2 L2317) — a shelf labelled 'holder' whose contents are a new Array of them —, published with the turn and answered as a live reference; each entry is held as its object's stored reference and takes its flag from what was staged (TESSERA §1.1.3, §1.1.4)."
 	^ (TesseraShelfFixture label: 'holder' contents: (Array withAll: aShelf contents)) publishDeeplyImmutable
 ]
 
 { #category : #staging }
 TesseraShopFixture >> publishLink: aLabel holding: anObject [
-	"TM5's slice 5e6: a deeply immutable shelf labelled aLabel whose contents are anObject — nil, or an object of another home this turn declares for reading —, published with the turn and answered as a live reference: a link of a chain that alternates between two homes (§7.2 L2312, 'A chain behind a lagging replica'), walked by sumAlong:."
+	"TM5's slice 5e6: a deeply immutable shelf labelled aLabel whose contents are anObject — nil, or an object of another home this turn declares for reading —, published with the turn and answered as a live reference: a link of a chain that alternates between two homes (§7.2 L2316, 'A chain behind a lagging replica'), walked by sumAlong:."
 	^ (TesseraShelfFixture label: aLabel contents: anObject) publishDeeplyImmutable
 ]
 
 { #category : #staging }
 TesseraShopFixture >> keep: anObject [
-	"Keep anObject, an object of another home, in a field of this home, where it is a stored reference; the turn sends nothing to it, so its request declares nothing (TESSERA §7.2 L2236; TesseraDeclaredQueryTest, TM5's slice 5h1)."
+	"Keep anObject, an object of another home, in a field of this home, where it is a stored reference; the turn sends nothing to it, so its request declares nothing (TESSERA §7.2 L2240; TesseraDeclaredQueryTest, TM5's slice 5h1)."
 	large := anObject.
 	^ true
 ]
 
 { #category : #staging }
 TesseraShopFixture >> keptLabelsAnd: aLabel [
-	"{ the sum of the labels of the kept shelf's entries (keep:). the count of aLabel } — a query whose path a field of this home chooses, which reads a shelf of another home and what it reaches, beside this home's own state (TESSERA §7.2 L2325–L2329; TesseraDeclaredQueryTest, TM5's slice 5h1)."
+	"{ the sum of the labels of the kept shelf's entries (keep:). the count of aLabel } — a query whose path a field of this home chooses, which reads a shelf of another home and what it reaches, beside this home's own state (TESSERA §7.2 L2329–L2333; TesseraDeclaredQueryTest, TM5's slice 5h1)."
 	^ { self sumOfLabelsIn: large. self countOf: aLabel }
 ]
 
@@ -496,20 +496,20 @@ TesseraShopFixture >> relabelKept [
 
 { #category : #staging }
 TesseraShopFixture >> sumOfKept [
-	"TM5's slice 5h2: the sum of the labels of the entries of the shelf that large holds, large a holder of another home (keep:, publishShelfHolding:): a query that reads two objects of that home, declared for reading (§7.2 L2343, 'Two deliveries while the key stages')."
+	"TM5's slice 5h2: the sum of the labels of the entries of the shelf that large holds, large a holder of another home (keep:, publishShelfHolding:): a query that reads two objects of that home, declared for reading (§7.2 L2347, 'Two deliveries while the key stages')."
 	^ self sumOfLabelsIn: large contents
 ]
 
 { #category : #staging }
 TesseraShopFixture >> keepNewShelf [
-	"TM5's slice 5h3: a new mutable shelf of this home, kept in large, into which relabelKept then stores: local state that decides whether a query would mutate (§7.2 L2332)."
+	"TM5's slice 5h3: a new mutable shelf of this home, kept in large, into which relabelKept then stores: local state that decides whether a query would mutate (§7.2 L2336)."
 	large := TesseraShelfFixture label: 'kept' contents: nil.
 	^ true
 ]
 
 { #category : #requests }
 TesseraShopFixture >> sumOfCountsOf: someLabels [
-	"Read each named item twice and answer the sum of their counts: a request that stores into nothing, whose dependency set is the shop, its items' Dictionary and each item read, each once (TESSERA v1.6 §1.3 L579; slice 5q)."
+	"Read each named item twice and answer the sum of their counts: a request that stores into nothing, whose dependency set is the shop, its items' Dictionary and each item read, each once (TESSERA v1.6 §1.3 L582; slice 5q)."
 	| var sum |
 	sum := 0.
 	2 timesRepeat: [ someLabels do: [ :each | sum := sum + (items at: each) count ] ].
@@ -518,7 +518,7 @@ TesseraShopFixture >> sumOfCountsOf: someLabels [
 
 { #category : #requests }
 TesseraShopFixture >> sumOfCountsThenFail: someLabels [
-	"Read the named items, then fail: the rejection records the dependency set of what the turn read (TESSERA v1.6 §1.3 L579–580; slice 5q)."
+	"Read the named items, then fail: the rejection records the dependency set of what the turn read (TESSERA v1.6 §1.3 L582–583; slice 5q)."
 	^ Error signal: 'counted ' , (self sumOfCountsOf: someLabels) printString
 ]
 
@@ -534,7 +534,7 @@ TesseraShopFixture >> keepItems: aCount [
 
 { #category : #requests }
 TesseraShopFixture >> sumOfKeptItems: aCount [
-	"Read the first aCount items of the kept Array and answer the sum of their counts: a dependency set of the shop, the Array and aCount items (Appendix A L3326, §7.2 L2201; slice 5q)."
+	"Read the first aCount items of the kept Array and answer the sum of their counts: a dependency set of the shop, the Array and aCount items (Appendix A L3332, §7.2 L2205; slice 5q)."
 	| var sum |
 	sum := 0.
 	1 to: aCount do: [ :i | sum := sum + (large at: i) count ].
@@ -665,4 +665,74 @@ TesseraShopFixture >> keysOfTheCopyOf: aCrate innerFirst: aBoolean [
 		outerCopy contents at: { innerCopy. 1 } ifAbsent: [ #lost ].
 		innerCopy contents at: innerCopy contents keys asArray first copy ifAbsent: [ #lost ].
 		own at: { outerCopy. 1 } ifAbsent: [ #lost ] }
+]
+
+{ #category : #nesting }
+TesseraShopFixture >> nest: anInteger around: anObject [
+	"anObject in anInteger Arrays, one in the other: each takes two levels of the encoding (edition 18 R2, a tuple)."
+	^ (1 to: anInteger) inject: anObject into: [ :inner :i | { inner } ]
+]
+
+{ #category : #nesting }
+TesseraShopFixture >> sizeOf: anArray [
+	^ anArray size
+]
+
+{ #category : #nesting }
+TesseraShopFixture >> enqueue: anInteger around: anObject [
+	TesseraOutbox enqueue: (self nest: anInteger around: anObject).
+	^ anInteger
+]
+
+{ #category : #nesting }
+TesseraShopFixture >> keepLiterals: anInteger around: anObject [
+	"A field that holds array literals, which are values: they stand in the object's version, as deep as they nest."
+	large := (1 to: anInteger) inject: anObject into: [ :inner :i | { inner } asLiteralArray ].
+	^ anInteger
+]
+
+{ #category : #nesting }
+TesseraShopFixture >> arrayThatHoldsItself [
+	| array |
+	array := Array new: 1.
+	array at: 1 put: array.
+	^ array
+]
+
+{ #category : #nesting }
+TesseraShopFixture >> enqueueAnArrayThatHoldsItself [
+	TesseraOutbox enqueue: self arrayThatHoldsItself.
+	^ 0
+]
+
+{ #category : #nesting }
+TesseraShopFixture >> twoToThe: anInteger [
+	^ 1 bitShift: anInteger
+]
+
+{ #category : #nesting }
+TesseraShopFixture >> doubled: anInteger [
+	"An Array that holds one Array twice, that one another twice, and so on, anInteger of them: small here, 2^anInteger elements when it is written."
+	^ (1 to: anInteger) inject: 7 into: [ :inner :i | { inner. inner } ]
+]
+
+{ #category : #nesting }
+TesseraShopFixture >> enqueueDoubled: anInteger [
+	TesseraOutbox enqueue: (self doubled: anInteger).
+	^ 0
+]
+
+{ #category : #nesting }
+TesseraShopFixture >> keepDoubled: anInteger [
+	"The same of array literals, which stand in a field as values."
+	large := (1 to: anInteger) inject: 7 into: [ :inner :i | { inner. inner } asLiteralArray ].
+	^ 0
+]
+
+{ #category : #nesting }
+TesseraShopFixture >> bytes: aSize times: anInteger [
+	"One ByteArray of aSize, anInteger times in an Array."
+	| bytes |
+	bytes := ByteArray new: aSize.
+	^ (1 to: anInteger) collect: [ :i | bytes ]
 ]

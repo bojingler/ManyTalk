@@ -1,4 +1,4 @@
-//! Edition 17's canonical encoding `TCE-1` (R1), as far as the checker reads receipts (R7's
+//! Edition 18's canonical encoding `TCE-1` (R1), as far as the checker reads receipts (R7's
 //! `RCPT`), computes the digests of keys, bindings and queries (R6), and the model writes them: a
 //! decoder that refuses every non-canonical form, an encoder, and R2's values from the format's.
 
@@ -18,10 +18,15 @@ pub enum Tce {
     Null,
 }
 
+/// R1: how deep arrays and maps stand in each other, the outermost at 1.
+const NESTING: usize = 4_096;
+/// R1: the most bytes of a bignum's byte string, which hold every integer of R2.
+const BIGNUM_BYTES: u64 = 512;
+
 /// Decodes one item that is the whole input.
 pub fn decode(bytes: &[u8]) -> Result<Tce, String> {
     let mut at = 0;
-    let v = item(bytes, &mut at, 0)?;
+    let v = item(bytes, &mut at)?;
     if at != bytes.len() {
         return Err(format!("{} bytes after the item", bytes.len() - at));
     }
@@ -79,52 +84,128 @@ fn head(bytes: &[u8], at: &mut usize) -> Result<(u8, u64), String> {
     Ok((major, n))
 }
 
-fn item(bytes: &[u8], at: &mut usize, depth: usize) -> Result<Tce, String> {
-    if depth > 64 {
-        return Err("nested too deeply".into());
+/// An array or a map whose items are still being read.
+enum Open {
+    Array {
+        left: u64,
+        items: Vec<Tce>,
+    },
+    Map {
+        left: u64,
+        members: Vec<(u64, Tce)>,
+        key: Option<u64>,
+    },
+}
+
+/// What begins at a head: a whole item, or an array or a map of so many members.
+enum Begun {
+    Item(Tce),
+    Array(u64),
+    Map(u64),
+}
+
+/// The next item. The arrays and maps around the place it reads stand in a list of its own, not on
+/// the thread's stack, so that no input exhausts it, however deep R1 lets it nest.
+fn item(bytes: &[u8], at: &mut usize) -> Result<Tce, String> {
+    let mut open: Vec<Open> = Vec::new();
+    loop {
+        let mut done = match begin(bytes, at)? {
+            Begun::Item(item) => item,
+            Begun::Array(_) | Begun::Map(_) if open.len() >= NESTING => {
+                return Err("nested deeper than R1 allows".into());
+            }
+            Begun::Array(0) => Tce::Array(Vec::new()),
+            Begun::Map(0) => Tce::Map(Vec::new()),
+            Begun::Array(left) => {
+                let items = Vec::new();
+                open.push(Open::Array { left, items });
+                continue;
+            }
+            Begun::Map(left) => {
+                let (members, key) = (Vec::new(), None);
+                open.push(Open::Map { left, members, key });
+                continue;
+            }
+        };
+        // The item goes to what holds it, and closes that when it was the last.
+        loop {
+            match open.pop() {
+                None => return Ok(done),
+                Some(Open::Array { left, mut items }) => {
+                    items.push(done);
+                    if left > 1 {
+                        let left = left - 1;
+                        open.push(Open::Array { left, items });
+                        break;
+                    }
+                    done = Tce::Array(items);
+                }
+                Some(Open::Map {
+                    left,
+                    members,
+                    key: None,
+                }) => {
+                    let k = match done {
+                        Tce::Int(k) if k >= 0 => k as u64,
+                        _ => return Err("a map key that is not an unsigned integer".into()),
+                    };
+                    if members.last().is_some_and(|(p, _)| *p >= k) {
+                        return Err("map keys not in ascending order".into());
+                    }
+                    let key = Some(k);
+                    open.push(Open::Map { left, members, key });
+                    break;
+                }
+                Some(Open::Map {
+                    left,
+                    mut members,
+                    key: Some(k),
+                }) => {
+                    members.push((k, done));
+                    if left > 1 {
+                        let (left, key) = (left - 1, None);
+                        open.push(Open::Map { left, members, key });
+                        break;
+                    }
+                    done = Tce::Map(members);
+                }
+            }
+        }
     }
+}
+
+/// A byte string's `n` bytes.
+fn string(bytes: &[u8], at: &mut usize, n: u64) -> Result<Vec<u8>, String> {
+    let len = usize::try_from(n).map_err(|_| "a byte string too long")?;
+    let end = at.checked_add(len).ok_or("a byte string too long")?;
+    let s = bytes
+        .get(*at..end)
+        .ok_or("the input ends inside a byte string")?;
+    *at = end;
+    Ok(s.to_vec())
+}
+
+fn begin(bytes: &[u8], at: &mut usize) -> Result<Begun, String> {
     let start = *at;
     let (major, n) = head(bytes, at)?;
-    Ok(match major {
+    Ok(Begun::Item(match major {
         0 => Tce::Int(i128::from(n)),
         1 => Tce::Int(-1 - i128::from(n)),
-        2 => {
-            let len = usize::try_from(n).map_err(|_| "a byte string too long")?;
-            let s = bytes
-                .get(*at..*at + len)
-                .ok_or("the input ends inside a byte string")?;
-            *at += len;
-            Tce::Bytes(s.to_vec())
-        }
+        2 => Tce::Bytes(string(bytes, at, n)?),
         3 => return Err("a text string: not in TCE-1".into()),
-        4 => {
-            let mut items = Vec::new();
-            for _ in 0..n {
-                items.push(item(bytes, at, depth + 1)?);
-            }
-            Tce::Array(items)
-        }
-        5 => {
-            let mut members: Vec<(u64, Tce)> = Vec::new();
-            for _ in 0..n {
-                let k = match item(bytes, at, depth + 1)? {
-                    Tce::Int(k) if k >= 0 => k as u64,
-                    _ => return Err("a map key that is not an unsigned integer".into()),
-                };
-                if members.last().is_some_and(|(p, _)| *p >= k) {
-                    return Err("map keys not in ascending order".into());
-                }
-                members.push((k, item(bytes, at, depth + 1)?));
-            }
-            Tce::Map(members)
-        }
+        4 => return Ok(Begun::Array(n)),
+        5 => return Ok(Begun::Map(n)),
         6 => {
             if n != 2 && n != 3 {
                 return Err(format!("tag {n}: TCE-1 has only the bignum tags 2 and 3"));
             }
-            let Tce::Bytes(mag) = item(bytes, at, depth + 1)? else {
+            let (2, len) = head(bytes, at)? else {
                 return Err("a bignum without its byte string".into());
             };
+            if len > BIGNUM_BYTES {
+                return Err("a bignum longer than R1 allows".into());
+            }
+            let mag = string(bytes, at, len)?;
             if mag.first() == Some(&0) {
                 return Err("a bignum with a leading zero byte".into());
             }
@@ -146,7 +227,7 @@ fn item(bytes: &[u8], at: &mut usize, depth: usize) -> Result<Tce, String> {
             }
         },
         _ => unreachable!("three bits"),
-    })
+    }))
 }
 
 fn put_head(out: &mut Vec<u8>, major: u8, n: u64) {
@@ -285,7 +366,7 @@ pub fn of_detail(reason: u32, detail: &Value) -> Tce {
     }
 }
 
-/// R6's operation: `[1, selector]` with the selector's bytes (as edition 17's `BIND-06` writes
+/// R6's operation: `[1, selector]` with the selector's bytes (as edition 18's `BIND-06` writes
 /// it), or `[2, block]` for a block request, its block `[9, codeIdentity, []]` — the format names
 /// no captured inputs.
 fn operation(selector: &str, block: Option<&str>) -> Tce {
@@ -411,6 +492,29 @@ mod tests {
         );
     }
 
+    /// `TCE-15`, `TCE-16`, `TCE-BAD-11` and `TCE-BAD-12` of edition 18: a bignum and a nesting at
+    /// R1's bounds, and one past them. On a quarter of the stack that a test's thread has.
+    #[test]
+    fn the_bounds_of_edition_18() {
+        let bounds = || {
+            let widest = [&[0xc2, 0x59, 0x02, 0x00][..], &[0xff; 512]].concat();
+            assert_eq!(decode(&widest), Ok(Tce::Big(false, vec![0xff; 512])));
+            assert_eq!(encode(&Tce::Big(false, vec![0xff; 512])), widest, "TCE-15");
+            let wider = [&[0xc2, 0x59, 0x02, 0x01, 0x01][..], &[0; 512]].concat();
+            assert!(decode(&wider).is_err(), "TCE-BAD-11");
+            let nested = |count: usize| [&vec![0x81; count][..], &[0x80]].concat();
+            let deepest = decode(&nested(4_095)).expect("TCE-16");
+            assert_eq!(encode(&deepest), nested(4_095));
+            assert!(decode(&nested(4_096)).is_err(), "TCE-BAD-12");
+        };
+        std::thread::Builder::new()
+            .stack_size(1 << 19)
+            .spawn(bounds)
+            .expect("a thread")
+            .join()
+            .expect("the bounds hold");
+    }
+
     fn oid(hex: &str) -> Oid {
         let b: Vec<u8> = (0..32)
             .step_by(2)
@@ -423,11 +527,11 @@ mod tests {
         encode(t).iter().map(|b| format!("{b:02x}")).collect()
     }
 
-    /// Edition 17's vectors `BIND-08` and `BIND-09` (a binding declaring a read and a test, and the
+    /// Edition 18's vectors `BIND-08` and `BIND-09` (a binding declaring a read and a test, and the
     /// same with the kinds exchanged, BIND-09 a different binding) and `QRY-02` (a strict query
     /// declaring one read): the declared dependencies of version 3 of the format, encoded by R6.
     #[test]
-    fn declared_dependencies_as_edition_17_encodes_them() {
+    fn declared_dependencies_as_edition_18_encodes_them() {
         let declared = |first: DeclaredKind, second: DeclaredKind| {
             Some(vec![
                 Declared {

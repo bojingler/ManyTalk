@@ -1,4 +1,4 @@
-"I map ManyTalk's values onto TESSERA's values of edition 17, R2, and back, class side only and pure: nil, false, true and an Integer (of magnitude below 2^4096) are themselves; a Float is itself, the port's float type (T12); a Character is [1, codePoint]; a String [2, its UTF-8 bytes] and a Symbol [3, its UTF-8 bytes]; a ByteArray [4, bytes]; an Array a tuple [5, [value, ...]], answered back read-only, as R2 materializes a tuple frozen; a LiteralArray, the value that an array literal is, [64, [value, ...]], a kind of the port's edition (section 7; T74), answered back as itself; the reference values TesseraStoredReference, TesseraQualifiedReference and TesseraVersionReference and a TesseraBlockValue their structures [6, oid], [7, timeline, oid], [8, timeline, oid, revision] and [9, codeIdentity, inputs]. Anything else has no form in R2 yet: the port's edition adds data types as they are needed (T6). A structure that names no kind, or a kind with the wrong fields, is refused with TesseraEncodingError. Edition 17's String is a byte string; mine are UTF-8, so bytes that are not UTF-8 are refused as a String."
+"I map ManyTalk's values onto TESSERA's values of edition 18, R2, and back, class side only and pure: nil, false, true and an Integer (of magnitude below 2^4096) are themselves; a Float is itself, the port's float type (T12); a Character is [1, codePoint]; a String [2, its UTF-8 bytes] and a Symbol [3, its UTF-8 bytes]; a ByteArray [4, bytes]; an Array a tuple [5, [value, ...]], answered back read-only, as R2 materializes a tuple frozen; a LiteralArray, the value that an array literal is, [64, [value, ...]], a kind of the port's edition (section 7; T74), answered back as itself; the reference values TesseraStoredReference, TesseraQualifiedReference and TesseraVersionReference and a TesseraBlockValue their structures [6, oid], [7, timeline, oid], [8, timeline, oid, revision] and [9, codeIdentity, inputs]. Anything else has no form in R2 yet: the port's edition adds data types as they are needed (T6). A structure that names no kind, or a kind with the wrong fields, is refused with TesseraEncodingError. Edition 18's String is a byte string; mine are UTF-8, so bytes that are not UTF-8 are refused as a String."
 Class {
 	#name : #TesseraValues,
 	#superclass : #ValueObject,
@@ -69,22 +69,43 @@ TesseraValues class >> stringOf: aStructure [
 
 { #category : #encoding }
 TesseraValues class >> structureOf: aValue [
-	"The R2 structure of aValue. A stand-in is its live reference [7, timeline, oid] (ADR-T01 D.1); it is tested first, with the selectors it answers itself (D.3), since any other would go to its home. A resident has no R2 form: it never leaves its home (B.3)."
-	aValue isNil ifTrue: [ ^ nil ].
+	"The R2 structure of aValue, which records will hold and which takes no more bytes than a transition may (TesseraProfile transitionBound), the most that any of them holds."
+	^ self structureOf: aValue within: (TesseraByteBudget of: TesseraProfile transitionBound)
+]
+
+{ #category : #encoding }
+TesseraValues class >> structureOf: aValue within: aBudget [
+	"The R2 structure of aValue, which records will hold (TesseraTce heldDepth), its bytes counted in aBudget."
+	^ self structureOf: aValue depth: TesseraTce heldDepth within: aBudget
+]
+
+{ #category : #encoding }
+TesseraValues class >> structureOf: aValue depth: anInteger within: aBudget [
+	"The R2 structure of aValue, which stands anInteger deep, or TesseraEncodingBoundError past the bounds of R1; so an Array that holds itself, which nests without end, is refused and not followed. aBudget counts what the encoding takes at least and stops a value that holds the same parts over and over (TesseraByteBudget). A stand-in is its live reference [7, timeline, oid] (ADR-T01 D.1); it is tested first, with the selectors it answers itself (D.3), since any other would go to its home. A resident has no R2 form: it never leaves its home (B.3)."
+	aValue isNil ifTrue: [ aBudget take: 1. ^ nil ].
 	(aValue isKindOf: RemoteObject) ifTrue: [
 		aValue isRemote ifFalse: [ ^ self refuse: 'a resident of a home, which never leaves it' ].
+		TesseraTce checkDepth: anInteger.
+		aBudget take: 20.
 		^ { 7. aValue timeline. aValue oid } ].
-	(aValue == true or: [ aValue == false ]) ifTrue: [ ^ aValue ].
+	(aValue == true or: [ aValue == false ]) ifTrue: [ aBudget take: 1. ^ aValue ].
 	aValue isInteger ifTrue: [
-		aValue abs < (1 bitShift: 4096) ifFalse: [ ^ self refuse: 'an Integer of magnitude 2^4096 or more' ].
+		aBudget take: 1.
+		aValue abs < (1 bitShift: 4096) ifFalse: [ ^ TesseraTce refuseBound: 'an Integer of magnitude 2^4096 or more' ].
 		^ aValue ].
-	(aValue isKindOf: Float) ifTrue: [ ^ aValue ].
+	(aValue isKindOf: Float) ifTrue: [ aBudget take: 9. ^ aValue ].
+	TesseraTce checkDepth: anInteger.
+	aBudget take: 3.
 	aValue isCharacter ifTrue: [ ^ { 1. aValue asInteger } ].
-	aValue isSymbol ifTrue: [ ^ { 3. aValue utf8Encoded } ].
-	aValue isString ifTrue: [ ^ { 2. aValue utf8Encoded } ].
-	aValue class == ByteArray ifTrue: [ ^ { 4. aValue } ].
-	aValue class == LiteralArray ifTrue: [ ^ { 64. (aValue collect: [ :each | self structureOf: each ]) } ].
-	aValue isArray ifTrue: [ ^ { 5. (aValue collect: [ :each | self structureOf: each ]) asArray } ].
+	aValue isSymbol ifTrue: [ aBudget take: aValue size. ^ { 3. aValue utf8Encoded } ].
+	aValue isString ifTrue: [ aBudget take: aValue size. ^ { 2. aValue utf8Encoded } ].
+	aValue class == ByteArray ifTrue: [ aBudget take: aValue size. ^ { 4. aValue } ].
+	aValue class == LiteralArray ifTrue: [
+		TesseraTce checkDepth: anInteger + 1.
+		^ { 64. (aValue collect: [ :each | self structureOf: each depth: anInteger + 2 within: aBudget ]) } ].
+	aValue isArray ifTrue: [
+		TesseraTce checkDepth: anInteger + 1.
+		^ { 5. (aValue collect: [ :each | self structureOf: each depth: anInteger + 2 within: aBudget ]) asArray } ].
 	(aValue respondsTo: #tesseraStructure) ifTrue: [ ^ aValue tesseraStructure ].
 	^ self refuse: 'no form in R2 for a ' , aValue class name
 ]

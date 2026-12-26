@@ -367,13 +367,13 @@ TesseraChannelLink class >> patienceMillis [
 
 { #category : #bounds }
 TesseraChannelLink class >> stallMicros [
-	"How long a peer may take nothing of what waits for it before the link ends: 10 s, the profile's stall time (§6.5.4, L1980; Appendix A)."
+	"How long a peer may take nothing of what waits for it before the link ends: 10 s, the profile's stall time (§6.5.4, L1983; Appendix A)."
 	^ 10000000
 ]
 
 { #category : #bounds }
 TesseraChannelLink class >> crowdedBytes [
-	"From how many waiting bytes on a link is crowded (isCrowded): 1 MiB, the profile's unsent bound (§6.5.4, L1980; Appendix A)."
+	"From how many waiting bytes on a link is crowded (isCrowded): 1 MiB, the profile's unsent bound (§6.5.4, L1983; Appendix A)."
 	^ 1048576
 ]
 

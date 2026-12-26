@@ -1,4 +1,4 @@
-"""The records 41 to 49 of edition 17 (R9): their shapes, their signatures, and what they imply.
+"""The records 41 to 49 of edition 18 (R9): their shapes, their signatures, and what they imply.
 
 Every `parse` is strict: it takes the canonical bytes of a well-formed record and nothing else. A
 record's `suite` is kept as it was read, because refusing a foreign suite is a check of its own.
@@ -10,7 +10,7 @@ from . import primitives, tce
 from .tce import Malformed
 
 SUITE = 1
-PROFILE = b"MT-P0-1-v6"
+PROFILE = b"MT-P0-1-v7"
 REPLICA, AUTHORITY, DIRECTORY, JOURNAL, RECIPIENT, PUBLISHER, CALLER, ENROLLEE = range(1, 9)
 MOST_REVOKED = 1024  # Appendix A, "Credentials", as the next two
 NAMES_BOUND, DEPLOYMENT_BOUND = 4096, 256

@@ -1,4 +1,4 @@
-"TesseraTce against TESSERA's reproducibility part, edition 17 (spec/TESSERA-A1-edition-17-vectors.json): TCE-01 to TCE-14 encoded byte for byte, their SHA-384 digests as the vector file states them, decoded back; TCE-BAD-01 to TCE-BAD-10 refused, each for its own reason. And the port's float type (decision T12), whose vectors are the port's own: CBOR's binary64 item for 1.5, 0.0, -0.0, infinity and the one NaN, decoded back; half and single precision and a NaN of another payload refused. The float tests skip while Float lacks ieeeBytes (hood item H9)."
+"TesseraTce against TESSERA's reproducibility part, edition 18 (spec/TESSERA-A1-edition-18-vectors.json): TCE-01 to TCE-16 encoded byte for byte, their SHA-384 digests as the vector file states them, decoded back; TCE-BAD-01 to TCE-BAD-12 refused, each for its own reason. And the port's float type (decision T12), whose vectors are the port's own: CBOR's binary64 item for 1.5, 0.0, -0.0, infinity and the one NaN, decoded back; half and single precision and a NaN of another payload refused. The float tests skip while Float lacks ieeeBytes (hood item H9)."
 Class {
 	#name : #TesseraTceTest,
 	#superclass : #TestCase,
@@ -152,7 +152,7 @@ TesseraTceTest >> testABignumIsAsWideAsAnIntegerMayBe [
 
 { #category : #'tests - bytes from outside' }
 TesseraTceTest >> testNestingHasABound [
-	"As deep as nestingBound both ways and no deeper, whatever arrays, maps and a tag before a tag are nested."
+	"As deep as nestingBound both ways and no deeper (edition 18, R1), whatever arrays, maps and a tag before a tag are nested."
 	| nested bound |
 	bound := TesseraTce nestingBound.
 	nested := [ :depth | (ByteBuffer new: depth withAll: 16r81) asByteArray , #[1] ].
@@ -162,6 +162,35 @@ TesseraTceTest >> testNestingHasABound [
 	self should: [ TesseraTce decode: (ByteBuffer new: 131072 withAll: 16r81) asByteArray ] raise: TesseraEncodingError.
 	self should: [ TesseraTce decode: (ByteBuffer new: 131072 withAll: 16rC2) asByteArray ] raise: TesseraEncodingError.
 	self should: [ TesseraTce decode: ((1 to: 20000) inject: (ByteBuffer new: 40000 withAll: 0) into: [ :all :i | all at: 2 * i - 1 put: 16rA1. all ]) asByteArray ] raise: TesseraEncodingError
+]
+
+{ #category : #vectors }
+TesseraTceTest >> testTheVectorsAtTheBounds [
+	"TCE-15, TCE-16, TCE-BAD-11 and TCE-BAD-12 of edition 18: a bignum of 512 bytes and arrays nested 4,096 deep come back as they are, a bignum of 513 bytes and arrays one level deeper are refused. The nested ones are 81 repeated, then 80."
+	| widest nested deepest |
+	widest := TesseraTce encode: (1 bitShift: 4096) - 1.
+	self assert: widest equals: #[16rC2 16r59 2 0] , (ByteBuffer new: 512 withAll: 255) asByteArray.
+	self assert: (TesseraTce hexOf: (TesseraSha384 digestOf: widest)) equals: '52557564affdfaee934e839e02b6647016174c892e6037f9f84f5b07ee8bb2f0a50e2ee50977322cc7daa55d22db953b'.
+	self assert: (TesseraTce decode: widest) equals: (1 bitShift: 4096) - 1.
+	nested := [ :count | (ByteBuffer new: count withAll: 16r81) asByteArray , #[16r80] ].
+	deepest := nested value: 4095.
+	self assert: (TesseraTce hexOf: (TesseraSha384 digestOf: deepest)) equals: '28c1d88dd90124436523d1b9ce6210b7be68e3af5eb28930594b76896b25079cce45f6d2549c23ade37c772251773a7e'.
+	self assert: (TesseraTce encode: (TesseraTce decode: deepest)) equals: deepest.
+	self should: [ TesseraTce decode: #[16rC2 16r59 2 1 1] , (ByteBuffer new: 512 withAll: 0) asByteArray ] raise: TesseraEncodingBoundError.
+	self should: [ TesseraTce decode: (nested value: 4096) ] raise: TesseraEncodingBoundError
+]
+
+{ #category : #vectors }
+TesseraTceTest >> testAValueThatRecordsHoldLeavesThemRoom [
+	"encodeHeld: and decodeHeld: take a value nested TesseraProfile valueNesting deep and none deeper, so that R1's bound holds for whatever records stand around it: a binding at that depth in the CMP of its completion (R8), an instruction in the JREG."
+	| nested exact |
+	nested := [ :depth | (1 to: depth - 1) inject: #() asArray into: [ :inner :i | { inner } ] ].
+	exact := nested value: TesseraProfile valueNesting.
+	self assert: (TesseraTce encodeHeld: exact) equals: (TesseraTce encode: exact).
+	self assert: (TesseraTce encode: (TesseraTce decodeHeld: (TesseraTce encode: exact))) equals: (TesseraTce encode: exact).
+	self should: [ TesseraTce encodeHeld: { exact } ] raise: TesseraEncodingBoundError.
+	self should: [ TesseraTce decodeHeld: (TesseraTce encode: { exact }) ] raise: TesseraEncodingBoundError.
+	self assert: (TesseraTce encode: { 33. { { 1. #[1]. exact } } }) size > exact size
 ]
 
 { #category : #'tests - bytes from outside' }

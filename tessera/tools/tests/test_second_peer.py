@@ -1,5 +1,5 @@
 """Tests of tessera/tools/second_peer, the second peer of the machine-trust gate (TESSERA §7.10):
-the vectors of edition 17 and of the primitives' standards, each exchange of the peer with itself,
+the vectors of edition 18 and of the primitives' standards, each exchange of the peer with itself,
 and each hostile variant refused at the check that is named for it."""
 
 import base64
@@ -30,7 +30,7 @@ from second_peer.records import Floor, Machine, Refused, Signed, Statement  # no
 from second_peer.side import Side  # noqa: E402
 
 DATA = json.loads((Path(__file__).parent / "data/second_peer_primitives.json").read_text())
-VECTORS = TOOLS.parent.parent / "spec/TESSERA-A1-edition-17-vectors.json"
+VECTORS = TOOLS.parent.parent / "spec/TESSERA-A1-edition-18-vectors.json"
 EDITION = {vector["id"]: vector for vector in json.loads(VECTORS.read_text())["vectors"]}
 # Where the whole of the official files lies, as DATA's sources name them, if somewhere.
 OFFICIAL = os.environ.get("TESSERA_OFFICIAL_VECTORS")
@@ -47,34 +47,48 @@ def unhex(text: str) -> bytes:
     return bytes.fromhex(text)
 
 
+def bytes_of(vector) -> bytes:
+    """A vector's bytes: its `hex`, or `unit` repeated `count` times and then `last`."""
+    if "unit" not in vector:
+        return unhex(vector["hex"])
+    data = unhex(vector["unit"]) * vector["count"] + unhex(vector["last"])
+    assert len(data) == vector["length"]
+    return data
+
+
 class Encoding(unittest.TestCase):
-    """TCE-1 (R1) and the records of R9 against the vectors of edition 17."""
+    """TCE-1 (R1) and the records of R9 against the vectors of edition 18."""
 
     def test_values(self):
+        deepest = []
+        for _ in range(4095):
+            deepest = [deepest]
         values = {
             "TCE-01": 0, "TCE-02": 23, "TCE-03": 24, "TCE-04": -1, "TCE-05": 2**64 - 1,
             "TCE-06": 2**64, "TCE-07": -(2**64), "TCE-08": -(2**64) - 1, "TCE-09": None,
             "TCE-10": False, "TCE-11": True, "TCE-12": b"", "TCE-13": [1, [2, 3]],
-            "TCE-14": {3: 4, 1: 2},
+            "TCE-14": {3: 4, 1: 2}, "TCE-15": 2**4096 - 1, "TCE-16": deepest,
         }  # fmt: skip
         named = {name for name in EDITION if name.startswith("TCE-") and "BAD" not in name}
         self.assertEqual(set(values), named)
         for name, value in values.items():
             with self.subTest(name):
-                self.assertEqual(tce.encode(value).hex(), EDITION[name]["hex"])
-                self.assertEqual(tce.decode(unhex(EDITION[name]["hex"])), value)
+                self.assertEqual(tce.encode(value), bytes_of(EDITION[name]))
+                self.assertEqual(tce.decode(bytes_of(EDITION[name])), value)
 
     def test_every_vector_decodes_and_encodes_to_itself(self):
         for name, vector in EDITION.items():
-            if "hex" in vector and vector.get("must") != "reject":
+            if ("hex" in vector or "unit" in vector) and vector.get("must") != "reject":
                 with self.subTest(name):
-                    data = unhex(vector["hex"])
+                    data = bytes_of(vector)
                     self.assertEqual(tce.encode(tce.decode(data)), data)
                     self.assertEqual(primitives.sha384(data).hex(), vector["sha384"])
 
     def test_what_a_decoder_must_reject(self):
-        bad = [vector["hex"] for vector in EDITION.values() if vector.get("must") == "reject"]
-        self.assertEqual(len(bad), 10)
+        bad = [
+            bytes_of(vector).hex() for vector in EDITION.values() if vector.get("must") == "reject"
+        ]
+        self.assertEqual(len(bad), 12)
         # A head longer than its number, a count beyond the bytes, a cut value, nothing at all, a
         # deep nest, a simple value in two bytes, a key that is no integer, undefined, a bad tag.
         bad += ["190017", "1a0000ffff", "9b7fffffffffffffff", "4301", "", "81" * 5000]
@@ -82,6 +96,15 @@ class Encoding(unittest.TestCase):
         for data in bad:
             with self.subTest(data[:20]), self.assertRaises(tce.Malformed):
                 tce.decode(unhex(data))
+
+    def test_what_an_encoder_refuses(self):
+        """R1: no encoder writes what a decoder must reject."""
+        deeper = []
+        for _ in range(4096):
+            deeper = [deeper]
+        for value in (deeper, {0: deeper}, 2**4096, -(2**4096) - 1):
+            with self.assertRaises(tce.Malformed):
+                tce.encode(value)
 
     def test_records(self):
         kinds = {
@@ -133,21 +156,21 @@ class Encoding(unittest.TestCase):
 
         enrollee = (records.ENROLLEE, None)
         for profile, one, two in (
-            (b"P0-default-23", EDITION["TS-CHCTX-01"], EDITION["TS-CHCTX-02"]),
+            (b"P0-default-24", EDITION["TS-CHCTX-01"], EDITION["TS-CHCTX-02"]),
             (
                 records.PROFILE,
-                # Computed apart for the profile version of ManyTalk's port, `MT-P0-1-v6`.
+                # Computed apart for the profile version of ManyTalk's port, `MT-P0-1-v7`.
                 {
-                    "hex": "87182d014a4d542d50302d312d76364c6465706c6f796d656e742d310182466e6f6465"
+                    "hex": "87182d014a4d542d50302d312d76374c6465706c6f796d656e742d310182466e6f6465"
                     "2d3182010382466e6f64652d32820103",
-                    "sha384": "7a2b10660c1b173a31a80faced7f058e2b21b1c72bf17b262cc28998ec0f1c33"
-                    "d5ef48c089a2b6c5bf36031a52bac1ff",
+                    "sha384": "b950765818e19b3c46c06a8ad50212af276a491fb085175d74485678048578ec"
+                    "5796960a379a1e1043842e93c4694ecc",
                 },
                 {
-                    "hex": "87182d014a4d542d50302d312d76364c6465706c6f796d656e742d310182466e6f6465"
+                    "hex": "87182d014a4d542d50302d312d76374c6465706c6f796d656e742d310182466e6f6465"
                     "2d338208f6824b617574686f726974792d318202f6",
-                    "sha384": "470b291bdc4047ad13a6c0c330070127f989b00345b3fd9f9762551d82f44313"
-                    "1ca18055b6ce70d3b86d3738c84b8599",
+                    "sha384": "d385dee92916fd78989a3215eae86ee735d3f98f9aef308f21e73c1c29f05174"
+                    "e77a4e74277fc30126485f5e958c347d",
                 },
             ),
         ):

@@ -2,7 +2,7 @@
 
 A second implementation of TESSERA's machine trust (TESSERA §6.5), in Python over OpenSSL. The gate
 of TESSERA §7.10 runs it against the product: two peers that share no code above the primitives. It
-is written from the text of the specification alone, with its edition 17 and `P0-default-23`, by an
+is written from the text of the specification alone, with its edition 18 and `P0-default-24`, by an
 author who read neither the product's code nor its documents, and it must stay so: a change that
 copies from the product, or that is made only to agree with it, takes the worth from the gate. It
 is a test peer. No deployment uses it.
@@ -105,6 +105,7 @@ refuse.
 | R9.4: no ticket, no resumption, no early data | `ticket`, `early-data`, and `tickets-given`, which changes nothing |
 | Pending connections | `silent` with `connect --times N` |
 | An opening that is too long | `length-over`, `length-at-bound` |
+| A deep opening | `deep-nesting` |
 | No message before both proofs | `early-message` |
 | The pool for callers | not hostile: `connect --times N --hold SECONDS` in the role of a caller |
 | A missed rotation, exclusion, an old credential | `refused-credential`, with `revoke` or `raise-floor` at the issuer |
@@ -139,7 +140,7 @@ revocation, or a retired suite, which `found --retired-suite 2` gives it.
 
 **What no peer can play alone.** A run needs the product on the other side for all of it, and more
 than one connection of one peer for these: every case that has a group commit, a home, a lease or a
-move in it; renewal, and how a machine learns of an order, because edition 17 fixes no bytes for
+move in it; renewal, and how a machine learns of an order, because edition 18 fixes no bytes for
 them; a shared secret of one component changed (**Both components are used**), which needs a hand
 inside the key schedule; the composite as a signature scheme of TLS, which OpenSSL does not have,
 and a responder that uses a scheme which nobody offered, which OpenSSL will not play; a certificate
@@ -148,14 +149,13 @@ stop at each point inside a transition or an installation of the product; and a 
 
 ## How it reads the specification
 
-Where the specification or edition 17 leaves a choice or a doubt, this is the reading taken. The
+Where the specification or edition 18 leaves a choice or a doubt, this is the reading taken. The
 two implementations can differ exactly here.
 
 **The opening.**
 
 - *An initiator's proof that names any credential in the responder's place is refused*
-  (`proof-peer`), whether it names the right one or not. R9.4 says that it carries `null`, and lists
-  no check of that.
+  (`proof-peer`), whether it names the right one or not, as R9.4 lists it since edition 18.
 - *A ClientHello that offers anything beside the one version, group, suite and scheme is refused*,
   and so is one with a pre-shared key or early data. A stock TLS responder would pick what it knows
   and go on. What offers no algorithm is let pass: `psk_key_exchange_modes`, a session identifier

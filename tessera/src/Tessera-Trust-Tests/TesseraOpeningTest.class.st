@@ -1,4 +1,4 @@
-"The opening of a secure channel (TESSERA §6.5.4; edition 17 R9.4) without a socket: two TesseraOpenings exchange their messages over a stand-in of the carrier's exporter, under TesseraDigestSuite, whose signatures fail for a changed byte. The cases: a channel opened between two voters, and what each side then knows; the order of the two messages; a relay between two connections; altered contexts; roles that are not held, not admitted or not the credential's; another root, another issuer; floors met before the peer is judged, older ones ignored, false ones refused; malformed messages; every byte of a message that matters. And what an open channel is to a floor (TesseraChannel), and the two pools (TesseraChannelPools)."
+"The opening of a secure channel (TESSERA §6.5.4; edition 18 R9.4) without a socket: two TesseraOpenings exchange their messages over a stand-in of the carrier's exporter, under TesseraDigestSuite, whose signatures fail for a changed byte. The cases: a channel opened between two voters, and what each side then knows; the order of the two messages; a relay between two connections; altered contexts; roles that are not held, not admitted or not the credential's; another root, another issuer; floors met before the peer is judged, older ones ignored, false ones refused; malformed messages; every byte of a message that matters. And what an open channel is to a floor (TesseraChannel), and the two pools (TesseraChannelPools)."
 Class {
 	#name : #TesseraOpeningTest,
 	#superclass : #TesseraTrustTestCase,
@@ -104,13 +104,13 @@ TesseraOpeningTest >> testAnAlteredContextIsRefused [
 	node1 := { 'node-1' utf8Encoded. self voter }.
 	node2 := { 'node-2' utf8Encoded. self voter }.
 	sent := self bodyOf: (self initiate: (self voterNamed: 'node-1') to: 'node-2') message.
-	{ { 45. 0. 'MT-P0-1-v6' utf8Encoded. self deployment. 1. node1. node2 }.
-	{ 45. 1. 'MT-P0-1-v5' utf8Encoded. self deployment. 1. node1. node2 }.
-	{ 45. 1. 'MT-P0-1-v6' utf8Encoded. 'deployment-2' utf8Encoded. 1. node1. node2 }.
-	{ 45. 1. 'MT-P0-1-v6' utf8Encoded. self deployment. 2. node1. node2 }.
-	{ 45. 1. 'MT-P0-1-v6' utf8Encoded. self deployment. 1. { 'node-3' utf8Encoded. self voter }. node2 }.
-	{ 45. 1. 'MT-P0-1-v6' utf8Encoded. self deployment. 1. node1. { 'node-3' utf8Encoded. self voter } }.
-	{ 45. 1. 'MT-P0-1-v6' utf8Encoded. self deployment. 1. { 'node-1' utf8Encoded. TesseraTrustRecords enrollee }. { 'node-2' utf8Encoded. TesseraTrustRecords identityAuthority } } } do: [ :each |
+	{ { 45. 0. 'MT-P0-1-v7' utf8Encoded. self deployment. 1. node1. node2 }.
+	{ 45. 1. 'MT-P0-1-v6' utf8Encoded. self deployment. 1. node1. node2 }.
+	{ 45. 1. 'MT-P0-1-v7' utf8Encoded. 'deployment-2' utf8Encoded. 1. node1. node2 }.
+	{ 45. 1. 'MT-P0-1-v7' utf8Encoded. self deployment. 2. node1. node2 }.
+	{ 45. 1. 'MT-P0-1-v7' utf8Encoded. self deployment. 1. { 'node-3' utf8Encoded. self voter }. node2 }.
+	{ 45. 1. 'MT-P0-1-v7' utf8Encoded. self deployment. 1. node1. { 'node-3' utf8Encoded. self voter } }.
+	{ 45. 1. 'MT-P0-1-v7' utf8Encoded. self deployment. 1. { 'node-1' utf8Encoded. TesseraTrustRecords enrollee }. { 'node-2' utf8Encoded. TesseraTrustRecords identityAuthority } } } do: [ :each |
 		self
 			should: [ (self respond: (self voterNamed: 'node-2')) receive: (self body: sent at: 3 put: (TesseraTce encode: each)) ]
 			raise: TesseraTrustRefused ].
@@ -270,7 +270,7 @@ TesseraOpeningTest >> testARoleIsHeldAndAdmitted [
 	forged := self
 		body: asCaller
 		at: 3
-		put: (TesseraTce encode: { 45. 1. 'MT-P0-1-v6' utf8Encoded. self deployment. 1. { 'shop-1' utf8Encoded. self voter }. { 'node-2' utf8Encoded. self voter } }).
+		put: (TesseraTce encode: { 45. 1. 'MT-P0-1-v7' utf8Encoded. self deployment. 1. { 'shop-1' utf8Encoded. self voter }. { 'node-2' utf8Encoded. self voter } }).
 	self assert: (self refusalOf: [ (self respond: (self voterNamed: 'node-2')) receive: forged ]) equals: 'a role that the credential does not hold'
 ]
 

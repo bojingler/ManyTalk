@@ -95,7 +95,7 @@ replicas keep it (§1.2, §2.2).
 ## What crosses
 
 A request's arguments, its result and its outbox instructions are values or live references
-(§1.1.4, edition 17 R2, decision T16). An `Array` of them crosses as a tuple, which arrives
+(§1.1.4, edition 18 R2, decision T16). An `Array` of them crosses as a tuple, which arrives
 read-only. An array literal crosses as itself; the two are never equal, whatever they hold
 ([array literals](../../docs/programming-model/array-literals.md)), so compare an answer that is an
 `Array` with `{ 1. 2 }` or `#(1 2) asArray`. A `Dictionary`, an `OrderedCollection` or a `Set` does not cross: a turn that answers
@@ -158,7 +158,7 @@ terms of sale. From Phase 0b these are what another home's turn may read, staged
 
 ## What a turn costs
 
-A turn is charged toward the transition bound, 960 KiB (edition 17 R5.5):
+A turn is charged toward the transition bound, 960 KiB (edition 18 R5.5):
 
 | Charged | Not charged |
 |---|---|

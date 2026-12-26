@@ -1,7 +1,7 @@
 {
- "profile": "P0-default-23",
+ "profile": "P0-default-24",
  "part": "A.1",
- "edition": 17,
+ "edition": 18,
  "vectors": [
   {
    "id": "TCE-01",
@@ -88,6 +88,21 @@
    "sha384": "27d51883651b4f9305a56a4f9b173b510a9eed73de082fd9c562263d87005fe03f410d7fccc4aa5e9752ed749c1fae97"
   },
   {
+   "id": "TCE-15",
+   "title": "largest bignum: 2^4096 - 1, 512 bytes",
+   "hex": "c2590200ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff",
+   "sha384": "52557564affdfaee934e839e02b6647016174c892e6037f9f84f5b07ee8bb2f0a50e2ee50977322cc7daa55d22db953b"
+  },
+  {
+   "id": "TCE-16",
+   "title": "arrays nested 4,096 deep, the deepest that a decoder accepts",
+   "unit": "81",
+   "count": 4095,
+   "last": "80",
+   "length": 4096,
+   "sha384": "28c1d88dd90124436523d1b9ce6210b7be68e3af5eb28930594b76896b25079cce45f6d2549c23ade37c772251773a7e"
+  },
+  {
    "id": "TCE-BAD-01",
    "title": "integer 23 in a one-byte head",
    "hex": "1817",
@@ -145,6 +160,21 @@
    "id": "TCE-BAD-10",
    "title": "trailing bytes",
    "hex": "0000",
+   "must": "reject"
+  },
+  {
+   "id": "TCE-BAD-11",
+   "title": "bignum of 513 bytes: 2^4096, one past the largest integer",
+   "hex": "c2590201010000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000",
+   "must": "reject"
+  },
+  {
+   "id": "TCE-BAD-12",
+   "title": "arrays nested 4,097 deep, one past the bound",
+   "unit": "81",
+   "count": 4096,
+   "last": "80",
+   "length": 4097,
    "must": "reject"
   },
   {
@@ -676,8 +706,8 @@
   {
    "id": "TS-CHCTX-01",
    "title": "channel context; its SHA-384 is the exporter context",
-   "hex": "87182d014d50302d64656661756c742d32334c6465706c6f796d656e742d310182466e6f64652d3182010382466e6f64652d32820103",
-   "sha384": "ba1541789fe55088b735e500007642306b41027045bca4dd3ed3567301300afb98ace6b670b37be95cbe2cdca074395d",
+   "hex": "87182d014d50302d64656661756c742d32344c6465706c6f796d656e742d310182466e6f64652d3182010382466e6f64652d32820103",
+   "sha384": "935e4f40ae73a511e32e20dd386393f08cb732fc0c5e30b77bf434b1c14455b9946220fe3cbb8b9d5d248c5c61529b3c",
    "exporter_label": "EXPORTER-TESSERA-TS1-channel",
    "exporter_length": 48
   },
@@ -698,8 +728,8 @@
   {
    "id": "TS-CHCTX-02",
    "title": "context of an enrollment connection: the initiator is an enrollee, role 8",
-   "hex": "87182d014d50302d64656661756c742d32334c6465706c6f796d656e742d310182466e6f64652d338208f6824b617574686f726974792d318202f6",
-   "sha384": "218bd97f18b3d1ff86e03f10046fd37990683ff3d82846e98b803ed8a634726a38115f39561475a6fd57dfd72d4e8abe",
+   "hex": "87182d014d50302d64656661756c742d32344c6465706c6f796d656e742d310182466e6f64652d338208f6824b617574686f726974792d318202f6",
+   "sha384": "1d981f8a1ff5e0d217a289485e82ea896fd31bc571f378e8908c81184132f8668529f22ec303f53fdb2635dcf2924595",
    "exporter_label": "EXPORTER-TESSERA-TS1-channel",
    "exporter_length": 48
   },

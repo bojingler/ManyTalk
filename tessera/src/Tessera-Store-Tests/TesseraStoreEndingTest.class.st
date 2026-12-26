@@ -177,7 +177,7 @@ TesseraStoreEndingTest >> testTruncating [
 
 { #category : #tests }
 TesseraStoreEndingTest >> testAnEmptiedDirectoryIsNoFirstStart [
-	"An operator who empties a voter's directory, to have it start again, takes away what it acknowledged and voted for. It does not start then as if it had never voted (§2.1, L901), and a rebuild is refused: nobody knows its term and its vote."
+	"An operator who empties a voter's directory, to have it start again, takes away what it acknowledged and voted for. It does not start then as if it had never voted (§2.1, L904), and a rebuild is refused: nobody knows its term and its vote."
 	| disk store again |
 	disk := TesseraEndingDisk empty.
 	store := self storeOn: disk.

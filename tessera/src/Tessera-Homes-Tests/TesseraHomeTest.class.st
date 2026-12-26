@@ -411,7 +411,7 @@ TesseraHomeTest >> rawBindingOf: aSelector with: someArguments [
 
 { #category : #tests }
 TesseraHomeTest >> testTheImmutableFlagIsLoggedAndRebuilt [
-	"TESSERA §1.1.3, edition 17 R3: the immutable flag is bit 0 of the published version's flags in the transition the log holds; a home rebuilt from its log has the same state and finds the object deeply immutable."
+	"TESSERA §1.1.3, edition 18 R3: the immutable flag is bit 0 of the published version's flags in the transition the log holds; a home rebuilt from its log has the same state and finds the object deeply immutable."
 	| response item transition replica answer |
 	response := self submit: #publishNew:count: with: { 'catalog'. 3 } token: 't1'.
 	self assert: response isCommitted.
@@ -427,7 +427,7 @@ TesseraHomeTest >> testTheImmutableFlagIsLoggedAndRebuilt [
 
 { #category : #helpers }
 TesseraHomeTest >> chargeOfLastTransition [
-	"The transition charge of R5.5, recomputed from the log's last entry, a transition of no effects: its binding, the dependency charge of its dependency set — the objects its expected versions record (TESSERA v1.6 §1.3 L579; slice 5q; until then the dependencies the binding declared) —, its outcome and each version it records."
+	"The transition charge of R5.5, recomputed from the log's last entry, a transition of no effects: its binding, the dependency charge of its dependency set — the objects its expected versions record (TESSERA v1.6 §1.3 L582; slice 5q; until then the dependencies the binding declared) —, its outcome and each version it records."
 	| transition |
 	transition := self lastTransition.
 	self assert: (transition at: 6) isEmpty.
@@ -546,7 +546,7 @@ TesseraHomeTest >> testAStoreIntoALargeObjectIsChargedItsWholeVersion [
 
 { #category : #'tests - receipts' }
 TesseraHomeTest >> testATurnAtEveryOtherBoundCommits [
-	"§7.2, what the transition charge counts: a turn with its binding at the binding bound, its result at the result bound and its effects at their bounds (P0-default-23: 16 of them, 64 KiB of encoded instructions) commits; those charges stay under the transition bound, and its outbox records under the outbox-record bound (256 KiB). One byte more of effects is not admitted (LimitExceeded(effectBytes), the port's name). The dependency set at its bound waits for declared dependencies (TM5)."
+	"§7.2, what the transition charge counts: a turn with its binding at the binding bound, its result at the result bound and its effects at their bounds (P0-default-24: 16 of them, 64 KiB of encoded instructions) commits; those charges stay under the transition bound, and its outbox records under the outbox-record bound (256 KiB). One byte more of effects is not admitted (LimitExceeded(effectBytes), the port's name). The dependency set at its bound waits for declared dependencies (TM5)."
 	| size label committed items refused |
 	size := 4096 - ((TesseraTce encode: (TesseraValues structureOf: (ByteArray new: 4096))) size - 4096).
 	label := self labelForBindingOfSize: TesseraProfile bindingBound of: #atEveryBound:effects:of:extra:result: with: { 16. size. 0. 65527 }.
@@ -803,7 +803,7 @@ TesseraHomeTest >> testAFullOutboxRefusesOnlyEffectProducingMutations [
 
 { #category : #'tests - outbox quota' }
 TesseraHomeTest >> testTheConfigurationCarriesTheBoundsOfAGateRun [
-	"A configuration starts with the profile's outbox quota and maxBatch (Appendix A: 32 MiB, 1), with no cache of verified objects and facts (§1.2 rule 8; TM5's slice 5f) and with the profile's bound of a dependency set (Appendix A L3326: 10,000; slice 5q); a gate run scales the first, and each copying method changes what it sets alone (copyWith:), the cache's room and the dependency set's bound among them. maxBatch is carried as a parameter (§7.1), and a value other than 1 is refused: home batches (§1.2) are not built."
+	"A configuration starts with the profile's outbox quota and maxBatch (Appendix A: 32 MiB, 1), with no cache of verified objects and facts (§1.2 rule 8; TM5's slice 5f) and with the profile's bound of a dependency set (Appendix A L3332: 10,000; slice 5q); a gate run scales the first, and each copying method changes what it sets alone (copyWith:), the cache's room and the dependency set's bound among them. maxBatch is carried as a parameter (§7.1), and a value other than 1 is refused: home batches (§1.2) are not built."
 	| scaled cached bounded |
 	self assert: configuration outboxQuota equals: TesseraProfile outboxQuota.
 	self assert: configuration maxBatch equals: 1.
@@ -835,7 +835,7 @@ TesseraHomeTest >> testTheConfigurationCarriesTheBoundsOfAGateRun [
 
 { #category : #tests }
 TesseraHomeTest >> testATurnPastTheWorkBoundIsNotAdmittedAndRecordsNothing [
-	"Appendix A, Turn work; edition 17 §1.3: an operation that never ends is stopped at the bound (TesseraProfile turnWork; hood item H3, ADR-T01 G item 3), NotAdmitted(LimitExceeded(turnWork)); nothing is recorded, its retry is stopped the same, and the home goes on."
+	"Appendix A, Turn work; edition 18 §1.3: an operation that never ends is stopped at the bound (TesseraProfile turnWork; hood item H3, ADR-T01 G item 3), NotAdmitted(LimitExceeded(turnWork)); nothing is recorded, its retry is stopped the same, and the home goes on."
 	| before refused again |
 	before := self entries.
 	refused := self submit: #spin with: #() token: 't1'.
@@ -894,13 +894,13 @@ TesseraHomeTest >> testAHomeWhoseClassDefinesWhatTheWalkSendsDoesNotOpen [
 
 { #category : #helpers }
 TesseraHomeTest >> dependenciesOfLastTransition [
-	"The OIDs of the last transition's dependency set, as its expected versions record them (TRN's ninth field, { oid. C(TCE(OBJ)) } each; TESSERA v1.6 §1.3 L579, slice 5q)."
+	"The OIDs of the last transition's dependency set, as its expected versions record them (TRN's ninth field, { oid. C(TCE(OBJ)) } each; TESSERA v1.6 §1.3 L582, slice 5q)."
 	^ (self lastTransition at: 9) collect: [ :pair | pair first ]
 ]
 
 { #category : #'tests - dependencies' }
 TesseraHomeTest >> testATurnRecordsEachObjectItReadOnce [
-	"TESSERA v1.6 §1.3 L579, §2.1 L920 (slice 5q): a request that reads three items twice each and stores into nothing records its dependency set — the shop, its items' Dictionary and the three items, each once — with the version it read."
+	"TESSERA v1.6 §1.3 L582, §2.1 L923 (slice 5q): a request that reads three items twice each and stores into nothing records its dependency set — the shop, its items' Dictionary and the three items, each once — with the version it read."
 	| answer dependencies read |
 	self submit: #stock:count: with: { 'a'. 1 } token: 't1'.
 	self submit: #stock:count: with: { 'b'. 2 } token: 't2'.
@@ -918,7 +918,7 @@ TesseraHomeTest >> testATurnRecordsEachObjectItReadOnce [
 
 { #category : #'tests - dependencies' }
 TesseraHomeTest >> testARejectedTurnRecordsItsDependencies [
-	"TESSERA v1.6 §1.3 L579–580, §7.2 L2202 (slice 5q): a turn recorded as rejected changes no object and records its dependency set as a commit does — the shop, its Dictionary and the two items it read before it failed —, since the binding and the dependencies are borne by every outcome."
+	"TESSERA v1.6 §1.3 L582–583, §7.2 L2206 (slice 5q): a turn recorded as rejected changes no object and records its dependency set as a commit does — the shop, its Dictionary and the two items it read before it failed —, since the binding and the dependencies are borne by every outcome."
 	| rejected transition |
 	self submit: #stock:count: with: { 'a'. 1 } token: 't1'.
 	self submit: #stock:count: with: { 'b'. 2 } token: 't2'.
@@ -932,7 +932,7 @@ TesseraHomeTest >> testARejectedTurnRecordsItsDependencies [
 
 { #category : #'tests - dependencies' }
 TesseraHomeTest >> testADependencySetAtItsBoundCommitsAndOnePastIsRefused [
-	"Appendix A L3326, §7.2 L2201 (TESSERA v1.6; slice 5q): a configuration carries the profile's bound of 10,000 objects; a dependency set at the bound commits, and with one object more the attempt is refused NotAdmitted(LimitExceeded(dependencySet)), nothing recorded against its key. The bound is scaled to 100 here, as a run may scale it (reopenWithDependencySet:): the shop, the Array it keeps and 98 items of it read. At the profile's bound the case would publish 9,999 objects in one turn, some 8 seconds in the image and past a test's step budget under manytalk test."
+	"Appendix A L3332, §7.2 L2205 (TESSERA v1.6; slice 5q): a configuration carries the profile's bound of 10,000 objects; a dependency set at the bound commits, and with one object more the attempt is refused NotAdmitted(LimitExceeded(dependencySet)), nothing recorded against its key. The bound is scaled to 100 here, as a run may scale it (reopenWithDependencySet:): the shop, the Array it keeps and 98 items of it read. At the profile's bound the case would publish 9,999 objects in one turn, some 8 seconds in the image and past a test's step budget under manytalk test."
 	| committed refused |
 	self assert: TesseraProfile dependencySet equals: 10000.
 	self assert: configuration dependencySet equals: TesseraProfile dependencySet.
@@ -952,7 +952,7 @@ TesseraHomeTest >> testADependencySetAtItsBoundCommitsAndOnePastIsRefused [
 
 { #category : #'tests - dependencies' }
 TesseraHomeTest >> testAnObjectStoredIntoIsADependencyAndOnePublishedIsNot [
-	"TESSERA v1.6 §1.3 L579 (slice 5q): an object a turn read and stored into is in its dependency set once — reserving an item reads and stores into the shop (its count sold) and the item, and reads the Dictionary —; an object the turn publishes is not, since it expects no version: adding an item reads the shop and stores into the Dictionary, and the new item is no dependency."
+	"TESSERA v1.6 §1.3 L582 (slice 5q): an object a turn read and stored into is in its dependency set once — reserving an item reads and stores into the shop (its count sold) and the item, and reads the Dictionary —; an object the turn publishes is not, since it expects no version: adding an item reads the shop and stores into the Dictionary, and the new item is no dependency."
 	| item reserved added restocked |
 	self submit: #stock:count: with: { 'a'. 5 } token: 't1'.
 	item := (self query: #item: with: { 'a' }) result oid.
@@ -971,7 +971,7 @@ TesseraHomeTest >> testAnObjectStoredIntoIsADependencyAndOnePublishedIsNot [
 
 { #category : #helpers }
 TesseraHomeTest >> reopenWithDependencySet: aCount [
-	"Replace the test's home by one over a fresh log, its configuration the same but for a dependency set's bound of aCount objects, as a run may scale it (TesseraHomeConfiguration withDependencySet:; Appendix A L3326): the same home, reservations and root."
+	"Replace the test's home by one over a fresh log, its configuration the same but for a dependency set's bound of aCount objects, as a run may scale it (TesseraHomeConfiguration withDependencySet:; Appendix A L3332): the same home, reservations and root."
 	configuration := configuration withDependencySet: aCount.
 	log := (Actor spawn: TesseraLocalLog with: (ActorSpec build: [ :spec | spec name: 'tessera log'; arguments: 'group-1' utf8Encoded ])) reference.
 	home := TesseraHome spawnWith: configuration log: log.
@@ -980,7 +980,7 @@ TesseraHomeTest >> reopenWithDependencySet: aCount [
 
 { #category : #'tests - dependencies' }
 TesseraHomeTest >> testAnObjectWhoseFlagIsTestedIsADependency [
-	"TESSERA v1.6 §1.3 L579 (slice 5q): an object of the home whose flag a turn tests is in its dependency set, though the test reads nothing of it — the home answers it from its table (TesseraHome isDeeplyImmutable:in:) —, whether the flag is set or not: a frozen catalogue and a mutable item, each tested by isImmutable:. Found by the checker written apart (T27), whose rule for shop-2's testIfMarked: a history of TesseraLookupTest broke."
+	"TESSERA v1.6 §1.3 L582 (slice 5q): an object of the home whose flag a turn tests is in its dependency set, though the test reads nothing of it — the home answers it from its table (TesseraHome isDeeplyImmutable:in:) —, whether the flag is set or not: a frozen catalogue and a mutable item, each tested by isImmutable:. Found by the checker written apart (T27), whose rule for shop-2's testIfMarked: a history of TesseraLookupTest broke."
 	| frozen item testedFrozen testedItem |
 	frozen := (self submit: #publishNew:count: with: { 'catalog'. 3 } token: 't1') value.
 	self submit: #stock:count: with: { 'a'. 5 } token: 't2'.
@@ -998,7 +998,7 @@ TesseraHomeTest >> testAnObjectWhoseFlagIsTestedIsADependency [
 
 { #category : #helpers }
 TesseraHomeTest >> reopenWithOpenSessions: aCount [
-	"Replace the test's home by one over a fresh log, its configuration the same but for the bound on the sessions recorded and open at the home, aCount, as a run may scale it (TesseraHomeConfiguration withOpenSessions:; Appendix A L3355; decision T64): the same home, reservations and root."
+	"Replace the test's home by one over a fresh log, its configuration the same but for the bound on the sessions recorded and open at the home, aCount, as a run may scale it (TesseraHomeConfiguration withOpenSessions:; Appendix A L3361; decision T64): the same home, reservations and root."
 	configuration := configuration withOpenSessions: aCount.
 	log := (Actor spawn: TesseraLocalLog with: (ActorSpec build: [ :spec | spec name: 'tessera log'; arguments: 'group-1' utf8Encoded ])) reference.
 	home := TesseraHome spawnWith: configuration log: log.
@@ -1019,7 +1019,7 @@ TesseraHomeTest >> use: aToken of: anIssuance [
 
 { #category : #tests }
 TesseraHomeTest >> testOpenSessionsAtTheirBound [
-	"§7.3 'Open sessions at their bounds' (L2552), the home's half; §1.4 L624, L1101; Appendix A L3355 (TM6's slice 6e): a configuration carries the profile's bound of 10,000, which the case scales to 3 (decision T64). With three sessions recorded and open, a first use of a fourth, on a statement of issuance that verifies, is refused NotAdmitted(LimitExceeded(openSessions)) before it is evaluated and records nothing; a request under a recorded session still commits, and a caller's request to close an unrecorded session is still admitted. Once one recorded session is closed at its caller's request, the refused request is admitted; once another is closed on the authority's certification, a range of one (§1.5 L829), a further first use is too."
+	"§7.3 'Open sessions at their bounds' (L2556), the home's half; §1.4 L627, L1104; Appendix A L3361 (TM6's slice 6e): a configuration carries the profile's bound of 10,000, which the case scales to 3 (decision T64). With three sessions recorded and open, a first use of a fourth, on a statement of issuance that verifies, is refused NotAdmitted(LimitExceeded(openSessions)) before it is evaluated and records nothing; a request under a recorded session still commits, and a caller's request to close an unrecorded session is still admitted. Once one recorded session is closed at its caller's request, the refused request is admitted; once another is closed on the authority's certification, a range of one (§1.5 L832), a further first use is too."
 	| issuances before refused unrecorded certification |
 	self assert: TesseraProfile openSessionsAtAHome equals: 10000.
 	self assert: configuration openSessions equals: TesseraProfile openSessionsAtAHome.
@@ -1196,4 +1196,117 @@ TesseraHomeTest >> testWhatADefaultActionSignalsIsTheTurns [
 	refused := self submit: #warn:handling: with: { 'read the clock'. false } token: 't2'.
 	self assert: refused kind equals: #notAdmitted.
 	self assert: refused text equals: #'LimitExceeded(instructionSet)'
+]
+
+{ #category : #'tests - nesting' }
+TesseraHomeTest >> testABindingNestedToTheBoundIsAcceptedAndOneDeeperIsMalformed [
+	"§7.2 L2195, 'Too deep a value' (TESSERA v1.6's thirteenth draft): a request whose binding nests one level deeper than a value may is malformed and creates no request record, as a status lookup with it is; one nested to the bound (TesseraProfile valueNesting) commits, and a replica rebuilt from the log answers its retry."
+	| levels before over exact replica retry |
+	levels := TesseraProfile valueNesting - 2 // 2.
+	before := self entries.
+	over := TesseraAttempt key: (self keyOf: 't1' caller: caller session: session) binding: (self rawBindingOf: #sizeOf: nested: levels around: { 2. #[97] }) statement: statement attempt: 1.
+	self assert: (self ask: home to: #submit: with: over) kind equals: #malformed.
+	self assert: (self ask: home to: #lookUp: with: over) kind equals: #malformed.
+	self assert: self entries = before description: 'no record of a malformed request'.
+	exact := TesseraAttempt key: (self keyOf: 't1' caller: caller session: session) binding: (self rawBindingOf: #sizeOf: nested: levels around: 7) statement: statement attempt: 1.
+	self assert: (self ask: home to: #submit: with: exact) isCommitted.
+	replica := TesseraHome spawnWith: configuration log: log.
+	self ask: replica to: #recover.
+	retry := self ask: replica to: #submit: with: exact.
+	self assert: retry isCommitted.
+	self assert: retry value equals: 1
+]
+
+{ #category : #helpers }
+TesseraHomeTest >> rawBindingOf: aSelector nested: anInteger around: aStructure [
+	"The bytes of a BIND whose one argument is aStructure in anInteger Arrays, 2 + 2 * anInteger levels deep and aStructure's own, built without a check."
+	^ TesseraTce encode: {
+		11.
+		TesseraValues structureOf: rootRef.
+		TesseraRecords sendOperation: aSelector.
+		{ (1 to: anInteger) inject: aStructure into: [ :inner :i | { 5. { inner } } ] }.
+		#() asArray.
+		#() asArray }
+]
+
+{ #category : #'tests - nesting' }
+TesseraHomeTest >> testAResultNestedToTheBoundCommitsAndOneDeeperIsNotAdmitted [
+	"§7.2 L2195, §1.3 L578: a result one level deeper than a value may nest, far within the result bound, ends the attempt NotAdmitted(LimitExceeded(nesting)) with nothing recorded, and a strict query for it Unavailable; one nested to the bound commits, its receipt comes back from a rebuilt replica, and a query answers it."
+	| levels before over exact replica retry read |
+	levels := TesseraProfile valueNesting - 2 // 2.
+	before := self entries.
+	over := self submit: #nest:around: with: { levels + 1. 7 } token: 't1'.
+	self assert: over isRefusedForNesting: #notAdmitted.
+	self assert: self entries = before description: 'nothing is recorded'.
+	self assert: (self lookUp: #nest:around: with: { levels + 1. 7 } token: 't1') kind equals: #unrecorded.
+	exact := self submit: #nest:around: with: { levels. 'a' } token: 't2'.
+	self assert: exact isCommitted.
+	self assert: exact outcome size < TesseraProfile resultBound.
+	replica := TesseraHome spawnWith: configuration log: log.
+	self ask: replica to: #recover.
+	retry := self ask: replica to: #submit: with: (self attempt: #nest:around: with: { levels. 'a' } token: 't2').
+	self assert: retry receipt equals: exact receipt.
+	read := self query: #nest:around: with: { levels. 'a' }.
+	self assert: read kind equals: #read.
+	self assert: (self query: #nest:around: with: { levels + 1. 7 }) isRefusedForNesting: #unavailable
+]
+
+{ #category : #helpers }
+TesseraHomeTest >> assert: aResponse isRefusedForNesting: aKind [
+	self assert: aResponse kind equals: aKind.
+	self assert: aResponse text equals: #'LimitExceeded(nesting)'
+]
+
+{ #category : #'tests - nesting' }
+TesseraHomeTest >> testAnInstructionAndAnObjectAreBoundedAsAResultIs [
+	"§1.3 L578: an instruction that a turn would enqueue and an object that it would write, one level too deep, end the attempt as a result does; at the bound they commit, and a replica rebuilt from the log has the same state. An instruction stands three levels deeper in JREG (edition 18 R8), an object version two in the transition."
+	| inAnInstruction inAField replica |
+	inAnInstruction := TesseraProfile valueNesting // 2.
+	inAField := TesseraProfile valueNesting - 2 // 2.
+	self assert: (self submit: #enqueue:around: with: { inAnInstruction. 'a' } token: 't1') isRefusedForNesting: #notAdmitted.
+	self assert: (self submit: #enqueue:around: with: { inAnInstruction. 7 } token: 't2') isCommitted.
+	self assert: (self submit: #keepLiterals:around: with: { inAField. 'a' } token: 't3') isRefusedForNesting: #notAdmitted.
+	self assert: (self submit: #keepLiterals:around: with: { inAField. 7 } token: 't4') isCommitted.
+	replica := TesseraHome spawnWith: configuration log: log.
+	self assert: (self ask: replica to: #recover) equals: (self ask: home to: #revision).
+	self assert: (self ask: replica to: #stateDigest) equals: (self ask: home to: #stateDigest)
+]
+
+{ #category : #'tests - nesting' }
+TesseraHomeTest >> testAnArrayThatHoldsItselfEndsTheAttemptAlone [
+	"An Array that holds itself nests without end. As a turn's result, as a query's, and as an instruction it passes the bound; until the thirteenth draft's slice the home encoded it for ever, after the turn's work bound had ended, and answered nobody again. The home serves the next request."
+	self assert: (self submit: #arrayThatHoldsItself with: #() token: 't1') isRefusedForNesting: #notAdmitted.
+	self assert: (self query: #arrayThatHoldsItself with: #()) isRefusedForNesting: #unavailable.
+	self assert: (self submit: #enqueueAnArrayThatHoldsItself with: #() token: 't2') isRefusedForNesting: #notAdmitted.
+	self assert: (self submit: #stock:count: with: { 'widget'. 1 } token: 't3') isCommitted
+]
+
+{ #category : #'tests - nesting' }
+TesseraHomeTest >> testAnIntegerBeyondTheEncodingEndsTheAttempt [
+	"§1.3 L578 names one bound for both bounds of the encoding (finding 39): a result of 2^4096 passes it, 2^4095 commits."
+	self assert: (self submit: #twoToThe: with: { 4096 } token: 't1') isRefusedForNesting: #notAdmitted.
+	self assert: (self submit: #twoToThe: with: { 4095 } token: 't2') value equals: (1 bitShift: 4095)
+]
+
+{ #category : #'tests - nesting' }
+TesseraHomeTest >> testWhatIsHeldManyTimesIsBoundedBeforeItIsWritten [
+	"§1.3: a value that holds the same Array twice, forty levels deep, or the same 60,000 bytes ten thousand times, is small in memory and would take 2^40 elements, or 600 MB, to write. As a result, a query's and an instruction it ends the attempt by the bound that it passes, nothing recorded, and the home serves the next request."
+	self assert: (self submit: #doubled: with: { 40 } token: 't1') isRefused: 'resultBytes' as: #notAdmitted.
+	self assert: (self submit: #bytes:times: with: { 60000. 10000 } token: 't2') isRefused: 'resultBytes' as: #notAdmitted.
+	self assert: (self query: #doubled: with: { 40 }) isRefused: 'resultBytes' as: #unavailable.
+	self assert: (self submit: #enqueueDoubled: with: { 40 } token: 't3') isRefused: 'effectBytes' as: #notAdmitted.
+	self assert: (self submit: #doubled: with: { 5 } token: 't4') isCommitted
+]
+
+{ #category : #'tests - nesting' }
+TesseraHomeTest >> testAFieldThatHoldsAValueManyTimesIsBoundedByTheTransition [
+	"The same in a field, where array literals stand as values: the attempt ends by the transition bound, once some 960 KiB were counted, and the home serves the next request."
+	self assert: (self submit: #keepDoubled: with: { 40 } token: 't1') isRefused: 'transitionBytes' as: #notAdmitted.
+	self assert: (self submit: #keepDoubled: with: { 5 } token: 't2') isCommitted
+]
+
+{ #category : #helpers }
+TesseraHomeTest >> assert: aResponse isRefused: aName as: aKind [
+	self assert: aResponse kind equals: aKind.
+	self assert: aResponse text equals: ('LimitExceeded(' , aName , ')') asSymbol
 ]
