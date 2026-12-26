@@ -572,9 +572,6 @@ fn lent_range_conflict(
     lent_slots_conflict(interp, heap, process, call, target, slots, RANGE_IS_LENT)
 }
 
-/// Why a transaction lends no part of a shared storage.
-pub(crate) const PART_IN_TRANSACTION: &str = "a part of a shared storage is lent outside a transaction only: lending one inside a transaction is not supported yet (§4.14.1, §20.13.2)";
-
 /// Why a range that a live borrow covers is not registered.
 const RANGE_IS_LENT: &str = "a live borrow covers a slot of the range (§4.13.3)";
 
@@ -2662,10 +2659,6 @@ impl Interpreter {
                 let resolved = self.footprint_coverage(heap, descriptor).ok_or(
                     BorrowRefusal::InvalidFootprint("a borrow lends a FootprintDescriptor"),
                 )?;
-                // The marks and the waits of a transaction-local loan of a part are not built yet.
-                if class != GrantClass::Ordinary && resolved.coverage.has_part_of_storage() {
-                    return Err(BorrowRefusal::InvalidFootprint(PART_IN_TRANSACTION));
-                }
                 Ok(GrantRequest {
                     kind,
                     class,

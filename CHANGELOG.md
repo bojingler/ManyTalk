@@ -23,8 +23,15 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
   for the second and for everybody else. Slot 3 stays everybody's, and an access to it waits for no
   lock. The holder of an exclusive loan that permits it (`delegation: #partition`) lends a range on
   and gets it back. A waiting access waits for the loans of its own slot alone. `FootprintDescriptor
-  unionOf:` takes ranges of one storage. Before, only the whole storage could be lent. Inside a
-  transaction that is still so: a loan of a range there is `InvalidFootprint`.
+  unionOf:` takes ranges of one storage. Before, only the whole storage could be lent.
+
+  The same plan works inside a transaction (§16.6, §20.13). There slot 2 is an `OwnershipError` for the
+  first invocation, since the second one has it, and the second one reads what the first has written. An
+  access from outside waits for the loan of its own slot, and goes on at once at any other slot.
+
+  A transaction that has written one slot of a storage begins again when another slot of it is lent, or
+  given back, before it commits. It completes all the same: whoever keeps lending waits in the end
+  (§16.8).
 - **The slots of a `SharedStorage` are registered in ranges** (§4.14.1, §4.13.3, §4.13.5; F-34.3-853;
   ADR-018's amendment). `control registerDisjointRanges: #( #(1 4) #(5 4) )` registers all of the
   ranges or none and answers a descriptor for each. `registerRangeFrom:length:` registers one,

@@ -1993,7 +1993,7 @@ fn the_pending_count_stops_a_re_grant() {
             0,
         );
         let Err(LocalGrantRefusal::Refused(GrantRefusal {
-            local: Some(LocalConflict::Pending(at)),
+            local: Some(LocalConflict::Pending(at, _)),
             ..
         })) = refused
         else {
@@ -2010,12 +2010,10 @@ fn the_pending_count_stops_a_re_grant() {
             .unwrap_err()
             .retry_wait()
             .expect("an internal conflict");
-        assert_eq!(
-            wait,
-            RetryWait::Pending {
-                key: PendingKey::Storage(storage(&s))
-            },
-            "{executors:?}"
+        let key = PendingKey::Storage(storage(&s));
+        assert!(
+            matches!(wait, RetryWait::Pending { key: at, .. } if at == key),
+            "{executors:?}: {wait:?}"
         );
         retry_held(&mut s, second, wait);
         s.eval("Checkpoint reach: #tlSecondHold. 0");
@@ -2104,7 +2102,7 @@ fn the_pending_count_stops_a_re_grant() {
             matches!(
                 refused,
                 Err(LocalGrantRefusal::Refused(GrantRefusal {
-                    local: Some(LocalConflict::Pending(at)),
+                    local: Some(LocalConflict::Pending(at, _)),
                     ..
                 })) if at == key
             ),
@@ -2564,7 +2562,7 @@ fn a_transaction_waiting_on_younger_grants_performs_at_the_next_return() {
         );
         let refused = grant_local(&mut s, younger, Some(manager), LeaseKind::ReadOnly, pin, 0);
         let Err(LocalGrantRefusal::Refused(GrantRefusal {
-            local: Some(LocalConflict::Pending(at)),
+            local: Some(LocalConflict::Pending(at, _)),
             ..
         })) = refused
         else {
@@ -2580,7 +2578,10 @@ fn a_transaction_waiting_on_younger_grants_performs_at_the_next_return() {
             .unwrap_err()
             .retry_wait()
             .expect("an internal conflict");
-        assert_eq!(wait, RetryWait::Pending { key: key(&s) }, "{executors:?}");
+        assert!(
+            matches!(wait, RetryWait::Pending { key: at, .. } if at == key(&s)),
+            "{executors:?}: {wait:?}"
+        );
         retry_held(&mut s, younger, wait);
         s.eval("Checkpoint reach: #tlYoungerGo. 0");
         let WaitReason::Access(queue) = await_wait(&mut s, younger, "access") else {

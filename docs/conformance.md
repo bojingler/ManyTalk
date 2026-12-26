@@ -2436,9 +2436,9 @@ ADR-020 R.1 and S marked:
   administrator decided on 2026-10-22: the rows unchanged, each test keeping its construction and
   asserting the error it meets — `OwnershipError` naming §4.21.2 at the admission, and for R.1's 084
   `OwnershipError` for the issuer's authority (§4.15.2) — at once and before effect (R.2; WS-A10.2's
-  departure 8). R-20.13.2-01's 'read-write shared reference' would be a SharedStorage's
-  `SharedReference`, which lends only whole (ADR-018 B.5, question 7 closed), so its fixture's two
-  slots are a shared region's Array's, with registered singleton ranges.
+  departure 8). R-20.13.2-01's 'read-write shared reference' is a `SharedStorage`'s
+  `SharedReference`, whose two slots the fixture registers as singleton ranges (§4.14.1). Until
+  0.10.0 a storage was lent only whole, and the fixture took two slots of a shared region's Array.
 - **The slices a test names** (departures from S's table): F-34.3-102 names WS-A10.2 beside
   WS-F4.1, its plan lending slots and an explicit allocation lease inside the transaction (H.2,
   H.5); F-34.3-168 and F-34.3-169 name WS-F4.1 as the table does, where M6.0's E-33.6-15 skeleton

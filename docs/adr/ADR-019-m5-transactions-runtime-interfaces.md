@@ -5927,7 +5927,8 @@ again.
 
 **The pending count** (ADR-020 I.5) stays one for each storage. A ticket's registration names its slot
 (`PendingRegistration::slot`). As long as a storage is lent as a whole, a transaction-local grant covers
-the slot of every waiter, and the count holds back what it held back before.
+the slot of every waiter, and the count holds back what it held back before. (Since a transaction lends
+parts, a registration holds back the loans of its own slot: ADR-020's amendment on the loans of a part.)
 
 **A denied allocation.** The room for a ticket, for its queue, and for its registration in the pending
 count is secured before anything is entered (§27.6.2). When it is denied the access signals

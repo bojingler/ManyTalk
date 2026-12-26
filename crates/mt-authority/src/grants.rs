@@ -302,15 +302,6 @@ impl Coverage {
         }
     }
 
-    /// Whether this covers cells of a shared storage by a range of it and not as the whole.
-    pub fn has_part_of_storage(&self) -> bool {
-        match self {
-            Coverage::SharedCells { cells, .. } => !cells.whole,
-            Coverage::Union(parts) => parts.iter().any(Coverage::has_part_of_storage),
-            _ => false,
-        }
-    }
-
     /// Whether every part of the coverage is a range — a range, or a non-empty union of ranges
     /// only (ADR-022 J row 4): a grant of such a coverage is in no region's list and is found
     /// through the range index alone; any other part (a subtree, fresh storage, a storage's cells)
@@ -408,11 +399,13 @@ impl Grant {
     }
 
     /// The pending count a wait for this grant registers in (ADR-020 I.5): its storage's for a
-    /// grant over a `SharedStorage`'s cells, its footprint's otherwise.
+    /// grant over a whole `SharedStorage`, its footprint's otherwise, a range's of a storage too.
     pub fn pending_key(&self) -> PendingKey {
-        match self.coverage.storage() {
-            Some(storage) => PendingKey::Storage(storage),
-            None => PendingKey::Footprint(self.footprint),
+        match self.coverage {
+            Coverage::SharedCells { storage, cells, .. } if cells.whole => {
+                PendingKey::Storage(storage)
+            }
+            _ => PendingKey::Footprint(self.footprint),
         }
     }
 
@@ -505,7 +498,7 @@ impl GrantRefusal {
                 LocalConflict::Grant(_) => {
                     "a transaction-local grant of another transaction is live over the footprint (§4.16.6)"
                 }
-                LocalConflict::Pending(_) => {
+                LocalConflict::Pending(..) => {
                     "an external execution or an older transaction waits for a transaction-local grant over the footprint: no younger transaction-local grant over it until it has its verdict (§4.16.6, Progress)"
                 }
             },
@@ -537,8 +530,9 @@ pub enum LocalConflict {
     /// Fairness (ADR-020 I.5; D35, question 5), a transaction-local request only: it overlaps the
     /// pending count of this key, which an ordinary waiter or an older transaction holds; the
     /// establishing attempt retries, returning its grants, and its retry waits for the count
-    /// (`RetryWait::Pending`). A storage's key is used at once, before any allocation moves it.
-    Pending(PendingKey),
+    /// (`RetryWait::Pending`), as long as somebody in it waits for the request's footprint, named
+    /// beside the key. A storage's key is used at once, before any allocation moves it.
+    Pending(PendingKey, FootprintId),
 }
 
 /// The transaction-local conflicts a plan's requests met beside the independent reasons, each the
@@ -1644,7 +1638,7 @@ impl AuthorityTables {
         }
         if let Some((i, key)) = met.pending {
             return Err((
-                GrantRefusal::coordinating(i, LocalConflict::Pending(key)),
+                GrantRefusal::coordinating(i, LocalConflict::Pending(key, requests[i].footprint)),
                 Decider::External,
             ));
         }
@@ -5721,7 +5715,7 @@ mod tests {
         };
         assert_eq!(
             refused(&w).unwrap_err().local,
-            Some(LocalConflict::Pending(key))
+            Some(LocalConflict::Pending(key, w.b.1))
         );
         assert!(
             w.t.validate_grants(&owner, &mut [request(&w, LeaseKind::ReadOnly, w.b, 12)])
@@ -5743,7 +5737,7 @@ mod tests {
         );
         assert_eq!(
             refused(&w).unwrap_err().local,
-            Some(LocalConflict::Pending(key))
+            Some(LocalConflict::Pending(key, w.b.1))
         );
         let released = {
             let _zone = mt_core::NoAllocZone::enter();
@@ -5793,7 +5787,7 @@ mod tests {
         returned(&mut w, met);
         let second = begins();
         let goes_first = |w: &World, age| {
-            assert_eq!(plan(w, age), Err(Some(LocalConflict::Pending(key))));
+            assert_eq!(plan(w, age), Err(Some(LocalConflict::Pending(key, w.a.1))));
             assert_eq!(w.t.pending_regrant(&a, age), PendingRegrant::Wait(key));
         };
         let is_passed = |w: &World, age| {
@@ -5802,7 +5796,7 @@ mod tests {
         };
         // At its retry point a transaction that asks for the token next waits by the same rule.
         let waits_for_it = |w: &mut World, age, urgent| {
-            let queue = w.t.register_pending_wait(key, Pid(8), age, urgent);
+            let queue = w.t.register_pending_wait(key, w.a.1, Pid(8), age, urgent);
             w.t.leave_pending_wait(key, Pid(8));
             queue.is_some()
         };
@@ -5822,7 +5816,10 @@ mod tests {
         goes_first(&w, second);
         // Woken, it finds the other grant and waits on.
         assert_eq!(waits(&mut w, next, 20, PendingWaiter::Ordinary), key);
-        assert_eq!(plan(&w, second), Err(Some(LocalConflict::Pending(key))));
+        assert_eq!(
+            plan(&w, second),
+            Err(Some(LocalConflict::Pending(key, w.a.1)))
+        );
         assert_eq!(w.t.pending_regrant(&a, second), PendingRegrant::Proceed);
         returned(&mut w, next);
         goes_first(&w, second);
@@ -5841,7 +5838,10 @@ mod tests {
         returned(&mut w, next);
         for (discards, stage) in [(HOLD_AFTER, Answer::Holds), (ALONE_AFTER, Answer::Alone)] {
             assert_eq!(token.ask(second, Pid(9), discards), stage);
-            assert_eq!(plan(&w, second), Err(Some(LocalConflict::Pending(key))));
+            assert_eq!(
+                plan(&w, second),
+                Err(Some(LocalConflict::Pending(key, w.a.1)))
+            );
             assert_eq!(w.t.pending_regrant(&a, second), PendingRegrant::Doom(key));
         }
     }
@@ -5881,7 +5881,7 @@ mod tests {
         };
         assert_eq!(
             establish(&w, 45, w.a1),
-            Err(Some(LocalConflict::Pending(key))),
+            Err(Some(LocalConflict::Pending(key, w.a1.1))),
             "a younger transaction over an overlapping footprint"
         );
         assert_eq!(establish(&w, 35, w.a1), Ok(()), "an older one ignores it");
@@ -5890,14 +5890,14 @@ mod tests {
         // The younger transaction waits for the count, behind the registration; an older one has
         // nothing to wait for.
         let waiting =
-            w.t.register_pending_wait(key, Pid(21), mt_core::AttemptId(45), false)
+            w.t.register_pending_wait(key, w.a1.1, Pid(21), mt_core::AttemptId(45), false)
                 .expect("held back");
         assert_eq!(
             w.t.access_dependency(waiting, Pid(21)),
             AccessDependency::Behind(Pid(20))
         );
         assert!(
-            w.t.register_pending_wait(key, Pid(22), mt_core::AttemptId(35), false)
+            w.t.register_pending_wait(key, w.a1.1, Pid(22), mt_core::AttemptId(35), false)
                 .is_none()
         );
         // The sequential regrant (WS-F4.1 calls it): doomed by the older registration.
@@ -5922,7 +5922,7 @@ mod tests {
         };
         assert_eq!(released.waiters.as_slice(), [Pid(21)]);
         assert!(
-            w.t.register_pending_wait(key, Pid(21), mt_core::AttemptId(45), false)
+            w.t.register_pending_wait(key, w.a1.1, Pid(21), mt_core::AttemptId(45), false)
                 .is_none()
         );
         assert_eq!(establish(&w, 45, w.a1), Ok(()));
@@ -6020,7 +6020,7 @@ mod tests {
                 w.t.validate_grants(&owner, &mut plan)
                     .verdict
                     .map_err(|r| r.local),
-                Err(Some(LocalConflict::Pending(key)))
+                Err(Some(LocalConflict::Pending(key, w.a.1)))
             );
             assert_eq!(returned(&mut w, g), [Pid(20)]);
             assert_eq!(w.t.pending_regrant(&a, age), PendingRegrant::Wait(key));
@@ -6029,14 +6029,14 @@ mod tests {
         assert_eq!(
             w.t.install_regrant(&owner, &mut next, lease(90))
                 .map_err(|r| r.local),
-            Err(Some(LocalConflict::Pending(key)))
+            Err(Some(LocalConflict::Pending(key, w.a.1)))
         );
         assert!(w.t.grant(lease(90)).is_none());
         // An older transaction, kept waiting by a grant or not, dooms.
         let kept = w
             .install(&owner, vec![lent(&w, 9, 35)], 40)
             .map_err(|r| r.local);
-        assert_eq!(kept, Err(Some(LocalConflict::Pending(key))));
+        assert_eq!(kept, Err(Some(LocalConflict::Pending(key, w.a.1))));
         w.t.release_pending_of(Pid(20)).unwrap();
         let kept = w.install(&owner, vec![lent(&w, 9, 60)], 40).unwrap()[0];
         let older = PendingWaiter::Transaction {
@@ -6392,15 +6392,16 @@ mod tests {
         let key = PendingKey::Storage(storage);
         let mut requests = cells_request(&mut w, storage, LeaseKind::ReadOnly, 7);
         requests[0].class = GrantClass::TransactionLocal(mt_core::AttemptId(31));
+        let footprint = requests[0].footprint;
         assert_eq!(
             w.t.validate_grants(&manager, &mut requests.clone())
                 .verdict
                 .unwrap_err()
                 .local,
-            Some(LocalConflict::Pending(key))
+            Some(LocalConflict::Pending(key, footprint))
         );
         let waiting =
-            w.t.register_pending_wait(key, Pid(20), mt_core::AttemptId(31), false)
+            w.t.register_pending_wait(key, footprint, Pid(20), mt_core::AttemptId(31), false)
                 .expect("held back");
         assert_eq!(
             w.t.access_dependency(waiting, Pid(20)),
@@ -6416,7 +6417,7 @@ mod tests {
         assert_eq!(released.waiters.as_slice(), [Pid(20)]);
         assert!(!w.t.access_queues().pending_external(storage));
         assert!(
-            w.t.register_pending_wait(key, Pid(20), mt_core::AttemptId(31), false)
+            w.t.register_pending_wait(key, footprint, Pid(20), mt_core::AttemptId(31), false)
                 .is_none(),
             "nothing pends"
         );

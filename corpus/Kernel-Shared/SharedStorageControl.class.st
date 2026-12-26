@@ -26,9 +26,9 @@ invocation here has a slot of its own, and none reaches the other's (AccessSuspe
 	slots := control registerDisjointRanges: #( #(1 1) #(2 1) ).
 	#(1 2) parallelDo: [ :i | storage at: i put: i ] under: (BorrowRequest exclusiveEach: slots).
 
-A slot that nobody has lent stays reachable for every holder of a reference meanwhile. Inside a
-transaction only the whole storage can be lent so far: a BorrowRequest over a range is InvalidFootprint
-there.
+A slot that nobody has lent stays reachable for every holder of a reference meanwhile. The same plan
+works inside a transaction (§20.13), where another member's slot is an OwnershipError and an access from
+outside waits for the slot to come back (§4.16.6).
 
 Copying (slice WS-K72, D178): copy is refused (shouldNotImplement) — one control manages its
 storage for one principal —, and deepCopy answers me (D174 (3))."

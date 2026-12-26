@@ -1968,7 +1968,8 @@ Questions with defaults that need no decision unless a stream raises them:
 
 7. **Cell ranges of shared storage** (B.5): whole storage only; per-cell `Granted` orecs make ranges
    a registration change, not a layout change.
-   *Closed:* whole storage only, as built.
+   *Closed:* whole storage only, as built. *Opened again* with §4.14.1's ranges: see the amendments
+   on the ranges of a shared storage and on the loans of a part.
 8. **Endpoint capacity and transfer collections** (F.5): one endpoint record per position;
    compacting them like invocations if a use needs more than `--ledger-endpoints`.
    *Closed:* one record per position, as built.
@@ -5644,7 +5645,8 @@ mt-authority the tests of `tables.rs`, `shared_tables.rs`, `grants.rs` and `boun
 The manager lends the ranges it has registered (§4.14.1, §4.15.2), as it lends the whole storage, and the
 holder of an exclusive loan that permits it lends a range within its own on. B.5 marks a loan in the
 storage's `STATE` word, which is right for every cell or for none. This amendment gives a cell a mark of
-its own. A transaction doesn't lend a part yet (`InvalidFootprint`, `PART_IN_TRANSACTION`).
+its own. A transaction lends parts in the same way; whom its loans wait for is in ADR-020's amendment on
+the loans of a part.
 
 **The coverage** is `Coverage::SharedCells { storage, hash, cells }` for both, `cells` being a
 `shared::CellRange { first, len, whole }`. Two of them overlap where they have a cell of one storage in
@@ -5664,7 +5666,7 @@ the read-only loans gives up its top bit for it (ADR-005's note on layout 16).
 |---|---|---|
 | Read-only | the count in `STATE` | its cells `Lent(v)`, and `PARTS_LENT` |
 | Exclusive, ordinary | `EXCLUSIVE_ACTIVE`, every cell `Granted(lease)` | its cells `Granted(lease)`, and `PARTS_LENT` |
-| Exclusive, of a transaction | `EXCLUSIVE_ACTIVE` | (its cells `Lent(v)`, and `PARTS_LENT`) |
+| Exclusive, of a transaction | `EXCLUSIVE_ACTIVE` | its cells `Lent(v)`, and `PARTS_LENT` |
 
 `Lent(v)` keeps the cell's version. A read, a validation and the extension of a view take it as
 `Unlocked(v)`, since nobody writes the cell meanwhile: a read-only loan discards no transaction that only
@@ -5695,8 +5697,12 @@ changed. The transactions waiting at their retry point are woken whatever their 
 
 **What a loan costs a transaction.** The versions of the grants stay one pair for each storage (ADR-019's
 amendment "Refusals and grants in an attempt's view"). An attempt that has written slot 5 is discarded when
-slot 1 is lent or comes back, once for each such event. Reads aren't affected. One version for each slot would
-cost every transactional write an entry more.
+slot 1 is lent or comes back, once for each such event. Reads aren't affected. That is a discard whose cause
+lies in the runtime, which §16.8 permits as long as the transaction completes, and it does: after 16 discards
+whoever lends that storage is held back until it has committed (ADR-019's amendment on the bound of the
+discards). `ConformanceProgressTest` has a manager that lends slot 2 in every attempt of a transaction
+that has written slot 1 (`testALoanOfAnotherSlotIsHeldBack`). One version for each slot would spare that attempt,
+and would cost every transactional write an entry more.
 
 **An unregistration** finds the loans over a storage too (`lenders_of`), and a registration asks for the
 loans of its own slots alone (`cells_lent_by`). A range that was unregistered is `InvalidFootprint` for the
@@ -5706,7 +5712,8 @@ manager (§4.13.4), so the manager is read from the descriptor's storage and not
 
 **Tests.** `ConformanceSharedStorageLoansTest` (F-34.3-434, F-34.3-854 to F-34.3-858) and
 `SharedStorageLoanTest`: which loans go together, unions, a sequential loan, 300 loans in one plan,
-transactions and loans beside writers. In mt-authority `random_loans_of_parts_admit_and_mark_as_the_model_says`
+transactions and loans beside writers. `SharedStorageLocalLoanTest` has the loans within a transaction,
+and the fixture of §20.13.2's counterexample is a `SharedStorage` of two slots. In mt-authority `random_loans_of_parts_admit_and_mark_as_the_model_says`
 compares the tables and the marks with a model that knows only who lent which cells to whom, and
 `random_runs_wake_whoever_the_order_of_each_slot_gives_the_turn` lends ranges;
 `a_lent_cell_is_read_and_validated_as_a_free_one_and_fails_the_commit_that_writes_it` is a transaction's.

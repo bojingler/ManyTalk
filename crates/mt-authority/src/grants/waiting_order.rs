@@ -6,11 +6,12 @@ use mt_core::{AccessWaitIdx, AttemptId, LeaseIdx, NoAllocZone, Oop, Pid};
 use mt_ledger::{GrantClass, LeaseKind};
 
 use super::{
-    Coverage, Delegation, GrantRequest, JUDGED, PendingKey, SharedCell, SharedVerdict, Turns,
+    Coverage, Delegation, GrantRequest, JUDGED, PendingKey, PendingRegrant, PendingWaiter,
+    SharedCell, SharedVerdict, Turns,
 };
 use crate::context::{Access, AuthorityContext};
 use crate::shared::CellRange;
-use crate::tables::{AuthorityTables, Domain, SubdivisionId};
+use crate::tables::{AuthorityTables, Domain, FootprintId, SubdivisionId};
 
 /// A storage that process 1 manages, with the tables of its session.
 struct Cells {
@@ -522,6 +523,19 @@ impl Model {
         let pending = self.waiting.iter().filter(|w| w.local).count();
         assert_eq!(queues.registered(), pending);
         assert_eq!(queues.pending_external(self.c.storage), pending > 0);
+        // They hold back a grant of a transaction over a cell that one of them waits for, and no other.
+        for cells in (0..5).flat_map(|first| (0..=4).map(move |len| CellRange::part(first, len))) {
+            let over = Coverage::cells_in_test(self.c.storage, cells);
+            let held_back = (self.waiting.iter())
+                .any(|w| w.local && cells.contains(CellRange::part(w.slot, 1)));
+            let conflict = self.c.t.pending_conflict(&over, AttemptId(1));
+            assert_eq!(
+                conflict.is_some(),
+                held_back,
+                "{cells:?} {:?}",
+                self.waiting
+            );
+        }
     }
 
     /// One step of a run, drawn from `d`.
@@ -647,4 +661,88 @@ fn random_runs_wake_whoever_the_order_of_each_slot_gives_the_turn() {
         assert_eq!(m.c.t.access_queues().queue_count(), 0, "seed {seed}");
     }
     assert!(woken > 10_000 && waited > 10_000, "{woken} {waited}");
+}
+
+#[test]
+fn an_access_holds_back_the_transactions_that_would_lend_its_slot_and_no_others() {
+    // §4.16.6 "Progress"; ADR-020 I.5 and its amendment on parts. 20 waits for slot 1 and 21 for slot
+    // 3, each kept waiting by a transaction's loan. Every footprint that has none of the two is free for
+    // the next transaction, at its plan, at a sequential member's turn and at the retry point.
+    let mut c = Cells::new();
+    let manager = Domain::Process(1);
+    let first = (c.t).register_storage_ranges(0x77, manager, &[(0, 1), (1, 1), (2, 1), (3, 1)]);
+    let [f0, f1, f2, f3] = [0, 1, 2, 3].map(|i| FootprintId(first.0 + i));
+    let beside = c.t.create_storage_union(manager, &[f0, f2]).unwrap();
+    let over_one = c.t.create_storage_union(manager, &[f0, f1]).unwrap();
+    let whole = c.t.shared_storage_footprint(0x77, manager);
+    let key = PendingKey::Storage(c.storage);
+    let cell = |c: &Cells, slot| Coverage::cells_in_test(c.storage, CellRange::part(slot, 1));
+    let union = |c: &Cells, a, b| Coverage::Union(vec![cell(c, a), cell(c, b)]);
+    let wait = |c: &mut Cells, slot, pid| {
+        (c.t.enqueue_access(
+            SharedCell::in_test(c.storage, slot),
+            Pid(pid),
+            Access::Write,
+            true,
+        ))
+        .unwrap()
+    };
+    let (_, one) = wait(&mut c, 1, 20);
+    let (queue, three) = wait(&mut c, 3, 21);
+    let age = AttemptId(50);
+    let cases = |c: &Cells| {
+        [
+            (f0, cell(c, 0)),
+            (f1, cell(c, 1)),
+            (f2, cell(c, 2)),
+            (f3, cell(c, 3)),
+            (beside, union(c, 0, 2)),
+            (over_one, union(c, 0, 1)),
+            (whole, Coverage::storage_in_test(c.storage)),
+        ]
+    };
+    let held_back = |c: &mut Cells| {
+        cases(c).map(|(footprint, over)| {
+            let held = c.t.pending_conflict(&over, age);
+            assert_eq!(held.is_some(), held == Some(key));
+            assert_eq!(
+                c.t.pending_regrant(&over, age),
+                held.map_or(PendingRegrant::Proceed, PendingRegrant::Wait)
+            );
+            let waits =
+                c.t.register_pending_wait(key, footprint, Pid(30), age, false);
+            assert_eq!(waits.is_some(), held.is_some(), "{footprint:?}");
+            c.t.leave_pending_wait(key, Pid(30));
+            held.is_some()
+        })
+    };
+    assert_eq!(
+        held_back(&mut c),
+        [false, true, false, true, false, true, true]
+    );
+    c.t.leave_access_queue(queue, one);
+    assert_eq!(
+        held_back(&mut c),
+        [false, false, false, true, false, false, true]
+    );
+    c.t.leave_access_queue(queue, three);
+    assert_eq!(held_back(&mut c), [false; 7]);
+    // Whoever waits for the return of a loan of a part holds back what the loan covers.
+    for (cells, holds) in [
+        (
+            CellRange::part(1, 1),
+            [false, true, false, false, false, true, true],
+        ),
+        (CellRange::EVERY, [true; 7]),
+    ] {
+        let lent = c
+            .lend_cells(1, LeaseKind::Exclusive, Some(60), 7, cells)
+            .unwrap();
+        let (_, key) =
+            (c.t.register_local_wait(lent, Pid(22), PendingWaiter::Ordinary)).unwrap();
+        c.give_back(lent);
+        let held = cases(&c).map(|(_, over)| c.t.pending_conflict(&over, age));
+        assert_eq!(held, holds.map(|h| h.then_some(key)));
+        c.t.release_pending_of(Pid(22)).unwrap();
+    }
 }

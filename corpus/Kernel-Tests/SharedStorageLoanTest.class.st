@@ -396,43 +396,50 @@ SharedStorageLoanTest >> isWaiting: aString [
 
 { #category : #tests }
 SharedStorageLoanTest >> testAWaitingAccessInATransactionWaitsForItsOwnSlotAlone [
-	"§4.14.2, 'Waiting accesses inside a transaction': a transaction waits for a slot that is lent. The
-	return of a loan beside it ends no wait, and a waiting access to a slot that nobody has lent
-	proceeds at once. When its own slot has come back the transaction commits."
-	| control storage parts flags var waiter |
-	control := SharedStorage managedSize: 3 initial: 0.
-	storage := control readWrite.
-	parts := control registerDisjointRanges: #( #(1 1) #(2 1) ).
-	flags := { SharedStorage size: 2 initial: 0. SharedStorage size: 2 initial: 0 }.
-	TaskScope run: [ :scope |
-		| held |
-		held := (1 to: 2) collect: [ :i |
-			| flag |
-			flag := flags at: i.
-			scope
-				fork: [ flag at: 1 put: 1. SharedStorageLoanTest wait: flag at: 2 for: 1 ]
-				under: (BorrowRequest exclusive: (parts at: i)) ].
-		flags do: [ :flag | SharedStorageLoanTest wait: flag at: 1 for: 1 ].
-		waiter := Task execute: [
-			Processor activeProcess name: 'waitsForSlot1'.
-			Transaction atomic: [ storage awaitAt: 1 put: (storage awaitAt: 3) + 1. storage awaitAt: 1 ] ].
-		[ self isWaiting: 'waitsForSlot1' ] whileFalse: [ Processor yield ].
-		(flags at: 2) at: 2 put: 1.
-		(held at: 2) value.
-		storage at: 2 put: #back.
-		100 timesRepeat: [ Processor yield ].
-		self assert: (self isWaiting: 'waitsForSlot1').
-		(flags at: 1) at: 2 put: 1.
+	"§4.14.2, 'Waiting accesses inside a transaction': a transaction waits for a slot that is lent, 1 or 2.
+	The return of a loan beside it ends no wait, and a loan beside it that lives on prolongs none. A
+	waiting access to a slot that nobody has lent proceeds at once."
+	#( #(1 2) #(2 2) #(1 1) #(2 1) ) do: [ :each |
+		| own first control storage parts flags waiter |
+		own := each at: 1.
+		first := each at: 2.
+		control := SharedStorage managedSize: 3 initial: 0.
+		storage := control readWrite.
+		parts := control registerDisjointRanges: #( #(1 1) #(2 1) ).
+		flags := { SharedStorage size: 2 initial: 0. SharedStorage size: 2 initial: 0 }.
+		waiter := TaskScope run: [ :scope |
+			| held task |
+			held := (1 to: 2) collect: [ :i |
+				| flag |
+				flag := flags at: i.
+				scope
+					fork: [ flag at: 1 put: 1. SharedStorageLoanTest wait: flag at: 2 for: 1 ]
+					under: (BorrowRequest exclusive: (parts at: i)) ].
+			flags do: [ :flag | SharedStorageLoanTest wait: flag at: 1 for: 1 ].
+			task := Task execute: [
+				Processor activeProcess name: 'waitsForItsSlot'.
+				Transaction atomic: [ storage awaitAt: own put: (storage awaitAt: 3) + 1. storage awaitAt: own ] ].
+			[ self isWaiting: 'waitsForItsSlot' ] whileFalse: [ Processor yield ].
+			(flags at: first) at: 2 put: 1.
+			(held at: first) value.
+			first = own
+				ifTrue: [ self assert: 1 equals: task observation value ]
+				ifFalse: [
+					storage at: first put: #back.
+					100 timesRepeat: [ Processor yield ].
+					self assert: (self isWaiting: 'waitsForItsSlot') ].
+			(flags at: 3 - first) at: 2 put: 1.
+			scope join.
+			task ].
 		self assert: 1 equals: waiter observation value.
-		scope join ].
-	self assert: { 1. #back. 0 } equals: ((1 to: 3) collect: [ :i | storage at: i ]) asArray
+		self assert: 1 equals: (storage at: own).
+		self assert: (first = own ifTrue: [ 0 ] ifFalse: [ #back ]) equals: (storage at: 3 - own) ]
 ]
 
 { #category : #tests }
 SharedStorageLoanTest >> testWhoMayNotLendAPart [
 	"§4.15.2: the manager lends, and the holder of a loan that permits it. A shared reference and a
-	descriptor give nobody the right. An unregistered part is lent no more (§4.13.5). Within a
-	transaction the storage is lent as a whole (§20.13.2)."
+	descriptor give nobody the right. An unregistered part is lent no more (§4.13.5)."
 	| control storage part var answers |
 	control := SharedStorage managedSize: 2 initial: 0.
 	storage := control readWrite.
@@ -457,10 +464,6 @@ SharedStorageLoanTest >> testWhoMayNotLendAPart [
 				under: (BorrowRequest exclusive: part delegation: delegation)) value ].
 		control unregister: other.
 		self assert: { delegation. expected asArray } equals: { delegation. answers asArray } ].
-	self assert: 'outside a transaction' equals: (Transaction atomic: [
-		[ #(1) parallelDo: [ :i | storage at: i put: 7 ] under: (BorrowRequest exclusiveEach: { part }). 'lent' ]
-			on: InvalidFootprint
-			do: [ :e | e return: ((e messageText includesSubstring: 'outside a transaction only') ifTrue: [ 'outside a transaction' ] ifFalse: [ e messageText ]) ] ]).
 	self assert: 0 equals: (storage at: 1).
 	control unregister: part.
 	self should: [ #(1) parallelDo: [ :i | i ] under: (BorrowRequest exclusiveEach: { part }) ] raise: InvalidFootprint

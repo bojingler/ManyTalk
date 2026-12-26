@@ -84,12 +84,12 @@
 //! §4.16.7).
 //!
 //! **The pending count per footprint** (ADR-020 I.5; D35, question 5; slice WS-A10.1, which
-//! retires WS-A9.3's fairness flags — a region grant entry's `pending_external`, which died with
-//! the entry at the return, and a storage's pending state of its own). Every wait for a
-//! transaction-local grant registers its waiter, under the lock it checks the grant under, in the
-//! **pending count** of the grant's footprint ([`PendingKey`]: a storage, or a region's
-//! footprint), a queue of its own in the slot table whose registrations ([`PendingRegistration`])
-//! carry the waiter's kind ([`PendingWaiter`]):
+//! retires WS-A9.3's fairness flags — a region grant entry's `pending_external`, which died
+//! with the entry at the return, and a storage's pending state of its own). Every wait for a
+//! transaction-local grant registers its waiter, under the lock it checks the grant under, in
+//! the **pending count** of the grant's footprint ([`PendingKey`]: a storage, or a footprint of
+//! a region or of a part of a storage), a queue of its own in the slot table whose
+//! registrations ([`PendingRegistration`]) carry the waiter's kind ([`PendingWaiter`]):
 //!
 //! - an **ordinary** waiter — a local ticket of a storage, registered with its slot and
 //!   released when the ticket leaves or waits on for an ordinary grant; a parked bytecode,
@@ -106,7 +106,8 @@
 //! and the woken waiter's re-execution. An establishment of a transaction-local grant over a
 //! footprint that overlaps a count the establishing transaction does not outrank — an ordinary
 //! registration, or an older transaction's ([`PendingWaiter::blocks`]); a younger one's and its
-//! own it ignores — is an internal conflict of the establishing attempt
+//! own it ignores, and in a storage's count that of an access to a slot which the footprint does not
+//! have — is an internal conflict of the establishing attempt
 //! ([`AuthorityTables::pending_conflict`]), which retries and waits at its retry point among the
 //! count's waiters ([`AuthorityTables::register_pending_wait`], `RetryWait::Pending`), woken at
 //! every release. A wait on a count therefore goes from a younger transaction to an older one or
@@ -132,10 +133,10 @@ use mt_core::{AccessWaitIdx, AttemptId, AttemptIds, LeaseIdx, Oop, Pid};
 use mt_heap::SharedHeap;
 use mt_ledger::WaitList;
 
-use super::{Coverage, Grant, SharedCell};
+use super::{Coverage, Grant, SharedCell, for_each_part};
 use crate::context::Access;
 use crate::shared::CellRange;
-use crate::tables::{AuthorityTables, FootprintId};
+use crate::tables::{AuthorityTables, FootprintId, FootprintKind};
 
 /// What a pending count is kept for (ADR-020 I.5): a `SharedStorage` — whose oop is a root of
 /// the tables while it is counted — or a footprint of a region. `RetryWait::Pending` and
@@ -144,7 +145,8 @@ use crate::tables::{AuthorityTables, FootprintId};
 pub enum PendingKey {
     /// A `SharedStorage`'s storage object.
     Storage(Oop),
-    /// A region's footprint: a registered subregion or range, or a whole region's.
+    /// A footprint of a region — a registered subregion or range, a union, or the whole region's — or
+    /// of a part of a storage: a registered range or a union.
     Footprint(FootprintId),
 }
 
@@ -199,8 +201,9 @@ impl PendingWaiter {
 pub struct PendingRegistration {
     /// The waiting process.
     pub pid: Pid,
-    /// The slot of the storage that a queued access waits for ([`AccessTicket::slot`]); `None` for
-    /// whoever waits for the return of one grant, whose footprint the count covers.
+    /// The slot of the storage that a queued access waits for ([`AccessTicket::slot`]), the one that
+    /// the registration holds back; `None` for whoever waits for the return of one grant, whose
+    /// footprint the count covers and the registration holds back.
     pub slot: Option<u32>,
     /// Its kind: ordinary, or a transaction with its age.
     pub waiter: PendingWaiter,
@@ -562,9 +565,9 @@ impl AccessQueue {
     }
 
     /// Whether a count's registrations hold back an establishment by the transaction aged `age`
-    /// ([`PendingRegistration::holds_back`]).
-    fn blocks(&self, age: AttemptId, urgent: bool) -> bool {
-        self.registrations.iter().any(|r| r.holds_back(age, urgent))
+    /// ([`PendingRegistration::holds_back`]) over the footprint that has the slots `names`.
+    fn blocks(&self, age: AttemptId, urgent: bool, names: impl Fn(u32) -> bool) -> bool {
+        (self.registrations.iter()).any(|r| r.holds_back(age, urgent) && r.slot.is_none_or(&names))
     }
 
     /// Whether a count holds an ordinary waiter's registration.
@@ -938,9 +941,17 @@ impl AccessQueues {
     }
 
     /// Whether the pending count of `key` holds back an establishment by the transaction aged
-    /// `age` ([`PendingRegistration::holds_back`]).
-    pub fn count_blocks(&self, key: PendingKey, age: AttemptId, urgent: bool) -> bool {
-        self.count(key).is_some_and(|q| q.blocks(age, urgent))
+    /// `age` ([`PendingRegistration::holds_back`]) over a footprint that the count's overlaps and
+    /// that has, of a storage's slots, those for which `names` answers true.
+    pub fn count_blocks(
+        &self,
+        key: PendingKey,
+        age: AttemptId,
+        urgent: bool,
+        names: impl Fn(u32) -> bool,
+    ) -> bool {
+        self.count(key)
+            .is_some_and(|q| q.blocks(age, urgent, names))
     }
 
     /// Every live pending count with its key, coverage and registrations (the establishments'
@@ -974,7 +985,8 @@ impl AccessQueues {
 
     /// The pid of the first registration of the pending count `queue` that holds back the
     /// transaction aged `age`, or of the first registration when `age` is `None` (diagnostics:
-    /// what a count's waiter waits behind).
+    /// what a count's waiter waits behind; in a storage's count it may be one that waits for another
+    /// slot, beside the one that holds the waiter back).
     pub fn first_blocking(&self, queue: AccessWaitIdx, age: Option<AttemptId>) -> Option<Pid> {
         self.get(queue).and_then(|q| {
             q.registrations
@@ -1451,21 +1463,24 @@ impl AuthorityTables {
         self.access_queues.take_lease(lease)
     }
 
-    /// Registers the transaction aged `age` of `pid`, whose transaction-local establishment met
-    /// the pending count of `key` (ADR-020 I.5: `RetryWait::Pending`), among the count's waiters,
-    /// when the count still holds it back under this write lock: `Some(queue)` to park on, `None`
-    /// when it has cleared meanwhile and the retry goes on — any waiting registration of the
-    /// process left. An `urgent` one waits only for whom it does not pass
-    /// ([`PendingRegistration::holds_back`]): others may begin to wait again and again. May
+    /// Registers the transaction aged `age` of `pid`, whose transaction-local establishment over
+    /// `footprint` met the pending count of `key` (ADR-020 I.5: `RetryWait::Pending`), among the
+    /// count's waiters, when the count still holds it back under this write lock: `Some(queue)` to
+    /// park on, `None` when it has cleared meanwhile and the retry goes on — any waiting
+    /// registration of the process left. A storage's count may hold accesses to other slots, which
+    /// come and go and are none of its business. An `urgent` one waits only for whom it does not
+    /// pass ([`PendingRegistration::holds_back`]): others may begin to wait again and again. May
     /// allocate.
     pub fn register_pending_wait(
         &mut self,
         key: PendingKey,
+        footprint: FootprintId,
         pid: Pid,
         age: AttemptId,
         urgent: bool,
     ) -> Option<AccessWaitIdx> {
-        if !self.access_queues.count_blocks(key, age, urgent) {
+        let names = |slot| self.footprint_names_slot(footprint, slot);
+        if !self.access_queues.count_blocks(key, age, urgent, names) {
             self.access_queues.leave_count_wait(key, pid);
             return None;
         }
@@ -1506,10 +1521,49 @@ impl AuthorityTables {
         self.access_queues
             .counts()
             .find(|(_, covered, registrations)| {
-                registrations.iter().any(|r| r.holds_back(age, urgent))
-                    && self.coverages_overlap(covered, coverage)
+                let mut holding = registrations.iter().filter(|r| r.holds_back(age, urgent));
+                holding.any(|r| self.waits_over(r, covered, coverage))
             })
             .map(|(key, _, _)| key)
+    }
+
+    /// Whether what `registration` waits for, in a count that covers `covered`, overlaps `coverage`:
+    /// the one slot of a queued access, or else the count's footprint.
+    fn waits_over(
+        &self,
+        registration: &PendingRegistration,
+        covered: &Coverage,
+        coverage: &Coverage,
+    ) -> bool {
+        let Some((slot, storage)) = registration.slot.zip(covered.storage()) else {
+            return self.coverages_overlap(covered, coverage);
+        };
+        let cell = CellRange::part(slot, 1);
+        let mut names = false;
+        for_each_part(coverage, &mut |part| {
+            if let Coverage::SharedCells {
+                storage: of, cells, ..
+            } = *part
+            {
+                names |= of == storage && cells.contains(cell);
+            }
+        });
+        names
+    }
+
+    /// Whether `footprint`, a shared storage's, a range's of it or a union's of these, has the slot
+    /// `slot`; `false` for one whose record is gone.
+    fn footprint_names_slot(&self, footprint: FootprintId, slot: u32) -> bool {
+        match self.footprint(footprint).map(|record| &record.kind) {
+            Some(FootprintKind::SharedStorage { .. }) => true,
+            Some(&FootprintKind::StorageRange { first, len, .. }) => {
+                CellRange::part(first, len).contains(CellRange::part(slot, 1))
+            }
+            Some(FootprintKind::Union(parts)) => {
+                (parts.iter()).any(|&part| self.footprint_names_slot(part, slot))
+            }
+            _ => false,
+        }
     }
 
     /// The rule of a sequential regrant of a transaction-local grant over `coverage` by the
@@ -1534,7 +1588,8 @@ impl AuthorityTables {
             if !self.coverages_overlap(covered, coverage) {
                 continue;
             }
-            let holding = registrations.iter().filter(|r| r.holds_back(age, urgent));
+            let holding = (registrations.iter())
+                .filter(|r| r.holds_back(age, urgent) && self.waits_over(r, covered, coverage));
             for registration in holding {
                 match registration.waiter {
                     PendingWaiter::Transaction { .. } => return PendingRegrant::Doom(key),
@@ -1856,10 +1911,10 @@ mod tests {
             if local {
                 assert!(t.set_access_local(queue, ticket, false).is_some());
             }
-            assert!(!t.access_queues.count_blocks(key, later, true));
+            assert!(!t.access_queues.count_blocks(key, later, true, |_| true));
             assert!(t.set_access_local(queue, ticket, true).is_none());
             for urgent in [false, true] {
-                assert!(t.access_queues.count_blocks(key, later, urgent));
+                assert!(t.access_queues.count_blocks(key, later, urgent, |_| true));
             }
             let _ = t.leave_access_queue(queue, ticket);
         }
@@ -1909,11 +1964,12 @@ mod tests {
                 (Pid(10), PendingWaiter::Ordinary)
             ]
         );
+        let whole = t.shared_storage_footprint(0, crate::Domain::Process(1));
         let waiting = t
-            .register_pending_wait(key, Pid(20), AttemptId(5), false)
+            .register_pending_wait(key, whole, Pid(20), AttemptId(5), false)
             .expect("an ordinary waiter holds every transaction back");
         assert_eq!(
-            t.register_pending_wait(key, Pid(20), AttemptId(5), false),
+            t.register_pending_wait(key, whole, Pid(20), AttemptId(5), false),
             Some(waiting),
             "once"
         );
@@ -2021,8 +2077,8 @@ mod tests {
         assert_eq!(q.register_count(key, &coverage, Pid(30), old), at, "once");
         assert_eq!(q.pending_count(key), 1);
         for urgent in [false, true] {
-            assert!(q.count_blocks(key, AttemptId(9), urgent));
-            assert!(!q.count_blocks(key, AttemptId(3), urgent));
+            assert!(q.count_blocks(key, AttemptId(9), urgent, |_| true));
+            assert!(!q.count_blocks(key, AttemptId(3), urgent, |_| true));
         }
         assert_eq!(q.register_count_wait(key, Pid(31)), Some(at));
         assert_eq!(q.count_waiting(), 1);

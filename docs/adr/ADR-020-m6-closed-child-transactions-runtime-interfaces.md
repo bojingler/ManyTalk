@@ -2678,7 +2678,8 @@ Departures from R and S:
   *Settled* (2026-10-22): none exists; the administrator decided that both tests assert the error
   their constructions meet, the rows unchanged — R.2's stance, which WS-A10.2 built.
 - **R-20.13.2-01's fixture**: a shared region's Array with registered singleton ranges. A
-  `SharedStorage` lends only whole (ADR-018 B.5, question 7).
+  `SharedStorage` lends only whole (ADR-018 B.5, question 7). *Changed* with the loans of a part
+  inside a transaction (the last amendment below): it is a `SharedStorage` of two slots.
 - **Skip reasons beyond S's table.** F-34.3-102 names WS-A10.2 beside WS-F4.1; T4's rows name
   WS-T4.1 with WS-F4.1; A10.2's rows also name WS-F4.1; F-34.3-222 is split into its resumption leg
   (WS-T3.1) and its placement leg (WS-T3.1, WS-X2.1).
@@ -5247,3 +5248,45 @@ step that a process which goes on keeps no registration without such a frame or 
 `a_refused_access_leaves_no_registration_whatever_its_handler_answers`, and
 `a_process_that_ends_between_two_issues_of_its_access_leaves_no_registration`. `SequentialRegrantTest`
 has a cancelled task that writes in its cleanup block, once and while it is woken again and again.
+
+## Amendment (I.3, I.5: a transaction lends a part of a shared storage, 2026-12-26)
+
+A plan admitted inside a transaction lends registered ranges of a shared storage, and unions of them,
+as it lends the whole (§4.14.1, §4.16.5, §20.13.2). The marks are those of ADR-018's amendment on the
+loans of a part: the cells `Lent(v)`, for an exclusive loan too, whose holder reads and writes through
+TL2 as I.3 has it for the whole. They keep their versions, and the return frees them. A verdict is a
+cell's, so I.1 holds for each slot: the family's `OwnershipError`, the coordination of an external
+execution, and D.3's entry, which names the slot.
+
+**Who holds back whom** (I.5). A registration in a pending count says where its process waits, and it holds
+back the transaction-local loans that cover that place, and no others.
+
+- A queued access registers in the count of its storage with its slot. `pending_conflict` and
+  `pending_regrant` ask whether the wanted coverage has that slot (`waits_over`), no longer whether the
+  storages are the same.
+- Whoever waits for the return of one loan registers in the count of that loan's footprint: the storage's
+  for a loan of the whole, the range's or the union's otherwise (`Grant::pending_key`), as for a region's.
+- A transaction that a count holds back names the footprint it wanted, beside the key
+  (`LocalConflict::Pending`, `RetryWait::Pending`). At its retry point it waits only as long as somebody in
+  the count waits for one of its slots (`register_pending_wait`, which reads the slots from the
+  footprint's record).
+
+With the storage alone as the measure, a transaction that lends slot 1 would wait for an access to slot
+2, and for the next one to slot 2 after it, as long as others lend slot 2. That is no deadlock, since it
+holds nothing while it waits, but nothing would bound the wait: only a discard brings a transaction nearer to
+the token of §16.8.2. The argument against cycles is unchanged. It is about who waits for whom, and
+there are fewer such edges now.
+
+A transaction that lends many slots by many requests may meet a waiter of one request after the other, as
+with many footprints of a region. Each costs it an attempt, which counts towards the token.
+
+`PENDING_EXTERNAL` still mirrors the count of the storage: its queued accesses, and whoever waits for a loan
+of the whole. No access reads it.
+
+*Layout.* `RetryWait::Pending` gains the footprint; no image and no runtime layout changes.
+
+*Tests.* In mt-authority `an_access_holds_back_the_transactions_that_would_lend_its_slot_and_no_others`, and
+the random runs of `waiting_order`, which ask after every step for every range whether it is held back. In
+`Kernel-Tests`, `SharedStorageLocalLoanTest`: what each member reaches, unions and sequential parts, an
+abort and a retry, a part lent on from an ordinary loan, and a stranger who waits for its own slot alone. F-34.3-428
+lends a range besides the whole.

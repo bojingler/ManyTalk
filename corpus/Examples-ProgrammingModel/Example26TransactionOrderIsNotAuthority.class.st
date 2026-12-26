@@ -10,8 +10,8 @@ C0 before C1 —, and an earlier child's outcome is established first. That orde
 tentative writes a later child sees (§20.2). It gives the earlier child no authority over a later
 child's exclusively borrowed footprint.
 
-The fixture, ExampleTwoSlotStorage new, is created outside the transaction: a two-slot storage
-in a shared region, the registered singleton footprints of its slots and the complete disjoint
+The fixture, ExampleTwoSlotStorage new, is created outside the transaction: a shared storage of
+two slots, the registered singleton footprints of its slots and the complete disjoint
 plan granting slot 1 exclusively to C0 and slot 2 to C1. The body is §20.13.2's, the plan in
 ManyTalk's one under: argument (ADR-013): the specification's snapshotting: #(storage) names an
 immutable binding, which a callback captures by copy without a plan entry (ADR-012), so

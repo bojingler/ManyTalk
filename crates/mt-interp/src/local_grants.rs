@@ -295,7 +295,7 @@ impl LocalGrantRefusal {
 pub fn retry_wait_for(conflict: LocalConflict) -> RetryWait {
     match conflict {
         LocalConflict::Grant(lease) => RetryWait::Lease { lease },
-        LocalConflict::Pending(key) => RetryWait::Pending { key },
+        LocalConflict::Pending(key, footprint) => RetryWait::Pending { key, footprint },
     }
 }
 
@@ -391,9 +391,6 @@ impl Interpreter {
         let Some(coverage) = self.footprint_coverage(heap, footprint) else {
             return Err(LocalGrantRefusal::NotAFootprint);
         };
-        if coverage.coverage.has_part_of_storage() {
-            return Err(LocalGrantRefusal::NotAFootprint);
-        }
         let issuer = issuer.cloned().unwrap_or_else(|| holder.authority.clone());
         let class = GrantClass::TransactionLocal(age);
         let mut requests = [GrantRequest {
@@ -634,9 +631,10 @@ impl Interpreter {
         }
         let age = process.authority.family?;
         let pid = Pid(process.pid);
-        let (lease, shared, region) = self.world.with_sequential(scope, |lending| {
+        let (lease, footprint, shared, region) = self.world.with_sequential(scope, |lending| {
             (
                 lending.lease,
+                lending.request.footprint,
                 lending.request.coverage.storage().is_some(),
                 lending.request.region,
             )
@@ -660,7 +658,7 @@ impl Interpreter {
                     return Some(Ok(PrimResult::Control(self.retry_attempt(
                         heap,
                         process,
-                        RetryWait::Pending { key },
+                        RetryWait::Pending { key, footprint },
                     ))));
                 }
                 PendingRegrant::Wait(_) => {
@@ -698,7 +696,7 @@ impl Interpreter {
                 Ok(()) => return None,
                 // A waiter registered since the rule was asked: it is asked again.
                 Err(refusal) => match refusal.local {
-                    Some(LocalConflict::Pending(_)) => continue,
+                    Some(LocalConflict::Pending(..)) => continue,
                     // Another transaction's grant: an internal conflict, which dooms the member's
                     // transaction (I.4); anything else the admission secured cannot fail but the
                     // same way.
@@ -1053,10 +1051,10 @@ impl Interpreter {
             RetryWait::Lease { lease } => {
                 self.register_local_wait(heap, process, lease, PendingWaiter::Transaction { age })
             }
-            RetryWait::Pending { key } => self
+            RetryWait::Pending { key, footprint } => self
                 .authority
                 .write()
-                .register_pending_wait(key, pid, age, urgent),
+                .register_pending_wait(key, footprint, pid, age, urgent),
             RetryWait::None | RetryWait::Grants { .. } => None,
         }?;
         SessionQueues::install(self, heap, process);
