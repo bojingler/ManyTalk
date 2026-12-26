@@ -1,4 +1,4 @@
-"Tessera-Objects against edition 17 (OBJ-01 to OBJ-03) and in a round trip: a graph of remote objects of one home, with an OrderedCollection, a Dictionary, a Set, a supplier and a reference to another home, published into a table, encoded, and installed in a fresh table in reverse order, the state the same; the trace of what a turn made reachable; the allocation block; what cannot be persisted refused."
+"Tessera-Objects against edition 17 (OBJ-01 to OBJ-03) and in a round trip: a graph of remote objects of one home, with an OrderedCollection, a Dictionary, a Set, a supplier and a reference to another home, published into a table, encoded, and installed in a fresh table in reverse order, the state the same; the trace of what a turn made reachable; the allocation block; what cannot be persisted refused; keys that are equal by what they hold, found in whatever order they are installed."
 Class {
 	#name : #TesseraObjectsTest,
 	#superclass : #TestCase,
@@ -119,4 +119,135 @@ TesseraObjectsTest >> testWhatCannotBePersistedIsRefused [
 	codec := self publish: { stock } in: table.
 	self should: [ codec versionOf: stock ] raise: TesseraEncodingError.
 	self should: [ codec versionOf: TesseraSupplierFixture new ] raise: TesseraEncodingError
+]
+
+{ #category : #helpers }
+TesseraObjectsTest >> registerByContents [
+	"A Dictionary whose keys are equal by what they hold, three of each kind that look the same while they are empty; made anew by each call."
+	| register |
+	register := Dictionary new.
+	1 to: 3 do: [ :i |
+		register
+			at: { i. i + 1 } put: i;
+			at: (OrderedCollection with: i) put: 10 + i;
+			at: (TesseraPlaceFixture aisle: 'a' shelf: i) put: 20 + i;
+			at: { { i. nil }. OrderedCollection with: i with: i } put: 30 + i;
+			at: (Dictionary new at: i put: { i }; yourself) put: 40 + i;
+			at: { Dictionary new at: { i } put: { i. i }; yourself } put: 50 + i;
+			at: (TesseraPlaceFixture aisle: { Dictionary new at: i put: i; yourself } shelf: i) put: 60 + i ].
+	^ register
+]
+
+{ #category : #helpers }
+TesseraObjectsTest >> versionsOf: anObject [
+	"The versions of anObject, first, and of all it reaches, published as the objects of home 7."
+	| table codec objects |
+	table := (TesseraHomeTable home: 7) grantSerials: 1 to: 1000; yourself.
+	codec := TesseraObjectCodec on: table classes: self classes , { TesseraPlaceFixture }.
+	objects := codec reachableUnpublishedFrom: { anObject }.
+	objects do: [ :each | table register: each as: table allocateOid ].
+	^ (objects collect: [ :each | codec versionOf: each ]) asArray
+]
+
+{ #category : #helpers }
+TesseraObjectsTest >> installed: someVersions root: anOid [
+	"The object of anOid once someVersions are installed in a fresh table of home 7."
+	| table |
+	table := self tableOfHome: 7.
+	(TesseraObjectCodec on: table classes: self classes , { TesseraPlaceFixture }) applyAll: someVersions.
+	^ table objectAt: anOid
+]
+
+{ #category : #helpers }
+TesseraObjectsTest >> assert: aDictionary holds: anExpected [
+	"Whether aDictionary finds each key of anExpected, by a key that is equal and another object, with an equal value, and holds no more."
+	self assert: aDictionary size equals: anExpected size.
+	anExpected keysAndValuesDo: [ :key :value | self assert: (aDictionary at: key ifAbsent: [ #lost ]) = value description: 'the key ' , key printString ]
+]
+
+{ #category : #tests }
+TesseraObjectsTest >> testAKeyIsFoundByWhatItHoldsWhereverItsVersionStands [
+	"A Dictionary and a Set place a key by its hash, and an Array, an OrderedCollection, a Dictionary and a resident that defines = take theirs from what they hold: they are filled before the collection that places them, in whatever order their versions stand (TesseraFillOrder). Installed in a home, copied from another home for a turn, and copied by deeplyImmutableCopy."
+	| register versions root tags |
+	register := self registerByContents.
+	versions := self versionsOf: register.
+	root := TesseraObjectVersions oidOf: versions first.
+	self assert: (self installed: versions root: root) holds: self registerByContents.
+	self assert: (self installed: versions reversed root: root) holds: self registerByContents.
+	self
+		assert: ((TesseraStagedCodec on: (self tableOfHome: 8) classes: self classes , { TesseraPlaceFixture }) copiesOf: versions) size
+		equals: versions size.
+	self
+		assert: (((TesseraStagedCodec on: (self tableOfHome: 8) classes: self classes , { TesseraPlaceFixture }) copiesOf: versions) at: root)
+		holds: self registerByContents.
+	self
+		assert: ((TesseraObjectCodec on: (self tableOfHome: 8) classes: self classes , { TesseraPlaceFixture }) copyGraphOf: register sharing: [ :each | false ]) first
+		holds: self registerByContents.
+	tags := self versionsOf: (Set withAll: self registerByContents keys).
+	{ tags. tags reversed } do: [ :each | | copy |
+		copy := self installed: each root: (TesseraObjectVersions oidOf: tags first).
+		self assert: copy size equals: register size.
+		self registerByContents keysDo: [ :key | self assert: (copy includes: key) description: 'the member ' , key printString ] ]
+]
+
+{ #category : #helpers }
+TesseraObjectsTest >> keyOfDepth: anInteger drawing: aBlock [
+	"A key drawn with aBlock, which answers a number from 0 up to and without its argument: a small number, or a collection or a place of such keys, at most anInteger deep."
+	| kind next |
+	kind := aBlock value: (anInteger = 0 ifTrue: [ 1 ] ifFalse: [ 5 ]).
+	next := [ self keyOfDepth: anInteger - 1 drawing: aBlock ].
+	kind = 0 ifTrue: [ ^ aBlock value: 3 ].
+	kind = 1 ifTrue: [ ^ { next value. next value } ].
+	kind = 2 ifTrue: [ ^ OrderedCollection with: next value with: next value ].
+	kind = 3 ifTrue: [ ^ Dictionary new at: next value put: next value; yourself ].
+	^ TesseraPlaceFixture aisle: next value shelf: (aBlock value: 3)
+]
+
+{ #category : #tests }
+TesseraObjectsTest >> testKeysOfAnyNestingAreFound [
+	"Forty Dictionaries of eight drawn keys each, up to three deep in each other, drawn values beside them: installed from their versions in both orders, each finds the keys that it was made with, and encodes to the same bytes."
+	1 to: 40 do: [ :seed | | var state draw drawn versions root |
+		state := seed.
+		draw := [ :limit | state := state * 1103515245 + 12345 \\ 2147483648. state // 65536 \\ limit ].
+		drawn := Dictionary new.
+		8 timesRepeat: [ drawn at: (self keyOfDepth: 3 drawing: draw) put: (self keyOfDepth: 2 drawing: draw) ].
+		versions := self versionsOf: drawn.
+		root := TesseraObjectVersions oidOf: versions first.
+		{ versions. versions reversed } do: [ :each | self assert: (self installed: each root: root) holds: drawn ] ]
+]
+
+{ #category : #tests }
+TesseraObjectsTest >> testAKeyThatCannotBePlacedStaysInItsCollection [
+	"A turn may change a key after it has placed it: into one that holds itself, one whose equality takes 2^64 steps (each Array holds the one before it twice), one equal to another, or one whose class's hash fails. Its entry is committed, and is installed without waiting for such a hash and without losing anything: the collection has every key and value, finds those that can be found, and encodes to the same bytes."
+	| register members inner endless looping var large broken equal var versions var copy var again var table var codec |
+	endless := Array new: 1.
+	looping := Dictionary new.
+	large := { 1 }.
+	1 to: 64 do: [ :i | large := { large. large } ].
+	broken := TesseraPlaceFixture aisle: 'a' shelf: 1.
+	equal := { 7 }.
+	register := Dictionary new.
+	members := Set new.
+	inner := Array new: 1.
+	register at: endless put: #endless; at: looping put: #looping; at: broken put: #broken; at: equal put: #equal; at: { 8 } put: #eight; at: 'text' put: #text; at: inner put: #large.
+	members add: endless; add: inner; add: { 8 }; add: 9.
+	endless at: 1 put: endless.
+	looping at: 1 put: looping.
+	inner at: 1 put: large.
+	broken setAisle: 'a' shelf: nil.
+	equal at: 1 put: 8.
+	{ register. members } do: [ :each |
+		versions := self versionsOf: each.
+		{ versions. versions reversed } do: [ :some |
+			copy := self installed: some root: (TesseraObjectVersions oidOf: versions first).
+			self assert: copy size equals: each size.
+			table := self tableOfHome: 7.
+			codec := TesseraObjectCodec on: table classes: self classes , { TesseraPlaceFixture }.
+			codec applyAll: some.
+			again := (versions collect: [ :version | codec versionOf: (table objectAt: (TesseraObjectVersions oidOf: version)) ]) asArray.
+			self assert: (again collect: [ :version | TesseraTce encode: version ]) asArray = (versions collect: [ :version | TesseraTce encode: version ]) asArray description: 'nothing is lost' ] ].
+	copy := self installed: (self versionsOf: register) root: (TesseraObjectVersions oidOf: (self versionsOf: register) first).
+	self assert: (copy at: 'text') equals: #text.
+	self assert: (#(#equal #eight) includes: (copy at: { 8 })) description: 'one of the two that are equal now'.
+	register valuesDo: [ :each | self assert: (copy includes: each) description: each ]
 ]
