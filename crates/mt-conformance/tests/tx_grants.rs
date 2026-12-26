@@ -61,6 +61,9 @@
 //! - `a_registration_waits_for_the_array_it_is_given`: so does a registration whose argument, the
 //!   Array of the members or of the ranges, is what the attempt holds (§4.16.6; ADR-018's amendment
 //!   to B.3 and C.8);
+//! - `a_registration_waits_for_an_allocation_lease_of_another_transaction`: a subregion and a range
+//!   that name an object under a transaction-local allocation lease of another attempt wait for the
+//!   lease's return, no `BorrowConflict` (§4.13.2), and are registered after it;
 //! - `a_cancelled_wait_leaves_the_operation_unperformed`: a waiting write and a waiting bytecode
 //!   access cancelled while the grant lives end cancelled, unperformed, nothing registered, the
 //!   grant unaffected;
@@ -121,15 +124,15 @@ use std::time::{Duration, Instant};
 use mt_authority::shared as cells;
 use mt_authority::tm::{Decider, VerdictEntry, VerdictOp, VerdictOutcome, VerdictSubject};
 use mt_authority::{
-    AccessDependency, AccessFault, AuthorityContext, FootprintId, GrantRefusal, LocalConflict,
-    PendingRegistration, PendingWaiter,
+    AccessDependency, AccessFault, AllocationGrantRequest, AuthorityContext, FootprintId,
+    GrantRefusal, LocalConflict, PendingRegistration, PendingWaiter,
 };
 use mt_core::layout::footprint_descriptor_object as fd;
 use mt_core::layout::shared_reference as sr;
 use mt_core::layout::shared_storage_object as so;
 use mt_core::{AttemptId, LeaseIdx, Oop, Pid, ScopeIdx};
 use mt_interp::local_grants::LocalGrantRefusal;
-use mt_ledger::{GrantClass, Holder, LeaseKind};
+use mt_ledger::{GrantClass, Holder, LeaseKind, Plan};
 use mt_process::family::{FrozenView, TxFamily, TxRoot};
 use mt_process::{
     FrameKind, MemberLink, MemberMode, NativeKind, PendingKey, ReExecuteWait, RetryWait, WaitReason,
@@ -1587,6 +1590,107 @@ fn a_borrow_establishment_a_registration_and_an_unregistration_wait() {
         );
         await_no_registrations(&mut s);
         s.interp.pinned().pop();
+    }
+}
+
+/// Gives the attempt of the parked `holder` a transaction-local allocation lease into the region of
+/// `object`, issued by the region's parked `owner`, and puts `object` into the lease's fresh storage,
+/// as though the attempt had allocated it there; answers the lease. No program comes to this: the
+/// first lease into a region that a transaction finds is ordinary, or the owner's own transaction
+/// issues it, and then the owner registers nothing.
+fn lease_locally(s: &mut ExecSession, holder: Pid, owner: Pid, object: Oop) -> LeaseIdx {
+    let age = age_of(s, holder);
+    let mut issuer = context_of(s, owner);
+    let region = (s.interp.authority)
+        .region_of_tag(s.heap.tag(object))
+        .expect("the object's region");
+    let class = GrantClass::TransactionLocal(age);
+    let mut requests = [AllocationGrantRequest::into(holder, region).of_class(class)];
+    s.interp
+        .validate_allocations(&issuer, &mut requests, &[])
+        .expect("the owner may issue the lease");
+    let ledger = Arc::clone(&s.interp.ledger);
+    let mut reservation = ledger
+        .reserve(Plan {
+            leases: 1,
+            ..Plan::default()
+        })
+        .expect("a lease record");
+    s.interp.reserve_allocations(&requests).expect("a tag");
+    s.interp
+        .install_plan(&mut issuer, &mut [], &mut requests, &reservation)
+        .expect("the lease is accepted");
+    let lease = reservation.lease_indices()[0];
+    let holds = |_| Holder::Attempt(age);
+    (s.interp).accept_allocations(&issuer, &requests, &mut reservation, holds);
+    drop(reservation);
+    let fresh = requests[0].fresh.expect("the lease's fresh subdivision");
+    s.heap.set_tag(object, fresh.tag());
+    with_parked(s, owner, |p| p.authority.flush());
+    with_parked(s, holder, |p| {
+        let attempt = p.attempt.as_deref_mut().expect("the attempt");
+        attempt.local_grants.push(lease);
+    });
+    lease
+}
+
+#[test]
+fn a_registration_waits_for_an_allocation_lease_of_another_transaction() {
+    // §4.13.2, §4.13.3 ("While a live ordinary allocation lease covers one of the objects …
+    // `BorrowConflict`"), §4.16.6: a lease of another execution's open transaction is not ordinary.
+    // The owner's registration of an object beneath one, in a subregion or by a range, waits before
+    // any effect for the lease's return at the commit, and is then accepted.
+    for executors in BOTH {
+        for registration in [
+            "region control registerSubregionContaining: { array }",
+            "region control registerRangeOf: array from: 1 length: 1",
+        ] {
+            let mut s = ExecSession::open(executors);
+            let leg = open_region_leg_from(
+                &mut s,
+                &region_doit_lending(
+                    "#idle",
+                    "[ (ProcessLocal default: nil) value: array. #kept ] value",
+                    &format!("({registration}) isValid ifTrue: [ #registered ] ifFalse: [ #none ]"),
+                ),
+            );
+            let array = with_parked(&s, leg.owner_two, |p| {
+                p.proc_local.iter().map(|&(_, value)| value).next_back()
+            })
+            .expect("the owner keeps its array");
+            assert_eq!(s.heap.len(array), 4, "{executors:?}: the array itself");
+            let lease = lease_locally(&mut s, leg.holder, leg.owner_two, array);
+            let footprints = s.interp.authority.read().next_footprint_id();
+            s.eval("Checkpoint reach: #tlOwnersGo. 0");
+            let WaitReason::Access(queue) = await_wait(&mut s, leg.owner_two, "access") else {
+                unreachable!()
+            };
+            assert_eq!(
+                s.interp.authority.read().access_queues().lease(queue),
+                Some(lease),
+                "{executors:?}: waiting for the allocation lease, {registration}"
+            );
+            let (top, _) = top_frames(&s, leg.owner_two);
+            assert!(
+                matches!(top, Some(NativeKind::Resend { .. })),
+                "{executors:?}: parked before any effect: {top:?}"
+            );
+            assert_eq!(small(cell_at(&s, leg.pin, 3)), 0, "{executors:?}");
+            assert_eq!(
+                s.interp.authority.read().next_footprint_id(),
+                footprints,
+                "{executors:?}: nothing is registered while it waits"
+            );
+            s.eval("Checkpoint reach: #tlRelease. 0");
+            let registered = await_set(&mut s, leg.pin, 3);
+            assert!(
+                is_symbol(&s, registered, "registered"),
+                "{executors:?}: {registration}"
+            );
+            assert!(s.interp.authority.read().allocation_lease(lease).is_none());
+            await_no_registrations(&mut s);
+            s.interp.pinned().pop();
+        }
     }
 }
 

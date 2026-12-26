@@ -35,8 +35,12 @@ parented under the issuing lease's subdivision at creation, so a return consolid
 (ADR-018 C.4). A `Default` subdivision is a structured child's default allocation lease, created
 at its first allocation (ADR-018 A9.1). It has no entry in the grant table, so a check that asks who
 may touch an object's storage asks for it apart: the barrier by the walk over the subdivisions
-(`live_fresh_holder`), the registration of a range by `ordinary_lease_over`, and what concerns the
-whole region by the count of the region's default leases (`default_lease_count`).
+(`live_fresh_holder`), a registration by `ordinary_lease_over`, and what concerns the whole region by
+the count of the region's default leases (`default_lease_count`). Both kinds are bookkeeping of the
+runtime. To a program an object that a lease allocated is a direct member of the root subdivision from
+its allocation onward (§4.13.2), and the registration of a subregion asks
+`AuthorityTables::is_direct_member`, which walks past them, and not for the root's tag. The new
+subregion's tag then takes the place of the fresh one.
 
 **An Array as an argument.** Another process may write it while a primitive runs: the borrower of a slot,
 or anyone where it lies in a shared region. A registration therefore reads its Array once, through the

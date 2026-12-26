@@ -5499,3 +5499,50 @@ testWhatADescriptorIsMadeOfDoesNotChange` and `testAUnionIsWhatItsRecordSays`;
 `ConformanceDisjointPlanTest >> testAPlanKeepsTheFootprintsItWasMadeWith`; `argument_arrays.rs`'s
 `a_union_is_formed_of_the_footprints_that_were_checked`. What stays as it was is in
 `testFootprintsCollectedOneByOneFormAUnion` and `testABorrowerAsksItsFootprintForItsPartsAlone`.
+
+## Amendment (C.4, C.8: what a lease allocated is a member of the region's root subdivision, 2026-12-26)
+
+For the text of §4.13.2 and §4.13.3 in 0.11.0: "An object that was allocated under an allocation
+lease belongs, from its allocation onward, to the leaf subdivision of the destination region in which
+the owner's own allocations are placed." No layout, image format or primitive row changes.
+
+**The defect.** Consolidation relabels nothing (C.4): an object keeps the tag of its fresh
+subdivision for good. `registerSubregionContaining:` compared each member's tag with the root's, so
+the bookkeeping of a lease decided what a program could register, and an owner could lend no part of a
+graph that its children had built.
+
+**What is asked now.** `AuthorityTables::is_direct_member` walks from the object's subdivision past
+`Fresh` and `Default` subdivisions, live and ended, to the root of the region; a `Registered` one on
+the way ends the walk. The root's own tag is the first comparison. The registration then does what it
+did: the tables' record and each member's tag in one step, over a shared region inside the round of
+ADR-019 J.6, where the members are asked again. A member leaves its fresh subdivision by the new tag;
+a default subdivision whose storage escaped stays with what is left in it (A9.1).
+
+**A live lease** refuses the registration by `registration_conflict`, the check of the amendment on C.8,
+with `BorrowConflict` before any effect, whichever member it covers: the owner may hold the reference
+(a child installed it into a borrowed slot and returned the borrow). A descendant's storage is its
+issuer's after its return (C.4), so it is covered until the outermost lease has returned. An object of
+another subregion, of another region or named twice is `InvalidFootprint` first, as before.
+
+**A lease of another transaction** is not ordinary: the registration waits on its queue
+(`Lent::Local`, ADR-019 F.3) and is asked again. The rule is tested with a lease that the test installs,
+since no program comes to it. The first lease into a region that a transaction of another execution
+finds is ordinary and outlasts it, and covers what is allocated beneath; where the transaction's
+process manages the region itself, it registers nothing inside. For the same reason a
+transaction-local default lease, which has no queue to wait on, counts as covered.
+
+**Known limit: a block of a returned lease.** A process that has returned an explicit lease may not
+evaluate a block that a settled descendant left in the lease's storage (§4.21.9), and
+`in_returned_lease` knows the block by its fresh subdivision. When the owner registers that very block
+as a member of a subregion while the process still runs, the block leaves that subdivision. Once
+registered it follows §6.8.11 like any other process's block: the process evaluates it only without a
+mutable cell and without a `^`, with its own authority alone. It gains access to no object. If an exact
+answer is ever wanted, a member that is a block can move into a fresh subdivision of the same ended
+lease beneath the subregion.
+
+**After `unregister:`** the members keep the subdivision of the former registration, as an owner's own
+objects always did (§4.13.5 says nothing of it), and cannot be registered in another. Their ranges can.
+
+**Tests.** `ConformanceBuiltPartsTest`; `mt-authority`'s
+`what_a_lease_allocated_is_a_direct_member_of_its_destination`; `mt-conformance`'s
+`a_registration_waits_for_an_allocation_lease_of_another_transaction`.

@@ -26,6 +26,9 @@ allocation', 'Required illustrative outcome' and 'Recursive allocation delegatio
   F-34.3-535 (interleaving invokerLooksAtStorageLentOn) and F-34.3-543 — what a child's surviving
   allocations may hold and what of it the invoker reaches, and structured operations accepted
   without a plan under a shared region.
+- ConformanceBuiltPartsTest (§4.13.2, §4.13.3, §4.22.6; the amendment of 2026-12-26 to C.4 and C.8) —
+  what children built registered in subregions and by ranges, refused while a lease covers it, and
+  lent, collected and transferred afterwards.
 - ConformanceForeignBlockTest: F-34.3-518, F-34.3-519, F-34.3-521 and F-34.3-522 (§6.8.11, §4.21.9; A9.1 as amended) — what
   is asked of another process's block before its body begins, for a settled child's and for a
   lender's, and in the storage of a returned lease.

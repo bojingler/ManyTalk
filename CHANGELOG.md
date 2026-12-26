@@ -9,6 +9,19 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
 
 ### Added
 
+- **An owner lends in parts what its children have built** (§4.13.2, §4.13.3; ADR-018's amendment).
+  `registerSubregionContaining:` takes objects that were allocated under an allocation lease: those of
+  several children, of a grandchild and of a parallel collection, beside the owner's own.
+
+  ```smalltalk
+  nodes := region allocateDuring: [ #(1 2 3 4) parallelCollect: [ :i | Array with: i ] ].
+  left := region registerSubregionContaining: { nodes at: 1. nodes at: 2 }.
+  ```
+
+  The second line was `InvalidFootprint` until now, although the nodes are the region's: only what the
+  owner had allocated itself could be named. While a lease covers one of the objects the registration
+  signals `BorrowConflict` and changes nothing; it is accepted once the outermost lease over the object
+  has returned, so after the join, or after the child's `lease return`.
 - **The owner of a task scope cancels it and goes on: `TaskScope >> cancel`** (§10.5, §10.7, §10.8;
   F-34.3-412 to F-34.3-418, F-34.3-420, F-34.3-421, F-34.3-425; ADR-018's
   amendment). To take the first result and stop the rest, write `result := first value. scope

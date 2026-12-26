@@ -640,7 +640,7 @@ pub(super) fn lent_storage_conflict(
 }
 
 /// The refusal of a registration that names `target`, by the manager of its region: `BorrowConflict`
-/// while a live ordinary allocation lease covers the object (ADR-018 C.8, §4.21.5), an explicit one or
+/// while a live ordinary allocation lease covers the object (§4.13.2, §4.13.3), an explicit one or
 /// a child's default lease, which has no grant that [`lent_storage_conflict`] could find; then what
 /// that answers for the live borrows, and for the leases of another execution's open transaction,
 /// which the registration waits for. Before any effect.
@@ -659,7 +659,7 @@ fn registration_conflict(
             heap,
             process,
             call,
-            "a live allocation lease covers the object: only its holder reaches it until the lease returns (§4.21.5)",
+            "a live allocation lease covers the object: it is registered once the outermost lease over it has returned (§4.13.2)",
         ));
     }
     lent_storage_conflict(interp, heap, process, call, target)
@@ -1220,7 +1220,10 @@ fn register_ranges(
 
 /// `RegionControl >> registerSubregionContaining:` (§4.13.2): distinct direct members of the
 /// region's root subdivision move to a fresh child subdivision (their H1 tag is rewritten under
-/// the quiescence handshake, a no-op with one worker).
+/// the quiescence handshake, a no-op with one worker). What was allocated under an allocation lease
+/// into the region is such a member too, whichever fresh subdivision it carries
+/// (`AuthorityTables::is_direct_member`), and is refused only while a lease covers it
+/// ([`registration_conflict`]).
 ///
 /// The argument is read once, by the caller's authority, as in
 /// [`region_register_disjoint_ranges`]; the members that were checked are the ones that move, across
@@ -1245,20 +1248,25 @@ pub fn region_register_subregion(
     if !interp.is_array(heap, members) {
         return Ok(PrimResult::Fail);
     }
-    let root = interp.authority.root_tag(region);
     let count = interp.logical_len(heap, members);
     let members = match read_arguments(interp, heap, process, members, count) {
         Ok(members) => members,
         Err(f) => return Ok(fault(interp, heap, process, call, f)),
     };
-    for (i, &member) in members.iter().enumerate() {
-        if !member.is_reference() || heap.tag(member) != root || members[..i].contains(&member) {
-            return Ok(PrimResult::Fail);
+    {
+        let tables = interp.authority.read();
+        for (i, &member) in members.iter().enumerate() {
+            if !member.is_reference()
+                || !tables.is_direct_member(region, heap.tag(member))
+                || members[..i].contains(&member)
+            {
+                return Ok(PrimResult::Fail);
+            }
         }
     }
     // Moving members into a subregion relocates their logical membership (§4.13.2, §4.13.4).
     for &member in &members {
-        if let Some(out) = lent_storage_conflict(interp, heap, process, call, member) {
+        if let Some(out) = registration_conflict(interp, heap, process, call, member) {
             return Ok(out);
         }
     }
@@ -1285,14 +1293,13 @@ fn register_subregion(
     // objects any process may be accessing the members under a verdict cached for the root's tag,
     // so both happen inside a quiescence round that flushes every authority cache in it (ADR-019
     // J.6): the round is a GC point, after which the members, rooted meanwhile, are checked again.
-    let root = interp.authority.root_tag(region);
     let registered = if interp.authority.is_shared_region(region) {
         interp.install_in_round(heap, process, |interp, heap, process| {
             register_members(
                 interp,
                 heap,
                 &interp.scratch[mark..mark + count],
-                root,
+                region,
                 process,
             )
         })
@@ -1301,7 +1308,7 @@ fn register_subregion(
             interp,
             heap,
             &interp.scratch[mark..mark + count],
-            root,
+            region,
             process,
         )
     };
@@ -1348,7 +1355,7 @@ fn register_subregion(
 type Registration = Result<(SubdivisionId, FootprintId), mt_core::ErrorCategory>;
 
 /// The registration of `registerSubregionContaining:` (§4.13.2): `members` — still direct members
-/// of the root subdivision tagged `root` — move into a fresh child subregion, the tables' record and
+/// of the root subdivision of `region` — move into a fresh child subregion, the tables' record and
 /// every member's H1 tag in one step. `None` when a member no longer is one (checked again after a
 /// quiescence round's GC point); the tables' refusal otherwise (`ResourceFailure` for a spent tag
 /// budget). `members` is the primitive's own copy, which nobody else writes.
@@ -1356,12 +1363,16 @@ fn register_members(
     interp: &Interpreter,
     heap: &Heap,
     members: &[Oop],
-    root: Tag,
+    region: RegionId,
     process: &Process,
 ) -> Option<Registration> {
-    if members.iter().any(|&member| heap.tag(member) != root) {
-        return None;
-    }
+    let root = {
+        let tables = interp.authority.read();
+        if (members.iter()).any(|&member| !tables.is_direct_member(region, heap.tag(member))) {
+            return None;
+        }
+        tables.root_tag(region)
+    };
     let registered = interp
         .authority
         .register_subregion(&process.authority, SubdivisionId(root.0));

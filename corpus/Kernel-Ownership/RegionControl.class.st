@@ -44,11 +44,13 @@ RegionControl >> registeredFootprints [
 { #category : #registering }
 RegionControl >> registerSubregionContaining: members [
 	"Atomically reassign the distinct members (an Array) to a fresh child subregion and answer
-	its FootprintDescriptor. Fails with OwnershipError (not the owner), InvalidFootprint (a
-	member outside the leaf subdivision, or repeated), BorrowConflict (incompatible live
-	grant), RegionSealed, TransactionEffectError (§4.13.2). members is read once, as at: reads
-	it: AccessSuspended while it is lent exclusively, OwnershipError where it is another
-	process's."
+	its FootprintDescriptor. What my children have allocated in the region, by default or under an
+	explicit allocation lease, is a member like my own allocations, and one Array may name objects of
+	several children. Fails with OwnershipError (not the owner), InvalidFootprint (a member of
+	another subregion or region, or repeated), BorrowConflict (incompatible live grant, or a child
+	that allocated a member still holds its lease: register after the join or the lease's return),
+	RegionSealed, TransactionEffectError (§4.13.2). members is read once, as at: reads it:
+	AccessSuspended while it is lent exclusively, OwnershipError where it is another process's."
 	<primitive: #regionRegisterSubregion>
 	^ InvalidFootprint signal: 'cannot register the subregion: it takes an Array of distinct members of the region that are in no subregion yet'
 ]

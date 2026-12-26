@@ -2059,6 +2059,10 @@ Requirements:
 - no incompatible borrow covers affected storage;
 - the region is not sealed.
 
+An object that was allocated under an allocation lease belongs, from its allocation onward, to the leaf subdivision of the destination region in which the owner’s own allocations are placed. The protected subdivision that holds it while the lease is live is bookkeeping (§4.13.4) and no reason to refuse the registration. One registration may name objects from the leases of several children, together with objects that the owner allocated.
+
+While a live ordinary allocation lease covers one of the objects, the registration signals `BorrowConflict` and changes nothing. It is accepted once the outermost lease that covers the object has returned (§4.22.6): explicitly, or at the settlement of a child, after a failure or a cancellation as well (§4.21.9).
+
 Registration does not transfer ownership or change object identity.
 
 **Acceptance:** The membership reassignment and publication of the subregion descriptor occur atomically.
@@ -2088,6 +2092,8 @@ The range:
 - lies entirely within existing storage;
 - does not split an indivisible access unit;
 - records the layout or structural version required for validity.
+
+For an object that was allocated under an allocation lease, §4.13.2 applies.
 
 Zero-length ranges are permitted and contain no locations. Such a range overlaps no footprint (§4.13.4).
 
