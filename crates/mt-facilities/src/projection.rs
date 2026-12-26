@@ -293,7 +293,7 @@ impl Draft {
             marks,
             is_well_known(interp, heap, class_name, w::SYMBOL)
                 && (lists_fields && described_fields(interp, heap, object)?.is_some()
-                    || is_nil(interp, projection)),
+                    || is_bare(interp, heap, object)?),
         ) else {
             return Ok(None);
         };
@@ -304,7 +304,10 @@ impl Draft {
             projection: lists_fields.then(|| pins.hold(interp, projection)),
             class_name: pins.hold(interp, class_name),
             fields: Vec::new(),
-            marks: marks & !pd::MARK_TRUNCATED,
+            marks: match earlier {
+                Some(_) => marks & !pd::MARK_TRUNCATED,
+                None => marks,
+            },
             truncation: None,
             earlier,
         }))
@@ -324,12 +327,18 @@ impl Draft {
     }
 }
 
-/// Whether `value` is a description without fields that the encoder has made. It holds no reference, and so it
-/// would cross as a value.
+/// Whether `value` is a description without fields, as the encoder makes them (`Encoder::build`). It holds no
+/// reference, and so it would cross as a value.
 fn is_bare(interp: &Interpreter, heap: &Heap, value: Oop) -> Result<bool, VmError> {
-    Ok(is_well_known(interp, heap, value, w::PROJECTED_DESCRIPTION)
-        && heap.is_completed(value)
-        && is_nil(interp, rt_slot(heap, value, pd::PROJECTION)?))
+    if !is_well_known(interp, heap, value, w::PROJECTED_DESCRIPTION) || !heap.is_completed(value) {
+        return Ok(false);
+    }
+    for slot in [pd::PROJECTION, pd::FIELD_NAMES, pd::FIELD_VALUES] {
+        if !is_nil(interp, rt_slot(heap, value, slot)?) {
+            return Ok(false);
+        }
+    }
+    Ok(true)
 }
 
 /// The Arrays of the field names and the field values of the description `object`, as the encoder makes

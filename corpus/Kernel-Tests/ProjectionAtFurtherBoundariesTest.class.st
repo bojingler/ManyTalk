@@ -233,6 +233,26 @@ ProjectionAtFurtherBoundariesTest >> testACircleOfAnOuterScopeIsToldOneRoundMore
 ]
 
 { #category : #tests }
+ProjectionAtFurtherBoundariesTest >> testWhatAProgramHasPutIntoADescriptionStays [
+	"A program can fill an object of the class. One without a projection that holds something else, and no reference, is a
+	value like any other, and crosses every boundary as itself."
+	#(1 2 3) do: [ :count | | report made |
+		report := ProjectionAtFurtherBoundariesTest
+			reportOf: [ | own |
+				own := ProjectedDescription basicNew.
+				own
+					instVarNamed: 'className' put: #Own;
+					instVarNamed: 'marks' put: 0;
+					instVarNamed: 'fieldNames' put: #name;
+					instVarNamed: 'fieldValues' put: 5;
+					complete.
+				ProjectionKeepingFixture kept: nil made: own ]
+			beyond: count.
+		made := report fieldAt: #made.
+		self assert: #(#Own #name 5) asArray equals: { made className. made fieldNames. made fieldValues } ]
+]
+
+{ #category : #tests }
 ProjectionAtFurtherBoundariesTest >> testAPayloadAtItsLimitIsNotCutAgain [
 	"The 65,536 nodes and the sixteen megabytes of the whole payload count a description that is made again as they
 	counted the first. A collection near the end and the third block have been cut."
