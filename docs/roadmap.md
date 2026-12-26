@@ -122,6 +122,8 @@ gates.
 - an evaluation, in the workspace or over MCP, that waits at its error on request until somebody chooses how it goes
   on: a restart, a value, the message sent again after its method is defined, or giving up (D243);
 - `#resume` on offer for a `ZeroDivide` outside its process, to answer plans and supervised children (D244);
+- a failed assertion in a child counted as a failure of the test, a real error beside it as an error (D245), and results
+  that name the child and its error;
 - the consolidation of the specification into its nine layers, with its one renumbering (D227);
 - a sentence of §10.8 that can be read in two ways: a handler outside a failing scope fails in its own block, one
   of its cleanup blocks chooses a restart outside, and a further one leaves with `^`. The runtime completes the
