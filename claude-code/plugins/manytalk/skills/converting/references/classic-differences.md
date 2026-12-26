@@ -43,7 +43,7 @@ builder := StringBuilder new.
 | `Random new` anywhere | `Random` is in the kernel: `Random new` seeds from the system's entropy and is refused inside a transaction; `Random seed: n` draws the same everywhere | create the generator outside the transaction, or seed it |
 | `become:` | refused ("This message is not appropriate for this object") | build new objects and replace references explicitly |
 | `addDependent:`, `changed:`, `update:` | no dependents mechanism | explicit subscribers, an actor that publishes |
-| `finalize`, weak registries that run code when an object dies | no finalization | close resources explicitly (`ensure:`, a `close` method) |
+| `finalize`, weak registries that run code when an object dies | no finalization; `whenUnreachableDo:` signals `CapabilityUnavailable` | close resources explicitly (`ensure:`, a `close` method) |
 | redefining a class changes it in place | an incompatible change is a new version; old instances keep the old class | `classify_class`, `define_class` with `newVersion` (`manytalk:language`) |
 
 ```smalltalk refused

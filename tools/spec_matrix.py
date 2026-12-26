@@ -26,7 +26,7 @@ Usage:
                                     left out (stage 9) and of the known deviations (stage 10) name
                                     exactly what the rows of that stage wait for, each with its
                                     number of rows, none of them passing; its list of the withdrawn
-                                    rows exactly the withdrawn rows; its own rows R-21.1-01..10 exist
+                                    rows exactly the withdrawn rows; its own rows R-21.1-01..11 exist
                                     and are named); exit 1 on drift
 
 A §34.3 bullet's mark gives the row's ``class`` (B, I or F) and what the brackets after it name
@@ -193,6 +193,12 @@ SEEDED = [
      "facilities it leaves out and, apart from them, the requirements it does not meet yet; "
      "StagedConformance current answers the same as data: paths, leftOut and deviations",
      r"^#+ 34\.3 "),
+    # The Foundation revision of 2026-12-26: finalizers are an optional capability too.
+    ("R-21.1-11", "staged-conformance",
+     "Finalizers are an optional capability the statement leaves out: every registration, "
+     "whenUnreachableDo:, is refused before effect with CapabilityUnavailable, whatever its receiver and its "
+     "argument are, inside a transaction and outside one, and nothing is registered",
+     r"^#+ 28\.4 "),
     # ADR-023 F.1 (slices WS-W2.1 and WS-W2.2, the owner's decisions D47): weak references' legal
     # reference explanation — §28.4 is prose, so its rows are hand-selected, stage 1 as R-1-01's,
     # their tests Conformance-Execution.WeakReferencesTest; R-28.4-04 (ephemerons) is WS-W2.2's.
@@ -245,7 +251,7 @@ DEVIATIONS_HEADING = "### The known deviations (stage 10)"
 # describe a restricted subset as full baseline conformance").
 NOT_FULL_CONFORMANCE = "does not claim full baseline conformance"
 WITHDRAWN_ROWS_HEADING = "### The withdrawn rows"
-STATEMENT_ROWS = tuple(f"R-21.1-{n:02d}" for n in range(1, 11))
+STATEMENT_ROWS = tuple(f"R-21.1-{n:02d}" for n in range(1, 12))
 # Level 0's stages behind the session flag: restricted Level 0's (7, `--level0`) and broader
 # Level 0's (8, `--level0=broad`), listed, passing behind the flag once gated.
 FLAG_STAGES = (7, 8)
@@ -421,12 +427,25 @@ REWORDED = {
                   "once the borrow returns, waiting writes to the same slot proceeding in the order they began waiting",
     "F-34.3-230": "a `Warning` forwarded with `pass` or `outer` by a handler within a transaction aborting the "
                   "transaction and reaching an outside handler as a non-resumable reconstruction",
+    "F-34.3-277": "a weak reference to an allocation that only a variable still to be read designates not being "
+                  "cleared by a forced collection, and the later read answering the allocation",
+    "F-34.3-302": "instance enumeration answering no instance for a cancellation capability, a read-write shared "
+                  "reference, a safe callable, and an actor reference, to an execution that holds one, to the "
+                  "execution that created it, and to every other, and an iteration over all objects yielding none of "
+                  "them",
     "F-34.3-327": "an actor whose termination has been established and whose receiver held the only reference to an "
                   "object of a shared region: a weak reference of another process to that object reading as cleared "
                   "after a forced collection",
+    "F-34.3-329": "an allocation made unreachable only by a tentative write: its weak reference yielding it inside "
+                  "the transaction, and still uncleared after the transaction aborts",
+    "F-34.3-334": "an attempt whose weak-reference read yielded a referent that nothing else reaches, with a "
+                  "collection forced while the attempt is live: the weak reference not cleared, the attempt not "
+                  "discarded on this account, and the referent held by what the transaction publishes",
     "F-34.3-688": "a cancellation request recorded while a cleanup block of a transaction attempt runs, the attempt "
                   "then being discarded: the request delivered at the first cancellation point that the new attempt "
                   "reaches outside a cleanup block, or before the new attempt begins",
+    "F-34.3-821": "a weak reference that read as cleared before the save reading as cleared in the restoration, and a "
+                  "weak reference whose referent a variable still designates yielding it there",
     "X-27.6.10-02": "After child acceptance but before application execution → An individually accepted child records a "
                     "safe resource failure, settles, and returns its authority. An invocation of a collection or "
                     "reduction settles as cancelled, and its operation reports an operation-level failure (§27.6.7)",

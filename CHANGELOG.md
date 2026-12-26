@@ -18,6 +18,13 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
   by a reference, in a global binding for example, and one whose end must release something is terminated.
   So "idle actors" is no known deviation any more. `StagedConformance current paths` names the path
   `collection timing: actor collection`.
+- **`Object >> whenUnreachableDo:`, which refuses** (§28.4; R-21.1-11). The Foundation's revision of 2026-12-26
+  makes finalizers, code that runs once nothing reaches an object any more, an optional capability.
+  ManyTalk leaves them out, as before. The registration signals `CapabilityUnavailable` now, for every
+  receiver and argument, inside a transaction and outside one; it was a `MessageNotUnderstood`. Nothing is
+  registered. **What to write instead**: `[ … ] ensure: [ aResource close ]`, or an actor that owns the
+  resource and is terminated. `StagedConformance current` lists finalizers under `leftOut` and no longer
+  under `deviations`. Weak references stay required of every implementation.
 - **A programming-model example** (E-33.6-61): [an actor that is let go after one request, beside one that a
   global binding keeps](docs/programming-model/61-actor-nobody-holds.md).
 

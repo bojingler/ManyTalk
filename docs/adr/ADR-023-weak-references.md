@@ -2154,3 +2154,17 @@ acceptance (§4.17.4) never asks whether an actor can be reached.
 Tests: `ActorCollectionTest` (F-34.3-327, F-34.3-845 to F-34.3-847, F-34.3-860, F-34.3-861 and the
 arrangements that the statement names), beside `ActorReclamationTest`. With a runtime altered so that
 it also takes actors that can be reached, F-34.3-845, F-34.3-847, F-34.3-861 and example 61 fail.
+
+## Amendment (the Foundation revision of 2026-12-26: finalizers are an optional capability)
+
+A.4 item 5 and C.7 promised that nothing is finalized, and the revision of 2026-12-24 asked every
+implementation for finalizers, so that they were a known deviation. The revision of 2026-12-26 makes them
+an optional capability (§28.4, "Finalizer execution"; Conformance) and keeps weak references in the
+baseline. ManyTalk leaves finalizers out, for C.7's reasons. An implementation that does so rejects every
+registration before effect with `CapabilityUnavailable`, whatever its arguments are, so the corpus has an
+operation to reject: `Object >> whenUnreachableDo:`, the specification's conceptual selector. It is a
+method like `Object >> become:`, without a primitive. It reads neither its receiver nor its argument,
+and it takes an ordinary block as well, which would be a `BoundaryViolation` where finalizers are
+provided. Inside a transaction it is no `TransactionEffectError`, since a registration would be
+transactional. A value and `nil` understand it too. Row `R-21.1-11` of the statement, in
+`StagedConformanceTest`.

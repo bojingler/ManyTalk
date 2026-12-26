@@ -37,7 +37,10 @@ signal AssertionFailure outside SUnit.
 Public become: (§28.5) is an optional facility ManyTalk does not provide: Object >> become:
 is defined and refuses before effect with shouldNotImplement, an Error, so no identity is ever
 swapped behind the ownership and synchronization rules (ADR-021 A.2, the staged-conformance
-statement's row R-21.1-03; compatibility row 6); a parcel may provide it under its own ADR."
+statement's row R-21.1-03; compatibility row 6); a parcel may provide it under its own ADR.
+
+Finalizers (§28.4) are an optional capability that ManyTalk does not provide: whenUnreachableDo:
+signals CapabilityUnavailable before effect (R-21.1-11)."
 Class {
 	#name : #Object,
 	#superclass : nil,
@@ -404,6 +407,16 @@ Object >> become: anObject [
 	receiver, the argument and every reference to them are as they were; StagedConformance
 	current become answers #refused. A parcel may provide the facility under its own ADR (M10)."
 	^ self shouldNotImplement
+]
+
+{ #category : #finalization }
+Object >> whenUnreachableDo: aCallable [
+	"The registration of a finalizer, aCallable to run once nothing reaches me any more (§28.4).
+	Finalizers are an optional capability that ManyTalk does not provide, so I refuse before effect,
+	whatever I and aCallable are, inside a transaction as outside one: nothing is registered, and
+	aCallable never runs. To release a resource, give it a close and send it in an ensure: block, or
+	let an actor own the resource and terminate that actor."
+	^ CapabilityUnavailable signal: 'finalizers are not provided: whenUnreachableDo: registers nothing'
 ]
 
 { #category : #copying }

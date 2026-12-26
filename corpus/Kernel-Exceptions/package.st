@@ -11,5 +11,6 @@ Any class may declare an export projection (#exportProjection), which a schema f
 5, ADR-019 I.1; slice M5.0, signalled since WS-A9.1) is the OwnershipError of authority suspended
 by a live ordinary grant. UnboundBinding and RecursiveInitialization (§4.9.4, §6.4) are the reads of
 a binding that has no value and whose rule cannot give one. CapabilityUnavailable is the refusal of
-an optional capability that ManyTalk does not provide, such as condition waits (§16.9.1)."
+an optional capability that ManyTalk does not provide, such as condition waits (§16.9.1) and
+finalizers (§28.4)."
 Package { #name : #'Kernel-Exceptions', #requires : [ #'Kernel-Closures' ] }

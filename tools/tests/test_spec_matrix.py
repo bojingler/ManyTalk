@@ -124,8 +124,8 @@ class ExtractionTests(unittest.TestCase):
     def test_the_repository_numbers_match_its_specification(self):
         existing = matrixlib.load_entries(REPO / "conformance" / "matrix.toml")
         rows = [r for r in spec_matrix.stabilize(spec_matrix.generate(), existing) if r.id.startswith("F-34.3-")]
-        self.assertEqual(len(rows), 843)
-        self.assertEqual({c: sum(1 for r in rows if r.class_ == c) for c in "BIF"}, {"B": 667, "I": 97, "F": 79})
+        self.assertEqual(len(rows), 848)
+        self.assertEqual({c: sum(1 for r in rows if r.class_ == c) for c in "BIF"}, {"B": 658, "I": 99, "F": 91})
         self.assertEqual(max(r.id for r in rows), "F-34.3-862")
 
 
@@ -273,7 +273,7 @@ class StatementCheckTests(unittest.TestCase):
         problems = spec_matrix.check_statement(without, section())
         self.assertEqual(problems, ["the statement's row R-21.1-03 is missing from the matrix"])
         problems = spec_matrix.check_statement(matrix(), section(rows=ROWS[:-1]))
-        self.assertEqual(problems, ["the statement's section does not name its row R-21.1-10"])
+        self.assertEqual(problems, ["the statement's section does not name its row R-21.1-11"])
 
     def test_list_parsing_takes_the_first_identifier_of_each_bullet_only(self):
         text = section()
