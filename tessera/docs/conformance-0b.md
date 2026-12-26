@@ -319,26 +319,28 @@ changes ([ADR-T01](../../docs/adr/ADR-T01-tessera-remote-objects.md)). None is o
 ### Since version 7 of the profile (2026-12-26)
 
 TESSERA v1.6's thirteenth draft, with edition 18 and `P0-default-24`, answers the two findings of the review
-before the merge. The claim above stands under the profile's version 7 and the port's edition MT-4
+before the merge, and the fourteenth the three that taking it in had brought (38 to 40). The claim above stands under the profile's version 7 and the port's edition MT-4
 ([edition.md](edition.md), SHA-384
-`f054cc226d8784208938891acdb71e292480ed411e1cdccf18e7ff6f2aa7ab0ee55e2c8c4a741790abfbcba427d6a160`),
-with difference 35 beside the others. What the draft asks for, and what ran:
+`ddb70dec59166974d113bbe485efd15becbde8f9066cb9a016a4b29692b369e03296ddb53f7e4a3bf0e4f2e868212c7e`). What the
+drafts ask for, and what ran:
 
-- **Too deep a value** (§7.2, L2195): a binding, a result, an instruction and an object nested to the port's bound of
-  4,064 levels and one level deeper, a query, an Array that holds itself, and an Integer of 2^4096
-  (`TesseraHomeTest`, 'tests - nesting'). Beside them values that hold the same part many times, which are bounded by their
-  bytes while they are encoded. The text wants R1's own bound accepted, 4,096, which no record of a
-  completion can hold (difference 35; finding 38).
+- **Too deep a value** (§7.2, L2195), at the depths that the case names and one level more: a binding and a result of
+  4,095 levels, an instruction of 4,093, and beside them an object version and a query of 4,096, an Array that holds
+  itself, and an Integer of 2^4096 (`TesseraHomeTest`, 'tests - nesting'). What is accepted comes back from the log and
+  from a checkpoint. The completion, the receipt, the observation, the outbox item and the journal registration around
+  such values are encoded within R1's bound (`TesseraRecordsTest`, 'tests - nesting'). Values that hold the same part
+  many times are bounded by their bytes while they are encoded.
 - **A deep opening** (§7.10, L3077): 128 KiB of arrays in each other, from a stranger in one process
   (`TesseraLoopRequestsTest`), and in every exchange between the two independent peers, on both sides
   (`two_peer_run.py`, `deep-nesting`). The connection is closed and the machine serves on.
 - **Its broken variant** (L3221) was run by hand: the port's decoder without the bound follows such an opening to its
-  end in 0.4 to 0.7 seconds and exhausts no stack, since ManyTalk's frames lie on the heap (finding 40).
+  end in 0.4 to 0.7 seconds, holding the machine up that long, the second of the two ends that the text names. It
+  exhausts no stack, since ManyTalk's frames lie on the heap.
 - **A rebuilt voter that votes too early** (§7.3, L2499): the case had come with the port's rule, before the draft
   (`TesseraRaftNodeTest`, `TesseraGroupRecoveryTest`, 'L904').
 - **Edition 18's vectors**: by the port, by the checker, and by the second peer, the four new ones among them.
-- **Everything else again** on the tree of this version: the project's 1,133 tests, 1,084 passed and 49
-  skipped under the reference executor, 1,131 passed and 2 skipped under the parallel one and with two workers; the
+- **Everything else again** on the tree of this version: the project's 1,136 tests, 1,087 passed and 49
+  skipped under the reference executor, 1,134 passed and 2 skipped under the parallel one and with two workers; the
   two-peer run, 257 cases; the cases with processes, 13, 15 and 25; the model of machine trust, 76 tests, and 4 on request
   alone, which did not run again; 265 histories. None failed, and the checker accepted every history. The runs on
   Windows, on Linux and between machines were not repeated: what crosses a machine's border changed in the profile's

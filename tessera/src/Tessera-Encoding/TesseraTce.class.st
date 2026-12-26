@@ -48,9 +48,9 @@ TesseraTce class >> decode: aByteArray elements: aBound [
 ]
 
 { #category : #decoding }
-TesseraTce class >> decodeHeld: aByteArray [
-	"decode: for the bytes of a value that records will hold, which nests at most TesseraProfile valueNesting deep (heldDepth)."
-	^ self decode: aByteArray from: (ReadStream on: aByteArray) depth: self heldDepth
+TesseraTce class >> decode: aByteArray under: anInteger [
+	"decode: for the bytes of what a record will hold anInteger levels down (encode:under:): it nests that much less deep, or signals TesseraEncodingBoundError."
+	^ self decode: aByteArray from: (ReadStream on: aByteArray) depth: anInteger + 1
 ]
 
 { #category : #private }
@@ -73,18 +73,12 @@ TesseraTce class >> encode: aValue [
 ]
 
 { #category : #encoding }
-TesseraTce class >> encodeHeld: aValue [
-	"The canonical bytes of aValue, a binding, a query, a result, an object version or an instruction, which records will hold: it nests at most TesseraProfile valueNesting deep (heldDepth), or signals TesseraEncodingBoundError."
+TesseraTce class >> encode: aValue under: anInteger [
+	"The canonical bytes of aValue, which a record will hold anInteger levels down (TESSERA §1.3, 'The bounds of the encoding': a value passes the bounds where its own encoding does, or where a record of A.1 that holds it would; TesseraRecords levelsAroundOutcome, levelsAroundInstruction). So it nests at most nestingBound - anInteger deep, or signals TesseraEncodingBoundError."
 	| writer |
 	writer := TesseraByteWriter new.
-	self put: aValue on: writer depth: self heldDepth.
+	self put: aValue on: writer depth: anInteger + 1.
 	^ writer contents
-]
-
-{ #category : #bounds }
-TesseraTce class >> heldDepth [
-	"How deep a value stands that records will hold: below the levels kept free for the records, entries and messages around it, so that these stay within nestingBound when the value nests TesseraProfile valueNesting deep. R7 and R8 put a binding and a result one level deeper and an instruction three, and R1 bounds the whole."
-	^ self nestingBound - TesseraProfile valueNesting + 1
 ]
 
 { #category : #bounds }

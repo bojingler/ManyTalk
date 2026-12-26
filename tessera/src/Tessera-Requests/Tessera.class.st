@@ -66,7 +66,7 @@ Tessera class >> attemptOn: aStandIn requestId: aRequestId request: someParts at
 	"One delivery of a request whose parts sendRequestOn:send:withArguments: or blockRequestOn:provided:do: made: the canonical KEY and BIND (edition 18 R6), the statement of the session's issuance, the attempt ID, and what lets the home make the stand-ins and find the blocks' code."
 	| key |
 	key := TesseraRecords keyTimeline: aStandIn timeline home: (TesseraOids homeOf: aStandIn oid) caller: aRequestId caller session: aRequestId session token: aRequestId token.
-	^ TesseraAttempt key: (TesseraTce encode: key) binding: (TesseraTce encodeHeld: someParts first) statement: aRequestId statement attempt: anInteger references: (someParts at: 2) code: (someParts at: 3)
+	^ TesseraAttempt key: (TesseraTce encode: key) binding: (TesseraTce encode: someParts first under: TesseraRecords levelsAroundOutcome) statement: aRequestId statement attempt: anInteger references: (someParts at: 2) code: (someParts at: 3)
 ]
 
 { #category : #requests }

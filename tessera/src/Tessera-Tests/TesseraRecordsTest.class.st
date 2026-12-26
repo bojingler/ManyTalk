@@ -295,8 +295,8 @@ TesseraRecordsTest >> testARetiredRequestObservationRecordsItsAnswerAlone [
 
 { #category : #tests }
 TesseraRecordsTest >> testTheSnapshotRecordOfThePortsEdition [
-	"SNAP, the port's record 90 (ADR-T01 D.11, the decision T53; tessera/docs/edition.md, vector SNAP-01): a snapshot at revision 7 of an object of two named fields, its class named with its instance variables (T55), no object of another home; checkSnapshot: takes it back and refuses a snapshot without its root or of another tag."
-	| root classOid named version snapshot |
+	"SNAP, the port's record 90 (ADR-T01 D.11, the decision T53; tessera/docs/edition.md, vector SNAP-02, whose version is its canonical bytes since edition MT-4): a snapshot at revision 7 of an object of two named fields, its class named with its instance variables (T55), no object of another home; checkSnapshot: takes it back with its version decoded, and refuses a snapshot without its root, with a version that is no byte string, or of another tag."
+	| root classOid named version bytes snapshot read |
 	root := #[0 0 0 0 0 0 0 1 0 0 0 0 0 0 0 2].
 	classOid := (TesseraSha384 digestOf: (TesseraTce encode: { 4. 'TesseraItemFixture' utf8Encoded })) copyFrom: 1 to: 16.
 	self assert: (TesseraTce hexOf: classOid) = '12f2d1432ae2708333035fc5b452ef28' description: 'the class OID (T14)'.
@@ -304,19 +304,25 @@ TesseraRecordsTest >> testTheSnapshotRecordOfThePortsEdition [
 	named at: 1 put: (TesseraValues structureOf: 'catalog').
 	named at: 2 put: (TesseraValues structureOf: 3).
 	version := TesseraObjectVersions oid: root classOid: classOid shape: 1 immutable: false format: 0 named: named indexed: nil.
+	bytes := TesseraTce encode: version.
 	snapshot := TesseraRecords
 		snapshotRevision: 7
 		root: root
 		classes: { { classOid. 'TesseraItemFixture' utf8Encoded. { 'label' utf8Encoded. 'count' utf8Encoded } } }
-		versions: { version }
+		versions: { bytes }
 		outside: #().
 	self
 		assert: snapshot
-		is: '86185a07500000000000000001000000000000000281835012f2d1432ae2708333035fc5b452ef2852546573736572614974656d4669787475726582456c6162656c45636f756e7481880150000000000000000100000000000000025012f2d1432ae2708333035fc5b452ef28010000a201820247636174616c6f670203f680'
-		named: 'SNAP-01'.
-	self assert: (TesseraTce encode: (TesseraRecords checkSnapshot: (TesseraTce decode: (TesseraTce encode: snapshot)))) = (TesseraTce encode: snapshot) description: 'checkSnapshot: takes it back'.
+		is: '86185a07500000000000000001000000000000000281835012f2d1432ae2708333035fc5b452ef2852546573736572614974656d4669787475726582456c6162656c45636f756e74815836880150000000000000000100000000000000025012f2d1432ae2708333035fc5b452ef28010000a201820247636174616c6f670203f680'
+		named: 'SNAP-02'.
+	read := TesseraRecords checkSnapshot: (TesseraTce decode: (TesseraTce encode: snapshot)).
+	self assert: read size equals: 6.
+	self assert: (read at: 5) size equals: 1.
+	self assert: (TesseraTce encode: (read at: 5) first) = bytes description: 'checkSnapshot: decodes its version'.
+	#(1 2 3 4 6) do: [ :i | self assert: (TesseraTce encode: (read at: i)) equals: (TesseraTce encode: (snapshot at: i)) ].
 	self should: [ TesseraRecords checkSnapshot: { 90. 7. root. #(). #(). #() } ] raise: TesseraEncodingError.
-	self should: [ TesseraRecords checkSnapshot: { 91. 7. root. #(). { version }. #() } ] raise: TesseraEncodingError
+	self should: [ TesseraRecords checkSnapshot: { 90. 7. root. #(). { version }. #() } ] raise: TesseraEncodingError.
+	self should: [ TesseraRecords checkSnapshot: { 91. 7. root. #(). { bytes }. #() } ] raise: TesseraEncodingError
 ]
 
 { #category : #'tests - bytes from outside' }
@@ -341,8 +347,31 @@ TesseraRecordsTest >> testNoFalsifiedSnapshotIsTakenIll [
 	version := TesseraObjectVersions oid: oid classOid: oid shape: 1 immutable: true format: 1 named: (Dictionary new at: 1 put: { 6. oid }; yourself) indexed: { 2. { 5. { { 6. oid }. nil } } }.
 	self
 		assert: (TesseraFalsifier
-			refutationsOf: { { 'snapshot'. TesseraTce encode: { 90. 3. oid. { { oid. 'A' utf8Encoded. { 'a' utf8Encoded } } }. { version }. { oid } } } }
+			refutationsOf: { { 'snapshot'. TesseraTce encode: { 90. 3. oid. { { oid. 'A' utf8Encoded. { 'a' utf8Encoded } } }. { TesseraTce encode: version }. { oid } } } }
 			refusing: { TesseraEncodingError }
 			do: [ :bytes | ((TesseraRecords checkSnapshot: (TesseraTce decode: bytes)) at: 5) do: [ :each | TesseraObjectVersions referencesOf: each; isImmutable: each ] ])
 		equals: ''
+]
+
+{ #category : #'tests - nesting' }
+TesseraRecordsTest >> testTheRecordsHoldWhatNestsAsDeepAsItMay [
+	"§7.2 L2195, §1.3 L578 (TESSERA v1.6's fourteenth draft): a binding and a result of 4,095 levels and an instruction of 4,093 stand in the completion, the receipt, the observation, the outbox item and the journal registration that hold them, each encoded within R1's bound; one level more in any of them passes it."
+	| nested binding result instruction holds |
+	nested := [ :depth | (1 to: depth - 1) inject: #() asArray into: [ :inner :i | { inner } ] ].
+	binding := [ :depth | { 11. nested value: depth - 1 } ].
+	result := [ :depth | { 20. 1. 1. nested value: depth - 1 } ].
+	instruction := nested.
+	holds := [ :b :r :i | | transition receipt item |
+		transition := TesseraRecords transitionGroup: #[1] term: 1 index: 2 home: 3 revision: 4.
+		receipt := TesseraRecords receiptKey: self key binding: (binding value: b) revision: 4 manifest: self manifest outcome: (result value: r) effects: { { 1. self eid } }.
+		item := TesseraRecords outboxItemKey: self key binding: (binding value: b) receipt: receipt transition: transition ordinal: 1 count: 1 effectId: self eid instruction: (instruction value: i).
+		{ receipt.
+			TesseraRecords completionKey: self key binding: (binding value: b) outcome: (result value: r) revision: 4 manifest: self manifest effects: { { 1. self eid. instruction value: i } }.
+			TesseraRecords readObservationQuery: self query01 revision: 4 result: (result value: r).
+			item.
+			TesseraRecords journalRegistrationOf: { item } } ].
+	(holds value: 4095 value: 4095 value: 4093) do: [ :each | self assert: (TesseraTce decode: (TesseraTce encode: each)) first equals: each first ].
+	self should: [ (holds value: 4096 value: 4095 value: 4093) do: [ :each | TesseraTce encode: each ] ] raise: TesseraEncodingBoundError.
+	self should: [ (holds value: 4095 value: 4096 value: 4093) do: [ :each | TesseraTce encode: each ] ] raise: TesseraEncodingBoundError.
+	self should: [ (holds value: 4095 value: 4095 value: 4094) do: [ :each | TesseraTce encode: each ] ] raise: TesseraEncodingBoundError
 ]

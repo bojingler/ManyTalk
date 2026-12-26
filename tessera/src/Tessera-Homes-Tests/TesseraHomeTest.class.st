@@ -417,7 +417,7 @@ TesseraHomeTest >> testTheImmutableFlagIsLoggedAndRebuilt [
 	self assert: response isCommitted.
 	item := response value.
 	transition := TesseraTce decode: ((self ask: log to: #entriesFrom: with: 1) last payload).
-	self assert: ((transition at: 5) anySatisfy: [ :each | (TesseraObjectVersions isImmutable: each) and: [ (TesseraObjectVersions oidOf: each) = item oid ] ]) description: 'the version carries the flag'.
+	self assert: ((TesseraHomeEntries versionsOf: transition) anySatisfy: [ :each | (TesseraObjectVersions isImmutable: each) and: [ (TesseraObjectVersions oidOf: each) = item oid ] ]) description: 'the version carries the flag'.
 	replica := TesseraHome spawnWith: configuration log: log.
 	self assert: (self ask: replica to: #recover) equals: (self ask: home to: #revision).
 	self assert: (self ask: replica to: #stateDigest) equals: (self ask: home to: #stateDigest).
@@ -431,7 +431,7 @@ TesseraHomeTest >> chargeOfLastTransition [
 	| transition |
 	transition := self lastTransition.
 	self assert: (transition at: 6) isEmpty.
-	^ TesseraRecords chargeOfBinding: (transition at: 3) dependencies: (transition at: 9) size objects: (transition at: 5) outcome: (transition at: 4) effects: #()
+	^ TesseraRecords chargeOfBinding: (transition at: 3) dependencies: (transition at: 9) size objects: (TesseraHomeEntries versionsOf: transition) outcome: (transition at: 4) effects: #()
 ]
 
 { #category : #'tests - receipts' }
@@ -602,7 +602,7 @@ TesseraHomeTest >> loggedBlocks [
 { #category : #helpers }
 TesseraHomeTest >> serialsOfLastTransition [
 	"The serials of the OIDs whose versions the log's last entry, a transition, records."
-	^ ((self lastTransition at: 5) collect: [ :each | TesseraOids serialOf: (TesseraObjectVersions oidOf: each) ]) asArray
+	^ (TesseraHomeEntries versionsOf: self lastTransition) collect: [ :each | TesseraOids serialOf: (TesseraObjectVersions oidOf: each) ]
 ]
 
 { #category : #'tests - allocation' }
@@ -654,7 +654,7 @@ TesseraHomeTest >> testAFurtherBlockComesBeforeATurnTheBlocksCannotSupply [
 		payload := TesseraTce decode: each payload.
 		payload first = 68 ifTrue: [ held add: payload ].
 		payload first = 64 ifTrue: [
-			(payload at: 5) do: [ :version | | serial |
+			(TesseraHomeEntries versionsOf: payload) do: [ :version | | serial |
 				serial := TesseraOids serialOf: (TesseraObjectVersions oidOf: version).
 				self assert: (held anySatisfy: [ :block | serial between: (block at: 4) and: (block at: 5) ]) ] ] ]
 ]
@@ -1200,15 +1200,14 @@ TesseraHomeTest >> testWhatADefaultActionSignalsIsTheTurns [
 
 { #category : #'tests - nesting' }
 TesseraHomeTest >> testABindingNestedToTheBoundIsAcceptedAndOneDeeperIsMalformed [
-	"§7.2 L2195, 'Too deep a value' (TESSERA v1.6's thirteenth draft): a request whose binding nests one level deeper than a value may is malformed and creates no request record, as a status lookup with it is; one nested to the bound (TesseraProfile valueNesting) commits, and a replica rebuilt from the log answers its retry."
-	| levels before over exact replica retry |
-	levels := TesseraProfile valueNesting - 2 // 2.
+	"§7.2 L2195, 'Too deep a value' (TESSERA v1.6's fourteenth draft): a request whose binding nests 4,096 levels by itself, one more than its records allow (§1.3 L578), is malformed and creates no request record, as a status lookup with it is; one of 4,095 commits, and a replica rebuilt from the log answers its retry."
+	| before over exact replica retry |
 	before := self entries.
-	over := TesseraAttempt key: (self keyOf: 't1' caller: caller session: session) binding: (self rawBindingOf: #sizeOf: nested: levels around: { 2. #[97] }) statement: statement attempt: 1.
+	over := TesseraAttempt key: (self keyOf: 't1' caller: caller session: session) binding: (self rawBindingOf: #sizeOf: nested: 2047 around: 7) statement: statement attempt: 1.
 	self assert: (self ask: home to: #submit: with: over) kind equals: #malformed.
 	self assert: (self ask: home to: #lookUp: with: over) kind equals: #malformed.
 	self assert: self entries = before description: 'no record of a malformed request'.
-	exact := TesseraAttempt key: (self keyOf: 't1' caller: caller session: session) binding: (self rawBindingOf: #sizeOf: nested: levels around: 7) statement: statement attempt: 1.
+	exact := TesseraAttempt key: (self keyOf: 't1' caller: caller session: session) binding: (self rawBindingOf: #sizeOf: nested: 2046 around: { 2. #[97] }) statement: statement attempt: 1.
 	self assert: (self ask: home to: #submit: with: exact) isCommitted.
 	replica := TesseraHome spawnWith: configuration log: log.
 	self ask: replica to: #recover.
@@ -1231,24 +1230,29 @@ TesseraHomeTest >> rawBindingOf: aSelector nested: anInteger around: aStructure 
 
 { #category : #'tests - nesting' }
 TesseraHomeTest >> testAResultNestedToTheBoundCommitsAndOneDeeperIsNotAdmitted [
-	"§7.2 L2195, §1.3 L578: a result one level deeper than a value may nest, far within the result bound, ends the attempt NotAdmitted(LimitExceeded(nesting)) with nothing recorded, and a strict query for it Unavailable; one nested to the bound commits, its receipt comes back from a rebuilt replica, and a query answers it."
-	| levels before over exact replica retry read |
-	levels := TesseraProfile valueNesting - 2 // 2.
+	"§7.2 L2195, §1.3 L578: a result of 4,096 levels, far within the result bound, ends the attempt NotAdmitted(LimitExceeded(nesting)) with nothing recorded, and a strict query for it Unavailable; one of 4,095 commits, its receipt comes back from a replica rebuilt from the log and from one that starts at a checkpoint, which holds the outcome, and a query answers it, its observation in the log. A result is a RES around nested tuples of two levels each."
+	| before over exact read checkpoint fromLog fromCheckpoint |
 	before := self entries.
-	over := self submit: #nest:around: with: { levels + 1. 7 } token: 't1'.
+	over := self submit: #nest:around: with: { 2047. 'a' } token: 't1'.
 	self assert: over isRefusedForNesting: #notAdmitted.
 	self assert: self entries = before description: 'nothing is recorded'.
-	self assert: (self lookUp: #nest:around: with: { levels + 1. 7 } token: 't1') kind equals: #unrecorded.
-	exact := self submit: #nest:around: with: { levels. 'a' } token: 't2'.
+	self assert: (self lookUp: #nest:around: with: { 2047. 'a' } token: 't1') kind equals: #unrecorded.
+	exact := self submit: #nest:around: with: { 2047. 7 } token: 't2'.
 	self assert: exact isCommitted.
 	self assert: exact outcome size < TesseraProfile resultBound.
-	replica := TesseraHome spawnWith: configuration log: log.
-	self ask: replica to: #recover.
-	retry := self ask: replica to: #submit: with: (self attempt: #nest:around: with: { levels. 'a' } token: 't2').
-	self assert: retry receipt equals: exact receipt.
-	read := self query: #nest:around: with: { levels. 'a' }.
+	read := self query: #nest:around: with: { 2047. 7 }.
 	self assert: read kind equals: #read.
-	self assert: (self query: #nest:around: with: { levels + 1. 7 }) isRefusedForNesting: #unavailable
+	self assert: (self query: #nest:around: with: { 2047. 'a' }) isRefusedForNesting: #unavailable.
+	checkpoint := self ask: home to: #checkpointBytes.
+	fromLog := TesseraHome spawnWith: configuration log: log.
+	self ask: fromLog to: #recover.
+	fromCheckpoint := TesseraHome spawnWith: configuration log: log.
+	self ask: fromCheckpoint to: #recoverFrom: with: checkpoint.
+	{ fromLog. fromCheckpoint } do: [ :replica | self assert: (self ask: replica to: #stateDigest) equals: (self ask: home to: #stateDigest) ].
+	{ fromLog. fromCheckpoint } do: [ :replica | | retry |
+		retry := self ask: replica to: #submit: with: (self attempt: #nest:around: with: { 2047. 7 } token: 't2').
+		self assert: retry receipt equals: exact receipt.
+		self assert: retry outcome equals: exact outcome ]
 ]
 
 { #category : #helpers }
@@ -1259,22 +1263,65 @@ TesseraHomeTest >> assert: aResponse isRefusedForNesting: aKind [
 
 { #category : #'tests - nesting' }
 TesseraHomeTest >> testAnInstructionAndAnObjectAreBoundedAsAResultIs [
-	"§1.3 L578: an instruction that a turn would enqueue and an object that it would write, one level too deep, end the attempt as a result does; at the bound they commit, and a replica rebuilt from the log has the same state. An instruction stands three levels deeper in JREG (edition 18 R8), an object version two in the transition."
-	| inAnInstruction inAField replica |
-	inAnInstruction := TesseraProfile valueNesting // 2.
-	inAField := TesseraProfile valueNesting - 2 // 2.
-	self assert: (self submit: #enqueue:around: with: { inAnInstruction. 'a' } token: 't1') isRefusedForNesting: #notAdmitted.
-	self assert: (self submit: #enqueue:around: with: { inAnInstruction. 7 } token: 't2') isCommitted.
-	self assert: (self submit: #keepLiterals:around: with: { inAField. 'a' } token: 't3') isRefusedForNesting: #notAdmitted.
-	self assert: (self submit: #keepLiterals:around: with: { inAField. 7 } token: 't4') isCommitted.
-	replica := TesseraHome spawnWith: configuration log: log.
-	self assert: (self ask: replica to: #recover) equals: (self ask: home to: #revision).
-	self assert: (self ask: replica to: #stateDigest) equals: (self ask: home to: #stateDigest)
+	"§7.2 L2195, §1.3 L578: an instruction of 4,094 levels that a turn would enqueue, and an object version of 4,097 that it would write, end the attempt as a result does; an instruction of 4,093, which JREG holds three levels down, and an object version of 4,096 commit. The journal's registration of the instruction is encoded within the bound, a snapshot answers the object, and a replica rebuilt from the log or from a checkpoint has the same state."
+	| item checkpoint fromLog fromCheckpoint snapshot |
+	self assert: (self submit: #enqueue:around: with: { 2047. 7 } token: 't1') isRefusedForNesting: #notAdmitted.
+	self assert: (self submit: #enqueue:around: with: { 2046. 'a' } token: 't2') isCommitted.
+	item := TesseraTce decode: (self ask: home to: #outboxItems) first last.
+	self assert: (TesseraTce encode: (TesseraRecords journalRegistrationOf: { item })) notEmpty.
+	self assert: (self submit: #keepLiterals:around: with: { 2047. 'a' } token: 't3') isRefusedForNesting: #notAdmitted.
+	self assert: (self submit: #keepLiterals:around: with: { 2047. 7 } token: 't4') isCommitted.
+	snapshot := self query: TesseraRecords snapshotSelector with: #().
+	self assert: snapshot kind equals: #read.
+	self assert: ((TesseraRecords checkSnapshot: (TesseraTce decode: snapshot value)) at: 5) notEmpty.
+	checkpoint := self ask: home to: #checkpointBytes.
+	fromLog := TesseraHome spawnWith: configuration log: log.
+	self assert: (self ask: fromLog to: #recover) equals: (self ask: home to: #revision).
+	fromCheckpoint := TesseraHome spawnWith: configuration log: log.
+	self assert: (self ask: fromCheckpoint to: #recoverFrom: with: checkpoint) equals: (self ask: home to: #revision).
+	{ fromLog. fromCheckpoint } do: [ :replica | self assert: (self ask: replica to: #stateDigest) equals: (self ask: home to: #stateDigest) ]
+]
+
+{ #category : #'tests - nesting' }
+TesseraHomeTest >> testAQueryNestsAsDeepAsItsOwnEncodingMay [
+	"§1.3 L578: no record holds a query, so it nests 4,096 levels; one level more is malformed."
+	| exact |
+	exact := TesseraTce encode: { 12. TesseraValues structureOf: rootRef. TesseraRecords sendOperation: #sizeOf:. { (1 to: 2047) inject: 7 into: [ :inner :i | { 5. { inner } } ] }. #() asArray }.
+	self assert: (self ask: home to: #query: with: exact) value equals: 1.
+	self assert: (exact copyFrom: exact size - 1 to: exact size) = #[7 16r80] description: 'the 7 inmost, then no declared dependency'.
+	self assert: (self ask: home to: #query: with: (exact copyFrom: 1 to: exact size - 2) , (TesseraTce encode: { 2. #[97] }) , #[16r80]) kind equals: #malformed
+]
+
+{ #category : #'tests - records' }
+TesseraHomeTest >> testWhatWasWrittenBeforeVersion7IsRead [
+	"A log and a checkpoint written before version 7 of the profile hold object versions, observations and outcomes as structures where they hold canonical bytes since (TesseraHomeEntries recordOf:): a replica of today rebuilds the same state from either."
+	| older fromLog checkpoint content fromCheckpoint |
+	self submit: #stock:count: with: { 'widget'. 5 } token: 't1'.
+	self submit: #ship:of: with: { 1. 'widget' } token: 't2'.
+	self query: #countOf: with: { 'widget' }.
+	older := (Actor spawn: TesseraLocalLog with: (ActorSpec build: [ :spec | spec name: 'tessera older log'; arguments: 'group-1' utf8Encoded ])) reference.
+	self assert: (self ask: older to: #beginTerm) equals: (self ask: log to: #entriesFrom: with: 1) last term.
+	(self ask: log to: #entriesFrom: with: 1) do: [ :each | | entry |
+		entry := TesseraTce decode: each payload.
+		entry first = 64 ifTrue: [ entry at: 5 put: (TesseraHomeEntries versionsOf: entry) ].
+		entry first = 65 ifTrue: [ entry at: 4 put: (TesseraHomeEntries versionsOf: entry) ].
+		entry first = 66 ifTrue: [ entry at: 2 put: (TesseraHomeEntries recordOf: (entry at: 2)) ].
+		(older request: #propose:home:payload: withArguments: { each type. each home. TesseraTce encode: entry } asReadOnlyCopy) observation value ].
+	fromLog := TesseraHome spawnWith: configuration log: older.
+	self assert: (self ask: fromLog to: #recover) equals: (self ask: home to: #revision).
+	checkpoint := self ask: home to: #checkpointBytes.
+	content := TesseraTce decode: checkpoint.
+	content at: 11 put: ((content at: 11) collect: [ :each | { each first. each at: 2. TesseraHomeEntries recordOf: (each at: 3). each at: 4. each at: 5 } ]).
+	fromCheckpoint := TesseraHome spawnWith: configuration log: log.
+	self assert: (self ask: fromCheckpoint to: #recoverFrom: with: (TesseraTce encode: content)) equals: (self ask: home to: #revision).
+	{ fromLog. fromCheckpoint } do: [ :replica |
+		self assert: (self ask: replica to: #stateDigest) equals: (self ask: home to: #stateDigest).
+		self assert: (self ask: replica to: #checkpointBytes) equals: checkpoint ]
 ]
 
 { #category : #'tests - nesting' }
 TesseraHomeTest >> testAnArrayThatHoldsItselfEndsTheAttemptAlone [
-	"An Array that holds itself nests without end. As a turn's result, as a query's, and as an instruction it passes the bound; until the thirteenth draft's slice the home encoded it for ever, after the turn's work bound had ended, and answered nobody again. The home serves the next request."
+	"An Array that holds itself nests without end. As a turn's result, as a query's, and as an instruction it passes the bound; until TESSERA v1.6's thirteenth draft the home encoded it for ever, after the turn's work bound had ended, and answered nobody again. The home serves the next request."
 	self assert: (self submit: #arrayThatHoldsItself with: #() token: 't1') isRefusedForNesting: #notAdmitted.
 	self assert: (self query: #arrayThatHoldsItself with: #()) isRefusedForNesting: #unavailable.
 	self assert: (self submit: #enqueueAnArrayThatHoldsItself with: #() token: 't2') isRefusedForNesting: #notAdmitted.
@@ -1283,7 +1330,7 @@ TesseraHomeTest >> testAnArrayThatHoldsItselfEndsTheAttemptAlone [
 
 { #category : #'tests - nesting' }
 TesseraHomeTest >> testAnIntegerBeyondTheEncodingEndsTheAttempt [
-	"§1.3 L578 names one bound for both bounds of the encoding (finding 39): a result of 2^4096 passes it, 2^4095 commits."
+	"§1.3 L578 has one name for both bounds of the encoding: a result of 2^4096 passes it, 2^4095 commits."
 	self assert: (self submit: #twoToThe: with: { 4096 } token: 't1') isRefusedForNesting: #notAdmitted.
 	self assert: (self submit: #twoToThe: with: { 4095 } token: 't2') value equals: (1 bitShift: 4095)
 ]

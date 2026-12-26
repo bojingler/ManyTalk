@@ -69,14 +69,14 @@ TesseraValues class >> stringOf: aStructure [
 
 { #category : #encoding }
 TesseraValues class >> structureOf: aValue [
-	"The R2 structure of aValue, which records will hold and which takes no more bytes than a transition may (TesseraProfile transitionBound), the most that any of them holds."
+	"The R2 structure of aValue, which takes no more bytes than a transition may (TesseraProfile transitionBound), the most that any record holds."
 	^ self structureOf: aValue within: (TesseraByteBudget of: TesseraProfile transitionBound)
 ]
 
 { #category : #encoding }
 TesseraValues class >> structureOf: aValue within: aBudget [
-	"The R2 structure of aValue, which records will hold (TesseraTce heldDepth), its bytes counted in aBudget."
-	^ self structureOf: aValue depth: TesseraTce heldDepth within: aBudget
+	"The R2 structure of aValue, its bytes counted in aBudget. It nests within R1's bound by itself; what will hold it bounds the rest as it is encoded (TesseraTce encode:under:)."
+	^ self structureOf: aValue depth: 1 within: aBudget
 ]
 
 { #category : #encoding }

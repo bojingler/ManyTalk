@@ -40,7 +40,7 @@ TesseraJoinedQueryTest >> nextOidOf: aHome [
 	"The OID aHome's leader gives out next: the one after the highest serial its latest completion records, which published objects (TesseraAwaitingTest lastSerialOf:); its next publication's root takes it."
 	| transition highest |
 	transition := ((self ask: #committedLog) select: [ :each | each home = aHome and: [ each type = #mutationCompletion ] ]) last.
-	highest := (((TesseraTce decode: transition payload) at: 5) asArray collect: [ :each | TesseraOids serialOf: (TesseraObjectVersions oidOf: each) ]) inject: 0 into: [ :max :each | max max: each ].
+	highest := ((TesseraHomeEntries versionsOf: (TesseraTce decode: transition payload)) collect: [ :each | TesseraOids serialOf: (TesseraObjectVersions oidOf: each) ]) inject: 0 into: [ :max :each | max max: each ].
 	^ TesseraOids oidOfHome: aHome serial: highest + 1
 ]
 

@@ -11,10 +11,11 @@ hood slice, and the decisions T1 onward. What comes next is [ROADMAP.md](ROADMAP
 
 ## Since the slice 6o
 
-### TESSERA v1.6's thirteenth draft (2026-12-26)
+### TESSERA v1.6's thirteenth and fourteenth draft (2026-12-26)
 
-The draft answers the two findings of the review before the merge, with edition 18 of the reproducibility part and
-`P0-default-24` ([ADR-T01](../docs/adr/ADR-T01-tessera-remote-objects.md), 'TESSERA v1.6, its thirteenth draft').
+The thirteenth draft answers the two findings of the review before the merge, with edition 18 of the reproducibility
+part and `P0-default-24`; the fourteenth answers the three that taking it in had brought (38 to 40), in the text alone
+([ADR-T01](../docs/adr/ADR-T01-tessera-remote-objects.md), 'TESSERA v1.6, its thirteenth draft').
 The port's profile is at **version 7**, with its edition MT-4 ([docs/profile.md](docs/profile.md),
 [docs/edition.md](docs/edition.md)). A machine under version 6 and one under version 7 open no channel.
 
@@ -25,8 +26,12 @@ The port's profile is at **version 7**, with its edition MT-4 ([docs/profile.md]
   request. It is so since the first version. The home counts now while it encodes, and the attempt ends by the bound
   that the value passes.
 - **What nests too deep is `NotAdmitted(LimitExceeded(nesting))`**, a query `Unavailable`, and nothing is recorded: a
-  result, an instruction or an object nested more than 4,064 levels, or an Integer of 2^4096 or more. The caller got an
-  internal error before, or, for such an Integer, a recorded rejection. A binding nested deeper is malformed.
+  result nested more than 4,095 levels, an instruction more than 4,093, an object more than 4,096, or an Integer of
+  2^4096 or more. The caller got an internal error before, or, for such an Integer, a recorded rejection. A binding of
+  more than 4,095 levels is malformed.
+- **What nests as deep as it may can be recorded.** An object version, a logged observation and a completion's outcome
+  stand as canonical bytes in a home's log, in its checkpoints and in the snapshot of a copy, where they stood as
+  structures and took some of the 4,096 levels for the records around them. Logs and checkpoints written before are read.
 - **Edition 18's four new vectors** are reproduced by the port, by the checker and by the second peer, which both
   refused more than R1 allows. The two-peer run has a new case, an opening nested too deep.
 
