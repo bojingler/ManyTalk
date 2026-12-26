@@ -184,6 +184,45 @@ FootprintDescriptorTest >> testNobodyIsToldBecauseARegistrationEnds [
 		self assert: { 0. 0. 0 } equals: given asArray ]
 ]
 
+{ #category : #asking }
+FootprintDescriptorTest class >> askAllIn: aStorage [
+	"Ask the descriptors in every cell of aStorage but the first for their targets until the first is set, and
+	answer how often there was something else than nil or an OwnershipError."
+	| var given |
+	given := 0.
+	[ (aStorage at: 1) isNil ] whileTrue: [
+		2 to: aStorage size do: [ :i |
+			| descriptor answer |
+			descriptor := aStorage at: i.
+			answer := descriptor isNil ifFalse: [ self told: [ descriptor target ] ].
+			(answer isNil or: [ answer == #refused ]) ifFalse: [ given := given + 1 ] ] ].
+	^ given
+]
+
+{ #category : #tests }
+FootprintDescriptorTest >> testNobodyIsToldBecauseAManagerEnds [
+	"§4.11.2, §4.14.4: two children have a loan of one shared storage and ask for others, whose managers have
+	ended. While a collection retires them, and after it, the children are refused, or told that there is
+	nothing. There are 300 rounds with one collection each, and fewer where others come between."
+	| lent cells given |
+	lent := (SharedStorage managedSize: 1 initial: 0) footprint.
+	cells := SharedStorage size: 33 initial: nil.
+	given := TaskScope run: [ :scope |
+		| children most |
+		children := (1 to: 2) collect: [ :each |
+			scope fork: [ FootprintDescriptorTest askAllIn: cells ] under: (BorrowRequest readOnly: lent) ].
+		most := (RuntimeDiagnostics collections at: 1) + 300.
+		[ [ (RuntimeDiagnostics collections at: 1) < most ] whileTrue: [
+			| managers |
+			managers := (2 to: cells size) collect: [ :i |
+				Task execute: [ cells at: i put: (SharedStorage managedSize: 1 initial: 7) footprint ] ].
+			managers do: [ :each | each awaitOutcome ].
+			RuntimeDiagnostics collectGarbage ] ]
+			ensure: [ cells at: 1 put: #end ].
+		children collect: [ :each | each value ] ].
+	self assert: { 0. 0 } equals: given asArray
+]
+
 { #category : #tests }
 FootprintDescriptorTest >> testEveryKindCrossesAndStaysItself [
 	"§7.5: a descriptor of any kind may cross. It comes back as the same object, valid, and with its first
