@@ -81,6 +81,11 @@ awaits = ""          # stages 9 and 10 only: what the row waits for
 several conditions applies only where all of them are met, so such a row waits at stage 9 as soon as one
 of them is left out.
 
+Every name in a mark is one of §34.3's own tables of features, paths and variants. `tools/spec_matrix.py`
+refuses a mark with any other name, an empty variant or a condition too many, and a test that does not
+begin with `- **B**`, `- **F** (…)` or `- **I** (…)`, with the line and what is wrong. One name is shorter
+in the marks than in the table, and the tool knows it: "cancellation of a scope child".
+
 `id`, `group`, `text`, `source`, `class` and `applies_to` belong to the specification and are written
 only by the generator. `stage` and `awaits` are assigned by hand ("Stages" below). `tests` is
 written by `conformance_sync.py` from the corpus pragmas. `status` moves `missing → planned` through

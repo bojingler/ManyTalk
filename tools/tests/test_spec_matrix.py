@@ -75,6 +75,13 @@ def section(flag=("F-34.3-191", "F-34.3-127"), left_out=(("replay", 1),),
 SECTION_34_3 = [
     "### 34.3 Required interaction tests", "",
     "- a bullet of the explanations before the first group is no test;", "",
+    "| Feature | Status | Defined in |", "|---|---|---|", "| Replay | Optional capability | §32 |",
+    "| Condition waits | Optional capability | §16.9 |", "| Finalizers | Optional capability | §28.4 |", "",
+    "| Path | Used by an implementation that | Events its tests force | Defined in |", "|---|---|---|---|",
+    "| Internal retry | discards an attempt | a retry | §16.5 |", "| Collection timing | reclaims | a collection | §29 |",
+    "", "| Path | Variant | Used by an implementation that | Choice left by |", "|---|---|---|---|",
+    "| Internal retry | Kept waiting attempt | keeps an attempt | §4.14.2 |",
+    "| Collection timing | Actor collection | collects actors | §4.12.4 |", "",
     f"#### {spec_matrix.FIRST_GROUP}", "",
     "- **B** a test of the first group;", "",
     "#### Actors", "",
@@ -101,18 +108,82 @@ class ExtractionTests(unittest.TestCase):
         self.assertEqual([r.group for r in rows], [spec_matrix.FIRST_GROUP, "Actors", "Actors", "Actors"])
         self.assertEqual(rows[2].text, "an F test, with a (parenthesis) of its own")
 
-    def test_a_bullet_without_its_mark_is_an_error(self):
-        for bullet in ("- an unmarked bullet;", "- **F** an F test without its feature;",
-                       "- **I** an I test without its path;", "- **B** (replay) a B test with a bracket;",
-                       "- **F** (condition waits; ) an empty condition;", "- **F** (replay; replay) one twice;",
-                       "- **I** (condition waits; internal retry) the path is not first;",
-                       "- **I** (condition waits) an I test without a path;",
-                       "- **I** (internal retry; collection timing) two paths;",
-                       "- **F** (collection timing) an F test with a path;"):
-            lines = [bullet if line.startswith("- **B**") else line for line in SECTION_34_3]
-            with self.subTest(bullet=bullet), contextlib.redirect_stderr(io.StringIO()):
-                with self.assertRaises((SystemExit, ValueError)):
-                    spec_matrix.foundation_34_3(lines)
+    def refusal(self, bullet: str) -> str:
+        """What the tool says of §34.3 with ``bullet`` in place of the test of the first group."""
+        lines = [bullet if line.startswith("- **B**") else line for line in SECTION_34_3]
+        with self.assertRaises(SystemExit) as refused:
+            spec_matrix.foundation_34_3(lines)
+        said = str(refused.exception)
+        at = lines.index(bullet) + 1
+        self.assertTrue(said.startswith(f"spec_matrix: spec/foundation_specification.md:{at}: "), said)
+        self.assertTrue(said.endswith(bullet.strip()[:80]), said)
+        return said
+
+    def test_a_wrong_mark_is_refused_with_its_line_and_what_is_wrong(self):
+        for bullet, wrong in (
+                ("- an unmarked bullet;", "a bullet of §34.3 without a class mark"),
+                ("- **F** an F test without its feature;", "an F test names its feature after its mark"),
+                ("- **I** an I test without its path;", "an I test names its path after its mark"),
+                ("- **B** (replay) a B test with a bracket;", "a B test names no path or feature, but (replay)"),
+                # The names of the features stand in the section's own table.
+                ("- **F** (conditon waits) a misspelt feature;", "'conditon waits' is no feature in the table"),
+                ("- **F** (condition waits, finalizers) a comma;",
+                 "'condition waits, finalizers' is no feature in the table of §34.3; semicolons separate"),
+                ("- **I** (internal retry; finaliser) the second is misspelt;", "'finaliser' is no feature"),
+                ("- **F** (Condition waits) a capital;", "'Condition waits' is no feature"),
+                # So do the paths and their variants.
+                ("- **I** (internal retires) a misspelt path;", "'internal retires' is none in the table"),
+                ("- **I** (internal retry:) no variant;", "an empty variant of the path 'internal retry'"),
+                ("- **I** (internal retry: ; replay) no variant;", "an empty variant of the path 'internal retry'"),
+                ("- **I** (internal retry: actor collection) another path's variant;",
+                 "'actor collection' is no variant of the path 'internal retry'"),
+                ("- **I** (condition waits) an I test without a path;", "names its path first, and 'condition waits'"),
+                ("- **I** (condition waits; internal retry) the path is not first;", "names its path first"),
+                ("- **I** (internal retry; collection timing) two paths;", "'collection timing' is condition 2"),
+                ("- **F** (collection timing) an F test with a path;", "an F test names no path, but 'collection"),
+                ("- **F** (condition waits; ) an empty condition;", "an empty condition in the mark"),
+                ("- **F** (; replay) an empty condition;", "an empty condition in the mark"),
+                ("- **F** (replay; replay) one twice;", "a condition stands twice")):
+            with self.subTest(bullet=bullet):
+                self.assertIn(wrong, self.refusal(bullet))
+
+    def test_a_test_that_is_no_bullet_of_the_right_form_is_refused(self):
+        # Skipped, it would be a required test that nobody misses.
+        for bullet in ("* **B** a star;", "+ **B** a plus;", "• **B** a typographic bullet;", "– **B** a dash;",
+                       "-  **B** two spaces;", "-**B** no space;", "  - **B** an indented one;", "1. **B** a number;",
+                       "**B** no bullet;", "- **B** "):
+            with self.subTest(bullet=bullet):
+                self.assertIn("a test of §34.3 that does not begin with", self.refusal(bullet))
+        for bullet in ("* a star without a mark;", "- **b** a small letter;", "- **C** no class;",
+                       "- **B**no space after the mark;"):
+            with self.subTest(bullet=bullet):
+                self.assertIn("without a class mark", self.refusal(bullet))
+        # What is no list item, and a numbered item without a mark, is text between the tests.
+        for line in ("**Before:** a paragraph.", "1. a behaviour that a test lists;", "*A* sentence.", "**Bold** words."):
+            lines = SECTION_34_3[:-4] + [line] + SECTION_34_3[-4:]
+            with self.subTest(line=line):
+                self.assertEqual(len(spec_matrix.foundation_34_3(lines)), 4)
+
+    def test_the_tables_that_name_what_a_mark_may_name_are_required(self):
+        for header in ("| Feature |", "| Path | Used by", "| Path | Variant |"):
+            lines = [line for line in SECTION_34_3 if not line.startswith(header)]
+            with self.subTest(header=header), self.assertRaises(SystemExit) as refused:
+                spec_matrix.foundation_34_3(lines)
+            self.assertIn("§34.3 has no table", str(refused.exception))
+
+    def test_the_repositorys_tables(self):
+        lines = spec_matrix.read_lines(spec_matrix.FOUNDATION)
+        features, paths, variants = spec_matrix.named_in_34_3(spec_matrix.section(
+            lines, r"^#+ 34\.3 ", r"^#+ 34\.4 ")[1])
+        self.assertIn("condition waits", features)
+        self.assertEqual(paths, {"internal retry", "provisional execution", "Level 0", "inlining and helping",
+                                 "collection timing", "resource-failure injection"})
+        self.assertIn(("collection timing", "actor collection"), variants)
+        self.assertEqual({path for path, _ in variants} - paths, set())
+        # A short name of a mark stands for a feature of the table, and is none itself.
+        for short, name in spec_matrix.SHORT_FEATURES.items():
+            self.assertIn(name, features)
+            self.assertNotIn(short, features)
 
     def test_a_reworded_bullet_keeps_its_identifier(self):
         existing = matrixlib.load_entries(REPO / "conformance" / "matrix.toml")

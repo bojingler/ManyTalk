@@ -32,7 +32,9 @@ Usage:
 A §34.3 bullet's mark gives the row's ``class`` (B, I or F) and what the brackets after it name
 (``applies_to``: the path of an I test, the feature of an F test). A mark may name several
 conditions, separated by semicolons. Such a test applies only where all of them are met, so that a
-row with a condition that ManyTalk leaves out waits for it at stage 9 (``check_conditions``).
+row with a condition that ManyTalk leaves out waits for it at stage 9 (``check_conditions``). Every
+name in a mark is one of §34.3's own tables of features, paths and variants. A mark that names anything
+else, and a bullet that is no marked test, ends the tool with the line and what is wrong.
 
 The ``tests`` fields are filled by ``tools/conformance_sync.py`` and the ``passing``/``failing``
 statuses by ``tools/conformance_results.py``; all three share the model and renderers in
@@ -291,16 +293,77 @@ def rel(path: Path, line_no: int) -> str:
 # before the first group ("Test classes") carry no mark and are no tests.
 MARKED_RE = re.compile(r"^- \*\*([BFI])\*\*(?: \(([^)]*)\))? (.+)$")
 FIRST_GROUP = "General combinations"
-# The implementation paths of §34.3: an I test names one, first in its brackets, alone or with a variant.
-PATHS = ("internal retry", "provisional execution", "Level 0", "inlining and helping", "collection timing",
-         "resource-failure injection")
+# What a mark may name stands in three tables of §34.3, which ``named_in_34_3`` reads: the features, the
+# implementation paths and the variants of a path. A mark writes a name as its table does, but for a small
+# first letter; the one shorter name is this.
+SHORT_FEATURES = {"cancellation of a scope child": "cancellation capability for one child of a task scope"}
+# A list item, whatever begins it, and a line that opens like a test without being "- **B** …".
+BULLET_RE = re.compile(r"^\s*[-*+•–—]\s")
+LOOKS_MARKED_RE = re.compile(r"^\s*(?:[-*+•–—]|\d+[.)])?\s*\*\*[BFI]\*\*(?!\w)")
+
+
+def table_cells(body: list[str], header: str, columns: int) -> list[tuple[str, ...]]:
+    """The first ``columns`` cells of each row of the table in ``body`` whose header line begins with
+    ``header``, each with a small first letter, as a mark writes it (but "Level 0")."""
+    at = next((i for i, line in enumerate(body) if line.startswith(header)), None)
+    if at is None:
+        sys.exit(f"spec_matrix: §34.3 has no table {header!r}, which says what a mark may name")
+    rows = []
+    for line in body[at + 2:]:
+        if not line.startswith("|"):
+            break
+        cells = [cell.strip() for cell in line.strip().strip("|").split("|")][:columns]
+        rows.append(tuple(c if c == "Level 0" else c[:1].lower() + c[1:] for c in cells))
+    return rows
+
+
+def named_in_34_3(body: list[str]) -> tuple[set[str], set[str], set[tuple[str, str]]]:
+    """What a mark of §34.3 may name: the features, the paths, and the variants with their paths."""
+    features = {name for name, in table_cells(body, "| Feature | Status |", 1)}
+    paths = {name for name, in table_cells(body, "| Path | Used by ", 1)}
+    variants = {(path, variant) for path, variant in table_cells(body, "| Path | Variant |", 2)}
+    return features, paths, variants
+
+
+def wrong_mark(class_: str, applies_to: str, features: set[str], paths: set[str],
+               variants: set[tuple[str, str]]) -> str | None:
+    """What is wrong with the brackets of a mark, or ``None``. A B test has none. An I test names one path
+    first, alone or with one of its variants, and after it features; an F test names features alone."""
+    if class_ == "B":
+        return f"a B test names no path or feature, but ({applies_to})" if applies_to else None
+    if not applies_to:
+        return f"an {class_} test names its {'path' if class_ == 'I' else 'feature'} after its mark"
+    named = conditions(applies_to)
+    if not all(named):
+        return "an empty condition in the mark"
+    if len(set(named)) != len(named):
+        return "a condition stands twice in the mark"
+    for at, name in enumerate(named):
+        path, colon, variant = (part.strip() for part in name.partition(":"))
+        if path in paths:
+            if class_ == "F":
+                return f"an F test names no path, but {path!r}"
+            if at:
+                return f"an I test names one path, first in its mark, but {path!r} is condition {at + 1}"
+            if colon and not variant:
+                return f"an empty variant of the path {path!r}"
+            if colon and (path, variant) not in variants:
+                return f"{variant!r} is no variant of the path {path!r} in the table of §34.3"
+        elif class_ == "I" and not at:
+            return f"an I test names its path first, and {name!r} is none in the table of §34.3"
+        elif SHORT_FEATURES.get(name, name) not in features:
+            hint = "; semicolons separate several conditions" if "," in name else ""
+            return f"{name!r} is no feature in the table of §34.3{hint}"
+    return None
 
 
 def foundation_34_3(lines: list[str]) -> list[Requirement]:
-    """The marked bullets of §34.3 from the group ``FIRST_GROUP`` on. A bullet there without a
-    mark, or an `I` or `F` that names no path or feature, is an error of the document: skipping it
-    would lose a required test silently."""
+    """The marked bullets of §34.3 from the group ``FIRST_GROUP`` on. A bullet there without a mark, one
+    that does not begin with ``- ``, and a mark that names something the tables of the section do not have
+    are errors of the document: skipping the bullet would lose a required test silently, and a misspelt
+    name would stand for a condition that nothing meets."""
     start, body = section(lines, r"^#+ 34\.3 ", r"^#+ 34\.4 ")
+    names = named_in_34_3(body)
     reqs: list[Requirement] = []
     group, in_code, n = None, False, 0
     for off, line in enumerate(body):
@@ -315,23 +378,18 @@ def foundation_34_3(lines: list[str]) -> list[Requirement]:
             if group is not None or title == FIRST_GROUP:
                 group = title
             continue
-        if group is None or not re.match(r"^\s*- ", line):
+        if group is None or not (BULLET_RE.match(line) or LOOKS_MARKED_RE.match(line)):
             continue
         where = rel(FOUNDATION, start + off + 1)
         marked = MARKED_RE.match(line)
         if marked is None:
-            sys.exit(f"spec_matrix: {where}: a bullet of §34.3 without a class mark: {line.strip()[:80]}")
+            wrong = ("a test of §34.3 that does not begin with '- **B**', '- **F** (…)' or '- **I** (…)' and a space"
+                     if LOOKS_MARKED_RE.match(line) else "a bullet of §34.3 without a class mark")
+            sys.exit(f"spec_matrix: {where}: {wrong}: {line.strip()[:80]}")
         class_, applies_to, text = marked.group(1), marked.group(2) or "", marked.group(3)
-        if bool(applies_to) == (class_ == "B"):
-            sys.exit(f"spec_matrix: {where}: a {class_} test {'names' if applies_to else 'names no'} "
-                     f"path or feature after its mark")
-        named = conditions(applies_to)
-        if not all(named) or len(set(named)) != len(named):
-            sys.exit(f"spec_matrix: {where}: an empty or a repeated condition in the mark ({applies_to})")
-        paths = [i for i, name in enumerate(named) if name.partition(":")[0] in PATHS]
-        if paths != ([0] if class_ == "I" else []):
-            sys.exit(f"spec_matrix: {where}: an I test names one path, first in its mark, and no other test "
-                     f"names one: {class_} ({applies_to})")
+        wrong = wrong_mark(class_, applies_to, *names)
+        if wrong:
+            sys.exit(f"spec_matrix: {where}: {wrong}: {line.strip()[:80]}")
         n += 1
         reqs.append(Requirement(f"F-34.3-{n:03d}", group, clean(text), where,
                                 class_=class_, applies_to=applies_to))
