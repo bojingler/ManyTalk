@@ -214,8 +214,8 @@ class Stage8GateScriptTests(unittest.TestCase):
             with self.subTest(step=name):
                 self.assertTrue(re.match(r"^[0-9]+$", limit) or limit.startswith("$(("), f"{name}: {limit}")
         # The stage-7 gate inside holds the stage-6 gate's limit and its own (the release gate's
-        # 3600 + 12·N and 3600 + 18·N).
-        self.assertIn("run_step stage7-gate $((7200 + 30 * seeds)) scripts/stage7-gate.sh", script_text())
+        # 3600 + 24·N and 3600 + 32·N, rounded up).
+        self.assertIn("run_step stage7-gate $((7200 + 60 * seeds)) scripts/stage7-gate.sh", script_text())
 
     def test_the_script_parses(self):
         result = subprocess.run([BASH, "-n", str(SCRIPT)], capture_output=True, text=True)

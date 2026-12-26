@@ -945,6 +945,10 @@ In 0.9.3 and before too:
 - **A value under construction that its owner completes while a transaction of another process already holds
   a reference to it** is read as completed there, whatever that transaction read before (§3.4.1, §16.3).
   Pass a value on only when it is complete; one made by its class's constructor always is.
+- **A shared region stays until the program ends**, also when nothing refers to it any more, and so does a
+  record of every `footprint` a shared storage was asked for (§4.13, §4.14.1): a few hundred bytes each. A
+  server that makes one for every request grows by that. Make it once and use it again. Shared storages
+  themselves and the regions of a process or an actor go when they are done with.
 - 0.9.1's, 0.9.0's and 0.8.2's limits below that still hold. 0.9.3's others are lifted.
 
 

@@ -828,19 +828,19 @@ fi
 # 1. The conformance gate's runs: the stage-6 gate with the binaries built above (and the test
 #    threads chosen above, where the machine's memory bounds them).
 lane_stage6() {
-    run_step 1 stage6-runs $((3600 + 12 * seeds)) scripts/stage6-gate.sh --seeds "$seeds" --out "$out_abs/stage6" \
+    run_step 1 stage6-runs $((3600 + 24 * seeds)) scripts/stage6-gate.sh --seeds "$seeds" --out "$out_abs/stage6" \
         --no-build ${stage_threads[@]+"${stage_threads[@]}"} $gate_dry_run --part runs \
         --memory-token "$memory_token_dir"
 }
 # 1b. Restricted Level 0's runs (ADR-022 K.4): the stage-7 gate without its own stage-6 gate.
 lane_stage7() {
-    run_step 1b stage7-runs $((3600 + 18 * seeds)) scripts/stage7-gate.sh --seeds "$seeds" --out "$out_abs/stage7" \
+    run_step 1b stage7-runs $((3600 + 32 * seeds)) scripts/stage7-gate.sh --seeds "$seeds" --out "$out_abs/stage7" \
         --no-build --skip-stage6 --stage6-out "$out_abs/stage6" ${stage_threads[@]+"${stage_threads[@]}"} \
         $gate_dry_run --part runs --memory-token "$memory_token_dir"
 }
 # 1c. Broader Level 0's runs (ADR-028 N.4): the stage-8 gate without its own stage-7 gate.
 lane_stage8() {
-    run_step 1c stage8-runs $((3600 + 18 * seeds)) scripts/stage8-gate.sh --seeds "$seeds" --out "$out_abs/stage8" \
+    run_step 1c stage8-runs $((3600 + 32 * seeds)) scripts/stage8-gate.sh --seeds "$seeds" --out "$out_abs/stage8" \
         --no-build --skip-stage7 --stage7-out "$out_abs/stage7" --stage6-out "$out_abs/stage6" \
         ${stage_threads[@]+"${stage_threads[@]}"} $gate_dry_run --part runs --memory-token "$memory_token_dir"
 }

@@ -192,12 +192,12 @@ class ReleaseGateScriptTests(unittest.TestCase):
             ("0", "build-verify"): (3600, "cargo build --release --features barrier-verify,heap-verify,frozen-verify "
                                           "-p manytalk --target-dir target/barrier-verify"),
             ("0", "image"): (600, f"./target/release/manytalk build corpus -o {image}"),
-            ("1", "stage6-runs"): (3600 + 12 * 7, f"scripts/stage6-gate.sh --seeds 7 --out {out}/stage6 --no-build"
+            ("1", "stage6-runs"): (3600 + 24 * 7, f"scripts/stage6-gate.sh --seeds 7 --out {out}/stage6 --no-build"
                                                   f"{threads} --dry-run --part runs --memory-token {token}"),
-            ("1b", "stage7-runs"): (3600 + 18 * 7, f"scripts/stage7-gate.sh --seeds 7 --out {out}/stage7 --no-build "
+            ("1b", "stage7-runs"): (3600 + 32 * 7, f"scripts/stage7-gate.sh --seeds 7 --out {out}/stage7 --no-build "
                                                    f"--skip-stage6 --stage6-out {out}/stage6{threads} --dry-run "
                                                    f"--part runs --memory-token {token}"),
-            ("1c", "stage8-runs"): (3600 + 18 * 7, f"scripts/stage8-gate.sh --seeds 7 --out {out}/stage8 --no-build "
+            ("1c", "stage8-runs"): (3600 + 32 * 7, f"scripts/stage8-gate.sh --seeds 7 --out {out}/stage8 --no-build "
                                                    f"--skip-stage7 --stage7-out {out}/stage7 --stage6-out {out}/stage6"
                                                    f"{threads} --dry-run --part runs --memory-token {token}"),
             ("1", "stage6-judge"): (600, f"scripts/stage6-gate.sh --seeds 7 --out {out}/stage6 --no-build"

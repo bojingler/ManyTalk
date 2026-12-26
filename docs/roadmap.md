@@ -266,6 +266,13 @@ Each is recorded in the documents for the stream that next works there:
   primitives too and has to be timed.
 - **A child's default lease beneath a quota under `--low-latency`** (0.9.3's known limit; ADR-018
   C.6): the local route doesn't look at the quota.
+- **Shared regions and the footprints of shared storages never retire** (ADR-019's notes of
+  WS-A9.4; 0.10.0's known limit): a region keeps its record, its tag and its control, a footprint
+  of a storage its record, for the session. In 0.10.0's gate, whose tests make many, the simple
+  tests of the soak's second half took three times as long: every batch that retires a region
+  walks all footprint records (`AuthorityTables::retire`). A collection that finds no control and
+  no descriptor could retire both, as it reclaims a shared storage; an index of the footprints by
+  region would end the walk.
 - **What `--level0` runs ahead of a pending error** (0.9.3's known limit; §2.6): an allocation that
   cannot succeed, and a loop without a barrier.
 - **A lease returned inside a nested selection** (RV-RG): the end of the inner `select:during:`
