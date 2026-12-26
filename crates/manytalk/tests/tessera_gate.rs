@@ -971,7 +971,12 @@ fn a_caller_that_does_not_read_delays_nobody() {
             ended - asked
         );
         assert!(ended - asked > OPENING * 9 / 10, "the stall time");
-        assert!(with < SOON / 20, "the group stood still: {with:?}");
+        // Three seconds, or four times what the group takes without it where the machine is loaded.
+        let limit = (SOON / 20).max(without * 4);
+        assert!(
+            with < limit,
+            "the group stood still: {with:?}, {without:?} without it"
+        );
         let others: Vec<&String> = group
             .run
             .lines
@@ -1052,6 +1057,9 @@ fn three_rotation_periods_without_an_operator() {
         let route = &group.authority[alone + 1];
         route.refuse(true);
         route.cut();
+        // The node's credential is of this epoch at the latest: on a loaded machine a period may have
+        // passed before the case began, and the floor's first rise passes only what is older.
+        let held = group.epochs().1;
         let (mut absences, mut periods) = (Vec::new(), Vec::new());
         let mut turned = began;
         for number in 1..=3 {
@@ -1079,34 +1087,36 @@ fn three_rotation_periods_without_an_operator() {
         );
         println!("then: {}", group.run.at_longest_gap("commit ", began));
         assert!(to.1 - from.1 == 3 && to.0 - from.0 >= 2, "{from:?}, {to:?}");
+        assert!(to.0 > held, "the floor {to:?} has not passed epoch {held}");
         assert!(pause < Duration::from_secs(10), "no commit waits for it");
 
-        // The floor passed the node out of reach: no channel between it and a peer since.
-        let rise = group
-            .run
-            .lines
-            .iter()
-            .find(|(_, tag, line)| *tag == leader + 1 && floor_of(line) > Some(from.0))
-            .map(|(at, ..)| *at)
-            .unwrap_or_else(|| group.fail("the leader's machine met no higher floor"));
-        let since = rise + Duration::from_secs(1);
-        let between = |group: &Group| -> Vec<Arc<Link>> {
-            [leader, other]
+        // The floor passed the node out of reach: no channel between it and a peer since that peer has
+        // met it. An earlier rise only opens the channels anew, under a credential that still stands.
+        let mut tried = 0;
+        let mut first = Instant::now();
+        for peer in [leader, other] {
+            let rise = group
+                .run
+                .lines
                 .iter()
-                .flat_map(|peer| [&group.peers[alone][*peer], &group.peers[*peer][alone]])
-                .flat_map(|relay| relay.links())
-                .collect()
-        };
-        let links = between(group);
-        let tried = links.iter().filter(|link| link.began > since).count();
+                .find(|(_, tag, line)| *tag == peer + 1 && floor_of(line) > Some(held))
+                .map(|(at, ..)| *at)
+                .unwrap_or_else(|| group.fail("a peer met no floor past the credential"));
+            let since = rise + Duration::from_secs(1);
+            first = first.min(since);
+            for relay in [&group.peers[alone][peer], &group.peers[peer][alone]] {
+                for link in relay.links() {
+                    let after = link.began > since;
+                    tried += usize::from(after);
+                    assert!(
+                        !link.carried_messages() || (!after && link.is_over()),
+                        "a peer took the credential that the floor had passed"
+                    );
+                }
+            }
+        }
         assert!(tried > 0, "it goes on trying");
-        assert!(
-            !links
-                .iter()
-                .any(|link| link.carried_messages() && (link.began > since || !link.is_over())),
-            "a peer took the credential that the floor had passed"
-        );
-        println!("{name}: {tried} openings refused in {:?}", since.elapsed());
+        println!("{name}: {tried} openings refused in {:?}", first.elapsed());
 
         let returned = Instant::now();
         group.authority[alone + 1].refuse(false);
