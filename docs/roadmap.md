@@ -118,7 +118,8 @@ gates.
 
 **0.11** takes up what 0.10.0 leaves:
 - a part of a shared storage that can be lent, first of all (§4.14.1, D247), with the waiting order for each slot
-  and the waiting accesses of the ten cases below;
+  and the waiting accesses of the ten cases below; with it, a storage's footprint descriptor that no longer lets
+  its holder read (§7.5), and a control that an actor can use in its later turns (§4.14.4);
 - the other answers of 2026-12-26: footprint descriptors that name what they cover and hold nothing of it, for a
   failure summary (D248); no handler in between for an error inside a handler's block (D249); parts of a graph that
   children built (D250); finalizers as an optional facility (D252);

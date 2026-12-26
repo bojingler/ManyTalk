@@ -949,6 +949,12 @@ In 0.9.3 and before too:
 - **A value under construction that its owner completes while a transaction of another process already holds
   a reference to it** is read as completed there, whatever that transaction read before (§3.4.1, §16.3).
   Pass a value on only when it is complete; one made by its class's constructor always is.
+- **The footprint descriptor of a `SharedStorage` lets whoever holds it read the storage**, through `target`
+  (§4.11.2, §7.5), where a descriptor should give no access at all. It never lets anybody write. Give it only to
+  code that may read the storage. 0.11 takes the access away: pass `control readOnly` where reading is meant.
+- **An actor manages a shared storage only in the turn that made it** (§4.14.4): in a later turn its control answers
+  `OwnershipError` to `readWrite`, `readOnly` and `footprint`. Take the references in the turn that makes the storage
+  and keep them; they go on working.
 - **A shared region stays until the program ends**, also when nothing refers to it any more, and so does a
   record of every `footprint` a shared storage was asked for (§4.13, §4.14.1): a few hundred bytes each. A
   server that makes one for every request grows by that. Make it once and use it again. Shared storages
