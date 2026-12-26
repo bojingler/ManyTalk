@@ -5288,5 +5288,5 @@ of the whole. No access reads it.
 *Tests.* In mt-authority `an_access_holds_back_the_transactions_that_would_lend_its_slot_and_no_others`, and
 the random runs of `waiting_order`, which ask after every step for every range whether it is held back. In
 `Kernel-Tests`, `SharedStorageLocalLoanTest`: what each member reaches, unions and sequential parts, an
-abort and a retry, a part lent on from an ordinary loan, and a stranger who waits for its own slot alone. F-34.3-428
-lends a range besides the whole.
+abort and a retry, a part lent on from an ordinary loan, a stranger who waits for its own slot alone, and
+what the transaction of a doomed member waits for. F-34.3-428 lends a range besides the whole.

@@ -2,8 +2,8 @@
 amendments of ADR-018 and ADR-020 on the loans of a part), beside the counterexample of §20.13.2
 (ConformanceAuthorityPlanTest) and F-34.3-428 (ConformanceLocalGrantTest): what each member reaches, in
 input order and one after the other, what an abort and a retry leave, a slot lent on from an ordinary
-loan, and who waits for whom: an access outside the transaction, or another transaction's loan, for its
-own slots alone. As in SharedStorageLoanTest, whose accessTo: tells it, a letter stands for each slot: w
+loan, and who waits for whom: an access outside the transaction, another transaction's loan, or a
+transaction at its retry point, for its own slots alone. As in SharedStorageLoanTest, whose accessTo: tells it, a letter stands for each slot: w
 for who may write it, r for who may read it alone, - for neither.
 
 A member waits by yields for what others are to do. Where a loan or an access waited for somebody at
@@ -30,6 +30,15 @@ SharedStorageLocalLoanTest class >> waitForWaitOf: aString [
 	self waitUntil: [
 		RuntimeDiagnostics processes anySatisfy: [ :row |
 			(row at: 2) = aString and: [ (row at: 4) == #waiting and: [ #(access checkpoint) includes: (row at: 5) ] ] ] ]
+]
+
+{ #category : #waiting }
+SharedStorageLocalLoanTest class >> waitForTheLender [
+	"Until the process named 'lender' waits for an access, as at its retry point, or has lent again."
+	self waitUntil: [
+		(RuntimeDiagnostics checkpointTrace includes: #lentAgain) or: [
+			RuntimeDiagnostics processes anySatisfy: [ :row |
+				(row at: 2) = 'lender' and: [ (row at: 4) == #waiting and: [ (row at: 5) == #access ] ] ] ] ]
 ]
 
 { #category : #tasks }
@@ -252,4 +261,84 @@ SharedStorageLocalLoanTest >> testAWaitingAccessHoldsBackTheLoansOfItsOwnSlotAlo
 		Checkpoint reach: #firstLentAgain.
 		tasks do: [ :each | each observation value ] ].
 	self assert: #(first again second third) asArray equals: (storage at: 1) , { storage at: 2. storage at: 3 }
+]
+
+{ #category : #'tests - a doomed member' }
+SharedStorageLocalLoanTest class >> doomTheLenderOver: aStorage [
+	"A transaction that began before the lender's. It writes slot 3, which the lender has lent with the
+	whole storage, so it waits, and being the older one it dooms the member that would lend on. It ends
+	only when the lender waits at its retry point."
+	Processor activeProcess name: 'older'.
+	Transaction atomic: [
+		| seen |
+		seen := aStorage at: 3.
+		Checkpoint reach: #olderBegun.
+		self waitForNote: #wholeLent.
+		aStorage at: 3 put: seen + 1.
+		self waitForTheLender ].
+	Checkpoint reach: #olderGone
+]
+
+{ #category : #'tests - a doomed member' }
+SharedStorageLocalLoanTest class >> lend: aWhole andOn: aPart of: aStorage [
+	"The lender's transaction: a member has aWhole and lends aPart on, to one invocation after the other.
+	Between the two, the older transaction and an access begin to wait for the whole. After that attempt
+	the transaction lends aPart alone. Answer how many attempts there were."
+	Transaction atomic: [
+		Checkpoint reach: #attempt.
+		(RuntimeDiagnostics checkpointTrace includes: #wholeLent)
+			ifTrue: [ #(1 2) parallelDo: [ :i | aStorage at: 1 put: i ] under: (BorrowRequest sequential: aPart) ]
+			ifFalse: [
+				#(1)
+					parallelDo: [ :each |
+						#(1 2)
+							parallelDo: [ :i |
+								i = 1 ifTrue: [
+									Checkpoint reach: #wholeLent.
+									self waitForWaitOf: 'older'.
+									self waitForWaitOf: 'access' ].
+								aStorage at: 1 put: i ]
+							under: (BorrowRequest sequential: aPart) ]
+					under: (BorrowRequest mode: #exclusive footprint: { aWhole } delegation: #partition assignment: #each) ] ].
+	Checkpoint reach: #lentAgain.
+	^ RuntimeDiagnostics checkpointTrace count: [ :each | each == #attempt ]
+]
+
+{ #category : #'tests - a doomed member' }
+SharedStorageLocalLoanTest >> attemptsBesideAnAccessTo: slot heldUntil: aSymbol by: aString [
+	"How many attempts the lender makes while an access to slot stays in the count of those who wait: a
+	script holds it before it is performed, until the process named aString passes aSymbol."
+	| control storage part script var tasks var attempts |
+	control := SharedStorage managedSize: 3 initial: 0.
+	storage := control readWrite.
+	part := control registerRangeFrom: 1 length: 1.
+	script := ScheduleScript named: #aDoomedMember.
+	script checkpoint: #awaitBeforeAccess for: 'access' occurrence: 1.
+	script checkpoint: aSymbol for: aString occurrence: 1.
+	script order: aSymbol before: #awaitBeforeAccess.
+	self runSchedule: script during: [
+		Processor activeProcess name: 'lender'.
+		tasks := {
+			[ SharedStorageLocalLoanTest doomTheLenderOver: storage ].
+			[ SharedStorageLocalLoanTest named: 'access' after: #wholeLent do: [ storage at: slot put: 7 ] ].
+			[ SharedStorageLocalLoanTest named: 'watching' after: #olderGone do: [
+				Processor activeProcess name: 'watcher'.
+				SharedStorageLocalLoanTest waitForTheLender.
+				Checkpoint reach: #lenderWaits ] ] }
+			collect: [ :each | Task execute: each ].
+		SharedStorageLocalLoanTest waitForNote: #olderBegun.
+		attempts := SharedStorageLocalLoanTest lend: control footprint andOn: part of: storage.
+		tasks do: [ :each | each observation value ] ].
+	self assert: 1 equals: (storage at: 3).
+	^ attempts
+]
+
+{ #category : #'tests - a doomed member' }
+SharedStorageLocalLoanTest >> testADoomedMemberWaitsForTheSlotsOfItsPlanAlone [
+	"§4.16.6 'Progress': a member that an older transaction dooms names what its plan lends, and its
+	transaction waits for that at the retry point, also when the older one is gone and an access is left.
+	One to slot 2 goes on only after the lender, which doesn't wait for it. One to slot 1 comes first, and
+	the lender loses no further attempt to it."
+	self assert: 2 equals: (self attemptsBesideAnAccessTo: 2 heldUntil: #lentAgain by: 'lender').
+	self assert: 2 equals: (self attemptsBesideAnAccessTo: 1 heldUntil: #lenderWaits by: 'watcher')
 ]

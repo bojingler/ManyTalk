@@ -5702,7 +5702,9 @@ changed. The transactions waiting at their retry point are woken whatever their 
 
 **What a loan costs a transaction.** The versions of the grants stay one pair for each storage (ADR-019's
 amendment "Refusals and grants in an attempt's view"). An attempt that has written slot 5 is discarded when
-slot 1 is lent or comes back, once for each such event. Reads aren't affected. That is a discard whose cause
+slot 1 is lent or comes back, once for each such event. Reads aren't affected. This holds for ordinary loans
+only: a loan within another transaction suspends nobody, who meets it waits, so it is no event of the
+versions (`install_grants`) and costs an attempt at another slot nothing. That is a discard whose cause
 lies in the runtime, which §16.8 permits as long as the transaction completes, and it does: after 16 discards
 whoever lends that storage is held back until it has committed (ADR-019's amendment on the bound of the
 discards). `ConformanceProgressTest` has a manager that lends slot 2 in every attempt of a transaction

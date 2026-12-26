@@ -155,18 +155,22 @@ FootprintDescriptorTest >> testNobodyIsToldBecauseARegistrationEnds [
 	"§4.11.2, §4.13.4, §4.15.2: three children have a loan of something else in the region and ask, while the
 	owner registers ranges and subregions by turns and ends each registration, by unregister: or, in the
 	owned region, where an object can be resized, now and then by a shrink. Whenever the end comes, they
-	are refused, or told that there is nothing."
+	are refused, or told that there is nothing. Where a collection comes at every few allocations, the
+	rounds end after 300 of them."
 	{ OwnedRegion create. SharedRegion create } do: [ :region |
 		| cells buffer other given |
 		cells := SharedStorage size: 2 initial: nil.
 		buffer := region allocateDuring: [ Array new: 4 withAll: 7 ].
 		other := region control registerRangeOf: (region allocateDuring: [ Array new: 1 ]) from: 1 length: 1.
 		given := TaskScope run: [ :scope |
-			| children |
-			children := (1 to: 3) collect: [ :i |
+			| children most var i |
+			children := (1 to: 3) collect: [ :each |
 				scope fork: [ FootprintDescriptorTest askIn: cells ] under: (BorrowRequest readOnly: other) ].
-			[ 1 to: 2000 do: [ :i |
+			most := (RuntimeDiagnostics collections at: 1) + 300.
+			i := 0.
+			[ [ i < 2000 and: [ i \\ 8 > 0 or: [ (RuntimeDiagnostics collections at: 1) < most ] ] ] whileTrue: [
 				| descriptor |
+				i := i + 1.
 				descriptor := i odd
 					ifTrue: [ region control registerRangeOf: buffer from: 1 length: 2 ]
 					ifFalse: [ region control registerSubregionContaining: { region allocateDuring: [ Array new: 1 ] } ].

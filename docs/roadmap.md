@@ -479,15 +479,11 @@ Each is recorded in the documents for the stream that next works there:
 
 ## Open questions for the administrator
 
-Four on the Foundation, none of which 0.10.0 waits for; until they are decided, what is built stays:
+Two on the Foundation, neither of which 0.10.0 waits for; until they are decided, what is built stays:
 - **Which handlers an error inside a handler block reaches** (§5.5.5): in ManyTalk also those between the
   handler and the signal, by the ANSI rule not.
 - **Subregions over objects that children built**, once the children's leases have been returned
   (§4.13.2): refused today.
-- **Footprint descriptors of ranges, subregions and shared storage in an offer's summary** (§19.12.3):
-  withheld today; the cure changes a layout.
-- **Lending a part of a shared storage** (§4.14.2 speaks of it, and no protocol does it): it belongs with
-  the waiting accesses (§4.14.5).
 - **The decision queue:** no question in it is open. Its thirteen items are decided
   ([decisions.md](decisions.md), "The decision queue").
 

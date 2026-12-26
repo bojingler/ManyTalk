@@ -29,9 +29,9 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
   first invocation, since the second one has it, and the second one reads what the first has written. An
   access from outside waits for the loan of its own slot, and goes on at once at any other slot.
 
-  A transaction that has written one slot of a storage begins again when another slot of it is lent, or
-  given back, before it commits. It completes all the same: whoever keeps lending waits in the end
-  (§16.8).
+  A transaction that has written one slot of a storage begins again when another slot of it is lent to a
+  child, or given back, before it commits. It completes all the same: whoever keeps lending waits in the
+  end (§16.8). A loan inside another transaction does not make it begin again.
 - **The slots of a `SharedStorage` are registered in ranges** (§4.14.1, §4.13.3, §4.13.5; F-34.3-853;
   ADR-018's amendment). `control registerDisjointRanges: #( #(1 4) #(5 4) )` registers all of the
   ranges or none and answers a descriptor for each. `registerRangeFrom:length:` registers one,

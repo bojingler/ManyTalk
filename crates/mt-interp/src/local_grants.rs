@@ -262,8 +262,8 @@ pub(crate) fn place(
 pub enum LocalGrantRefusal {
     /// The holder runs in no attempt: a transaction-local grant belongs to one.
     NotInAttempt,
-    /// The footprint argument is no `FootprintDescriptor`, or a part of a shared storage, which a
-    /// transaction does not lend yet.
+    /// The footprint argument is no `FootprintDescriptor`, or that of a shared storage whose
+    /// registration or manager has ended, so that it names no storage any more.
     NotAFootprint,
     /// The ledger has no lease record left (`--ledger-leases`).
     Exhausted,
