@@ -135,6 +135,12 @@ FootprintDescriptorTest >> testABorrowerIsAStrangerToWhatItIsNotLent [
 	self assert: { { false. true. true. false }. { false. false. true. false } } equals: answers asArray
 ]
 
+{ #category : #running }
+FootprintDescriptorTest >> collectionsSoFar [
+	"The collections of the whole heap and, under manytalk --low-latency, of the local heaps."
+	^ (RuntimeDiagnostics collections at: 1) + (RuntimeDiagnostics localSpace at: 5)
+]
+
 { #category : #asking }
 FootprintDescriptorTest class >> askIn: aStorage [
 	"Ask the descriptor in the first cell of aStorage for its target and its parts until the second cell is
@@ -166,9 +172,9 @@ FootprintDescriptorTest >> testNobodyIsToldBecauseARegistrationEnds [
 			| children most var i |
 			children := (1 to: 3) collect: [ :each |
 				scope fork: [ FootprintDescriptorTest askIn: cells ] under: (BorrowRequest readOnly: other) ].
-			most := (RuntimeDiagnostics collections at: 1) + 300.
+			most := self collectionsSoFar + 300.
 			i := 0.
-			[ [ i < 2000 and: [ i \\ 8 > 0 or: [ (RuntimeDiagnostics collections at: 1) < most ] ] ] whileTrue: [
+			[ [ i < 2000 and: [ i \\ 8 > 0 or: [ self collectionsSoFar < most ] ] ] whileTrue: [
 				| descriptor |
 				i := i + 1.
 				descriptor := i odd
@@ -211,8 +217,8 @@ FootprintDescriptorTest >> testNobodyIsToldBecauseAManagerEnds [
 		| children most |
 		children := (1 to: 2) collect: [ :each |
 			scope fork: [ FootprintDescriptorTest askAllIn: cells ] under: (BorrowRequest readOnly: lent) ].
-		most := (RuntimeDiagnostics collections at: 1) + 300.
-		[ [ (RuntimeDiagnostics collections at: 1) < most ] whileTrue: [
+		most := self collectionsSoFar + 300.
+		[ [ self collectionsSoFar < most ] whileTrue: [
 			| managers |
 			managers := (2 to: cells size) collect: [ :i |
 				Task execute: [ cells at: i put: (SharedStorage managedSize: 1 initial: 7) footprint ] ].
