@@ -14,6 +14,8 @@ had selected when the child was accepted, excluded from everyone else until the 
   storage and handed over with it; another process evaluating one gains no authority over the
   child's mutable cells (OwnershipError), while one over immutable bindings runs; the child's
   activations stay its own (Context >> tempAt:).
+- Nor can the owner register a range of an object that such a child still works on and lend it to
+  another child: BorrowConflict until the child has settled (§4.21.5; ADR-018 C.8).
 - A child with private allocation that asks for its default lease gets OwnershipError (§4.21.4; half
   of F-34.3-550).
 - F-34.3-532 to F-34.3-535 (§4.21.5, §11.4, §10.3, §4.23.5): what a child's surviving allocations
@@ -148,6 +150,71 @@ ConformanceDefaultAllocationTest >> testTheInvokerReachesDefaultAllocationsOnlyA
 	self assert: #default equals: (slots at: 1) payload.
 	(slots at: 1) payload: #ownerWrites.
 	self assert: #ownerWrites equals: (slots at: 1) payload
+]
+
+{ #category : #children }
+ConformanceDefaultAllocationTest class >> keepWorkingOnAnArrayIn: slots authority: anAuthority explicit: aBoolean [
+	"Allocate an Array, under the lease #growth or under the default one, install it into the borrowed
+	slot 1 of slots and return the borrow: the owner has the reference while the lease lives. Once
+	the owner has tried to lend it, answer what the Array holds."
+	| mine |
+	mine := aBoolean
+		ifTrue: [ (anAuthority allocationNamed: #growth) allocateDuring: [ Array with: #mine ] ]
+		ifFalse: [ Array with: #mine ].
+	slots at: 1 put: mine.
+	anAuthority leases first return.
+	Checkpoint reach: ('installed' , aBoolean printString) asSymbol.
+	Checkpoint await: ('ownerTried' , aBoolean printString) asSymbol.
+	^ mine at: 1
+]
+
+{ #category : #tests }
+ConformanceDefaultAllocationTest >> testARangeOfAChildsStorageIsNotLentWhileTheChildRuns [
+	"§4.21.5 ('Until the grant returns: ... conflicting access through other aliases is excluded'),
+	§4.13.4; ADR-018 C.8. A child installs an Array of its own into the owner's slot and runs on. The
+	owner cannot register a range of it, alone, empty or in a batch, and so cannot lend the Array to
+	another child: BorrowConflict, and nothing is registered. The child finds its Array as it left it.
+	After the join the range is registered and lent. For a default allocation lease, which no grant tells
+	of, and for an explicit one."
+	#(false true) do: [ :explicit |
+		| region own slots footprint built before plan answer range |
+		region := OwnedRegion create.
+		slots := region allocateDuring: [ Array new: 1 ].
+		own := region allocateDuring: [ Array with: #own ].
+		footprint := region registerRangeOf: slots from: 1 length: 1.
+		plan := explicit
+			ifTrue: [ (BorrowRequest exclusive: footprint) , (AllocationRequest into: region named: #growth) ]
+			ifFalse: [ (BorrowRequest exclusive: footprint) asCapturePlan ].
+		before := region registeredFootprints size.
+		answer := region allocateDuring: [
+			TaskScope run: [ :scope |
+				| child |
+				child := scope
+					fork: [ :authority |
+						ConformanceDefaultAllocationTest
+							keepWorkingOnAnArrayIn: slots
+							authority: authority
+							explicit: explicit ]
+					under: plan.
+				Checkpoint await: ('installed' , explicit printString) asSymbol.
+				AllocationDomain select: nil during: [
+					| installed |
+					installed := slots at: 1.
+					{ [ region registerRangeOf: installed from: 1 length: 1 ].
+					  [ region registerRangeOf: installed from: 1 length: 0 ].
+					  [ region registerDisjointRanges: { { own. 1. 1 }. { installed. 1. 1 } } ] } do: [ :each |
+						self assert: #BorrowConflict equals: (self class faultOf: each) ].
+					self assert: before equals: region registeredFootprints size ].
+				Checkpoint reach: ('ownerTried' , explicit printString) asSymbol.
+				scope join.
+				child value ] ].
+		self assert: #mine equals: answer.
+		built := slots at: 1.
+		range := region registerRangeOf: built from: 1 length: 1.
+		TaskScope run: [ :scope |
+			scope fork: [ built at: 1 put: #second ] under: (BorrowRequest exclusive: range).
+			scope join ].
+		self assert: #second equals: (built at: 1) ]
 ]
 
 { #category : #tests }

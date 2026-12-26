@@ -934,6 +934,14 @@ Faster are a warning that is resumed in many processes at once (a fifth of the t
   has been. The browser and MCP defined it without the fields and said nothing. A change of such a
   class that would need a new version is refused too, and the dry run says so. In a file such a class
   declares fields as before.
+- **An object that a child is still working on can no longer be lent to a second child** (§4.21.5; ADR-018
+  C.8). A child may store an Array that it has allocated into a slot that it borrows, return the borrow and
+  run on. The owner of the region then has the reference. It could register a range of the Array and lend
+  it to another child, which wrote the slots that the first one was reading:
+  `region registerRangeOf: (slots at: 1) from: 1 length: 1` was accepted, and so was
+  `registerDisjointRanges:`. Both signal `BorrowConflict` now until the first child has settled, as they did
+  where it had allocated under an explicit lease (`allocationNamed:`). Register the range after the join. In
+  0.9.3 and before too.
 
 ### Known limits
 
@@ -973,11 +981,6 @@ In 0.9.3 and before too:
 - **A value under construction that its owner completes while a transaction of another process already holds
   a reference to it** is read as completed there, whatever that transaction read before (§3.4.1, §16.3).
   Pass a value on only when it is complete; one made by its class's constructor always is.
-- **An exclusive borrow is not exclusive in one rare program** (§4.21.5). A child stores an object that it has
-  just made into a slot lent to it, returns that slot early and goes on using the object, while the owner
-  registers a range of the same object and lends it to a second child. The registration should be refused with
-  `BorrowConflict`, and is so where the first child allocates under an explicit lease; under its default one it is
-  accepted, and both children reach the object. Lend such an object only after the child that made it has settled.
 - **Do not register an Array of members or of specifications that another process may change meanwhile**
   (`registerSubregionContaining:`, `registerDisjointRanges:`; §§4.13.2, 4.13.3, 4.15.4): one that a running child
   holds, itself or a part of it, or one in a shared region. Nothing refuses it, and with several workers the

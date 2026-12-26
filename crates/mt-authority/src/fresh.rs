@@ -398,6 +398,26 @@ impl AuthorityTables {
         false
     }
 
+    /// Whether a live ordinary allocation lease covers an object tagged `tag`, so that a structural
+    /// operation by the execution of `ctx`, which manages the region, is refused (ADR-018 C.8;
+    /// §4.21.5: until the grant returns, conflicting access through other aliases is excluded). The
+    /// leases of the object's fresh subdivision and of those it lies beneath cover it: a
+    /// descendant's that has ended has passed it to its issuer's (§4.22.6). A default allocation
+    /// lease has no grant entry, so [`storage_lent_by`](Self::storage_lent_by) does not find it.
+    ///
+    /// Passed over are the explicit leases of another execution's open transaction, for whose
+    /// return the operation waits (§4.16.6, `storage_lent_by`). A default lease counts whatever its
+    /// class. One that is transaction-local belongs to a member of a transaction whose process
+    /// either manages the region itself, and then changes no structure inside the transaction, or
+    /// allocates there under a lease of its own that is ordinary and outlasts the transaction.
+    pub fn ordinary_lease_over(&self, ctx: &AuthorityContext, tag: Tag) -> bool {
+        self.live_fresh_holder_where(SubdivisionId(tag.0), |holder| match holder {
+            FreshHolder::Lease(_) => self.fresh_locality(ctx, holder) == Locality::Ordinary,
+            FreshHolder::Default(_) => true,
+        })
+        .is_some()
+    }
+
     /// The live allocation lease that holds the fresh storage of objects tagged `tag`, with the
     /// domain of its destination (ADR-018 C.3, F.4): what a primitive filling such an object, or
     /// the runtime writing a result into it, validates every stored reference against. `None`
@@ -3156,6 +3176,48 @@ mod tests {
             assert_eq!(w.t.verdict(&parent, fresh.tag(), op), Ok(Verdict::Owner));
             assert_eq!(w.t.verdict(&parent, sub.tag(), op), Ok(Verdict::Owner));
         }
+    }
+
+    #[test]
+    fn a_live_lease_covers_what_was_allocated_under_it_until_the_outermost_has_ended() {
+        // C.8, §4.21.5, §4.22.6: an explicit lease and a default one alike, which no grant tells
+        // of. A returned descendant's storage is its issuer's until that lease has returned too.
+        // Another transaction's explicit lease is waited for: `storage_lent_by` names it.
+        use crate::grants::Lent;
+        let mut w = world();
+        let owner = w.owner.clone();
+        let object = Oop::small_integer(1).unwrap();
+        let root = w.root;
+        let beside = default_sub(&mut w, 10, root);
+        assert_eq!(
+            w.t.storage_lent_by(beside.tag(), object, 1, Some(&owner)),
+            Lent::No,
+            "a default lease has no grant"
+        );
+        let into = |pid| AllocationGrantRequest::into(Pid(pid), w.region);
+        let (outer, class) = (
+            into(7),
+            GrantClass::TransactionLocal(mt_core::AttemptId(40)),
+        );
+        let local = into(11).of_class(class);
+        let (l1, f1) = w.accept(&owner, vec![outer], 0).unwrap()[0];
+        let inner = AllocationGrantRequest::from_lease(Pid(8), l1);
+        let (l2, f2) = w.accept(&holder(7, &[l1]), vec![inner], 1).unwrap()[0];
+        let beneath = default_sub(&mut w, 9, f2);
+        let (l3, f3) = w.accept(&owner, vec![local], 2).unwrap()[0];
+        let covered = |w: &World| {
+            [root, beside, f1, f2, beneath, f3].map(|s| w.t.ordinary_lease_over(&owner, s.tag()))
+        };
+        assert_eq!(covered(&w), [false, true, true, true, true, false]);
+        assert_eq!(
+            w.t.storage_lent_by(f3.tag(), object, 1, Some(&owner)),
+            Lent::Local(l3)
+        );
+        assert!(w.t.end_default(Pid(9)) && w.t.end_default(Pid(10)));
+        w.t.remove_grant(l2).unwrap();
+        assert_eq!(covered(&w), [false, false, true, true, true, false]);
+        w.t.remove_grant(l1).unwrap();
+        assert_eq!(covered(&w), [false; 6]);
     }
 
     #[test]

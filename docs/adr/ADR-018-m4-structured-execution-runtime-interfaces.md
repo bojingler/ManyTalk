@@ -5407,3 +5407,27 @@ waited for answer plans (§19.12.6) and is tested since they are taken (ADR-041 
 `testAnEmptyOperationIsRefusedWhereNoChildWouldBeAccepted`), `SelectedRegionTest`
 (`testChildrenAreNotAcceptedIntoARegionHandedOver`), and `growth_excluded`'s unit test in
 `mt-authority`'s `fresh.rs`.
+
+## Amendment (C.8: a range over a live default allocation lease, 2026-12-26)
+
+C.8 refuses a registration with `BorrowConflict` while a grant **or an allocation lease** covers the
+object. A default allocation lease has no grant entry (A9.1), and `AuthorityTables::storage_lent_by`
+asks the grants alone. So `registerRangeOf:from:length:` and `registerDisjointRanges:` accepted an
+object that a running child had allocated by default and installed in the owner's graph. The range
+could then be lent: the borrower was admitted by its grant and the child by its lease, two
+executions at one slot, which §4.21.5 excludes.
+
+`registration_conflict` in `mt-interp`'s `ownership.rs` now asks `AuthorityTables::ordinary_lease_over`
+first, which walks the object's subdivisions as the barrier's fresh-storage verdict does (B.4 step 2)
+and finds explicit and default leases alike. What that leaves, borrows and the leases of another
+transaction, `lent_storage_conflict` answers as before. An access, an allocation and a send do nothing
+more than they did.
+
+*The rest of C.8 has no such gap.* A borrow of the whole region, a union with it and `TransferUnit
+define:` count the region's default leases (`default_lease_count`); a temporary footprint needs the
+issuer's own fresh storage (`check_temporaries`); a subregion takes members with the root's tag alone;
+`basicResize:`, a copy and the reflective accessors pass the barrier, which answers `AccessSuspended`.
+
+**Test.** `ConformanceDefaultAllocationTest >>
+testARangeOfAChildsStorageIsNotLentWhileTheChildRuns`, for both kinds of lease; `mt-authority`'s
+`a_live_lease_covers_what_was_allocated_under_it_until_the_outermost_has_ended`.

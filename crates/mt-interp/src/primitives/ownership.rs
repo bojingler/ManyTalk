@@ -639,6 +639,32 @@ pub(super) fn lent_storage_conflict(
     Some(fault(interp, heap, process, call, AccessFault::Ownership))
 }
 
+/// The refusal of a registration that names `target`, by the manager of its region: `BorrowConflict`
+/// while a live ordinary allocation lease covers the object (ADR-018 C.8, §4.21.5), an explicit one or
+/// a child's default lease, which has no grant that [`lent_storage_conflict`] could find; then what
+/// that answers for the live borrows, and for the leases of another execution's open transaction,
+/// which the registration waits for. Before any effect.
+fn registration_conflict(
+    interp: &mut Interpreter,
+    heap: &mut Heap,
+    process: &mut Process,
+    call: &PrimCall,
+    target: Oop,
+) -> Option<PrimResult> {
+    let tag = heap.tag(target);
+    let leased = (interp.authority.read()).ordinary_lease_over(&process.authority, tag);
+    if leased {
+        return Some(signal_borrow_conflict(
+            interp,
+            heap,
+            process,
+            call,
+            "a live allocation lease covers the object: only its holder reaches it until the lease returns (§4.21.5)",
+        ));
+    }
+    lent_storage_conflict(interp, heap, process, call, target)
+}
+
 /// What a structural operation of the owner answers that would invalidate a registration lent as
 /// `lent` says (§4.13.4: the registration stays valid until the grant returns), before any
 /// effect: `BorrowConflict` for an ordinary grant, the wait for another transaction's (§4.16.6),
@@ -986,7 +1012,7 @@ pub fn region_register_range(
     {
         return Ok(PrimResult::Fail);
     }
-    if let Some(out) = lent_storage_conflict(interp, heap, process, call, target) {
+    if let Some(out) = registration_conflict(interp, heap, process, call, target) {
         return Ok(out);
     }
     let size = indexed_size(interp, heap, target) as u32;
@@ -1070,7 +1096,7 @@ pub fn region_register_disjoint_ranges(
         parsed.push((target, first, len));
     }
     for &(target, _, _) in &parsed {
-        if let Some(out) = lent_storage_conflict(interp, heap, process, call, target) {
+        if let Some(out) = registration_conflict(interp, heap, process, call, target) {
             return Ok(out);
         }
     }
