@@ -1598,23 +1598,71 @@ pub fn footprint_is_valid(
 /// Why `target` and `parts` refuse a stranger.
 const NOT_REACHED: &str = "a footprint's descriptor grants no access: its object or its members are answered to the owner or manager, and to the holder of a live loan that covers it (§4.11.2)";
 
-/// Whether `process` may be told what `descriptor` covers: the owner of the region or the manager of
-/// the storage, also while it is lent, and the holder of a live loan that covers the footprint.
-fn may_reach(interp: &Interpreter, heap: &Heap, process: &Process, descriptor: Oop) -> bool {
-    let Some(footprint) = interp.footprint_coverage(heap, descriptor) else {
-        return false;
+/// What a descriptor is asked for ([`told`]).
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Asked {
+    /// `target`: a range's object, or a whole shared storage.
+    Target,
+    /// `parts`: a subregion's members.
+    Members,
+}
+
+/// What a descriptor tells the process that asks ([`told`]).
+enum Told {
+    /// Nothing, whoever asks: the footprint is of another kind, or its registration has ended.
+    Nothing,
+    /// The process may not reach the footprint.
+    Refused,
+    /// A range's object, or the runtime's Array of a subregion's members.
+    Object(Oop),
+    /// The object of a whole shared storage, which no program may get hold of.
+    Storage(Oop),
+}
+
+/// What `descriptor` tells `process`: what the footprint covers, to the owner of the region or the manager
+/// of the storage, also while it is lent, and to the holder of a live loan that covers it.
+///
+/// The owner may end the registration on another worker at any point in here, and the slot is empty
+/// then. So the slot is read once, and the question is asked about the very object that is answered: a
+/// coverage read after the end is another one, and tells nothing. What the end leaves is contained in
+/// no loan ([`Coverage::ENDED`]), so it lets nobody in either.
+fn told(
+    interp: &Interpreter,
+    heap: &Heap,
+    process: &Process,
+    descriptor: Oop,
+    asked: Asked,
+) -> Told {
+    let Some(object) = covered(heap, descriptor) else {
+        return Told::Nothing;
     };
-    footprint.managed_by(&process.authority)
+    let Some(footprint) = interp.footprint_coverage(heap, descriptor) else {
+        return Told::Nothing;
+    };
+    let told = match (&footprint.coverage, asked) {
+        (Coverage::Range { target, .. }, Asked::Target) if *target == object => {
+            Told::Object(object)
+        }
+        (Coverage::SharedCells { storage, cells, .. }, Asked::Target)
+            if *storage == object && cells.whole =>
+        {
+            Told::Storage(object)
+        }
+        (Coverage::Subtree(_), Asked::Members) => Told::Object(object),
+        _ => return Told::Nothing,
+    };
+    let reached = footprint.managed_by(&process.authority)
         || (interp.authority.read()).reaches_footprint(
             &process.authority,
             footprint.region,
             &footprint.coverage,
-        )
+        );
+    if reached { told } else { Told::Refused }
 }
 
 /// `FootprintDescriptor >> target` (`footprintTarget`; ADR-018's amendment on what a descriptor
 /// holds): the indexed object of a range; for the footprint of a whole shared storage a read-only
-/// `SharedReference` to it. `OwnershipError` for whoever may not reach the footprint ([`may_reach`]);
+/// `SharedReference` to it. `OwnershipError` for whoever may not reach the footprint ([`told`]);
 /// nil for every other footprint, a range of a shared storage among them, whose reference would lead
 /// to the slots beside it, and once the registration has ended. Fails into the body for anything
 /// that is no descriptor the runtime made.
@@ -1626,27 +1674,19 @@ pub fn footprint_target(
 ) -> Out {
     use mt_core::layout::shared_reference as sr;
     let descriptor = call.receiver(process);
-    let Some(id) = footprint_of(interp, heap, descriptor) else {
+    if footprint_of(interp, heap, descriptor).is_none() {
         return Ok(PrimResult::Fail);
-    };
-    let kind = interp.authority.footprint(id).map(|record| record.kind);
-    let covered = match kind {
-        Some(FootprintKind::Range { .. } | FootprintKind::SharedStorage { .. }) => {
-            covered(heap, descriptor)
+    }
+    let covered = match told(interp, heap, process, descriptor, Asked::Target) {
+        Told::Storage(storage) => storage,
+        Told::Object(object) => return Ok(PrimResult::Return(object)),
+        Told::Refused => return refuse_stranger(interp, heap, process, call),
+        Told::Nothing => {
+            // A temporary footprint's object, or nil.
+            let target = rt_slot(heap, descriptor, fd::PLACEHOLDER_TARGET)?;
+            return Ok(PrimResult::Return(target));
         }
-        _ => None,
     };
-    let Some(covered) = covered else {
-        // A temporary footprint's object, or nil.
-        let target = rt_slot(heap, descriptor, fd::PLACEHOLDER_TARGET)?;
-        return Ok(PrimResult::Return(target));
-    };
-    if !may_reach(interp, heap, process, descriptor) {
-        return refuse_stranger(interp, heap, process, call);
-    }
-    if matches!(kind, Some(FootprintKind::Range { .. })) {
-        return Ok(PrimResult::Return(covered));
-    }
     let Some(reference_class) = interp.well_known_class(well_known_classes::SHARED_REFERENCE)
     else {
         return Ok(PrimResult::Fail);
@@ -1669,7 +1709,7 @@ pub fn footprint_target(
 
 /// `FootprintDescriptor >> parts` of a subregion (`footprintMembers`): a fresh Array of its members as
 /// they were registered, in the process's own region. `OwnershipError` for whoever may not reach the
-/// footprint ([`may_reach`]); nil once the registration has ended, and for every other footprint. Fails
+/// footprint ([`told`]); nil once the registration has ended, and for every other footprint. Fails
 /// into the body for anything that is no descriptor the runtime made.
 pub fn footprint_members(
     interp: &mut Interpreter,
@@ -1678,22 +1718,21 @@ pub fn footprint_members(
     call: &PrimCall,
 ) -> Out {
     let descriptor = call.receiver(process);
-    let Some(id) = footprint_of(interp, heap, descriptor) else {
+    if footprint_of(interp, heap, descriptor).is_none() {
         return Ok(PrimResult::Fail);
-    };
-    let kind = interp.authority.footprint(id).map(|record| record.kind);
-    let Some(members) =
-        covered(heap, descriptor).filter(|_| matches!(kind, Some(FootprintKind::Subregion(_))))
-    else {
-        return Ok(PrimResult::Return(interp.nil));
-    };
-    if !may_reach(interp, heap, process, descriptor) {
-        return refuse_stranger(interp, heap, process, call);
     }
+    let members = match told(interp, heap, process, descriptor, Asked::Members) {
+        Told::Object(members) => members,
+        Told::Refused => return refuse_stranger(interp, heap, process, call),
+        Told::Nothing | Told::Storage(_) => return Ok(PrimResult::Return(interp.nil)),
+    };
     let count = heap.len(members);
+    // Held across the allocation: the descriptor may have lost them by then.
+    let mark = interp.scratch.len();
+    interp.scratch.push(members);
     let answer = interp.new_runtime_array(heap, process, count)?;
-    // The allocation may have moved the members.
-    let members = covered(heap, call.receiver(process)).ok_or(VmError::Layout("the members"))?;
+    let members = interp.scratch[mark];
+    interp.scratch.truncate(mark);
     for i in 0..count {
         let member = rt_slot(heap, members, i)?;
         rt_set_slot(heap, answer, i, member)?;
@@ -2191,7 +2230,7 @@ impl Interpreter {
     fn descriptor_coverage(&self, heap: &Heap, descriptor: Oop, depth: usize) -> Option<Coverage> {
         let id = footprint_of(self, heap, descriptor)?;
         let Some(record) = self.authority.footprint(id) else {
-            return Some(Coverage::Union(Vec::new()));
+            return Some(Coverage::ENDED);
         };
         Some(match record.kind {
             FootprintKind::Subregion(sub) | FootprintKind::WholeRegion(sub) => {
@@ -2204,7 +2243,7 @@ impl Interpreter {
                 ..
             } => {
                 let Some(target) = range_target(heap, descriptor) else {
-                    return Some(Coverage::Union(Vec::new()));
+                    return Some(Coverage::ENDED);
                 };
                 Coverage::Range {
                     target,
@@ -2222,7 +2261,7 @@ impl Interpreter {
                         hash: heap.ident_hash(storage),
                         cells,
                     },
-                    None => Coverage::Union(Vec::new()),
+                    None => Coverage::ENDED,
                 }
             }
             FootprintKind::Union(ids) => {

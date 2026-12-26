@@ -5753,6 +5753,13 @@ Array of descriptors. No named slot has moved: the accessors in an image of an e
 The owner is told while the footprint is lent, too. A loan counts whatever its mode and its delegation
 (`AuthorityTables::reaches_footprint`). An error and not nil, because nil says that there is no object.
 
+The owner may end the registration on another worker while a process asks. `told` therefore reads the slot
+once and asks about the very object that it answers; a coverage that no longer names it answers nil. And what
+an ended registration covers, `Coverage::ENDED`, lies in no loan. Nothing lies in everything, by the letter,
+so a borrower of something else in the region would have been let in at that moment. Lending on asks
+for the authority first and for the registration under the same lock right after it, so the reason there stays
+`InvalidFootprint` (`may_lend_on`).
+
 **What it holds.** The slot is an ordinary reference, and the runtime empties it when the registration ends:
 at `unregister:`, at a `basicResize:` that cuts the range, and when the owner has ended. As long as the
 registration stands, the list in the region's control holds the descriptor and with it the storage, and the
@@ -5786,7 +5793,7 @@ A shared region never retires, so its registrations stand and hold their storage
 **An unregistered range of a storage** names no storage any more, so its manager can't be read from it: a
 borrow of it is `InvalidFootprint` for whoever asks, and no longer `OwnershipError` for a stranger.
 
-**Tests.** `FootprintDescriptorTest`: who is told what, every kind across a boundary, a union that its
-borrower lends on, a transfer beside a kept descriptor, the end of a registration, and what is held, by an
+**Tests.** `FootprintDescriptorTest`: who is told what, also while the registration ends on another worker,
+every kind across a boundary, a union that its borrower lends on, a transfer beside a kept descriptor, the end of a registration, and what is held, by an
 object that is held weakly and lies in the described storage. `ConformanceRestartOfferTest` has the
 summary's descriptors.

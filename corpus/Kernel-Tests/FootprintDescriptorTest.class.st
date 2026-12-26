@@ -135,6 +135,51 @@ FootprintDescriptorTest >> testABorrowerIsAStrangerToWhatItIsNotLent [
 	self assert: { { false. true. true. false }. { false. false. true. false } } equals: answers asArray
 ]
 
+{ #category : #asking }
+FootprintDescriptorTest class >> askIn: aStorage [
+	"Ask the descriptor in the first cell of aStorage for its target and its parts until the second cell is
+	set, and answer how often there was something else than nil or an OwnershipError."
+	| var given |
+	given := 0.
+	[ (aStorage at: 2) isNil ] whileTrue: [
+		| descriptor |
+		descriptor := aStorage at: 1.
+		descriptor isNil ifFalse: [
+			{ self told: [ descriptor target ]. self told: [ descriptor parts ] } do: [ :answer |
+				(answer isNil or: [ answer == #refused ]) ifFalse: [ given := given + 1 ] ] ] ].
+	^ given
+]
+
+{ #category : #tests }
+FootprintDescriptorTest >> testNobodyIsToldBecauseARegistrationEnds [
+	"§4.11.2, §4.13.4, §4.15.2: three children have a loan of something else in the region and ask, while the
+	owner registers ranges and subregions by turns and ends each registration, by unregister: or, in the
+	owned region, where an object can be resized, now and then by a shrink. Whenever the end comes, they
+	are refused, or told that there is nothing."
+	{ OwnedRegion create. SharedRegion create } do: [ :region |
+		| cells buffer other given |
+		cells := SharedStorage size: 2 initial: nil.
+		buffer := region allocateDuring: [ Array new: 4 withAll: 7 ].
+		other := region control registerRangeOf: (region allocateDuring: [ Array new: 1 ]) from: 1 length: 1.
+		given := TaskScope run: [ :scope |
+			| children |
+			children := (1 to: 3) collect: [ :i |
+				scope fork: [ FootprintDescriptorTest askIn: cells ] under: (BorrowRequest readOnly: other) ].
+			[ 1 to: 2000 do: [ :i |
+				| descriptor |
+				descriptor := i odd
+					ifTrue: [ region control registerRangeOf: buffer from: 1 length: 2 ]
+					ifFalse: [ region control registerSubregionContaining: { region allocateDuring: [ Array new: 1 ] } ].
+				cells at: 1 put: descriptor.
+				i \\ 4 < 2 ifTrue: [ Processor yield ].
+				(i \\ 8 = 1 and: [ region class == OwnedRegion ])
+					ifTrue: [ buffer basicResize: 1; basicResize: 4 ]
+					ifFalse: [ region control unregister: descriptor ] ] ]
+				ensure: [ cells at: 2 put: #end ].
+			children collect: [ :each | each value ] ].
+		self assert: { 0. 0. 0 } equals: given asArray ]
+]
+
 { #category : #tests }
 FootprintDescriptorTest >> testEveryKindCrossesAndStaysItself [
 	"§7.5: a descriptor of any kind may cross. It comes back as the same object, valid, and with its first

@@ -258,6 +258,11 @@ impl SharedCell {
 }
 
 impl Coverage {
+    /// What a registration covers that has ended: nothing. It overlaps nothing, and it lies in nothing
+    /// ([`AuthorityTables::coverage_contains`]), so that nobody reaches it by a loan of something else. An
+    /// empty range is not this: it has its place in an object.
+    pub const ENDED: Coverage = Coverage::Union(Vec::new());
+
     /// Visits the oops the coverage holds.
     fn trace(&mut self, visitor: &mut dyn FnMut(&mut Oop)) {
         match self {
@@ -1414,10 +1419,13 @@ impl AuthorityTables {
 
     /// Whether `inner` lies inside `outer` (§4.15.2: delegation cannot enlarge a footprint). A
     /// part of `inner` must lie inside one part of `outer` (conservative for a range that spans
-    /// two parts of a union).
+    /// two parts of a union). What has ended ([`Coverage::ENDED`]) lies inside nothing, and neither
+    /// does a union with such a part.
     pub fn coverage_contains(&self, outer: &Coverage, inner: &Coverage) -> bool {
         match (outer, inner) {
-            (_, Coverage::Union(parts)) => parts.iter().all(|p| self.coverage_contains(outer, p)),
+            (_, Coverage::Union(parts)) => {
+                !parts.is_empty() && parts.iter().all(|p| self.coverage_contains(outer, p))
+            }
             (Coverage::Union(parts), _) => parts.iter().any(|p| self.coverage_contains(p, inner)),
             (
                 Coverage::Subtree(o) | Coverage::Fresh(o),
@@ -1939,11 +1947,22 @@ impl AuthorityTables {
                 (Delegation::Partition, LeaseKind::Exclusive, LeaseKind::Exclusive) => true,
                 _ => false,
             };
-            if permitted && self.coverage_contains(&g.coverage, &request.coverage) {
+            if permitted && self.may_lend_on(&g.coverage, &request.coverage) {
                 return Ok(Some(lease));
             }
         }
         Err(refused)
+    }
+
+    /// Whether the holder of a loan over `outer` may lend `inner` on, as far as `inner` is still
+    /// registered: a part that has ended is no question of authority. The check that follows,
+    /// [`footprint_valid_for`](Self::footprint_valid_for), refuses the whole request for it
+    /// (`InvalidFootprint`), under the same lock.
+    fn may_lend_on(&self, outer: &Coverage, inner: &Coverage) -> bool {
+        match inner {
+            Coverage::Union(parts) => parts.iter().all(|p| self.may_lend_on(outer, p)),
+            _ => self.coverage_contains(outer, inner),
+        }
     }
 
     /// The footprint of request `i` is a valid registration of its region (B.3 step 1).
@@ -4957,6 +4976,13 @@ mod tests {
             "a range in a subtree"
         );
         assert!(!t.coverages_overlap(&range(0, 1), &sub(w.b.0)));
+        // What has ended lies in nothing, alone or in a union; an empty range lies where it is.
+        let half = Coverage::Union(vec![sub(w.a1.0), Coverage::ENDED]);
+        assert!(!t.coverage_contains(&sub(w.root), &Coverage::ENDED));
+        assert!(!t.coverage_contains(&sub(w.root), &half));
+        assert!(!t.coverage_contains(&Coverage::ENDED, &Coverage::ENDED));
+        assert!(t.coverage_contains(&range(0, 4), &range(2, 0)));
+        assert!(!t.coverage_contains(&range(0, 4), &range(5, 0)));
         assert!(t.coverage_contains(&sub(w.a.0), &sub(w.a1.0)));
         assert!(!t.coverage_contains(&sub(w.a1.0), &sub(w.a.0)));
         assert!(t.coverage_contains(&sub(w.root), &union));
