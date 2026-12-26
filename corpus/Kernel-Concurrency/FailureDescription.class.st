@@ -191,8 +191,9 @@ FailureDescription >> isOmitted [
 
 { #category : #testing }
 FailureDescription >> isTruncated [
-	"Whether a text, a sequence or the causes were cut, a value did not fit, or the structured failure
-	that I describe retained fewer failures than there were (§27.6.6)."
+	"Whether a text, a sequence or the causes were cut, a value did not fit, the structured failure
+	that I describe retained fewer failures than there were (§27.6.6), or the describing execution might not
+	read a cause (§19.11.5)."
 	^ truncated
 ]
 

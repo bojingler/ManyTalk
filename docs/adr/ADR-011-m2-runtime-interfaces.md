@@ -4983,3 +4983,31 @@ A primitive that blocks its worker remains a bug (above). The calls that do it a
 output to the command's reader in `Interpreter::in_host`, which also lets a stop of the world pass,
 and the host's synchronous services in `Interpreter::in_operating_system`. A transaction that wants
 to run alone does not wait for them.
+
+## Amendment (the encoder asks for every cause, 2026-12-26)
+
+F.2 reads by trusted access, and `FailureDescription of:` asked for the exception alone before it. The
+causes were read without a question, at a settlement and at an abort boundary too. So a process could
+have the text and the class of an exception described that it may not read itself, if it held a
+reference: one in storage that is lent, or that of a running sibling in a slot which both borrow in turn.
+
+- **Every cause is asked for as the exception is**, before anything of it is read, its class included
+  (§19.11.5: "Extraction must respect the source execution's valid access"; `Encoder::readable`, which
+  the projections have asked from the start). A cause that may not be read ends the chain, and the
+  description is `TRUNCATED`. That is no error, and nothing says which cause it was.
+- **With whose authority:** that of the process that encodes. At a settlement it is the producer, whose
+  leases go back after the description is made. A cause in a borrow that it still holds is told.
+- **The list of children** of a structured failure (`failures`) is asked for as well, and read through the
+  process's mode. A program can write the field: what is no Array, or may not be read, is left out as a
+  whole, `TRUNCATED`. Something else than an Array ended the run with a fatal error before.
+- **Not asked for: the exception itself at a settlement and at an abort boundary.** The process has
+  signalled it, which takes the authority to write it. If a cleanup block has given its storage back
+  since, the description still has its text. What an outcome should say then the text does not tell.
+- **A candidate** (ADR-020 J.3) may not learn that an earlier position holds what it describes, and an
+  export cannot wait as an access does. `Encoder::readable` gives its speculation up
+  (`WitnessLog::give_up`), as for a witness that has passed its bound (F.6): it waits for its turn and
+  runs again as the head. An object in a `#projection` field was described as unreadable before, or
+  not, as the candidate was faster than the position before it or slower.
+
+Tests: `ConformanceWithheldCauseTest`; `TransactionalCollectionTest >>
+testACandidateDescribesWhatAPrecedingPositionHoldsAtItsTurn`.

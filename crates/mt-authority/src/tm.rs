@@ -3052,7 +3052,8 @@ struct WitnessEntries {
     datum_filter: [u32; WITNESS_FILTER_WAYS],
     /// Per way, one more than the index of the verdict entry it remembers; 0 for none.
     filter: [u32; WITNESS_FILTER_WAYS],
-    /// Whether a record was refused, past [`WITNESS_ENTRIES`] or for a failed growth (F.6).
+    /// Whether a record was refused, past [`WITNESS_ENTRIES`] or for a failed growth (F.6), or the
+    /// speculation given up ([`WitnessLog::give_up`]).
     exhausted: bool,
 }
 
@@ -3105,6 +3106,12 @@ impl WitnessLog {
     /// candidate is discarded at its turn.
     pub fn exhausted(&self) -> bool {
         self.entries.as_ref().is_some_and(|e| e.exhausted)
+    }
+
+    /// Gives a candidate's speculation up, as a refused record does: its evaluation has met what it may
+    /// see only at its turn, where it cannot wait (ADR-020 J.3, F.6). May allocate the log's box.
+    pub fn give_up(&mut self) {
+        self.entries_mut().exhausted = true;
     }
 
     /// Number of entries, datums and verdicts.

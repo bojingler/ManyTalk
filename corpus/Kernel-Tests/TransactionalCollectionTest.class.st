@@ -599,6 +599,65 @@ TransactionalCollectionTest >> testACandidatesInstanceVariableAccessWaitsForItsT
 	self assert: 0 equals: (self arrivalsAt: #childInvalidated)
 ]
 
+{ #category : #tasks }
+TransactionalCollectionTest class >> describingMembersIn: aRole failing: aBoolean out: anOut [
+	"As boxedMembersIn:out:, with a report in the place of each box. C1 describes an exception with C0's
+	report in a #projection field, or fails with it, if aBoolean. What the description says of the report
+	goes into anOut."
+	| shared reports first footprints said |
+	Processor activeProcess name: aRole.
+	shared := SharedRegion create.
+	reports := #(1 2) collect: [ :each |
+		shared allocateDuring: [ ProjectionReportFixture source: 'before' errors: nil tree: nil ] ].
+	first := reports at: 1.
+	footprints := (reports collect: [ :each | shared registerSubregionContaining: { each } ]) asArray.
+	said := Transaction atomic: [ | description report |
+		description := [ (#(1 2)
+			parallelCollect: [ :position |
+				TransactionalCollectionTest nameAndNoteAt: position - 1.
+				position = 1
+					ifTrue: [
+						Checkpoint reach: #c0HeldTCD.
+						first instVarNamed: 'source' put: 'written' ]
+					ifFalse: [ | failure |
+						failure := ProjectionFailureFixture report: first.
+						aBoolean ifTrue: [ failure signal ].
+						FailureDescription of: failure ] ]
+			under: (BorrowRequest exclusiveEach: footprints)) asArray at: 2 ]
+				on: CollectionFailure
+				do: [ :e | e return: e failures first ].
+		report := description fieldAt: #report ifAbsent: [ nil ].
+		{ report isUnreadable. report fieldAt: #source ifAbsent: [ nil ] } ].
+	anOut at: 1 put: (said at: 1).
+	anOut at: 2 put: (said at: 2).
+	^ #done
+]
+
+{ #category : #'tests - candidates' }
+TransactionalCollectionTest >> testACandidateDescribesWhatAPrecedingPositionHoldsAtItsTurn [
+	"ADR-020 J.3, F.6; §19.11.5. The encoder asks whether C1 may read the report that C0 holds. The answer may
+	not reach a candidate, and an export cannot wait: C1 stops, waits for its turn, and describes the
+	report when it runs again as the head, with what C0 has written. It was marked unreadable where C1 was
+	faster than C0."
+	RuntimeDiagnostics speculationWindow = 0 ifTrue: [
+		^ self skip: 'needs a speculation window of at least 1 (ADR-020 J.2)' ].
+	#(false true) do: [ :failing | | out script var seen |
+		out := SharedStorage size: 2 initial: nil.
+		script := ScheduleScript named: (failing ifTrue: [ #candidateFailsTCD ] ifFalse: [ #candidateDescribesTCD ]).
+		script checkpoint: #c0HeldTCD for: 'C0' occurrence: 1.
+		script checkpoint: #lookedTCD.
+		script order: #lookedTCD before: #c0HeldTCD.
+		self runSchedule: script during: [
+			| task |
+			task := Task execute: [
+				TransactionalCollectionTest describingMembersIn: 'ownerTCD' failing: failing out: out ].
+			seen := self waitForMemberAt: 1 in: #awaitingTurn.
+			Checkpoint reach: #lookedTCD.
+			self assert: #done equals: task observation value ].
+		self assert: #candidate equals: (seen at: 13).
+		self assert: { false. 'written' } equals: { out at: 1. out at: 2 } ]
+]
+
 { #category : #'tests - candidates' }
 TransactionalCollectionTest >> testACandidatesExhaustedWitnessWaitsForItsTurn [
 	"ADR-020 F.6's first bullet, J.3 (slice WS-F4.2): C1, run ahead as a candidate while C0 is held,

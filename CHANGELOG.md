@@ -961,6 +961,16 @@ Faster are a warning that is resumed in many processes at once (a fifth of the t
   that has been changed by reflection is `InvalidFootprint`. Like a registration, `unionOf:` reads its
   Array once, as `at:` does. `BorrowRequest exclusiveEach:` keeps a copy: storing into the Array afterwards
   made the leases of later children name the wrong footprint. In 0.9.3 and before too.
+- **A failure's description no longer tells of a cause that the describing process may not read** (§19.11.5;
+  ADR-011's amendment; 0.9.3 and before too). While a child has an exception on loan, `theirs messageText` is
+  `AccessSuspended` for the owner and `FailureDescription of: theirs` is refused. Yet with `own cause: theirs`
+  the description of `own` had the text and the class of `theirs`, and so had the outcome of a task and what
+  leaves a transaction. The causes now end before such an exception, and `isTruncated` answers true. **What
+  changes for a program:** a child that gives a borrow back before it fails has no cause from there in its
+  outcome. Give it back afterwards, or leave that to the end of the child.
+- **What an invocation of a parallel collection in a transaction describes does not depend on how fast it is**
+  (ADR-020 J.3; 0.9.3 and before too). An object in a `#projection` field that an earlier invocation has
+  borrowed was described as unreadable if that one was still at work. The later one now waits for its turn.
 
 ### Known limits
 
@@ -974,10 +984,6 @@ Faster are a warning that is resumed in many processes at once (a fifth of the t
   around the expression, `[ a / b ] withRestart: #useValue offering: { #value -> #scalar } do: [ :value | value ]`,
   and choose that. A handler in the process itself resumes them as before. In 0.11 `ZeroDivide` will declare one, and
   a supervised child will wait at a division by zero, where it fails today (D244).
-- **The runtime believes the field `failures` of a `ScopeFailure`**, which it fills itself. A program that writes something
-  other than an Array of descriptions into it, a subclass's method for example, ends with an internal error when that
-  failure leaves a transaction; in 0.9.3 it was a `TransactionFailure`. And the descriptions in such an Array leave the
-  transaction although the Array is lent. Leave the field alone.
 - **Short pieces of work inside one transaction scale less than we want** (D242): the 0.10 series is held to
   2.5 times one worker's speed on 15 workers, as 0.9 was; 5 times stays an open target.
 
@@ -1004,9 +1010,6 @@ In 0.9.3 and before too:
   unregistered (§§4.13.2, 4.13.5): `registerSubregionContaining:` answers `InvalidFootprint`. In 0.9.3 too. Where
   the division stays the same, keep the subregion registered and lend it again. Where a program divides its data
   anew for each phase, register ranges, which can be registered again, or make the objects of each phase afresh.
-- **`FailureDescription of:`, and the description of a failed task, include the causes of an exception without asking
-  whether their reader may see them** (§§4.15.4, 19.4). An exception that another process still holds can be read so,
-  its text for example, by whoever has a reference to it and makes it the `cause` of an exception of their own.
 - **The footprint descriptor of a `SharedStorage` lets whoever holds it read the storage**, through `target`
   (§4.11.2, §7.5), where a descriptor should give no access at all. It never lets anybody write. Give it only to
   code that may read the storage. 0.11 takes the access away: pass `control readOnly` where reading is meant.

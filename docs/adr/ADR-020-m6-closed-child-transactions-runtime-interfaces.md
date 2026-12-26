@@ -5245,3 +5245,12 @@ step that a process which goes on keeps no registration without such a frame or 
 `a_refused_access_leaves_no_registration_whatever_its_handler_answers`, and
 `a_process_that_ends_between_two_issues_of_its_access_leaves_no_registration`. `SequentialRegrantTest`
 has a cancelled task that writes in its cleanup block, once and while it is woken again and again.
+
+## Amendment (a candidate's export that meets an earlier position's grant, 2026-12-26)
+
+J.3 lets a candidate wait for its turn before the verdict of a grant that precedes it reaches its evaluation.
+The failure export asks for authority too (ADR-011's amendment of this day) and cannot wait: it runs inside a
+primitive or at the member's boundary, with a description half made. It gives the candidate's speculation up
+instead (`WitnessLog::give_up`, which marks the log as F.6's exhaustion does, and `Encoded::Exhausted`): the
+candidate is discarded, waits for its turn (`ChildPhase::Restart`) and runs again as the head, for which no
+grant precedes. Before, the encoder took the refusal for its own and described the object as unreadable.
