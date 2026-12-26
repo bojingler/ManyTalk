@@ -549,6 +549,15 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
   `registerDisjointRanges:`. Both signal `BorrowConflict` now until the first child has settled, as they did
   where it had allocated under an explicit lease (`allocationNamed:`). Register the range after the join. In
   0.9.3 and before too.
+- **A footprint made of others no longer changes** (§4.13.1, §4.11.2; ADR-018's amendment). `parts` of a
+  union handed out the Array from which the runtime took what a borrow of the union covers. After
+  `union parts at: 1 put: union` the next `FootprintDescriptor unionOf: { union }` ended the whole system,
+  and with the footprint of another process's region in it the union was lent as if its owner could lend
+  that; the borrower got no access by it, and the other process lost none. `parts` answers a fresh Array
+  each time now, that of a subregion too, and storing into it changes nothing in the footprint. A union
+  that has been changed by reflection is `InvalidFootprint`. Like a registration, `unionOf:` reads its
+  Array once, as `at:` does. `BorrowRequest exclusiveEach:` keeps a copy: storing into the Array afterwards
+  made the leases of later children name the wrong footprint. In 0.9.3 and before too.
 - **What a registration has checked is what it registers** (§4.13.2, §4.13.3, §4.15.6; ADR-018's amendment).
   `registerSubregionContaining:` and `registerDisjointRanges:` read the Array they are given several times
   and did not ask whether the owner may read it. A child that has borrowed the Array, or anyone if it lies

@@ -5459,3 +5459,43 @@ testTheArgumentsOfARegistrationAreReadWithTheOwnersAuthority`, without a race, o
 `mt-conformance`'s `argument_arrays.rs`, where another worker writes one of six kinds of things into the
 Array at the first stop inside the primitive; `tx_grants.rs`'s
 `a_registration_waits_for_the_array_it_is_given`.
+
+## Amendment (A.2, B.3, G.3: the parts of a descriptor, 2026-12-26)
+
+A descriptor's `PARTS` was an ordinary Array of the home region that `FootprintDescriptor >> parts` handed
+out, though the descriptor itself is read-only (A.2). For a union the runtime reads it: `leaves`, when it
+forms a further union, and `descriptor_coverage`, when the union is lent. The record in the tables names the
+parts too, and nothing compared the two. A union put into its own parts made `leaves` recurse until the
+stack ended, and the process with it. A foreign region's footprint, or a shared storage's, was lent
+without the question whether the issuer may lend it, which is asked for the union's region alone. The barrier
+looks a grant up by the region of the object's tag, so nobody got access to anything by such a loan and
+nobody lost any; the foreign owner went on reading, writing, lending and registering.
+
+1. **`parts` answers a copy**, a union's and a subregion's, made in the process's own region whatever
+   domain is selected. The Array in the descriptor stays what it was, with the tag of the home region, so
+   the boundary engine refuses what it refused: nothing new is admitted. (A read-only Array would be
+   judged by what it holds, rule 2, and a child could then capture the union that its plan lends it.) A
+   process that may not read the Array gets the Array itself, as it did, and can ask it for its size.
+2. **The record says what a union is.** `union_parts` compares each part with the id that the record names at
+   its place; a union for which they differ, by a store through reflection, describes nothing
+   (`InvalidFootprint`). A part's record is older than the union's, so the walk ends.
+3. **Nesting has no bound when a union is formed**, since a program that collects footprints one by one,
+   `unionOf: { union. next }`, nests one with each. `leaves` and `AuthorityTables::footprint_is_valid`
+   recursed, so a long enough chain ended the stack; they keep a list now. Lending goes eight deep, as it
+   did (`descriptor_coverage`), and the walks that only a lent union meets (`footprint_holds`,
+   `empty_registrations`) no deeper.
+4. **`unionOf:` reads its Array once**, as the registrations do (the amendment before this one), and
+   `BorrowRequest exclusiveEach:` keeps a copy of its sequence, of which `footprint` answers a copy, since
+   `fill_child_authority` reads it when a child begins, long after the plan was judged.
+
+*What else a descriptive object hands out and the runtime reads later* (by reading): nothing.
+`TransferUnit` and `RegionDescriptor` hold ids and each other, `AllocationRequest` a region's or a lease's
+protected handle and values, `CapturePlan` read-only Arrays or answers a copy (`exposed:`), `AnswerPlan`
+rows that the runtime made read-only. `ActorSpec >> arguments` answers the object itself, which the
+creation of an actor judges for sharing.
+
+**Tests**, which fail without the change: `ConformanceOwnershipTest >>
+testWhatADescriptorIsMadeOfDoesNotChange` and `testAUnionIsWhatItsRecordSays`;
+`ConformanceDisjointPlanTest >> testAPlanKeepsTheFootprintsItWasMadeWith`; `argument_arrays.rs`'s
+`a_union_is_formed_of_the_footprints_that_were_checked`. What stays as it was is in
+`testFootprintsCollectedOneByOneFormAUnion` and `testABorrowerAsksItsFootprintForItsPartsAlone`.

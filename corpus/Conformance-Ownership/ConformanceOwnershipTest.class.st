@@ -182,3 +182,120 @@ ConformanceOwnershipTest >> allocateIn: aRegion thenReturn: anObject [
 	aRegion allocateDuring: [ ^ anObject ].
 	^ #notReached
 ]
+
+{ #category : #tests }
+ConformanceOwnershipTest >> testWhatADescriptorIsMadeOfDoesNotChange [
+	"§4.13.1, §4.11.2; ADR-018's amendment on the parts of a descriptor. parts answers a fresh Array each
+	time, a union's as a subregion's: what a program stores into it, the union itself included, is not
+	in the descriptor, which is formed into other unions and lent as before."
+	| region buffer range union |
+	region := OwnedRegion create.
+	buffer := region allocateDuring: [ Array new: 4 ].
+	range := region registerRangeOf: buffer from: 1 length: 2.
+	union := FootprintDescriptor unionOf: { range }.
+	#(union subregion) do: [ :kind |
+		| descriptor part |
+		part := kind == #union ifTrue: [ range ] ifFalse: [ region allocateDuring: [ Array new: 1 ] ].
+		descriptor := kind == #union ifTrue: [ union ] ifFalse: [ region registerSubregionContaining: { part } ].
+		self assert: (descriptor parts at: 1) == part.
+		descriptor parts at: 1 put: descriptor.
+		self assert: 1 equals: descriptor parts size.
+		self assert: (descriptor parts at: 1) == part.
+		self assert: (SharedRegion create allocateDuring: [ descriptor parts at: 1 ]) == part ].
+	self assert: (FootprintDescriptor unionOf: { union }) isValid.
+	TaskScope run: [ :scope |
+		scope fork: [ buffer at: 1 put: #lent ] under: (BorrowRequest exclusive: union).
+		scope join ].
+	self assert: #lent equals: (buffer at: 1)
+]
+
+{ #category : #tests }
+ConformanceOwnershipTest >> testAUnionIsWhatItsRecordSays [
+	"§4.13.1, §28.2: a program that reaches the Array in a union by reflection and stores something else
+	into it has a union that describes nothing. It is formed into no other union and lent to nobody:
+	InvalidFootprint, whether the thing is no footprint, the union itself, which has no end, or a
+	footprint that its owner could not lend."
+	| region elsewhere storage |
+	region := OwnedRegion create.
+	elsewhere := [ OwnedRegion create control wholeRegionFootprint ] future value.
+	storage := [ (SharedStorage managedSize: 1 initial: 0) footprint ] future value.
+	#(immediate nothing itself elsewhere storage) do: [ :kind |
+		| union thing lent |
+		union := FootprintDescriptor unionOf: {
+			region registerRangeOf: (region allocateDuring: [ Array new: 1 ]) from: 1 length: 1 }.
+		thing := kind == #immediate
+			ifTrue: [ 7 ]
+			ifFalse: [ kind == #itself
+				ifTrue: [ union ]
+				ifFalse: [ kind == #elsewhere ifTrue: [ elsewhere ] ifFalse: [ kind == #storage ifTrue: [ storage ] ifFalse: [ nil ] ] ] ].
+		(union instVarAt: 6) at: 1 put: thing.
+		self assert: (union parts at: 1) == thing.
+		self should: [ FootprintDescriptor unionOf: { union } ] raise: InvalidFootprint.
+		lent := TaskScope run: [ :scope |
+			[ scope fork: [ 0 ] under: (BorrowRequest exclusive: union). #lent ]
+				on: InvalidFootprint
+				do: [ :e | e return: #InvalidFootprint ] ].
+		self assert: #InvalidFootprint equals: lent ]
+]
+
+{ #category : #tests }
+ConformanceOwnershipTest >> testFootprintsCollectedOneByOneFormAUnion [
+	"§4.13.1, §4.13.4: { union. next } nests a union in the next one with each footprint. A chain of twenty
+	is a union like any other: valid, itself, a part of others, refused beside a footprint that it
+	covers, and invalid once one of its ranges is unregistered. To be lent it is nested too deep, more
+	than eight, and always was: InvalidFootprint. A chain is as long as a program makes it."
+	| region buffer ranges chain lend var long |
+	region := OwnedRegion create.
+	buffer := region allocateDuring: [ Array new: 20 ].
+	ranges := (1 to: 20) collect: [ :i | region registerRangeOf: buffer from: i length: 1 ].
+	chain := OrderedCollection with: (FootprintDescriptor unionOf: { ranges first }).
+	2 to: 20 do: [ :i | chain add: (FootprintDescriptor unionOf: { chain last. ranges at: i }) ].
+	lend := [ :union |
+		TaskScope run: [ :scope |
+			[ scope fork: [ 0 ] under: (BorrowRequest exclusive: union). #lent ]
+				on: InvalidFootprint
+				do: [ :e | e return: #InvalidFootprint ] ] ].
+	self assert: (chain allSatisfy: [ :each | each isValid ]).
+	self assert: chain last = chain last.
+	self deny: chain last = (chain at: 19).
+	self assert: (chain last parts at: 1) == (chain at: 19).
+	self assert: (chain last parts at: 2) == ranges last.
+	self should: [ FootprintDescriptor unionOf: { chain last. ranges first } ] raise: InvalidFootprint.
+	self assert: #lent equals: (lend value: (chain at: 9)).
+	self assert: #InvalidFootprint equals: (lend value: (chain at: 10)).
+	self assert: #InvalidFootprint equals: (lend value: chain last).
+	long := chain last.
+	1 to: 1000 do: [ :i | long := FootprintDescriptor unionOf: { long } ].
+	self assert: long isValid.
+	region unregister: ranges first.
+	self deny: chain last isValid.
+	self deny: long isValid
+]
+
+{ #category : #tests }
+ConformanceOwnershipTest >> testABorrowerAsksItsFootprintForItsPartsAlone [
+	"§4.11.2, §4.15.6: the footprint of a child's own lease tells it how many parts it has. The parts lie
+	in the owner's storage, which the child is not lent: reading one is OwnershipError, and so is a
+	store."
+	| region |
+	region := OwnedRegion create.
+	#(union subregion) do: [ :kind |
+		| member footprint seen |
+		member := region allocateDuring: [ Array new: 2 ].
+		footprint := kind == #subregion
+			ifTrue: [ region registerSubregionContaining: { member } ]
+			ifFalse: [ FootprintDescriptor unionOf: { region registerRangeOf: member from: 1 length: 1 } ].
+		seen := SharedStorage size: 3 initial: nil.
+		TaskScope run: [ :scope |
+			scope
+				fork: [ :authority | | parts |
+					parts := authority leases first footprint parts.
+					seen at: 1 put: parts size.
+					seen at: 2 put: ([ parts at: 1. #read ] on: OwnershipError do: [ :e | e return: #OwnershipError ]).
+					seen at: 3 put: ([ parts at: 1 put: 7. #written ] on: OwnershipError do: [ :e | e return: #OwnershipError ]) ]
+				under: (BorrowRequest exclusive: footprint).
+			scope join ].
+		self assert: 1 equals: (seen at: 1).
+		self assert: #OwnershipError equals: (seen at: 2).
+		self assert: #OwnershipError equals: (seen at: 3) ]
+]
