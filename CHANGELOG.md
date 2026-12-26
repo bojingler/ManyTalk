@@ -965,7 +965,8 @@ In 0.9.3 and before too:
   classes and shared objects can be damaged for the rest of the session: a value may become writable. An Array
   written at the call is safe.
 - **The Array that `FootprintDescriptor >> parts` answers is the descriptor's own** (§4.13.1). A program that stores
-  into it can end with an internal error, or make a loan that covers nothing. Only read it.
+  into it can end with an internal error, or make a loan that covers nothing. Only read it. And `BorrowRequest
+  exclusiveEach:` keeps the Array it is given: don't store into that one afterwards either.
 - **`FailureDescription of:`, and the description of a failed task, include the causes of an exception without asking
   whether their reader may see them** (§§4.15.4, 19.4). An exception that another process still holds can be read so,
   its text for example, by whoever has a reference to it and makes it the `cause` of an exception of their own.
