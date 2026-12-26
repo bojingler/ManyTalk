@@ -425,14 +425,20 @@ marked as truncated where the description has any.
 **H.3 How an offer travels to the failure.** `Termination::Unhandled` becomes
 `{ exception, offer }`; `NativeKind` keeps its 48 bytes. The offer is `nil`, the rows taken at the
 offer point before any frame goes, a description that was already posted, or a mark that it was
-omitted. The rows are made only when a restart is offered. The summary is encoded together with the
-delivered failure, at settlement or export, by the same encoder, and each marks its own omissions.
-Inside a transaction both lie outside the attempt's chunks (ADR-019 L).
+omitted. The rows are made only when a restart is offered. The encoder makes the summary, and it and
+the delivered failure each mark their own omissions.
 
-The offer and the failure count in one payload, each distinct value once (ADR-016's amendment "one
-size for what a description carries"). The rows come first, then the failure's fields, then the
-summary. So a large failure takes no restart off the list, and the summary, which mostly repeats
-what the failure carries, costs little.
+*At the body of a process or of a task scope the offer is described where it is made* (amended on 2026-12-26):
+one that is posted, and one that nobody is asked about, `#unanswered`, as soon as its signal ends
+(`Interpreter::end_signal`), before a cleanup block runs. §19.11.5: "A lapsed offer that the signal made before
+keeps its failure summary." So the summary says what the exception was at its signal, also where a cleanup block
+changes it or returns the storage that it lies in. The delivered failure says what it is when it is described.
+Such a failure is encoded twice, if restarts were on offer, and each time in a payload of its own.
+
+*At an abort boundary* the two are encoded together, at the export, and lie outside the attempt's chunks (ADR-019
+L). They count in one payload, each distinct value once (ADR-016's amendment "one size for what a description
+carries"). The rows come first, then the failure's fields, then the summary. So a large failure takes no restart
+off the list, and the summary, which mostly repeats what the failure carries, costs little.
 
 - A cleanup block that fails replaces the failure and with it the offer.
 - `FailureDescription` gains `lapsedOffer`, `exceptionClass` and `withheld`. `Exception` gains the
@@ -463,10 +469,9 @@ exception's own slot `lapsedOffer` gets the offer, when the scope's exit is over
 handler outside the scope can make a plan of `failure cause lapsedOffer` and run the work again, in a new
 process or by `TaskScope run:answering:`.
 
-- *Described then.* A declined or abandoned offer has its description. The record of one that nobody was
-  asked about is described at the exit, `#unanswered`, by the encoder. That costs the description of the
-  failure, for an error with restarts on offer, and nothing without. A shortage leaves the mark of an
-  omitted offer.
+- *Described before.* Every offer has its description when the body begins to unwind (H.3). That costs the
+  description of the failure, for an error with restarts on offer, and nothing without. A shortage leaves the
+  mark of an omitted offer.
 - *An earlier offer gives way.* An exception that has left a transaction in the body brings that offer.
   It gets the one made at the end of the body, or none, as its description does at the end of a process.
 - *A new signal clears it.* The exception can be taken out of the `ScopeFailure` and signalled again, and

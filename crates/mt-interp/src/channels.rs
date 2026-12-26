@@ -248,27 +248,35 @@ impl Interpreter {
         self.disposed(heap, process, description, None)
     }
 
-    /// The lapsed offer of `failed`, with which the body of a task scope has failed (§10.8), as the cause
-    /// of the scope failure keeps it: described, and `#unanswered` where nobody was asked. Null where it
-    /// offered nothing.
+    /// `failed`, with which the body of a process or of a task scope fails (§5.4, §10.8), its offer
+    /// described: `#unanswered` where nobody was asked and there is only the record of the restarts, else
+    /// as it lapsed. Unchanged where it offered nothing. Without memory for the description it says that
+    /// an offer was omitted.
     pub(crate) fn offer_lapsed_with_body(
         &mut self,
         heap: &mut Heap,
         process: &mut Process,
         failed: Failed,
-    ) -> Result<Oop, VmError> {
-        let offer = failed.offer;
+    ) -> Result<Failed, VmError> {
+        let Failed { exception, offer } = failed;
         if offer.is_null()
             || offer == self.true_object
             || self.is_instance_of_well_known(heap, offer, w::OFFER_DESCRIPTION)
         {
-            return Ok(offer);
+            return Ok(failed);
         }
-        let Some(description) = self.offer_description(heap, process, failed)? else {
-            return Ok(self.true_object);
-        };
-        let lapsed = self.disposed(heap, process, description, Some("unanswered"))?;
-        Ok(lapsed.unwrap_or(self.true_object))
+        let mark = self.scratch.len();
+        self.scratch.push(exception);
+        let described = self.offer_description(heap, process, failed);
+        let exception = self.scratch[mark];
+        self.scratch.truncate(mark);
+        match described? {
+            Some(description) => self.lapse(heap, process, exception, description, "unanswered"),
+            None => Ok(Failed {
+                exception,
+                offer: self.true_object,
+            }),
+        }
     }
 
     /// `exception` with the offer of `description`, which has lapsed as `disposition` says. Without

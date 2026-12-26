@@ -541,6 +541,32 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
 
 ### Fixed
 
+- **A failure's description no longer tells of an exception that its process has given back** (§19.11.5, amended;
+  F-34.3-865, F-34.3-866; ADR-011's amendment; 0.9.3 and before too). A child can signal an exception that lies in
+  storage it has borrowed, and return the borrow in a cleanup block. It may not read the exception any more, and
+  yet its outcome had the text:
+
+  ```smalltalk
+  region := OwnedRegion create.
+  theirs := (region allocateDuring: [
+      #(1) parallelCollect: [ :each | KeyNotFound new messageText: 'secret'; yourself ] ]) first.
+  [ TaskScope run: [ :scope |
+      scope
+          fork: [ :authority | [ theirs signal ] ensure: [ authority leases first return ] ]
+          under: (BorrowRequest exclusive: region control wholeRegionFootprint) asCapturePlan.
+      scope join ] ]
+          on: ScopeFailure
+          do: [ :e | e failures first messageText ]     "was 'secret', is nil"
+  ```
+
+  The child fails as before. Its description names the class and is `isDescriptive`, `isOmitted` and `isTruncated`.
+  A child that leaves the return to its end is described in full. Where only a cause lies in such storage, the
+  cause alone is missing.
+- **The summary of a lapsed offer says what was signaled** (§19.12.11; ADR-041 H.3). For an offer that nobody was
+  asked about it was made after the cleanup blocks, and showed what they had made of the exception. It is made at the
+  signal now, as for an offer that is posted. **What changes for a program:** if a cleanup block changes
+  the exception's `messageText`, `failure lapsedOffer summary messageText` is the text at the signal, and
+  `failure messageText` the later one. An offer that leaves a transaction is described at its boundary, as before.
 - **A report in a `#projection` field no longer gets lost at a second abort boundary** (ADR-016's amendment).
   When a failure left an `atomicNested:` and the transaction around it (0.9.3 and before too), or an invocation
   of a collection and the transaction, the handler found an empty description, marked `#noProjection`, that named

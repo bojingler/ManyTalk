@@ -185,7 +185,8 @@ FailureDescription >> isFallback [
 
 { #category : #testing }
 FailureDescription >> isOmitted [
-	"Whether a declared field was not encoded (omitted by the schema or inadmissible)."
+	"Whether a declared field was not encoded (omitted by the schema or inadmissible), or nothing but the
+	class, where the describing execution might no longer read the exception (§19.11.5)."
 	^ omitted
 ]
 
@@ -193,7 +194,7 @@ FailureDescription >> isOmitted [
 FailureDescription >> isTruncated [
 	"Whether a text, a sequence or the causes were cut, a value did not fit, the structured failure
 	that I describe retained fewer failures than there were (§27.6.6), or the describing execution might not
-	read a cause (§19.11.5)."
+	read a cause or the exception itself (§19.11.5)."
 	^ truncated
 ]
 

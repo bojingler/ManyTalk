@@ -1747,12 +1747,25 @@ impl Interpreter {
     /// about to leave (§19.12.4). On top is the frame of its search where that is the body of a task
     /// scope: a failure of its own follows, and the process, which goes on with that, reports nothing
     /// (§10.8). Else it is the activation of its default action, and the process ends.
+    ///
+    /// An offer that nobody was asked about is described here, as one that is posted has been: before a
+    /// cleanup block runs that can give the exception's storage back (§19.11.5: "A lapsed offer that the
+    /// signal made before keeps its failure summary"). What a transaction offers is described at its
+    /// boundary, for whose recipient it is, and no lease is returned on the way there (§4.16.1).
     pub(crate) fn end_signal(
         &mut self,
         heap: &mut Heap,
         process: &mut Process,
         failed: Failed,
     ) -> Step {
+        let failed = if (process.frames.iter()).any(|f| f.marker == Marker::AbortBoundary) {
+            failed
+        } else {
+            match self.offer_lapsed_with_body(heap, process, failed) {
+                Ok(failed) => failed,
+                Err(e) => return Step::Error(e),
+            }
+        };
         let searching = |f: &mt_process::Frame| {
             matches!(f.kind, FrameKind::Native(NativeKind::HandlerSearch { exception, .. })
                 if exception == failed.exception)

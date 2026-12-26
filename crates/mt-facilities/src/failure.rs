@@ -48,7 +48,8 @@
 //! `cause` chain (`exception_object::CAUSE`) is encoded into `CAUSES` — one description per
 //! cause, each through its own schema or descriptively — up to the schema's `causalLimit`
 //! (default [`Limits::causal_depth`]); a longer chain, a cycle (cut by identity) or a cause that the
-//! execution may not read (§19.11.5: `Encoder::readable`, asked for each) sets
+//! execution may not read (§19.11.5: `Encoder::readable`, asked for each, and for the exception
+//! itself: [`encode_one`]) sets
 //! `TRUNCATED` (F-34.3-183). In the outcome of a process (§8.9, slice NF1) `CAUSES` goes on beside
 //! that limit with what the failure contains besides: the child failures of a structured failure
 //! ([`Limits::children`]; at an abort boundary too, the module `children`), and last, for a process whose cancellation was under way, a descriptive
@@ -507,6 +508,9 @@ pub(crate) struct Encoder<'a> {
     /// The descriptions of values made so far (the projection module: a value is described once in
     /// one context at one depth).
     pub(crate) descriptions: Descriptions,
+    /// Whether the exception may not be read, so that its description says that a failure was there and of
+    /// which class, and nothing else (§19.11.5; [`encode_one`]).
+    pub(crate) withheld: bool,
     /// Whether what is encoded is what a description holds that is made again, where a description below
     /// was made by the encoder and is no value of the program's (the projection module).
     pub(crate) remaking: bool,
@@ -549,6 +553,7 @@ impl Encoder<'_> {
             mode: Mode::RepeatedSharing,
             limits,
             descriptions: Descriptions::default(),
+            withheld: false,
             remaking: false,
             conflict: None,
             nested: 0,
@@ -1060,6 +1065,7 @@ pub fn encode_placed(
     let mut summary = None;
     let mut depth_limit: usize = usize::from(limits.causal_depth);
     let mut position = 0usize;
+    let mut withheld = false;
     loop {
         let current_oop = pins.get(interp, current);
         if seen.iter().any(|&h| pins.get(interp, h) == current_oop) {
@@ -1106,6 +1112,12 @@ pub fn encode_placed(
                 break;
             }
         }
+        // Nothing more is read of an exception that may not be read, its causes neither.
+        if encoder.withheld {
+            withheld = position == 0;
+            chain_truncated = true;
+            break;
+        }
         let current_oop = pins.get(interp, current);
         let class = interp.class_of(heap, current_oop)?;
         let cause = if named_slot_count(heap, class)? > exception_object::CAUSE {
@@ -1143,7 +1155,7 @@ pub fn encode_placed(
     }
     // The causes in order: the chain's, the children's, the cancellation.
     let mut causes: Vec<usize> = descriptions.iter().skip(1).copied().collect();
-    if limits.children && conflict.is_none() && matches!(outcome, Ok(Ok(()))) {
+    if limits.children && !withheld && conflict.is_none() && matches!(outcome, Ok(Ok(()))) {
         let mut encoder = Encoder::new(interp, recipient, limits, placement);
         let left_out = child_failures(
             interp,
@@ -1459,6 +1471,13 @@ impl Fallback {
 /// in place of the description once a conflict ended the export (`Encoder::conflict`), which
 /// the caller checks first and delivers nothing of (ADR-019 L.3).
 ///
+/// **Access is judged here** (§19.11.5: "Access is judged when the failure is described"), with the
+/// authority of the process that encodes. An exception that it may no longer read, because a cleanup block
+/// has returned the borrow that the exception lies in, is described by its class alone: the protected type
+/// tag or the class name, `#descriptive`, `OMITTED`, and `TRUNCATED` for the causes that nobody looks for.
+/// The class is that of the object's header, which its allocation has written and nothing changes; every
+/// send to the object reads it before any question of access. No slot of the exception is read.
+///
 /// Under [`Mode::Summary`] it is the summary of an offer (§19.12.3): never typed, with the class of
 /// the exception, and with a field that may not be in it replaced by the alternative its schema names;
 /// where one has none, no field at all ([`Fallback`]).
@@ -1469,10 +1488,10 @@ pub(crate) fn encode_one(
     encoder: &mut Encoder<'_>,
     exception: Oop,
 ) -> Attempt<(Oop, Option<usize>)> {
-    // The fields of the exception, or of a cause, are read by trusted access: an attempt's view
-    // must contain the event that last gave its storage back (§3.4.1; ADR-019 C.2).
-    if let Err(conflict) = mt_interp::local_grants::view_of(interp, heap, process, exception) {
-        encoder.conflicted(conflict);
+    // The fields are read by trusted access, hence the question first. An attempt's view must contain the
+    // event that last gave the storage back, too (§3.4.1; ADR-019 C.2), or the attempt retries.
+    encoder.withheld = !encoder.readable(interp, heap, process, exception);
+    if encoder.conflict.is_some() {
         return Ok(Ok((interp.nil(), None)));
     }
     let class = interp.class_of(heap, exception)?;
@@ -1503,21 +1522,35 @@ pub(crate) fn encode_one(
     });
     let mut causal_limit = None;
     let filled: Attempt<()> = (|| {
+        if encoder.withheld {
+            draft.omitted = true;
+            if let Some(schema_h) = schema_h {
+                let tag = rt_slot(heap, pins.get(interp, schema_h), es::TAG_NAME)?;
+                draft.tag = pins.hold(interp, tag);
+            }
+            // A summary has a class reference too, and no field in the place of those it does not have.
+            if let Some(summary) = &mut draft.summary {
+                summary.fallback.get_or_insert(Fallback::Withheld);
+            }
+            return Ok(Ok(()));
+        }
         // `messageText` by position (slot 0 of every Exception): the description's own copy.
-        if named_slots > exception_object::MESSAGE_TEXT
-            && let Some(text) = encoder.field(
-                interp,
-                heap,
-                process,
-                exception,
-                exception_object::MESSAGE_TEXT,
-            )?
-            && encoder.is_text(interp, heap, text)
-        {
-            match encoder.encode_text(interp, heap, process, text, &mut draft.truncated)? {
-                Ok(Some(encoded)) => draft.message_text = Some(pins.hold(interp, encoded)),
-                Ok(None) => draft.omitted = true,
-                Err(e) => return Ok(Err(e)),
+        if named_slots > exception_object::MESSAGE_TEXT {
+            let slot = exception_object::MESSAGE_TEXT;
+            match encoder.field(interp, heap, process, exception, slot)? {
+                Some(text) if encoder.is_text(interp, heap, text) => {
+                    match encoder.encode_text(interp, heap, process, text, &mut draft.truncated)? {
+                        Ok(Some(encoded)) => draft.message_text = Some(pins.hold(interp, encoded)),
+                        Ok(None) => draft.omitted = true,
+                        Err(e) => return Ok(Err(e)),
+                    }
+                }
+                // Something that is no text says nothing here; it is missed where it could not be read.
+                Some(other) => {
+                    draft.omitted |=
+                        other.is_reference() && !encoder.readable(interp, heap, process, other);
+                }
+                None => draft.omitted = true,
             }
         }
         let Some(schema_h) = schema_h else {

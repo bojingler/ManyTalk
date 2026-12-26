@@ -39,7 +39,7 @@ on the storage's subdivision. The attempt's first access afterwards compares it 
 version and, if it is later, extends the view past it as a shared read does (sample, revalidate,
 raise), or retries. The storage enters no read set. Closed children do the same with their own read
 version, bulk primitives through `resolve_object_in`, and the failure export through
-`local_grants::view_of`. A transaction-local grant's return records nothing, since the family's
+`Encoder::readable`. A transaction-local grant's return records nothing, since the family's
 order places it. The return of a sub-lease of a `SharedStorage` to its exclusive holder leaves its
 position in the holder's grant, since the holder's cells carry no version (ADR-018's amendment on
 sub-leases of a storage). One case is not covered: a value another execution completes in place while
@@ -564,7 +564,9 @@ The export is three pieces (ADR-019 L.3–L.7; WS-X1.1):
   every reader. For it the engine runs in `Mode::Summary`, which admits values, classes, process
   identities and the descriptors that hold only such, but no request and nothing that gives access. A
   field that is not admitted carries the alternative its schema declares and is listed in `withheld`,
-  or the summary has no fields. All of it counts in the description's one payload.
+  or the summary has no fields. All of it counts in the description's one payload. That is so at an abort
+  boundary. At the end of a process or of a scope's body the offer comes described, as the signal has
+  made it.
 - **`mt_tx::export`** holds the hooks: the entry's reservation, reused per receiving domain; the
   export, which first arms the reservation with the tag and the origin, so that a delivery under
   exhaustion only adds the reason and the packed record, inside a `NoAllocZone`, whatever phase
@@ -631,10 +633,11 @@ The failure export reads what the execution that fails sees (§19.2; ADR-019 L.3
   answer the mode's refusal as the mode gave it), and owner-only storage plainly. An exception
   living in region 0 is thus read through the attempt's mode.
 - **What the process may read.** Trusted reads meet no barrier, so the encoder asks for the authority of the
-  encoding process first (`Encoder::readable`): for every cause, for the list of a structured failure's
-  children, and for every object that a projection opens. A cause that may not be read ends the chain with
-  `TRUNCATED`, an object is marked unreadable. The exception itself is asked for by `FailureDescription of:`
-  alone. A candidate that meets an earlier position's grant there gives up and runs again at its turn
+  encoding process first (`Encoder::readable`): for the exception, for every cause, for the list of a
+  structured failure's children, and for every object that a projection opens. A cause that may not be read
+  ends the chain with `TRUNCATED`, an object is marked unreadable. Of an exception that may no longer be read,
+  since a cleanup block has returned the storage it lies in, the class alone is told (§19.11.5), from the
+  object's header. `FailureDescription of:` refuses one. A candidate that meets an earlier position's grant there gives up and runs again at its turn
   (ADR-020 J.3, F.6; `WitnessLog::give_up`), since an export cannot park.
 - **Which view.** The abort boundary exports before the rollback with the attempt's record in
   place, and a `FailureDescription of:` inside an attempt runs in it, so both read in the attempt's
