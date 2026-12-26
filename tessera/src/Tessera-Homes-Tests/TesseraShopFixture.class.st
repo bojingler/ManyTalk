@@ -560,3 +560,73 @@ TesseraShopFixture >> alias: aLabel as: anotherLabel [
 	items at: anotherLabel put: (items at: aLabel).
 	^ true
 ]
+
+{ #category : #refused }
+TesseraShopFixture >> readClockThen: aName [
+	"An effect that a turn refuses (R5.7), in a block whose cleanup fails (#fail), is refused itself (#refuse), ends the loop of nothing (#leave), or enqueues (#enqueue)."
+	sold := sold + 1.
+	^ [ SystemClock monotonicMillis ] ensure: [
+		aName == #fail ifTrue: [ Error signal: 'closing failed' ].
+		aName == #refuse ifTrue: [ SystemClock monotonicMillis ].
+		aName == #leave ifTrue: [ ^ 5 ].
+		aName == #enqueue ifTrue: [ TesseraOutbox enqueue: 1 ] ]
+]
+
+{ #category : #refused }
+TesseraShopFixture >> signalPlain [
+	"An exception that is no Error, and that nothing here handles."
+	sold := sold + 1.
+	^ Exception new signal: 'no carrier'
+]
+
+{ #category : #requests }
+TesseraShopFixture >> passWarning: aSelector [
+	"A Warning that a handler here hands on, by pass or by outer; then the turn goes on."
+	| answer |
+	answer := [ Warning signal: 'few left' ] on: Warning do: [ :w | w perform: aSelector. #afterOuter ].
+	sold := sold + 1.
+	^ { answer. sold }
+]
+
+{ #category : #refused }
+TesseraShopFixture >> passWarningOutOfAChild [
+	"A Warning that a handler hands on out of a transaction inside the turn, which is discarded with it."
+	^ Transaction atomicNested: [
+		sold := sold + 1.
+		[ Warning signal: 'few left' ] on: Warning do: [ :w | w pass ] ]
+]
+
+{ #category : #effects }
+TesseraShopFixture >> tell: anInstruction [
+	^ TesseraOutbox enqueue: anInstruction
+]
+
+{ #category : #requests }
+TesseraShopFixture >> keepTariffs [
+	"Prices by an Array of a label and a count: keys that are equal by what they hold."
+	large := Dictionary new.
+	#('widget' 'gadget' 'gizmo') do: [ :label | 1 to: 2 do: [ :count | large at: { label. count } put: label size * count ] ].
+	^ large size
+]
+
+{ #category : #requests }
+TesseraShopFixture >> tariff: aLabel for: aCount is: aPrice [
+	large at: { aLabel. aCount } put: aPrice.
+	^ large size
+]
+
+{ #category : #queries }
+TesseraShopFixture >> tariff: aLabel for: aCount [
+	^ large at: { aLabel. aCount } ifAbsent: [ #none ]
+]
+
+{ #category : #requests }
+TesseraShopFixture >> keepAKeyOfItself [
+	"A Dictionary with a key that the turn changes, once it is placed, into one that holds itself: its hash does not end."
+	| key |
+	key := Array new: 1.
+	large := Dictionary new.
+	large at: key put: 1; at: { 'widget'. 1 } put: 2.
+	key at: 1 put: key.
+	^ large size
+]

@@ -7172,3 +7172,45 @@ And in TESSERA itself:
   (`TesseraBoundedReader`), beside the opening's bound of bytes (finding 36 for the nesting).
 - **A checkpoint in pieces.** A message of the voters that is larger than 256 KiB, which only a checkpoint is,
   goes as pieces on the same channel, each when nothing else waits there (`TesseraPieces`).
+
+## Implementation notes of the review of the Foundation's new features (2026-12-26)
+
+The administrator asked to what extent TESSERA can and should use what ManyTalk 0.10.0 brings (ADR-040 to -042).
+**Little of it.** A home is one actor whose turn starts nothing, so task scopes, supervised children and
+`TaskScope cancel` have no place in it, and TESSERA has no task scope elsewhere: staging sends messages with a
+reply token and may park past its deadline (§1.2 rule 5). An answer plan in a request, or a lapsed offer in a
+rejection, would be new bytes in a published record, for something that a handler in the block says today. Two
+uses are worth their cost, after the merge (`tessera/ROADMAP.md`, "After the merge"). Restarts and answer plans
+work inside a turn as they do elsewhere, under its work bound.
+
+The review found faults, two of them new with the changed rules, and the repair of one led to a sixth:
+
+- **A refusal ends the application's blocks before it leaves the turn** (C.7; R5.7). It left the transaction through
+  them, and since a failure in a cleanup block takes the place of the one that is leaving (§18.4) and asks no
+  handler outside, the caller got the cleanup's error. `TesseraHome >> evaluate:answering:` notes the
+  refusal, returns, so that the blocks end inside the transaction, and signals it then. The same method
+  takes every exception and not only an `Error`: one that nobody handles is the application's failure (R5.3),
+  and a `Warning` or a `Notification` goes on with its default action's value, a handed on one too. Left to the
+  transaction's boundary, a handed on one discarded the turn, and `atomic:` answered `nil` (§18.1).
+- **An instruction may be an array literal** (T74): `isInstruction:` did not know the kind 64.
+- **Hashed collections are filled last, and in order** (E.5; `TesseraFillOrder`). `applyAll:` makes every object, then
+  fills each, so that versions may refer to each other in any order. A `Set` or a `Dictionary` was filled
+  before the Arrays that are its keys: these were empty, those of one size equal, and entries were lost on
+  every replica alike. The digests agreed, since they are taken from the versions. So everything else is
+  filled first, then the collections that place values, and last those that place objects, each after the
+  Dictionaries among its keys. A staged copy, a copy of a remote object and `deeplyImmutableCopy` fill in the
+  same way. The bytes are unchanged.
+- **Every committed entry can be applied** (T83). A turn may change a key after it has placed it, into one that
+  holds itself, or one whose class's `hash` then fails. Its entry could not be applied, on any replica, at any
+  later time, and neither could a checkpoint that holds the collection. So the fill counts what a key's equality reads,
+  up to 2^20 objects and values, and takes what a class's `=` or `hash` signals; a key that fails either is
+  stored in a free place of the table (`HashedCollection >> tesseraKeep:`): it is held, counted and enumerated,
+  and not found, as no turn could find it. The alternative, to refuse a class of a home that defines `=` or
+  `hash` as one that defines `==` (T47), was not taken: D.3 sends `=` to the home because a class may define it,
+  and it would not help a key that holds itself.
+- **Not repaired here: a closed child of the turn** (C.8, C.9, D.9). The home answers `enqueue:`, §1.1.3's primitives and
+  the reads of other homes in a handler around the turn, and no signal but a failure leaves a nested
+  transaction (ADR-019 L.1). `guide.md` names the limit.
+
+A `Dictionary` whose keys are values costs what it did. An Array as a key costs about a third more than its
+own version.

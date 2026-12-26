@@ -1102,3 +1102,82 @@ TesseraHomeTest >> testNoFalsifiedStatementOrQueryIsTakenIll [
 		assert: (TesseraFalsifier refutationsOf: { { 'query'. query } } refusing: #() do: [ :bytes | self ask: home to: #query: with: bytes ])
 		equals: ''
 ]
+
+{ #category : #tests }
+TesseraHomeTest >> testARefusedTurnIsRefusedWhateverItsCleanupDoes [
+	"R5.7: an effect inside a turn ends the attempt, NotAdmitted(LimitExceeded(instructionSet)), nothing recorded. An ensure: block of the application that fails while the turn ends, is refused itself or leaves by a ^ changes nothing about it, in a request as in a query, and the home goes on."
+	#(#fail #refuse #leave #enqueue #nothing) do: [ :each | | before refused answer |
+		before := self entries.
+		refused := self submit: #readClockThen: with: { each } token: 't-' , each.
+		self assert: refused kind = #notAdmitted description: each.
+		self assert: refused text equals: #'LimitExceeded(instructionSet)'.
+		self assert: self entries equals: before.
+		self assert: (self lookUp: #readClockThen: with: { each } token: 't-' , each) kind equals: #unrecorded.
+		answer := self query: #readClockThen: with: { each }.
+		self assert: answer kind = #unavailable description: 'a query, ' , each.
+		self assert: answer text equals: #'LimitExceeded(instructionSet)' ].
+	self assert: (self submit: #stock:count: with: { 'widget'. 1 } token: 't1') isCommitted.
+	self assert: (self query: #sold with: #()) result equals: 0
+]
+
+{ #category : #tests }
+TesseraHomeTest >> testAnExceptionThatIsNoErrorIsTheApplicationsFailure [
+	"An exception that no handler of the application takes is its failure, recorded as a rejection (R5.3), an Error or not; so is a Warning that has left a transaction inside the turn. A query answers it."
+	| plain left |
+	plain := self submit: #signalPlain with: #() token: 't1'.
+	self assert: plain isRejected.
+	self assert: plain detail equals: #(#signal #Exception 'no carrier') asArray.
+	self assert: (self submit: #signalPlain with: #() token: 't1') receipt equals: plain receipt.
+	self assert: (self query: #signalPlain with: #()) detail equals: #(#signal #Exception 'no carrier') asArray.
+	left := self submit: #passWarningOutOfAChild with: #() token: 't2'.
+	self assert: left isRejected.
+	self assert: left detail equals: #(#signal #Warning 'few left') asArray.
+	self assert: (self query: #sold with: #()) result equals: 0
+]
+
+{ #category : #tests }
+TesseraHomeTest >> testAWarningThatAHandlerHandsOnGoesOn [
+	"As outside a transaction: the value of a Warning's default action, nil, is that of its signal after pass, and of outer in the handler; the turn commits."
+	self assert: (self submit: #passWarning: with: { #pass } token: 't1') result equals: { nil. 1 }.
+	self assert: (self submit: #passWarning: with: { #outer } token: 't2') result equals: { #afterOuter. 2 }.
+	self assert: (self query: #sold with: #()) result equals: 2
+]
+
+{ #category : #tests }
+TesseraHomeTest >> testAnArrayLiteralIsAnInstruction [
+	"Edition MT-3, section 7: a literal stands wherever a value may, in an instruction too, by itself and in an Array."
+	self assert: (self submit: #tell: with: { #(#ship 'widget' 1.5) } token: 't1') result equals: 1.
+	self assert: (self submit: #tell: with: { { #ship. #('widget' #(1 nil)) } } token: 't2') result equals: 1.
+	self assert: (self ask: home to: #outboxItems) size equals: 2
+]
+
+{ #category : #tests }
+TesseraHomeTest >> testAnArrayIsFoundAsAKeyByTheNextTurn [
+	"The entry of a turn installs a Dictionary before the Arrays that are its keys. Every key is found by the next turn, one stored again replaces its entry, and a home rebuilt from its log holds the same."
+	| replica |
+	self assert: (self submit: #keepTariffs with: #() token: 't1') result equals: 6.
+	self assert: (self query: #tariff:for: with: { 'widget'. 1 }) result equals: 6.
+	self assert: (self query: #tariff:for: with: { 'gizmo'. 2 }) result equals: 10.
+	self assert: (self query: #tariff:for: with: { 'gizmo'. 3 }) result equals: #none.
+	self assert: (self submit: #tariff:for:is: with: { 'gizmo'. 2. 9 } token: 't2') result equals: 6.
+	self assert: (self query: #tariff:for: with: { 'gizmo'. 2 }) result equals: 9.
+	replica := TesseraHome spawnWith: configuration log: log.
+	self assert: (self ask: replica to: #recover) equals: (self ask: home to: #revision).
+	self assert: (self ask: replica to: #stateDigest) equals: (self ask: home to: #stateDigest).
+	self
+		assert: (self ask: replica to: #query: with: (TesseraTce encode: (TesseraRecords queryReceiver: rootRef operation: (TesseraRecords sendOperation: #tariff:for:) arguments: { 'gizmo'. 2 } declared: #()))) result
+		equals: 9
+]
+
+{ #category : #tests }
+TesseraHomeTest >> testAKeyWhoseHashDoesNotEndStopsNoHome [
+	"An entry that a turn committed can be applied, whatever the turn made of a key after it had placed it: the home answers the turn and goes on, finds the other keys, and is rebuilt from its log and with the same state."
+	| replica |
+	self assert: (self submit: #keepAKeyOfItself with: #() token: 't1') result equals: 2.
+	self assert: (self query: #tariff:for: with: { 'widget'. 1 }) result equals: 2.
+	self assert: (self submit: #tariff:for:is: with: { 'widget'. 2. 3 } token: 't2') result equals: 3.
+	self assert: (self query: #tariff:for: with: { 'widget'. 2 }) result equals: 3.
+	replica := TesseraHome spawnWith: configuration log: log.
+	self assert: (self ask: replica to: #recover) equals: (self ask: home to: #revision).
+	self assert: (self ask: replica to: #stateDigest) equals: (self ask: home to: #stateDigest)
+]

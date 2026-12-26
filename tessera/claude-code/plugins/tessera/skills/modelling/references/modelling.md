@@ -148,6 +148,13 @@ terms of sale. From Phase 0b these are what another home's turn may read, staged
   order is the leader's of the moment, and a query on another leader may list in another order.
   **Sort what a caller sees or a decision takes** (`sorted:`), or keep an `OrderedCollection`
   where the order is part of the model (profile difference 8).
+- **A key is found by what it holds**, in the turn and after it, where its equality is that of its
+  contents: an `Array`, an `OrderedCollection`, a `Dictionary`, and an object whose class defines `=` and
+  `hash`. A `Set` and a `ByteBuffer` are equal to nothing but themselves.
+- **Do not change an object while it is a key.** The leader leaves it where it was placed, and a replica
+  that is rebuilt places it anew: the two answer differently. Nothing is lost by it. A key that can no
+  longer be placed, because it holds itself or because its class's `hash` fails, stays in its collection
+  with its value, and is not found.
 
 ## What a turn costs
 

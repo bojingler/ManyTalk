@@ -367,7 +367,7 @@ TesseraHome >> instructionRoots: someInstructions [
 
 { #category : #evaluating }
 TesseraHome >> instructionStructuresOf: someInstructions [
-	"The instructions' R2 structures — a value of kinds nil to 5, or a live reference (edition 17 R8, 'Instruction'), a resident of the home as its own —, or nil when one is none."
+	"The instructions' R2 structures — a value of kinds nil to 5, an array literal (kind 64, the port's), or a live reference (edition 17 R8, 'Instruction'), a resident of the home as its own —, or nil when one is none."
 	^ [ (someInstructions collect: [ :each | self instructionStructureOf: each ]) asArray ] on: TesseraEncodingError do: [ :e | e return: nil ]
 ]
 
@@ -383,9 +383,9 @@ TesseraHome >> instructionStructureOf: anInstruction [
 
 { #category : #evaluating }
 TesseraHome >> isInstruction: aStructure [
-	"Kinds nil to 5 and 7 (edition 17 R8)."
+	"Kinds nil to 5 and 7 (edition 17 R8), and the port's 64, an array literal, which holds none but these (edition MT-3, section 7; T74)."
 	aStructure isArray ifFalse: [ ^ true ].
-	(#(1 2 3 4 7) includes: aStructure first) ifTrue: [ ^ true ].
+	(#(1 2 3 4 7 64) includes: aStructure first) ifTrue: [ ^ true ].
 	aStructure first = 5 ifTrue: [ ^ (aStructure at: 2) allSatisfy: [ :each | self isInstruction: each ] ].
 	^ false
 ]
@@ -634,12 +634,31 @@ TesseraHome >> answerTo: aNotification in: aTurn [
 
 { #category : #evaluating }
 TesseraHome >> evaluate: aBlock in: aTurn [
-	"A request's evaluation of aBlock, its operation or one of its preconditions: { #answer. its result } or { #failure. its REJ } (R7 reasons 1, 3, 4 and 9; R5.3's details); outbox instructions, §1.1.3's primitives and sends to objects of other homes (TesseraStagedRead, §1.2 rule 7) are answered by answerTo:in:; a refusal passes on."
-	^ [ [ { #answer. aBlock value } ]
+	"A request's evaluation of aBlock, its operation or one of its preconditions: { #answer. its result } or { #failure. its REJ } (R7 reasons 1, 3, 4 and 9; R5.3's details); outbox instructions, §1.1.3's primitives and sends to objects of other homes (TesseraStagedRead, §1.2 rule 7) are answered by answerTo:in:; a refusal is signalled once the evaluation has ended (evaluate:answering:)."
+	^ self evaluate: aBlock answering: [ :n | self answerTo: n in: aTurn ]
+]
+
+{ #category : #evaluating }
+TesseraHome >> evaluate: aBlock answering: aServiceBlock [
+	"The application's code in aBlock run to its end inside the turn's transaction, aServiceBlock answering what it asks of the turn: { #answer. its value } or { #failure. its REJ }.
+	Whatever no handler of the application takes ends here. A refusal (isRefusal:) is noted, the application's blocks end, and only then the refusal is signalled again: an ensure: block of theirs that fails, or that leaves by a ^, no longer takes its place, as it would were the refusal to leave the transaction through them (§18.4); the attempt ends with it (R5.7). A Warning or a Notification goes on with its default action's value, also one that a handler passed on, as outside a transaction. Any other exception, an Error or not, and one that has left a transaction inside the turn, is the application's failure (R5.3; failureOf:)."
+	| var refusal answer |
+	refusal := nil.
+	answer := [ [ { #answer. aBlock value } ]
 		on: TesseraEnqueue, TesseraImmutability, TesseraStagedRead
-		do: [ :n | n resume: (self answerTo: n in: aTurn) ] ]
-		on: Error
-		do: [ :e | (self isRefusal: e) ifTrue: [ e pass ] ifFalse: [ e return: { #failure. self failureOf: e } ] ]
+		do: [ :n | n resume: (aServiceBlock value: n) ] ]
+		on: Exception
+		do: [ :e |
+			(self isRefusal: e)
+				ifTrue: [
+					refusal isNil ifTrue: [ refusal := self reasonOfRefusal: e ].
+					e return: nil ]
+				ifFalse: [
+					(((e isKindOf: Warning) or: [ e isKindOf: Notification ]) and: [ e isResumable ])
+						ifTrue: [ e resume: e defaultAction ]
+						ifFalse: [ e return: { #failure. self failureOf: e } ] ] ].
+	refusal isNil ifFalse: [ ^ TesseraNotAdmitted new signal: refusal asString ].
+	^ answer
 ]
 
 { #category : #evaluating }
@@ -3090,12 +3109,8 @@ TesseraHome >> queryAnswerTo: aNotification in: aTurn [
 
 { #category : #evaluating }
 TesseraHome >> perform: aSelector on: aReceiver with: someArguments in: aTurn [
-	"A strict query's evaluation in aTurn: { #answer. the result } or { #failure. its REJ }; sends to objects of other homes, the flag test, outbox instructions and publishing primitives are answered by queryAnswerTo:in:, a refusal passes on."
-	^ [ [ { #answer. aReceiver perform: aSelector withArguments: someArguments } ]
-		on: TesseraEnqueue, TesseraImmutability, TesseraStagedRead
-		do: [ :n | n resume: (self queryAnswerTo: n in: aTurn) ] ]
-		on: Error
-		do: [ :e | (self isRefusal: e) ifTrue: [ e pass ] ifFalse: [ e return: { #failure. self failureOf: e } ] ]
+	"A strict query's evaluation in aTurn: { #answer. the result } or { #failure. its REJ }; sends to objects of other homes, the flag test, outbox instructions and publishing primitives are answered by queryAnswerTo:in:, a refusal is signalled once the evaluation has ended (evaluate:answering:)."
+	^ self evaluate: [ aReceiver perform: aSelector withArguments: someArguments ] answering: [ :n | self queryAnswerTo: n in: aTurn ]
 ]
 
 { #category : #evaluating }

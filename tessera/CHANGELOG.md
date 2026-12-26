@@ -11,6 +11,31 @@ hood slice, and the decisions T1 onward. What comes next is [ROADMAP.md](ROADMAP
 
 ## Since the slice 6o
 
+### After the review of the Foundation's new features (2026-12-26)
+
+A review asked which of ManyTalk 0.10.0's new features TESSERA should use (few: see
+[ADR-T01](../docs/adr/ADR-T01-tessera-remote-objects.md)'s last notes), and found faults on the way.
+
+- **A `Dictionary` and a `Set` keep every key that is equal by what it holds**, and find it. A home, a turn that
+  reads another home's objects, a copy of a remote object and `deeplyImmutableCopy` filled a collection before
+  the `Array`s that are its keys. While they were empty all of one size were equal, so of 21 entries five were
+  left when the turn had committed, and a lookup found nothing; the next store into the collection made the loss
+  final. It is so since the first version. `OrderedCollection`s, `Dictionary`s and objects that define `=` were
+  concerned too, not values: Strings, Symbols, numbers and array literals.
+- **No entry stops a home.** A key that a turn changes into one that holds itself, or whose class's `hash` fails in
+  the state it is left in, made an entry that no replica could apply: the home answered nobody again. Such a key
+  stays in its collection now, and is not found.
+- **A refused turn is `NotAdmitted`, whatever its cleanup does** (R5.7). Where an `ensure:` block of the application
+  failed while the refusal left the turn, the caller got that error, and from a node no answer at all. New with
+  the changes to the Foundation that came on 2026-12-25.
+- **An array literal is an instruction** (edition MT-3, section 7). `Tessera outbox enqueue: #(#ship 7)` was recorded
+  as rejected. New with the same changes.
+- **An exception that is no `Error` is the application's failure** (R5.3), recorded as a rejection, and a `Warning`
+  that a handler hands on with `pass` or `outer` goes on, as outside a turn. Both ended the request without an
+  answer of TESSERA's.
+- **The guide names a limit**: no `enqueue:`, no primitive and no read of another home inside `Transaction
+  atomicNested:`.
+
 ### The security layer (TM7, 2026-12-25)
 
 - **A message can end no more than its own connection** (found by the review before the merge with `main`).
