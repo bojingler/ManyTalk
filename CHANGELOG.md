@@ -31,9 +31,10 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
   `unregister:` ends a registration, `registeredFootprints` lists the valid ones. Only the manager of
   the storage may do this, and not inside a transaction. A range's descriptor tells its first slot and
   its length. It has no region and no target, and nothing in it leads a program to the storage.
-- **An owner lends in parts what its children have built** (§4.13.2, §4.13.3; ADR-018's amendment).
-  `registerSubregionContaining:` takes objects that were allocated under an allocation lease: those of
-  several children, of a grandchild and of a parallel collection, beside the owner's own.
+- **An owner lends in parts what its children have built** (§4.13.2, §4.13.3; F-34.3-863, F-34.3-864;
+  ADR-018's amendment). `registerSubregionContaining:` takes objects that were allocated under an
+  allocation lease: those of several children, of a grandchild and of a parallel collection, beside the
+  owner's own.
 
   ```smalltalk
   nodes := region allocateDuring: [ #(1 2 3 4) parallelCollect: [ :i | Array with: i ] ].

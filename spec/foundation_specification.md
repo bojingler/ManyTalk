@@ -14558,6 +14558,8 @@ Conformance testing must cover combinations, including:
 - **B** allocation-domain restoration on exception and cancellation;
 - **I** (internal retry) allocation-domain restoration on transaction retry;
 - **B** all-or-none registration of disjoint ranges;
+- **B** objects of an explicitly created region that several children, a grandchild and the callbacks of a parallel collection allocated under their allocation leases being registered with one of the owner’s in one subregion after all these leases have returned, after a failure and a cancellation of a child as well, and the subregion being lent to a child, the child reading and writing each of them;
+- **B** a registration of a subregion, a range or a batch of ranges that names an object under a live ordinary allocation lease, explicit or default, signaling `BorrowConflict` and registering nothing, until the outermost lease that covers the object has returned, and the same registration being accepted afterwards;
 - **B** a zero-length range registered within an object: a disjoint-borrow plan that lends the whole object mutably to one child and the zero-length range to another being accepted, every access of the first child to the object succeeding, and the grant of the second child conferring access to no location;
 - **B** the same zero-length range named for two children of a mutable partition being rejected with `InvalidFootprint` before any callback begins, and two distinct zero-length ranges registered at one position being accepted for two children;
 - **B** stale range descriptors after structural mutation;

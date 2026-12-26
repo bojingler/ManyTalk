@@ -114,9 +114,9 @@ class ExtractionTests(unittest.TestCase):
     def test_the_repository_numbers_match_its_specification(self):
         existing = matrixlib.load_entries(REPO / "conformance" / "matrix.toml")
         rows = [r for r in spec_matrix.stabilize(spec_matrix.generate(), existing) if r.id.startswith("F-34.3-")]
-        self.assertEqual(len(rows), 842)
-        self.assertEqual({c: sum(1 for r in rows if r.class_ == c) for c in "BIF"}, {"B": 670, "I": 93, "F": 79})
-        self.assertEqual(max(r.id for r in rows), "F-34.3-858")
+        self.assertEqual(len(rows), 844)
+        self.assertEqual({c: sum(1 for r in rows if r.class_ == c) for c in "BIF"}, {"B": 672, "I": 93, "F": 79})
+        self.assertEqual(max(r.id for r in rows), "F-34.3-864")
 
 
 class StagesTests(unittest.TestCase):

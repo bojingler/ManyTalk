@@ -3,11 +3,13 @@ range (spec §4.13.2, §4.13.3, §4.13.4, §4.21.9, §4.22.6; ADR-018's amendmen
 object belongs to the leaf subdivision in which the owner's own allocations lie from its allocation
 onward, so an owner that let its children build a graph lends it on in parts.
 
-- Objects of several children, of a grandchild and of the owner in one registration, and those that
-  a failed child, a cancelled one, a child that returned its lease and a parallel collection left.
+- Objects of several children, of a grandchild, of a parallel collection and of the owner in one
+  registration, and those that a failed child, a cancelled one and a child that returned its lease
+  left (F-34.3-863).
 - While a live lease covers one of the named objects, explicit or default, the registration is
   BorrowConflict and changes nothing, for a subregion, a range and a batch of ranges; what a
-  grandchild built is covered until the outermost lease has returned.
+  grandchild built is covered until the outermost lease has returned. Afterwards the same
+  registration is accepted (F-34.3-864).
 - A member of another subregion, an object of another region and one named twice stay
   InvalidFootprint.
 - What comes after a registration: the part lent while children build again, unregister:, a
@@ -101,37 +103,56 @@ ConformanceBuiltPartsTest >> slotsIn: aRegion [
 
 { #category : #fixtures }
 ConformanceBuiltPartsTest >> assert: aFootprint in: aRegion lends: anArray [
-	"The objects in anArray are aFootprint's members: a child that borrows it exclusively writes each of
-	them and what the owner reads meanwhile is suspended; afterwards the owner finds the writes. The
-	child has the references from an Array that it borrows read-only."
-	| tag written looked list range |
+	"The objects in anArray are aFootprint's members: a child that borrows it exclusively reads and
+	writes each of them and what the owner reads meanwhile is suspended; afterwards the owner finds
+	the writes. The child has the references from an Array that it borrows read-only."
+	| tag written looked list range contents |
 	tag := aFootprint identityHash printString.
 	written := ('written' , tag) asSymbol.
 	looked := ('looked' , tag) asSymbol.
 	list := aRegion allocateDuring: [ Array withAll: anArray ].
 	range := aRegion registerRangeOf: list from: 1 length: list size.
+	contents := self class payloadsOf: anArray.
 	TaskScope run: [ :scope |
-		scope
+		| child |
+		child := scope
 			fork: [
+				| before after |
+				before := ConformanceBuiltPartsTest payloadsOf: list.
 				1 to: list size do: [ :i | (list at: i) at: 1 put: #lent ].
+				after := ConformanceBuiltPartsTest payloadsOf: list.
 				Checkpoint reach: written.
-				Checkpoint await: looked ]
+				Checkpoint await: looked.
+				{ before asReadOnlyCopy. after asReadOnlyCopy } asReadOnlyCopy ]
 			under: (BorrowRequest exclusive: aFootprint) , (BorrowRequest readOnly: range).
 		Checkpoint await: written.
 		anArray do: [ :each |
 			self assert: #AccessSuspended equals: (self class faultOf: [ each at: 1 ]) ].
 		Checkpoint reach: looked.
-		scope join ].
+		scope join.
+		self assert: contents equals: (child value at: 1) asArray.
+		self assert: (Array new: list size withAll: #lent) equals: (child value at: 2) asArray ].
 	anArray do: [ :each | self assert: #lent equals: (each at: 1) ].
 	self assert: (aRegion registeredFootprints includes: aFootprint)
 ]
 
 { #category : #fixtures }
+ConformanceBuiltPartsTest >> registrationsOf: built with: own in: aRegion [
+	"The registrations that name built, a range, a batch of ranges and a subregion: blocks, each of which
+	answers the footprints that it has registered."
+	^ {
+		[ { aRegion registerRangeOf: built from: 1 length: 1 } ].
+		[ aRegion registerDisjointRanges: { { own. 1. 1 }. { built. 1. 1 } } ].
+		[ { aRegion registerSubregionContaining: { own. built } } ] }
+]
+
+{ #category : #fixtures }
 ConformanceBuiltPartsTest >> assertALiveLeaseRefuses: aSelector explicit: aBoolean [
 	"The builder aSelector, which takes the slots and the child's authority, installs an Array while its lease
-	lives. The owner names it beside an Array of its own, in a subregion, a range and a batch: each is
-	BorrowConflict and registers nothing. Once the lease has returned all three are accepted, and the
-	owner's Array, still where it was, is a member as well."
+	lives. The owner names it in a range, and beside an Array of its own in a batch and in a subregion:
+	each is BorrowConflict and registers nothing. Once the lease has returned the same registrations are
+	accepted, one after the other, and the owner's Array, still where it was, is a member as well. The
+	subregion comes last, since its members keep their subdivision when it is unregistered."
 	| region slots footprint own request accepted |
 	region := OwnedRegion create.
 	slots := self slotsIn: region.
@@ -141,11 +162,14 @@ ConformanceBuiltPartsTest >> assertALiveLeaseRefuses: aSelector explicit: aBoole
 		ifTrue: [ (BorrowRequest exclusive: footprint) , (AllocationRequest into: region named: #growth) ]
 		ifFalse: [ (BorrowRequest exclusive: footprint) asCapturePlan ].
 	accepted := [
-		| built |
+		| built registrations |
 		built := slots at: 1.
-		region registerRangeOf: built from: 1 length: 1.
-		self assert: 2 equals: (region registerDisjointRanges: { { own. 1. 0 }. { built. 1. 0 } }) size.
-		self assert: (region registerSubregionContaining: { own. built }) in: region lends: { own. built } ].
+		registrations := self registrationsOf: built with: own in: region.
+		1 to: 2 do: [ :i |
+			(registrations at: i) value do: [ :range |
+				self assert: range isValid.
+				region unregister: range ] ].
+		self assert: registrations last value first in: region lends: { own. built } ].
 	region allocateDuring: [
 		TaskScope run: [ :scope |
 			scope
@@ -153,13 +177,9 @@ ConformanceBuiltPartsTest >> assertALiveLeaseRefuses: aSelector explicit: aBoole
 				under: request.
 			Checkpoint await: #installed.
 			AllocationDomain select: nil during: [
-				| built before |
-				built := slots at: 1.
+				| before |
 				before := region registeredFootprints size.
-				{ [ region registerSubregionContaining: { own. built } ].
-				  [ region registerSubregionContaining: { built } ].
-				  [ region registerRangeOf: built from: 1 length: 1 ].
-				  [ region registerDisjointRanges: { { own. 1. 1 }. { built. 1. 1 } } ] } do: [ :each |
+				(self registrationsOf: (slots at: 1) with: own in: region) do: [ :each |
 					self assert: #BorrowConflict equals: (self class faultOf: each) ].
 				self assert: before equals: region registeredFootprints size.
 				self assert: #own equals: (own at: 1).
@@ -174,11 +194,14 @@ ConformanceBuiltPartsTest >> assertALiveLeaseRefuses: aSelector explicit: aBoole
 
 { #category : #tests }
 ConformanceBuiltPartsTest >> testObjectsOfSeveralLeasesFormOneSubregion [
-	"§4.13.2 ('One registration may name objects from the leases of several children, together with
-	objects that the owner allocated'), §4.22.6. Two children build under their default leases, a third
-	under an explicit one, a grandchild beneath the first, and the owner adds an Array of its own. All
-	are members of one subregion, which a child borrows; nobody's identity changes."
-	| region own built members part hashes |
+	<conforms: 'F-34.3-863'>
+	"§34.3 'objects of an explicitly created region that several children, a grandchild and the callbacks
+	of a parallel collection allocated under their allocation leases being registered with one of the
+	owner's in one subregion after all these leases have returned' (§4.13.2, §4.22.6). Two children build
+	under their default leases, a third under an explicit one, a grandchild beneath the first, two
+	callbacks after them, and the owner adds an Array of its own. All are members of one subregion; a
+	child borrows it and reads and writes each of them. Nobody's identity changes."
+	| region own built collected members part hashes |
 	region := OwnedRegion create.
 	own := region allocateDuring: [ Array with: #own ].
 	built := region allocateDuring: [
@@ -193,22 +216,24 @@ ConformanceBuiltPartsTest >> testObjectsOfSeveralLeasesFormOneSubregion [
 			pair := first value.
 			{ pair at: 1. pair at: 2. second value. third value } ] ].
 	self assert: #(#child #grandchild #second #third) asArray equals: (self class payloadsOf: built).
-	members := built , { own }.
+	collected := region allocateDuring: [ #(5 6) parallelCollect: [ :i | Array with: i ] ].
+	members := built , collected asArray , { own }.
 	hashes := (members collect: [ :each | each identityHash ]) asArray.
 	part := region registerSubregionContaining: members.
 	self assert: part isValid.
 	self assert: hashes equals: (members collect: [ :each | each identityHash ]) asArray.
-	self assert: #(#child #grandchild #second #third #own) asArray equals: (self class payloadsOf: members).
+	self assert: #(#child #grandchild #second #third 5 6 #own) asArray equals: (self class payloadsOf: members).
 	self assert: part in: region lends: members
 ]
 
 { #category : #tests }
 ConformanceBuiltPartsTest >> testWhatAFailedAndACancelledChildLeftIsRegistered [
-	"§4.13.2 ('at the settlement of a child, after a failure or a cancellation as well'), §4.21.8,
-	§4.21.9. Each child installs an Array into a borrowed slot of the owner's and does not come to its
-	end: one fails, the other waits until its scope is cancelled."
+	<conforms: 'F-34.3-863'>
+	"§34.3 'after a failure and a cancellation of a child as well' (§4.13.2, §4.21.8, §4.21.9). Each child
+	installs an Array into a borrowed slot of the owner's and does not come to its end: one fails, the
+	other waits until its scope is cancelled. What it left is registered with an Array of the owner's."
 	#(#fails #isCancelled) do: [ :end |
-		| region slots footprint installed built |
+		| region slots footprint installed built own |
 		installed := ('installed' , end) asSymbol.
 		region := OwnedRegion create.
 		slots := self slotsIn: region.
@@ -227,7 +252,8 @@ ConformanceBuiltPartsTest >> testWhatAFailedAndACancelledChildLeftIsRegistered [
 				[ scope join ] on: ScopeFailure do: [ :e | e return: nil ] ] ].
 		built := slots at: 1.
 		self assert: end equals: (built at: 1).
-		self assert: (region registerSubregionContaining: { built. slots }) in: region lends: { built } ]
+		own := region allocateDuring: [ Array with: #own ].
+		self assert: (region registerSubregionContaining: { built. own }) in: region lends: { built. own } ]
 ]
 
 { #category : #tests }
@@ -243,14 +269,18 @@ ConformanceBuiltPartsTest >> testTheResultsOfAParallelCollectionAreRegistered [
 
 { #category : #tests }
 ConformanceBuiltPartsTest >> testALiveExplicitLeaseRefusesTheRegistration [
-	"§4.13.2 ('While a live ordinary allocation lease covers one of the objects, the registration signals
-	BorrowConflict and changes nothing. It is accepted once the outermost lease that covers the object has
-	returned'), §4.13.3. The lease ends by the child's return, while the child runs on."
+	<conforms: 'F-34.3-864'>
+	"§34.3 'a registration of a subregion, a range or a batch of ranges that names an object under a live
+	ordinary allocation lease, explicit or default, signaling BorrowConflict and registering nothing,
+	until the outermost lease that covers the object has returned, and the same registration being
+	accepted afterwards' (§4.13.2, §4.13.3). The explicit lease ends by the child's return, while the child
+	runs on."
 	self assertALiveLeaseRefuses: #buildUnderALease:authority: explicit: true
 ]
 
 { #category : #tests }
 ConformanceBuiltPartsTest >> testALiveDefaultLeaseRefusesTheRegistration [
+	<conforms: 'F-34.3-864'>
 	"testALiveExplicitLeaseRefusesTheRegistration for a default allocation lease, which returns when the
 	child settles (§4.21.9)."
 	self assertALiveLeaseRefuses: #buildByDefault:authority: explicit: false
@@ -258,6 +288,7 @@ ConformanceBuiltPartsTest >> testALiveDefaultLeaseRefusesTheRegistration [
 
 { #category : #tests }
 ConformanceBuiltPartsTest >> testAGrandchildsObjectIsCoveredUntilTheOutermostLeaseReturns [
+	<conforms: 'F-34.3-864'>
 	"§4.13.2, §4.22.6: a grandchild's lease has returned and passed its Array to the child's lease, so the
 	registration is BorrowConflict still; it is accepted after the child's return."
 	self assertALiveLeaseRefuses: #letAGrandchildBuildInto:authority: explicit: true

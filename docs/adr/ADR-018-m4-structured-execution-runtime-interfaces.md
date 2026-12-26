@@ -5548,7 +5548,7 @@ lease beneath the subregion.
 **After `unregister:`** the members keep the subdivision of the former registration, as an owner's own
 objects always did (§4.13.5 says nothing of it), and cannot be registered in another. Their ranges can.
 
-**Tests.** `ConformanceBuiltPartsTest`; `mt-authority`'s
+**Tests.** `ConformanceBuiltPartsTest` (F-34.3-863, F-34.3-864); `mt-authority`'s
 `what_a_lease_allocated_is_a_direct_member_of_its_destination`; `mt-conformance`'s
 `a_registration_waits_for_an_allocation_lease_of_another_transaction`.
 
