@@ -198,6 +198,23 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
   the one that did so is asked as well, and one around the `pass` is not. Unchanged: a cleanup block that runs as the handler leaves asks the
   handlers around itself; restarts are seen from the signal point; and where the handler lies outside a task
   scope whose body has signalled, an error of its block still fails that scope.
+- **Where a handler or a restart takes a task scope out of a failure, a later `^` no longer changes that**
+  (§10.8; ADR-003's amendment of 2026-12-25). The body of the scope is failing, and a handler outside takes a
+  signal of its cleanup block and leaves, by `^`, `return:` or a restart. A cleanup block that this transfer runs
+  within the scope may have a `^` of its own. It is dropped, and the transfer goes on, in two more places:
+
+  ```smalltalk
+  [ TaskScope run: [ :scope | [ ZeroDivide signal ] ensure: [ Warning signal ] ] ]
+      on: Warning
+      do: [ :e | [ ^ #first ] ensure: [ ^ #second ] ]
+  ```
+
+  In a cleanup block of the handler itself: this answered `#second` in 0.10.0 and answers `#first` now. If the
+  other value is meant, put it into the handler's own `^`. And in a cleanup block within a further
+  `TaskScope run:` that the cleanup block of the body has opened: there the handler's transfer was lost, and
+  the `ScopeFailure` came. Unchanged: where no body is failing, and once the scope has been left, the later `^`
+  replaces the earlier exit; a `^` that stays in a method which the cleanup block calls is performed; and so is
+  the `^` of a handler outside the cleanup block that takes a signal of it.
 - **0.9.3 accepted** (D218) and released; the roadmap moves to 0.10.0.
 - **The exponent of an Integer literal is 10,000 at most** (§1.11). `1e2147483647` names a number of two
   billion digits, and whoever read it, a compiler or `asNumber` on a text from outside, was busy

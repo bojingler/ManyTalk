@@ -810,7 +810,17 @@ cancellation (§8.3) and in an abortive exit (§18.4).
   This is decided once, where the `^` begins (`Interpreter::begin_return`), because the handler's frames go on
   the way, and `Interpreter::unwind` asks no more. The transfer needs no flag for it, and no record changes.
   A cleanup block of the handler's own, which its transfer runs above the signal, is not the body's: it gets no
-  mark, and the handlers and the `^` in it are as anywhere.
+  mark, and the handlers in it are as anywhere. So was the `^` up to 0.10.0.
+- **A `^` that would replace such a transfer** is not performed (0.11.0; §10.8, the administrator, 2026-12-26).
+  A handler or a restart has decided how the body is left, by `^`, a completion or a restart. A cleanup block
+  that this transfer unwinds within the scope ends with its `^`, and the transfer goes on: in the body, where
+  the mark above has always said so, in a further task scope that a cleanup of the body has opened and that is
+  not failing, and in the handler's own block. `Process::return_stops_at` sees it at the frame that continues the
+  cleanup: its transfer goes to a frame below a `ScopeBoundary` which has the frame of a failure's cleanup above
+  it. Who performs the `^` is asked as above: a handler that was set up within the cleanup block belongs to it;
+  one that lies around it, or outside the scope, and has taken a signal of it leaves as it will. If its `^` is
+  held further out all the same, by the cleanup in which it was set up, the transfer stays as well, since a
+  return that is not performed changes nothing. Once the scope has been left the question does not arise.
 - **What leaves a cleanup block** takes the failure's place, as before, and ends what that block had set up:
   the cleanups on its way carry the mark too. The host has reported the first failure of a process
   (`Host::report_unhandled`). A cleanup block of a scope's body can choose a restart outside the scope, or

@@ -1158,17 +1158,17 @@ impl Process {
     /// ([`Marker::CancellationCleanup`], [`Marker::AbortCleanup`], [`Marker::FailureCleanup`]; §8.3,
     /// §18.4, §5.4, §10.8; slice NF1).
     pub fn exit_cleanup_above(&self, floor: usize) -> Option<usize> {
-        self.exit_cleanup_between(floor, self.frames.len())
+        (floor..self.frames.len())
+            .rev()
+            .find(|&index| self.is_exit_cleanup(index))
     }
 
-    /// The innermost such frame in `floor..top`.
-    fn exit_cleanup_between(&self, floor: usize, top: usize) -> Option<usize> {
-        (floor..top).rev().find(|&i| {
-            matches!(
-                self.frames[i].marker,
-                Marker::CancellationCleanup | Marker::AbortCleanup | Marker::FailureCleanup
-            )
-        })
+    /// Whether the frame `index` is such a one.
+    fn is_exit_cleanup(&self, index: usize) -> bool {
+        matches!(
+            self.frames[index].marker,
+            Marker::CancellationCleanup | Marker::AbortCleanup | Marker::FailureCleanup
+        )
     }
 
     /// As far as a non-local return goes that the activation on top performs towards the frame
@@ -1180,23 +1180,57 @@ impl Process {
     /// handler, as its `return:` is (§10.8). What such a return leaves further out decides again: a
     /// handler that a cleanup of another failing body has set up does not leave that one. The answer
     /// holds for the whole way, so it is asked once, where the return begins.
+    ///
+    /// Nor is a return performed that leaves a cleanup which such a transfer runs on its way out of the
+    /// failing body: the handler or the restart has decided how to go on. There, too, the return of a
+    /// handler from outside the cleanup, which has taken a signal of it, is that handler's.
+    ///
+    /// A return that is not performed changes nothing: it does not take the place of such a transfer
+    /// either which it meets before the cleanup that holds it, and which leaves that one too.
     pub fn return_stops_at(&self, floor: usize) -> Option<usize> {
         let mut top = self.frames.len();
-        loop {
-            let running = self.exit_cleanup_between(floor, top)?;
-            if self.frames[running].marker != Marker::FailureCleanup {
-                return Some(running);
-            }
-            // None: the process itself is ending, and no handler from before is left.
-            let mut below = self.frames[..running].iter();
-            let Some(body) = below.rposition(|frame| frame.marker == Marker::ScopeBoundary) else {
-                return Some(running);
+        let running = loop {
+            let running = (floor..top)
+                .rev()
+                .find(|&i| self.is_exit_cleanup(i) || self.leaves_a_failing_body(i).is_some())?;
+            let outside = match self.frames[running].marker {
+                Marker::FailureCleanup => {
+                    let mut below = self.frames[..running].iter();
+                    match below.rposition(|frame| frame.marker == Marker::ScopeBoundary) {
+                        Some(body) => body,
+                        // The process itself is ending, and no handler from before is left.
+                        None => break running,
+                    }
+                }
+                _ if self.is_exit_cleanup(running) => break running,
+                _ => running,
             };
-            if !self.runs_for_a_handler_outside(self.frames.len(), running, body) {
-                return Some(running);
+            if !self.runs_for_a_handler_outside(self.frames.len(), running, outside) {
+                break running;
             }
-            top = body;
-        }
+            top = outside;
+        };
+        let goes_on = |&i: &usize| (self.leaves_a_failing_body(i)).is_some_and(|to| to < running);
+        let above = (running + 1..self.frames.len()).rev().find(goes_on);
+        Some(above.unwrap_or(running))
+    }
+
+    /// The frame that a transfer goes to which has run the cleanup that the frame `index` continues, on
+    /// its way out of a task scope whose body is failing (§10.8): a handler from outside the scope, or
+    /// a restart that is there, has taken the failure's place. The cleanup may lie in the body, in a
+    /// further scope that a cleanup of the body has opened and that is not failing, or in the handler's
+    /// own block. `None` for any other frame, and once the transfer has left the scope.
+    fn leaves_a_failing_body(&self, index: usize) -> Option<usize> {
+        let FrameKind::Native(NativeKind::UnwindContinue(pending)) = self.frames[index].kind else {
+            return None;
+        };
+        let target = self.live_index(pending.target()?)?;
+        let mut failing = false;
+        let left = self.frames[target + 1..index].iter().rev().any(|frame| {
+            failing |= frame.marker == Marker::FailureCleanup;
+            failing && frame.marker == Marker::ScopeBoundary
+        });
+        left.then_some(target)
     }
 
     /// Whether what runs just below `from` belongs to a handler that was established below the frame
@@ -2685,13 +2719,15 @@ mod tests {
     #[test]
     fn a_return_of_a_handler_outside_a_failing_scope_leaves_its_cleanup() {
         // §10.8: who performs the return decides. `Run(i)` is the frame of a handler that runs, whose
-        // `on:do:` is the i-th frame; the return is performed on top, towards the lowest frame.
+        // `on:do:` is the i-th frame, and `Leaving` that of a cleanup which the completion of the first
+        // handler runs; the return is performed on top, towards the lowest frame.
         #[derive(Clone, Copy)]
         enum F {
             On(Marker),
             Run(usize),
+            Leaving,
         }
-        use F::{On, Run};
+        use F::{Leaving, On, Run};
         let frames = |list: &[F]| {
             let mut p = process();
             let mut at = Vec::new();
@@ -2705,6 +2741,15 @@ mod tests {
                             signal: RunsFor::OwnSignal { resumable: true },
                         };
                         p.push_native_fresh(kind, Marker::None, Oop::NULL);
+                        p.frames.len() - 1
+                    }
+                    Leaving => {
+                        let pending = Pending::HandlerReturn {
+                            handler: p.frame_ref(at[0]),
+                            value: int(1),
+                        };
+                        let kind = NativeKind::UnwindContinue(pending);
+                        p.push_native_fresh(kind, Marker::RuntimeCleanup, Oop::NULL);
                         p.frames.len() - 1
                     }
                 });
@@ -2750,6 +2795,29 @@ mod tests {
                 vec![scope, failing, handler, scope, failing, Run(2)],
                 Some(1),
             ),
+            // The transfer of a handler outside stays, in the body's cleanup, in a scope that this one has
+            // opened and in the handler's own block; a handler further in that takes a signal there.
+            (vec![handler, scope, failing, Leaving], Some(3)),
+            (vec![handler, scope, failing, scope, Leaving], Some(4)),
+            (vec![handler, scope, failing, Run(0), Leaving], Some(4)),
+            (
+                vec![handler, scope, failing, scope, Leaving, handler, Run(5)],
+                Some(4),
+            ),
+            // A handler around that cleanup: the return of one that the body's cleanup has set up is not
+            // performed, and the transfer stays. That of the handler's own block, and of the handler
+            // outside once more, is.
+            (
+                vec![handler, scope, failing, scope, handler, Leaving, Run(4)],
+                Some(5),
+            ),
+            (
+                vec![handler, scope, failing, Run(0), handler, Leaving, Run(4)],
+                None,
+            ),
+            (vec![handler, scope, failing, Leaving, Run(0)], None),
+            // No body fails.
+            (vec![handler, scope, Leaving], None),
         ] {
             let (p, at) = frames(&list);
             assert_eq!(p.return_stops_at(0), stops.map(|stop: usize| at[stop]));
