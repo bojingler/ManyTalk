@@ -46,9 +46,11 @@ RegionControl >> registerSubregionContaining: members [
 	"Atomically reassign the distinct members (an Array) to a fresh child subregion and answer
 	its FootprintDescriptor. Fails with OwnershipError (not the owner), InvalidFootprint (a
 	member outside the leaf subdivision, or repeated), BorrowConflict (incompatible live
-	grant), RegionSealed, TransactionEffectError (§4.13.2)."
+	grant), RegionSealed, TransactionEffectError (§4.13.2). members is read once, as at: reads
+	it: AccessSuspended while it is lent exclusively, OwnershipError where it is another
+	process's."
 	<primitive: #regionRegisterSubregion>
-	^ InvalidFootprint signal: 'cannot register a subregion for ', members printString
+	^ InvalidFootprint signal: 'cannot register the subregion: it takes an Array of distinct members of the region that are in no subregion yet'
 ]
 
 { #category : #registering }
@@ -66,9 +68,11 @@ RegionControl >> registerRangeOf: indexedObject from: first length: count [
 { #category : #registering }
 RegionControl >> registerDisjointRanges: specifications [
 	"Register all ranges or none, after bounds, layout and pairwise disjointness validation
-	(§4.13.3); answer an Array of FootprintDescriptors in the order of specifications."
+	(§4.13.3); answer an Array of FootprintDescriptors in the order of specifications.
+	specifications and each specification are read once, as at: reads them: AccessSuspended
+	while one is lent exclusively, OwnershipError where it is another process's."
 	<primitive: #regionRegisterDisjointRanges>
-	^ InvalidFootprint signal: 'cannot register the ranges ', specifications printString
+	^ InvalidFootprint signal: 'cannot register the ranges: each is { object. first. count } within a member of the region, and none overlaps another or a registered one'
 ]
 
 { #category : #registering }

@@ -549,6 +549,16 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
   `registerDisjointRanges:`. Both signal `BorrowConflict` now until the first child has settled, as they did
   where it had allocated under an explicit lease (`allocationNamed:`). Register the range after the join. In
   0.9.3 and before too.
+- **What a registration has checked is what it registers** (§4.13.2, §4.13.3, §4.15.6; ADR-018's amendment).
+  `registerSubregionContaining:` and `registerDisjointRanges:` read the Array they are given several times
+  and did not ask whether the owner may read it. A child that has borrowed the Array, or anyone if it lies
+  in a shared region, could put something else into it between the check and the registration. The
+  subregion then took what was never checked: an object that others were using, a class, or a completed
+  value, which the owner could then write; a SmallInteger there ended the whole system, and in a range an
+  object without indexed slots did so too. Both read the Array once now, as `at:` reads it: while it, or one of the
+  specifications in it, is lent exclusively, they signal `AccessSuspended`, and they signal
+  `OwnershipError` for an Array of another process. Register before you lend the Array, or after the join.
+  The refusals no longer print the argument, which could fail in its turn. In 0.9.3 and before too.
 - **A transaction no longer commits when a cleanup block sends `return:` to the exception whose handler has
   entered it, while an error leaves it** (§18.4; ADR-003's amendment of slice NF1). `[ Error signal ] on:
   Error do: [ :e | Transaction atomic: [ cell at: 1 put: #tentative. [ ZeroDivide signal ] ensure: [ e

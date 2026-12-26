@@ -38,6 +38,11 @@ may touch an object's storage asks for it apart: the barrier by the walk over th
 (`live_fresh_holder`), the registration of a range by `ordinary_lease_over`, and what concerns the
 whole region by the count of the region's default leases (`default_lease_count`).
 
+**An Array as an argument.** Another process may write it while a primitive runs: the borrower of a slot,
+or anyone where it lies in a shared region. A registration therefore reads its Array once, through the
+barrier with the caller's authority (`primitives::read_arguments`), and checks, registers and retags
+from that copy, which is rooted in `Interpreter::scratch` (ADR-018's amendment to B.3 and C.8).
+
 **Another process's block.** A block reached through storage is checked at its activation, and only
 where the process of its outer context is another (`Interpreter::admit_foreign`, §6.8.11): refused
 with `OwnershipError` when it lies in the storage of an allocation lease the process has returned or
