@@ -140,6 +140,98 @@ ProjectionAtFurtherBoundariesTest >> testTheLimitsOfAProjectionAreMetOnce [
 				self assert: first = (ProjectionAtFurtherBoundariesTest shapeOf: (ProjectionAtFurtherBoundariesTest reportOf: make beyond: boundaries)) ] ]
 ]
 
+{ #category : #fixtures }
+ProjectionAtFurtherBoundariesTest class >> shapeOfHolderKeeping: aBlock making: another placed: aSymbol [
+	"What a handler outside reads of a holder with limits. The object that it keeps is what aBlock answers, made in the
+	scope that fails, #inside; in the one around it, #outside; or in the one around that, #further. A reference that is
+	kept is described at the first boundary that its object does not survive."
+	| fail |
+	fail := [ :kept | (ProjectionFailureFixture report: (ProjectionBoundedKeepingFixture kept: kept made: another value)) signal ].
+	^ self shapeOf: ([
+		aSymbol == #inside ifTrue: [ Transaction atomic: [ fail value: aBlock value ] ].
+		aSymbol == #outside ifTrue: [ Transaction atomic: [ | kept |
+			kept := aBlock value.
+			Transaction atomicNested: [ fail value: kept ] ] ].
+		Transaction atomic: [ | kept |
+			kept := aBlock value.
+			Transaction atomicNested: [ Transaction atomicNested: [ fail value: kept ] ] ] ]
+				on: ProjectionFailureFixture
+				do: [ :e | e return: e report ])
+]
+
+{ #category : #tests }
+ProjectionAtFurtherBoundariesTest >> testTheLimitsOfTheHolderHoldForWhatIsDescribedLater [
+	"The limits of a projection narrow the caps for the subtree that it describes. An object that the holder kept at the
+	first boundary belongs to that subtree when a later one describes it: the report is the one of a holder and an object
+	that were made in the same scope."
+	{ [ (1 to: 100) asOrderedCollection ] -> '#sequenceLength'.
+		[ ProjectionNodeFixture chainOf: 9 ] -> '#depth'.
+		[ StringBuilder new nextPutAll: (String new: 500 withAll: $x); yourself ] -> '#bytes'.
+		[ Dictionary newFrom: { 1 -> 6. 2 -> 7. 3 -> 8. 4 -> 9. 5 -> 10 } ] -> '#nodes' } do: [ :row | | inside |
+			inside := ProjectionAtFurtherBoundariesTest shapeOfHolderKeeping: row key making: [ nil ] placed: #inside.
+			self assert: (inside includesSubstring: '#truncated') description: inside.
+			self assert: (inside includesSubstring: (row value copyFrom: 2 to: row value size)) description: inside.
+			#(#outside #further) do: [ :place |
+				self
+					assert: inside
+					equals: (ProjectionAtFurtherBoundariesTest shapeOfHolderKeeping: row key making: [ nil ] placed: place) ] ]
+]
+
+{ #category : #tests }
+ProjectionAtFurtherBoundariesTest >> testWhatIsDescribedLaterComesInTheOrderOfTheFields [
+	"The report is that of a first description of the same graph. The holder has twelve nodes. At the first boundary the
+	reference that it keeps takes one of them, and the collection behind it fits. When the object behind the reference is
+	described, it comes first, and the collection is cut, with its mark."
+	| kept made whole |
+	kept := [ OrderedCollection with: 1 with: 2 with: 3 ].
+	made := [ (4 to: 8) asOrderedCollection ].
+	whole := Transaction atomic: [ | object |
+		object := kept value.
+		[ Transaction atomicNested: [ (ProjectionFailureFixture report: (ProjectionBoundedKeepingFixture kept: object made: made value)) signal ] ]
+			on: ProjectionFailureFixture
+			do: [ :e | e return: (ProjectionAtFurtherBoundariesTest shapeOf: (e report fieldAt: #made)) ] ].
+	self assert: 'OrderedCollection#()(size: 5. elements: {4. 5. 6. 7. 8. }. )' equals: whole.
+	#(#inside #outside #further) do: [ :place |
+		self
+			assert: 'ProjectionBoundedKeepingFixture#()(kept: OrderedCollection#()(size: 3. elements: {1. 2. 3. }. ). made: OrderedCollection#(#truncated)nodes(size: 5. elements: {4. 5. 6. 7. }. ). )'
+			equals: (ProjectionAtFurtherBoundariesTest shapeOfHolderKeeping: kept making: made placed: place) ]
+]
+
+{ #category : #tests }
+ProjectionAtFurtherBoundariesTest >> testTheDepthCountsFromTheHolder [
+	"Also where the holder lies deeper in the second report than in the first: a handler in the outer scope puts what it
+	got into a report of its own."
+	| alone within |
+	alone := ProjectionAtFurtherBoundariesTest
+		shapeOfHolderKeeping: [ ProjectionNodeFixture chainOf: 9 ] making: [ nil ] placed: #inside.
+	within := [ Transaction atomic: [ | kept |
+		kept := ProjectionNodeFixture chainOf: 9.
+		[ Transaction atomicNested: [ (ProjectionFailureFixture report: (ProjectionBoundedKeepingFixture kept: kept made: nil)) signal ] ]
+			on: ProjectionFailureFixture
+			do: [ :e | (ProjectionFailureFixture report: (ProjectionReportFixture source: nil errors: { { e report } } tree: nil)) signal ] ] ]
+				on: ProjectionFailureFixture
+				do: [ :e | e return: e report ].
+	self
+		assert: 'ProjectionReportFixture#()(source: nil. errors: Array#()(size: 1. elements: {Array#()(size: 1. elements: {' , alone , '. }. ). }. ). tree: nil. )'
+		equals: (ProjectionAtFurtherBoundariesTest shapeOf: within)
+]
+
+{ #category : #tests }
+ProjectionAtFurtherBoundariesTest >> testACircleOfAnOuterScopeIsToldOneRoundMore [
+	"An object of the outer scope that keeps itself. The first boundary describes it and keeps the reference, which
+	survives there. The next one follows it, and meets the object on its path only then. No further round comes later."
+	#(2 3) do: [ :count | | report |
+		report := [ Transaction atomic: [ | object |
+			object := ProjectionKeepingFixture new.
+			object setKept: object made: 5.
+			ProjectionAtFurtherBoundariesTest leaveChildren: count - 1 by: [ (ProjectionFailureFixture report: object) signal ] ] ]
+				on: ProjectionFailureFixture
+				do: [ :e | e return: e report ].
+		self
+			assert: 'ProjectionKeepingFixture#()(kept: ProjectionKeepingFixture#()(kept: ProjectionKeepingFixture#(#cycle). made: 5. ). made: 5. )'
+			equals: (ProjectionAtFurtherBoundariesTest shapeOf: report) ]
+]
+
 { #category : #tests }
 ProjectionAtFurtherBoundariesTest >> testAPayloadAtItsLimitIsNotCutAgain [
 	"The 65,536 nodes and the sixteen megabytes of the whole payload count a description that is made again as they

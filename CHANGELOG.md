@@ -552,8 +552,10 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
       do: [ :e | e report fieldAt: #source ifAbsent: [ 'lost' ] ]     "was 'lost', is the source"
   ```
 
-  A reference in it that does not survive the outer transaction is described there. What does not fit the
-  limits of the whole failure is cut and marked, and still named by its own class.
+  A reference in it that does not survive the outer transaction is described there, and counts under the
+  `#limits` of the projection that holds it, as if the object had been made in the inner one: a list of a
+  hundred behind a projection with `#sequenceLength : 3` shows three elements and `#truncated`. So a handler
+  outside can see something cut that one inside saw whole. What does not fit is still named by its own class.
 - **A failure's description no longer tells of a cause that the describing process may not read** (§19.11.5;
   ADR-011's amendment; 0.9.3 and before too). While a child has an exception on loan, `theirs messageText` is
   `AccessSuspended` for the owner and `FailureDescription of: theirs` is refused. Yet with `own cause: theirs`

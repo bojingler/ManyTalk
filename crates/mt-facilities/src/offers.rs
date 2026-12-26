@@ -348,7 +348,9 @@ impl Encoder<'_> {
 
     fn forget_descriptions(&mut self, interp: &mut Interpreter) {
         let known = interp.known_classes().copied();
-        interp.exported_mut().described.begin(known);
+        let exported = interp.exported_mut();
+        exported.described.begin(known);
+        exported.bare.clear();
         self.descriptions = Descriptions::default();
     }
 }

@@ -41,7 +41,8 @@
 //! identity objects, and those that a closed child's boundary has allocated end with the transaction
 //! around it (§19.5). There the encoder makes another description of the same object
 //! (`Encoder::described_again`): the projection, the class name and the marks as they were, every field
-//! encoded again by its kind.
+//! encoded again by its kind. It counts and is limited as a first description of the same graph is, one
+//! with marks alone as the one node that it was (`Encoder::bare_again`).
 //!
 //! # Bounds
 //!
@@ -137,7 +138,9 @@ use crate::carry::{Excess, attempt};
 use crate::failure::{
     Attempt, Encoder, Exhausted, Kind, named_slot_count, reporting, reporting_check, text_prefix,
 };
-use crate::support::{Pins, is_nil, is_well_known, rt_slot, slot_index_of, small, sym, symbol_is};
+use crate::support::{
+    Pins, is_nil, is_well_known, rt_int, rt_slot, slot_index_of, small, sym, symbol_is,
+};
 
 /// The bounds of one description subtree beside its nodes and bytes, which the payload counts:
 /// the deepest level it may describe, and the length of its sequences.
@@ -158,6 +161,9 @@ pub(crate) struct Descriptions {
     context: u32,
     /// How many contexts there were.
     contexts: u32,
+    /// Where `ExportedValues::bare` has the descriptions without fields that were made again: by the
+    /// record that all equal ones have, the depth and the context.
+    bare: HashMap<(usize, usize, u32), Vec<usize>>,
 }
 
 /// The built-in extraction of a kernel projection (`ExportProjection >> kernel`).
@@ -200,7 +206,9 @@ enum FieldKind {
     Contents,
     /// `collection` of a stream.
     Object,
-    /// `size`, `position`, `readLimit`.
+    /// `position` or `readLimit` of a stream: left out where it does not fit.
+    Bound,
+    /// `size`, which counts nothing.
     Size,
 }
 
@@ -214,6 +222,8 @@ fn kernel_field(heap: &Heap, name: Oop) -> FieldKind {
         FieldKind::Contents
     } else if is(b"collection") {
         FieldKind::Object
+    } else if is(b"position") || is(b"readLimit") {
+        FieldKind::Bound
     } else {
         FieldKind::Size
     }
@@ -239,6 +249,9 @@ struct Draft {
     fields: Vec<(usize, usize)>,
     marks: i64,
     truncation: Option<&'static str>,
+    /// For a description that is made again: why the other was cut. What is cut now, before the place
+    /// where that was, comes first.
+    earlier: Option<&'static str>,
 }
 
 impl Draft {
@@ -251,6 +264,7 @@ impl Draft {
             fields: Vec::new(),
             marks: 0,
             truncation: None,
+            earlier: None,
         }
     }
 
@@ -284,15 +298,23 @@ impl Draft {
             return Ok(None);
         };
         let reason = rt_slot(heap, object, pd::TRUNCATION)?;
-        let truncation = (["depth", "nodes", "bytes", "sequenceLength"].into_iter())
+        let earlier = (["depth", "nodes", "bytes", "sequenceLength"].into_iter())
             .find(|name| symbol_is(heap, reason, name.as_bytes()));
         Ok(Some(Draft {
             projection: lists_fields.then(|| pins.hold(interp, projection)),
             class_name: pins.hold(interp, class_name),
             fields: Vec::new(),
-            marks,
-            truncation,
+            marks: marks & !pd::MARK_TRUNCATED,
+            truncation: None,
+            earlier,
         }))
+    }
+
+    /// The place where the description that is made again was cut for `reason` has come, if that was why.
+    fn reached(&mut self, reason: &'static str) {
+        if self.earlier == Some(reason) {
+            self.truncate(reason);
+        }
     }
 
     /// Marks the description `#truncated`; the first reason stays.
@@ -300,6 +322,14 @@ impl Draft {
         self.marks |= pd::MARK_TRUNCATED;
         self.truncation.get_or_insert(reason);
     }
+}
+
+/// Whether `value` is a description without fields that the encoder has made. It holds no reference, and so it
+/// would cross as a value.
+fn is_bare(interp: &Interpreter, heap: &Heap, value: Oop) -> Result<bool, VmError> {
+    Ok(is_well_known(interp, heap, value, w::PROJECTED_DESCRIPTION)
+        && heap.is_completed(value)
+        && is_nil(interp, rt_slot(heap, value, pd::PROJECTION)?))
 }
 
 /// The Arrays of the field names and the field values of the description `object`, as the encoder makes
@@ -480,10 +510,52 @@ impl Encoder<'_> {
         depth: usize,
         path: &mut Vec<usize>,
     ) -> Attempt<Oop> {
+        if self.remaking && is_bare(interp, heap, value)? {
+            return self.bare_again(interp, heap, process, value, caps, depth, path);
+        }
         if self.crosses_as_value(interp, heap, value) {
             return self.kept(interp, heap, process, value, caps, depth, path);
         }
         self.described(interp, heap, process, value, None, caps, depth, path)
+    }
+
+    /// The description without fields `value`, which lies in one that is made again, made again too. It
+    /// counts one node, as when it was made, and as then it does so once where the same one stands for
+    /// several occurrences of a value. As a value of its own it would count its six fields.
+    #[allow(clippy::too_many_arguments)]
+    fn bare_again(
+        &mut self,
+        interp: &mut Interpreter,
+        heap: &mut Heap,
+        process: &mut Process,
+        value: Oop,
+        caps: Caps,
+        depth: usize,
+        path: &mut Vec<usize>,
+    ) -> Attempt<Oop> {
+        let Ok(Some(added)) = interp.exported_mut().described.add(heap, value) else {
+            return Ok(Err(Exhausted));
+        };
+        let key = (added.root, depth, self.descriptions.context);
+        let bare = &interp.exported().bare;
+        let known = self.descriptions.bare.get(&key);
+        if let Some(&at) = known.and_then(|known| known.iter().find(|&&at| bare[at] == value)) {
+            return Ok(Ok(bare[at + 1]));
+        }
+        let pins = Pins::open(interp);
+        let source = pins.hold(interp, value);
+        let made = self.describe(interp, heap, process, &pins, value, None, caps, depth, path);
+        let source = pins.get(interp, source);
+        pins.release(interp);
+        let made = attempt!(made);
+        let bare = &mut interp.exported_mut().bare;
+        self.descriptions
+            .bare
+            .entry(key)
+            .or_default()
+            .push(bare.len());
+        bare.extend([source, made]);
+        Ok(Ok(made))
     }
 
     /// `value`, admissible as itself, as a description holds it ([`Encoder::carry`]); a value beyond
@@ -581,6 +653,31 @@ impl Encoder<'_> {
                 interp, heap, process, pins, draft, object, room, caps, depth, path,
             );
         }
+        // From here on what lies below is the program's.
+        let outer = std::mem::replace(&mut self.remaking, false);
+        let made = self.describe_object(
+            interp, heap, process, pins, draft, object, excess, room, caps, depth, path,
+        );
+        self.remaking = outer;
+        made
+    }
+
+    /// The description of `object`, no description itself, whose `draft` the caller has begun.
+    #[allow(clippy::too_many_arguments)]
+    fn describe_object(
+        &mut self,
+        interp: &mut Interpreter,
+        heap: &mut Heap,
+        process: &mut Process,
+        pins: &Pins,
+        mut draft: Draft,
+        object: Oop,
+        excess: Option<Excess>,
+        room: bool,
+        caps: Caps,
+        depth: usize,
+        path: &mut Vec<usize>,
+    ) -> Attempt<Oop> {
         // A reference back to an object on the current path: cut, never described again.
         if path.iter().any(|&h| pins.get(interp, h) == object) {
             draft.marks |= pd::MARK_CYCLE;
@@ -608,14 +705,50 @@ impl Encoder<'_> {
         if inherited {
             draft.marks |= pd::MARK_INHERITED;
         }
-        let narrowed = caps.narrowed(heap, projection, depth)?;
-        let nodes = declared_limit(heap, projection, ep::NODE_LIMIT)?;
-        let bytes = declared_limit(heap, projection, ep::BYTE_LIMIT)?;
-        let limited = nodes.is_some() || bytes.is_some();
         // C.9: the projection's kernel kind, an immutable descriptor's slot.
         let kernel = KernelKind::of(heap, rt_slot(heap, projection, ep::KERNEL)?);
         draft.projection = Some(pins.hold(interp, projection));
         let object_h = pins.hold(interp, object);
+        let is_value = heap.branch(object) == Branch::Value && heap.is_completed(object);
+        if !is_value {
+            path.push(object_h);
+        }
+        let fill =
+            |encoder: &mut Self, interp: &mut Interpreter, heap: &mut Heap, caps| match kernel {
+                Some(kind) => encoder.kernel_fields(
+                    interp, heap, process, pins, &mut draft, object_h, kind, caps, depth, path,
+                ),
+                None => encoder.declared_fields(
+                    interp, heap, process, pins, &mut draft, object_h, caps, depth, path,
+                ),
+            };
+        let filled = self.within(interp, heap, projection, caps, depth, !is_value, fill);
+        if !is_value {
+            path.pop();
+        }
+        attempt!(filled);
+        self.build(interp, heap, process, pins, &draft)
+    }
+
+    /// Runs `fill`, which encodes the fields of one description at `depth`, under the limits that
+    /// `projection` declares for them, and puts back what was open before, whatever `fill` answers. What
+    /// is described below meets other limits or another path if the projection declares any, or if the
+    /// object is `on_path`, one that a reference can come back to.
+    #[allow(clippy::too_many_arguments)]
+    fn within(
+        &mut self,
+        interp: &mut Interpreter,
+        heap: &mut Heap,
+        projection: Oop,
+        caps: Caps,
+        depth: usize,
+        on_path: bool,
+        fill: impl FnOnce(&mut Self, &mut Interpreter, &mut Heap, Caps) -> Attempt<()>,
+    ) -> Attempt<()> {
+        let narrowed = caps.narrowed(heap, projection, depth)?;
+        let nodes = declared_limit(heap, projection, ep::NODE_LIMIT)?;
+        let bytes = declared_limit(heap, projection, ep::BYTE_LIMIT)?;
+        let limited = nodes.is_some() || bytes.is_some();
         if limited {
             // The description itself is the first node.
             interp.exported_mut().carried.open(
@@ -623,33 +756,17 @@ impl Encoder<'_> {
                 bytes.unwrap_or(usize::MAX),
             );
         }
-        let is_value = heap.branch(object) == Branch::Value && heap.is_completed(object);
         let context = self.descriptions.context;
-        if !is_value {
-            path.push(object_h);
-        }
-        if !is_value || limited || narrowed != caps {
+        if on_path || limited || narrowed != caps {
             self.descriptions.contexts += 1;
             self.descriptions.context = self.descriptions.contexts;
         }
-        let caps = narrowed;
-        let filled = match kernel {
-            Some(kind) => self.kernel_fields(
-                interp, heap, process, pins, &mut draft, object_h, kind, caps, depth, path,
-            ),
-            None => self.declared_fields(
-                interp, heap, process, pins, &mut draft, object_h, caps, depth, path,
-            ),
-        };
+        let filled = fill(self, interp, heap, narrowed);
         self.descriptions.context = context;
-        if !is_value {
-            path.pop();
-        }
         if limited {
             interp.exported_mut().carried.close();
         }
-        attempt!(filled);
-        self.build(interp, heap, process, pins, &draft)
+        filled
     }
 
     /// Another description like the one behind `source`, whose `draft` the caller has begun: a
@@ -658,8 +775,9 @@ impl Encoder<'_> {
     /// whole does not fit. Every field is encoded again as it was the first time, by the kind that the
     /// projection declares: a value is carried, a description below is described again, and a reference
     /// that this recipient may not have is described now (§19.4: "A parent allocation may survive a
-    /// child abort but not a later parent abort"). It counts as the first time. The projection's own
-    /// limits have done their work then, and are not applied again.
+    /// child abort but not a later parent abort"). So it is the description that the first boundary would
+    /// have made if everything had been allocated in the scope that it ended: in the same order, counted
+    /// alike, and within the projection's own limits, which hold for what is described now as well.
     #[allow(clippy::too_many_arguments)]
     fn described_again(
         &mut self,
@@ -674,13 +792,56 @@ impl Encoder<'_> {
         depth: usize,
         path: &mut Vec<usize>,
     ) -> Attempt<Oop> {
+        // As in `describe`: an object of a class with a projection is not opened below the last level, nor
+        // without room for it, and nothing but that is said of it then.
+        let opened = draft.projection.is_some() || draft.marks & pd::MARK_UNREADABLE != 0;
         let within = depth <= caps.depth;
-        let Some(projection) = draft.projection.filter(|_| within && room) else {
-            if draft.projection.take().is_some() {
-                draft.truncate(if within { "nodes" } else { "depth" });
+        if opened && !(within && room) {
+            draft.projection = None;
+            draft.marks &= pd::MARK_TRUNCATED;
+            draft.earlier = None;
+            draft.truncate(if within { "nodes" } else { "depth" });
+        }
+        let Some(projection) = draft.projection else {
+            if let Some(earlier) = draft.earlier {
+                draft.truncate(earlier);
             }
             return self.build(interp, heap, process, pins, &draft);
         };
+        let declared = pins.get(interp, projection);
+        let fill = |encoder: &mut Self, interp: &mut Interpreter, heap: &mut Heap, caps| {
+            encoder.fields_again(
+                interp, heap, process, pins, &mut draft, source, projection, caps, depth, path,
+            )
+        };
+        let class = rt_slot(heap, declared, ep::PROJECTED_CLASS)?;
+        let on_path = rt_int(heap, class, class_object::KIND)? == class_object::KIND_IDENTITY;
+        let outer = std::mem::replace(&mut self.remaking, true);
+        let filled = self.within(interp, heap, declared, caps, depth, on_path, fill);
+        self.remaking = outer;
+        attempt!(filled);
+        if let Some(earlier) = draft.earlier {
+            draft.truncate(earlier);
+        }
+        self.build(interp, heap, process, pins, &draft)
+    }
+
+    /// The fields of the description behind `source`, which `projection` has described, each encoded
+    /// again into `draft`.
+    #[allow(clippy::too_many_arguments)]
+    fn fields_again(
+        &mut self,
+        interp: &mut Interpreter,
+        heap: &mut Heap,
+        process: &mut Process,
+        pins: &Pins,
+        draft: &mut Draft,
+        source: usize,
+        projection: usize,
+        caps: Caps,
+        depth: usize,
+        path: &mut Vec<usize>,
+    ) -> Attempt<()> {
         let kernel = rt_slot(heap, pins.get(interp, projection), ep::KERNEL)?;
         let kernel = KernelKind::of(heap, kernel).is_some();
         let fields = |interp: &Interpreter, heap: &Heap| {
@@ -697,6 +858,7 @@ impl Encoder<'_> {
                 FieldKind::Declared(declared_kind(heap, projection, name)?)
             };
             let name = pins.hold(interp, name);
+            let length = (self.is_sequence(interp, heap, value)).then(|| heap.len(value));
             // The fields of a kernel projection count by what they hold.
             if matches!(kind, FieldKind::Declared(_) | FieldKind::Object)
                 && !interp.exported_mut().carried.position()
@@ -706,7 +868,7 @@ impl Encoder<'_> {
             }
             let encoded = match kind {
                 FieldKind::Declared(kind) => self.project_field(
-                    interp, heap, process, pins, &mut draft, value, kind, caps, depth, path,
+                    interp, heap, process, pins, draft, value, kind, caps, depth, path,
                 ),
                 FieldKind::Elements { associations } if self.is_sequence(interp, heap, value) => {
                     let list = pins.hold(interp, value);
@@ -715,7 +877,7 @@ impl Encoder<'_> {
                         heap,
                         process,
                         pins,
-                        &mut draft,
+                        draft,
                         list,
                         associations,
                         caps,
@@ -724,19 +886,41 @@ impl Encoder<'_> {
                     )
                 }
                 FieldKind::Contents if self.is_text(interp, heap, value) => {
-                    self.carried_bytes(interp, heap, process, &mut draft, value, w::STRING)
+                    self.carried_bytes(interp, heap, process, draft, value, w::STRING)
                 }
                 FieldKind::Contents if self.is_bytes(interp, heap, value) => {
-                    self.carried_bytes(interp, heap, process, &mut draft, value, w::BYTE_ARRAY)
+                    self.carried_bytes(interp, heap, process, draft, value, w::BYTE_ARRAY)
+                }
+                FieldKind::Bound if self.crosses_as_value(interp, heap, value) => {
+                    match attempt!(self.carry(interp, heap, process, value)) {
+                        Ok(carried) => Ok(Ok(carried)),
+                        Err(excess) => {
+                            draft.truncate(excess.reason());
+                            continue;
+                        }
+                    }
                 }
                 FieldKind::Size if !value.is_reference() => Ok(Ok(value)),
-                // A position or a limit; and anything that a program has put in the place of the others.
+                // Anything that a program has put in the place of the others.
                 _ => self.project(interp, heap, process, value, caps, depth + 1, path),
             };
             let encoded = pins.hold(interp, attempt!(encoded));
             draft.fields.push((name, encoded));
+            // Where the other description was cut within a field: a text that leaves less than one character
+            // of the bytes, a list as long as one may be.
+            match kind {
+                FieldKind::Declared(Kind::ImmutableText | Kind::ImmutableBytes)
+                    if interp.exported().carried.bytes_left() < 4 =>
+                {
+                    draft.reached("bytes");
+                }
+                FieldKind::Declared(Kind::BoundedSequence) if length == Some(caps.sequence) => {
+                    draft.reached("sequenceLength");
+                }
+                _ => {}
+            }
         }
-        self.build(interp, heap, process, pins, &draft)
+        Ok(Ok(()))
     }
 
     /// The elements of the pinned read-only Array `list`, which a description of a collection holds,
@@ -861,6 +1045,10 @@ impl Encoder<'_> {
     ) -> Attempt<Oop> {
         if is_nil(interp, value) {
             return Ok(Ok(value));
+        }
+        // What stands for a value that is not of its kind, or did not fit, is no value of the kind.
+        if self.remaking && is_bare(interp, heap, value)? {
+            return self.project(interp, heap, process, value, caps, depth + 1, path);
         }
         match kind {
             Kind::Scalar if self.is_scalar(interp, heap, value) => {
@@ -1369,7 +1557,18 @@ impl Encoder<'_> {
         let Some(class) = interp.global_class(heap, "Association") else {
             return self.project(interp, heap, process, association, caps, depth + 1, path);
         };
-        if self.crosses_as_value(interp, heap, association)
+        let rebuilt = self.remaking
+            && heap.class_index_of(association) == Some(class)
+            && (is_bare(
+                interp,
+                heap,
+                heap.slot(association, association_object::KEY),
+            )? || is_bare(
+                interp,
+                heap,
+                heap.slot(association, association_object::VALUE),
+            )?);
+        if !rebuilt && self.crosses_as_value(interp, heap, association)
             || heap.class_index_of(association) != Some(class)
             || heap.len(association) < association_object::SLOT_COUNT
         {

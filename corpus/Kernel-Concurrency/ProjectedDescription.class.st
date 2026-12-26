@@ -27,7 +27,8 @@ encoded keys and values), a builder's text or bytes (#contents) with #size, a st
 I am a value (§1.3): read-only, completed by the encoder, compared by my fields (the projection
 and the two Arrays contribute their identity, §1.4). I am created by the runtime only. I cross a further
 boundary as I am. Where a failure leaves the transaction around the closed child that made me, the encoder
-makes another description of the same object, which says the same."
+makes another description of the same object. It says the same, and what the first held as a reference that does
+not survive there is described now, within the limits of the projection that names it."
 Class {
 	#name : #ProjectedDescription,
 	#superclass : #ValueObject,

@@ -2565,6 +2565,9 @@ pub struct ExportedValues {
     /// The values it describes field by field, since they do not cross as themselves, and their
     /// descriptions.
     pub described: mt_values::Representations,
+    /// The descriptions without fields that it has made again, each followed by the new one. Two that are
+    /// equal may stand for two objects: which one it is only the reference tells.
+    pub bare: Vec<Oop>,
 }
 
 impl Roots for Interpreter {
@@ -2578,6 +2581,7 @@ impl Roots for Interpreter {
         self.pinned.iter_mut().for_each(&mut *visitor);
         self.exported.carried.trace(visitor);
         self.exported.described.trace(visitor);
+        self.exported.bare.iter_mut().for_each(&mut *visitor);
         self.parked.iter_mut().for_each(|p| p.trace(visit, visitor));
         let mut symbols = self.outcome_symbols;
         for slot in symbols.slots() {

@@ -455,6 +455,7 @@ impl Interpreter {
                 for values in [&mut exported.carried, &mut exported.described] {
                     values.trace(&mut |o: &mut Oop| visit(*o));
                 }
+                exported.bare.iter().for_each(|&o| visit(o));
                 parked
                     .iter_mut()
                     .for_each(|p| p.trace(Visit::Read, &mut |o: &mut Oop| visit(*o)));

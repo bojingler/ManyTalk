@@ -507,6 +507,9 @@ pub(crate) struct Encoder<'a> {
     /// The descriptions of values made so far (the projection module: a value is described once in
     /// one context at one depth).
     pub(crate) descriptions: Descriptions,
+    /// Whether what is encoded is what a description holds that is made again, where a description below
+    /// was made by the encoder and is no value of the program's (the projection module).
+    pub(crate) remaking: bool,
     /// The first conflict a read or an authority of this export met ([`conflicted`]
     /// (Self::conflicted)): the export is a retry for it ([`Encoded::Retry`]; ADR-019 L.3), or,
     /// for `Conflict::Exhausted`, a witness exhaustion ([`Encoded::Exhausted`]; ADR-020 F.6).
@@ -540,11 +543,13 @@ impl Encoder<'_> {
             .carried
             .open(limits.payload_nodes, limits.payload_bytes);
         exported.described.begin(known);
+        exported.bare.clear();
         Encoder {
             recipient,
             mode: Mode::RepeatedSharing,
             limits,
             descriptions: Descriptions::default(),
+            remaking: false,
             conflict: None,
             nested: 0,
             placement,
