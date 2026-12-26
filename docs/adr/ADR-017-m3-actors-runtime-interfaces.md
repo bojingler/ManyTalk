@@ -1468,7 +1468,10 @@ never touched. This keeps a long run linear in its seeds at the default capacity
   at its saved id, so a reference or a control the image keeps names exactly what it named: a
   restored actor, or nobody, which reads as a terminated actor. Roots 1 and 2 exist whenever the
   session ever had an actor (a session whose actors were all reclaimed still saves the marks); an
-  image of a session without one is unchanged.
+  image of a session without one is unchanged. Since runtime layout 16 the marks have a fourth slot,
+  the number of footprints issued, and a session without actors that has issued one saves both roots
+  too: a saved `FootprintDescriptor` is invalid, since no registration travels, and the restored
+  session never issues its id again (ADR-018's amendment on the ranges of a shared storage).
 - **`actor_reference` loses its unused `STATE` slot** (two slots), as D17 asked for the next runtime
   layout bump: `RUNTIME_LAYOUT_VERSION` is 4 (ADR-005 note), because root 1 changed its meaning, root
   2 grew and references carry packed ids; images of version 3 are refused by `verify` and rebuilt.

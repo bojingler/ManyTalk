@@ -1,0 +1,52 @@
+"Fixture of SharedStorageRangeTest: an actor behaviour that makes a shared storage in one turn and
+manages it in the turns after (§4.14.4)."
+Class {
+	#name : #SharedStorageManagerFixture,
+	#superclass : #IdentityObject,
+	#instVars : [ 'control', 'ranges' ],
+	#category : 'Kernel-Tests'
+}
+
+{ #category : #turns }
+SharedStorageManagerFixture >> makeStorage [
+	control := SharedStorage managedSize: 3 initial: 0.
+	^ control readWrite
+]
+
+{ #category : #turns }
+SharedStorageManagerFixture >> referenceSize [
+	^ control readOnly size
+]
+
+{ #category : #turns }
+SharedStorageManagerFixture >> registerTwo [
+	"The first slots of two ranges, 1 and 2, as 12."
+	ranges := control registerDisjointRanges: #( #(1 1) #(2 2) ).
+	^ (ranges at: 1) first * 10 + (ranges at: 2) first
+]
+
+{ #category : #turns }
+SharedStorageManagerFixture >> registeredCount [
+	^ control registeredFootprints size
+]
+
+{ #category : #turns }
+SharedStorageManagerFixture >> lendWhole [
+	"A child writes the first slot under an exclusive borrow of the whole storage."
+	| shared |
+	shared := control readWrite.
+	^ TaskScope run: [ :scope |
+		(scope fork: [ shared at: 1 put: #lent ] under: (BorrowRequest exclusive: control footprint)) value ]
+]
+
+{ #category : #turns }
+SharedStorageManagerFixture >> unregisterFirst [
+	control unregister: ranges first.
+	^ self registeredCount
+]
+
+{ #category : #turns }
+SharedStorageManagerFixture >> firstIsValid [
+	"Whether the first range that registerTwo answered last is still registered."
+	^ ranges first isValid
+]

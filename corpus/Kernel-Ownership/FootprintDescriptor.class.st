@@ -3,6 +3,8 @@ registered range of logical slots within one indexed object (#range), or a finit
 nonoverlapping footprints (#union) — and, for lending (ADR-018 B.3, B.5), a whole region
 (#region, RegionControl >> wholeRegionFootprint) or every cell of a shared storage
 (#sharedStorage, SharedStorageControl >> footprint, my target a read-only SharedReference to it).
+A range of a shared storage's slots (#range, SharedStorageControl >> registerRangeFrom:length:,
+§4.14.1) has neither a region nor a target: I do not show which storage it is.
 I denote storage, not a transitive object graph; following a reference out of me needs separate
 authority. An empty range, or a subregion without a member, denotes no location: it overlaps nothing
 and may be lent beside whatever surrounds it, but not twice in one mutable partition (§4.13.4,
@@ -56,7 +58,8 @@ FootprintDescriptor >> region [
 
 { #category : #accessing }
 FootprintDescriptor >> target [
-	"The indexed object of a range footprint; nil otherwise."
+	"The indexed object of a range footprint; nil otherwise, and nil for a range of a shared
+	storage."
 	^ target
 ]
 

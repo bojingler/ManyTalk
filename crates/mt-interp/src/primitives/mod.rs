@@ -71,6 +71,11 @@ pub use ownership::{
     BorrowAssignment, BorrowPlan, BorrowRefusal, FootprintCoverage, GrantSet, LeaseReturn,
     PlanVerdict, SequentialLending,
 };
+/// The management of a shared storage (§4.14.1, §4.14.4), registered by `mt_facilities`.
+pub use ownership::{
+    StorageControl, shared_storage_register_disjoint_ranges, shared_storage_register_range,
+    shared_storage_registered_footprints, shared_storage_unregister,
+};
 /// The lease, footprint and grant primitives of structured execution (ADR-018 J), implemented
 /// beside the ownership primitives and registered by `mt_facilities::structured`; each fails
 /// into its method body until its stream (WS-A6, WS-A8) fills it.

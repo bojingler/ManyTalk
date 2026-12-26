@@ -118,7 +118,9 @@
 
 use std::collections::HashSet;
 
-use mt_core::layout::{IMAGE_SHARED_TAG, well_known_classes as w};
+use mt_core::layout::{
+    IMAGE_SHARED_TAG, footprint_descriptor_object as fd, well_known_classes as w,
+};
 use mt_core::{ActorId, AttemptId, Branch, ClassIndex, Oop, Pid, Tag};
 use mt_heap::Heap;
 
@@ -388,6 +390,9 @@ pub struct BoundaryKinds {
     /// `BorrowRequest` and `AllocationRequest` (§4.11.2): in no failure summary. A `CapturePlan`
     /// counts by what it holds.
     requests: Vec<ClassIndex>,
+    /// `FootprintDescriptor`, added by name: the shared storage in its last slot is the runtime's own
+    /// note, which no program reads, so a descriptor crosses without it (§4.11.2: it grants nothing).
+    descriptor: Option<ClassIndex>,
 }
 
 impl BoundaryKinds {
@@ -432,6 +437,25 @@ impl BoundaryKinds {
             metaclass: lookup(w::METACLASS),
             plan_elements: collect(&[w::BORROW_REQUEST, w::ALLOCATION_REQUEST]),
             requests: collect(&[w::BORROW_REQUEST, w::ALLOCATION_REQUEST]),
+            descriptor: None,
+        }
+    }
+
+    /// Names the class of the footprint descriptors.
+    pub fn set_descriptor(&mut self, class: ClassIndex) {
+        self.descriptor = Some(class);
+    }
+
+    /// How many slots of `oop` the walk judges: all of them, but for a descriptor's last.
+    fn judged_slots(&self, heap: &Heap, oop: Oop) -> usize {
+        let len = heap.len(oop);
+        if len == fd::SLOT_COUNT
+            && self.descriptor.is_some()
+            && heap.class_index_of(oop) == self.descriptor
+        {
+            fd::READABLE_SLOTS
+        } else {
+            len
         }
     }
 
@@ -610,7 +634,7 @@ fn footprint_holds(
             .iter()
             .any(|&part| footprint_holds(heap, tables, part, target, oop, tag)),
         // A shared storage's cells are no identity object's storage.
-        FootprintKind::SharedStorage { .. } => false,
+        FootprintKind::SharedStorage { .. } | FootprintKind::StorageRange { .. } => false,
     }
 }
 
@@ -896,7 +920,7 @@ fn walk(
     let mut visited: HashSet<u64> = HashSet::new();
     visited.insert(root.raw());
     let mut objects = 0;
-    descend(heap, root, mode, &mut stack, &mut objects)?;
+    descend(heap, kinds, root, mode, &mut stack, &mut objects)?;
     while let Some(oop) = stack.pop() {
         if visited.try_reserve(1).is_err() {
             return Err(Violation::TooLarge);
@@ -906,7 +930,7 @@ fn walk(
         }
         match classify(heap, tables, kinds, oop, recipient, mode, extra)? {
             Next::Stop => {}
-            Next::Descend => descend(heap, oop, mode, &mut stack, &mut objects)?,
+            Next::Descend => descend(heap, kinds, oop, mode, &mut stack, &mut objects)?,
         }
     }
     Ok(())
@@ -1003,6 +1027,7 @@ fn passes_unseen(heap: &Heap, value: Oop, mode: Mode) -> bool {
 /// a completed value. A part that [`passes_unseen`] is never pushed.
 fn descend(
     heap: &Heap,
+    kinds: &BoundaryKinds,
     oop: Oop,
     mode: Mode,
     stack: &mut Vec<Oop>,
@@ -1017,7 +1042,7 @@ fn descend(
             return Err(Violation::TooLarge);
         }
     }
-    for i in 0..heap.len(oop) {
+    for i in 0..kinds.judged_slots(heap, oop) {
         let field = heap.slot(oop, i);
         if field.is_reference() && !passes_unseen(heap, field, mode) {
             if stack.try_reserve(1).is_err() {
@@ -1053,6 +1078,7 @@ mod tests {
     const ANSWER_PLAN: usize = 15;
     const LIVE_OFFER: usize = 16;
     const REQUEST: usize = 17;
+    const DESCRIPTOR: usize = 18;
 
     struct World {
         heap: Heap,
@@ -1082,7 +1108,7 @@ mod tests {
                 ..HeapConfig::default()
             });
             let mut roots = RootSet::new();
-            for i in 0..=REQUEST {
+            for i in 0..=DESCRIPTOR {
                 let record = ClassRecord {
                     name_symbol: Oop::NULL,
                     class_object: Oop::NULL,
@@ -1097,7 +1123,7 @@ mod tests {
             }
             // Class objects: `Thing`'s class object is an instance of META_OF_THING, whose class
             // object is an instance of METACLASS.
-            let mut class_objects = vec![Oop::NULL; REQUEST + 1];
+            let mut class_objects = vec![Oop::NULL; DESCRIPTOR + 1];
             for (i, meta) in [(THING, META_OF_THING), (META_OF_THING, METACLASS)] {
                 let req = AllocRequest::pointers(class(meta), 1).with_tag(Tag::RUNTIME);
                 let oop = heap.alloc(WorkerId(0), &mut roots, req).unwrap();
@@ -1321,6 +1347,36 @@ mod tests {
         assert_eq!(w.shared(thing_class), Ok(()), "a class object passes");
         let thing_metaclass = w.class_objects[META_OF_THING];
         assert_eq!(w.shared(thing_metaclass), Ok(()), "a metaclass passes");
+    }
+
+    #[test]
+    fn a_descriptor_crosses_without_the_storage_it_notes() {
+        // §4.11.2: a `FootprintDescriptor` grants nothing. The shared storage in its last slot,
+        // which no program reads, keeps it from no boundary. In any other slot, in an object of
+        // another class and in a longer one it does.
+        let mut w = World::new();
+        w.kinds.set_descriptor(class(DESCRIPTOR));
+        let storage = w.object(SHARED_STORAGE, Tag::RUNTIME, &[]);
+        let nil = w.heap.nil();
+        let mut fields = vec![nil; fd::SLOT_COUNT];
+        fields[fd::STORAGE] = storage;
+        let descriptor = w.object(DESCRIPTOR, Tag::VALUE, &fields);
+        let held = w.value(&[descriptor]);
+        for root in [descriptor, held] {
+            assert_eq!(w.shared(root), Ok(()));
+            let summary = w.check(root, Recipient::Repeated, Mode::Summary);
+            assert_eq!(summary, Ok(()));
+        }
+        let refused = Err(Violation::Runtime(class(SHARED_STORAGE)));
+        let array = w.object(ARRAY, Tag::VALUE, &fields);
+        fields.swap(fd::STORAGE, fd::TARGET);
+        let shown = w.object(DESCRIPTOR, Tag::VALUE, &fields);
+        fields.swap(fd::STORAGE, fd::TARGET);
+        fields.push(nil);
+        let longer = w.object(DESCRIPTOR, Tag::VALUE, &fields);
+        for root in [array, shown, longer] {
+            assert_eq!(w.shared(root), refused);
+        }
     }
 
     #[test]

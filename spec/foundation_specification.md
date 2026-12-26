@@ -2091,6 +2091,7 @@ The range:
 - uses the storage protocol’s logical access units;
 - lies entirely within existing storage;
 - does not split an indivisible access unit;
+- contains no location that a live ordinary borrow covers when it is registered; otherwise the registration fails with `BorrowConflict`;
 - records the layout or structural version required for validity.
 
 For an object that was allocated under an allocation lease, §4.13.2 applies.
@@ -2195,6 +2196,8 @@ The operation returns:
 - an owner-bound management capability for registration and borrowing.
 
 The storage has no unrestricted application-visible backing reference.
+
+The management capability registers ranges of the storage’s slots, singly or as a disjoint batch, under the rules of §4.13.3. The storage itself takes the place of the indexed object. It also unregisters them (§4.13.5). For both operations the management capability takes the place of structural authority.
 
 `initialValue` must be admissible for repeated sharing with every holder of the shared reference.
 
@@ -2485,7 +2488,7 @@ No rule of authority therefore rejects an allocation in the working domain, and 
 
 **Sharing:** References to the region’s objects are boundary-shareable. Their passage transfers no ownership and confers only the access described here. An execution obtains such a reference by allocating the object or by passage. Instance enumeration yields no object of a shared region to any execution (§28.4). A value completed from construction storage in the region has an immutable representation and is not an object of the region: a completed value has no ownership domain of its own (§1.3, §4.3). Completion does not make it deeply immutable or deeply shareable. The identity references that it embeds keep their restrictions (§1.4, §1.6), and it is admissible for repeated sharing only where each of them is (§7.5).
 
-**Management:** The management capability registers subregions and ranges and lends them, or the whole region, through structured borrowing (§4.15). The creating process or actor domain owns it. Its loss does not invalidate the region’s objects, and they remain usable through the surviving shared references when the owner has terminated (Companion §1.3). The region and its objects cannot become a transfer unit (§4.17) or owned storage.
+**Management:** The management capability registers and unregisters subregions and ranges and lends them, or the whole region, through structured borrowing (§4.15). The creating process or actor domain owns it. Its loss does not invalidate the region’s objects, and they remain usable through the surviving shared references when the owner has terminated (Companion §1.3). The region and its objects cannot become a transfer unit (§4.17) or owned storage.
 
 **Transactions:** Creating a shared region is forbidden inside a transaction. Allocation into an existing shared region inside a transaction is tentative under §17 and §29. Accesses participate in the transaction like every shared access. An object that an attempt allocates there is shared storage for that attempt’s closed children as well, in their logical order, although no execution outside the transaction family can reach it before publication (§3.4.1).
 
@@ -14876,6 +14879,9 @@ Full baseline conformance includes §6.8, §11.9, and the corpus helper of §33.
 - **B** cancellation of a waiting access leaving the slot unchanged and the suspending grant unaffected;
 - **B** a waiting access to a slot of a range whose borrow has returned proceeding while an earlier waiting access to a slot of a still borrowed, disjoint range of the same storage stays suspended;
 - **B** a waiting read proceeding under a read-only borrow that keeps an earlier waiting write to the same slot suspended;
+- **B** all-or-none registration of disjoint ranges of one shared storage by its management capability, and `OwnershipError` for the same registration by an execution that holds only a shared reference;
+- **B** the unregistration of a range of a shared storage failing with `BorrowConflict` while the range is lent, and the registration remaining valid;
+- **B** a range of a shared storage registered while another, disjoint range of it is lent: the registration accepted and the live grant unchanged; and the registration of a range that shares a slot with the lent one failing with `BorrowConflict` and changing nothing;
 - **B** a slot access to an object of a shared region that an ordinary grant suspends signaling `AccessSuspended` outside a waiting-access selection and, inside one, waiting and then proceeding, revalidated, once the grant returns: for an access by a method, by reflection, and by a primitive on an indexed object;
 - **B** the waiting-access selection restored on normal return, exception, non-local return, and cancellation, and a block created inside the extent and evaluated after it signaling `AccessSuspended` again;
 - **B** a callback of a parallel collection accepted inside a waiting-access selection waiting as its invoker does, and an independent child created there signaling `AccessSuspended`;

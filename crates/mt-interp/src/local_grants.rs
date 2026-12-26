@@ -399,10 +399,10 @@ impl Interpreter {
             delegation: mt_authority::Delegation::None,
             footprint: coverage.footprint,
             region: coverage.region,
+            manager: coverage.managed_by(&issuer),
             coverage: coverage.coverage,
             holder: Pid(holder.pid),
             parent: None,
-            manager: coverage.manager == Some(issuer.pid),
         }];
         self.validate_borrows_recorded(holder, &issuer, &mut requests)
             .map_err(LocalGrantRefusal::Refused)?;

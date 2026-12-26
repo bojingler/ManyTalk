@@ -1635,6 +1635,7 @@ pub(crate) fn temporary_footprints(
             small(i64::from(id.0)),
         )?;
         rt_set_slot(heap, descriptor, fd::PLACEHOLDER_LEASE, packed)?;
+        rt_set_slot(heap, descriptor, fd::PLACEHOLDER_STORAGE, nil)?;
         // A read-only identity object that grants nothing (§4.11.2, §4.23.4).
         heap.set_tag(descriptor, Tag::VALUE);
         if let Err(e) = interp.fill_slot(heap, rule, answer, i, descriptor) {

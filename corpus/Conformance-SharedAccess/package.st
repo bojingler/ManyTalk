@@ -24,6 +24,9 @@ slices it names merged: WS-A9.1 (AccessSuspended), WS-A9.2 (the waiting forms) a
 (shared regions, over WS-T2.2's striped orecs); the compound update needed WS-T1.2 and WS-T2.2
 too. Since WS-A9.4 every row runs.
 
+ConformanceSharedStorageRangesTest covers the registration of ranges of a shared storage's slots
+(§4.14.1; F-34.3-853).
+
 ConformanceCopyTest covers copies and raw instances of ordinary identity objects (§28.2;
 F-34.3-606 to F-34.3-608, F-34.3-615 to F-34.3-617, F-34.3-622, F-34.3-624, F-34.3-625), whose
 destination is often a shared region, with the fixture ConformanceCopyHook."

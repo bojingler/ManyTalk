@@ -4,8 +4,9 @@ SharedStorageControl, and the preliminary shareability assessment Object >>
 boundaryAssessmentFor:mode: (Companion §5). Every stored value is boundary validated for repeated
 sharing; every read and write is one linearizable event; compound operations over several cells
 are atomic only inside Transaction atomic:, whose commit publishes them at once (M5, ADR-019
-D.3-D.5). From stage 4 the manager may lend the whole storage
-(SharedStorageControl >> footprint, ADR-018 B.5; failing until WS-A6). On the cells, two disciplined structures whose facades are
+D.3-D.5). The manager may lend the whole storage (SharedStorageControl >> footprint, ADR-018 B.5) and
+registers ranges of its slots (registerDisjointRanges:, §4.14.1), which are not lent yet. On the cells,
+two disciplined structures whose facades are
 process-owned and whose SharedReference is what crosses: SharedDictionary (buckets of immutable
 SharedDictionaryEntry chains, so a reader never sees a half-updated bucket; since M5 every update
 is a transaction that publishes the chain and the count together, so any number of writers and

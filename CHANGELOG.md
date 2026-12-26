@@ -9,6 +9,14 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
 
 ### Added
 
+- **The slots of a `SharedStorage` are registered in ranges** (§4.14.1, §4.13.3, §4.13.5; F-34.3-853;
+  ADR-018's amendment). `control registerDisjointRanges: #( #(1 4) #(5 4) )` registers all of the
+  ranges or none and answers a descriptor for each. `registerRangeFrom:length:` registers one,
+  `unregister:` ends a registration, `registeredFootprints` lists the valid ones. Only the manager of
+  the storage may do this, and not inside a transaction. A range's descriptor tells its first slot and
+  its length. It has no region and no target, and nothing in it leads a program to the storage. A range
+  cannot be lent yet: a borrow over one is `InvalidFootprint`, and `control footprint` lends the whole
+  storage.
 - **An owner lends in parts what its children have built** (§4.13.2, §4.13.3; ADR-018's amendment).
   `registerSubregionContaining:` takes objects that were allocated under an allocation lease: those of
   several children, of a grandchild and of a parallel collection, beside the owner's own.
@@ -200,6 +208,11 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
 
 ### Changed
 
+- **What is lent beside a range no longer keeps it from being registered** (§4.13.3; ADR-018's
+  amendment). A range of an object is `BorrowConflict` when a live borrow covers one of its own slots,
+  and only then; a loan of another range of the object refused it before. The borrow is now the reason
+  before an overlap with a registered range, which is `InvalidFootprint`.
+- **Images are rebuilt: runtime layout 16.** The image format stays 3.
 - **0.9.3 accepted** (D218) and released; the roadmap moves to 0.10.0.
 - **The exponent of an Integer literal is 10,000 at most** (§1.11). `1e2147483647` names a number of two
   billion digits, and whoever read it, a compiler or `asNumber` on a text from outside, was busy
@@ -554,6 +567,17 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
 
 ### Fixed
 
+- **An actor manages the shared storages it has made in every turn** (§4.14.4). Their control answered
+  `readWrite`, `readOnly` and `footprint` only in the turn that had made the storage, and
+  `OwnershipError` in every later one.
+- **The records of a shared storage's footprints end with its manager** (ADR-018 G.3). One record for
+  each `control footprint` stayed until the program ended. Those of a process or an actor that has ended
+  are freed now. `isValid` keeps the answer it had.
+- **A footprint descriptor from a saved image is invalid for good** (§4.13.4; ADR-017 H). No registration
+  lives on in an image. The numbers of the footprints began at 0 again after a load, though, so that an
+  old descriptor could answer `true` to `isValid` when a new registration had taken its number.
+- **`basicAt:` and `basicSize` of a `FootprintDescriptor` leave out the slot in which the runtime keeps a
+  shared storage** (§28.2).
 - **Accesses that wait for different slots of a storage no longer wait for each other** (§4.14.2;
   ADR-019's amendment on a turn for each slot). `awaitAt:` and `awaitAt:put:` wait until the borrows
   that suspend them have returned. The order in which they began to wait was kept for the whole

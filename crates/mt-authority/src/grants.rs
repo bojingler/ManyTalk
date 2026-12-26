@@ -1500,7 +1500,9 @@ impl AuthorityTables {
     /// [`for_each_empty`](Self::for_each_empty) from the footprint `id` down.
     fn empty_registrations(&self, id: FootprintId, f: &mut dyn FnMut(FootprintId)) {
         match self.footprint(id).map(|record| &record.kind) {
-            Some(FootprintKind::Range { len: 0, .. }) => f(id),
+            Some(
+                FootprintKind::Range { len: 0, .. } | FootprintKind::StorageRange { len: 0, .. },
+            ) => f(id),
             Some(FootprintKind::Subregion(sub)) if self.is_memberless(*sub) => f(id),
             Some(FootprintKind::Union(parts)) => {
                 for &part in parts {
@@ -2045,7 +2047,7 @@ impl AuthorityTables {
         self.reserve_grants(requests);
         for (request, &lease) in requests.iter().zip(leases) {
             let storage_hash = match self.footprint(request.footprint).map(|f| &f.kind) {
-                Some(&FootprintKind::SharedStorage { storage_hash }) => Some(storage_hash),
+                Some(&FootprintKind::SharedStorage { storage_hash, .. }) => Some(storage_hash),
                 _ => None,
             };
             // §3.4.1, §4.14.2: from here on the grant suspends others, so an attempt that was
@@ -2757,6 +2759,21 @@ impl AuthorityTables {
         hash: u32,
         ctx: Option<&AuthorityContext>,
     ) -> Lent {
+        self.slots_lent_by(tag, target, hash, (0, u32::MAX), ctx)
+    }
+
+    /// [`storage_lent_by`](Self::storage_lent_by) for the indexed slots `first..first + len` (0-based)
+    /// of `target` alone, as the registration of a range asks (§4.13.3: a range "contains no
+    /// location that a live ordinary borrow covers when it is registered"). No location, no
+    /// borrow of it: an empty range meets only an allocation lease over its object.
+    pub fn slots_lent_by(
+        &self,
+        tag: mt_core::Tag,
+        target: Oop,
+        hash: u32,
+        (first, len): (u32, u32),
+        ctx: Option<&AuthorityContext>,
+    ) -> Lent {
         if self.grants.is_empty() {
             return Lent::No;
         }
@@ -2767,13 +2784,14 @@ impl AuthorityTables {
         let probe = SlotProbe {
             target,
             hash,
-            first: 0,
-            len: u32::MAX,
+            first,
+            len,
             named: false,
         };
         let mut lent = LentBy::default();
         for &lease in self.grants.subtrees_of(region) {
             if let Some(g) = self.grants.get(lease)
+                && (len > 0 || g.kind == LeaseKind::Allocation)
                 && self.covers_sub(&g.coverage, sub)
                 && lent.add(g, ctx).is_break()
             {
@@ -2788,6 +2806,25 @@ impl AuthorityTables {
             return Lent::Ordinary;
         }
         lent.lent()
+    }
+
+    /// Who lends one of the cells `first..first + len` (0-based) of the shared storage `storage`, for a
+    /// registration by the execution of `ctx`, its manager (§4.13.3, §4.14.1), classified as
+    /// [`storage_lent_by`](Self::storage_lent_by) does. A storage is lent as a whole, so any grant
+    /// over it covers every cell, and an empty range has none.
+    pub fn cells_lent_by(
+        &self,
+        storage: Oop,
+        (_, len): (u32, u32),
+        ctx: &AuthorityContext,
+    ) -> Lent {
+        let over =
+            |g: &&Grant| matches!(g.coverage, Coverage::SharedCells { storage: s } if s == storage);
+        let grants = (self.grants.of_shared().iter()).filter_map(|&l| self.grants.get(l));
+        match len {
+            0 => Lent::No,
+            _ => Lent::of(grants.filter(over), Some(ctx)),
+        }
     }
 
     /// Who lends footprint `footprint` (ADR-018 C.8, §4.13.5; ADR-019 F.3): the grants whose
@@ -3968,7 +4005,7 @@ mod tests {
         // what suspends it, and once nothing does on the head it waits behind.
         let mut w = world();
         let storage = Oop::small_integer(500).unwrap();
-        let footprint = w.t.shared_storage_footprint(0x55);
+        let footprint = w.t.shared_storage_footprint(0x55, Domain::Process(1));
         let cells = |kind, holder, manager| GrantRequest {
             kind,
             class: GrantClass::Ordinary,
@@ -4069,7 +4106,7 @@ mod tests {
         kind: LeaseKind,
         holder: u64,
     ) -> Vec<GrantRequest> {
-        let footprint = w.t.shared_storage_footprint(0x77);
+        let footprint = w.t.shared_storage_footprint(0x77, Domain::Process(1));
         vec![GrantRequest {
             kind,
             class: GrantClass::Ordinary,
@@ -5011,6 +5048,67 @@ mod tests {
     }
 
     #[test]
+    fn a_registration_meets_the_borrows_of_its_own_slots() {
+        // §4.13.3: a range is refused for a slot of its own that is lent, not for one beside it. A
+        // subtree lent covers every slot of its members; an empty range has none (§4.13.4). A
+        // storage is lent as a whole.
+        let mut w = world();
+        let owner = w.owner.clone();
+        let (tag, array, hash) = (w.a1.0.tag(), Oop::small_integer(300).unwrap(), 0x33);
+        let range = w.t.register_range(1, w.region, hash, 8, 2, 3).unwrap();
+        let lent = w
+            .install(
+                &owner,
+                vec![GrantRequest {
+                    footprint: range,
+                    coverage: Coverage::Range {
+                        target: array,
+                        hash,
+                        first: 2,
+                        len: 3,
+                        layout: 0,
+                        sub: w.a1.0,
+                    },
+                    ..request(&w, LeaseKind::ReadOnly, w.a1, 7)
+                }],
+                0,
+            )
+            .unwrap()[0];
+        let by = |w: &World, slots| w.t.slots_lent_by(tag, array, hash, slots, Some(&owner));
+        for (slots, expected) in [
+            ((0, 2), Lent::No),
+            ((1, 2), Lent::Ordinary),
+            ((4, 1), Lent::Ordinary),
+            ((5, 3), Lent::No),
+            ((3, 0), Lent::No),
+        ] {
+            assert_eq!(by(&w, slots), expected, "{slots:?}");
+        }
+        w.t.remove_grant(lent).unwrap();
+        let subtree = vec![request(&w, LeaseKind::Exclusive, w.a1, 7)];
+        let lent = w.install(&owner, subtree, 1).unwrap()[0];
+        assert_eq!(by(&w, (0, 1)), Lent::Ordinary);
+        assert_eq!(by(&w, (0, 0)), Lent::No);
+        w.t.remove_grant(lent).unwrap();
+        assert_eq!(by(&w, (0, 8)), Lent::No);
+        // A storage's cells.
+        let [storage, other] = [500, 501].map(|n| Oop::small_integer(n).unwrap());
+        let whole = GrantRequest {
+            footprint: w.t.shared_storage_footprint(0x55, Domain::Process(1)),
+            region: None,
+            coverage: Coverage::SharedCells { storage },
+            manager: true,
+            ..request(&w, LeaseKind::ReadOnly, w.a1, 7)
+        };
+        let lent = w.install(&owner, vec![whole], 2).unwrap()[0];
+        assert_eq!(w.t.cells_lent_by(storage, (3, 1), &owner), Lent::Ordinary);
+        assert_eq!(w.t.cells_lent_by(storage, (3, 0), &owner), Lent::No);
+        assert_eq!(w.t.cells_lent_by(other, (3, 1), &owner), Lent::No);
+        w.t.remove_grant(lent).unwrap();
+        assert_eq!(w.t.cells_lent_by(storage, (3, 1), &owner), Lent::No);
+    }
+
+    #[test]
     fn shared_storage_is_lent_by_its_manager_and_suspends_every_other_access() {
         // ADR-018 B.5; §4.15.2, §4.15.4–4.15.5, F-34.3-018: only the manager lends; an
         // exclusive grant admits its holder alone (a read-only sub-lease of it reads), read-only
@@ -5019,7 +5117,7 @@ mod tests {
         let mut w = world();
         let storage = Oop::small_integer(500).unwrap();
         let other = Oop::small_integer(501).unwrap();
-        let footprint = w.t.shared_storage_footprint(0x55);
+        let footprint = w.t.shared_storage_footprint(0x55, Domain::Process(1));
         assert!(w.t.footprint_is_valid(footprint));
         assert_eq!(
             w.t.unregister(1, footprint),

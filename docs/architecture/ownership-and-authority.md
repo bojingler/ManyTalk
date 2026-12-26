@@ -22,7 +22,8 @@ Runtime-protected structures reference each other by id, never by address:
 - `Subdivision { region, parent, children, kind: Registered | Fresh(LeaseIdx) | Default(Pid),
   returned }`; `returned` holds the clock positions at which reading and writing its storage last
   came back (below)
-- `Footprint = Sub(id) | Range { obj, first, len, layout_ver } | Union(..)`
+- `Footprint = Sub(id) | Range { obj, first, len, layout_ver } | Union(..) | SharedStorage { storage,
+  manager } | StorageRange { storage, first, len, manager }`
 - `Lease { kind: Exclusive | ReadOnly | Alloc { dest, delegable, quota, fresh_sub }, footprint,
   principal, issuer, lifetime, state, grant_class: Ordinary | TransactionLocal(age),
   ledger links, wait_queue }`
@@ -43,14 +44,24 @@ its allocation onward (§4.13.2), and the registration of a subregion asks
 subregion's tag then takes the place of the fresh one.
 
 **An Array as an argument.** Another process may write it while a primitive runs: the borrower of a slot,
-or anyone where it lies in a shared region. A registration therefore reads its Array once, through the
-barrier with the caller's authority (`primitives::read_arguments`), and checks, registers and retags
-from that copy, which is rooted in `Interpreter::scratch` (ADR-018's amendment to B.3 and C.8).
+or anyone where it lies in a shared region. A registration, of a region's storage or of a shared
+storage's slots, and `unionOf:` therefore read their Array once, through the barrier with the caller's
+authority (`argument_elements` in `ownership.rs`), and check, register and retag from that copy, which
+is rooted in `Interpreter::scratch` (ADR-018's amendment to B.3 and C.8).
 
 **What a union is.** Its record names the ids of its parts, and the descriptor's `PARTS` holds their
 descriptors, since the tables hold no objects. Whoever walks over the parts goes through `union_parts`, which
 compares the two. Unions nest as deep as a program makes them, so a walk over one that is not lent keeps
 its own list; one that is lent is at most eight deep (ADR-018's amendment to A.2, B.3 and G.3).
+
+**Registered ranges.** A range is registered by whoever has structural authority over its storage:
+the owner of the region, the manager of a shared region, or the manager of a shared storage, for whose
+slots the storage's control registers them (§4.14.1; ADR-018's amendment on the ranges of a shared
+storage). It is refused while a live allocation lease covers the object, or a live borrow one of the
+range's own slots; what is lent beside them is no obstacle (§4.13.3). A manager is a process or, for what a turn has made, the actor in all its turns
+(§4.14.4). A shared storage belongs to no region that could retire, so the records of its footprints go
+when its manager has ended. No registration lives on in an image, and a restored session never issues the
+number of a saved footprint again.
 
 **Another process's block.** A block reached through storage is checked at its activation, and only
 where the process of its outer context is another (`Interpreter::admit_foreign`, §6.8.11): refused

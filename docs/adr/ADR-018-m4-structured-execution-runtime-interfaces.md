@@ -5565,3 +5565,75 @@ before the return is an object of its maker and stays usable. A block without an
 nothing and is admitted, by its evaluation too.
 
 **Test.** `ConformanceForeignBlockTest >> testNothingIsMadeOfABlockInAReturnedLeasesStorage`.
+
+## Amendment: the ranges of a shared storage (2026-12-26)
+
+§4.14.1: "The management capability registers ranges of the storage's slots, singly or as a disjoint
+batch, under the rules of §4.13.3. The storage itself takes the place of the indexed object. It also
+unregisters them (§4.13.5)." B.5 knew the footprint of a whole storage alone. This amendment adds the
+registration. Lending a range is a change of its own: a borrow over one is `InvalidFootprint`, which says
+so (`Interpreter::not_lent`).
+
+**The operations** are the control's: `registerRangeFrom:length:`, `registerDisjointRanges:` with
+`{ first. count }` for each range, `unregister:` and `registeredFootprints`
+(`sharedStorageRegisterRange`, `sharedStorageRegisterDisjointRanges`, `sharedStorageUnregister`,
+`sharedStorageRegisteredFootprints`). One range is a batch of one. The argument and each pair are read
+once, by the function that reads those of a region's registrations and of `unionOf:`
+(`argument_elements`), and only the integers are kept.
+
+**The order of the reasons**, before any effect: who asks (`OwnershipError`), what is no range of the
+storage (`InvalidFootprint`), a live borrow of one of the slots (`BorrowConflict`, or the wait for
+another transaction's local grant, §4.16.6), an overlap with a registration or within the batch
+(`InvalidFootprint`), no room (`ResourceExhausted`; `FaultOperation::RangeRegister`). The borrow comes
+before the overlap because whatever is lent of a storage in part is registered as well, and the second
+reason would hide the first. The descriptors, the answer and the room in the control's list are
+allocated next. Then one step that allocates no object issues the ids and fills them in. Nobody else can
+change the verdict in between: only the manager registers and lends, and it is in the primitive.
+
+**The same rule for an object of a region** (§4.13.3: a range "contains no location that a live ordinary
+borrow covers when it is registered"). C.8 refused every registration of a range of an object while
+any slot of it was lent. The registration asks for its own slots now
+(`AuthorityTables::slots_lent_by`), in the same order of the reasons. Every other structural operation
+asks for the whole object as before, the registration of a subregion among them. An allocation lease is
+asked for first and covers its object, whatever the range (`registration_conflict`, the amendments on
+C.8 and C.4 above): only a lease refuses an empty range, which has no slot.
+
+**The records.** `FootprintKind::StorageRange { storage_hash, first, len, manager }` lies in the sorted
+index of the shared region's ranges, so an overlap is found as it is for an object (ADR-021 E.4 e) and
+confirmed through the control's own list. A storage never changes its size, so nothing but `unregister:`
+ends a registration.
+
+**The manager** is a `Domain`: the creating process or, for a storage made in a turn, the actor
+(§4.14.4), as with a region (ADR-017 A.3) and a shared region (ADR-019 J.1). The slot `MANAGER` of the
+storage and `PRINCIPAL` of its control hold it as one SmallInteger, a pid or `-1 - p` for the packed
+actor id `p` (`Domain::manager_payload`). They held the pid of the turn, so the actor lost its storage
+with the turn. An actor travels in an image under its id, and manages its storages there as before.
+
+**The end of the records** (G.3). The records of footprints were freed with their region. Those of a
+storage name the shared region, which never retires, so the record of every `control footprint` stayed.
+The tables now keep them by manager, and a retirement batch frees those of the processes and actors it
+finds ended (`SharedTables::retire_owners`). Each id keeps its answer to `isValid`. A manager that lives
+on keeps the record of every footprint it has asked for.
+
+**The descriptor** of a range has the kind `#range`, `region` nil and `target` nil. The storage's object
+lies in a third hidden slot, `STORAGE`, also for the whole storage's footprint; the coverage of a borrow
+is read from there. No program may get hold of that object. So `basicAt:` refuses the slot, and
+`basicSize` does not count it: whoever walks an object from 1 to `basicSize` meets it nowhere. The walk
+that judges what crosses a boundary leaves it out too (`BoundaryKinds::set_descriptor`), so a descriptor
+crosses as it did. The two hidden slots before it hold integers and stay readable;
+`FootprintDescriptor >> isTemporary` reads one. `footprint target` of a whole storage still answers its
+read-only reference.
+
+**The control's list** is a region's (slots 2 and 3), so both share the code that reads it. It begins
+with the first registration. When it is full, the ranges that were unregistered are left out of the new
+one, so a storage whose ranges come and go does not grow.
+
+**In an image** no registration lives on (ADR-017 H). The session marks carry the number of footprints
+issued, and the restore issues none below it. They are saved by a session that had an actor or had
+issued a footprint. A descriptor of an earlier layout is known by its size and is invalid.
+
+**Tests.** `ConformanceSharedStorageRangesTest` (F-34.3-853), `SharedStorageRangeTest`,
+`ConformanceExhaustionTest >> testAdmissionFailureBeforeARangeIsRegisteredEstablishesNothing`; in
+mt-authority the tests of `tables.rs`, `shared_tables.rs`, `grants.rs` and `boundary.rs`; in mt-interp's `executor.rs`
+`the_footprints_of_a_storage_retire_with_its_manager`, `registrations_end_with_the_image` and
+`what_an_image_of_layout_14_holds_is_read`. F-34.3-857 and F-34.3-858 need a range that is lent and wait for it.

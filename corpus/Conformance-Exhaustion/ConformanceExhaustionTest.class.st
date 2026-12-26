@@ -11,7 +11,7 @@ Every test runs its scenario under failAt:class:operation:during:, which install
 governor of RuntimeFaultInjection runtime-wide for the block's extent (reference mode runs
 nothing else, ADR-011 G) and asserts that the governor fired, so an injection never passes
 vacuously; the operation discriminator targets one acceptance (childCreate, regionCreate,
-sharedStorageCreate, endpointCreate, escrowPublish). Footprints are compared through
+sharedStorageCreate, rangeRegister, endpointCreate, escrowPublish). Footprints are compared through
 RuntimeDiagnostics ledgerCounts: a creation that fails before anything is established leaves the
 whole record unchanged. The governor counts every matching step of the operation it targets, so
 a scenario under a childCreate governor spawns no helper task before the creation it means to
@@ -128,6 +128,33 @@ ConformanceExhaustionTest >> testAdmissionFailureBeforeSharedStorageAcceptanceEs
 	self assert: answer isNil.
 	self assert: before equals: self footprint.
 	self assert: 2 equals: (SharedStorage size: 2 initial: 0) size
+]
+
+{ #category : #tests }
+ConformanceExhaustionTest >> testAdmissionFailureBeforeARangeIsRegisteredEstablishesNothing [
+	<conforms: 'X-27.6.10-01'>
+	<conforms: 'F-34.3-142'>
+	| control before kept |
+	"§27.6.10 row 1 for the registration of ranges of a shared storage (§4.13.3, §4.14.1; operation
+	#rangeRegister): a batch and a single range each signal ResourceExhausted, and nothing is
+	registered: what was registered before is all there is, and the same ranges are registered
+	afterwards. What is refused for another reason does not reach the point."
+	control := SharedStorage managedSize: 6 initial: 0.
+	kept := control registerRangeFrom: 1 length: 1.
+	before := self footprint.
+	{
+		[ control registerDisjointRanges: #( #(2 2) #(4 1) ) ].
+		[ control registerRangeFrom: 2 length: 2 ] } do: [ :each |
+			| var signalled |
+			signalled := false.
+			self failAt: #beforeCompoundAcceptance class: #admission operation: #rangeRegister during: [
+				self should: [ control registerRangeFrom: 1 length: 2 ] raise: InvalidFootprint.
+				each on: ResourceExhausted do: [ :e | signalled := true. e return: nil ] ].
+			self assert: signalled.
+			self assert: 1 equals: control registeredFootprints size.
+			self assert: control registeredFootprints first == kept ].
+	self assert: before equals: self footprint.
+	self assert: 2 equals: (control registerDisjointRanges: #( #(2 2) #(4 1) )) size
 ]
 
 { #category : #tests }

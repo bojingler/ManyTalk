@@ -68,6 +68,16 @@ pub(crate) const FOOTPRINT_RELEASE: PrimFn = primitives::footprint_release;
 pub(crate) const REGION_WHOLE_FOOTPRINT: PrimFn = primitives::region_whole_footprint;
 /// `SharedStorageControl >> footprint` (B.5).
 pub(crate) const SHARED_STORAGE_FOOTPRINT: PrimFn = primitives::shared_storage_footprint;
+/// `SharedStorageControl >> registerRangeFrom:length:` (§4.14.1).
+pub(crate) const SHARED_STORAGE_REGISTER_RANGE: PrimFn = primitives::shared_storage_register_range;
+/// `SharedStorageControl >> registerDisjointRanges:` (§4.14.1).
+pub(crate) const SHARED_STORAGE_REGISTER_DISJOINT_RANGES: PrimFn =
+    primitives::shared_storage_register_disjoint_ranges;
+/// `SharedStorageControl >> unregister:` (§4.14.1, §4.13.5).
+pub(crate) const SHARED_STORAGE_UNREGISTER: PrimFn = primitives::shared_storage_unregister;
+/// `SharedStorageControl >> registeredFootprints`.
+pub(crate) const SHARED_STORAGE_REGISTERED_FOOTPRINTS: PrimFn =
+    primitives::shared_storage_registered_footprints;
 /// `RuntimeDiagnostics class >> leases` (K).
 pub(crate) const LEASES_SNAPSHOT: PrimFn = primitives::leases_snapshot;
 /// `RuntimeDiagnostics class >> scopes` (K).

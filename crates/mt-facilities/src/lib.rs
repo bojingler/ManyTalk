@@ -470,6 +470,28 @@ pub static PRIMITIVES: &[PrimitiveEntry] = &[
         E::Authority,
         structured::SHARED_STORAGE_FOOTPRINT,
     ),
+    // The ranges of a shared storage (§4.14.1), beside a region's: forbidden in a transaction, but
+    // for the observation.
+    entry(
+        "sharedStorageRegisterRange",
+        E::Authority,
+        structured::SHARED_STORAGE_REGISTER_RANGE,
+    ),
+    entry(
+        "sharedStorageRegisterDisjointRanges",
+        E::Authority,
+        structured::SHARED_STORAGE_REGISTER_DISJOINT_RANGES,
+    ),
+    entry(
+        "sharedStorageUnregister",
+        E::Authority,
+        structured::SHARED_STORAGE_UNREGISTER,
+    ),
+    entry(
+        "sharedStorageRegisteredFootprints",
+        E::ManagedReadWrite,
+        structured::SHARED_STORAGE_REGISTERED_FOOTPRINTS,
+    ),
     entry(
         "leasesSnapshot",
         E::Diagnostics,
@@ -557,9 +579,10 @@ mod tests {
         // `sharedWatchCell`, `sharedUnwatchCell`, `processUnwatchAll`, `processEventCount`,
         // `processAwaitEvent`, and since slice WS-LS2 the four rows of low space (ADR-032 E.11.4
         // part 2, E.11.10): `lowSpaceAwait`, `lowSpaceWatch`, `lowSpaceUnwatch`,
-        // `lowSpaceChanges`, `scopeCancel`, a scope's cancellation by its owner (§10.5), and the
-        // four rows of restart offers (§19.12.9).
-        assert_eq!(PRIMITIVES.len(), 83);
+        // `lowSpaceChanges`, `scopeCancel`, a scope's cancellation by its owner (§10.5), the
+        // four rows of restart offers (§19.12.9), and the four of a shared storage's ranges
+        // (§4.14.1).
+        assert_eq!(PRIMITIVES.len(), 87);
         let registry =
             mt_interp::PrimitiveRegistry::with(&[mt_interp::primitives::PRIMITIVES, PRIMITIVES]);
         assert_eq!(registry.len(), kernel.len() + PRIMITIVES.len());
@@ -578,10 +601,11 @@ mod tests {
         // implemented fail here on the receiver's kind (a null receiver), except the diagnostics
         // row of WS-F3, which answers for any receiver and is exercised by the kernel tests. The
         // 39 rows of M3, slice A14's `actorDefaultMailboxCapacity` and M5.0's waiting forms come
-        // first, M5.0's shared-region rows after.
+        // first, M5.0's shared-region rows after. The four rows of a shared storage's ranges
+        // (§4.14.1) lie among them.
         let position = |name: &str| PRIMITIVES.iter().position(|e| e.name == name).unwrap();
         let structured = &PRIMITIVES[position("scopeRun")..=position("callbackLeaseGranted")];
-        assert_eq!(structured.len(), 22);
+        assert_eq!(structured.len(), 26);
         let mut heap = mt_heap::Heap::new(mt_heap::HeapConfig::default());
         let mut interp = Interpreter::new(&heap);
         let mut process = mt_process::Process::new(

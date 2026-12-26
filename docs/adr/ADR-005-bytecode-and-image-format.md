@@ -878,3 +878,20 @@ format (3) and bytecode (2) are unchanged by this. A header key of a schema is c
 lowered, as the others are (`mt_boot::escape_schema_problems`): the resumption kind is one of
 `exception_escape_schema::ANSWER_KINDS`, and `#summary` gives declared fields one of
 `SUMMARY_ALTERNATIVES`.
+
+## Note (runtime layout version 16: the ranges of a shared storage, 2026-12-26)
+
+ADR-018's amendment on the ranges of a shared storage (§4.14.1). `RUNTIME_LAYOUT_VERSION` is 16; 15 is
+another branch's. Slots are appended, and none moves:
+
+| Object | New slots |
+|---|---|
+| `footprint_descriptor_object` | `STORAGE` (8), the shared storage of a footprint of one, which reflection does not show; 9 slots |
+| `shared_storage_control` | `FOOTPRINTS` (2) and `FOOTPRINT_COUNT` (3), its registrations; 4 slots |
+| `session_marks` | `FOOTPRINT_COUNT` (3), the footprints issued; 4 slots |
+
+`PRINCIPAL` of a control and `MANAGER` of a storage may be negative, which names an actor. An image of
+layout 14 is still read, with what it has: a control without room for registrations, marks without the
+number of footprints, descriptors of eight slots, which are invalid. `manytalk verify` refuses it for its
+layout and `manytalk build` rebuilds it. Header, formats, well-known classes, image format (3) and
+bytecode (2) are unchanged. `manytalk version` prints `(image format 3, bytecode 2, runtime layout 16)`.

@@ -154,6 +154,11 @@ pub fn storage_create(
     ) else {
         return fail();
     };
+    // The creating process or, in a turn, the actor (§4.14.4), as with a region (ADR-017 A.3).
+    let manager = mt_authority::Principal::of(&process.authority).domain();
+    let Some(manager) = manager.manager_payload().map(small) else {
+        return fail();
+    };
     let pins = Pins::open(interp);
     let result = (|| -> Result<Option<Oop>, mt_interp::VmError> {
         let initial = pins.hold(interp, initial);
@@ -167,13 +172,7 @@ pub fn storage_create(
             Err(e) => return Err(e),
         };
         let initial = pins.get(interp, initial);
-        cells::initialise(
-            heap,
-            storage,
-            size,
-            initial,
-            small(mt_core::Pid(process.pid).as_small()),
-        );
+        cells::initialise(heap, storage, size, initial, manager);
         // ADR-028 K.2: the measuring build's trace recorder declares the cells (never shipped).
         #[cfg(feature = "level0-trace")]
         mt_interp::level0_trace::created(interp, heap, process, storage, size, initial);
@@ -187,13 +186,15 @@ pub fn storage_create(
             Err(mt_interp::VmError::Allocation(_)) => return Ok(None),
             Err(e) => return Err(e),
         };
-        rt_set_slot(heap, control, sc::STORAGE, pins.get(interp, storage))?;
-        rt_set_slot(
-            heap,
-            control,
-            sc::PRINCIPAL,
-            small(mt_core::Pid(process.pid).as_small()),
-        )?;
+        for (slot, value) in [
+            (sc::STORAGE, pins.get(interp, storage)),
+            (sc::PRINCIPAL, manager),
+            // No registration yet (§4.14.1).
+            (sc::FOOTPRINTS, interp.nil()),
+            (sc::FOOTPRINT_COUNT, small(0)),
+        ] {
+            rt_set_slot(heap, control, slot, value)?;
+        }
         Ok(Some(control))
     })();
     pins.release(interp);
@@ -1232,22 +1233,17 @@ pub fn mode(
 }
 
 /// `SharedStorageControl >> readWrite` and `readOnly` (dispatching on the selector): the
-/// references, for the principal only (the body signals `OwnershipError`).
+/// references, for the storage's manager only (§4.14.4; the body signals `OwnershipError`).
 pub fn control_reference(
     interp: &mut Interpreter,
     heap: &mut Heap,
     process: &mut Process,
     call: &PrimCall,
 ) -> Out {
-    let control = call.receiver(process);
-    // Slice WS-K34: the runtime's own control (runtime-protected), never a look-alike.
-    if !is_well_known(interp, heap, control, w::SHARED_STORAGE_CONTROL)
-        || heap.len(control) < sc::SLOT_COUNT
-        || heap.tag(control) != Tag::RUNTIME
-    {
+    let Some(control) = interp.storage_control(heap, call.receiver(process)) else {
         return fail();
-    }
-    if rt_int(heap, control, sc::PRINCIPAL)? != mt_core::Pid(process.pid).as_small() {
+    };
+    if !control.managed_by(&process.authority) {
         return fail();
     }
     let selector = call.selector(interp);
@@ -1258,8 +1254,7 @@ pub fn control_reference(
     } else {
         return fail();
     };
-    let storage = rt_slot(heap, control, sc::STORAGE)?;
-    match new_reference(interp, heap, process, storage, mode)? {
+    match new_reference(interp, heap, process, control.storage, mode)? {
         Some(reference) => ret(reference),
         None => fail(),
     }

@@ -43,7 +43,7 @@ impl Cells {
     /// The whole storage lent to `to` by `from`, within the transaction aged `age` if one is given;
     /// `None` when the tables refuse it.
     fn lend(&mut self, from: u64, kind: LeaseKind, age: Option<u64>, to: u64) -> Option<LeaseIdx> {
-        let footprint = self.t.shared_storage_footprint(0x77);
+        let footprint = self.t.shared_storage_footprint(0x77, Domain::Process(1));
         let mut requests = vec![GrantRequest {
             kind,
             class: age.map_or(GrantClass::Ordinary, |age| {
