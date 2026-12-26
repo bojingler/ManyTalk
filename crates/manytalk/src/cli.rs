@@ -234,9 +234,9 @@ table. No runtime option applies: one given before the command or after it is a 
 The image is written to a temporary file beside <image> and renamed over it, so that no reader
 loads half an image.
 
-Several roots (ADR-035 B.3): <corpus-dir> is the kernel's corpus and every further <root> an
-application's sources root; their packages are ordered together by their requirements, the
-kernel's first, and a package name or a method two roots define is an error. The boot
+Several roots (ADR-035 B.3): one is the kernel's corpus, the root that defines the class Object, and
+every other an application's sources root, in any order; their packages are ordered together by their
+requirements, the kernel's first, and a package name or a method two roots define is an error. The boot
 initialises the kernel's classes alone; the application's methods are installed and its classes'
 class-side initialize sent after it, in ordinary processes (the load step, ADR-035 B.7). The
 image's corpus hash covers every root.
@@ -279,7 +279,7 @@ Usage: manytalk verify <corpus-dir> [<root>...] <image>
 
 Recompiles the corpus and compares its content hash, the bytecode version and the runtime
 layout version with the image header. Exit status 1 on any mismatch. With several roots — the
-kernel's corpus and an application's sources roots, as build reads them (ADR-035 B.3) — or with
+kernel's corpus and an application's sources roots, in any order (ADR-035 B.3) — or with
 --project (the kernel's corpus and the project's sources root; the image
 <dir>/build/<name>.mtimage unless one is named), the hash is over every root's packages in their
 load order, the kernel's first, so the check proves the kernel's sources and the application's.
@@ -691,8 +691,8 @@ pub const COMMANDS: &[&str] = &[
 /// Arguments of `manytalk build`.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct BuildArgs {
-    /// The sources roots: the kernel's corpus, then any application's sources roots (ADR-035
-    /// B.3); empty under `--project`.
+    /// The sources roots as given: the kernel's corpus and any application's sources roots, in any order
+    /// (ADR-035 B.3); empty under `--project`.
     pub roots: Vec<PathBuf>,
     /// The image to write; `None` under `--project` without `-o`: the project's image.
     pub output: Option<PathBuf>,
@@ -718,8 +718,8 @@ pub enum Command {
     /// `verify <corpus-dir> [<root>...] <image> [--fixpoint [--package <name>]]`, or `verify
     /// --project <dir> [--kernel <dir>] [<image>]`.
     Verify {
-        /// The sources roots: the kernel's corpus, then any application's (ADR-035 B.3); empty
-        /// under `--project`.
+        /// The sources roots as given: the kernel's corpus and any application's, in any order (ADR-035
+        /// B.3); empty under `--project`.
         roots: Vec<PathBuf>,
         /// The image; `None` under `--project` without one: the project's image.
         image: Option<PathBuf>,
@@ -1858,8 +1858,8 @@ pub fn run(command: Command) -> ExitCode {
 }
 
 /// The roots, the image and the application's packages a build or a verification works on:
-/// `--project`'s (ADR-035 B.2, B.3), or the roots given, every root after the first an
-/// application's. `Err` after printing why.
+/// `--project`'s (ADR-035 B.2, B.3), or the roots given, in whatever order: the kernel's corpus first,
+/// every other root an application's. `Err` after printing why.
 struct Roots {
     roots: Vec<PathBuf>,
     image: Option<PathBuf>,
@@ -1886,6 +1886,8 @@ impl Roots {
                 project: Some(resolved),
             }),
             None => {
+                let mut roots = roots.to_vec();
+                crate::project::kernel_first(&mut roots);
                 let mut application = Vec::new();
                 for root in roots.iter().skip(1) {
                     application.extend(
@@ -1893,7 +1895,7 @@ impl Roots {
                     );
                 }
                 Ok(Roots {
-                    roots: roots.to_vec(),
+                    roots,
                     image: image.map(Path::to_path_buf),
                     application,
                     project: None,

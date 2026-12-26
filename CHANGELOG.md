@@ -541,6 +541,12 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
 
 ### Fixed
 
+- **The order of the directories given to `manytalk build` and `manytalk verify` doesn't matter** (ADR-035
+  B.3). `manytalk build application/src corpus -o app.mtimage` ended in `fatal interpreter error: selector
+  #doesNotUnderstand: is not in the symbol table`, because the first directory was taken for the kernel's, and
+  `verify` found a mismatch in a right image. The kernel's corpus is now the directory that defines the
+  class `Object`, wherever it stands. A directory after `--kernel` that doesn't define it is refused with that
+  reason by every command that takes `--project`. In 0.9.3 and before too.
 - **A transaction no longer commits when a cleanup block sends `return:` to the exception whose handler has
   entered it, while an error leaves it** (§18.4; ADR-003's amendment of slice NF1). `[ Error signal ] on:
   Error do: [ :e | Transaction atomic: [ cell at: 1 put: #tentative. [ ZeroDivide signal ] ensure: [ e

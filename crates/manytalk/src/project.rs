@@ -145,9 +145,29 @@ pub fn default_kernel() -> Result<(PathBuf, CorpusFound), String> {
     })
 }
 
+/// Whether `root` is a kernel's corpus: one of its packages defines the class `Object`, which every other
+/// class comes from. The file of a class has its name (`mt_syntax::tonel::read_package`), so none is read.
+fn is_kernel(root: &Path) -> bool {
+    std::fs::read_dir(root).is_ok_and(|entries| {
+        entries.flatten().any(|entry| {
+            let package = entry.path();
+            package.join("package.st").is_file() && package.join("Object.class.st").is_file()
+        })
+    })
+}
+
+/// Puts the kernel's corpus first among the `roots` that a command was given, the others in their order:
+/// the build, the application's packages and the corpus hash go by the first (ADR-035 B.3). Where no
+/// root is a kernel's, or two are, reading them says what is wrong.
+pub fn kernel_first(roots: &mut [PathBuf]) {
+    if let Some(at) = roots.iter().position(|root| is_kernel(root)) {
+        roots[..=at].rotate_right(1);
+    }
+}
+
 /// Resolves `--project` and `--kernel`: `None` without a project; else the project read from its
-/// `project.st`, the kernel's root (which must be a directory) and the application's package
-/// names.
+/// `project.st`, the kernel's root (a directory whose packages are a kernel's) and the application's
+/// package names.
 pub fn resolve(args: &ProjectArgs) -> Result<Option<ResolvedProject>, String> {
     args.check()?;
     let Some(dir) = &args.project else {
@@ -164,6 +184,12 @@ pub fn resolve(args: &ProjectArgs) -> Result<Option<ResolvedProject>, String> {
             (kernel, Some(found))
         }
     };
+    if !is_kernel(&kernel) {
+        return Err(format!(
+            "{} is not the kernel's corpus: none of its packages defines the class Object (--kernel <dir> names it)",
+            kernel.display()
+        ));
+    }
     let application = package_names(&project.sources_root()).map_err(|e| e.to_string())?;
     Ok(Some(ResolvedProject {
         project,
@@ -356,7 +382,12 @@ mod tests {
             std::fs::write(root.join("crates/manytalk/Cargo.toml"), "[package]\n").unwrap();
         }
         if corpus {
-            std::fs::create_dir_all(root.join("corpus/Kernel-Objects")).unwrap();
+            // What `is_kernel` asks for.
+            let objects = root.join("corpus/Kernel-Objects");
+            std::fs::create_dir_all(&objects).unwrap();
+            for file in ["package.st", "Object.class.st"] {
+                std::fs::write(objects.join(file), "").unwrap();
+            }
         }
         for profile in ["target/release", "target/debug", "target/optimised"] {
             std::fs::create_dir_all(root.join(profile)).unwrap();
