@@ -3,7 +3,7 @@ complete (RemoteDeepCopies, branch TESSERA; ADR-T01 D.11): a member of a Set, Id
 WeakIdentitySet or Bag, or a key of a dictionary. I am equal to nothing but myself and hash as
 myself (Object >> =, Object >> hash for an identity object), so that the rebuild sends the stand-in
 neither hash nor =, which it would forward to its home; afterWalk puts the stand-in's copy in my
-place. I stand as well for the copy of a member or a key that may hash by a stand-in it holds
+place. I stand as well for the copy of a member or a key that holds a stand-in, and may hash by it
 (holding:), until that has its copy. I know the stand-in I stand for, or the copy, so that an entry
 recorded under me finds the key's copy (copyIn:). One deep copy makes me and drops me; I am never part of its result."
 Class {

@@ -138,7 +138,7 @@ copy to its `remoteCopyOf:mode:in:`; by default both signal `RemoteRouteMissing`
 packages route them to the home. A deep copy that meets a stand-in (each begins with `LocalDeepCopies`, which
 adds nothing to `main`'s walk) walks with `RemoteDeepCopies`, a `DeepCopies`
 that defers the stand-ins it meets until its walk is complete and then asks each one's route once.
-A member or a key that is no value is placed last, when no stand-in is left that it may hash by.
+A member or a key that holds a stand-in is placed after whatever it holds, when none is left that it may hash by.
 TESSERA's route copies in a deeply immutable remote object and refuses a mutable one with
 `DeepCopyRefused`, which `deepCopyIfRefused:` answers with its block. `level1Copy` keeps the
 stand-ins (`RemoteLevel1Copies`). A graph without stand-ins is copied as before.
