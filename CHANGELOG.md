@@ -949,6 +949,11 @@ In 0.9.3 and before too:
 - **A value under construction that its owner completes while a transaction of another process already holds
   a reference to it** is read as completed there, whatever that transaction read before (§3.4.1, §16.3).
   Pass a value on only when it is complete; one made by its class's constructor always is.
+- **An exclusive borrow is not exclusive in one rare program** (§4.21.5). A child stores an object that it has
+  just made into a slot lent to it, returns that slot early and goes on using the object, while the owner
+  registers a range of the same object and lends it to a second child. The registration should be refused with
+  `BorrowConflict`, and is so where the first child allocates under an explicit lease; under its default one it is
+  accepted, and both children reach the object. Lend such an object only after the child that made it has settled.
 - **The footprint descriptor of a `SharedStorage` lets whoever holds it read the storage**, through `target`
   (§4.11.2, §7.5), where a descriptor should give no access at all. It never lets anybody write. Give it only to
   code that may read the storage. 0.11 takes the access away: pass `control readOnly` where reading is meant.
