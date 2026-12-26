@@ -759,8 +759,8 @@ ConformanceScopeBodyOfferTest class >> failureOfAScopeSignalling: anException of
 
 { #category : #'tests - the failure of the body' }
 ConformanceScopeBodyOfferTest >> offersToldOf: aFailure [
-	"The names of what the causes of aFailure had on offer: as its process describes it, as the outcome of a process that
-	ends with it, and out of a transaction. The three say the same."
+	"The names of what the causes of aFailure had on offer, as its process describes it. What leaves a transaction says the
+	same, and tells the failed children behind them."
 	| names here outside |
 	names := [ :description | (description causes collect: [ :each |
 		each lapsedOffer isNil ifTrue: [ #none ] ifFalse: [ (each lapsedOffer restarts at: 1) name ] ]) asArray ].
@@ -768,7 +768,7 @@ ConformanceScopeBodyOfferTest >> offersToldOf: aFailure [
 	outside := [ Transaction atomic: [ aFailure signal ] ]
 		on: TransactionFailure
 		do: [ :e | e return: (names value: e description) ].
-	self assert: here equals: outside.
+	self assert: here equals: (outside copyFrom: 1 to: here size).
 	^ here
 ]
 
@@ -819,6 +819,28 @@ ConformanceScopeBodyOfferTest class >> namesToldByAChild [
 		{ exception. innermost. middle } do: [ :each | [ each signal ] on: Error do: [ :e | e return: nil ] ].
 		outermost signal ] future awaitOutcome failureDescription causes
 			collect: [ :each | (each lapsedOffer restarts at: 1) name ]) asArray
+]
+
+{ #category : #'tests - the failure of the body' }
+ConformanceScopeBodyOfferTest >> testACauseThatAProgramSetsHasItsOwnOffer [
+	"It is no failure of the body, whoever has made the failure that gets it."
+	| brought |
+	brought := [ Transaction atomic: [ ConformanceScopeBodyOfferTest asking: #ofTheTransaction do: [ ZeroDivide signal ] ] ]
+		on: ZeroDivide
+		do: [ :e | e return: e ].
+	{ [ ConformanceScopeBodyOfferTest failureOfAScopeSignalling: (ZeroDivide new) offering: #skip ].
+		[ [ TaskScope run: [ :scope | scope fork: [ ZeroDivide signal ]. scope join ] ] on: ScopeFailure do: [ :e | e return: e ] ].
+		[ [ #(1) parallelCollect: [ :each | ZeroDivide signal ] ] on: CollectionFailure do: [ :e | e return: e ] ].
+		[ ScopeFailure new ] } do: [ :make | | failure |
+			failure := make value.
+			failure cause: brought.
+			self assert: brought == failure cause.
+			self
+				assert: #(#ofTheTransaction) asArray
+				equals: (self offersToldOf: failure).
+			(failure isKindOf: ScopeFailure) ifTrue: [
+				self assert: failure bodyFailure isNil.
+				self deny: failure isBodyFailureOmitted ] ]
 ]
 
 { #category : #'tests - the failure of the body' }

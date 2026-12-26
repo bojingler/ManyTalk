@@ -1272,8 +1272,8 @@ pub mod structured_failure {
     /// The incorporated cancellation information (a `CancellationDescription`), or `nil`.
     pub const CANCELLATION: usize = 10;
     /// The failure of a scope's body as a `FailureDescription`, with the offer that it made (§10.8,
-    /// §19.12.11); `nil` where the exception in [`CAUSE`] says it all, and `true` where the description
-    /// could not be made. An image of layout version 14 or earlier has a class without this slot.
+    /// §19.12.11); `nil` where the exception in [`CAUSE`] says it all, `true` where the description
+    /// could not be made, and `false` where a program has set the cause. An image of layout version 14 or earlier has a class without this slot.
     pub const BODY_FAILURE: usize = 11;
     /// Number of slots.
     pub const SLOT_COUNT: usize = 12;

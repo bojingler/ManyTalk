@@ -26,13 +26,21 @@ runtime instantiates when it delivers a failed outcome. I am an Error and not re
 
 A scope failure signalled at exit because the scope's body failed has that error as its cause
 (§10.8), and may hold a description of it (ScopeFailure >> bodyFailure; bodyFailure is true where there was
-no memory for one). My layout is mt_core::layout::structured_failure."
+no memory for one, false where a program has given me another cause). My layout is mt_core::layout::structured_failure."
 Class {
 	#name : #StructuredFailure,
 	#superclass : #Error,
 	#instVars : [ 'kind', 'failures', 'positions', 'operationFailures', 'omitted', 'truncated', 'cancellation', 'bodyFailure' ],
 	#category : 'Kernel-Structured'
 }
+
+{ #category : #accessing }
+StructuredFailure >> cause: anException [
+	"A cause that a program gives me is not the failure of a scope's body. What the runtime has kept of that, and its
+	offer, speaks for another exception, and goes."
+	bodyFailure := false.
+	super cause: anException
+]
 
 { #category : #accessing }
 StructuredFailure >> kind [

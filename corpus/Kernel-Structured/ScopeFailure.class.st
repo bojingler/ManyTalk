@@ -20,13 +20,14 @@ Class {
 
 { #category : #accessing }
 ScopeFailure >> bodyFailure [
-	"The failure of the scope's body as a FailureDescription, with its lapsed offer; nil where the body has not failed.
+	"The failure of the scope's body as a FailureDescription, with its lapsed offer; nil where the body has not failed,
+	and where a program has given me another cause.
 	The runtime makes it at the scope's exit where the body had made an offer, or where the exception lies outside my
 	process's own storage. Any other is made here when it is asked for, and tells what the exception is by then; it has
 	no offer, since there was none. nil also where the description was lost (isBodyFailureOmitted) and the process may
 	not read the exception any more."
 	(bodyFailure isKindOf: FailureDescription) ifTrue: [ ^ bodyFailure ].
-	cause ifNil: [ ^ nil ].
+	(cause isNil or: [ bodyFailure == false ]) ifTrue: [ ^ nil ].
 	^ [ FailureDescription of: cause ] on: InvalidArgument do: [ :e | e return: nil ]
 ]
 

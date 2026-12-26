@@ -162,7 +162,7 @@ fn is_description(interp: &Interpreter, heap: &Heap, value: Oop) -> bool {
 /// (§10.8: "The offer belongs to that entry"): the offer, `nil` where there was none, or `true` where it
 /// may have been lost. The exception has a slot for it as well, but that goes with its latest signal, which
 /// can have ended another scope since. `None` where the exception's slot is all there is: for any other
-/// object, for a failure that a program has made, and in an image without the slot.
+/// object, for a cause that a program has set, and in an image without the slot.
 pub(crate) fn offer_of_body(
     interp: &Interpreter,
     heap: &Heap,

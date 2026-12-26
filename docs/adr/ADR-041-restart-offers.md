@@ -489,6 +489,8 @@ those of failed children."
   ended another scope since, and a plan would choose a restart that this scope never had. `failure cause lapsedOffer`
   still tells of that latest signal. Where the exception may not be read this description stands in its place, with its own causes and its offer, copied for the
   recipient like that of a failed child (`children::description_among_causes`).
+- *A cause that a program sets* (`StructuredFailure >> cause:`) is not the body's failure: the slot is `false` then,
+  `bodyFailure` answers `nil`, and a description tells the offer that the new cause has itself.
 - *A shortage* leaves `true` in the slot, and `isBodyFailureOmitted` answers so. The `ScopeFailure` is delivered all
   the same, also as the minimal one that was allocated at admission.
 - *An image of runtime layout version 14 or earlier* has a class of eleven slots. Every read and write of the slot
