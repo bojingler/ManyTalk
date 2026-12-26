@@ -2037,7 +2037,8 @@ MT_RESULTS=$OUT/rust.json cargo test -p mt-conformance --test ledger_rows --test
 ./target/fi/release/manytalk test --image ... --parallel --seeds 1..$N --filter Conformance-Exhaustion \
     --filter ExportProjectionTest --filter ActorTest --filter Example29 --filter TransactionFailureTest \
     --filter TaskScopeTest --filter ParallelCollectionTest --filter StructuredPlanTest \
-    --filter NestedTransactionTest --filter ChildFailureExportTest --coverage -o $OUT/results-fi-soak.json
+    --filter NestedTransactionTest --filter ChildFailureExportTest \
+    --filter ProjectionAtFurtherBoundariesTest --coverage -o $OUT/results-fi-soak.json
 MT_RESULTS=$OUT/results-soak.json MT_SOAK_SEEDS=$N cargo test -p mt-conformance --test ledger_rows \
     --test lease_rows --test tx_rows
 # 5. The exit tests that are not rows, release build
@@ -2080,7 +2081,9 @@ fault-injection soak adds `TransactionFailureTest` and M4's `TaskScopeTest`,
 earlier soak ran in the fault-injection build — 157 tests in that build, 11 s over 100 seeds.
 Slice WS-T3.1 adds M6's `NestedTransactionTest` to the fault-injection soak, whose three
 reservation legs inject (ADR-020 R.6 soaks it in stage 6's gate as well), and slice WS-X2.1
-`ChildFailureExportTest`, whose reservation leg injects.
+`ChildFailureExportTest`, whose reservation leg injects. Since 2026-12-26 the soak also selects
+`ProjectionAtFurtherBoundariesTest`: every allocation of a report that a second abort boundary makes
+again fails once there (§27.6.4).
 
 **Round 1** (WS-D5, 2026-10-20; base 37405c2). The whole suite is 966 tests, 885 passing and 81
 skipped — the 30 of before and the 51 new tests, each with the slices it names —, under each
@@ -2652,8 +2655,8 @@ WS-E7.1 added to `ToolSessionTest` (`testShowsAFamilyAsATreeAndItsLocalGrantOnly
 `testOrdersTheAttemptsAsTheirFamiliesTree`, 2.8 s over 100 seeds); the class's other tests —
 the web tools' session, which stage 5's soak did not select either, 47 of them since M7's editing
 legs — stay outside (34 s for the class's 40 over 100 seeds, run alone, in M6). The fault-injection
-soak is stage 5's, which already selects `NestedTransactionTest` (WS-T3.1) and
-`ChildFailureExportTest` (WS-X2.1), with `TransactionalCollectionTest` (R.6), which injects
+soak is stage 5's, which already selects `NestedTransactionTest` (WS-T3.1),
+`ChildFailureExportTest` (WS-X2.1) and `ProjectionAtFurtherBoundariesTest`, with `TransactionalCollectionTest` (R.6), which injects
 nothing: its members run with the build's hooks. **Since M7** (ADR-021 K; WS-C8.1's suites, added by
 slice WS-D7.2 to the gate the release gate runs as its step 1): `SharedCacheTest` (9 tests),
 `WriteOnceTest` (10) and `PackageManagerTest` (12) — the shared cache, the write-once binding of the

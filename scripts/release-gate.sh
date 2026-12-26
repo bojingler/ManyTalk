@@ -414,6 +414,7 @@ jit_off_fi_soak_filters=(
     --filter Example29 --filter TransactionFailureTest --filter TaskScopeTest
     --filter ParallelCollectionTest --filter StructuredPlanTest --filter NestedTransactionTest
     --filter ChildFailureExportTest --filter TransactionalCollectionTest
+    --filter ProjectionAtFurtherBoundariesTest
 )
 
 # The browser checks of step 4, every flag of tools/browser_check.py the gate runs, '' the default
