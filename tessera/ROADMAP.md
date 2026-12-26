@@ -240,10 +240,11 @@ linked in every `manytalk` (T67, T68), with private keys in files of a directory
 | The issuer, enrollment, renewal, the floor, revocation | 7e to 7g | done |
 | Key rotation, the authority's own among them | 7h | done |
 | Statements signed once for each run of closed sessions (T65) | 7i | done |
-| The model of machine trust, written apart (T27) | 7k, 7o, 7r | done; it follows the twelfth draft |
+| The model of machine trust, written apart (T27) | 7k, 7o, 7r | done; it follows the twelfth draft, and the thirteenth changed nothing in it |
 | Addresses beyond loopback, long and slow paths, runs on several machines (T70) | 7l, 7m, 7p, 7r | done |
 | The second peer, written apart, and §7.10's two-peer run | 7j, 7o | done |
 | What the tenth to the twelfth draft ask | 7o, 7r | done |
+| What the thirteenth draft asks, with the profile's version 7 | after TM7 | done |
 | §7.10's cases, sentence by sentence | 7z | done |
 | The profile's version 6 and the conformance report | 7z | done |
 
@@ -321,4 +322,7 @@ The findings against TESSERA's text that the branch collected for the administra
 notes of TM2, TM4 and TM5) are answered by v1.6 (2026-12-05), committed unedited; what they ask of
 the port is under 'Left open by TM5'. Those of TM6 and slices 6n and 6o are answered by v1.6's
 second to ninth drafts (2026-12-15 to 23), TM7's first nineteen by its tenth (2026-12-24, with edition
-17 and `P0-default-23`) and sixteen more by its eleventh and twelfth (2026-12-25); none is open.
+17 and `P0-default-23`), sixteen more by its eleventh and twelfth (2026-12-25), and the two of the review
+before the merge by its thirteenth (2026-12-26, with edition 18 and `P0-default-24`). Three against the
+thirteenth are open: a value nested to the encoding's bound cannot be recorded (38; difference 35 of the
+[profile](docs/profile.md)), and two of wording (39, 40).

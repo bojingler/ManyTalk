@@ -167,9 +167,9 @@ TesseraHome >> open [
 
 { #category : #evaluating }
 TesseraHome >> outcomeOf: anObject [
-	"The RES of a result (R7): a published remote object of the home or a stand-in as its live reference, a value as itself; the REJ of an application failure for anything else, which cannot leave the home (ADR-T01 B.3)."
+	"The RES of a result (R7): a published remote object of the home or a stand-in as its live reference, a value as itself; the REJ of an application failure for anything else, which cannot leave the home (ADR-T01 B.3). A value past the bounds of the encoding, or longer than a result may be, ends the attempt (bounding:during:)."
 	((anObject isKindOf: TesseraObject) and: [ (codec isStandIn: anObject) not ]) ifTrue: [ ^ self liveOutcomeOf: anObject ].
-	^ [ TesseraRecords result: anObject ] on: TesseraEncodingError do: [ :e | e return: (TesseraRecords applicationFailure: { #resultNotAValue. anObject class name asSymbol }) ]
+	^ [ self bounding: 'resultBytes' during: [ TesseraRecords result: anObject ] ] on: TesseraEncodingError do: [ :e | e return: (TesseraRecords applicationFailure: { #resultNotAValue. anObject class name asSymbol }) ]
 ]
 
 { #category : #serving }
@@ -182,7 +182,7 @@ TesseraHome >> queryFrom: someBytes [
 	"The QUERY (R6) of a strict query, or nil when it is malformed or names no object of this home. Its declared dependencies are checked as BIND's are (TesseraRecords checkDeclared:): each [kind, reference], kind 1 or 2, strictly ascending by the references' bytes (§2.3, 'Queries that read across homes'; TM5's slice 5h1)."
 	| query operation |
 	(someBytes class == ByteArray and: [ someBytes size <= TesseraProfile bindingBound ]) ifFalse: [ ^ nil ].
-	query := [ TesseraTce decode: someBytes ] on: TesseraEncodingError do: [ :e | e return: nil ].
+	query := [ TesseraTce decodeHeld: someBytes ] on: TesseraEncodingError do: [ :e | e return: nil ].
 	(query isArray and: [ query size = 5 and: [ query first = 12 ] ]) ifFalse: [ ^ nil ].
 	(self isOwnReference: (query at: 2)) ifFalse: [ ^ nil ].
 	operation := query at: 3.
@@ -367,18 +367,28 @@ TesseraHome >> instructionRoots: someInstructions [
 
 { #category : #evaluating }
 TesseraHome >> instructionStructuresOf: someInstructions [
-	"The instructions' R2 structures — a value of kinds nil to 5, an array literal (kind 64, the port's), or a live reference (edition 18 R8, 'Instruction'), a resident of the home as its own —, or nil when one is none."
-	^ [ (someInstructions collect: [ :each | self instructionStructureOf: each ]) asArray ] on: TesseraEncodingError do: [ :e | e return: nil ]
+	"The instructions' R2 structures — a value of kinds nil to 5, an array literal (kind 64, the port's), or a live reference (edition 18 R8, 'Instruction'), a resident of the home as its own —, or nil when one is none; one past the bounds of the encoding ends the attempt, and so do instructions that are longer together than a request's may be (bounding:during:)."
+	| budget |
+	budget := TesseraByteBudget of: TesseraProfile effectBytes.
+	^ [ self bounding: 'effectBytes' during: [ (someInstructions collect: [ :each | self instructionStructureOf: each within: budget ]) asArray ] ] on: TesseraEncodingError do: [ :e | e return: nil ]
 ]
 
 { #category : #evaluating }
-TesseraHome >> instructionStructureOf: anInstruction [
+TesseraHome >> instructionStructureOf: anInstruction within: aBudget [
 	| structure |
 	((anInstruction isKindOf: TesseraObject) and: [ (codec isStandIn: anInstruction) not ]) ifTrue: [
 		^ { 7. configuration timeline. (table oidOf: anInstruction) ifNil: [ TesseraEncodingError new signal: 'an unpublished resident' ] } ].
-	structure := TesseraValues structureOf: anInstruction.
+	structure := TesseraValues structureOf: anInstruction within: aBudget.
 	(self isInstruction: structure) ifFalse: [ ^ TesseraEncodingError new signal: 'not an instruction' ].
 	^ structure
+]
+
+{ #category : #evaluating }
+TesseraHome >> bounding: aName during: aBlock [
+	"What aBlock answers, which encodes what a turn made: its result, the objects it would write or its instructions. Where that would pass the bounds of the canonical encoding (edition 18, R1; TesseraProfile valueNesting), the attempt ends NotAdmitted(LimitExceeded(nesting)), and where it is found too long before it is encoded, NotAdmitted(LimitExceeded(aName)); nothing is recorded (§1.3), and a query is Unavailable."
+	^ [ aBlock on: TesseraEncodingBoundError do: [ :e | TesseraNotAdmitted new signal: 'LimitExceeded(nesting)' ] ]
+		on: TesseraLengthError
+		do: [ :e | TesseraNotAdmitted new signal: 'LimitExceeded(' , aName , ')' ]
 ]
 
 { #category : #evaluating }
@@ -701,13 +711,13 @@ TesseraHome >> leaveCommitting: anObject turn: aTurn key: aKey binding: aBinding
 	aTurn frozen do: [ :each | table markImmutable: (table oidOf: each) ].
 	outcome := self outcomeOf: anObject.
 	outcome first = 21 ifTrue: [ ^ self leaveRejecting: outcome key: aKey binding: aBinding turn: aTurn ].
-	(TesseraRecords encode: outcome) size > TesseraProfile resultBound ifTrue: [ ^ TesseraNotAdmitted new signal: 'LimitExceeded(resultBytes)' ].
+	(self bounding: 'resultBytes' during: [ TesseraTce encodeHeld: outcome ]) size > TesseraProfile resultBound ifTrue: [ ^ TesseraNotAdmitted new signal: 'LimitExceeded(resultBytes)' ].
 	structures := self instructionStructuresOf: instructions.
 	structures ifNil: [ ^ self leaveRejecting: (TesseraRecords applicationFailure: { #instructionNotAValue }) key: aKey binding: aBinding turn: aTurn ].
-	(structures inject: 0 into: [ :sum :each | sum + (TesseraTce encode: each) size ]) > TesseraProfile effectBytes
+	(structures inject: 0 into: [ :sum :each | sum + (self bounding: 'effectBytes' during: [ TesseraTce encodeHeld: each ]) size ]) > TesseraProfile effectBytes
 		ifTrue: [ ^ TesseraNotAdmitted new signal: 'LimitExceeded(effectBytes)' ].
 	effects := (1 to: structures size) collect: [ :i | { i. self allocateEffectId. structures at: i } ].
-	changed := [ self changedVersionsOf: written , fresh ] on: TesseraEncodingError do: [ :e | e return: e messageText ].
+	changed := [ self bounding: 'transitionBytes' during: [ self changedVersionsOf: written , fresh ] ] on: TesseraEncodingError do: [ :e | e return: e messageText ].
 	changed isString ifTrue: [ ^ self leaveRejecting: (TesseraRecords applicationFailure: { #notPersistable. changed }) key: aKey binding: aBinding turn: aTurn ].
 	violation := self violationAtCommit: aTurn changed: changed.
 	violation ifNotNil: [ ^ self leaveRejecting: violation key: aKey binding: aBinding turn: aTurn ].
@@ -1135,13 +1145,18 @@ TesseraHome >> writtenPublished [
 
 { #category : #evaluating }
 TesseraHome >> changedVersionsOf: someObjects [
-	"{ version. its canonical bytes } of each of someObjects, objects of the home, whose encoding differs from the version applied — every one the turn publishes —, in the order of their OIDs, each encoded once; a field that cannot be persisted signals TesseraEncodingError."
-	| changed |
+	"{ version. its canonical bytes } of each of someObjects, objects of the home, whose encoding differs from the version applied — every one the turn publishes —, in the order of their OIDs, each encoded once; a field that cannot be persisted signals TesseraEncodingError. Together they take no more than a transition may, or TesseraLengthError ends the encoding (TesseraByteBudget); a version that has not changed is not charged, and not counted."
+	| changed budget |
 	changed := OrderedCollection new.
-	(table inOidOrder: someObjects) do: [ :each | | version bytes |
-		version := codec versionOf: each.
-		bytes := TesseraTce encode: version.
-		(versionBytes at: (TesseraObjectVersions oidOf: version) ifAbsent: [ nil ]) = bytes ifFalse: [ changed add: { version. bytes } ] ].
+	budget := TesseraByteBudget of: TesseraProfile transitionBound.
+	codec within: budget do: [
+		(table inOidOrder: someObjects) do: [ :each | | version bytes before |
+			before := budget taken.
+			version := codec versionOf: each.
+			bytes := TesseraTce encodeHeld: version.
+			(versionBytes at: (TesseraObjectVersions oidOf: version) ifAbsent: [ nil ]) = bytes
+				ifTrue: [ budget taken: before ]
+				ifFalse: [ changed add: { version. bytes } ] ] ].
 	^ changed asArray
 ]
 
@@ -1912,8 +1927,10 @@ TesseraHome >> refusedClasses [
 
 { #category : #evaluating }
 TesseraHome >> chargeOfInstruction: anInstruction [
-	"Edition 18 R5.4 row 83's extra work for an outbox instruction: its encoded bytes / 64, rounded up; none for one that does not encode as an instruction, which the commit rejects (instructionStructureOf:)."
-	^ [ ((TesseraTce encode: (self instructionStructureOf: anInstruction)) size + 63) // 64 ] on: Error do: [ :e | e return: 0 ]
+	"Edition 18 R5.4 row 83's extra work for an outbox instruction: its encoded bytes / 64, rounded up; for one that does not encode as an instruction, which the commit rejects or refuses (instructionStructureOf:within:), the same of what was counted until that was found, so that a turn pays for every instruction it has the home look at."
+	| budget |
+	budget := TesseraByteBudget of: TesseraProfile effectBytes.
+	^ [ ((TesseraTce encodeHeld: (self instructionStructureOf: anInstruction within: budget)) size + 63) // 64 ] on: Error do: [ :e | e return: (budget taken + 63) // 64 ]
 ]
 
 { #category : #allocating }
@@ -3307,8 +3324,9 @@ TesseraHome >> snapshotClassEntryOf: aClassOid [
 { #category : #copying }
 TesseraHome >> snapshotOutcomeOf: anOid [
 	"The answer of the port's snapshot query of anOid (TesseraRecords snapshotSelector; ADR-T01 D.11, the decision T53): the RES of its SNAP's canonical bytes, a value, logged as any strict read; the REJ of the application failure [#snapshotTooLarge, size] where that RES would pass the result bound (TesseraProfile resultBound), size the RES's length. Nothing is published, keyed or stored."
-	| outcome size |
-	outcome := TesseraRecords result: (TesseraTce encode: (self snapshotRecordOf: anOid)).
+	| bytes outcome size |
+	bytes := TesseraTce encode: (self snapshotRecordOf: anOid).
+	outcome := TesseraRecords result: bytes within: (TesseraByteBudget of: bytes size + 3).
 	size := (TesseraRecords encode: outcome) size.
 	size > TesseraProfile resultBound ifTrue: [ ^ TesseraRecords applicationFailure: { #snapshotTooLarge. size } ].
 	^ outcome

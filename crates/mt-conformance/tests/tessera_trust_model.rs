@@ -4,7 +4,8 @@
 //! secure channel of §6.5.4, as far as they have interleavings. §7.8 leaves machine trust out of
 //! its model on purpose (L2817: "Machine trust is assumed, and said to be"), and §7.10 tests the
 //! layer; this model is the port's own addition to both. Written from the specification (v1.6's
-//! twelfth draft, with Appendix A.1 of edition 18) alone, never from the implementation; line
+//! thirteenth draft, which changed nothing that is modelled here since the twelfth, with Appendix
+//! A.1 of edition 18) alone, never from the implementation; line
 //! numbers are the specification's, and "R9.3" to "R9.6" are the appendix's.
 //!
 //! # What is modelled
@@ -153,6 +154,9 @@
 //! | L1929, a renewal tells nothing of the rotation | `fault_a_renewal_that_ends_a_rotation`: (7), (9b) |
 //! | L1866, a new secret says whether the record holds a certified key | `fault_a_new_secret_that_does_not_say`: (7), (9b) |
 //! | L1929, a machine renews while its rotation waits (a SHOULD) | `a_machine_that_does_not_renew_meanwhile_is_refused`: (13) |
+//!
+//! L3221, a decoder that follows nesting without bound (the thirteenth draft), is about bytes, of
+//! which this model has none: `tessera/docs/conformance-0b.md` says what was run in its place.
 //!
 //! # Open in the text
 //!

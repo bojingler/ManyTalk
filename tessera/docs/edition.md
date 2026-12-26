@@ -1,35 +1,43 @@
-# The port's edition of the reproducibility part (edition MT-3)
+# The port's edition of the reproducibility part (edition MT-4)
 
-Edition MT-3 (2026-12-25, the profile's version 6) adds section 6, the profile version that the
+Edition MT-4 (2026-12-26, the profile's version 7) stands beside edition 18, names version 7 in the
+context of a secure channel (section 6, with its two vectors), and changes no other byte of MT-3.
+Edition MT-3 (2026-12-25, the profile's version 6) added section 6, the profile version that the
 context of a secure channel names, and section 7, the value kind of an array literal, each with
-its vectors, and changes no byte of MT-2. Edition MT-2 (2026-12-08, the profile's version 4) added
+its vectors, and changed no byte of MT-2. Edition MT-2 (2026-12-08, the profile's version 4) added
 section 4, the snapshot of a copy, and changed no byte of MT-1. MT-2 is this document without
 sections 6 and 7 and MT-1 without section 4 besides, under the SHA-384 that the conformance
-reports of their milestones name for each: TM4's and TM5's for MT-1, TM6's for MT-2.
+reports of their milestones name for each: TM4's and TM5's for MT-1, TM6's for MT-2, and for MT-3
+TM7's, which holds its vectors of section 6.
 
 TESSERA's profile has two parts (§1.3). The sizing part sets bounds; the reproducibility part
-fixes what two implementations must agree on byte for byte. The port takes edition 17 as Appendix
-A.1 publishes it (edition 16 until 2026-12-24; of what the port uses, edition 17 changes the bytes
-of the initiator's channel proof alone), and adds this edition for what edition 17 cannot express on
-ManyTalk. Nothing edition 17 expresses changes a byte (decision T6). The profile that names both is
+fixes what two implementations must agree on byte for byte. The port takes edition 18 as Appendix
+A.1 publishes it (edition 16 until 2026-12-24 and edition 17 until 2026-12-26; of what the port uses,
+edition 17 changed the bytes of the initiator's channel proof alone, and edition 18 none), and adds
+this edition for what edition 18 cannot express on ManyTalk. Nothing edition 18 expresses changes a byte (decision T6). The profile that names both is
 [profile.md](profile.md). A byte of this edition changes only by a new edition, never in place
 (A.1).
 
-## What is taken from edition 17
+## What is taken from edition 18
 
 `TCE-1` (R1), the values of R2, the records `KEY`, `BIND`, `QUERY`, `SKEY`, `RES`, `REJ`, `RCPT`,
 `CMP`, `OBS`, `OBX`, `JREG` (R6 to R8), the object versions `OBJ` (R3), the checksum `C` and the
-digest `H` (SHA-384, R0), byte for byte. The port reproduces edition 17's vectors `TCE`, `VAL`,
+digest `H` (SHA-384, R0), byte for byte. The port reproduces edition 18's vectors `TCE`, `VAL`,
 `OBJ`, `KEY`, `BIND`, `QRY`, `SKEY`, `RES`, `REJ`, `RCPT`, `CMP`, `OBS`, `OBX`, `JREG` and `CHG`
-and refuses `TCE-BAD-01` to `TCE-BAD-10`, each for its own reason (`TesseraTceTest`,
+and refuses `TCE-BAD-01` to `TCE-BAD-12`, each for its own reason (`TesseraTceTest`,
 `TesseraRecordsTest`, `TesseraObjectsTest`).
 
-The trust layer's records are edition 17's as well (R9), byte for byte: `ISSUER`, `MCRED`, `FLOOR`
+The trust layer's records are edition 18's as well (R9), byte for byte: `ISSUER`, `MCRED`, `FLOOR`
 and `STMT`, and since TM7's slice 7b `CHCTX`, `CHPROOF`, `ENROLL`, `ESEC` and `ROTATE`, the length
 before an opening message and its bound, the context strings, and the derivation of an enrollment
 secret with the codes under it. The port reproduces every `TS` vector (`TesseraTrustTest`,
-`TesseraChannelRecordsTest`). Those vectors carry no signature; what edition 17 fixes of the
+`TesseraChannelRecordsTest`). Those vectors carry no signature; what edition 18 fixes of the
 signature scheme is checked with the suite `TS-1` itself.
+
+R1's two bounds hold for whatever the port reads or writes: arrays and maps nest at most 4,096 deep, and
+a bignum has at most 512 bytes. A value that records hold — a binding, a query, a result, an object
+version, an instruction — nests at most 4,064 deep, so that the records around it stay within R1's bound
+([profile.md](profile.md), difference 35).
 
 What is not taken: the instruction set `TIS-1` and its vectors `CODE`, `CLASS`, `MAN` and `EXE`.
 Turns run ManyTalk bytecode over the kernel's corpus (decision T1); the code identity below takes
@@ -56,15 +64,15 @@ type 7 but `false`, `true` and `null`.
 ## 2. A retired request's disposition (decision T40, withdrawn)
 
 *Withdrawn in slice 5o (2026-12-06).* TESSERA v1.6 (L923) has a logged observation name the status
-alone: `RetiredRequest` is edition 17's answer 4, and its disposition is the key's retirement
+alone: `RetiredRequest` is edition 18's answer 4, and its disposition is the key's retirement
 evidence, home state at the observation's revision, which a checker that holds the log reads. The
 port logs answer 4 and writes neither 8 nor 9; histories written before keep them, and the checker
 reads them (`history-format.md`). What follows is the section as it stood.
 
-A status observation (R8's `OBS`) answers 0 to 7 in edition 17. This edition adds answer 8,
+A status observation (R8's `OBS`) answers 0 to 7 in edition 18. This edition adds answer 8,
 `RetiredRequest` with the disposition `WasCommitted`, and answer 9, `RetiredRequest` with
 `WasRejected` (§1.4 rule 2, L701), as R8 added answers 6 and 7 for `SessionRetired`'s
-dispositions. Edition 17's answer 4 carries no disposition, a finding against it.
+dispositions. Edition 18's answer 4 carries no disposition, a finding against it.
 
 | Vector | Record | Bytes |
 |---|---|---|
@@ -115,7 +123,7 @@ for an OID the home does not hold.
 
 ## 5. Records of the port's own
 
-These are the port's records, decided under decision T17 (edition 17 leaves an entry's framing to
+These are the port's records, decided under decision T17 (edition 18 leaves an entry's framing to
 the implementation, R5.5, R8). Two implementations need not share them: they frame a home's log,
 its checkpoints and the Phase 0 identity authority's journal. They are listed so that a reader of
 a log or a history knows them.
@@ -152,20 +160,20 @@ a log or a history knows them.
 
 The context of a secure channel, and of the connection of an enrollment or a key rotation, names
 the profile version in force as ASCII bytes (R9.4, `CHCTX`), and its digest enters the binding of
-the connection. Edition 17's `TS-CHCTX-01` and `-02` name `P0-default-23`; under another profile
-version the specification requires an edition that names it. The port's is `MT-P0-1-v6`, the ten
+the connection. Edition 18's `TS-CHCTX-01` and `-02` name `P0-default-24`; under another profile
+version the specification requires an edition that names it. The port's is `MT-P0-1-v7`, the ten
 ASCII bytes of the profile's name and version ([profile.md](profile.md)). A later profile version
 has another name here, a new edition and new vectors, so that two sides under different versions
 have different bindings and open no channel.
 
-The vectors are edition 17's two contexts under that name: `node-1` opens a channel to `node-2`,
+The vectors are edition 18's two contexts under that name: `node-1` opens a channel to `node-2`,
 both replicas of group 3; and `node-3` enrolls at `authority-1`. The digest is the exporter's
 context.
 
 | Vector | Bytes | SHA-384 |
 |---|---|---|
-| CHCTX-MT-01 | `87182d014a4d542d50302d312d76364c6465706c6f796d656e742d310182466e6f64652d3182010382466e6f64652d32820103` | `7a2b10660c1b173a31a80faced7f058e2b21b1c72bf17b262cc28998ec0f1c33d5ef48c089a2b6c5bf36031a52bac1ff` |
-| CHCTX-MT-02 | `87182d014a4d542d50302d312d76364c6465706c6f796d656e742d310182466e6f64652d338208f6824b617574686f726974792d318202f6` | `470b291bdc4047ad13a6c0c330070127f989b00345b3fd9f9762551d82f443131ca18055b6ce70d3b86d3738c84b8599` |
+| CHCTX-MT-01 | `87182d014a4d542d50302d312d76374c6465706c6f796d656e742d310182466e6f64652d3182010382466e6f64652d32820103` | `b950765818e19b3c46c06a8ad50212af276a491fb085175d74485678048578ec5796960a379a1e1043842e93c4694ecc` |
+| CHCTX-MT-02 | `87182d014a4d542d50302d312d76374c6465706c6f796d656e742d310182466e6f64652d338208f6824b617574686f726974792d318202f6` | `d385dee92916fd78989a3215eae86ee735d3f98f9aef308f21e73c1c29f05174e77a4e74277fc30126485f5e958c347d` |
 
 (`TesseraChannelRecordsTest >> testTheContextsOfThePortsEdition`.)
 

@@ -10,7 +10,7 @@ from . import primitives, tce
 from .tce import Malformed
 
 SUITE = 1
-PROFILE = b"MT-P0-1-v6"
+PROFILE = b"MT-P0-1-v7"
 REPLICA, AUTHORITY, DIRECTORY, JOURNAL, RECIPIENT, PUBLISHER, CALLER, ENROLLEE = range(1, 9)
 MOST_REVOKED = 1024  # Appendix A, "Credentials", as the next two
 NAMES_BOUND, DEPLOYMENT_BOUND = 4096, 256

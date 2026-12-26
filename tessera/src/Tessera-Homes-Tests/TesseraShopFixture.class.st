@@ -666,3 +666,73 @@ TesseraShopFixture >> keysOfTheCopyOf: aCrate innerFirst: aBoolean [
 		innerCopy contents at: innerCopy contents keys asArray first copy ifAbsent: [ #lost ].
 		own at: { outerCopy. 1 } ifAbsent: [ #lost ] }
 ]
+
+{ #category : #nesting }
+TesseraShopFixture >> nest: anInteger around: anObject [
+	"anObject in anInteger Arrays, one in the other: each takes two levels of the encoding (edition 18 R2, a tuple)."
+	^ (1 to: anInteger) inject: anObject into: [ :inner :i | { inner } ]
+]
+
+{ #category : #nesting }
+TesseraShopFixture >> sizeOf: anArray [
+	^ anArray size
+]
+
+{ #category : #nesting }
+TesseraShopFixture >> enqueue: anInteger around: anObject [
+	TesseraOutbox enqueue: (self nest: anInteger around: anObject).
+	^ anInteger
+]
+
+{ #category : #nesting }
+TesseraShopFixture >> keepLiterals: anInteger around: anObject [
+	"A field that holds array literals, which are values: they stand in the object's version, as deep as they nest."
+	large := (1 to: anInteger) inject: anObject into: [ :inner :i | { inner } asLiteralArray ].
+	^ anInteger
+]
+
+{ #category : #nesting }
+TesseraShopFixture >> arrayThatHoldsItself [
+	| array |
+	array := Array new: 1.
+	array at: 1 put: array.
+	^ array
+]
+
+{ #category : #nesting }
+TesseraShopFixture >> enqueueAnArrayThatHoldsItself [
+	TesseraOutbox enqueue: self arrayThatHoldsItself.
+	^ 0
+]
+
+{ #category : #nesting }
+TesseraShopFixture >> twoToThe: anInteger [
+	^ 1 bitShift: anInteger
+]
+
+{ #category : #nesting }
+TesseraShopFixture >> doubled: anInteger [
+	"An Array that holds one Array twice, that one another twice, and so on, anInteger of them: small here, 2^anInteger elements when it is written."
+	^ (1 to: anInteger) inject: 7 into: [ :inner :i | { inner. inner } ]
+]
+
+{ #category : #nesting }
+TesseraShopFixture >> enqueueDoubled: anInteger [
+	TesseraOutbox enqueue: (self doubled: anInteger).
+	^ 0
+]
+
+{ #category : #nesting }
+TesseraShopFixture >> keepDoubled: anInteger [
+	"The same of array literals, which stand in a field as values."
+	large := (1 to: anInteger) inject: 7 into: [ :inner :i | { inner. inner } asLiteralArray ].
+	^ 0
+]
+
+{ #category : #nesting }
+TesseraShopFixture >> bytes: aSize times: anInteger [
+	"One ByteArray of aSize, anInteger times in an Array."
+	| bytes |
+	bytes := ByteArray new: aSize.
+	^ (1 to: anInteger) collect: [ :i | bytes ]
+]

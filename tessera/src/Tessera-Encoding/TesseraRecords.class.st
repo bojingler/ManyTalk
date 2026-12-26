@@ -15,7 +15,7 @@ TesseraRecords class >> applicationFailure: aValue [
 TesseraRecords class >> bindingFromBytes: aByteArray [
 	"The binding whose bytes these are, or TesseraEncodingError for a malformed one (R6)."
 	aByteArray size > TesseraProfile bindingBound ifTrue: [ ^ self refuse: 'a binding past the binding bound' ].
-	^ self checkBinding: (TesseraTce decode: aByteArray)
+	^ self checkBinding: (TesseraTce decodeHeld: aByteArray)
 ]
 
 { #category : #bindings }
@@ -238,9 +238,15 @@ TesseraRecords class >> rejection: aReason detail: aDetail [
 
 { #category : #results }
 TesseraRecords class >> result: aValue [
-	"RES (R7): schema 1, version 1, a value of kinds nil to 5, 7 and 8 (and the port's floats)."
+	"RES (R7): schema 1, version 1, a value of kinds nil to 5, 7 and 8 (and the port's floats). One that must be longer than the result bound is refused before it is encoded (TesseraLengthError)."
+	^ self result: aValue within: (TesseraByteBudget of: TesseraProfile resultBound)
+]
+
+{ #category : #results }
+TesseraRecords class >> result: aValue within: aBudget [
+	"The RES of aValue, which stands one deeper than its record, its bytes counted in aBudget."
 	| structure |
-	structure := TesseraValues structureOf: aValue.
+	structure := TesseraValues structureOf: aValue depth: TesseraTce heldDepth + 1 within: aBudget.
 	(self isResultValue: structure) ifFalse: [ ^ self refuse: 'a result holding a stored reference or a block' ].
 	^ { 20. 1. 1. structure }
 ]

@@ -2,7 +2,7 @@
 Class {
 	#name : #TesseraObjectCodec,
 	#superclass : #IdentityObject,
-	#instVars : [ 'table', 'classes', 'foreign' ],
+	#instVars : [ 'table', 'classes', 'foreign', 'budget' ],
 	#category : 'Tessera-Objects'
 }
 
@@ -136,7 +136,14 @@ TesseraObjectCodec >> fieldStructureOf: aValue [
 	(self isPersistent: aValue) ifTrue: [ ^ { 6. self oidOfRegistered: aValue } ].
 	aValue class == TesseraStoredReference ifTrue: [ ^ aValue tesseraStructure ].
 	aValue isValue ifFalse: [ ^ TesseraEncodingError new signal: 'a home cannot persist a ' , aValue class name ].
-	^ TesseraValues structureOf: aValue
+	^ budget isNil ifTrue: [ TesseraValues structureOf: aValue ] ifFalse: [ TesseraValues structureOf: aValue within: budget ]
+]
+
+{ #category : #encoding }
+TesseraObjectCodec >> within: aBudget do: aBlock [
+	"What aBlock answers; aBudget counts the values of every version it has me make."
+	budget := aBudget.
+	^ aBlock ensure: [ budget := nil ]
 ]
 
 { #category : #applying }

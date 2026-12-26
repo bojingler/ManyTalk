@@ -1,21 +1,39 @@
-# The port's execution profile, MT-P0-1 (version 6)
+# The port's execution profile, MT-P0-1 (version 7)
 
 TESSERA asks an implementation to publish a versioned execution profile before it runs Phase 0
-(§1.3). This is the port's: `P0-default-23`'s sizing (Appendix A) with every difference the port
-makes, and a reproducibility part of edition 17 with the port's own edition beside it. The values
+(§1.3). This is the port's: `P0-default-24`'s sizing (Appendix A) with every difference the port
+makes, and a reproducibility part of edition 18 with the port's own edition beside it. The values
 in force are `TesseraProfile`'s, one method each, named after Appendix A's row. A value changes
 only by a new version of this profile, never in place (§0.5). Version 1 was Phase 0a's; version 2
 is Phase 0b's; version 3 enables the dependency set of TESSERA v1.6; version 4 adds the copies of
-remote objects; version 5 is Phase 0c's; version 6 is Phase 0's trust layer. Each says below what
-it changes.
+remote objects; version 5 is Phase 0c's; version 6 is Phase 0's trust layer; version 7 takes edition 18's bounds
+of the encoding. Each says below what it changes.
 
 | | |
 |---|---|
-| Profile | MT-P0-1, version 6, of 2026-12-25 (milestone TM7, Phase 0's trust layer); version 5 of 2026-12-17 (milestone TM6, Phase 0c); version 4 of 2026-12-08 (the copy of remote objects, T53 to T57); version 3 of 2026-12-06 (TESSERA v1.6's slice 5q); version 2 of 2026-12-05 (milestone TM5) was Phase 0b's, version 1 of 2026-12-03 (milestone TM4) Phase 0a's |
-| Sizing part | Appendix A's `P0-default-23`, with the differences below (`P0-default-22` until version 5) |
-| Reproducibility part | edition 17 (Appendix A.1) without `TIS-1`, and the port's edition MT-3 ([edition.md](edition.md)); edition 16 until version 5, with MT-2, and MT-1 until version 3 |
+| Profile | MT-P0-1, version 7, of 2026-12-26 (TESSERA v1.6's thirteenth draft); version 6 of 2026-12-25 (milestone TM7, Phase 0's trust layer); version 5 of 2026-12-17 (milestone TM6, Phase 0c); version 4 of 2026-12-08 (the copy of remote objects, T53 to T57); version 3 of 2026-12-06 (TESSERA v1.6's slice 5q); version 2 of 2026-12-05 (milestone TM5) was Phase 0b's, version 1 of 2026-12-03 (milestone TM4) Phase 0a's |
+| Sizing part | Appendix A's `P0-default-24`, with the differences below (`P0-default-23` in version 6, `P0-default-22` until version 5) |
+| Reproducibility part | edition 18 (Appendix A.1) without `TIS-1`, and the port's edition MT-4 ([edition.md](edition.md)); edition 17 with MT-3 in version 6; edition 16 until version 5, with MT-2, and MT-1 until version 3 |
 | Trust suite | TS-1 between processes. The simulated world, whose histories the checker judges, runs under TS-0, the port's open stub suite, which checks structure and identities and signs nothing (difference 34) |
 | Fault budget | one voter domain of each group of three voters (one group; two in one gate configuration, below); the identity authority's, for an outage longer than the leases a quorum holds (§6.4.3) |
+
+## What version 7 changes
+
+Version 7 stands on `P0-default-24` with edition 18 and changes no value that version 6 published. Edition
+18 bounds the encoding: arrays and maps nest at most 4,096 deep, and a bignum has at most 512 bytes (R1).
+The port has kept both since its review of 2026-12-25; what is new is the answer (§1.3, 'The bounds of
+the encoding'):
+
+- **A turn whose result, an object that it would write or an instruction would pass them** ends
+  `NotAdmitted(LimitExceeded(nesting))` with nothing recorded, and a query `Unavailable`. A result too
+  deep was an error of the home's before, and an Array that holds itself kept the home busy for ever.
+- **The bounds on a result's, the instructions' and a transition's bytes** are as they were, and are kept
+  while a value is encoded, no longer afterwards alone: a value may hold the same part many times.
+- **A request or a status lookup whose binding passes them** is malformed, as it was.
+- **A value that records hold nests at most 4,064 deep**, the port's own (`valueNesting`; difference 35).
+
+The port's edition becomes MT-4, whose contexts of a secure channel name this version, `MT-P0-1-v7`, and
+which changes no other byte. A machine under version 6 and one under version 7 open no channel.
 
 ## What version 6 changes
 
@@ -103,14 +121,24 @@ TM5's cases and one configuration of two groups (below).
 
 ## The reproducibility part
 
-Version 6's:
+Version 7's:
+
+| Artifact | File | SHA-384 |
+|---|---|---|
+| Edition 18: `TCE-1`, the encodings, the vectors (`TIS-1` not used) | `spec/TESSERA-A1-edition-18.md` | `f6a8a23c2c13c1899f5d6466414ae830621fdc6d40518861722205be0ecc49f9a8c0c4d57e2b01cb07b5b37090f4cbca` |
+| Edition 18's vectors, for machines | `spec/TESSERA-A1-edition-18-vectors.json` | `292e78dd99a3c7f6b1646c48bb754df9b8ed8a4f436f512120a0e6a2793df9ba9d424eb947c421ba435fdd20d34bfe80` |
+| Edition 18's reference program | `spec/tessera_a1_edition18_reference.py` | `10b4186967f034e2a2d361dec7772818b17b6d101b2e149266239d0982f3c8dfcb1306ad26dcd1988505974b7e97d9d3` |
+| The port's edition MT-4 | `tessera/docs/edition.md` | named in the conformance report of the run that uses it |
+
+Version 6's, whose files of edition 17 were in `spec/` until the thirteenth draft of TESSERA v1.6
+(2026-12-26):
 
 | Artifact | File | SHA-384 |
 |---|---|---|
 | Edition 17: `TCE-1`, the encodings, the vectors (`TIS-1` not used) | `spec/TESSERA-A1-edition-17.md` | `59afa4d2f6f0b84bd321a06fdf89536ae6ab41ae4d93eb0cf83659d5fcbe7b43eb804e7a0cccd437ad8151e674784cf9` |
 | Edition 17's vectors, for machines | `spec/TESSERA-A1-edition-17-vectors.json` | `a17729f5c80456f63ba69ba5f40a3932d617199a7b55ed601f7cbad1578404e8e2414462b058467c6dff2d63f19c28d6` |
 | Edition 17's reference program | `spec/tessera_a1_edition17_reference.py` | `49d2940d1e169a77915497943c1ae51cc8a9caa1c6f232cab667f7dd75be93a450a87158c874b7867f987fac1428bd43` |
-| The port's edition MT-3 | `tessera/docs/edition.md` | named in the conformance report of the run that uses it |
+| The port's edition MT-3 (the file is MT-4 since 2026-12-26) | `tessera/docs/edition.md` | named in the conformance report of the run that uses it |
 
 Version 5's:
 
@@ -150,6 +178,7 @@ IDs it took stay burned (§1.1.1).
 | Private allocation | 4 MiB, 10,000 objects — not enforced (difference 11) | — | `privateAllocationObjects` |
 | Transition | 960 KiB charged to one evaluation; 32 bytes a dependency, 128 an effect | `NotAdmitted(LimitExceeded(transitionBytes))` | `transitionBound`, `dependencyCharge`, `effectCharge` |
 | Encoded result | 64 KiB | `NotAdmitted(LimitExceeded(resultBytes))` | `resultBound` |
+| Nesting | 4,096 levels of arrays and maps in whatever is read or written, and 512 bytes for a bignum (edition 18, R1); 4,064 levels for a binding, a query, a result, an object version and an instruction (version 7; difference 35) | `NotAdmitted(LimitExceeded(nesting))`; a binding `#malformed`; from a peer, its connection closed | `valueNesting`, `TesseraTce nestingBound`, `bignumBytes` |
 | Effects | 16 a request, 64 KiB in all (difference 12) | `NotAdmitted(LimitExceeded(effectsPerRequest))`, `…(effectBytes)` | `effectsPerRequest`, `effectBytes` |
 | Outbox record | 256 KiB a request | charged in full to the outbox quota | `outboxRecordBound` |
 | Request key, binding | 1 KiB, 8 KiB | `#malformed` | `keyBound`, `bindingBound` |
@@ -421,6 +450,12 @@ record is ADR-T01 (its section G, and the notes of each milestone).
    judges: they rest on §7.8's assumption that every message has its true sender. Under TS-1 run
    the cases between processes and between machines, the exchange of two independent peers, and the
    suite's own tests.
+35. **A value that records hold nests at most 4,064 deep** (version 7; `valueNesting`), counted by itself:
+   a binding, a query, a result, an object version, an instruction. R1 lets every input nest 4,096 deep,
+   and §7.2 wants a binding and a result nested to that bound accepted. But R7 and R8 put a binding and a
+   result one level deeper into the records of their completion, and an instruction three, which R1
+   bounds as well: at the bound such a value could be accepted and not recorded. The 32 levels left are
+   for the records, entries and messages around it. The finding is with the administrator (38).
 
 ## Gate runs
 

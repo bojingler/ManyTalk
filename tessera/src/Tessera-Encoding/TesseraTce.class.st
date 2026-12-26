@@ -8,7 +8,7 @@ Class {
 
 { #category : #bounds }
 TesseraTce class >> bignumBytes [
-	"The most bytes of a bignum: 512, for an Integer of magnitude below 2^4096, as R2 bounds it."
+	"R1: the byte string of a bignum has at most 512 bytes, which hold every Integer of R2, of magnitude below 2^4096."
 	^ 512
 ]
 
@@ -32,25 +32,32 @@ TesseraTce class >> bytesOf: aPositiveInteger [
 { #category : #bounds }
 TesseraTce class >> checkDepth: anInteger [
 	"Refuse an array or a map that stands deeper than nestingBound."
-	anInteger > self nestingBound ifTrue: [ ^ self refuse: 'arrays and maps nested more than ' , self nestingBound printString , ' deep' ]
+	anInteger > self nestingBound ifTrue: [ ^ self refuseBound: 'arrays and maps nested more than ' , self nestingBound printString , ' deep' ]
 ]
 
 { #category : #decoding }
 TesseraTce class >> decode: aByteArray [
 	"The value whose canonical bytes aByteArray is; TesseraEncodingError for anything else."
-	^ self decode: aByteArray from: (ReadStream on: aByteArray)
+	^ self decode: aByteArray from: (ReadStream on: aByteArray) depth: 1
 ]
 
 { #category : #decoding }
 TesseraTce class >> decode: aByteArray elements: aBound [
 	"The value whose canonical bytes aByteArray is, whose arrays and maps have at most aBound elements in all, a key and its value counted as two: for bytes of a sender that has proved nothing yet. TesseraEncodingError for anything else, before more than that is read."
-	^ self decode: aByteArray from: ((TesseraBoundedReader on: aByteArray) elements: aBound; yourself)
+	^ self decode: aByteArray from: ((TesseraBoundedReader on: aByteArray) elements: aBound; yourself) depth: 1
+]
+
+{ #category : #decoding }
+TesseraTce class >> decodeHeld: aByteArray [
+	"decode: for the bytes of a value that records will hold, which nests at most TesseraProfile valueNesting deep (heldDepth)."
+	^ self decode: aByteArray from: (ReadStream on: aByteArray) depth: self heldDepth
 ]
 
 { #category : #private }
-TesseraTce class >> decode: aByteArray from: reader [
+TesseraTce class >> decode: aByteArray from: reader depth: anInteger [
+	"The value of the bytes that reader reads, which stands anInteger deep."
 	| value |
-	value := self readFrom: reader owed: 0 depth: 1.
+	value := self readFrom: reader owed: 0 depth: anInteger.
 	reader atEnd ifFalse: [ ^ self refuse: 'trailing bytes' ].
 	(self encode: value) = aByteArray ifFalse: [ ^ self refuse: 'not the canonical encoding of its value' ].
 	^ value
@@ -65,9 +72,24 @@ TesseraTce class >> encode: aValue [
 	^ writer contents
 ]
 
+{ #category : #encoding }
+TesseraTce class >> encodeHeld: aValue [
+	"The canonical bytes of aValue, a binding, a query, a result, an object version or an instruction, which records will hold: it nests at most TesseraProfile valueNesting deep (heldDepth), or signals TesseraEncodingBoundError."
+	| writer |
+	writer := TesseraByteWriter new.
+	self put: aValue on: writer depth: self heldDepth.
+	^ writer contents
+]
+
+{ #category : #bounds }
+TesseraTce class >> heldDepth [
+	"How deep a value stands that records will hold: below the levels kept free for the records, entries and messages around it, so that these stay within nestingBound when the value nests TesseraProfile valueNesting deep. R7 and R8 put a binding and a result one level deeper and an instruction three, and R1 bounds the whole."
+	^ self nestingBound - TesseraProfile valueNesting + 1
+]
+
 { #category : #bounds }
 TesseraTce class >> nestingBound [
-	"How deep arrays and maps may stand in each other: 4,096. The edition states no bound; reading and writing take a place on the process's stack for each level, so the port needs one, and it is far beyond what a record or a value of an application has."
+	"R1: arrays and maps stand at most 4,096 deep in each other, the outermost at 1, in whatever is read or written. Reading and writing take a place on the process's stack for each level."
 	^ 4096
 ]
 
@@ -125,7 +147,7 @@ TesseraTce class >> putInteger: anInteger on: aStream [
 	(anInteger >= 0 and: [ anInteger < limit ]) ifTrue: [ ^ self putHead: 0 count: anInteger on: aStream ].
 	(anInteger < 0 and: [ anInteger >= limit negated ]) ifTrue: [ ^ self putHead: 1 count: -1 - anInteger on: aStream ].
 	magnitude := anInteger > 0 ifTrue: [ anInteger ] ifFalse: [ -1 - anInteger ].
-	magnitude < (1 bitShift: 8 * self bignumBytes) ifFalse: [ ^ self refuse: 'a bignum of more than ' , self bignumBytes printString , ' bytes' ].
+	magnitude < (1 bitShift: 8 * self bignumBytes) ifFalse: [ ^ self refuseBound: 'a bignum of more than ' , self bignumBytes printString , ' bytes' ].
 	self putHead: 6 count: (anInteger > 0 ifTrue: [ 2 ] ifFalse: [ 3 ]) on: aStream.
 	^ self putBytes: (self bytesOf: magnitude) on: aStream
 ]
@@ -177,7 +199,7 @@ TesseraTce class >> readBignum: aTag from: aStream [
 	initial := aStream next.
 	(initial bitShift: -5) = 2 ifFalse: [ ^ self refuse: 'a bignum whose content is not a byte string' ].
 	count := self readArgument: (initial bitAnd: 31) from: aStream.
-	count <= self bignumBytes ifFalse: [ ^ self refuse: 'a bignum of more than ' , self bignumBytes printString , ' bytes' ].
+	count <= self bignumBytes ifFalse: [ ^ self refuseBound: 'a bignum of more than ' , self bignumBytes printString , ' bytes' ].
 	bytes := self readBytes: count from: aStream.
 	sum := 0.
 	digit := 0.
@@ -247,6 +269,12 @@ TesseraTce class >> readSimple: anInfo from: aStream [
 { #category : #decoding }
 TesseraTce class >> refuse: aString [
 	^ TesseraEncodingError new signal: 'TCE-1 refuses: ' , aString
+]
+
+{ #category : #bounds }
+TesseraTce class >> refuseBound: aString [
+	"One of R1's two bounds is passed."
+	^ TesseraEncodingBoundError new signal: 'TCE-1 refuses: ' , aString
 ]
 
 { #category : #hex }

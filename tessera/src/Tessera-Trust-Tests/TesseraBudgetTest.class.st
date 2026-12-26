@@ -35,7 +35,7 @@ TesseraBudgetTest >> testCostlyMessagesAreRefusedUnread [
 	costly do: [ :bytes | | reader |
 		self assert: bytes size <= TesseraProfile openingBound.
 		reader := (TesseraBoundedReader on: bytes) elements: TesseraProfile openingElements; yourself.
-		self should: [ TesseraTce decode: bytes from: reader ] raise: TesseraEncodingError.
+		self should: [ TesseraTce decode: bytes from: reader depth: 1 ] raise: TesseraEncodingError.
 		self assert: reader position < 100 description: 'read ' , reader position printString , ' bytes of a message that is refused'.
 		self deny: (TesseraIssuerDesk isRequest: bytes).
 		self should: [ TesseraKeyRequest fromBytes: bytes ] raise: TesseraTrustRefused.

@@ -55,7 +55,7 @@ from typing import Callable
 
 TOOLS = Path(__file__).resolve().parent
 ROOT = TOOLS.parent.parent
-PROFILE, DEPLOYMENT = "MT-P0-1-v6", "gate"
+PROFILE, DEPLOYMENT = "MT-P0-1-v7", "gate"
 LIMIT = 60.0  # seconds for one process; an opening ends by itself after ten
 
 # What the port says when it refuses a variant of the second peer. "" stands for one that changes
@@ -72,6 +72,7 @@ HALVES = [f"{half}-{how}" for half in ("mldsa", "ed25519") for how in ("missing"
 ANYONE = {
     **dict.fromkeys(("group-classical", "suite-other"), CARRIER),
     "length-over": "an opening message over the opening bound",
+    "deep-nesting": "malformed: ",
     **dict.fromkeys(("silent", "length-at-bound"), LATE),
 }
 WHO_PROVES = {  # a side with a credential: either of an opening, and the issuer's machine

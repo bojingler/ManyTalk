@@ -191,6 +191,14 @@ one that had just retired what it held, stayed full although checkpoint storage 
 whose completions wait for their inclusion, and did not show it. A refusal for want of room now has
 the group's homes cut a checkpoint (`TesseraHomeQuotaTest`; ADR-T01's note of slice 6i2).
 
+**A third fault found later** (2026-12-26, with TESSERA v1.6's thirteenth draft). An Array that holds
+itself, as the result of a turn or a query or as an instruction, kept its home busy without end, since
+the home encoded it outside the turn's work bound; so did one that holds another twice, forty levels
+deep; and a result nested too deep was answered with an internal error. §1.3's bounds were asserted
+with values that could be encoded. Each ends the attempt by the bound that it passes now, with §7.2's
+case L2195 (`TesseraHomeTest`, 'tests - nesting'; [conformance-0b.md](conformance-0b.md), 'Since
+version 7 of the profile').
+
 ## Unresolved limitations
 
 The differences [profile.md](profile.md) lists, among them: the trust layer and `CodeControl`

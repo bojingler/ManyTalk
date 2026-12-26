@@ -425,3 +425,9 @@ TesseraStagingTest >> testTheHistoryOfVersionFiveCarriesTheDependencySets [
 	self assert: (lines anySatisfy: [ :each | (each includesSubstring: '"type":"publicationObservation"') and: [ each includesSubstring: '"record":{"observation":"publication"}' ] ]) description: 'the observation of publication'.
 	self deny: (lines anySatisfy: [ :each | (each includesSubstring: '"type":"strictObservation"') and: [ each includesSubstring: '"observation":"publication"' ] ])
 ]
+
+{ #category : #running }
+TesseraStagingTest >> isOutsideTheFormat [
+	"testADeepCopyInATurnFindsItsKeys sends publishCrates and keysOfTheCopyOf:innerFirst:, which show the kernel's deep copy inside a turn and are no operations of shop-2."
+	^ testSelector = #testADeepCopyInATurnFindsItsKeys
+]

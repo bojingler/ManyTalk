@@ -7257,3 +7257,38 @@ The review found faults, two of them new with the changed rules, and the repair 
 
 A `Dictionary` whose keys are values costs what it did. Installing an Array and its place as a key costs about
 twice what it cost before.
+
+## Implementation notes of what the thirteenth draft asks (2026-12-26)
+
+- **A value's depth is counted where it becomes a structure** (`TesseraValues structureOf:depth:within:`), not only where
+  its bytes are written. A turn's result and its instructions are encoded by the home after the evaluation, outside
+  the turn's work bound. An Array that holds itself, which a caller's own block can make, was followed there for ever:
+  the home's turn never ended, and the home answered nobody again. A result nested too deep, but with an end, raised
+  the encoder's error through the home, and its caller got no answer of TESSERA's. Now both signal
+  `TesseraEncodingBoundError`, and `TesseraHome bounding:during:` makes it `NotAdmitted(LimitExceeded(nesting))`, or
+  `Unavailable` for a query. Everything else that has no encoding stays an application failure, recorded as before.
+- **So is its length** (`TesseraByteBudget`). A value may hold one Array many times and is written out each time: Arrays
+  that each hold the one before twice are 40 objects at forty levels, far from the bound on nesting, and 2^40 elements when
+  they are written. One ByteArray held ten thousand times is the same in width. Sizes were compared once everything was
+  encoded. Now what a value takes at least is counted while it becomes a structure, against the bound that it has to
+  keep: a result's, one for all instructions of the turn, one for all versions that the turn changes. Past it the attempt
+  ends by that bound's name, `resultBytes`, `effectBytes` or `transitionBytes`, as it always did for what could be
+  encoded. A version that comes out unchanged is not counted, as it is not charged. An instruction that is refused is
+  charged what was counted of it; it was free, so a turn could have the home look at one again and again.
+- **A value that records hold nests at most 4,064 deep** (`TesseraProfile valueNesting`; difference 35 of the profile).
+  R1 bounds every input at 4,096, and §7.2 (L2195) wants a binding and a result nested to that bound accepted; but
+  `CMP`, `RCPT` and `OBS` hold a `BIND` or a `RES` one level deeper, and `JREG` an instruction three (R7, R8). Edition 18's
+  own program encodes a `BIND` 4,096 deep and refuses the `CMP` around it. So such a value is written and read as
+  though 32 arrays stood around it already (`encodeHeld:`, `decodeHeld:`), and no record, entry or message that holds it
+  meets R1's bound. Finding 38 proposes this number or, without a number, that the deepest record counts.
+- **One name for two bounds.** §1.3 names `nesting` for a value past either bound, so an Integer of 2^4096 as a result is
+  `LimitExceeded(nesting)` too, where it was recorded as `#resultNotAValue`. Under `TIS-1` no turn can hold one (finding 39).
+- **The checker reads without recursion** (`tessera_support/tce.rs`). It stopped at 64 levels, which refused input that R1
+  has a decoder accept. With 4,096 allowed, the recursive reader overflowed a thread's stack of 1 MiB. It keeps the arrays
+  that are still open in a list now, and passes the four vectors on half a megabyte. The second peer stopped at 64 as well.
+- **The broken variant of §7.10** (L3221), a decoder without the bound, exhausts no stack here: ManyTalk's frames lie on the
+  heap. It follows 128 KiB of arrays in each other to the end in 0.4 to 0.7 seconds, during which the loop serves nobody.
+  The port's openings are bounded more tightly still, by 128 elements in all. The two-peer run plays the case in every
+  exchange and on both sides (`deep-nesting`).
+- **One case is outside the history format.** `testADeepCopyInATurnFindsItsKeys` (D.11) sends two operations that the
+  checker's `shop-2` does not have. It is named so (`isOutsideTheFormat`) and is judged by its own assertions alone.

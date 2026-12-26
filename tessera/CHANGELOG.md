@@ -11,6 +11,25 @@ hood slice, and the decisions T1 onward. What comes next is [ROADMAP.md](ROADMAP
 
 ## Since the slice 6o
 
+### TESSERA v1.6's thirteenth draft (2026-12-26)
+
+The draft answers the two findings of the review before the merge, with edition 18 of the reproducibility part and
+`P0-default-24` ([ADR-T01](../docs/adr/ADR-T01-tessera-remote-objects.md), 'TESSERA v1.6, its thirteenth draft').
+The port's profile is at **version 7**, with its edition MT-4 ([docs/profile.md](docs/profile.md),
+[docs/edition.md](docs/edition.md)). A machine under version 6 and one under version 7 open no channel.
+
+- **No value stops a home.** An `Array` that holds itself, as the result of a turn or of a query or as an instruction,
+  was encoded without end, where no work bound counts, and the home answered nobody again. So was, for any purpose, an
+  `Array` that holds another one twice, that one a third twice, and so on forty times, in a field too as array literals;
+  and the same bytes held ten thousand times filled the memory. Any caller that may send a block could do it, with one
+  request. It is so since the first version. The home counts now while it encodes, and the attempt ends by the bound
+  that the value passes.
+- **What nests too deep is `NotAdmitted(LimitExceeded(nesting))`**, a query `Unavailable`, and nothing is recorded: a
+  result, an instruction or an object nested more than 4,064 levels, or an Integer of 2^4096 or more. The caller got an
+  internal error before, or, for such an Integer, a recorded rejection. A binding nested deeper is malformed.
+- **Edition 18's four new vectors** are reproduced by the port, by the checker and by the second peer, which both
+  refused more than R1 allows. The two-peer run has a new case, an opening nested too deep.
+
 ### After the review of the Foundation's new features (2026-12-26)
 
 A review asked which of ManyTalk 0.10.0's new features TESSERA should use (few: see

@@ -104,13 +104,13 @@ TesseraOpeningTest >> testAnAlteredContextIsRefused [
 	node1 := { 'node-1' utf8Encoded. self voter }.
 	node2 := { 'node-2' utf8Encoded. self voter }.
 	sent := self bodyOf: (self initiate: (self voterNamed: 'node-1') to: 'node-2') message.
-	{ { 45. 0. 'MT-P0-1-v6' utf8Encoded. self deployment. 1. node1. node2 }.
-	{ 45. 1. 'MT-P0-1-v5' utf8Encoded. self deployment. 1. node1. node2 }.
-	{ 45. 1. 'MT-P0-1-v6' utf8Encoded. 'deployment-2' utf8Encoded. 1. node1. node2 }.
-	{ 45. 1. 'MT-P0-1-v6' utf8Encoded. self deployment. 2. node1. node2 }.
-	{ 45. 1. 'MT-P0-1-v6' utf8Encoded. self deployment. 1. { 'node-3' utf8Encoded. self voter }. node2 }.
-	{ 45. 1. 'MT-P0-1-v6' utf8Encoded. self deployment. 1. node1. { 'node-3' utf8Encoded. self voter } }.
-	{ 45. 1. 'MT-P0-1-v6' utf8Encoded. self deployment. 1. { 'node-1' utf8Encoded. TesseraTrustRecords enrollee }. { 'node-2' utf8Encoded. TesseraTrustRecords identityAuthority } } } do: [ :each |
+	{ { 45. 0. 'MT-P0-1-v7' utf8Encoded. self deployment. 1. node1. node2 }.
+	{ 45. 1. 'MT-P0-1-v6' utf8Encoded. self deployment. 1. node1. node2 }.
+	{ 45. 1. 'MT-P0-1-v7' utf8Encoded. 'deployment-2' utf8Encoded. 1. node1. node2 }.
+	{ 45. 1. 'MT-P0-1-v7' utf8Encoded. self deployment. 2. node1. node2 }.
+	{ 45. 1. 'MT-P0-1-v7' utf8Encoded. self deployment. 1. { 'node-3' utf8Encoded. self voter }. node2 }.
+	{ 45. 1. 'MT-P0-1-v7' utf8Encoded. self deployment. 1. node1. { 'node-3' utf8Encoded. self voter } }.
+	{ 45. 1. 'MT-P0-1-v7' utf8Encoded. self deployment. 1. { 'node-1' utf8Encoded. TesseraTrustRecords enrollee }. { 'node-2' utf8Encoded. TesseraTrustRecords identityAuthority } } } do: [ :each |
 		self
 			should: [ (self respond: (self voterNamed: 'node-2')) receive: (self body: sent at: 3 put: (TesseraTce encode: each)) ]
 			raise: TesseraTrustRefused ].
@@ -270,7 +270,7 @@ TesseraOpeningTest >> testARoleIsHeldAndAdmitted [
 	forged := self
 		body: asCaller
 		at: 3
-		put: (TesseraTce encode: { 45. 1. 'MT-P0-1-v6' utf8Encoded. self deployment. 1. { 'shop-1' utf8Encoded. self voter }. { 'node-2' utf8Encoded. self voter } }).
+		put: (TesseraTce encode: { 45. 1. 'MT-P0-1-v7' utf8Encoded. self deployment. 1. { 'shop-1' utf8Encoded. self voter }. { 'node-2' utf8Encoded. self voter } }).
 	self assert: (self refusalOf: [ (self respond: (self voterNamed: 'node-2')) receive: forged ]) equals: 'a role that the credential does not hold'
 ]
 

@@ -1,4 +1,4 @@
-"The records of secure channels, enrollment and key rotation against edition 18, R9.4 to R9.6 (TM7's slice 7b): TS-CHCTX-01 and -02 with the digests that are the exporter's contexts, TS-CHPROOF-01 to -03, TS-ESEC-01 and -02 with the secrets derived from the test master, TS-ENROLL-01 and TS-ROTATE-01 with their codes under those secrets, TS-MCRED-05 and -06 and TS-FLOOR-02, which answer them, and TS-OPENLEN-01 and -02; and the port's own context vectors of edition MT-3, which name the profile version MT-P0-1-v6. The codes and the secrets are computed here from SHA-384 by RFC 2104 and RFC 5869 (hmac:of:, secretFor:), apart from the runtime's primitives, which TM7's slice 7a brings. Besides: a proof verified and refused, a request that speaks for its connection and one that does not, and malformed records of each kind."
+"The records of secure channels, enrollment and key rotation against edition 18, R9.4 to R9.6 (TM7's slice 7b): TS-CHCTX-01 and -02 with the digests that are the exporter's contexts, TS-CHPROOF-01 to -03, TS-ESEC-01 and -02 with the secrets derived from the test master, TS-ENROLL-01 and TS-ROTATE-01 with their codes under those secrets, TS-MCRED-05 and -06 and TS-FLOOR-02, which answer them, and TS-OPENLEN-01 and -02; and the port's own context vectors of edition MT-4, which name the profile version MT-P0-1-v7. The codes and the secrets are computed here from SHA-384 by RFC 2104 and RFC 5869 (hmac:of:, secretFor:), apart from the runtime's primitives, which TM7's slice 7a brings. Besides: a proof verified and refused, a request that speaks for its connection and one that does not, and malformed records of each kind."
 Class {
 	#name : #TesseraChannelRecordsTest,
 	#superclass : #TestCase,
@@ -144,15 +144,15 @@ TesseraChannelRecordsTest >> testTheContextsOfEdition17 [
 
 { #category : #tests }
 TesseraChannelRecordsTest >> testTheContextsOfThePortsEdition [
-	"CHCTX-MT-01 and CHCTX-MT-02 of edition MT-3 (tessera/docs/edition.md, section 6): the contexts of TS-CHCTX-01 and -02 under the port's own profile version."
+	"CHCTX-MT-01 and CHCTX-MT-02 of edition MT-4 (tessera/docs/edition.md, section 6): the contexts of TS-CHCTX-01 and -02 under the port's own profile version."
 	| channel enrollment |
 	channel := TesseraChannelContext of: (self channelUnder: TesseraProfile channelProfile).
-	self assert: channel profile equals: 'MT-P0-1-v6'.
-	self assert: (self hexOf: channel bytes) equals: '87182d014a4d542d50302d312d76364c6465706c6f796d656e742d310182466e6f64652d3182010382466e6f64652d32820103'.
-	self assert: (self hexOf: channel exporterContext) equals: '7a2b10660c1b173a31a80faced7f058e2b21b1c72bf17b262cc28998ec0f1c33d5ef48c089a2b6c5bf36031a52bac1ff'.
+	self assert: channel profile equals: 'MT-P0-1-v7'.
+	self assert: (self hexOf: channel bytes) equals: '87182d014a4d542d50302d312d76374c6465706c6f796d656e742d310182466e6f64652d3182010382466e6f64652d32820103'.
+	self assert: (self hexOf: channel exporterContext) equals: 'b950765818e19b3c46c06a8ad50212af276a491fb085175d74485678048578ec5796960a379a1e1043842e93c4694ecc'.
 	enrollment := TesseraChannelContext of: (self enrollmentUnder: TesseraProfile channelProfile).
-	self assert: (self hexOf: enrollment bytes) equals: '87182d014a4d542d50302d312d76364c6465706c6f796d656e742d310182466e6f64652d338208f6824b617574686f726974792d318202f6'.
-	self assert: (self hexOf: enrollment exporterContext) equals: '470b291bdc4047ad13a6c0c330070127f989b00345b3fd9f9762551d82f443131ca18055b6ce70d3b86d3738c84b8599'
+	self assert: (self hexOf: enrollment bytes) equals: '87182d014a4d542d50302d312d76374c6465706c6f796d656e742d310182466e6f64652d338208f6824b617574686f726974792d318202f6'.
+	self assert: (self hexOf: enrollment exporterContext) equals: 'd385dee92916fd78989a3215eae86ee735d3f98f9aef308f21e73c1c29f05174e77a4e74277fc30126485f5e958c347d'
 ]
 
 { #category : #tests }

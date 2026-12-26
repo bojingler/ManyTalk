@@ -49,6 +49,12 @@ TesseraProfile class >> profileName [
 ]
 
 { #category : #'encoded sizes' }
+TesseraProfile class >> valueNesting [
+	"The port's own: a binding, a query, a result, an object version and an instruction nest at most 4,064 deep, each counted by itself. R1 bounds all nesting at 4,096, the records of R7 and R8 that hold such a value included, so a value at R1's bound could be accepted and not recorded (finding 38 against edition 18); the 32 levels left are for the records, entries and messages around it. Past it LimitExceeded(nesting), or a malformed binding (§1.3)."
+	^ 4064
+]
+
+{ #category : #'encoded sizes' }
 TesseraProfile class >> resultBound [
 	"Appendix A, Encoded sizes: a result of at most 64 KiB."
 	^ 65536
@@ -473,8 +479,8 @@ TesseraProfile class >> revocationsBound [
 
 { #category : #identity }
 TesseraProfile class >> channelProfile [
-	"The profile version a secure channel's context names (R9.4, CHCTX; Appendix A.1: a profile version of its own needs an edition that names it), as ASCII: the port's MT-P0-1 at version 6, which milestone TM7 published on 2026-12-25, with the port's edition MT-3 (tessera/docs/edition.md, section 6). Two sides that name different versions have different bindings and open no channel."
-	^ 'MT-P0-1-v6'
+	"The profile version a secure channel's context names (R9.4, CHCTX; Appendix A.1: a profile version of its own needs an edition that names it), as ASCII: the port's MT-P0-1 at version 7, of 2026-12-26, with the port's edition MT-4 (tessera/docs/edition.md, section 6). Two sides that name different versions have different bindings and open no channel."
+	^ 'MT-P0-1-v7'
 ]
 
 { #category : #trust }

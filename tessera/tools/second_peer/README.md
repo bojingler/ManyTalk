@@ -105,6 +105,7 @@ refuse.
 | R9.4: no ticket, no resumption, no early data | `ticket`, `early-data`, and `tickets-given`, which changes nothing |
 | Pending connections | `silent` with `connect --times N` |
 | An opening that is too long | `length-over`, `length-at-bound` |
+| A deep opening | `deep-nesting` |
 | No message before both proofs | `early-message` |
 | The pool for callers | not hostile: `connect --times N --hold SECONDS` in the role of a caller |
 | A missed rotation, exclusion, an old credential | `refused-credential`, with `revoke` or `raise-floor` at the issuer |
@@ -154,8 +155,7 @@ two implementations can differ exactly here.
 **The opening.**
 
 - *An initiator's proof that names any credential in the responder's place is refused*
-  (`proof-peer`), whether it names the right one or not. R9.4 says that it carries `null`, and lists
-  no check of that.
+  (`proof-peer`), whether it names the right one or not, as R9.4 lists it since edition 18.
 - *A ClientHello that offers anything beside the one version, group, suite and scheme is refused*,
   and so is one with a pre-shared key or early data. A stock TLS responder would pick what it knows
   and go on. What offers no algorithm is let pass: `psk_key_exchange_modes`, a session identifier

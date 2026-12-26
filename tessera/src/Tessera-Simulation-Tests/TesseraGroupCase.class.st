@@ -403,6 +403,12 @@ TesseraGroupCase >> prepareWorld [
 ]
 
 { #category : #running }
+TesseraGroupCase >> isOutsideTheFormat [
+	"Whether this case sends its homes an operation that no operation specification of the history format has, so that the checker could not decide its history (TesseraGroupTest printEveryCase leaves it out): no, here. Its own assertions judge its run."
+	^ false
+]
+
+{ #category : #running }
 TesseraGroupCase >> isCounterexample [
 	"Whether this case runs a broken variant on purpose, one that §7.3 says the run must catch, so that its history is a counterexample for the checker and none of the run's histories (TesseraGroupTest printEveryCase): no, here."
 	^ false

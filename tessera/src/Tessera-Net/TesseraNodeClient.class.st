@@ -52,7 +52,7 @@ TesseraNodeClient class >> attemptFor: someFacts send: aSelector with: someArgum
 { #category : #requests }
 TesseraNodeClient class >> queryFor: someFacts send: aSelector with: someArguments [
 	"The canonical bytes of a strict query of the root a node's facts name (§2.3)."
-	^ TesseraTce encode: (TesseraRecords queryReceiver: (self rootOf: someFacts) operation: (TesseraRecords sendOperation: aSelector) arguments: someArguments declared: #())
+	^ TesseraTce encodeHeld: (TesseraRecords queryReceiver: (self rootOf: someFacts) operation: (TesseraRecords sendOperation: aSelector) arguments: someArguments declared: #())
 ]
 
 { #category : #requests }
@@ -91,7 +91,7 @@ TesseraNodeClient class >> attemptFor: someFacts send: aSelector with: someArgum
 	| session key binding |
 	session := (TesseraStatement fromSigned: aStatement) body first.
 	key := TesseraTce encode: (TesseraRecords keyTimeline: someFacts first home: (someFacts at: 2) caller: aCallerName utf8Encoded session: session token: aToken utf8Encoded).
-	binding := TesseraTce encode: (TesseraRecords bindingReceiver: (self rootOf: someFacts) operation: (TesseraRecords sendOperation: aSelector) arguments: someArguments preconditions: #() declared: (TesseraRecords declared: (someReferences collect: [ :each | { 1. each } ]) asArray)).
+	binding := TesseraTce encodeHeld: (TesseraRecords bindingReceiver: (self rootOf: someFacts) operation: (TesseraRecords sendOperation: aSelector) arguments: someArguments preconditions: #() declared: (TesseraRecords declared: (someReferences collect: [ :each | { 1. each } ]) asArray)).
 	^ TesseraAttempt key: key binding: binding statement: aStatement attempt: anInteger
 ]
 

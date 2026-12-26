@@ -1197,3 +1197,116 @@ TesseraHomeTest >> testWhatADefaultActionSignalsIsTheTurns [
 	self assert: refused kind equals: #notAdmitted.
 	self assert: refused text equals: #'LimitExceeded(instructionSet)'
 ]
+
+{ #category : #'tests - nesting' }
+TesseraHomeTest >> testABindingNestedToTheBoundIsAcceptedAndOneDeeperIsMalformed [
+	"§7.2 L2195, 'Too deep a value' (TESSERA v1.6's thirteenth draft): a request whose binding nests one level deeper than a value may is malformed and creates no request record, as a status lookup with it is; one nested to the bound (TesseraProfile valueNesting) commits, and a replica rebuilt from the log answers its retry."
+	| levels before over exact replica retry |
+	levels := TesseraProfile valueNesting - 2 // 2.
+	before := self entries.
+	over := TesseraAttempt key: (self keyOf: 't1' caller: caller session: session) binding: (self rawBindingOf: #sizeOf: nested: levels around: { 2. #[97] }) statement: statement attempt: 1.
+	self assert: (self ask: home to: #submit: with: over) kind equals: #malformed.
+	self assert: (self ask: home to: #lookUp: with: over) kind equals: #malformed.
+	self assert: self entries = before description: 'no record of a malformed request'.
+	exact := TesseraAttempt key: (self keyOf: 't1' caller: caller session: session) binding: (self rawBindingOf: #sizeOf: nested: levels around: 7) statement: statement attempt: 1.
+	self assert: (self ask: home to: #submit: with: exact) isCommitted.
+	replica := TesseraHome spawnWith: configuration log: log.
+	self ask: replica to: #recover.
+	retry := self ask: replica to: #submit: with: exact.
+	self assert: retry isCommitted.
+	self assert: retry value equals: 1
+]
+
+{ #category : #helpers }
+TesseraHomeTest >> rawBindingOf: aSelector nested: anInteger around: aStructure [
+	"The bytes of a BIND whose one argument is aStructure in anInteger Arrays, 2 + 2 * anInteger levels deep and aStructure's own, built without a check."
+	^ TesseraTce encode: {
+		11.
+		TesseraValues structureOf: rootRef.
+		TesseraRecords sendOperation: aSelector.
+		{ (1 to: anInteger) inject: aStructure into: [ :inner :i | { 5. { inner } } ] }.
+		#() asArray.
+		#() asArray }
+]
+
+{ #category : #'tests - nesting' }
+TesseraHomeTest >> testAResultNestedToTheBoundCommitsAndOneDeeperIsNotAdmitted [
+	"§7.2 L2195, §1.3 L578: a result one level deeper than a value may nest, far within the result bound, ends the attempt NotAdmitted(LimitExceeded(nesting)) with nothing recorded, and a strict query for it Unavailable; one nested to the bound commits, its receipt comes back from a rebuilt replica, and a query answers it."
+	| levels before over exact replica retry read |
+	levels := TesseraProfile valueNesting - 2 // 2.
+	before := self entries.
+	over := self submit: #nest:around: with: { levels + 1. 7 } token: 't1'.
+	self assert: over isRefusedForNesting: #notAdmitted.
+	self assert: self entries = before description: 'nothing is recorded'.
+	self assert: (self lookUp: #nest:around: with: { levels + 1. 7 } token: 't1') kind equals: #unrecorded.
+	exact := self submit: #nest:around: with: { levels. 'a' } token: 't2'.
+	self assert: exact isCommitted.
+	self assert: exact outcome size < TesseraProfile resultBound.
+	replica := TesseraHome spawnWith: configuration log: log.
+	self ask: replica to: #recover.
+	retry := self ask: replica to: #submit: with: (self attempt: #nest:around: with: { levels. 'a' } token: 't2').
+	self assert: retry receipt equals: exact receipt.
+	read := self query: #nest:around: with: { levels. 'a' }.
+	self assert: read kind equals: #read.
+	self assert: (self query: #nest:around: with: { levels + 1. 7 }) isRefusedForNesting: #unavailable
+]
+
+{ #category : #helpers }
+TesseraHomeTest >> assert: aResponse isRefusedForNesting: aKind [
+	self assert: aResponse kind equals: aKind.
+	self assert: aResponse text equals: #'LimitExceeded(nesting)'
+]
+
+{ #category : #'tests - nesting' }
+TesseraHomeTest >> testAnInstructionAndAnObjectAreBoundedAsAResultIs [
+	"§1.3 L578: an instruction that a turn would enqueue and an object that it would write, one level too deep, end the attempt as a result does; at the bound they commit, and a replica rebuilt from the log has the same state. An instruction stands three levels deeper in JREG (edition 18 R8), an object version two in the transition."
+	| inAnInstruction inAField replica |
+	inAnInstruction := TesseraProfile valueNesting // 2.
+	inAField := TesseraProfile valueNesting - 2 // 2.
+	self assert: (self submit: #enqueue:around: with: { inAnInstruction. 'a' } token: 't1') isRefusedForNesting: #notAdmitted.
+	self assert: (self submit: #enqueue:around: with: { inAnInstruction. 7 } token: 't2') isCommitted.
+	self assert: (self submit: #keepLiterals:around: with: { inAField. 'a' } token: 't3') isRefusedForNesting: #notAdmitted.
+	self assert: (self submit: #keepLiterals:around: with: { inAField. 7 } token: 't4') isCommitted.
+	replica := TesseraHome spawnWith: configuration log: log.
+	self assert: (self ask: replica to: #recover) equals: (self ask: home to: #revision).
+	self assert: (self ask: replica to: #stateDigest) equals: (self ask: home to: #stateDigest)
+]
+
+{ #category : #'tests - nesting' }
+TesseraHomeTest >> testAnArrayThatHoldsItselfEndsTheAttemptAlone [
+	"An Array that holds itself nests without end. As a turn's result, as a query's, and as an instruction it passes the bound; until the thirteenth draft's slice the home encoded it for ever, after the turn's work bound had ended, and answered nobody again. The home serves the next request."
+	self assert: (self submit: #arrayThatHoldsItself with: #() token: 't1') isRefusedForNesting: #notAdmitted.
+	self assert: (self query: #arrayThatHoldsItself with: #()) isRefusedForNesting: #unavailable.
+	self assert: (self submit: #enqueueAnArrayThatHoldsItself with: #() token: 't2') isRefusedForNesting: #notAdmitted.
+	self assert: (self submit: #stock:count: with: { 'widget'. 1 } token: 't3') isCommitted
+]
+
+{ #category : #'tests - nesting' }
+TesseraHomeTest >> testAnIntegerBeyondTheEncodingEndsTheAttempt [
+	"§1.3 L578 names one bound for both bounds of the encoding (finding 39): a result of 2^4096 passes it, 2^4095 commits."
+	self assert: (self submit: #twoToThe: with: { 4096 } token: 't1') isRefusedForNesting: #notAdmitted.
+	self assert: (self submit: #twoToThe: with: { 4095 } token: 't2') value equals: (1 bitShift: 4095)
+]
+
+{ #category : #'tests - nesting' }
+TesseraHomeTest >> testWhatIsHeldManyTimesIsBoundedBeforeItIsWritten [
+	"§1.3: a value that holds the same Array twice, forty levels deep, or the same 60,000 bytes ten thousand times, is small in memory and would take 2^40 elements, or 600 MB, to write. As a result, a query's and an instruction it ends the attempt by the bound that it passes, nothing recorded, and the home serves the next request."
+	self assert: (self submit: #doubled: with: { 40 } token: 't1') isRefused: 'resultBytes' as: #notAdmitted.
+	self assert: (self submit: #bytes:times: with: { 60000. 10000 } token: 't2') isRefused: 'resultBytes' as: #notAdmitted.
+	self assert: (self query: #doubled: with: { 40 }) isRefused: 'resultBytes' as: #unavailable.
+	self assert: (self submit: #enqueueDoubled: with: { 40 } token: 't3') isRefused: 'effectBytes' as: #notAdmitted.
+	self assert: (self submit: #doubled: with: { 5 } token: 't4') isCommitted
+]
+
+{ #category : #'tests - nesting' }
+TesseraHomeTest >> testAFieldThatHoldsAValueManyTimesIsBoundedByTheTransition [
+	"The same in a field, where array literals stand as values: the attempt ends by the transition bound, once some 960 KiB were counted, and the home serves the next request."
+	self assert: (self submit: #keepDoubled: with: { 40 } token: 't1') isRefused: 'transitionBytes' as: #notAdmitted.
+	self assert: (self submit: #keepDoubled: with: { 5 } token: 't2') isCommitted
+]
+
+{ #category : #helpers }
+TesseraHomeTest >> assert: aResponse isRefused: aName as: aKind [
+	self assert: aResponse kind equals: aKind.
+	self assert: aResponse text equals: ('LimitExceeded(' , aName , ')') asSymbol
+]
