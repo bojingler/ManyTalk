@@ -959,6 +959,8 @@ In 0.9.3 and before too:
   several workers the registration can take objects that it has not checked, if the child changes the Array
   meanwhile. The program can end with an internal error, and values, classes and shared objects can be damaged for
   the rest of the session: a value may become writable. An Array written at the call is safe.
+- **The Array that `FootprintDescriptor >> parts` answers is the descriptor's own** (§4.13.1). A program that stores
+  into it can end with an internal error, or make a loan that covers nothing. Only read it.
 - **The footprint descriptor of a `SharedStorage` lets whoever holds it read the storage**, through `target`
   (§4.11.2, §7.5), where a descriptor should give no access at all. It never lets anybody write. Give it only to
   code that may read the storage. 0.11 takes the access away: pass `control readOnly` where reading is meant.
