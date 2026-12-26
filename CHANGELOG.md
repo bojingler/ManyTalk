@@ -964,6 +964,10 @@ In 0.9.3 and before too:
   registration can take objects that it has not checked. The program can end with an internal error, and values,
   classes and shared objects can be damaged for the rest of the session: a value may become writable. An Array
   written at the call is safe.
+- **An object that has been in a subregion cannot be registered in another one**, not even after the first has been
+  unregistered (§§4.13.2, 4.13.5): `registerSubregionContaining:` answers `InvalidFootprint`. In 0.9.3 too. Where
+  the division stays the same, keep the subregion registered and lend it again. Where a program divides its data
+  anew for each phase, register ranges, which can be registered again, or make the objects of each phase afresh.
 - **The Array that `FootprintDescriptor >> parts` answers is the descriptor's own** (§4.13.1). A program that stores
   into it can end with an internal error, or make a loan that covers nothing. Only read it. And `BorrowRequest
   exclusiveEach:` keeps the Array it is given: don't store into that one afterwards either.
