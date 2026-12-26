@@ -150,9 +150,42 @@ pub(crate) fn failure_of_body(
         return Ok(None);
     }
     let held = encoder.field(interp, heap, process, failure, slot)?;
-    Ok(held.filter(|&held| {
-        is_well_known(interp, heap, held, w::FAILURE_DESCRIPTION) && heap.tag(held) == Tag::VALUE
-    }))
+    Ok(held.filter(|&held| is_description(interp, heap, held)))
+}
+
+/// Whether the runtime has made `value` as a `FailureDescription`.
+fn is_description(interp: &Interpreter, heap: &Heap, value: Oop) -> bool {
+    is_well_known(interp, heap, value, w::FAILURE_DESCRIPTION) && heap.tag(value) == Tag::VALUE
+}
+
+/// What the body of a scope had on offer when it failed, for the cause of the scope failure `failure`
+/// (§10.8: "The offer belongs to that entry"): the offer, `nil` where there was none, or `true` where it
+/// may have been lost. The exception has a slot for it as well, but that goes with its latest signal, which
+/// can have ended another scope since. `None` where the exception's slot is all there is: for any other
+/// object, for a failure that a program has made, and in an image without the slot.
+pub(crate) fn offer_of_body(
+    interp: &Interpreter,
+    heap: &Heap,
+    process: &mut Process,
+    encoder: &mut Encoder<'_>,
+    failure: Oop,
+) -> Result<Option<Oop>, VmError> {
+    let slot = structured_failure::BODY_FAILURE;
+    if !is_kind_of(interp, heap, failure, w::STRUCTURED_FAILURE)? || heap.len(failure) <= slot {
+        return Ok(None);
+    }
+    // The runtime names the operation in every failure that it makes.
+    let kind = encoder.field(interp, heap, process, failure, structured_failure::KIND)?;
+    if kind.is_none_or(|kind| is_nil(interp, kind)) {
+        return Ok(None);
+    }
+    let Some(held) = encoder.field(interp, heap, process, failure, slot)? else {
+        return Ok(None);
+    };
+    if is_description(interp, heap, held) {
+        return rt_slot(heap, held, fd::LAPSED_OFFER).map(Some);
+    }
+    Ok((is_nil(interp, held) || held == interp.true_object()).then_some(held))
 }
 
 /// The description behind `source` among the causes of this export: itself where the recipient may have

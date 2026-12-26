@@ -483,8 +483,11 @@ those of failed children."
 - *`ScopeFailure >> bodyFailure`* answers it, and otherwise describes the cause when it is asked. *`cause`* is the
   exception, always. Reading one that may not be read is `OwnershipError`, as for every object: an answer that is
   an exception now and a description later would be harder to rely on.
-- *A description of the `ScopeFailure`*, such as the outcome of a child, tells the cause where it may be read, as
-  before. Otherwise this description stands in its place, with its own causes and its offer, copied for the
+- *A description of the `ScopeFailure`*, such as the outcome of a child or what leaves a transaction, tells the cause
+  where it may be read, with the text that it has by then, and with the offer that the body made, or none
+  (`children::offer_of_body`). It never takes the offer in the exception: that is of the latest signal, which can have
+  ended another scope since, and a plan would choose a restart that this scope never had. `failure cause lapsedOffer`
+  still tells of that latest signal. Where the exception may not be read this description stands in its place, with its own causes and its offer, copied for the
   recipient like that of a failed child (`children::description_among_causes`).
 - *A shortage* leaves `true` in the slot, and `isBodyFailureOmitted` answers so. The `ScopeFailure` is delivered all
   the same, also as the minimal one that was allocated at admission.

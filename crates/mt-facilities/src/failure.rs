@@ -170,7 +170,7 @@ use mt_process::{Failed, Process, RetryWait};
 
 use crate::carry::{Excess, attempt};
 use crate::children::{
-    carried_description, child_failures, description_among_causes, failure_of_body,
+    carried_description, child_failures, description_among_causes, failure_of_body, offer_of_body,
 };
 use crate::offers;
 use crate::projection::Descriptions;
@@ -1069,6 +1069,7 @@ pub fn encode_placed(
     let mut position = 0usize;
     let mut withheld = false;
     let mut body = None;
+    let mut given = None;
     loop {
         let current_oop = pins.get(interp, current);
         if seen.iter().any(|&h| pins.get(interp, h) == current_oop) {
@@ -1080,7 +1081,7 @@ pub fn encode_placed(
         let offer = offer.filter(|_| position == 0);
         let encoded = match offer {
             None if position > 0 => {
-                encode_cause(interp, heap, process, &pins, &mut encoder, current)
+                encode_cause(interp, heap, process, &pins, &mut encoder, current, given)
             }
             None => encode_one(interp, heap, process, &mut encoder, current_oop),
             Some(offer) => encode_offering(
@@ -1160,7 +1161,15 @@ pub fn encode_placed(
             break;
         }
         position += 1;
-        current = pins.hold(interp, cause);
+        let cause = pins.hold(interp, cause);
+        let failure = pins.get(interp, current);
+        given = offer_of_body(interp, heap, process, &mut encoder, failure)?
+            .map(|offer| pins.hold(interp, offer));
+        if encoder.conflict.is_some() {
+            conflict = encoder.conflict;
+            break;
+        }
+        current = cause;
     }
     // The causes in order: the chain's, the children's, the cancellation.
     let mut causes: Vec<usize> = descriptions.iter().skip(1).copied().collect();
@@ -1233,9 +1242,9 @@ pub fn encode_placed(
     result
 }
 
-/// [`encode_one`] of the cause behind `exception`, with the lapsed offer that the exception holds: the
-/// one it brought from a transaction, or the one the failure of a task scope's body has left in it
-/// (§10.8). The failure itself has the offer made at the boundary that it crosses; an earlier one
+/// [`encode_one`] of the cause behind `exception`, with its lapsed offer: the one `given`, which a scope
+/// failure has for the failure of its body (§10.8), or else the one that the exception holds, for example
+/// one that it brought from a transaction. The failure itself has the offer made at the boundary that it crosses; an earlier one
 /// survives with a cause (§19.12.11, §19.11.9).
 fn encode_cause(
     interp: &mut Interpreter,
@@ -1244,6 +1253,7 @@ fn encode_cause(
     pins: &Pins,
     encoder: &mut Encoder<'_>,
     exception: usize,
+    given: Option<usize>,
 ) -> Attempt<(Oop, Option<usize>)> {
     let source = pins.get(interp, exception);
     let (description, causal_limit) = attempt!(encode_one(interp, heap, process, encoder, source));
@@ -1253,7 +1263,9 @@ fn encode_cause(
     let description = pins.hold(interp, description);
     let source = pins.get(interp, exception);
     let class = interp.class_of(heap, source)?;
-    let held = if named_slot_count(heap, class)? > exception_object::LAPSED_OFFER {
+    let held = if let Some(given) = given {
+        Some(pins.get(interp, given))
+    } else if named_slot_count(heap, class)? > exception_object::LAPSED_OFFER {
         encoder.field(
             interp,
             heap,
