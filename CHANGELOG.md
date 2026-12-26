@@ -954,11 +954,12 @@ In 0.9.3 and before too:
   registers a range of the same object and lends it to a second child. The registration should be refused with
   `BorrowConflict`, and is so where the first child allocates under an explicit lease; under its default one it is
   accepted, and both children reach the object. Lend such an object only after the child that made it has settled.
-- **Do not register an Array of members or of specifications while it, or a part of it, is lent to a running child**
-  (`registerSubregionContaining:`, `registerDisjointRanges:`; §§4.13.2, 4.13.3, 4.15.4). Nothing refuses it, and with
-  several workers the registration can take objects that it has not checked, if the child changes the Array
-  meanwhile. The program can end with an internal error, and values, classes and shared objects can be damaged for
-  the rest of the session: a value may become writable. An Array written at the call is safe.
+- **Do not register an Array of members or of specifications that another process may change meanwhile**
+  (`registerSubregionContaining:`, `registerDisjointRanges:`; §§4.13.2, 4.13.3, 4.15.4): one that a running child
+  holds, itself or a part of it, or one in a shared region. Nothing refuses it, and with several workers the
+  registration can take objects that it has not checked. The program can end with an internal error, and values,
+  classes and shared objects can be damaged for the rest of the session: a value may become writable. An Array
+  written at the call is safe.
 - **The Array that `FootprintDescriptor >> parts` answers is the descriptor's own** (§4.13.1). A program that stores
   into it can end with an internal error, or make a loan that covers nothing. Only read it.
 - **`FailureDescription of:`, and the description of a failed task, include the causes of an exception without asking
