@@ -727,22 +727,24 @@ fn an_access_holds_back_the_transactions_that_would_lend_its_slot_and_no_others(
     );
     c.t.leave_access_queue(queue, three);
     assert_eq!(held_back(&mut c), [false; 7]);
-    // Whoever waits for the return of a loan of a part holds back what the loan covers.
+    // Whoever waits for the return of a loan of a part holds back what the loan covers, and no more
+    // beside somebody who waits for a slot of the same storage, here slot 3.
     for (cells, holds) in [
         (
             CellRange::part(1, 1),
-            [false, true, false, false, false, true, true],
+            [false, true, false, true, false, true, true],
         ),
         (CellRange::EVERY, [true; 7]),
     ] {
         let lent = c
             .lend_cells(1, LeaseKind::Exclusive, Some(60), 7, cells)
             .unwrap();
-        let (_, key) =
-            (c.t.register_local_wait(lent, Pid(22), PendingWaiter::Ordinary)).unwrap();
+        let (queue, three) = wait(&mut c, 3, 21);
+        (c.t.register_local_wait(lent, Pid(22), PendingWaiter::Ordinary)).unwrap();
         c.give_back(lent);
-        let held = cases(&c).map(|(_, over)| c.t.pending_conflict(&over, age));
-        assert_eq!(held, holds.map(|h| h.then_some(key)));
+        let held = cases(&c).map(|(_, over)| c.t.pending_conflict(&over, age).is_some());
+        assert_eq!(held, holds);
         c.t.release_pending_of(Pid(22)).unwrap();
+        c.t.leave_access_queue(queue, three);
     }
 }
