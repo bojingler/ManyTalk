@@ -1152,8 +1152,8 @@ impl Interpreter {
 
 type Out = Result<PrimResult, VmError>;
 
-/// The mailbox and scheduling fields of an `ActorSpec`, checked (E.1); the oop fields (name,
-/// reporter, arguments) are re-read from the spec, a value, after every allocation.
+/// The mailbox and scheduling fields of an `ActorSpec`, checked (E.1). The oop fields (name, reporter,
+/// arguments) stay in the copy they were checked in, rooted in [`Interpreter::scratch`].
 struct SpecFields {
     capacity: Option<u32>,
     admission: Admission,
@@ -1161,32 +1161,18 @@ struct SpecFields {
     band: u8,
 }
 
-/// The spec field `index` of `spec` (`nil` without a spec).
-fn spec_field(interp: &Interpreter, heap: &Heap, spec: Oop, index: usize) -> Oop {
-    if spec == interp.nil || spec.is_null() {
-        return interp.nil;
-    }
-    rt_slot(heap, spec, index).unwrap_or(interp.nil)
-}
-
 impl Interpreter {
-    /// Checks an `ActorSpec` (or `nil`) for `actorSpawn` (E.1): `Err(message)` names the field
-    /// that makes it `InvalidArgument`; boundary admissibility of the name, the reporter and
+    /// Checks the fields read from an `ActorSpec` for `actorSpawn` (E.1): `Err(message)` names the
+    /// field that makes it `InvalidArgument`; boundary admissibility of the name, the reporter and
     /// the arguments is the caller's.
     fn actor_spec_fields(
         &self,
         heap: &Heap,
         process: &Process,
-        spec: Oop,
+        spec: &[Oop],
     ) -> Result<SpecFields, &'static str> {
         let nil = self.nil;
-        if spec != nil
-            && !(self.is_instance_of_well_known(heap, spec, well_known_classes::ACTOR_SPEC)
-                && heap.len(spec) >= actor_spec::SLOT_COUNT)
-        {
-            return Err("Actor spawn:with: takes an ActorSpec");
-        }
-        let field = |i: usize| spec_field(self, heap, spec, i);
+        let field = |i: usize| spec[i];
         let name = field(actor_spec::NAME);
         if name != nil
             && !(self.is_instance_of_well_known(heap, name, well_known_classes::STRING)
@@ -1281,6 +1267,11 @@ impl Interpreter {
 
 /// `Actor class >> privateSpawn: aBehaviourClass spec: anActorSpecOrNil` (ADR-017 E.1): see
 /// `corpus/PRIMITIVES.md`.
+///
+/// The spec is read once, by the caller's authority, before anything is judged
+/// (`primitives::read_arguments`: `AccessSuspended` where a field is lent exclusively). One
+/// that is not completed may change while this runs: the borrower of a slot writes it (§4.23.3).
+/// What was read is what is judged and what the actor gets.
 pub fn prim_spawn(
     interp: &mut Interpreter,
     heap: &mut Heap,
@@ -1310,7 +1301,26 @@ pub fn prim_spawn(
         );
     }
     let spec = call.arg(process, 1);
-    let fields = match interp.actor_spec_fields(heap, process, spec) {
+    let spec = if spec == interp.nil {
+        vec![interp.nil; actor_spec::SLOT_COUNT]
+    } else if interp.is_instance_of_well_known(heap, spec, well_known_classes::ACTOR_SPEC)
+        && heap.len(spec) >= actor_spec::SLOT_COUNT
+    {
+        match crate::primitives::read_arguments(interp, heap, process, spec, actor_spec::SLOT_COUNT)
+        {
+            Ok(spec) => spec,
+            Err(f) => return Ok(crate::primitives::fault(interp, heap, process, call, f)),
+        }
+    } else {
+        return interp.signal_from_primitive(
+            heap,
+            process,
+            call,
+            global_names::INVALID_ARGUMENT,
+            "Actor spawn:with: takes an ActorSpec",
+        );
+    };
+    let fields = match interp.actor_spec_fields(heap, process, &spec) {
         Ok(fields) => fields,
         Err(message) => {
             return interp.signal_from_primitive(
@@ -1325,11 +1335,10 @@ pub fn prim_spawn(
     // The name and the behaviour's arguments become actor state: deeply shareable only (§15.1;
     // the verdicts of `Recipient::Actor` do not depend on the id, which does not exist yet).
     for index in [actor_spec::NAME, actor_spec::ARGUMENTS] {
-        let value = spec_field(interp, heap, spec, index);
         if let Err(violation) = validate(
             heap,
             &interp.authority,
-            value,
+            spec[index],
             Recipient::Actor(ActorId::new(u32::MAX, u32::MAX)),
             Mode::RepeatedSharing,
         )
@@ -1344,6 +1353,24 @@ pub fn prim_spawn(
             );
         }
     }
+    let mark = interp.scratch.len();
+    interp.scratch.extend_from_slice(&spec);
+    let out = spawn_judged(interp, heap, process, call, &fields, mark);
+    interp.scratch.truncate(mark);
+    out
+}
+
+/// The creation of [`prim_spawn`]'s actor from the spec it has judged: `fields`, and the oop fields
+/// in the copy rooted at `interp.scratch[spec..]`, by their index in the spec. The caller takes the
+/// copy off the holder, and what an allocation that fails leaves above it.
+fn spawn_judged(
+    interp: &mut Interpreter,
+    heap: &mut Heap,
+    process: &mut Process,
+    call: &PrimCall,
+    fields: &SpecFields,
+    spec: usize,
+) -> Out {
     let ledger = Arc::clone(&interp.ledger);
     let mark = interp.scratch.len();
     if ledger
@@ -1457,8 +1484,7 @@ pub fn prim_spawn(
     interp.scratch.push(control);
     let selector = interp.actor_symbol(heap, |s| s.new_actor_behaviour);
     interp.scratch.push(selector);
-    let spec = call.arg(process, 1);
-    let arguments = spec_field(interp, heap, spec, actor_spec::ARGUMENTS);
+    let arguments = interp.scratch[spec + actor_spec::ARGUMENTS];
     interp.scratch.push(arguments);
     let spawner = Pid(process.pid);
     let message = {
@@ -1481,9 +1507,8 @@ pub fn prim_spawn(
     interp.scratch.truncate(mark);
     // Read afresh: the allocations above are GC points.
     let class = call.arg(process, 0);
-    let spec = call.arg(process, 1);
-    let name = spec_field(interp, heap, spec, actor_spec::NAME);
-    let reporter = spec_field(interp, heap, spec, actor_spec::REPORTER);
+    let name = interp.scratch[spec + actor_spec::NAME];
+    let reporter = interp.scratch[spec + actor_spec::REPORTER];
     // ADR-037 C.4, G (slice WS-Y3): the record's oops enter the ledger.
     for o in [reference, name, class, reporter, offered] {
         heap.local_escape(o);

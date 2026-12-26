@@ -408,6 +408,9 @@ runtime of milestone M3; WS-A4 built its core.
 
 - **An actor** is a ledger record (the actor table) with a home region in `Domain::Actor`, one
   shareable `ActorReference` object (its identity) and an owner-bound `ActorControl`.
+- **Its specification** is read once, with the creator's authority: another process may write a lent
+  slot of an `ActorSpec` that isn't completed while `actorSpawn` runs. What the primitive judges, and
+  what the actor gets, is the copy rooted in `Interpreter::scratch` (the amendment to E.1).
 - **Turn authority** is an `actor` field of the turn's `AuthorityContext`, admitted by the slow path
   of the barrier.
 - **Messages.** Every accepted message is a child record whose turn process materialises when the

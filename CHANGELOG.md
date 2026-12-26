@@ -971,6 +971,15 @@ Faster are a warning that is resumed in many processes at once (a fifth of the t
 - **What an invocation of a parallel collection in a transaction describes does not depend on how fast it is**
   (ADR-020 J.3; 0.9.3 and before too). An object in a `#projection` field that an earlier invocation has
   borrowed was described as unreadable if that one was still at work. The later one now waits for its turn.
+- **An actor gets what was checked of its `ActorSpec`** (§15.12.1, §15.1; ADR-017's amendment to E.1).
+  `Actor spawn:with:` read the name, the reporter and the arguments again after it had checked them, and it
+  did not ask whether the creator may read them. If a specification had not been completed (`ActorSpec
+  basicNew` and not `ActorSpec build:`) and a child had borrowed its `arguments` slot, the child could put an
+  Array of its creator there in between, and the actor held an object that it must not have. It could not
+  read or change the object: every access was refused with `OwnershipError`. A name could become any object in
+  the same way. The specification is read once now, and while one of its fields is lent exclusively,
+  `spawn:with:` signals `AccessSuspended`: create the actor before you lend the field, or after the join. In
+  0.9.3 and before too.
 
 ### Known limits
 
