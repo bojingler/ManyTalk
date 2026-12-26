@@ -56,7 +56,9 @@ its own list; one that is lent is at most eight deep (ADR-018's amendment to A.2
 where the process of its outer context is another (`Interpreter::admit_foreign`, §6.8.11): refused
 with `OwnershipError` when it lies in the storage of an allocation lease the process has returned or
 its environment holds a mutable cell, with `CannotReturn` when its code contains a `^`; otherwise it
-runs with the evaluating process's authority.
+runs with the evaluating process's authority. What is made of a block — a safe callable, a future or
+task, a fork, a callback — goes through `capture::resolve_plan`, which asks for the returned lease in the
+same way (`Interpreter::in_returned_storage`).
 
 **Regions.** A region is a logical ownership domain, never a root set (ADR-002 amendment):
 

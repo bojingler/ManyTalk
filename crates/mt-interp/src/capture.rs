@@ -47,8 +47,8 @@
 //! (C.3), whose plain load is what the attempt's mode itself does (C.1).
 
 use mt_bytecode::layout::block;
-use mt_core::layout::safe_callable_template;
 use mt_core::layout::{block_closure, capture_manifest_object as cm, context, manifest_entry};
+use mt_core::layout::{safe_callable_template, well_known_classes};
 use mt_core::{Oop, Tag};
 use mt_heap::Heap;
 use mt_process::Process;
@@ -146,6 +146,21 @@ pub enum PlanError {
     /// read the cell under an authority the running process does not have (§6.8.11: "only when
     /// the block has no mutable lexical cell").
     ForeignCell(Oop),
+    /// The block lies in the fresh storage of an allocation lease that the running process has
+    /// returned (§4.21.9): a settled descendant's, which the process may no longer evaluate either.
+    ReturnedStorage,
+}
+
+impl PlanError {
+    /// The well-known class of the signal: `OwnershipError` for a block that the process may not read
+    /// any more, as its evaluation signals; `InvalidCapture` for all that is wrong with the block or its
+    /// plan.
+    pub fn signals(self) -> usize {
+        match self {
+            PlanError::ReturnedStorage => well_known_classes::OWNERSHIP_ERROR,
+            _ => well_known_classes::INVALID_CAPTURE,
+        }
+    }
 }
 
 /// Why a template could not be built.
@@ -268,6 +283,10 @@ pub fn plan_failure_text(heap: &Heap, site: CaptureSite, error: PlanError) -> St
             "{prefix}: another process created the block, and it captures the var cell {}, which \
              only that process may read",
             symbol_text(heap, name)
+        ),
+        PlanError::ReturnedStorage => format!(
+            "{prefix}: it lies in the fresh storage of an allocation lease this process has returned \
+             (§4.21.9)"
         ),
     }
 }
@@ -402,7 +421,8 @@ fn names_of(interp: &Interpreter, heap: &Heap, plan: Oop) -> Result<Option<Vec<O
 /// every mutable cell of the manifest must be named ([`PlanError::MutableWithoutPolicy`],
 /// F-34.3-036), every plan name must resolve to exactly one binding
 /// ([`PlanError::UnknownName`], [`PlanError::Conflicting`]), and a block with a mutable cell must be
-/// `process`'s own ([`PlanError::ForeignCell`]); unused source receivers and locals
+/// `process`'s own ([`PlanError::ForeignCell`]) and no block may lie in the storage of a lease that
+/// `process` has returned ([`PlanError::ReturnedStorage`]); unused source receivers and locals
 /// are not in the manifest and are therefore never imported (F-34.3-035). `Err(VmError)` is a
 /// broken layout; `Ok(Err(_))` a plan the corpus rejects with `InvalidCapture`.
 ///
@@ -424,6 +444,17 @@ pub fn resolve_plan(
     // takes a closure over the runtime's code and context alone.
     if !interp.is_runtime_closure(heap, closure) {
         return Ok(Err(PlanError::NotARuntimeBlock));
+    }
+    // §6.8.11: a block that another process created is found in storage, and the storage decides
+    // (§4.21.9) before anything is read of it.
+    let foreign = {
+        let outer = rt_slot(heap, closure, block_closure::OUTER_CONTEXT)?;
+        !process.object.is_null()
+            && !is_nil(interp, outer)
+            && rt_slot(heap, outer, context::PROCESS)? != process.object
+    };
+    if foreign && interp.in_returned_storage(heap, process, closure) {
+        return Ok(Err(PlanError::ReturnedStorage));
     }
     let cb = rt_slot(heap, closure, block_closure::COMPILED_BLOCK)?;
     let mut has_nlr = rt_slot(heap, cb, block::CONTAINS_NLR)? == interp.true_object;
@@ -501,13 +532,8 @@ pub fn resolve_plan(
         }
     }
     // §6.8.11: the cells of a block found in storage stay its creator's.
-    if let Some(&(name, ..)) = mutable.first()
-        && !process.object.is_null()
-    {
-        let outer = rt_slot(heap, closure, block_closure::OUTER_CONTEXT)?;
-        if !is_nil(interp, outer) && rt_slot(heap, outer, context::PROCESS)? != process.object {
-            return Ok(Err(PlanError::ForeignCell(name)));
-        }
+    if foreign && let Some(&(name, ..)) = mutable.first() {
+        return Ok(Err(PlanError::ForeignCell(name)));
     }
     for &name in &plan_names {
         let matches = immutable

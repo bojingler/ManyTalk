@@ -908,7 +908,7 @@ fn fork_blocks(
                     heap,
                     process,
                     call,
-                    w::INVALID_CAPTURE,
+                    error.signals(),
                     &text,
                 );
             }
@@ -3192,7 +3192,7 @@ fn judge_operation(
     .map_err(Err)?
     .map_err(|error| {
         let text = capture::plan_failure_text(heap, CaptureSite::Callback, error);
-        interp.signal_well_known_from_primitive(heap, process, call, w::INVALID_CAPTURE, &text)
+        interp.signal_well_known_from_primitive(heap, process, call, error.signals(), &text)
     })?;
     let closure = call.arg(process, 0);
     requests.refresh(interp, roots);

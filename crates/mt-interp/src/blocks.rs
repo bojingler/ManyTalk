@@ -615,13 +615,7 @@ impl Interpreter {
         if rt_slot(heap, outer, context::PROCESS)? == process.object {
             return Ok(());
         }
-        // The leases first: a process that holds and held none takes no lock.
-        if !process.authority.leases.is_empty()
-            && self
-                .authority
-                .read()
-                .in_returned_lease(&process.authority, heap.tag(closure))
-        {
+        if self.in_returned_storage(heap, process, closure) {
             return Err(VmError::ReturnedStorage);
         }
         let manifest = rt_slot(heap, cb, block::MANIFEST)?;
@@ -633,6 +627,18 @@ impl Interpreter {
             return Err(VmError::ForeignReturn);
         }
         Ok(())
+    }
+
+    /// Whether `closure`, a block that another process than `process` created, lies in the fresh
+    /// storage of an allocation lease that `process` has returned (§4.21.9). It evaluates such a block
+    /// no more, and makes nothing of it (`capture::resolve_plan`). A process that holds and held no
+    /// lease takes no lock.
+    pub(crate) fn in_returned_storage(&self, heap: &Heap, process: &Process, closure: Oop) -> bool {
+        !process.authority.leases.is_empty()
+            && self
+                .authority
+                .read()
+                .in_returned_lease(&process.authority, heap.tag(closure))
     }
 
     /// Whether the capture manifest `manifest`, at nesting depth `depth` below the activated

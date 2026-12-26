@@ -5546,3 +5546,17 @@ objects always did (§4.13.5 says nothing of it), and cannot be registered in an
 **Tests.** `ConformanceBuiltPartsTest`; `mt-authority`'s
 `what_a_lease_allocated_is_a_direct_member_of_its_destination`; `mt-conformance`'s
 `a_registration_waits_for_an_allocation_lease_of_another_transaction`.
+
+## Amendment (A9.1: what is made of another process's block, 2026-12-26)
+
+`admit_foreign` refuses the evaluation of a settled descendant's block in the storage of a lease that the
+process has returned (§4.21.9; the amendment on another process's block). The constructions did not ask:
+`block value` was `OwnershipError`, and `block asSafeCallable value`, `block future value` or a fork of the
+block answered. They all read the block's code and captures in `capture::resolve_plan`, which asks the
+same question now (`Interpreter::in_returned_storage`), before anything else of the block is read. It
+answers `PlanError::ReturnedStorage`, the one refusal of a plan that is no `InvalidCapture`:
+`PlanError::signals` names `OwnershipError`, as the evaluation signals. A safe callable that was made
+before the return is an object of its maker and stays usable. A block without an outer context captures
+nothing and is admitted, by its evaluation too.
+
+**Test.** `ConformanceForeignBlockTest >> testNothingIsMadeOfABlockInAReturnedLeasesStorage`.

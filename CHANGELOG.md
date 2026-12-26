@@ -554,6 +554,12 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
 
 ### Fixed
 
+- **Nothing is made of a block in the storage of a returned lease** (§4.21.9, §6.8.11; ADR-018's
+  amendment). A child that has returned an explicit allocation lease may no longer reach what its own
+  settled children left there: `block value` signals `OwnershipError`. `block asSafeCallable`,
+  `block future`, `Task execute: block`, `scope fork: block` and a parallel collection with that block
+  still took it. They signal `OwnershipError` too. Make the safe callable before `lease return`; it stays
+  usable.
 - **An object that a child is still working on can no longer be lent to a second child** (§4.21.5; ADR-018
   C.8). A child may store an Array that it has allocated into a slot that it borrows, return the borrow and
   run on. The owner of the region then has the reference. It could register a range of the Array and lend
