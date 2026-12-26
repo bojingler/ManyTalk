@@ -67,11 +67,12 @@ SharedStorageControl >> printOn: aStream [
 SharedStorageControl >> footprint [
 	"A fresh FootprintDescriptor of kind #sharedStorage covering every cell (spec §4.14.1,
 	§4.15.2; ADR-018 B.5), for the principal only (OwnershipError): only the manager may lend it.
-	Its target is a read-only SharedReference to the storage, its region nil; like every
-	descriptor it grants nothing. While a read-only borrow of it lives, every write through any
-	SharedReference fails with OwnershipError and reads proceed; while an exclusive one lives,
-	only its holder reaches the cells — the manager included, every other access fails with
-	OwnershipError — and its return leaves every cell at a higher version."
+	Its region is nil, and its target a read-only SharedReference to the storage for me and for whoever
+	has it lent; like every descriptor it grants nothing, so what others are to read with is readOnly.
+	While a read-only borrow of it lives, every write through any SharedReference fails with
+	OwnershipError and reads proceed; while an exclusive one lives, only its holder reaches the cells —
+	the manager included, every other access fails with OwnershipError — and its return leaves every
+	cell at a higher version."
 	<primitive: #sharedStorageFootprint>
 	^ OwnershipError signal: 'only the manager of a shared storage may lend it'
 ]

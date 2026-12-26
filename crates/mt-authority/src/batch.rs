@@ -686,7 +686,7 @@ mod tests {
         let batch = open(&mut t, 2);
         let sub = batch.take(Pid(7), region, root, false).unwrap();
         assert_eq!(t.end_default_shared(Pid(7), Some(sub)), Some(true));
-        assert_eq!(t.retire(&[region]), 1);
+        assert_eq!(t.retire(&[region], &mut Vec::new()), 1);
         assert_eq!(
             t.retired_tag_kind(sub.tag()),
             Some(crate::RetiredKind::Actor)

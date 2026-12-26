@@ -374,11 +374,12 @@ fn registration(w: &mut World) {
             "unionFailed",
         ),
     );
-    for (i, name) in ["kind", "region", "target", "first", "length", "parts"]
-        .iter()
-        .enumerate()
-    {
-        w.install(f, false, &ivar(f, name, i as u16));
+    for (i, name) in [(0, "kind"), (1, "region"), (3, "first"), (4, "length")] {
+        w.install(f, false, &ivar(f, name, i));
+    }
+    // The corpus's `parts` answers a union's Array by itself, a subregion's members so.
+    for (name, primitive) in [("target", "footprintTarget"), ("parts", "footprintMembers")] {
+        w.install(f, false, &fails(f, name, &[], primitive, "notTold"));
     }
     w.install(
         f,

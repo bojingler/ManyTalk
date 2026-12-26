@@ -8,6 +8,7 @@ use common::*;
 use mt_bytecode::Literal;
 use mt_bytecode::SpecialSelector as S;
 use mt_core::Oop;
+use mt_core::layout::footprint_descriptor_object as fd;
 use mt_interp::Step;
 use mt_values::Values;
 
@@ -482,7 +483,7 @@ fn footprint_registration_follows_the_conformance_oracle() {
         let d = w.heap.slot(footprints, i);
         assert!(w.is_symbol(w.heap.slot(d, 0), "range"));
         assert_eq!(w.class_name(w.heap.slot(d, 1)), "RegionDescriptor");
-        assert_eq!(w.class_name(w.heap.slot(d, 2)), "Array");
+        assert_eq!(w.class_name(w.heap.slot(d, fd::COVERED)), "Array");
     }
 }
 

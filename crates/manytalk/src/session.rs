@@ -2283,6 +2283,7 @@ impl Session {
         // ADR-031 I.1 (measuring build `gc-log`; slice WS-P8.0d): recorded as the runner's.
         #[cfg(feature = "gc-log")]
         let _label = mt_heap::gc_log::Label::set("runner");
+        self.interp.retire_before_collection();
         let mut roots: [&mut dyn Roots; 1] = [&mut self.interp];
         self.heap.collect(&mut roots);
     }

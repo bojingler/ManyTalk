@@ -156,9 +156,9 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
   - **A description cannot be answered.** `answer:`, `answer:with:`, `answer:withArguments:` and
     `decline`, sent to one, signal `TransactionBoundaryError` for the offer of a transaction, else
     `OfferStateError`. A waiting child's offer is answered through the next entry.
-  - **Known limit.** The specification lets a summary keep every footprint descriptor. ManyTalk keeps that
-    of a whole region. The descriptor of a range or a subregion holds the object it covers, and that of a
-    shared storage a reference to it, so these are left out like any object of a process (ADR-041 H.2).
+  - A footprint's descriptor is kept, of whatever kind. Its holder can ask it for its kind, its first slot
+    and its length, and not for the object. **Known limit:** the descriptor of a shared storage's footprint
+    keeps the storage in memory until its manager has ended (ADR-018's amendment on what a descriptor holds).
 - **A child asks the process that created it, instead of failing: supervised children**
   (§19.12.8 to §19.12.12; ADR-041 G, I, J). Write `futureSupervised`, `Task executeSupervised:`,
   `scope forkSupervised:` or `parallelCollectSupervised:`, or give any other form `under: CapturePlan
@@ -229,6 +229,31 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
 
 ### Changed
 
+- **The descriptor of a footprint grants nothing, and crosses every boundary** (§4.11.2, §7.5, §19.12.3;
+  ADR-018's amendment on what a descriptor holds). The descriptors of ranges, subregions and unions can be
+  captured by a child, answered by a future and stored in shared storage; they were a `BoundaryViolation`.
+  A child lends on the union that it was lent as it is. `target` and `parts` answer the owner, the manager,
+  and whoever has a live loan of the footprint. For everybody else they are an `OwnershipError`. **Two kinds of
+  programs change:**
+
+  - Whoever had the footprint of a whole `SharedStorage` could read the storage by its `target`. Pass a
+    reference instead:
+
+    ```smalltalk
+    reader := control readOnly.
+    [ reader at: 1 ] future value.          "until now: [ footprint target at: 1 ] future value"
+    ```
+
+  - Whoever had the footprint of a range in a `SharedRegion` got the object by its `target`, and with it every
+    slot. Pass the object itself, which may cross:
+
+    ```smalltalk
+    [ table at: 1 ] future value.           "until now: [ range target at: 1 ] future value"
+    ```
+
+  When a registration has ended, by `unregister:`, by a `basicResize:` that cuts the range, or with its
+  owner, `target` and the members of a subregion are nil, and whoever still has the descriptor keeps nothing
+  alive by it. Reflection no longer finds them in the instance variables of that name.
 - **What is lent beside a range no longer keeps it from being registered** (§4.13.3; ADR-018's
   amendment). A range of an object is `BorrowConflict` when a live borrow covers one of its own slots,
   and only then; a loan of another range of the object refused it before. The borrow is now the reason

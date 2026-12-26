@@ -56,13 +56,17 @@ compares the two. Unions nest as deep as a program makes them, so a walk over on
 its own list; one that is lent is at most eight deep (ADR-018's amendment to A.2, B.3 and G.3).
 
 **Registered ranges.** A range is registered by whoever has structural authority over its storage:
-the owner of the region, the manager of a shared region, or the manager of a shared storage, for whose
-slots the storage's control registers them (§4.14.1; ADR-018's amendment on the ranges of a shared
-storage). It is refused while a live allocation lease covers the object, or a live borrow one of the
-range's own slots; what is lent beside them is no obstacle (§4.13.3). A manager is a process or, for what a turn has made, the actor in all its turns
-(§4.14.4). A shared storage belongs to no region that could retire, so the records of its footprints go
-when its manager has ended. No registration lives on in an image, and a restored session never issues the
-number of a saved footprint again.
+the owner of the region, the manager of a shared region, or the manager of a shared storage, for
+whose slots the storage's control registers them (§4.14.1; ADR-018's amendment on the ranges of a
+shared storage). It is refused while a live allocation lease covers the object, or a live borrow one
+of the range's own slots; what is lent beside them is no obstacle (§4.13.3). A manager is a process
+or, for what a turn has made, the actor in all its turns (§4.14.4). The descriptor of a registration
+names what it covers in a slot that no program reads and no boundary asks for, so it crosses
+everywhere, and `target` and `parts` answer from it only whoever may reach the footprint. The
+registration's end empties the slot, so a kept descriptor holds nothing (ADR-018's amendment on what
+a descriptor holds). A shared storage belongs to no region that could retire, so the records of its
+footprints go when its manager has ended. No registration lives on in an image, and a restored
+session never issues the number of a saved footprint again.
 
 **Another process's block.** A block reached through storage is checked at its activation, and only
 where the process of its outer context is another (`Interpreter::admit_foreign`, §6.8.11): refused

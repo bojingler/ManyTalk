@@ -113,7 +113,7 @@ pub mod footprint_descriptor_object {
     /// Indexed slot 1: the packed `LeaseIdx` of a temporary footprint's issuing lease, or `nil`.
     pub const PLACEHOLDER_LEASE: usize = super::layout::footprint_descriptor_object::LEASE;
     /// Indexed slot 2, which reflection does not show: the shared storage's object, or `nil`.
-    pub const PLACEHOLDER_STORAGE: usize = super::layout::footprint_descriptor_object::STORAGE;
+    pub const PLACEHOLDER_COVERED: usize = super::layout::footprint_descriptor_object::COVERED;
     /// Number of slots the runtime gives a descriptor.
     pub const PLACEHOLDER_SLOT_COUNT: usize =
         super::layout::footprint_descriptor_object::SLOT_COUNT;

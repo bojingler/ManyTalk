@@ -379,10 +379,10 @@ exact class.
 | Met in a field | In the summary |
 |---|---|
 | Scalars, texts, bytes; completed values, walked | Included |
-| A process identity; a descriptor of a region, of a whole region's footprint or of a transfer unit; a class | Included, if it exists outside the scope being left |
+| A process identity; a descriptor of a region, of a registered footprint of any kind or of a transfer unit; a class | Included, if it exists outside the scope being left |
 | A shared reference, an actor reference, a future, a task, a safe callable, a cancellation capability, a transfer receiver; every owner-bound or process-owned object | Not admissible |
 | A borrow request, an allocation request, a value that holds one, such as a `CapturePlan` with requests; a transfer-result descriptor | Not admissible: the text includes no other object of §4.11.2. Such an object describes an operation somebody intended (§4.18.2) |
-| The descriptor of a range, of a subregion or of a shared storage's footprint | Not admissible in this version, see below |
+| The descriptor of a temporary footprint | Not admissible, see below |
 
 The engine walks a read-only object as it walks a value: what the object holds decides. So a
 transfer unit's descriptor, which holds its region's descriptor and a number, is included. So is a
@@ -392,15 +392,11 @@ A request is known by its class. It may hold no reference at all, as `Allocation
 or be made in the scope that ends, so the engine asks before anything else. It also looks into values
 without references, which pass everywhere else unseen (ADR-016 §2), at each part once.
 
-> **Known limit: some footprint descriptors stay behind.** §19.12.3 includes a footprint descriptor
-> whatever it covers, since it "identifies storage and grants nothing" (§4.11.2, §7.5). In ManyTalk
-> the descriptor of a range holds the indexed object (`TARGET`), that of a subregion its members
-> (`PARTS`), and that of a shared storage's footprint a read-only shared reference. The first two
-> hold objects of a process, the third a capability to read. Such a descriptor crosses no boundary
-> today (ADR-018, "Implementation notes (WS-D4, round 2)", F-34.3-021), and a summary treats it as
-> it treats any object that is not admissible: the schema's alternative, or the fallback. Nothing
-> crosses. To meet the text the descriptor has to name what it covers without holding it, which
-> changes its layout.
+The descriptor of a range, of a subregion, of a union and of a shared storage's footprint is included like
+any other, `==` to the original. It names what it covers in a slot that no recipient reads (ADR-018's
+amendment on what a footprint's descriptor holds). Until that amendment it held the objects or a
+reference in its named slots, and a summary left it out. A temporary footprint stays behind: its descriptor
+is bound to its lease (§4.23.6) and still holds the object.
 
 For a field that is not admissible the schema decides:
 

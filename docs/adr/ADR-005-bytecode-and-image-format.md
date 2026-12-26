@@ -886,7 +886,7 @@ another branch's. Slots are appended, and none moves:
 
 | Object | New slots |
 |---|---|
-| `footprint_descriptor_object` | `STORAGE` (8), the shared storage of a footprint of one, which reflection does not show; 9 slots |
+| `footprint_descriptor_object` | `COVERED` (8), what a registered footprint covers, which reflection does not show; 9 slots. `TARGET` (2) is a temporary footprint's alone now, and `PARTS` (5) a union's |
 | `shared_storage_control` | `FOOTPRINTS` (2) and `FOOTPRINT_COUNT` (3), its registrations; 4 slots |
 | `session_marks` | `FOOTPRINT_COUNT` (3), the footprints issued; 4 slots |
 

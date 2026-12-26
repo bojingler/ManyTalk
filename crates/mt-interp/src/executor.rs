@@ -545,6 +545,7 @@ impl<'vm> Executor<'vm> {
         }
         let sched = Arc::clone(&self.sched);
         let interp: &mut Interpreter = self.interp;
+        interp.retire_before_collection();
         let mut roots: [&mut dyn Roots; 1] = [interp];
         // A wake queued, a sleep's deadline passed or a worker turned busy during the stop: a
         // process waited (read inside the round).

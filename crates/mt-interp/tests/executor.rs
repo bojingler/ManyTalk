@@ -14,6 +14,7 @@ use mt_boot::{
     BootOptions, ValuesCompleter, build_image_bytes, compile_doit_into_image, open_image_bytes,
     plan_corpus,
 };
+use mt_core::layout::footprint_descriptor_object as fd;
 use mt_core::layout::{special_objects, symbol_table, well_known_classes};
 use mt_core::{ActorId, Oop, Pid, ServiceId};
 use mt_heap::symbols::SymbolCounts;
@@ -1895,9 +1896,7 @@ fn the_footprints_of_a_storage_retire_with_its_manager() {
 /// invalid, whatever is registered under its number; marks without the number of footprints restore.
 #[test]
 fn what_an_image_of_layout_14_holds_is_read() {
-    use mt_core::layout::{
-        footprint_descriptor_object as fd, session_marks, shared_storage_control as sc,
-    };
+    use mt_core::layout::{session_marks, shared_storage_control as sc};
     let mut s = Session::open(1, None);
     let small = |n: i64| Oop::small_integer(n).unwrap();
     // Nothing here collects: the heap is far from full.
@@ -1945,7 +1944,7 @@ fn what_an_image_of_layout_14_holds_is_read() {
         panic!("registered")
     };
     let asks = "self isValid ifTrue: [ 1 ] ifFalse: [ 0 ]";
-    let fields: Vec<Oop> = (0..fd::STORAGE).map(|i| s.heap.slot(valid, i)).collect();
+    let fields: Vec<Oop> = (0..fd::COVERED).map(|i| s.heap.slot(valid, i)).collect();
     let old = object(&mut s, "FootprintDescriptor", mt_core::Tag::VALUE, &fields);
     s.interp.pinned().push(valid);
     assert_eq!(send(&mut s, old, asks), 0);
@@ -2712,12 +2711,12 @@ fn plans_are_resolved_by_assignment_and_sequential_lending_reuses_one_record() {
     let write = s.compile("self at: 1 put: 5. self at: 1");
     let mut granted: Vec<mt_core::LeaseIdx> = Vec::new();
     for turn in 0..2u32 {
-        // y, from fb's descriptor (its parts), from the sequential request of the third plan.
+        // y, from fb's descriptor (its members), from the sequential request of the third plan.
         let y = {
             let plan = temps_of_class(&s, owner_pid, "CapturePlan")[2];
             let request = slot_of(&s, slot_of(&s, plan, 1), 1);
             let fb = slot_of(&s, request, 1);
-            slot_of(&s, slot_of(&s, fb, 5), 0)
+            slot_of(&s, slot_of(&s, fb, fd::COVERED), 0)
         };
         let mut holder = s.interp.spawn(&mut s.heap, y, write, &[]).unwrap();
         let pid = Pid(holder.pid);
@@ -3123,7 +3122,7 @@ fn lent_across_workers(stress: Option<u32>) {
     s.interp.pinned().push(work);
     let mut pids = Vec::new();
     for i in 0..HOLDERS {
-        let array = slot_of(&s, slot_of(&s, descriptor(&s, i), 5), 0);
+        let array = slot_of(&s, slot_of(&s, descriptor(&s, i), fd::COVERED), 0);
         let work = *s.interp.pinned().last().unwrap();
         let holder = s.interp.spawn(&mut s.heap, array, work, &[]).unwrap();
         pids.push(Pid(holder.pid));

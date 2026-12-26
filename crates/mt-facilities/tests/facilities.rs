@@ -1025,22 +1025,20 @@ fn children_create_their_regions_lazily_from_a_credit_and_retire_with_them() {
         0,
         "every unspent credit handed back"
     );
-    // Children that allocate: one region each, from their credits.
+    // Children that allocate: one region each, from their credits. No collection comes between, which
+    // would make a batch due, so all of them are there afterwards.
+    s.interp.retire_settled(true);
+    let children = "| fs | fs := (1 to: 30) collect: [ :i | [ (Array new: 2) size + i ] future ]. fs inject: 0 into: [ :a :f | a + f value ]";
     let from = s.interp.authority.next_tag();
-    s.heap.set_gc_stress(true);
-    assert_eq!(
-        s.int("| fs | fs := (1 to: 30) collect: [ :i | [ (Array new: 2) size + i ] future ]. fs inject: 0 into: [ :a :f | a + f value ]"),
-        525
-    );
-    s.heap.set_gc_stress(false);
+    assert_eq!(s.int(children), 525);
     let tags = issued_since(&s, from);
     assert_eq!(tags.len(), 31, "the host's region and one per child");
     assert_eq!(s.interp.authority.region_count(), regions + 2 + 30);
     assert_eq!(s.interp.authority.tag_budget().credits, 0);
     assert_eq!(
         s.sched.forgotten_count(),
-        70,
-        "the 70 children were forgotten"
+        30,
+        "the 30 children were forgotten"
     );
     // The batch a host's `forget` would run: the forgotten children's regions retire.
     assert_eq!(s.interp.retire_settled(true), 30);
@@ -1064,6 +1062,15 @@ fn children_create_their_regions_lazily_from_a_credit_and_retire_with_them() {
     );
     assert_eq!(s.interp.retire_settled(true), 0, "nothing pending");
     assert_eq!(s.interp.retire_settled(false), 0);
+    // The same under stress, where every collection makes a batch due: a few regions, far fewer than
+    // a batch takes otherwise, retire without anybody asking for it.
+    s.heap.set_gc_stress(true);
+    assert_eq!(s.int(children), 525);
+    s.heap.set_gc_stress(false);
+    assert!(s.interp.authority.region_count() < regions + 3 + 30);
+    s.interp.retire_settled(true);
+    assert_eq!(s.interp.authority.region_count(), regions + 3);
+    assert_eq!(s.interp.authority.tag_budget().credits, 0);
 }
 
 #[test]

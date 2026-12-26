@@ -80,6 +80,8 @@ pub use ownership::{
     footprint_release, lease_return, lease_state, lease_temporary_footprints, leases_snapshot,
     region_grants, region_whole_footprint, shared_storage_footprint,
 };
+/// What the end of a registration's owner takes from its descriptor (`crate::retirement`).
+pub(crate) use ownership::{release_all_covered, release_covered_of};
 /// The shared-region primitives of transactions' milestone (ADR-019 J, O), implemented beside
 /// the ownership primitives and registered by `mt-facilities`: declared by slice M5.0, filled by
 /// WS-A9.4 (§4.14.5: creation with its manager, the manager's control).
@@ -1206,6 +1208,16 @@ pub static PRIMITIVES: &[PrimitiveEntry] = &[
         "footprintIsValid",
         E::ManagedReadWrite,
         ownership::footprint_is_valid,
+    ),
+    entry(
+        "footprintTarget",
+        E::ManagedReadWrite,
+        ownership::footprint_target,
+    ),
+    entry(
+        "footprintMembers",
+        E::ManagedReadWrite,
+        ownership::footprint_members,
     ),
     // A registration record (ADR-019 H.2).
     entry_tx(
@@ -2583,6 +2595,7 @@ mod tests {
         // `deliveryMarker` (§19.12.9, ADR-041 J.2); `exceptionIsResumable`, which knows a reconstruction
         // (§18.3, ADR-040 G); `numberAsFloat`, the nearest Float of a Fraction or a ScaledDecimal;
         // `behaviorFieldConstraintsOf`, the constraints of a value class's fields (§1.9.2);
+        // `footprintTarget` and `footprintMembers`, what a footprint's descriptor tells to whom (§4.11.2);
         // without `identityEqual` and `identityHash`, operations of the runtime (§1.7.4).
         assert_eq!(
             PRIMITIVES.len(),
@@ -2621,6 +2634,7 @@ mod tests {
                 + 1
                 + 1
                 + 1
+                + 2
         );
         assert_eq!(primitive_table().len(), PRIMITIVES.len());
         let registry = PrimitiveRegistry::default();

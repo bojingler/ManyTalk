@@ -655,8 +655,7 @@ ConformanceRestartOfferTest >> testASummaryKeepsDescriptorsAndClasses [
 	<conforms: 'F-34.3-706'>
 	"§19.12.3, §4.11.2: the region's descriptor, the footprint and the class are the originals; the
 	control capability and the lease are left out. With the footprint another process borrows nothing,
-	while the region lives. The footprint is that of a whole region, whose descriptor names the region
-	and holds nothing in it; the next test has the others."
+	while the region lives. The footprint is that of a whole region; the next test has the others."
 	| cell summary lent footprint |
 	cell := SharedStorage size: 5 initial: nil.
 	lent := OwnedRegion create.
@@ -674,28 +673,69 @@ ConformanceRestartOfferTest >> testASummaryKeepsDescriptorsAndClasses [
 ]
 
 { #category : #'tests - the summary' }
-ConformanceRestartOfferTest >> testTheDescriptorsThatHoldAnObject [
-	"A transfer unit's descriptor names the unit and is kept. This version's descriptor of a range holds
-	the object whose elements it covers, and that of shared storage a reference to the storage: neither
-	is kept (ADR-041 H.2). Here the schema has no alternative, so the summary has no field."
+ConformanceRestartOfferTest >> testASummaryKeepsTheDescriptorsOfWhatIsRegistered [
+	"§19.12.3: a transfer unit's descriptor, that of a range and that of a shared storage's footprint
+	identify storage and grant nothing. The summary has each, == to the original, and nothing in it
+	is the object whose elements the range covers."
 	| region held range unit storage |
 	region := OwnedRegion create.
 	held := region allocateDuring: [ Array with: #secret with: #other ].
 	range := region control registerRangeOf: held from: 1 length: 1.
 	unit := TransferUnit define: OwnedRegion create.
 	storage := (SharedStorage managedSize: 1 initial: #secret) footprint.
-	{ unit -> true. range -> false. storage -> false } do: [ :expected | | failure offer |
+	{ unit. range. storage. FootprintDescriptor unionOf: { range } } do: [ :descriptor | | failure offer |
 		failure := self
 			failureOf: (self class offering: [
-				((ConformanceOfferedFailure ledger: nil) region: nil footprint: expected key type: nil) signal ])
+				((ConformanceOfferedFailure ledger: nil) region: nil footprint: descriptor type: nil) signal ])
 			in: #transaction.
 		offer := failure lapsedOffer.
 		self assert: (offer includes: #use).
-		self assert: expected value equals: (offer summary fieldAt: #footprint ifAbsent: [ nil ]) == expected key.
-		self assert: expected value equals: offer summary isFallback not.
-		self assert: expected value equals: (self class has: offer with: [ :each | each == expected key ]).
+		self assert: (offer summary fieldAt: #footprint ifAbsent: [ nil ]) == descriptor.
+		self deny: offer summary isFallback.
+		self assert: (self class has: offer with: [ :each | each == descriptor ]).
 		self deny: (self class has: offer with: [ :each | each == held ]) ].
 	unit unseal
+]
+
+{ #category : #'tests - the summary' }
+ConformanceRestartOfferTest class >> failOverARangeNoting: aStorage [
+	"Register a range of an Array that holds a new mark, fail in a transaction with its descriptor, and put
+	the lapsed offer and the mark into the first two cells of aStorage."
+	| region mark range |
+	region := OwnedRegion create.
+	mark := SharedRegion create allocateDuring: [ Array new: 1 ].
+	range := region control registerRangeOf: (region allocateDuring: [ Array with: mark ]) from: 1 length: 1.
+	[ Transaction atomic: (self offering: [
+		((ConformanceOfferedFailure ledger: nil) region: nil footprint: range type: nil) signal ]) ]
+		on: ConformanceOfferedFailure
+		do: [ :e | aStorage at: 1 put: e lapsedOffer. e return: nil ].
+	aStorage at: 2 put: mark
+]
+
+{ #category : #'tests - the summary' }
+ConformanceRestartOfferTest >> weakMarkIn: aStorage [
+	"The mark in the second cell of aStorage, held weakly, and there no more."
+	| weak |
+	weak := WeakArray with: (aStorage at: 2).
+	aStorage at: 2 put: nil.
+	^ weak
+]
+
+{ #category : #'tests - the summary' }
+ConformanceRestartOfferTest >> testAKeptSummaryHoldsNothingOfAnEndedOwner [
+	"§19.12.3, §4.12.4: a summary retains no hidden reference to what it does not carry. The process whose
+	transaction failed has ended, and the offer is kept. The descriptor in its summary still says what it
+	is, and a collection takes the storage that it described."
+	| cells weak descriptor |
+	cells := SharedStorage size: 2 initial: nil.
+	(Task execute: [ ConformanceRestartOfferTest failOverARangeNoting: cells ]) awaitOutcome.
+	weak := self weakMarkIn: cells.
+	descriptor := (cells at: 1) summary fieldAt: #footprint ifAbsent: [ nil ].
+	self assert: { #range. 1. 1 } equals: { descriptor kind. descriptor first. descriptor length }.
+	(1 to: 20) do: [ :i |
+		weak first isNil ifFalse: [ RuntimeDiagnostics collectGarbage. Processor yield ] ].
+	self assert: weak first isNil.
+	self assert: descriptor target isNil
 ]
 
 { #category : #'tests - the summary' }

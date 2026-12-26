@@ -44,7 +44,7 @@ use mt_core::{
     AllocationClass, Branch, ClassIndex, FaultOperation, InjectionPoint, LeaseIdx, NoAllocZone,
     Oop, Pid, Tag,
 };
-use mt_heap::{AllocRequest, Heap};
+use mt_heap::{AllocRequest, Heap, SharedHeap};
 use mt_ledger::{GrantClass, Holder, Issuer, LeaseInit, Reservation, ReturnStep};
 use mt_process::{FaultCompletion, FrameKind, Marker, NativeKind, Process, WaitReason};
 
@@ -789,7 +789,18 @@ fn descriptor_footprint(
     u32::try_from(id).ok().map(FootprintId)
 }
 
-/// `(target, first, length)` of a range descriptor (1-based `first`).
+/// The object whose slots `descriptor` describes, a range: a temporary footprint's in its named slot, a
+/// registration's as long as it stands ([`covered`]).
+fn range_target(heap: &Heap, descriptor: Oop) -> Option<Oop> {
+    let target = rt_slot(heap, descriptor, fd::PLACEHOLDER_TARGET).ok()?;
+    if target != heap.nil() {
+        return Some(target);
+    }
+    covered(heap, descriptor)
+}
+
+/// `(target, first, length)` of a range descriptor (1-based `first`); `None` once what it covered is
+/// gone from it.
 fn range_of(heap: &Heap, descriptor: Oop) -> Result<Option<(Oop, i64, i64)>, VmError> {
     let (Some(first), Some(length)) = (
         rt_slot(heap, descriptor, fd::PLACEHOLDER_FIRST)?.small_integer_value(),
@@ -797,11 +808,36 @@ fn range_of(heap: &Heap, descriptor: Oop) -> Result<Option<(Oop, i64, i64)>, VmE
     ) else {
         return Ok(None);
     };
-    Ok(Some((
-        rt_slot(heap, descriptor, fd::PLACEHOLDER_TARGET)?,
-        first,
-        length,
-    )))
+    Ok(range_target(heap, descriptor).map(|target| (target, first, length)))
+}
+
+/// Takes from the descriptor of a registration that has ended what it covered: whoever keeps it holds
+/// nothing by it (§4.12.4, §19.12.3). Runtime bookkeeping, outside every attempt: the registrations end
+/// where a transaction can't be (`unregister:`, `basicResize:`), or with their owner.
+fn release_covered(heap: &SharedHeap, descriptor: Oop) {
+    heap.set_slot(descriptor, fd::PLACEHOLDER_COVERED, heap.nil());
+}
+
+/// The same for the descriptor of a footprint of a shared storage that one of `managers` managed.
+pub(crate) fn release_covered_of(heap: &SharedHeap, descriptor: Oop, managers: &[Domain]) {
+    use mt_core::layout::shared_storage_object as so;
+    let storage = heap.slot(descriptor, fd::PLACEHOLDER_COVERED);
+    if storage != heap.nil()
+        && (heap.slot(storage, so::MANAGER).small_integer_value())
+            .and_then(Domain::from_manager_payload)
+            .is_some_and(|manager| managers.contains(&manager))
+    {
+        release_covered(heap, descriptor);
+    }
+}
+
+/// The same for every registration in the list of `control`, the control of a region.
+pub(crate) fn release_all_covered(heap: &SharedHeap, control: Oop) {
+    let list = heap.slot(control, rc::PLACEHOLDER_FOOTPRINTS);
+    let count = heap.slot(control, rc::PLACEHOLDER_FOOTPRINT_COUNT);
+    for i in 0..count.small_integer_value().unwrap_or(0) as usize {
+        release_covered(heap, heap.slot(list, i));
+    }
 }
 
 /// Whether two ranges of one object have a common slot (§4.13.4). A zero-length range has none,
@@ -888,11 +924,11 @@ fn overlaps_registration(
 struct Spec {
     kind: &'static [u8],
     control: Oop,
-    target: Oop,
-    /// The storage object of a shared storage's footprint or of a union of such, null for any other.
-    storage: Oop,
+    /// What it covers: a range's object, a subregion's Array of members, a storage; else null.
+    covered: Oop,
     first: Option<i64>,
     length: Option<i64>,
+    /// A union's Array of descriptors, else null.
     parts: Oop,
     id: FootprintId,
 }
@@ -910,7 +946,7 @@ fn new_descriptor(
     let mark = interp.scratch.len();
     interp
         .scratch
-        .extend([spec.control, spec.target, spec.parts, spec.storage]);
+        .extend([spec.control, spec.covered, spec.parts]);
     let kind = interp.intern(heap, process, spec.kind)?;
     interp.scratch.push(kind);
     let descriptor = interp.alloc(
@@ -918,12 +954,11 @@ fn new_descriptor(
         process,
         AllocRequest::pointers(class, fd::PLACEHOLDER_SLOT_COUNT).with_tag(Tag::RUNTIME),
     )?;
-    let (control, target, parts, storage, kind) = (
+    let (control, covered, parts, kind) = (
         interp.scratch[mark],
         interp.scratch[mark + 1],
         interp.scratch[mark + 2],
         interp.scratch[mark + 3],
-        interp.scratch[mark + 4],
     );
     interp.scratch.truncate(mark);
     let nil = interp.nil;
@@ -935,12 +970,7 @@ fn new_descriptor(
     };
     rt_set_slot(heap, descriptor, fd::PLACEHOLDER_KIND, kind)?;
     rt_set_slot(heap, descriptor, fd::PLACEHOLDER_REGION, region)?;
-    rt_set_slot(
-        heap,
-        descriptor,
-        fd::PLACEHOLDER_TARGET,
-        if target.is_null() { nil } else { target },
-    )?;
+    rt_set_slot(heap, descriptor, fd::PLACEHOLDER_TARGET, nil)?;
     rt_set_slot(
         heap,
         descriptor,
@@ -970,36 +1000,36 @@ fn new_descriptor(
     rt_set_slot(
         heap,
         descriptor,
-        fd::PLACEHOLDER_STORAGE,
-        if storage.is_null() { nil } else { storage },
+        fd::PLACEHOLDER_COVERED,
+        if covered.is_null() { nil } else { covered },
     )?;
     // Immutable-content identity object (the corpus accessors are plain slot reads).
     heap.set_tag(descriptor, Tag::VALUE);
     Ok(descriptor)
 }
 
-/// The `PARTS` of a descriptor: an Array of what is rooted at `interp.scratch[mark..mark + count]`.
-/// `FootprintDescriptor >> parts` answers copies of it; only reflection reaches the Array itself, so
-/// whoever follows a union's asks [`union_parts`].
+/// An Array of what is rooted at `interp.scratch[mark..mark + count]`, tagged `tag`: read-only for the
+/// `PARTS` of a union, which crosses a boundary with its descriptor, the runtime's own for the members of a
+/// subregion. `FootprintDescriptor >> parts` answers copies.
 fn parts_array(
     interp: &mut Interpreter,
     heap: &mut Heap,
     process: &mut Process,
-    mark: usize,
-    count: usize,
+    (mark, count): (usize, usize),
+    tag: Tag,
 ) -> Result<Oop, VmError> {
     let parts = interp.new_runtime_array(heap, process, count)?;
     for i in 0..count {
         rt_set_slot(heap, parts, i, interp.scratch[mark + i])?;
     }
+    heap.set_tag(parts, tag);
     Ok(parts)
 }
 
-/// The parts of the union `descriptor`, whose record names `ids`: the descriptors its `PARTS` holds,
-/// if each is the one the record names there, else `None`: a program has reached the Array by
-/// reflection and stored into it. The record says what a union is; the descriptor adds the objects,
-/// which the tables do not hold. A part's record is older than the union's, so no union lies within
-/// itself.
+/// The parts of the union `descriptor`, whose record names `ids`: the descriptors its `PARTS`
+/// holds, if each is the one the record names there, else `None`. The record says what a union
+/// is; the descriptor adds the objects, which the tables do not hold. A part's record is older
+/// than the union's, so no union lies within itself.
 fn union_parts(
     interp: &Interpreter,
     heap: &Heap,
@@ -1118,8 +1148,7 @@ pub fn region_register_range(
         Spec {
             kind: b"range",
             control,
-            target,
-            storage: Oop::NULL,
+            covered: target,
             first: Some(first),
             length: Some(len),
             parts: Oop::NULL,
@@ -1244,8 +1273,7 @@ fn register_ranges(
             Spec {
                 kind: b"range",
                 control: call.receiver(process),
-                target,
-                storage: Oop::NULL,
+                covered: target,
                 first: Some(first),
                 length: Some(len),
                 parts: Oop::NULL,
@@ -1367,7 +1395,7 @@ fn register_subregion(
         }
         Some(Err(_)) | None => return Ok(PrimResult::Fail),
     };
-    let parts = parts_array(interp, heap, process, mark, count)?;
+    let members = parts_array(interp, heap, process, (mark, count), Tag::RUNTIME)?;
     let descriptor = new_descriptor(
         interp,
         heap,
@@ -1375,11 +1403,10 @@ fn register_subregion(
         Spec {
             kind: b"subregion",
             control: call.receiver(process),
-            target: Oop::NULL,
-            storage: Oop::NULL,
+            covered: members,
             first: None,
             length: None,
-            parts,
+            parts: Oop::NULL,
             id,
         },
     )?;
@@ -1442,7 +1469,8 @@ pub fn region_unregister(
     if let Some(r) = owner_or_signal(interp, heap, process, call, region) {
         return Ok(r);
     }
-    let Some(id) = footprint_of(interp, heap, call.arg(process, 0)) else {
+    let descriptor = call.arg(process, 0);
+    let Some(id) = footprint_of(interp, heap, descriptor) else {
         return Ok(PrimResult::Fail);
     };
     if interp
@@ -1452,17 +1480,18 @@ pub fn region_unregister(
     {
         return Ok(PrimResult::Fail);
     }
-    unregister_footprint(interp, heap, process, call, id)
+    unregister_footprint(interp, heap, process, call, descriptor, id)
 }
 
-/// The end of the registration `id` for `unregister:` of a region's or a shared storage's control
-/// (§4.13.5), whose caller the primitive has checked: the control, or `BorrowConflict` while a live
-/// lease depends on the registration, itself or through a union.
+/// The end of the registration `id` of `descriptor` for `unregister:` of a region's or a shared
+/// storage's control (§4.13.5), whose caller the primitive has checked: the control, or
+/// `BorrowConflict` while a live lease depends on the registration, itself or through a union.
 fn unregister_footprint(
     interp: &mut Interpreter,
     heap: &mut Heap,
     process: &mut Process,
     call: &PrimCall,
+    descriptor: Oop,
     id: FootprintId,
 ) -> Out {
     // ADR-019 F.3 (WS-A9.3; §4.16.6): a registration only transaction-local grants of other
@@ -1483,7 +1512,10 @@ fn unregister_footprint(
         mt_authority::Lent::No | mt_authority::Lent::Ordinary => {}
     }
     match interp.authority.unregister(&process.authority, id) {
-        Ok(()) => Ok(PrimResult::Return(call.receiver(process))),
+        Ok(()) => {
+            release_covered(heap.shared(), descriptor);
+            Ok(PrimResult::Return(call.receiver(process)))
+        }
         // §4.13.5: unregistration does not revoke an accepted borrow (ADR-018 C.8).
         Err(mt_core::ErrorCategory::BorrowConflict) => Ok(signal_borrow_conflict(
             interp,
@@ -1563,6 +1595,128 @@ pub fn footprint_is_valid(
     Ok(PrimResult::Return(interp.boolean(valid)))
 }
 
+/// Why `target` and `parts` refuse a stranger.
+const NOT_REACHED: &str = "a footprint's descriptor grants no access: its object or its members are answered to the owner or manager, and to the holder of a live loan that covers it (§4.11.2)";
+
+/// Whether `process` may be told what `descriptor` covers: the owner of the region or the manager of
+/// the storage, also while it is lent, and the holder of a live loan that covers the footprint.
+fn may_reach(interp: &Interpreter, heap: &Heap, process: &Process, descriptor: Oop) -> bool {
+    let Some(footprint) = interp.footprint_coverage(heap, descriptor) else {
+        return false;
+    };
+    footprint.managed_by(&process.authority)
+        || (interp.authority.read()).reaches_footprint(
+            &process.authority,
+            footprint.region,
+            &footprint.coverage,
+        )
+}
+
+/// `FootprintDescriptor >> target` (`footprintTarget`; ADR-018's amendment on what a descriptor
+/// holds): the indexed object of a range; for the footprint of a whole shared storage a read-only
+/// `SharedReference` to it. `OwnershipError` for whoever may not reach the footprint ([`may_reach`]);
+/// nil for every other footprint, a range of a shared storage among them, whose reference would lead
+/// to the slots beside it, and once the registration has ended. Fails into the body for anything
+/// that is no descriptor the runtime made.
+pub fn footprint_target(
+    interp: &mut Interpreter,
+    heap: &mut Heap,
+    process: &mut Process,
+    call: &PrimCall,
+) -> Out {
+    use mt_core::layout::shared_reference as sr;
+    let descriptor = call.receiver(process);
+    let Some(id) = footprint_of(interp, heap, descriptor) else {
+        return Ok(PrimResult::Fail);
+    };
+    let kind = interp.authority.footprint(id).map(|record| record.kind);
+    let covered = match kind {
+        Some(FootprintKind::Range { .. } | FootprintKind::SharedStorage { .. }) => {
+            covered(heap, descriptor)
+        }
+        _ => None,
+    };
+    let Some(covered) = covered else {
+        // A temporary footprint's object, or nil.
+        let target = rt_slot(heap, descriptor, fd::PLACEHOLDER_TARGET)?;
+        return Ok(PrimResult::Return(target));
+    };
+    if !may_reach(interp, heap, process, descriptor) {
+        return refuse_stranger(interp, heap, process, call);
+    }
+    if matches!(kind, Some(FootprintKind::Range { .. })) {
+        return Ok(PrimResult::Return(covered));
+    }
+    let Some(reference_class) = interp.well_known_class(well_known_classes::SHARED_REFERENCE)
+    else {
+        return Ok(PrimResult::Fail);
+    };
+    let mark = interp.scratch.len();
+    interp.scratch.push(covered);
+    let mode = interp.intern(heap, process, b"readOnly")?;
+    interp.scratch.push(mode);
+    let reference = interp.alloc(
+        heap,
+        process,
+        AllocRequest::pointers(reference_class, sr::SLOT_COUNT).with_tag(Tag::RUNTIME),
+    )?;
+    let (storage, mode) = (interp.scratch[mark], interp.scratch[mark + 1]);
+    interp.scratch.truncate(mark);
+    rt_set_slot(heap, reference, sr::STORAGE, storage)?;
+    rt_set_slot(heap, reference, sr::MODE, mode)?;
+    Ok(PrimResult::Return(reference))
+}
+
+/// `FootprintDescriptor >> parts` of a subregion (`footprintMembers`): a fresh Array of its members as
+/// they were registered, in the process's own region. `OwnershipError` for whoever may not reach the
+/// footprint ([`may_reach`]); nil once the registration has ended, and for every other footprint. Fails
+/// into the body for anything that is no descriptor the runtime made.
+pub fn footprint_members(
+    interp: &mut Interpreter,
+    heap: &mut Heap,
+    process: &mut Process,
+    call: &PrimCall,
+) -> Out {
+    let descriptor = call.receiver(process);
+    let Some(id) = footprint_of(interp, heap, descriptor) else {
+        return Ok(PrimResult::Fail);
+    };
+    let kind = interp.authority.footprint(id).map(|record| record.kind);
+    let Some(members) =
+        covered(heap, descriptor).filter(|_| matches!(kind, Some(FootprintKind::Subregion(_))))
+    else {
+        return Ok(PrimResult::Return(interp.nil));
+    };
+    if !may_reach(interp, heap, process, descriptor) {
+        return refuse_stranger(interp, heap, process, call);
+    }
+    let count = heap.len(members);
+    let answer = interp.new_runtime_array(heap, process, count)?;
+    // The allocation may have moved the members.
+    let members = covered(heap, call.receiver(process)).ok_or(VmError::Layout("the members"))?;
+    for i in 0..count {
+        let member = rt_slot(heap, members, i)?;
+        rt_set_slot(heap, answer, i, member)?;
+    }
+    Ok(PrimResult::Return(answer))
+}
+
+/// The refusal of [`footprint_target`] and [`footprint_members`].
+fn refuse_stranger(
+    interp: &mut Interpreter,
+    heap: &mut Heap,
+    process: &mut Process,
+    call: &PrimCall,
+) -> Out {
+    interp.signal_well_known_from_primitive(
+        heap,
+        process,
+        call,
+        well_known_classes::OWNERSHIP_ERROR,
+        NOT_REACHED,
+    )
+}
+
 /// A leaf of a footprint tree, for disjointness checks. An empty footprint — a zero-length range,
 /// a subregion without a member — is none: it is disjoint from every footprint (§4.13.4).
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -1602,11 +1756,28 @@ fn storage_manager(heap: &Heap, storage: Oop) -> Option<Domain> {
     (rt_int(heap, storage, so::MANAGER).ok()).and_then(Domain::from_manager_payload)
 }
 
-/// The storage object in the hidden slot of `descriptor`, a shared storage's footprint, a range's or a
-/// union's of these; the slot is nil in every other one.
-fn descriptor_storage(heap: &Heap, descriptor: Oop) -> Option<Oop> {
-    (rt_slot(heap, descriptor, fd::PLACEHOLDER_STORAGE).ok())
+/// What `descriptor` covers as long as it is registered (`footprint_descriptor_object::COVERED`).
+fn covered(heap: &Heap, descriptor: Oop) -> Option<Oop> {
+    (rt_slot(heap, descriptor, fd::PLACEHOLDER_COVERED).ok())
         .filter(|&s| s.is_reference() && s != heap.nil())
+}
+
+/// The shared storage that `descriptor` covers cells of, whole, a range of it, or a union by its first
+/// part, whose storage the others share. `None` for a footprint of a region, and for one of a storage
+/// whose registration or whose manager has ended.
+fn descriptor_storage(heap: &Heap, descriptor: Oop) -> Option<Oop> {
+    let mut descriptor = descriptor;
+    loop {
+        // A storage lies in no region.
+        if rt_slot(heap, descriptor, fd::PLACEHOLDER_REGION).ok()? != heap.nil() {
+            return None;
+        }
+        let parts = rt_slot(heap, descriptor, fd::PLACEHOLDER_PARTS).ok()?;
+        if parts == heap.nil() {
+            return covered(heap, descriptor);
+        }
+        descriptor = rt_slot(heap, parts, 0).ok()?;
+    }
 }
 
 /// The leaves of `descriptor`, a union's by the parts its record names ([`union_parts`]), into `out`;
@@ -1752,10 +1923,9 @@ fn union_descriptor(
     mark: usize,
     count: usize,
 ) -> Result<Oop, VmError> {
-    let parts = parts_array(interp, heap, process, mark, count)?;
+    let parts = parts_array(interp, heap, process, (mark, count), Tag::VALUE)?;
     // A shared storage's parts have no region, whose descriptor the union would name.
-    let storage = descriptor_storage(heap, interp.scratch[mark]);
-    let control = match storage {
+    let control = match descriptor_storage(heap, interp.scratch[mark]) {
         Some(_) => Oop::NULL,
         None => interp.authority.region_control(region),
     };
@@ -1766,8 +1936,7 @@ fn union_descriptor(
         Spec {
             kind: b"union",
             control,
-            target: Oop::NULL,
-            storage: storage.unwrap_or(Oop::NULL),
+            covered: Oop::NULL,
             first: None,
             length: None,
             parts,
@@ -1885,7 +2054,7 @@ pub fn basic_resize(
         .region_of_tag(tag)
         .map(|region| (region, interp.authority.region_control(region)))
         .filter(|(_, control)| !control.is_null());
-    let mut cut: Vec<FootprintId> = Vec::new();
+    let mut cut: Vec<(FootprintId, Oop)> = Vec::new();
     if let Some((region, control)) = control {
         let hash = heap.ident_hash(receiver);
         let descriptor_class = interp.descriptor_class;
@@ -1893,13 +2062,12 @@ pub fn basic_resize(
             if i64::from(first0) + i64::from(len) <= n {
                 continue;
             }
-            let names_receiver = descriptor_class
+            let Some(descriptor) = descriptor_class
                 .and_then(|class| registration_with_id(heap, control, id, class))
-                .and_then(|d| range_of(heap, d).ok().flatten())
-                .is_some_and(|(t, _, _)| t == receiver);
-            if !names_receiver {
+                .filter(|&d| covered(heap, d) == Some(receiver))
+            else {
                 continue;
-            }
+            };
             // A lent zero-length range covers no storage, so the storage check above passed it by.
             // Its registration stays valid until the grant returns all the same.
             if len == 0 {
@@ -1914,12 +2082,13 @@ pub fn basic_resize(
                     return Ok(out);
                 }
             }
-            cut.push(id);
+            cut.push((id, descriptor));
         }
     }
     interp.set_logical_len(receiver, fixed + n as usize);
-    for id in cut {
+    for (id, descriptor) in cut {
         interp.authority.invalidate(id);
+        release_covered(heap.shared(), descriptor);
     }
     Ok(PrimResult::Return(receiver))
 }
@@ -1993,7 +2162,8 @@ impl Interpreter {
     /// slots of its target (the descriptor holds the target, the record its identity hash), a
     /// union part by part, a shared storage or a range of it as its cells (§4.14.1). A footprint whose
     /// record is gone (a retired region's, G.3) covers nothing; the issuer check refuses it first.
-    /// `None` for anything that is not a descriptor.
+    /// `None` for anything that is not a descriptor, and for the footprint of a shared storage whose
+    /// registration has ended: the descriptor names no storage any more, whose manager could lend it.
     pub fn footprint_coverage(&self, heap: &Heap, descriptor: Oop) -> Option<FootprintCoverage> {
         let footprint = footprint_of(self, heap, descriptor)?;
         let region = rt_slot(heap, descriptor, fd::PLACEHOLDER_REGION)
@@ -2005,12 +2175,13 @@ impl Interpreter {
             .and_then(|id| u32::try_from(id).ok())
             .map(RegionId);
         let coverage = self.descriptor_coverage(heap, descriptor, 0)?;
-        // By the descriptor's storage and not by the coverage: a range that was unregistered covers
-        // nothing, and its manager is told that it is no footprint any more (§4.13.4).
         let manager = descriptor_storage(heap, descriptor).and_then(|s| storage_manager(heap, s));
+        if region.is_none() && manager.is_none() {
+            return None;
+        }
         Some(FootprintCoverage {
             footprint,
-            region: if manager.is_some() { None } else { region },
+            region,
             coverage,
             manager,
         })
@@ -2032,10 +2203,9 @@ impl Interpreter {
                 layout_ver,
                 ..
             } => {
-                let target = rt_slot(heap, descriptor, fd::PLACEHOLDER_TARGET).ok()?;
-                if !target.is_reference() {
+                let Some(target) = range_target(heap, descriptor) else {
                     return Some(Coverage::Union(Vec::new()));
-                }
+                };
                 Coverage::Range {
                     target,
                     hash: heap.ident_hash(target),
@@ -2657,7 +2827,9 @@ impl Interpreter {
             }
             let grant = |descriptor: Oop, pid: Pid| -> Result<GrantRequest, BorrowRefusal> {
                 let resolved = self.footprint_coverage(heap, descriptor).ok_or(
-                    BorrowRefusal::InvalidFootprint("a borrow lends a FootprintDescriptor"),
+                    BorrowRefusal::InvalidFootprint(
+                        "a borrow lends the FootprintDescriptor of a footprint that is registered",
+                    ),
                 )?;
                 Ok(GrantRequest {
                     kind,
@@ -3323,8 +3495,7 @@ pub fn region_whole_footprint(
         Spec {
             kind: b"region",
             control,
-            target: Oop::NULL,
-            storage: Oop::NULL,
+            covered: Oop::NULL,
             first: None,
             length: None,
             parts: Oop::NULL,
@@ -3412,15 +3583,14 @@ const NOT_THE_MANAGER: &str =
 
 /// `SharedStorageControl >> footprint` (`sharedStorageFootprint`, ADR-018 B.5): a fresh
 /// read-only `FootprintDescriptor` of kind `#sharedStorage` covering every cell, for the
-/// storage's manager only (`OwnershipError`). Its `target` is a
-/// read-only `SharedReference` to the storage, its `region` nil. It grants nothing (§4.11.2).
+/// storage's manager only (`OwnershipError`). Its `region` is nil. It grants nothing (§4.11.2);
+/// `target` answers a reference to the storage to whoever may have one (`footprint_target`).
 pub fn shared_storage_footprint(
     interp: &mut Interpreter,
     heap: &mut Heap,
     process: &mut Process,
     call: &PrimCall,
 ) -> Out {
-    use mt_core::layout::shared_reference as sr;
     let refusal = "only the manager of a shared storage may lend it";
     let StorageControl {
         storage, manager, ..
@@ -3428,26 +3598,9 @@ pub fn shared_storage_footprint(
         Ok(control) => control,
         Err(out) => return Ok(out),
     };
-    let Some(reference_class) = interp.well_known_class(well_known_classes::SHARED_REFERENCE)
-    else {
-        return Ok(PrimResult::Fail);
-    };
     let id = interp
         .authority
         .shared_storage_footprint(heap.ident_hash(storage), manager);
-    let mark = interp.scratch.len();
-    interp.scratch.push(storage);
-    let mode = interp.intern(heap, process, b"readOnly")?;
-    interp.scratch.push(mode);
-    let reference = interp.alloc(
-        heap,
-        process,
-        AllocRequest::pointers(reference_class, sr::SLOT_COUNT).with_tag(Tag::RUNTIME),
-    )?;
-    let (storage, mode) = (interp.scratch[mark], interp.scratch[mark + 1]);
-    interp.scratch.truncate(mark);
-    rt_set_slot(heap, reference, sr::STORAGE, storage)?;
-    rt_set_slot(heap, reference, sr::MODE, mode)?;
     let descriptor = new_descriptor(
         interp,
         heap,
@@ -3455,15 +3608,28 @@ pub fn shared_storage_footprint(
         Spec {
             kind: b"sharedStorage",
             control: Oop::NULL,
-            target: reference,
-            storage,
+            covered: storage,
             first: None,
             length: None,
             parts: Oop::NULL,
             id,
         },
     )?;
+    let descriptor = record_storage_descriptor(interp, heap, process, descriptor)?;
     Ok(PrimResult::Return(descriptor))
+}
+
+/// Records the descriptor of a shared storage's footprint, whole or a range, for the end of the storage's
+/// manager (`World::storage_descriptors`), and answers its current oop: a GC point.
+fn record_storage_descriptor(
+    interp: &mut Interpreter,
+    heap: &mut Heap,
+    process: &mut Process,
+    descriptor: Oop,
+) -> Result<Oop, VmError> {
+    interp.record_weakly(heap, process, descriptor, |interp| {
+        &interp.world.storage_descriptors
+    })
 }
 
 /// `SharedStorageControl >> registerRangeFrom:length:` (`sharedStorageRegisterRange`; §4.14.1 under
@@ -3679,10 +3845,11 @@ fn make_storage_ranges(
             (fd::PLACEHOLDER_PARTS, nil),
             (fd::PLACEHOLDER_FOOTPRINT_ID, nil),
             (fd::PLACEHOLDER_LEASE, nil),
-            (fd::PLACEHOLDER_STORAGE, storage),
+            (fd::PLACEHOLDER_COVERED, storage),
         ] {
             rt_set_slot(heap, descriptor, slot, value)?;
         }
+        let descriptor = record_storage_descriptor(interp, heap, process, descriptor)?;
         interp.scratch.push(descriptor);
     }
     interp.scratch.drain(base..base + 2);
@@ -3743,10 +3910,10 @@ pub fn shared_storage_unregister(
         interp.authority.footprint(id).map(|record| record.kind),
         Some(FootprintKind::StorageRange { .. })
     );
-    if !registered || rt_slot(heap, descriptor, fd::PLACEHOLDER_STORAGE)? != control.storage {
+    if !registered || covered(heap, descriptor) != Some(control.storage) {
         return Ok(PrimResult::Fail);
     }
-    unregister_footprint(interp, heap, process, call, id)
+    unregister_footprint(interp, heap, process, call, descriptor, id)
 }
 
 /// `SharedStorageControl >> registeredFootprints` (`sharedStorageRegisteredFootprints`): the valid

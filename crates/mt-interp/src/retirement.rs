@@ -35,6 +35,14 @@
 //! own forgotten pids first, `Scheduler::forgotten_count`) and forces a batch whenever a host
 //! forgets a process, so `manytalk test` retires at every test's end.
 //!
+//! **What the registrations held.** The descriptor of a footprint holds what it covers for as long as it
+//! is registered (`footprint_descriptor_object::COVERED`). The batch takes it from the descriptors of the
+//! regions it retires and of the storages whose managers have ended, so that a descriptor somebody has kept
+//! holds nothing of an ended owner's (§4.12.4). Whoever asks for a collection of the whole heap therefore
+//! runs a batch first ([`Interpreter::retire_before_collection`]), as the idle collection does, and a
+//! collection that an allocation began makes a batch due at the next scheduling decision, for the
+//! collection after it: a small number of owners alone would never reach a threshold.
+//!
 //! **Unobservable.** A retired tag keeps its region's kind — a process's, an actor's, a
 //! discard's — and whether it was sealed, and a retired region id whether it was sealed, so the
 //! boundary engine, the barrier, `is_sealed` and a `RegionDescriptor`'s `isSealed` answer as
@@ -58,6 +66,7 @@ use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use mt_core::ActorId;
 
 use crate::Interpreter;
+use crate::primitives::{release_all_covered, release_covered_of};
 
 /// The fewest forgotten pids that start a batch of their own.
 pub const PROCESS_BATCH: usize = 256;
@@ -78,6 +87,8 @@ pub struct RetirementState {
     actor_threshold: AtomicU64,
     /// The ledger's reclaim count when actor regions were last scanned.
     scanned_reclaims: AtomicU64,
+    /// The heap's collections when the last batch began.
+    collections: AtomicU64,
     /// Regions retired in this session.
     retired: AtomicU64,
     /// Batches run in this session.
@@ -96,6 +107,7 @@ impl Default for RetirementState {
             process_threshold: AtomicUsize::new(PROCESS_BATCH),
             actor_threshold: AtomicU64::new(ACTOR_BATCH),
             scanned_reclaims: AtomicU64::new(0),
+            collections: AtomicU64::new(0),
             retired: AtomicU64::new(0),
             batches: AtomicU64::new(0),
             running: AtomicUsize::new(0),
@@ -156,6 +168,8 @@ impl Interpreter {
         } else {
             pending >= state.process_threshold.load(Ordering::Relaxed)
                 || reclaims >= state.actor_threshold.load(Ordering::Relaxed)
+                || (pending > 0 || reclaims > 0)
+                    && self.shared_heap.collections() != state.collections.load(Ordering::Relaxed)
         };
         if !due {
             return 0;
@@ -195,11 +209,21 @@ impl Interpreter {
         retired
     }
 
+    /// A batch before a collection of the whole heap that somebody asked for, so that it finds what
+    /// only the registrations of ended owners held. It takes the tables' locks, as every batch does,
+    /// and it adds its time to what the caller waits.
+    pub fn retire_before_collection(&self) {
+        self.retire_settled(true);
+    }
+
     /// One retirement batch (the caller counted itself in `running`).
     fn retirement_batch(&self, pending: usize, reclaimed: u64, reclaims: u64) -> usize {
         // The tags this batch retires await a census (ADR-022 J row 5).
         self.install_tag_census();
         let state = &self.world.retirement;
+        state
+            .collections
+            .store(self.shared_heap.collections(), Ordering::Relaxed);
         let mut pids = Vec::with_capacity(pending);
         self.sched.take_forgotten(&mut pids);
         pids.sort_unstable();
@@ -210,6 +234,8 @@ impl Interpreter {
             &pids,
             scan_actors.then_some(&gone as &dyn Fn(ActorId) -> bool),
         );
+        self.release_ended_registrations(&retired);
+        let retired = retired.regions;
         if scan_actors {
             // Reclaims that happened during the scan are caught by the next one.
             state
@@ -226,6 +252,24 @@ impl Interpreter {
         state.retired.fetch_add(retired as u64, Ordering::Relaxed);
         state.batches.fetch_add(1, Ordering::Relaxed);
         retired
+    }
+
+    /// Takes from the descriptors of the registrations that have ended with their owners what they
+    /// covered, so that whoever keeps one, a lapsed offer's summary for example, holds nothing of the
+    /// owner's by it (§4.12.4, §19.12.3): those in the lists of the regions retired, and those of the
+    /// shared storages whose managers have ended, which the session records weakly
+    /// (`World::storage_descriptors`). There is no safepoint between the retirement, which leaves the
+    /// controls without a root, and this.
+    fn release_ended_registrations(&self, retired: &mt_authority::Retired) {
+        for &control in &retired.controls {
+            release_all_covered(&self.shared_heap, control);
+        }
+        if !retired.managers.is_empty() {
+            let managers = &retired.managers;
+            (self.world.storage_descriptors).for_each(&self.shared_heap, |descriptor| {
+                release_covered_of(&self.shared_heap, descriptor, managers);
+            });
+        }
     }
 }
 

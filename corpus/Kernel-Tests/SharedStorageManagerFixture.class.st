@@ -1,5 +1,6 @@
-"Fixture of SharedStorageRangeTest: an actor behaviour that makes a shared storage in one turn and
-manages it in the turns after (§4.14.4)."
+"Fixture of SharedStorageRangeTest and FootprintDescriptorTest: an actor behaviour that makes a shared
+storage in one turn and manages it in the turns after (§4.14.4), or registers any footprint and keeps the
+descriptor."
 Class {
 	#name : #SharedStorageManagerFixture,
 	#superclass : #IdentityObject,
@@ -49,4 +50,11 @@ SharedStorageManagerFixture >> unregisterFirst [
 SharedStorageManagerFixture >> firstIsValid [
 	"Whether the first range that registerTwo answered last is still registered."
 	^ ranges first isValid
+]
+
+{ #category : #turns }
+SharedStorageManagerFixture >> register: aKind in: aStorage [
+	"FootprintDescriptorTest class >> register:markedIn:, in a turn of mine."
+	ranges := FootprintDescriptorTest register: aKind markedIn: aStorage.
+	^ ranges kind
 ]

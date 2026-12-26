@@ -1821,7 +1821,7 @@ impl AuthorityTables {
     /// `false` while one lives). Runs outside every settlement: it allocates (the footprint ids
     /// it frees).
     pub fn retire_region(&mut self, region: RegionId) -> bool {
-        self.retire(&[region]) == 1
+        self.retire(&[region], &mut Vec::new()) == 1
     }
 
     /// Whether `region` may retire (G.3): a region of a process or actor domain outside escrow,
@@ -1874,7 +1874,11 @@ impl AuthorityTables {
     /// that are not live, or not retirable, are skipped. A region retired by a restore
     /// ([`retire_regions`](Self::retire_regions)) owns no subdivision; only subdivisions of the
     /// region itself go.
-    pub fn retire(&mut self, regions: &[RegionId]) -> usize {
+    ///
+    /// The controls of those that had one are added to `controls`: their descriptors still hold what
+    /// the registrations covered, which nobody but the caller reaches the heap to take from them.
+    /// No root holds the controls any more, so the caller does it before its next safepoint.
+    pub fn retire(&mut self, regions: &[RegionId], controls: &mut Vec<Oop>) -> usize {
         let retiring: IdMap<(RetiredKind, bool)> = regions
             .iter()
             .filter_map(|&r| self.retirable(r).map(|bits| (r.0, bits)))
@@ -1903,6 +1907,9 @@ impl AuthorityTables {
                 .remove(&region)
                 .expect("a retirable region is live");
             self.sealed_regions.set(region, sealed);
+            if !entry.control.is_null() {
+                controls.push(entry.control);
+            }
             stack.push(entry.region.root_sub);
             while let Some(sub) = stack.pop() {
                 if self
@@ -3774,18 +3781,21 @@ mod tests {
             t.root_tag(turn_home),
         ];
         assert_eq!(
-            t.retire(&[
-                home,
-                made,
-                sealed,
-                turn_home,
-                RegionId(999),
-                t.shared_region()
-            ]),
+            t.retire(
+                &[
+                    home,
+                    made,
+                    sealed,
+                    turn_home,
+                    RegionId(999),
+                    t.shared_region()
+                ],
+                &mut Vec::new()
+            ),
             4,
             "the unknown and shared regions are skipped"
         );
-        assert_eq!(t.retire(&[home]), 0, "once");
+        assert_eq!(t.retire(&[home], &mut Vec::new()), 0, "once");
         assert_eq!(
             tags.map(|tag| t.retired_tag_kind(tag)),
             [
@@ -3900,7 +3910,7 @@ mod tests {
             vec![sealed, sealed_actor, discarded, plain],
             "every one but the escrowed unit"
         );
-        assert_eq!(t.retire(&ids), 4);
+        assert_eq!(t.retire(&ids, &mut Vec::new()), 4);
         assert_eq!(
             answers(&t),
             before,
@@ -3947,7 +3957,7 @@ mod tests {
             .map(RegionId)
             .filter(|&r| r != u.shared_region())
             .collect();
-        assert_eq!(u.retire(&placeholders), placeholders.len());
+        assert_eq!(u.retire(&placeholders, &mut Vec::new()), placeholders.len());
         assert_eq!(u.region_of_tag(live_tag), Some(live));
         assert_eq!(
             u.region_of_tag(Tag(IMAGE_SHARED_TAG)),
@@ -4243,7 +4253,7 @@ mod reissue_tests {
         let (sub, _) = t.register_subregion(5, root).unwrap();
         let alias = t.root_tag(gone);
         let before = t.tag_budget();
-        assert_eq!(t.retire(&[gone]), 1);
+        assert_eq!(t.retire(&[gone], &mut Vec::new()), 1);
         let mark = t.next_tag();
         assert_eq!(t.census_limit(), Some(mark));
         // Never before a proof: a creation takes the mark's next tag.
@@ -4323,7 +4333,7 @@ mod reissue_tests {
         let top = t.create_region(Domain::Process(2));
         let top_tag = t.root_tag(top);
         let before = t.tag_budget();
-        assert_eq!(t.retire(&[top]), 1);
+        assert_eq!(t.retire(&[top], &mut Vec::new()), 1);
         assert_eq!(t.reissue_absent(&census(t.next_tag(), &[])), 1);
         assert_eq!(t.next_tag(), top_tag.0, "the mark comes down");
         let after = t.tag_budget();
@@ -4339,7 +4349,7 @@ mod reissue_tests {
         let mut r = AuthorityTables::new();
         let a = r.create_region(Domain::Process(1));
         let _b = r.create_region(Domain::Process(2));
-        r.retire(&[a]);
+        r.retire(&[a], &mut Vec::new());
         assert_eq!(r.reissue_absent(&census(r.next_tag(), &[])), 1);
         let restored = r.restore_region(Domain::Process(4), Tag(40)).unwrap();
         assert_eq!(r.root_tag(restored), Tag(40));

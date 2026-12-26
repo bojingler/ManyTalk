@@ -390,8 +390,9 @@ pub struct BoundaryKinds {
     /// `BorrowRequest` and `AllocationRequest` (§4.11.2): in no failure summary. A `CapturePlan`
     /// counts by what it holds.
     requests: Vec<ClassIndex>,
-    /// `FootprintDescriptor`, added by name: the shared storage in its last slot is the runtime's own
-    /// note, which no program reads, so a descriptor crosses without it (§4.11.2: it grants nothing).
+    /// `FootprintDescriptor`, added by name: what a registered footprint covers lies in the last slot, which
+    /// no recipient reads (`FootprintDescriptor >> target` asks who may), so a descriptor crosses without
+    /// a question for it (§4.11.2: it grants nothing).
     descriptor: Option<ClassIndex>,
 }
 
@@ -1359,7 +1360,7 @@ mod tests {
         let storage = w.object(SHARED_STORAGE, Tag::RUNTIME, &[]);
         let nil = w.heap.nil();
         let mut fields = vec![nil; fd::SLOT_COUNT];
-        fields[fd::STORAGE] = storage;
+        fields[fd::COVERED] = storage;
         let descriptor = w.object(DESCRIPTOR, Tag::VALUE, &fields);
         let held = w.value(&[descriptor]);
         for root in [descriptor, held] {
@@ -1369,9 +1370,9 @@ mod tests {
         }
         let refused = Err(Violation::Runtime(class(SHARED_STORAGE)));
         let array = w.object(ARRAY, Tag::VALUE, &fields);
-        fields.swap(fd::STORAGE, fd::TARGET);
+        fields.swap(fd::COVERED, fd::TARGET);
         let shown = w.object(DESCRIPTOR, Tag::VALUE, &fields);
-        fields.swap(fd::STORAGE, fd::TARGET);
+        fields.swap(fd::COVERED, fd::TARGET);
         fields.push(nil);
         let longer = w.object(DESCRIPTOR, Tag::VALUE, &fields);
         for root in [array, shown, longer] {

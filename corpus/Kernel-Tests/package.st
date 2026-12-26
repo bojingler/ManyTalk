@@ -248,6 +248,7 @@ SharedStorageRangeTest registers ranges of a shared storage's slots (§4.14.1), 
 SharedStorageManagerFixture, an actor that manages a storage from turn to turn (§4.14.4).
 SharedStorageLoanTest lends them: which loans go together and who then reaches which slot.
 SharedStorageLocalLoanTest lends them within a transaction, and has the strangers who wait meanwhile.
+FootprintDescriptorTest asks what a descriptor tells to whom, and what it holds.
 LargeCommitTest has a
 small transaction beside a large commit (ADR-019 B.9), apart from ConformanceRetryTest because of its
 many allocations. Kernel packages never require SUnit; this

@@ -3566,7 +3566,10 @@ only by spending it between two full collections — a parallel callback or a fu
 spends one tag, about 1.3 hours of such callbacks on 15 workers without a collection (14 on one),
 while such a workload collects about every half second; compute-only callbacks and futures spend
 none, the stage-6 soak about 8 500 tags a seed.* A lineage whose tags are spent refuses its next
-region creation with `ResourceExhausted` before any effect.
+region creation with `ResourceExhausted` before any effect. And: *the descriptor of a shared storage's
+footprint, whole or a range, holds the storage until its manager has ended, though a descriptor holds
+nothing (§4.12.4)*, so a supervisor that keeps an old offer with one in its summary keeps the storage as
+long (ADR-018's amendment on what a footprint's descriptor holds).
 
 **Where the statement lives.** This section is the normative text. `README.md` carries a pointer.
 The image carries its own copy as data, the read-only value `StagedConformance current`

@@ -1392,6 +1392,26 @@ impl AuthorityTables {
         }
     }
 
+    /// Whether the execution of `ctx` may reach the footprint that covers `coverage`, for what a
+    /// descriptor tells about it (§4.11.2): the owner of `region` or its manager, whoever it is lent
+    /// to, and the holder of a live loan, of whatever mode, that covers it. The manager of a shared
+    /// storage, which lies in no region, is the caller's to ask for. Allocates nothing.
+    pub fn reaches_footprint(
+        &self,
+        ctx: &AuthorityContext,
+        region: Option<RegionId>,
+        coverage: &Coverage,
+    ) -> bool {
+        region.is_some_and(|region| self.manages(Principal::of(ctx), region))
+            || ctx.leases.iter().any(|&lease| {
+                self.grants.get(lease).is_some_and(|g| {
+                    g.holds(ctx.pid)
+                        && g.region == region
+                        && self.coverage_contains(&g.coverage, coverage)
+                })
+            })
+    }
+
     /// Whether `inner` lies inside `outer` (§4.15.2: delegation cannot enlarge a footprint). A
     /// part of `inner` must lie inside one part of `outer` (conservative for a range that spans
     /// two parts of a union).
