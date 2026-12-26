@@ -249,3 +249,104 @@ ConformanceWithheldFailureTest class >> leaving: aBlock [
 				ifTrue: [ self row: e failures first ]
 				ifFalse: [ e class name asString , ' ' , e messageText ] ]) ]
 ]
+
+{ #category : #fixtures }
+ConformanceWithheldFailureTest class >> failScopeWith: anException under: anAuthority returning: aSymbol [
+	"The failure of a scope whose body signals anException. The borrow of anAuthority is returned by a cleanup block of the
+	body, #inside; after the scope has ended, #after; or not at all, #kept."
+	| failure |
+	failure := [ TaskScope run: [ :scope |
+		self signal: anException under: anAuthority returning: aSymbol == #inside ] ]
+			on: ScopeFailure
+			do: [ :e | e return: e ].
+	aSymbol == #after ifTrue: [ anAuthority leases first return ].
+	^ failure
+]
+
+{ #category : #fixtures }
+ConformanceWithheldFailureTest class >> tell: aFailure [
+	"What the process that has aFailure can say of its body: may it read the exception, what is its description, what was
+	on offer, and what do its causes say where it is described itself."
+	| body again |
+	body := aFailure bodyFailure.
+	again := FailureDescription of: aFailure.
+	^ {
+		ConformanceBorrowCase faultOf: [ aFailure cause messageText ].
+		self row: body.
+		body lapsedOffer summary messageText.
+		(body lapsedOffer planChoosing: #skip) isNil.
+		self row: again.
+		again causes first lapsedOffer summary messageText } asReadOnlyCopy
+]
+
+{ #category : #tests }
+ConformanceWithheldFailureTest >> testTheFailureOfAScopesBody [
+	"§10.8: 'The scope failure contains the failure of the body, with its lapsed offer where it made one (§19.12.11).' The
+	exception is its cause, and once the borrow is returned nobody may read it. What was described at the scope's exit
+	stays: the class alone where it could not be read by then."
+	{ #inside -> { #OwnershipError. 'ConformanceToldFailure -!'. 'secret'. false.
+			'ScopeFailure the task scope failed: ConformanceToldFailure<ConformanceToldFailure -!'. 'secret' }.
+		#after -> { #OwnershipError. 'ConformanceToldFailure secret<KeyNotFound its cause'. 'secret'. false.
+			'ScopeFailure the task scope failed: ConformanceToldFailure<ConformanceToldFailure secret'. 'secret' }.
+		#kept -> { #ok. 'ConformanceToldFailure secret<KeyNotFound its cause'. 'secret'. false.
+			'ScopeFailure the task scope failed: ConformanceToldFailure<ConformanceToldFailure secret<KeyNotFound its cause'.
+			'secret' } } do: [ :row | | region theirs way |
+				region := self newRegion.
+				theirs := ConformanceWithheldFailureTest leftIn: region of: ConformanceToldFailure.
+				way := row key.
+				self
+					assert: row value
+					equals: (TaskScope run: [ :scope |
+						(scope
+							fork: [ :authority |
+								ConformanceWithheldFailureTest tell: (ConformanceWithheldFailureTest
+									failScopeWith: theirs
+									under: authority
+									returning: way) ]
+							under: (self borrowOf: region)) value ]) asArray ]
+]
+
+{ #category : #tests }
+ConformanceWithheldFailureTest >> testTheFailureOfAScopesBodyWithoutAnOffer [
+	"An exception in borrowed storage is described at the scope's exit, also where nothing was on offer: nobody can do it
+	when the borrow is gone."
+	| region theirs |
+	region := self newRegion.
+	theirs := ConformanceWithheldFailureTest leftIn: region of: ConformanceToldFailure.
+	self
+		assert: #('ConformanceToldFailure secret<KeyNotFound its cause' true false #OwnershipError) asArray
+		equals: (TaskScope run: [ :scope |
+			(scope
+				fork: [ :authority | | failure |
+					failure := [ TaskScope run: [ :inner | theirs signal ] ] on: ScopeFailure do: [ :e | e return: e ].
+					authority leases first return.
+					{ ConformanceWithheldFailureTest row: failure bodyFailure. failure bodyFailure lapsedOffer isNil.
+						failure isBodyFailureOmitted. ConformanceBorrowCase faultOf: [ failure cause lapsedOffer ] } asReadOnlyCopy ]
+				under: (self borrowOf: region)) value ]) asArray
+]
+
+{ #category : #tests }
+ConformanceWithheldFailureTest >> testTheFailureOfAScopesBodyLeavesTheProcess [
+	"The same where the child ends with the scope failure, and where that leaves a transaction first."
+	{ #inside -> 'ConformanceToldFailure -!'. #after -> 'ConformanceToldFailure secret'.
+		#kept -> 'ConformanceToldFailure secret' } do: [ :row |
+			#(false true) do: [ :transactional | | region theirs way failure body |
+				region := self newRegion.
+				theirs := ConformanceWithheldFailureTest leftIn: region of: ConformanceToldFailure.
+				way := row key.
+				failure := self
+					failureOfAChildUnder: (self borrowOf: region)
+					doing: [ :authority | | own |
+						own := ConformanceWithheldFailureTest failScopeWith: theirs under: authority returning: way.
+						transactional ifTrue: [ Transaction atomic: [ own signal ] ] ifFalse: [ own signal ] ].
+				body := (transactional ifTrue: [ failure fieldAt: #description ifAbsent: [ nil ] ] ifFalse: [ failure ]) causes first.
+				self assert: row value equals: (ConformanceWithheldFailureTest say: body).
+				self assert: 'secret' equals: body lapsedOffer summary messageText ] ]
+]
+
+{ #category : #fixtures }
+ConformanceWithheldFailureTest class >> say: aDescription [
+	"A row without the causes."
+	^ aDescription className asString , ' ' , (aDescription messageText ifNil: [ '-' ])
+		, (aDescription isTruncated ifTrue: [ '!' ] ifFalse: [ '' ])
+]

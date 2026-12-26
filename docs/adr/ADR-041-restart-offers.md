@@ -466,8 +466,32 @@ off the list, and the summary, which mostly repeats what the failure carries, co
 boundary: the `ScopeFailure` holds the exception itself as its cause, in the same process. So the
 exception's own slot `lapsedOffer` gets the offer, when the scope's exit is over and before the
 `ScopeFailure` is made (`Interpreter::keep_lapsed_offer`). The `ScopeFailure` has none through this. A
-handler outside the scope can make a plan of `failure cause lapsedOffer` and run the work again, in a new
+handler outside the scope can make a plan of `failure bodyFailure lapsedOffer` and run the work again, in a new
 process or by `TaskScope run:answering:`.
+
+*The `ScopeFailure` also describes the failure of the body* (amended on 2026-12-26). The exception can be out of
+reach: it may lie in storage that a cleanup block of the body returns, or a handler outside the scope later. Then
+nobody may read the cause any more, and the offer in it was lost, against §10.8: "The scope failure contains the
+failure of the body, with its lapsed offer where it made one (§19.12.11). The offer belongs to that entry, beside
+those of failed children."
+
+- *`structured_failure::BODY_FAILURE`*, a twelfth slot, has a `FailureDescription` with the offer in it, made at
+  the scope's exit by the rule of §19.11.5 (`Interpreter::describe_failure_of_body`): the class alone where the
+  exception cannot be read by then. It is made where the body made an offer, or where the exception lies outside
+  the process's own storage and region 0. Any other exception stays readable and had nothing on offer, so the slot
+  is `nil`, and nothing is described.
+- *`ScopeFailure >> bodyFailure`* answers it, and otherwise describes the cause when it is asked. *`cause`* is the
+  exception, always. Reading one that may not be read is `OwnershipError`, as for every object: an answer that is
+  an exception now and a description later would be harder to rely on.
+- *A description of the `ScopeFailure`*, such as the outcome of a child, tells the cause where it may be read, as
+  before. Otherwise this description stands in its place, with its own causes and its offer, copied for the
+  recipient like that of a failed child (`children::description_among_causes`).
+- *A shortage* leaves `true` in the slot, and `isBodyFailureOmitted` answers so. The `ScopeFailure` is delivered all
+  the same, also as the minimal one that was allocated at admission.
+- *An image of runtime layout version 14 or earlier* has a class of eleven slots. Every read and write of the slot
+  asks for the object's length first. Its failures go without the description.
+- No other failure keeps a live exception as its cause: collections, reductions, actors and `TransactionFailure` hold
+  descriptions. A cause that a program has set ends the chain where it may not be read.
 
 - *Described before.* Every offer has its description when the body begins to unwind (H.3). That costs the
   description of the failure, for an error with restarts on offer, and nothing without. A shortage leaves the
@@ -479,9 +503,9 @@ process or by `TaskScope run:answering:`.
   abort takes back. It leaves alone what a boundary has put into an exception that it made. The two are told
   apart by the description, which names this process and no abort boundary
   (`Interpreter::holds_offer_of_a_body`). The older `ScopeFailure` then shows the new offer in its cause, or
-  none, because the two share the exception.
-- *No store into shared storage*, or where the process may not write the exception any more: the offer is
-  lost there.
+  none, because the two share the exception. Its `bodyFailure` keeps the older one.
+- *No store into shared storage*, or where the process may not write the exception any more: the exception goes
+  without the offer there, and `bodyFailure` has it.
 - The failure of the scope's own `join` leaves the body as the `ScopeFailure` that it is, and gets nothing.
 
 ### I. Offer channels

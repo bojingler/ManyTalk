@@ -25,11 +25,12 @@ runtime instantiates when it delivers a failed outcome. I am an Error and not re
   7's stand-in too, with the description preallocated beside it.
 
 A scope failure signalled at exit because the scope's body failed has that error as its cause
-(§10.8). My layout is mt_core::layout::structured_failure."
+(§10.8), and may hold a description of it (ScopeFailure >> bodyFailure; bodyFailure is true where there was
+no memory for one). My layout is mt_core::layout::structured_failure."
 Class {
 	#name : #StructuredFailure,
 	#superclass : #Error,
-	#instVars : [ 'kind', 'failures', 'positions', 'operationFailures', 'omitted', 'truncated', 'cancellation' ],
+	#instVars : [ 'kind', 'failures', 'positions', 'operationFailures', 'omitted', 'truncated', 'cancellation', 'bodyFailure' ],
 	#category : 'Kernel-Structured'
 }
 

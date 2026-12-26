@@ -205,7 +205,8 @@ borrow_request     MODE, FOOTPRINT, DELEGATION, ASSIGNMENT         -- corpus val
 allocation_request DESTINATION, NAME, DEPTH, QUOTA, SOURCE         -- fields the resolver reads
                                                                    -- by position, as CapturePlan's
 structured_failure the exception_object prefix (MESSAGE_TEXT, SIGNAL_CONTEXT, CAUSE), then KIND,
-                   FAILURES, POSITIONS, OPERATION_FAILURES, OMITTED, TRUNCATED, CANCELLATION
+                   FAILURES, POSITIONS, OPERATION_FAILURES, OMITTED, TRUNCATED, CANCELLATION;
+                   since runtime layout version 16 BODY_FAILURE (ADR-041 H.4)
 footprint_descriptor_object  + LEASE (the issuing allocation lease of a temporary footprint, or nil)
 ```
 

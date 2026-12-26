@@ -169,7 +169,9 @@ use mt_interp::{Interpreter, NonResumable, PrimCall, PrimResult, VmError, declar
 use mt_process::{Failed, Process, RetryWait};
 
 use crate::carry::{Excess, attempt};
-use crate::children::{carried_description, child_failures};
+use crate::children::{
+    carried_description, child_failures, description_among_causes, failure_of_body,
+};
 use crate::offers;
 use crate::projection::Descriptions;
 use crate::support::{
@@ -1066,6 +1068,7 @@ pub fn encode_placed(
     let mut depth_limit: usize = usize::from(limits.causal_depth);
     let mut position = 0usize;
     let mut withheld = false;
+    let mut body = None;
     loop {
         let current_oop = pins.get(interp, current);
         if seen.iter().any(|&h| pins.get(interp, h) == current_oop) {
@@ -1144,9 +1147,15 @@ pub fn encode_placed(
         // §19.11.5: "Extraction must respect the source execution's valid access". An exception can hold
         // the reference to a cause that its process may not read: one in storage that is lent, or one of
         // another process. It ends the chain like a cause that cannot be read, and nothing of it is told,
-        // not even its class.
+        // not even its class. The failure of a scope also has a description of its body's failure, made when
+        // that could be told (§10.8), and this stands in the exception's place.
         if !encoder.readable(interp, heap, process, cause) {
-            chain_truncated = true;
+            if encoder.conflict.is_none() {
+                let failure = pins.get(interp, current);
+                body = failure_of_body(interp, heap, process, &mut encoder, failure)?
+                    .map(|body| pins.hold(interp, body));
+            }
+            chain_truncated = body.is_none();
             conflict = encoder.conflict;
             break;
         }
@@ -1155,6 +1164,21 @@ pub fn encode_placed(
     }
     // The causes in order: the chain's, the children's, the cancellation.
     let mut causes: Vec<usize> = descriptions.iter().skip(1).copied().collect();
+    if let Some(body) = body
+        && conflict.is_none()
+        && matches!(outcome, Ok(Ok(())))
+    {
+        let mut encoder = Encoder::new(interp, recipient, limits, placement);
+        let kept = description_among_causes(interp, heap, process, &pins, &mut encoder, body);
+        encoder.record_verdicts(process);
+        conflict = encoder.conflict;
+        outcome = kept.map(|kept| {
+            kept.map(|kept| {
+                chain_truncated |= kept.is_none();
+                causes.extend(kept);
+            })
+        });
+    }
     if limits.children && !withheld && conflict.is_none() && matches!(outcome, Ok(Ok(()))) {
         let mut encoder = Encoder::new(interp, recipient, limits, placement);
         let left_out = child_failures(

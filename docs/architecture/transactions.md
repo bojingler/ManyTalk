@@ -635,10 +635,12 @@ The failure export reads what the execution that fails sees (§19.2; ADR-019 L.3
 - **What the process may read.** Trusted reads meet no barrier, so the encoder asks for the authority of the
   encoding process first (`Encoder::readable`): for the exception, for every cause, for the list of a
   structured failure's children, and for every object that a projection opens. A cause that may not be read
-  ends the chain with `TRUNCATED`, an object is marked unreadable. Of an exception that may no longer be read,
+  ends the chain with `TRUNCATED`, unless a `ScopeFailure` has described its body's failure
+  (`children::failure_of_body`); an object is marked unreadable. Of an exception that may no longer be read,
   since a cleanup block has returned the storage it lies in, the class alone is told (§19.11.5), from the
-  object's header. `FailureDescription of:` refuses one. A candidate that meets an earlier position's grant there gives up and runs again at its turn
-  (ADR-020 J.3, F.6; `WitnessLog::give_up`), since an export cannot park.
+  object's header. `FailureDescription of:` refuses one. A candidate that meets an earlier position's grant
+  there gives up and runs again at its turn (ADR-020 J.3, F.6; `WitnessLog::give_up`), since an export cannot
+  park.
 - **Which view.** The abort boundary exports before the rollback with the attempt's record in
   place, and a `FailureDescription of:` inside an attempt runs in it, so both read in the attempt's
   view: its own redo first, every other read a read-set entry, an extension past `rv` revalidating

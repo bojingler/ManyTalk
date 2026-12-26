@@ -135,6 +135,43 @@ pub(crate) fn child_failures(
     Ok(Ok(cut))
 }
 
+/// What the structured failure `failure` holds of the failure of its scope's body besides the exception that
+/// is its cause (§10.8; `structured_failure::BODY_FAILURE`): the description, for an export that may not
+/// read the exception. `None` for any other object, and where there is none.
+pub(crate) fn failure_of_body(
+    interp: &Interpreter,
+    heap: &Heap,
+    process: &mut Process,
+    encoder: &mut Encoder<'_>,
+    failure: Oop,
+) -> Result<Option<Oop>, VmError> {
+    let slot = structured_failure::BODY_FAILURE;
+    if !is_kind_of(interp, heap, failure, w::STRUCTURED_FAILURE)? || heap.len(failure) <= slot {
+        return Ok(None);
+    }
+    let held = encoder.field(interp, heap, process, failure, slot)?;
+    Ok(held.filter(|&held| {
+        is_well_known(interp, heap, held, w::FAILURE_DESCRIPTION) && heap.tag(held) == Tag::VALUE
+    }))
+}
+
+/// The description behind `source` among the causes of this export: itself where the recipient may have
+/// it, else made again, with its own causes and its lapsed offer. `None` without room for it.
+pub(crate) fn description_among_causes(
+    interp: &mut Interpreter,
+    heap: &mut Heap,
+    process: &mut Process,
+    pins: &Pins,
+    encoder: &mut Encoder<'_>,
+    source: usize,
+) -> Attempt<Option<usize>> {
+    let mut copies = Vec::new();
+    let kept = retained(interp, heap, process, pins, encoder, &mut copies, source);
+    let kept = attempt!(kept);
+    attempt!(settle(interp, heap, process, pins, encoder, &mut copies));
+    Ok(Ok(kept))
+}
+
 /// The copy of the description `value`, a field of an exception of `schema` that the recipient may not
 /// have as it is, where the exception is the runtime's delivery of another failure; `None` for any
 /// other, whose field is a violation. The payload counts it as it counts a child failure, and `cut` is

@@ -5029,7 +5029,8 @@ was described with its text, by trusted access, although the process could not r
   again, when it moves the object. Every send reads it before any question of access. An edit that changes a class
   makes another class object with an index of its own, and the objects of the older one keep theirs (ADR-021 C.5).
   The name and the schema are read from the class object, at the description. No slot of the exception is read.
-- **A part that may not be read** is treated as unsupported by itself: a cause ends the chain, the list of children
+- **A part that may not be read** is treated as unsupported by itself: a cause ends the chain (for the failure of a
+  scope's body the scope failure has a description that stands in its place, ADR-041 H.4), the list of children
   is left out, a projection says `#unreadable`. A text, a number and any completed value has no owner and can
   always be read. A `messageText` that is something else, and may not be read, sets `OMITTED`.
 - **A lapsed offer keeps its summary**, and the description takes nothing from it. For that it has to be

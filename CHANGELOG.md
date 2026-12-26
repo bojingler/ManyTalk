@@ -9,6 +9,24 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
 
 ### Added
 
+- **A `ScopeFailure` describes the failure of its body: `bodyFailure`** (§10.8, §19.12.11; ADR-041 H.4). It is a
+  `FailureDescription` with the offer that the body made, like those of failed children in `failures`:
+
+  ```smalltalk
+  [ TaskScope run: work ]
+      on: ScopeFailure
+      do: [ :failure |
+          failure return: (TaskScope
+              run: work
+              answering: (failure bodyFailure lapsedOffer planChoosing: #skip)) ]
+  ```
+
+  `failure cause` is the exception itself, as before. Use `bodyFailure` for what is to work in every case. A cleanup
+  block can return the storage that the exception lies in, and then `failure cause lapsedOffer` signals
+  `OwnershipError`. And if the exception is signaled again, its own offer is gone, while `bodyFailure` keeps it. The
+  outcome of a child that ends with the `ScopeFailure` has the description, too, where the exception may not be read;
+  before, cause and offer were both missing. `isBodyFailureOmitted` says that there was no memory for the description.
+  `StructuredFailure` has one more instance variable for it. An older image is read as it is and goes without.
 - **The owner of a task scope cancels it and goes on: `TaskScope >> cancel`** (§10.5, §10.7, §10.8;
   F-34.3-412 to F-34.3-418, F-34.3-420, F-34.3-421, F-34.3-425; ADR-018's
   amendment). To take the first result and stop the rest, write `result := first value. scope
