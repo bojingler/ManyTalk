@@ -19,7 +19,7 @@ use std::fs::OpenOptions;
 use std::io::{BufRead, Write};
 use std::net::{IpAddr, SocketAddr, UdpSocket};
 use std::path::{Path, PathBuf};
-use std::process::{Child, Command, Stdio};
+use std::process::{Child, Command, Output, Stdio};
 use std::sync::mpsc::{Receiver, Sender};
 use std::sync::{Arc, Condvar, Mutex, PoisonError, Weak};
 use std::time::{Duration, Instant};
@@ -57,6 +57,31 @@ pub fn roots() -> Option<(PathBuf, PathBuf)> {
         println!("skipped: no corpus or no tessera project");
         None
     }
+}
+
+/// Held while a process starts, so that the cases of a test binary start one at a time.
+///
+/// A pipe for a child's output must not pass to another child. macOS has no call that makes such a
+/// pipe in one step: the standard library makes it and then marks it, and a process that another
+/// case starts in between inherits its end and holds it open as long as it runs. The reader of the
+/// first process's lines then finds no end when that process has ended.
+static STARTING: Mutex<()> = Mutex::new(());
+
+/// Starts `command`'s process, one at a time ([`STARTING`]).
+pub fn spawned(command: &mut Command) -> Child {
+    let _one = STARTING.lock().unwrap_or_else(PoisonError::into_inner);
+    command.spawn().expect("the manytalk binary runs")
+}
+
+/// What `command`'s process wrote and how it ended: `Command::output`, started as [`spawned`] does.
+pub fn output_of(command: &mut Command) -> Output {
+    let piped = command
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    spawned(piped)
+        .wait_with_output()
+        .expect("the process's output is read")
 }
 
 /// A fresh scratch directory for `name`.
@@ -148,7 +173,7 @@ impl Deployed {
         let deployed = Deployed { dir: scratch(name) };
         let dir = deployed.dir.as_path();
         let (data, keys) = directories(dir, "root");
-        let made = node(
+        let made = output_of(&mut node(
             tessera,
             corpus,
             &dir.join("build"),
@@ -160,9 +185,7 @@ impl Deployed {
                 "--eval",
                 "TesseraTrustSetup here makeRoot",
             ],
-        )
-        .output()
-        .expect("the manytalk binary runs");
+        ));
         let root = answer_of("root", &made);
         carry(dir, "root.pub", "root", "authority");
         let begun = deployed.step(
@@ -322,10 +345,7 @@ impl Deployed {
 
     /// One of the operator's steps on `machine`'s directories under `dir`: what it answers.
     pub fn step(&self, dir: &Path, machine: &str, eval: &str) -> String {
-        let output = self
-            .launch(dir, machine, &["--eval", eval])
-            .output()
-            .expect("the manytalk binary runs");
+        let output = output_of(&mut self.launch(dir, machine, &["--eval", eval]));
         answer_of(machine, &output)
     }
 
@@ -780,12 +800,12 @@ pub fn start_at(
     for place in connect {
         command.arg("--connect").arg(place.argument());
     }
-    let mut child = command
-        .args(["--eval", eval])
-        .stdout(Stdio::piped())
-        .stderr(error_file(dir, machine))
-        .spawn()
-        .expect("the manytalk binary runs");
+    let mut child = spawned(
+        command
+            .args(["--eval", eval])
+            .stdout(Stdio::piped())
+            .stderr(error_file(dir, machine)),
+    );
     forward_lines(&mut child, (dir, machine, tag), lines);
     child
 }
@@ -1206,13 +1226,10 @@ pub fn ask_authority(
     authority: u16,
     eval: &str,
 ) -> String {
-    let output = deployed
-        .launch(
-            dir,
-            machine,
-            &["--connect", &authority.to_string(), "--eval", eval],
-        )
-        .output()
-        .expect("the manytalk binary runs");
+    let output = output_of(&mut deployed.launch(
+        dir,
+        machine,
+        &["--connect", &authority.to_string(), "--eval", eval],
+    ));
     answer_of(machine, &output)
 }

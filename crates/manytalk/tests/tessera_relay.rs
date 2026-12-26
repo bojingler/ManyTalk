@@ -1176,14 +1176,11 @@ fn a_large_opening_in_pieces_succeeds_or_ends_at_the_deadline() {
                  (caller sessionFor: caller callers first) printString",
                 relay.port
             );
-            let output = deployed
-                .launch(
-                    dir,
-                    "crowd",
-                    &["--connect", &relay.port.to_string(), "--eval", &eval],
-                )
-                .output()
-                .expect("the manytalk binary runs");
+            let output = output_of(&mut deployed.launch(
+                dir,
+                "crowd",
+                &["--connect", &relay.port.to_string(), "--eval", &eval],
+            ));
             answer_of("crowd", &output)
         };
         for size in [1, 536, 1460] {
