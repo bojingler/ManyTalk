@@ -33,7 +33,10 @@ Runtime-protected structures reference each other by id, never by address:
 under the lease writes its id into H1, so the footprint grows only by fresh allocation. It is
 parented under the issuing lease's subdivision at creation, so a return consolidates by ending
 (ADR-018 C.4). A `Default` subdivision is a structured child's default allocation lease, created
-at its first allocation (ADR-018 A9.1).
+at its first allocation (ADR-018 A9.1). It has no entry in the grant table, so a check that asks who
+may touch an object's storage asks for it apart: the barrier by the walk over the subdivisions
+(`live_fresh_holder`), the registration of a range by `ordinary_lease_over`, and what concerns the
+whole region by the count of the region's default leases (`default_lease_count`).
 
 **Another process's block.** A block reached through storage is checked at its activation, and only
 where the process of its outer context is another (`Interpreter::admit_foreign`, §6.8.11): refused

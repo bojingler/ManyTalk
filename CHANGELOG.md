@@ -541,6 +541,14 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
 
 ### Fixed
 
+- **An object that a child is still working on can no longer be lent to a second child** (§4.21.5; ADR-018
+  C.8). A child may store an Array that it has allocated into a slot that it borrows, return the borrow and
+  run on. The owner of the region then has the reference. It could register a range of the Array and lend
+  it to another child, which wrote the slots that the first one was reading:
+  `region registerRangeOf: (slots at: 1) from: 1 length: 1` was accepted, and so was
+  `registerDisjointRanges:`. Both signal `BorrowConflict` now until the first child has settled, as they did
+  where it had allocated under an explicit lease (`allocationNamed:`). Register the range after the join. In
+  0.9.3 and before too.
 - **A transaction no longer commits when a cleanup block sends `return:` to the exception whose handler has
   entered it, while an error leaves it** (§18.4; ADR-003's amendment of slice NF1). `[ Error signal ] on:
   Error do: [ :e | Transaction atomic: [ cell at: 1 put: #tentative. [ ZeroDivide signal ] ensure: [ e

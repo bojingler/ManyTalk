@@ -56,7 +56,8 @@ RegionControl >> registerRangeOf: indexedObject from: first length: count [
 	"Atomically register a range of logical slots within indexedObject, recording the layout
 	version it depends on; a zero-length range is permitted and overlaps nothing, not even a
 	range around it (§4.13.4 'Empty footprints'). Fails with OwnershipError,
-	InvalidFootprint (out of bounds, split access unit, not a member), RegionSealed,
+	InvalidFootprint (out of bounds, split access unit, not a member), BorrowConflict (a live grant
+	covers the object, or a child that has allocated it still runs, §4.21.5), RegionSealed,
 	TransactionEffectError (§4.13.3)."
 	<primitive: #regionRegisterRange>
 	^ InvalidFootprint signal: 'cannot register the range ', first printString, '/', count printString
