@@ -814,8 +814,28 @@ fn projections_describe_with_raw_reads_explicit_marks_and_the_failing_executions
         "a marks-only description holds no identity reference"
     );
 
-    // Another execution may not read the report: its class name, marked, nothing else.
-    let encoded = s.encode_pinned(&mut other, failure, &defaults);
+    // Another execution may not read the exception (§19.11.5): its tag and class, incomplete, and neither
+    // text nor field nor cause.
+    let Encoded::Description(told) = s.encode_pinned(&mut other, failure, &defaults) else {
+        panic!("a minimal failure where a description was expected");
+    };
+    assert_eq!(
+        s.text(s.heap.slot(told, fd::TAG)),
+        "ProjectionFailureFixture"
+    );
+    assert_eq!(s.text(s.heap.slot(told, fd::DELIVERY)), "descriptive");
+    assert_eq!(s.heap.slot(told, fd::MESSAGE_TEXT), s.interp.nil());
+    assert_eq!(s.heap.len(s.heap.slot(told, fd::FIELDS)), 0);
+    assert_eq!(s.heap.slot(told, fd::OMITTED), s.interp.true_object());
+    assert_eq!(s.heap.slot(told, fd::TRUNCATED), s.interp.true_object());
+
+    // Nor may it read the report where its own exception holds the reference: the report's class name,
+    // marked, nothing else.
+    let theirs = s.build_in(&mut other, "ProjectionFailureFixture report: nil");
+    let last = s.heap.len(s.pin(theirs)) - 1;
+    let report = s.heap.slot(s.pin(failure), last);
+    s.heap.set_slot(s.pin(theirs), last, report);
+    let encoded = s.encode_pinned(&mut other, theirs, &defaults);
     let unreadable = s.report_of(encoded);
     assert_eq!(s.marks(unreadable), pd::MARK_UNREADABLE);
     assert_eq!(s.described_class(unreadable), "ProjectionReportFixture");

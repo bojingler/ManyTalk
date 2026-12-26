@@ -511,6 +511,10 @@ fn a_projection_reads_region_zero_in_the_attempts_view_and_joins_its_read_set() 
     );
     let texts = s.build_in(&mut owner, "#('tentative' 'concurrent')");
     let report = s.heap.slot(s.pin(failure), REPORT);
+    // The other process fails with an exception of its own about the same report (§19.11.5: it may not
+    // read this one).
+    let theirs = s.build_in(&mut other, "ProjectionFailureFixture report: nil");
+    s.heap.set_slot(s.pin(theirs), REPORT, report);
     assert_eq!(s.text(s.heap.slot(report, SOURCE)), "committed");
     // The test plays the boot process (D.7): the report in region 0.
     s.heap.set_tag(report, Tag(IMAGE_SHARED_TAG));
@@ -551,7 +555,7 @@ fn a_projection_reads_region_zero_in_the_attempts_view_and_joins_its_read_set() 
     );
     // 3. Outside an attempt (another process, no record): `Plain`'s read, the committed value.
     let d = s
-        .encode_for(&mut other, failure, Recipient::Repeated)
+        .encode_for(&mut other, theirs, Recipient::Repeated)
         .expect("a description");
     assert_eq!(s.reported_source(d), "committed");
     // 4. A commit after the record's read version — here an ordinary write — and before the
@@ -568,7 +572,7 @@ fn a_projection_reads_region_zero_in_the_attempts_view_and_joins_its_read_set() 
     assert_eq!(census.reads.stripes, 3, "{census:?}");
     owner.attempt = None;
     let d = s
-        .encode_for(&mut other, failure, Recipient::Repeated)
+        .encode_for(&mut other, theirs, Recipient::Repeated)
         .expect("a description");
     assert_eq!(s.reported_source(d), "concurrent");
 }
@@ -590,7 +594,9 @@ fn a_read_the_attempt_cannot_keep_makes_the_export_a_retry() {
         "(ProjectionFailureFixture report: (ProjectionReportFixture source: 'committed' errors: nil tree: nil)) messageText: 'parse failed'; yourself",
     );
     let texts = s.build_in(&mut owner, "#('concurrent' 'rewritten')");
+    let theirs = s.build_in(&mut other, "ProjectionFailureFixture report: nil");
     let report = s.heap.slot(s.pin(failure), REPORT);
+    s.heap.set_slot(s.pin(theirs), REPORT, report);
     s.heap.set_tag(report, Tag(IMAGE_SHARED_TAG));
     let tables = Arc::clone(&s.interp.authority);
     let receiving = Domain::Process(owner.pid);
@@ -620,7 +626,7 @@ fn a_read_the_attempt_cannot_keep_makes_the_export_a_retry() {
     let census = Session::census(&owner);
     assert_eq!(census.reads.stripes, 1, "{census:?}");
     let d = s
-        .encode_for(&mut other, failure, Recipient::Repeated)
+        .encode_for(&mut other, theirs, Recipient::Repeated)
         .expect("outside an attempt: a description");
     assert_eq!(s.reported_source(d), "concurrent");
     owner.attempt = None;
