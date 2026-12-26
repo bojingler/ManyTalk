@@ -111,9 +111,10 @@ answers, and what to write (§1.11; ADR-042; `ArrayLiteralTest` in `corpus/Confo
 | 55 | [A process-local binding whose rule has an external effect, first read outside and inside a transaction](55-rule-with-an-effect.md) | 1 | 0.10.0 | executable (`Example55RuleWithAnEffect`) |
 | 56 | [A handler that forwards a resumable exception with `outer` out of a transaction with an answer plan, beside one that forwards it with `pass`](56-outer-and-pass-under-a-plan.md) | 1 | 0.10.0 | executable (`Example56OuterAndPassUnderAPlan`, fixture `ExampleMissingValue`) |
 | 60 | [A program that survives an error with `on: Error do:`, beside `ifCurtailed: [ ^ nil ]`, which does not save a process that ends by it](60-surviving-an-error.md) | 1 | 0.10.0 | executable (`Example60SurvivingAnError`) |
+| 61 | [An actor that is sent one request and then let go, beside the same actor with its reference in a global binding](61-actor-nobody-holds.md) | 1 | 0.11 | executable (`Example61AnActorNobodyHolds`, fixture `ExampleClerk`) |
 
-The revisions of 2026-12-24 and 2026-12-25 added examples 31 to 60. Those not in the table wait for a facility that
-is not built yet: `docs/coverage.md` lists their rows, E-33.6-31 to E-33.6-60, with their stage.
+The revisions of 2026-12-24 to 2026-12-26 added examples 31 to 61. Those not in the table wait for a facility that
+is not built yet: `docs/coverage.md` lists their rows, E-33.6-31 to E-33.6-61, with their stage.
 
 Conventions for a new example: class `ExampleNN<Topic>` in `corpus/Examples-ProgrammingModel/`,
 fixtures named `Example<Topic>...` (a pattern the specification names keeps its name: `TreeBuilder`), a class comment that explains the behaviour with the spec

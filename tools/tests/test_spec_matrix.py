@@ -79,7 +79,8 @@ SECTION_34_3 = [
     "- **B** a test of the first group;", "",
     "#### Actors", "",
     "- **I** (internal retry: kept waiting attempt) an `I` test;",
-    "- **F** (condition waits) an F test, with a (parenthesis) of its own;", "",
+    "- **F** (condition waits) an F test, with a (parenthesis) of its own;",
+    "- **I** (collection timing: actor collection; condition waits) an I test with two conditions;", "",
     "### 34.4 Next", "", "- not a test",
 ]
 
@@ -92,13 +93,22 @@ class ExtractionTests(unittest.TestCase):
         self.assertEqual([(r.id, r.class_, r.applies_to) for r in rows], [
             ("F-34.3-001", "B", ""),
             ("F-34.3-002", "I", "internal retry: kept waiting attempt"),
-            ("F-34.3-003", "F", "condition waits")])
-        self.assertEqual([r.group for r in rows], [spec_matrix.FIRST_GROUP, "Actors", "Actors"])
+            ("F-34.3-003", "F", "condition waits"),
+            ("F-34.3-004", "I", "collection timing: actor collection; condition waits")])
+        self.assertEqual(matrixlib.conditions(rows[3].applies_to),
+                         ["collection timing: actor collection", "condition waits"])
+        self.assertEqual(matrixlib.conditions(""), [])
+        self.assertEqual([r.group for r in rows], [spec_matrix.FIRST_GROUP, "Actors", "Actors", "Actors"])
         self.assertEqual(rows[2].text, "an F test, with a (parenthesis) of its own")
 
     def test_a_bullet_without_its_mark_is_an_error(self):
         for bullet in ("- an unmarked bullet;", "- **F** an F test without its feature;",
-                       "- **I** an I test without its path;", "- **B** (replay) a B test with a bracket;"):
+                       "- **I** an I test without its path;", "- **B** (replay) a B test with a bracket;",
+                       "- **F** (condition waits; ) an empty condition;", "- **F** (replay; replay) one twice;",
+                       "- **I** (condition waits; internal retry) the path is not first;",
+                       "- **I** (condition waits) an I test without a path;",
+                       "- **I** (internal retry; collection timing) two paths;",
+                       "- **F** (collection timing) an F test with a path;"):
             lines = [bullet if line.startswith("- **B**") else line for line in SECTION_34_3]
             with self.subTest(bullet=bullet), contextlib.redirect_stderr(io.StringIO()):
                 with self.assertRaises((SystemExit, ValueError)):
@@ -114,15 +124,18 @@ class ExtractionTests(unittest.TestCase):
     def test_the_repository_numbers_match_its_specification(self):
         existing = matrixlib.load_entries(REPO / "conformance" / "matrix.toml")
         rows = [r for r in spec_matrix.stabilize(spec_matrix.generate(), existing) if r.id.startswith("F-34.3-")]
-        self.assertEqual(len(rows), 836)
-        self.assertEqual({c: sum(1 for r in rows if r.class_ == c) for c in "BIF"}, {"B": 664, "I": 93, "F": 79})
-        self.assertEqual(max(r.id for r in rows), "F-34.3-842")
+        self.assertEqual(len(rows), 843)
+        self.assertEqual({c: sum(1 for r in rows if r.class_ == c) for c in "BIF"}, {"B": 667, "I": 97, "F": 79})
+        self.assertEqual(max(r.id for r in rows), "F-34.3-862")
 
 
 class StagesTests(unittest.TestCase):
     def check(self, **fields) -> str:
+        return self.check_row("F-34.3-199", **fields)
+
+    def check_row(self, id_: str, **fields) -> str:
         existing = matrixlib.load_entries(REPO / "conformance" / "matrix.toml")
-        existing["F-34.3-199"] = existing["F-34.3-199"] | fields
+        existing[id_] = existing[id_] | fields
         generated = spec_matrix.stabilize(spec_matrix.generate(), existing)
         err = io.StringIO()
         with contextlib.redirect_stderr(err), contextlib.redirect_stdout(io.StringIO()):
@@ -136,6 +149,27 @@ class StagesTests(unittest.TestCase):
         self.assertIn("F-34.3-199 has stage 9 and no awaits field", self.check(awaits=""))
         self.assertIn("F-34.3-199 has stage 1 and an awaits field", self.check(stage=1))
         self.assertIn("F-34.3-199 has invalid stage 11", self.check(stage=11))
+
+    def test_a_test_applies_only_where_all_its_conditions_are_met(self):
+        # F-34.3-859 needs the collection of actors, which ManyTalk has, and condition waits, which it leaves out.
+        rows = {"F-34.3-001": entry("F-34.3-001", 9, "missing", "condition waits") | {"applies_to": "condition waits"},
+                "F-34.3-002": entry("F-34.3-002", 9, "missing", "kept waiting attempt")
+                | {"applies_to": "internal retry: kept waiting attempt"},
+                "F-34.3-003": entry("F-34.3-003", 9, "missing", "condition waits; replay")
+                | {"applies_to": "condition waits; replay"},
+                "F-34.3-004": entry("F-34.3-004", 1, "missing") | {"applies_to": "collection timing"}}
+        self.assertEqual(spec_matrix.check_conditions(rows), [])
+        both = {"applies_to": "collection timing: actor collection; condition waits"}
+        for stage, awaits in ((1, ""), (9, "replay"), (10, "condition waits")):
+            rows["F-34.3-859"] = entry("F-34.3-859", stage, "missing", awaits) | both
+            self.assertEqual(spec_matrix.check_conditions(rows),
+                             ["F-34.3-859 applies only with 'condition waits', which is left out: it belongs to "
+                              "stage 9 and awaits it"], (stage, awaits))
+        rows["F-34.3-859"] = entry("F-34.3-859", 9, "missing", "condition waits") | both
+        self.assertEqual(spec_matrix.check_conditions(rows), [])
+        rows["F-34.3-859"] = entry("F-34.3-859", 1, "withdrawn") | both
+        self.assertEqual(spec_matrix.check_conditions(rows), [])
+        self.assertIn("F-34.3-859 applies only with", self.check_row("F-34.3-859", stage=1, awaits=""))
 
     def test_a_changed_class_is_drift(self):
         self.assertIn("class drift: F-34.3-199", self.check(**{"class": "B"}))
@@ -178,6 +212,10 @@ class StatementCheckTests(unittest.TestCase):
         turned = matrix(**{"F-34.3-199": entry("F-34.3-199", 9, "passing", "replay")})
         self.assertEqual(spec_matrix.check_statement(turned, section()),
                          ["F-34.3-199 is passing at stage 9: give it the stage whose gate requires it"])
+        # A row that awaits two facilities counts for each.
+        two = matrix(**{"F-34.3-760": entry("F-34.3-760", 9, "missing", "condition waits; replay")})
+        self.assertEqual(spec_matrix.check_statement(two, section(left_out=(("condition waits", 1), ("replay", 2)))), [])
+        self.assertEqual(len(spec_matrix.check_statement(two, section())), 2)
         # A withdrawn row awaits nothing.
         gone = matrix(**{"F-34.3-199": entry("F-34.3-199", 9, "withdrawn", "replay")})
         self.assertEqual(spec_matrix.check_statement(gone, section(

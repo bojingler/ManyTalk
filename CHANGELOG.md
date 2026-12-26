@@ -9,6 +9,18 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
 
 ### Added
 
+- **The specification says what becomes of an actor that nobody refers to any more** (the Foundation's
+  revision of 2026-12-26: §4.12.4, "Collection of actors", with §§4.17.4, 15.7, 15.8, 15.12.2, 16.9.3, 16.9.8,
+  28.4, 28.7.2, 29, 33.1 and 36). ManyTalk behaves as before: a collection takes an idle actor to which
+  nothing holds a reference or a control handle, with everything that only it holds, and also groups that
+  refer only to one another. No code runs and nothing is reported. A turn that runs or waits, and a message
+  that has been accepted, keep their actor. **What to rely on**: an actor that is to be there later is kept
+  by a reference, in a global binding for example, and one whose end must release something is terminated.
+  So "idle actors" is no known deviation any more. `StagedConformance current paths` names the path
+  `collection timing: actor collection`.
+- **A programming-model example** (E-33.6-61): [an actor that is let go after one request, beside one that a
+  global binding keeps](docs/programming-model/61-actor-nobody-holds.md).
+
 - **The owner of a task scope cancels it and goes on: `TaskScope >> cancel`** (§10.5, §10.7, §10.8;
   F-34.3-412 to F-34.3-418, F-34.3-420, F-34.3-421, F-34.3-425; ADR-018's
   amendment). To take the first result and stop the rest, write `result := first value. scope

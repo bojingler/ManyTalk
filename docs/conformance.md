@@ -49,6 +49,10 @@ the rows say. The tests stay and show a seeded row each:
 The sections "Stage 4 plan" to "Stage 6 plan" below name these rows, and F-34.3-194, as they were
 planned.
 
+The revision of 2026-12-26 lets an implementation collect an actor that nothing can reach (§4.12.4). It
+withdraws F-34.3-326, whose outcome turns round, for F-34.3-844, gives F-34.3-327 a new wording, and adds
+F-34.3-845 to F-34.3-847, F-34.3-859 to F-34.3-862 and the example E-33.6-61.
+
 ## The matrix
 
 `conformance/matrix.toml` has one entry per identifier:
@@ -65,6 +69,10 @@ class = "B"          # §34.3 only: B | F | I
 applies_to = ""      # an F row's feature, an I row's path and variant; absent for B
 awaits = ""          # stages 9 and 10 only: what the row waits for
 ```
+
+`applies_to` and `awaits` may name several things, separated by semicolons. A test whose mark names
+several conditions applies only where all of them are met, so such a row waits at stage 9 as soon as one
+of them is left out.
 
 `id`, `group`, `text`, `source`, `class` and `applies_to` belong to the specification and are written
 only by the generator. `stage` and `awaits` are assigned by hand ("Stages" below). `tests` is
@@ -3530,8 +3538,15 @@ which of their variants it uses; the implementation-path tests of those apply to
 | Provisional execution | yes | hypothetical summary: used. Nested operations in a candidate: not used; a candidate that reaches one waits there for its turn (ADR-020 H.6) |
 | Level 0 | behind `--level0` and `--level0=broad` only | unprotected release and segment-wide coordination: both used, by broader Level 0 |
 | Inlining and helping | yes | |
-| Collection timing | yes | transactional retention: used, a weak structure holding strongly while its owner is inside an attempt (ADR-023). Transactional clearing: not used. Unendable-wait detection: not provided, there being no condition waits |
+| Collection timing | yes | transactional retention: used, a weak structure holding strongly while its owner is inside an attempt (ADR-023). Transactional clearing: not used. Actor collection: used, for single actors and for groups (below). Unendable-wait detection: not provided, there being no condition waits |
 | Resource-failure injection | yes, in the fault-injection build | |
+
+**The arrangements that the actor collection covers** (§4.12.4, "Collection of actors"): every one that
+the section's table lets an implementation take. A collection finds, in its one trace of the whole
+program, an idle actor to which nothing holds a reference or a control handle, one that holds only its
+own reference, and a group of any size whose references lead only to one another, in a chain or a ring.
+It takes such a group in one event (ADR-023 D.4; `ActorCollectionTest` in `Conformance-Actors`, with
+pairs, chains and rings of three). When a collection runs is not fixed.
 
 `StagedConformance current` answers the same as `paths`, with `leftOut` and `deviations`, the names in
 the two lists below.
@@ -3631,7 +3646,7 @@ ADR-028 N.4).
 What the specification leaves to an implementation and ManyTalk does not provide, with the number of
 rows that wait for it. `docs/coverage.md` lists the rows.
 
-- **condition waits** (§16.9): 63 rows — a transaction that waits until what it read has changed
+- **condition waits** (§16.9): 64 rows — a transaction that waits until what it read has changed
 - **image save and restore** (§28.7): 18 rows — a save that a running program asks for; `manytalk
   build` writes the only images (`R-21.1-06`)
 - **instance enumeration** (§28.4): 18 rows — the instances of a class
@@ -3664,7 +3679,7 @@ by a test of each: a row that turns out to be met gets its test and stage 1.
   that still runs; it dies with it, changes nothing in it and shows another process nothing of it
 - **protected runtime objects** (§28.2): 4 rows — no reflective copy, instantiation or store makes a
   second future, lease, receiver or other protected object
-- **validation of the whole transfer unit** (§4.17): 21 rows — a transfer is judged by everything in
+- **validation of the whole transfer unit** (§4.17): 22 rows — a transfer is judged by everything in
   its unit, whether or not a collection ran before; today by what its root reaches
 - **direct shared allocation by children** (§4.21.2): 8 rows — a structured child whose invoker
   allocates in a shared region allocates there itself
@@ -3673,18 +3688,17 @@ by a test of each: a row that turns out to be met gets its test and stage 1.
 - **waiting-access selection** (§4.14.5): 15 rows — an extent in which accesses to the objects of a
   shared region wait for a grant
 - **transfer arguments** (§15.11.2): 12 rows — a message carries a unit in a one-shot argument object
-- **actor creation by transfer** (§15.12): 13 rows — an actor starts with a unit that its creator hands
+- **actor creation by transfer** (§15.12): 14 rows — an actor starts with a unit that its creator hands
   over
 - **region control of a new owner** (§4.17.5): 6 rows — the owner of a transferred unit obtains the
   control of its region
-- **finalizers** (§28.4): 23 rows — a block that runs after an object was reclaimed
-- **idle actors** (§4.12.4): 1 row — what an idle actor that nothing references any more holds
+- **finalizers** (§28.4): 22 rows — a block that runs after an object was reclaimed
 
 ### The withdrawn rows
 
-Eleven rows carry the status `withdrawn`: F-34.3-194 by the Foundation revision of 2026-12-24, the
-other ten by that of 2026-10-19 (default allocation leases, redelegation without a depth; ADR-018
-A9.5). A withdrawn row keeps its identifier (above, "Identifiers").
+Twelve rows carry the status `withdrawn`: F-34.3-326 by the Foundation revision of 2026-12-26, F-34.3-194
+by that of 2026-12-24, the other ten by that of 2026-10-19 (default allocation leases, redelegation
+without a depth; ADR-018 A9.5). A withdrawn row keeps its identifier (above, "Identifiers").
 
 - `E-33.6-13` — the recursive construction with a redelegation depth
 - `E-33.6-27` — redelegation depth exhausted
@@ -3698,6 +3712,8 @@ A9.5). A withdrawn row keeps its identifier (above, "Identifiers").
 - `F-34.3-159` — descendant leases decreasing the remaining depth
 - `F-34.3-194` — nested parallel collections inside a transaction (its successors are `F-34.3-380` to
   `F-34.3-385`)
+- `F-34.3-326` — an idle actor that nothing refers to being kept with what it holds (its successor, with
+  the outcome turned round, is `F-34.3-844`)
 - `R-4.22.11-01` — the `TreeBuilder` pattern with descendant allocation leases (replaced by
   `R-4.22.11-02`)
 - `R-4.22.12.5-01` — the explicit local fallback when the remaining redelegation depth is 0

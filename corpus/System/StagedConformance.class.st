@@ -63,7 +63,9 @@ the revision requires and the image does not meet yet is in deviations.
   paths and variants of §34.3 that ManyTalk uses; the optional facilities it does not provide and
   the variants it does not use; the requirements it does not meet yet. The last two are the names
   that the matrix's rows of stages 9 and 10 wait for (tools/tests/test_spec_matrix.py compares
-  them); docs/conformance.md says for each what a program finds instead. Condition waits have an entry
+  them); docs/conformance.md says for each what a program finds instead, and which idle actors the
+  path 'collection timing: actor collection' takes: single ones and groups that refer only to one another
+  (§4.12.4). Condition waits have an entry
   form to refuse: Transaction atomicWaiting: signals CapabilityUnavailable (R-21.1-09; §16.9.1).
 
 Four things the statement also says: of §27.6.10's exhaustion scenarios, row 6 (X-27.6.10-06) is
@@ -108,6 +110,7 @@ StagedConformance class >> initialize [
 			#'inlining and helping'
 			#'collection timing'
 			#'collection timing: transactional retention'
+			#'collection timing: actor collection'
 			#'resource-failure injection')
 		leftOut: #(
 			#'condition waits'
@@ -132,8 +135,7 @@ StagedConformance class >> initialize [
 			#'transfer arguments'
 			#'actor creation by transfer'
 			#'region control of a new owner'
-			#'finalizers'
-			#'idle actors');
+			#'finalizers');
 		complete
 ]
 

@@ -463,9 +463,11 @@ its turn's process is gone, and every endpoint naming the actor (ADR-017 amendme
 - **Images** (runtime layout version 4) carry the idle accepting actors at their ids and, per slot,
   the generation its next actor takes, so a saved reference to a terminated or reclaimed actor
   restores terminated.
-- **Unreachable idle actors** are reclaimed by the collection that finds them so, the record traced
-  as an ephemeron root with its reference the key
-  ([Weak references](heap-and-collector.md#weak-references); ADR-023 D.4; WS-W2.3). The test runner
+- **Actors that nothing can reach** (§4.12.4, "Collection of actors") are collected, alone or in groups
+  that refer only to one another, by the collection that finds them so, the record traced as an
+  ephemeron root with its reference the key
+  ([Weak references](heap-and-collector.md#weak-references); ADR-023 D.4 and its amendment of
+  2026-12-26). It is no termination: no code runs, and nothing is reported. The test runner
   therefore does not close idle actors (D47).
 
 ### System services and the web listener as actors

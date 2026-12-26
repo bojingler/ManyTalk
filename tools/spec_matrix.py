@@ -30,7 +30,11 @@ Usage:
                                     and are named); exit 1 on drift
 
 A §34.3 bullet's mark gives the row's ``class`` (B, I or F) and what the brackets after it name
-(``applies_to``: the path of an I test, the feature of an F test). The ``tests`` fields are filled by ``tools/conformance_sync.py`` and the ``passing``/``failing``
+(``applies_to``: the path of an I test, the feature of an F test). A mark may name several
+conditions, separated by semicolons. Such a test applies only where all of them are met, so that a
+row with a condition that ManyTalk leaves out waits for it at stage 9 (``check_conditions``).
+
+The ``tests`` fields are filled by ``tools/conformance_sync.py`` and the ``passing``/``failing``
 statuses by ``tools/conformance_results.py``; all three share the model and renderers in
 ``tools/matrixlib.py``.
 
@@ -53,6 +57,7 @@ from matrixlib import (  # noqa: F401  (re-exported for callers that import spec
     ROOT,
     STATUSES,
     Requirement,
+    conditions,
     load_entries,
     render_coverage,
     render_matrix,
@@ -280,6 +285,9 @@ def rel(path: Path, line_no: int) -> str:
 # before the first group ("Test classes") carry no mark and are no tests.
 MARKED_RE = re.compile(r"^- \*\*([BFI])\*\*(?: \(([^)]*)\))? (.+)$")
 FIRST_GROUP = "General combinations"
+# The implementation paths of §34.3: an I test names one, first in its brackets, alone or with a variant.
+PATHS = ("internal retry", "provisional execution", "Level 0", "inlining and helping", "collection timing",
+         "resource-failure injection")
 
 
 def foundation_34_3(lines: list[str]) -> list[Requirement]:
@@ -311,6 +319,13 @@ def foundation_34_3(lines: list[str]) -> list[Requirement]:
         if bool(applies_to) == (class_ == "B"):
             sys.exit(f"spec_matrix: {where}: a {class_} test {'names' if applies_to else 'names no'} "
                      f"path or feature after its mark")
+        named = conditions(applies_to)
+        if not all(named) or len(set(named)) != len(named):
+            sys.exit(f"spec_matrix: {where}: an empty or a repeated condition in the mark ({applies_to})")
+        paths = [i for i, name in enumerate(named) if name.partition(":")[0] in PATHS]
+        if paths != ([0] if class_ == "I" else []):
+            sys.exit(f"spec_matrix: {where}: an I test names one path, first in its mark, and no other test "
+                     f"names one: {class_} ({applies_to})")
         n += 1
         reqs.append(Requirement(f"F-34.3-{n:03d}", group, clean(text), where,
                                 class_=class_, applies_to=applies_to))
@@ -406,6 +421,9 @@ REWORDED = {
                   "once the borrow returns, waiting writes to the same slot proceeding in the order they began waiting",
     "F-34.3-230": "a `Warning` forwarded with `pass` or `outer` by a handler within a transaction aborting the "
                   "transaction and reaching an outside handler as a non-resumable reconstruction",
+    "F-34.3-327": "an actor whose termination has been established and whose receiver held the only reference to an "
+                  "object of a shared region: a weak reference of another process to that object reading as cleared "
+                  "after a forced collection",
     "F-34.3-688": "a cancellation request recorded while a cleanup block of a transaction attempt runs, the attempt "
                   "then being discarded: the request delivered at the first cancellation point that the new attempt "
                   "reaches outside a cleanup block, or before the new attempt begins",
@@ -526,8 +544,8 @@ def check_awaited(existing: dict[str, dict], section: str) -> list[str]:
         for id_, e in existing.items():
             if int(e.get("stage", 0)) != stage or e.get("status") == "withdrawn":
                 continue
-            name = str(e.get("awaits", ""))
-            expected[name] = expected.get(name, 0) + 1
+            for name in conditions(str(e.get("awaits", ""))) or [""]:  # a row counts for each thing it awaits
+                expected[name] = expected.get(name, 0) + 1
             if e.get("status") == "passing":
                 problems.append(f"{id_} is passing at stage {stage}: give it the stage whose gate requires it")
         listed = listed_awaited(section, heading)
@@ -549,6 +567,24 @@ def check_awaited(existing: dict[str, dict], section: str) -> list[str]:
         if stage == DEVIATION_STAGE and expected and NOT_FULL_CONFORMANCE not in " ".join(section.split()):
             problems.append(f"the matrix has known deviations: the statement must say that ManyTalk "
                             f"{NOT_FULL_CONFORMANCE!r}")
+    return problems
+
+
+def check_conditions(existing: dict[str, dict]) -> list[str]:
+    """A test applies only where every condition of its mark is met. A condition that names something a
+    stage-9 row awaits, a facility or a variant of a path, is not met: the row is at stage 9 itself and
+    awaits it, whatever else it names."""
+    problems: list[str] = []
+    live = {id_: e for id_, e in existing.items() if e.get("status") != "withdrawn"}
+    left_out = {name for e in live.values() if e.get("stage") == OPTIONAL_STAGE
+                for name in conditions(str(e.get("awaits", "")))}
+    for id_, e in live.items():
+        awaited = conditions(str(e.get("awaits", ""))) if e.get("stage") == OPTIONAL_STAGE else []
+        for condition in conditions(str(e.get("applies_to", ""))):
+            for name in {condition, condition.partition(": ")[2]} & left_out:
+                if name not in awaited:
+                    problems.append(f"{id_} applies only with {name!r}, which is left out: it belongs to stage "
+                                    f"{OPTIONAL_STAGE} and awaits it")
     return problems
 
 
@@ -626,6 +662,7 @@ def check(generated: list[Requirement], existing: dict[str, dict],
             problems.append(f"{id_} has stage {stage} and {'an' if old.get('awaits') else 'no'} awaits field: the "
                             f"rows of stages {OPTIONAL_STAGE} and {DEVIATION_STAGE}, and only they, name what they "
                             f"wait for")
+    problems += check_conditions(existing)
     merged = merge(generated, existing)
     if not COVERAGE.exists() or COVERAGE.read_text(encoding="utf-8") != render_coverage(merged):
         problems.append("docs/coverage.md is stale; run tools/spec_matrix.py")

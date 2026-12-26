@@ -120,6 +120,7 @@ StagedConformanceTest >> testTheStatementNamesItsPathsWhatItLeavesOutAndItsDevia
 		#'collection timing' #'resource-failure injection')
 		do: [ :each | self assert: (statement paths includes: each) ].
 	self assert: (statement paths includes: #'collection timing: transactional retention').
+	self assert: (statement paths includes: #'collection timing: actor collection').
 	self deny: (statement paths includes: #'collection timing: transactional clearing').
 	self assert: (statement leftOut includes: #'transactional clearing').
 	self assert: (statement leftOut includes: #'provisional execution: nested operations in a candidate').
