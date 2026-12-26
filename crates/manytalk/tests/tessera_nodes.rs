@@ -134,11 +134,11 @@ fn two_processes_exchange_a_request() {
             "(TesseraNodeMain node: 1 peerPorts: #({peer}) clientPorts: #({client}) \
              authorityPort: {authority}) root: #TesseraStock classes: #(#TesseraStock); run"
         );
-        let mut server = built("node-1", &["--connect", &authority, "--eval", &run])
-            .stdout(Stdio::piped())
-            .stderr(error_file(&dir, "node-1"))
-            .spawn()
-            .expect("the manytalk binary runs");
+        let mut server = spawned(
+            built("node-1", &["--connect", &authority, "--eval", &run])
+                .stdout(Stdio::piped())
+                .stderr(error_file(&dir, "node-1")),
+        );
         forward_lines(&mut server, (&dir, "node-1", 1), &lines);
         processes.0.push(Some(server));
         wait_until_ready(
@@ -154,7 +154,7 @@ fn two_processes_exchange_a_request() {
         );
         // The caller is granted the two ports (the branch's decision T32): without the grants its
         // connects would be refused, the ports being no listeners of its own.
-        let caller = built(
+        let caller = output_of(&mut built(
             "caller",
             &[
                 "--connect",
@@ -164,9 +164,7 @@ fn two_processes_exchange_a_request() {
                 "--eval",
                 &exchange,
             ],
-        )
-        .output()
-        .expect("the manytalk binary runs");
+        ));
         let status = stop(processes.0[1].take().expect("the node runs"));
         let printed = String::from_utf8_lossy(&caller.stdout);
         assert!(
