@@ -62,7 +62,8 @@ yours that defines `~=`. Each has its entry under "Changed", with what to write 
   with `invokeRestart: #useValue with: 3`.
 - **Answer plans** choose a restart in advance for what runs in parallel: `lines parallelCollect: [ … ]
   answering: (AnswerPlan on: ParseError choose: #skip with: #() times: 100)`. `atomic:` and `TaskScope run:`
-  take one too.
+  take one too. A plan can't resume ManyTalk's own errors yet, such as `ZeroDivide`: offer a restart around
+  the expression and choose that ("Known limits" says how).
 - **Supervised children** wait at an error and ask the process that made them, instead of failing:
   `parallelCollectSupervised:`, `futureSupervised`, `forkSupervised:`.
 - **`TaskScope >> cancel`** stops the remaining children, and the owner goes on: take the first result and
