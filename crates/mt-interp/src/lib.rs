@@ -1171,6 +1171,9 @@ pub struct Interpreter {
     /// that a collection visits every shared location exactly once (the first interpreter is a
     /// root of every collection: its worker is the host's, which parks or idles with it lent).
     traces_shared: bool,
+    /// The class of the footprint descriptors, as the session found it: a program may bind the global
+    /// `FootprintDescriptor` to something else, and what the runtime has made stays what it is.
+    descriptor_class: Option<ClassIndex>,
 }
 
 impl Interpreter {
@@ -1228,7 +1231,9 @@ impl Interpreter {
         if let Some(plan) = interp.global_class(heap, "CapturePlan") {
             kinds.add_plan_element(plan);
         }
-        if let Some(descriptor) = interp.global_class(heap, "FootprintDescriptor") {
+        interp.descriptor_class =
+            interp.global_class(heap, placeholders::global_names::FOOTPRINT_DESCRIPTOR);
+        if let Some(descriptor) = interp.descriptor_class {
             kinds.set_descriptor(descriptor);
         }
         interp.authority.set_boundary_kinds(kinds);
@@ -1264,6 +1269,7 @@ impl Interpreter {
             host,
         );
         sibling.retry_wait = self.retry_wait;
+        sibling.descriptor_class = self.descriptor_class;
         sibling
     }
 
@@ -1331,6 +1337,7 @@ impl Interpreter {
             #[cfg(feature = "level0-stats")]
             level0_stats: level0_stats::Local::default(),
             traces_shared: false,
+            descriptor_class: None,
         };
         interp.selectors = KnownSelectors::resolve(heap, &interp);
         interp.well_known = runtime::resolve_well_known(heap, &interp);

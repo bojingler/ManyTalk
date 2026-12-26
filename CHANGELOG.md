@@ -211,7 +211,15 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
 - **What is lent beside a range no longer keeps it from being registered** (§4.13.3; ADR-018's
   amendment). A range of an object is `BorrowConflict` when a live borrow covers one of its own slots,
   and only then; a loan of another range of the object refused it before. The borrow is now the reason
-  before an overlap with a registered range, which is `InvalidFootprint`.
+  before an overlap with a registered range, which is `InvalidFootprint`. **What to change:** a program
+  that finds out by `InvalidFootprint` that a range is registered already gets `BorrowConflict` while that
+  range is lent, so its handler names both:
+
+  ```smalltalk
+  [ region registerRangeOf: table from: 1 length: 4 ]
+      on: InvalidFootprint, BorrowConflict      "until now: on: InvalidFootprint"
+      do: [ :e | e return: nil ]
+  ```
 - **Images are rebuilt: runtime layout 16.** The image format stays 3.
 - **0.9.3 accepted** (D218) and released; the roadmap moves to 0.10.0.
 - **The exponent of an Integer literal is 10,000 at most** (§1.11). `1e2147483647` names a number of two

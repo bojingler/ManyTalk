@@ -72,6 +72,31 @@ SharedStorageRangeTest >> testReflectionFindsNoStorageInADescriptor [
 ]
 
 { #category : #tests }
+SharedStorageRangeTest >> testADescriptorIsKnownWhateverItsClassIsCalled [
+	"What the runtime has made stays what it is when a program binds the global FootprintDescriptor to
+	something else, or removes it: the slot behind basicSize is refused to read and to write, and the
+	registrations go on."
+	| control range class |
+	control := SharedStorage managedSize: 3 initial: 7.
+	range := control registerRangeFrom: 1 length: 2.
+	class := Smalltalk at: #FootprintDescriptor.
+	{
+		[ Smalltalk at: #FootprintDescriptor put: Object ].
+		[ Smalltalk removeKey: #FootprintDescriptor ] } do: [ :change |
+			[
+				change value.
+				self assert: 2 equals: range basicSize.
+				self should: [ range basicAt: 3 ] raise: Error.
+				self should: [ range basicAt: 3 put: nil ] raise: Error.
+				self assert: range isValid.
+				self should: [ control registerRangeFrom: 2 length: 1 ] raise: InvalidFootprint.
+				control unregister: (control registerRangeFrom: 3 length: 1).
+				self assert: class equals: (control registeredFootprints first) class ]
+					ensure: [ Smalltalk at: #FootprintDescriptor put: class ] ].
+	self assert: 1 equals: control registeredFootprints size
+]
+
+{ #category : #tests }
 SharedStorageRangeTest >> testUnregisteringEndsOneRegistrationAndNothingElse [
 	"§4.13.5: the slots keep their contents and the other ranges stay registered. The slots can be
 	registered again. What is no valid registration of this storage is InvalidFootprint."

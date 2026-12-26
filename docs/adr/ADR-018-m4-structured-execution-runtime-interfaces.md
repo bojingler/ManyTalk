@@ -5621,7 +5621,9 @@ is read from there. No program may get hold of that object. So `basicAt:` refuse
 `basicSize` does not count it: whoever walks an object from 1 to `basicSize` meets it nowhere. The walk
 that judges what crosses a boundary leaves it out too (`BoundaryKinds::set_descriptor`), so a descriptor
 crosses as it did. The two hidden slots before it hold integers and stay readable;
-`FootprintDescriptor >> isTemporary` reads one. `footprint target` of a whole storage still answers its
+`FootprintDescriptor >> isTemporary` reads one. A descriptor is known by the class that the session found
+under the global `FootprintDescriptor` when it began (`Interpreter::descriptor_class`), for reflection as for
+a borrow, so a program that binds the name to something else changes neither. `footprint target` of a whole storage still answers its
 read-only reference.
 
 **The control's list** is a region's (slots 2 and 3), so both share the code that reads it. It begins

@@ -324,8 +324,7 @@ pub(super) fn indexed_size(interp: &Interpreter, heap: &Heap, oop: Oop) -> usize
             let named = instance_size(heap, oop);
             let hidden = len == fd::SLOT_COUNT
                 && named == fd::NAMED_SLOTS
-                && interp.global_class(heap, global_names::FOOTPRINT_DESCRIPTOR)
-                    == Some(heap.class_index(oop));
+                && interp.descriptor_class == Some(heap.class_index(oop));
             let len = if hidden { fd::READABLE_SLOTS } else { len };
             len.saturating_sub(named)
         }

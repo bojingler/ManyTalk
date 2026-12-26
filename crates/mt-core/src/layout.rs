@@ -140,10 +140,12 @@ use crate::Format;
 /// [`footprint_descriptor_object`] has a third hidden slot, the storage, which reflection does not
 /// show; a [`shared_storage_control`] has the list of its registrations and their number, and its
 /// `PRINCIPAL`, like the storage's `MANAGER`, may name an actor; [`session_marks`] have the number
-/// of the footprints issued. An image of layout 14 is still read: its descriptors are invalid, as
-/// they were made to be, and its controls answer nobody, since who managed them has ended. No
-/// header bit, format kind or well-known class is new; the image format stays 3 and the bytecode
-/// version 2.
+/// of the footprints issued. An image of layout 14 is still read. Its descriptors are invalid, as
+/// they were made to be. A control in it would register nothing, and it names its manager by a pid,
+/// which another process of the new session may have. No image has one: `manytalk build` alone
+/// writes an image, and the storage that goes into it takes no control, since a control crosses no
+/// boundary. No header bit, format kind or well-known class is new; the image format stays 3 and
+/// the bytecode version 2.
 pub const RUNTIME_LAYOUT_VERSION: u16 = 16;
 
 /// Ownership tags (H1 LEAF_SUBDIVISION, ADR-002) of the objects an image contains. `0` is

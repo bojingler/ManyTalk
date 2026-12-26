@@ -793,14 +793,14 @@ fn footprint_of(interp: &Interpreter, heap: &Heap, oop: Oop) -> Option<Footprint
     if !oop.is_reference() || heap.tag(oop) != Tag::VALUE {
         return None;
     }
-    let class = interp.global_class(heap, global_names::FOOTPRINT_DESCRIPTOR)?;
+    let class = interp.descriptor_class?;
     descriptor_footprint(heap, oop, class)
 }
 
-/// [`footprint_of`] with the `FootprintDescriptor` class's index given: a caller that reads many
-/// descriptors looks the class up once, since `Interpreter::global_class` scans the globals
-/// table by name — a scan per descriptor was most of what a registration cost in a binary
-/// search over the control's list (ADR-021 E.4 (e), slice A11.1).
+/// [`footprint_of`] with the `FootprintDescriptor` class's index given, for a caller that reads many
+/// descriptors, and without the question whether the runtime has finished it (`Tag::VALUE`). The class
+/// is the one the session found at its start (`Interpreter::descriptor_class`), whatever the global
+/// `FootprintDescriptor` names now.
 fn descriptor_footprint(
     heap: &Heap,
     oop: Oop,
@@ -895,13 +895,8 @@ fn overlaps_registration(
     let (Ok(first0), Ok(len)) = (u32::try_from(first - 1), u32::try_from(len)) else {
         return Ok(false);
     };
-    // The descriptor class, looked up at the first candidate only (most registrations of a
-    // fresh object have none).
-    let mut descriptor_class: Option<Option<ClassIndex>> = None;
     let mut same_object = |id: FootprintId| -> bool {
-        let class = *descriptor_class
-            .get_or_insert_with(|| interp.global_class(heap, global_names::FOOTPRINT_DESCRIPTOR));
-        class
+        (interp.descriptor_class)
             .and_then(|class| registration_with_id(heap, control, id, class))
             .and_then(|d| range_of(heap, d).ok().flatten())
             .is_some_and(|(t, _, _)| t == target)
@@ -939,7 +934,7 @@ fn new_descriptor(
     spec: Spec,
 ) -> Result<Oop, VmError> {
     let class = interp
-        .global_class(heap, global_names::FOOTPRINT_DESCRIPTOR)
+        .descriptor_class
         .ok_or(VmError::MissingClass("FootprintDescriptor"))?;
     let mark = interp.scratch.len();
     interp
@@ -1867,7 +1862,7 @@ pub fn basic_resize(
     let mut cut: Vec<FootprintId> = Vec::new();
     if let Some((region, control)) = control {
         let hash = heap.ident_hash(receiver);
-        let descriptor_class = interp.global_class(heap, global_names::FOOTPRINT_DESCRIPTOR);
+        let descriptor_class = interp.descriptor_class;
         for (id, first0, len) in interp.authority.ranges_of_object(region, hash) {
             if i64::from(first0) + i64::from(len) <= n {
                 continue;
@@ -3601,7 +3596,7 @@ fn register_storage_ranges(
         return Ok(Err(out));
     }
     let class = interp
-        .global_class(heap, global_names::FOOTPRINT_DESCRIPTOR)
+        .descriptor_class
         .ok_or(VmError::MissingClass("FootprintDescriptor"))?;
     let hash = heap.ident_hash(storage);
     let receiver = call.receiver(process);
@@ -3676,7 +3671,7 @@ fn make_storage_ranges(
     ranges: &[(i64, i64)],
 ) -> Result<(), VmError> {
     let class = interp
-        .global_class(heap, global_names::FOOTPRINT_DESCRIPTOR)
+        .descriptor_class
         .ok_or(VmError::MissingClass("FootprintDescriptor"))?;
     let base = interp.scratch.len();
     interp.scratch.push(storage);
