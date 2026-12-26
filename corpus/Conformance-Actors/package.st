@@ -16,7 +16,7 @@ queued request withdrawn after its transfer took effect (F-34.3-570). ActorCreat
 creation by construction (§15.12): the initializer as the first turn (F-34.3-577), the refusal
 inside a transaction (F-34.3-581) and an actor that outlives its creator (F-34.3-583). ActorCollectionTest
 covers what an actor holds until it is terminated or collected as one that nothing can reach (§4.12.4;
-F-34.3-327, F-34.3-845 to F-34.3-847, F-34.3-860, F-34.3-861), with ConformanceKeepingActor.
+F-34.3-327, F-34.3-845 to F-34.3-847, F-34.3-860, F-34.3-861), with ConformanceStateKeepingActor.
 
 ConformanceActorCase is the shared harness (logs, spawning, diagnostics lookups); the behaviours
 are ConformanceActorProbe, its subclass ConformanceCreationProbe and, for §15.9.2, ConformanceCorrelatingActor and

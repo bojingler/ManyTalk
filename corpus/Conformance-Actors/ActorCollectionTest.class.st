@@ -47,7 +47,7 @@ ActorCollectionTest >> keeperNamed: aName at: index of: aWeakArray [
 		kept := SharedRegion create allocateDuring: [ Array with: index ].
 		aWeakArray at: index put: kept.
 		control := Actor
-			spawn: ConformanceKeepingActor
+			spawn: ConformanceStateKeepingActor
 			with: (ActorSpec build: [ :spec | spec name: aName; arguments: kept ]).
 		self settle: control reference.
 		control ]
@@ -254,7 +254,7 @@ ActorCollectionTest class >> requestAndLetGo: aName into: aStorage [
 		| kept |
 		kept := SharedRegion create allocateDuring: [ Array with: 41 ].
 		(Actor
-			spawn: ConformanceKeepingActor
+			spawn: ConformanceStateKeepingActor
 			with: (ActorSpec build: [ :spec | spec name: aName; arguments: kept ])) reference
 				request: #countInto: with: aStorage ]
 ]
@@ -285,7 +285,7 @@ ActorCollectionTest class >> hideActorIn: aWeakArray [
 		| kept reference holder |
 		kept := SharedRegion create allocateDuring: [ Array with: 0 ].
 		reference := (Actor
-			spawn: ConformanceKeepingActor
+			spawn: ConformanceStateKeepingActor
 			with: (ActorSpec build: [ :spec | spec name: 'hidden861'; arguments: kept ])) reference.
 		(reference request: #yourself) value.
 		holder := Array with: reference.

@@ -4,31 +4,31 @@ the object through a weak reference of its own process: while the actor is a roo
 and from the actor's termination or collection it is not. A turn can wait on a future and then answer
 into a shared cell what the object holds, or count on in the object."
 Class {
-	#name : #ConformanceKeepingActor,
+	#name : #ConformanceStateKeepingActor,
 	#superclass : #IdentityObject,
 	#instVars : [ 'kept', 'peer' ],
 	#category : 'Conformance-Actors'
 }
 
 { #category : #'instance creation' }
-ConformanceKeepingActor class >> newActorBehaviour: anArray [
+ConformanceStateKeepingActor class >> newActorBehaviour: anArray [
 	"The init turn: the receiver holds anArray, an object of a shared region."
 	^ self new setKept: anArray
 ]
 
 { #category : #initialization }
-ConformanceKeepingActor >> setKept: anArray [
+ConformanceStateKeepingActor >> setKept: anArray [
 	kept := anArray
 ]
 
 { #category : #keeping }
-ConformanceKeepingActor >> remember: anActorReference [
+ConformanceStateKeepingActor >> remember: anActorReference [
 	"Holds anActorReference in the actor's own state."
 	peer := anActorReference
 ]
 
 { #category : #waiting }
-ConformanceKeepingActor >> waitOn: aFuture thenWriteInto: aStorage [
+ConformanceStateKeepingActor >> waitOn: aFuture thenWriteInto: aStorage [
 	"A turn that waits on aFuture and then writes the first element of the object it holds into cell 1
 	of aStorage."
 	aFuture value.
@@ -36,14 +36,14 @@ ConformanceKeepingActor >> waitOn: aFuture thenWriteInto: aStorage [
 ]
 
 { #category : #counting }
-ConformanceKeepingActor >> count [
+ConformanceStateKeepingActor >> count [
 	"Count on in the object and answer the new number."
 	kept at: 1 put: (kept at: 1) + 1.
 	^ kept at: 1
 ]
 
 { #category : #counting }
-ConformanceKeepingActor >> countInto: aStorage [
+ConformanceStateKeepingActor >> countInto: aStorage [
 	"A turn that lets others run and then counts, into cell 1 of aStorage as well."
 	3 timesRepeat: [ Processor yield ].
 	aStorage at: 1 put: self count.
