@@ -5780,8 +5780,9 @@ answers the controls of the regions it retires, and the batch empties the descri
 the next safepoint (`Interpreter::release_ended_registrations`). A batch was due at 256 ended processes at the
 earliest, so a few owners' storages stayed as long as the session. Now whoever asks for a collection of the
 whole heap runs a batch first (`retire_before_collection`: `collectGarbage`, `collectGarbageCompacting`, the
-idle collection and the test runner's), and a collection that an allocation began makes a batch due at the
-next scheduling decision. **This adds work to a requested collection's pause**, a pass over the live regions
+idle collection and the test runner's). Any other collection, one that an allocation began,
+`collectCodeGarbage` or the one for a full table of actors, makes a batch due at the next scheduling decision,
+if somebody has ended. **This adds work to a requested collection's pause**, a pass over the live regions
 and over the registrations of those that end. It has not been measured.
 
 *A shared storage* has no list that is sure to be there: only the program holds its control. The session
