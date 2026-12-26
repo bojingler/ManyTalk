@@ -198,6 +198,19 @@ ProjectionAtFurtherBoundariesTest >> testWhatIsDescribedLaterComesInTheOrderOfTh
 ]
 
 { #category : #tests }
+ProjectionAtFurtherBoundariesTest >> testTheLimitsOfAHolderEndWithIt [
+	"What stands behind a holder with limits, in the same list, is told whole, by every boundary."
+	#(1 2 3) do: [ :count | | shape |
+		shape := ProjectionAtFurtherBoundariesTest shapeOf: (ProjectionAtFurtherBoundariesTest
+			reportOf: [ ProjectionKeepingFixture kept: nil made: {
+				ProjectionBoundedKeepingFixture kept: nil made: 1.
+				(1 to: 30) asOrderedCollection } ]
+			beyond: count).
+		self assert: (shape includesSubstring: '#truncated') not description: shape.
+		self assert: (shape includesSubstring: ' 29. 30. }') description: shape ]
+]
+
+{ #category : #tests }
 ProjectionAtFurtherBoundariesTest >> testTheDepthCountsFromTheHolder [
 	"Also where the holder lies deeper in the second report than in the first: a handler in the outer scope puts what it
 	got into a report of its own."

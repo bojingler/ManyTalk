@@ -550,10 +550,13 @@ every field encoded again.
   next one the first list comes before it with its own four, and the second is cut after four elements,
   `#truncated` by `#nodes`. So it would have been if both had been made in the inner scope. Where nothing new
   comes before it, nothing is cut twice.
-- *Two differences from a first description remain.* What an earlier boundary has cut stays cut, also where a
-  first description has room for it: a value that crossed there as itself, with a reference in it, had counted
-  its fields. And an object of an outer scope that leads back to itself is told one round more: a description
-  does not know its object, so the reference that the first boundary kept is followed once before `#cycle`.
+- *Three differences from a first description remain*, and nothing told is wrong in any of them. What an earlier
+  boundary has cut stays cut, also where a first description has room for it: a value that crossed there as
+  itself, with a reference in it, had counted its fields. An object of an outer scope that leads back to itself
+  is told one round more: a description does not know its object, so the reference that the first boundary kept is
+  followed once before `#cycle`. And a description with marks alone that a program itself has put into its report
+  counts as a value at the first boundary and as one node later, since nothing tells it from one that the encoder
+  made; the report can only show more for it.
 - *One that is too large as a whole* is described field by field too, `#truncated`, under the class name of
   the object. It had marks alone, and its own class name.
 - *What a program has put into an object of the class* is not taken for a description: only read-only Arrays of

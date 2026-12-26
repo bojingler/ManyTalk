@@ -215,6 +215,88 @@ ProjectedReportGraphTest >> testEqualDescriptionsOfOneValueAndOfTwo [
 ]
 
 { #category : #tests }
+ProjectedReportGraphTest >> testWhatStandsBesideAnObjectThatIsDescribedLater [
+	"Each row has an object of the outer scope, larger by one with each size, and what a report says beside the holder
+	that keeps it: objects without a projection, a stream's bounds, a projection that is inherited, and nothing, where
+	the object itself holds a description that the program has taken from another report. At some size the limit of the
+	report cuts something, and what the first boundary has told counts then as it did there."
+	| list bare cuts |
+	list := [ :size | (1 to: size) asOrderedCollection ].
+	bare := (ProjectionAtFurtherBoundariesTest
+		reportOf: [ | node | node := ProjectionKeepingFixture kept: nil made: nil. node setKept: nil made: node ]
+		beyond: 1) fieldAt: #made.
+	self assert: 'ProjectionKeepingFixture#(#cycle)' equals: (ProjectionAtFurtherBoundariesTest shapeOf: bare).
+	cuts := { list -> [ :kept | {
+			ProjectionOpaqueFixture holding: 1. ProjectionOpaqueFixture holding: 2. ProjectionOpaqueFixture holding: 3. kept } ].
+		[ :size | StringBuilder new nextPutAll: (String new: 70 + size withAll: $s); yourself ]
+			-> [ :kept | { ReadStream on: #(1). kept } ].
+		list -> [ :kept | { kept. ProjectionSpecialReportFixture source: nil errors: nil tree: nil } ].
+		[ :size | ProjectionKeepingFixture kept: bare made: (list value: size) ] -> [ :kept | { kept } ] } collect: [ :row | | var cut |
+			cut := 0.
+			0 to: 20 do: [ :size | | fail first before spread |
+				fail := [ :kept | (ProjectionFailureFixture
+					report: (ProjectionWideKeepingFixture
+						kept: (row value value: (ProjectionKeepingFixture kept: kept made: nil))
+						made: nil)) signal ].
+				first := ProjectedReportGraphTest within: true do: [
+					Transaction atomic: [ fail value: (row key value: size) ] ].
+				self assert: first equals: (ProjectedReportGraphTest within: true do: [
+					Transaction atomic: [ Transaction atomicNested: [ fail value: (row key value: size) ] ] ]).
+				before := Transaction atomic: [ | kept |
+					kept := row key value: size.
+					ProjectedReportGraphTest within: true do: [ Transaction atomicNested: [ fail value: kept ] ] ].
+				spread := ProjectedReportGraphTest within: true do: [
+					Transaction atomic: [ | kept |
+						kept := row key value: size.
+						Transaction atomicNested: [ fail value: kept ] ] ].
+				(before includesSubstring: '#truncated') ifFalse: [
+					self assert: first equals: spread.
+					(first includesSubstring: '#truncated') ifTrue: [ cut := cut + 1 ] ] ].
+			cut ].
+	self assert: (cuts allSatisfy: [ :cut | cut between: 1 and: 20 ]) description: cuts printString
+]
+
+{ #category : #tests }
+ProjectedReportGraphTest >> testTheFirstReasonOfACutStays [
+	"Both boundaries cut the same object: the first within a field, a text for its bytes or a sequence for its length, and
+	the second behind that field, since a list of the outer scope has taken the nodes. The reason is the one that comes
+	first in the order of the fields."
+	{ #(#bytes 18 'errors: ') -> [ ProjectionReportFixture source: (String new: 100 withAll: $s) errors: (Array new: 5) tree: nil ].
+		#(#sequenceLength 14 'value: ') -> [ ProjectionEveryKindBoundedFixture new
+			setAll: { nil. (Array new: 5) asReadOnlyCopy. nil. nil. nil. nil. nil. nil }; yourself ] } do: [ :row | | reason |
+				reason := '#(#truncated)' , (row key at: 1) asString , '('.
+				8 to: 20 do: [ :size | | fail first |
+					fail := [ :list | (ProjectionFailureFixture
+						report: (ProjectionWideKeepingFixture kept: list made: row value value)) signal ].
+					first := ProjectedReportGraphTest within: true do: [
+						Transaction atomic: [ fail value: (Array new: size) ] ].
+					size = (row key at: 2) ifTrue: [
+						self assert: (first includesSubstring: reason) description: first.
+						self deny: (first includesSubstring: (row key at: 3)) description: first ].
+					self assert: first equals: (ProjectedReportGraphTest within: true do: [
+						Transaction atomic: [ | list |
+							list := Array new: size.
+							Transaction atomicNested: [ fail value: list ] ] ]) ] ]
+]
+
+{ #category : #tests }
+ProjectedReportGraphTest >> testADescriptionPutBelowAHolderWithALimitOfTheDepth [
+	"The report of an inner scope becomes a part of another one. Its levels count from the new holder, as those of the
+	object itself would."
+	1 to: 5 do: [ :depth | | whole put |
+		whole := ProjectedReportGraphTest within: true do: [
+			Transaction atomic: [ (ProjectionFailureFixture
+				report: (ProjectionDeepKeepingFixture kept: { ProjectionNodeFixture chainOf: depth } made: nil)) signal ] ].
+		put := ProjectedReportGraphTest within: true do: [
+			Transaction atomic: [
+				[ Transaction atomicNested: [ (ProjectionFailureFixture report: (ProjectionNodeFixture chainOf: depth)) signal ] ]
+					on: ProjectionFailureFixture
+					do: [ :e | (ProjectionFailureFixture
+						report: (ProjectionDeepKeepingFixture kept: { e report } made: nil)) signal ] ] ].
+		self assert: whole equals: put ]
+]
+
+{ #category : #tests }
 ProjectedReportGraphTest >> testTwoHoldersThatShareAValue [
 	"Below a holder with a limit of nodes, two holders at one depth keep the same value, which leads to an object of a
 	scope. It counts once where the holders are values, and for each of them where they are objects that a reference can

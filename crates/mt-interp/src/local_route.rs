@@ -455,6 +455,7 @@ impl Interpreter {
                 for values in [&mut exported.carried, &mut exported.described] {
                     values.trace(&mut |o: &mut Oop| visit(*o));
                 }
+                // What an export holds is a root for every collector, like the two sets above.
                 exported.made.iter().for_each(|&o| visit(o));
                 parked
                     .iter_mut()
