@@ -575,6 +575,36 @@ RemoteStandInTest >> testADeepCopyPlacesAKeyAfterWhatTheKeyHolds [
 ]
 
 { #category : #tests }
+RemoteStandInTest >> testADeepCopyFindsAKeyWhoseClassCopiesItself [
+	"D.11: a class's own deepCopyInto: may send deepCopyIn: to what it holds and store the copy itself. The walk
+	is not asked for the slot then, and knows by what it has deferred since that the key holds a stand-in; a
+	part that was walked before is found too."
+	| part var copy var key |
+	part := { RemoteStagedFixture number: 1 }.
+	{ { DeepCopyWrapperFixture on: part. nil }. { DeepCopyWrapperFixture on: { DeepCopyWrapperFixture on: part }. part }. { { DeepCopyWrapperFixture on: part }. nil } } do: [ :each |
+		copy := { each at: 2. Dictionary new at: (each at: 1) put: 'found'; yourself } deepCopy.
+		key := (copy at: 2) keys asArray first.
+		self assert: ((copy at: 2) at: key ifAbsent: [ #lost ]) equals: 'found'.
+		self assert: (copy at: 2) size equals: 1 ].
+	copy := (Dictionary new at: (DeepCopyWrapperFixture on: part) put: 1; yourself) deepCopy.
+	key := copy keys asArray first part first.
+	self assert: (self keysFoundIn: key).
+	self assert: (copy includesKey: (DeepCopyWrapperFixture on: { key }))
+]
+
+{ #category : #tests }
+RemoteStandInTest >> testADeepCopyFindsAKeyThatNamesItsOwner [
+	"D.11: a key may hash by an object that is walked still when the key is stored, the owner of the Dictionary
+	here, by a slot that has its copy later. It is found all the same, a stand-in in that slot or none."
+	{ RemoteStagedFixture number: 3. { RemoteStagedFixture number: 2 }. { 'a' } } do: [ :account | | copy key |
+		copy := (DeepCopyOwnerFixture new account: account; yourself) deepCopy.
+		key := copy table keys asArray first.
+		self assert: key first == copy.
+		self assert: (copy table at: key ifAbsent: [ #lost ]) equals: 'first'.
+		self assert: copy table size equals: 1 ]
+]
+
+{ #category : #tests }
 RemoteStandInTest >> testADeepCopyStoresAKeyWithoutRemoteObjectsAsItself [
 	"D.11: only a key that holds a stand-in waits for its place, behind a placeholder. A Dictionary of a
 	class with a rule for its keys gets each of its keys' copies during the walk, as on a walk that knows

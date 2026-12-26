@@ -638,3 +638,31 @@ TesseraShopFixture >> warn: aText handling: aBoolean [
 	aBoolean ifFalse: [ ^ TesseraFussyWarning signal: aText ].
 	^ [ TesseraFussyWarning signal: aText ] on: Error do: [ :e | e return: #handled ]
 ]
+
+{ #category : #staging }
+TesseraShopFixture >> publishCrates [
+	"A deeply immutable crate whose contents, a Dictionary, have a key that names a second crate, whose own have a key that names a shelf (TesseraStagingTest)."
+	| inner |
+	inner := TesseraCrateFixture label: 'inner' contents: (Dictionary new at: { TesseraShelfFixture label: 'leaf' contents: nil. 1 } put: 2; yourself).
+	^ (TesseraCrateFixture label: 'outer' contents: (Dictionary new at: { inner. 1 } put: 3; yourself)) publishDeeplyImmutable
+]
+
+{ #category : #staging }
+TesseraShopFixture >> keysOfTheCopyOf: aCrate innerFirst: aBoolean [
+	"The deep copy, inside this turn, of publishCrates' two crates, in either order, and of a Dictionary of the turn's own that has aCrate, the request's argument, in its key: whether the argument is a stand-in, whether what the crate names is one, whether a copy is, and what each copied Dictionary answers for its key (TesseraStagingTest)."
+	| inner var own var copies outerCopy innerCopy |
+	inner := aCrate contents keys asArray first first.
+	own := Dictionary new at: { aCrate. 1 } put: 4; yourself.
+	copies := (aBoolean ifTrue: [ { inner. own. aCrate } ] ifFalse: [ { aCrate. own. inner } ]) deepCopy.
+	own := copies at: 2.
+	copies := { copies first. copies last }.
+	outerCopy := copies detect: [ :each | each label = 'outer' ].
+	innerCopy := copies detect: [ :each | each label = 'inner' ].
+	^ {
+		aCrate isRemote.
+		inner isRemote.
+		outerCopy isRemote or: [ innerCopy isRemote ].
+		outerCopy contents at: { innerCopy. 1 } ifAbsent: [ #lost ].
+		innerCopy contents at: innerCopy contents keys asArray first copy ifAbsent: [ #lost ].
+		own at: { outerCopy. 1 } ifAbsent: [ #lost ] }
+]

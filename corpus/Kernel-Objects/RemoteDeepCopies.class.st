@@ -19,9 +19,13 @@ So I defer every stand-in the walk meets (defersCopyOf:), and the walk never ask
 A member or a key that is no stand-in may hold one, or hold what holds one, and hash by it: an Array, an
 object of a class with its own =. So I note which copies hold a stand-in, or a copy that does (unfinished),
 and the copy of a member or a key that is among them waits for its place, a placeholder of its own in its
-stead: it is hashed and compared once no stand-in is left in it, and then found by what it holds. Every
-other is placed during the walk, as DeepCopies does. A collection of a class with its own rule for its keys
-meets a placeholder only where such a key holds a remote object.
+stead: it is hashed and compared once no stand-in is left in it, and then found by what it holds. A class
+whose own deepCopyInto: sends deepCopyIn: does not ask me for its slots; its copy is unfinished where its
+walk has deferred something (noteSince:in:). Every other is placed during the walk, as DeepCopies does, and
+where the walk met a stand-in the collections that hold such objects are rehashed at the end (direct): a key
+may hash by an object that was walked still when it was stored, since it holds what holds the key. A
+collection of a class with its own rule for its keys meets a placeholder only where such a key holds a remote
+object.
 afterWalk, run once the walk is complete — after the walk's own transaction has returned, or inside
 the caller's —, asks each deferred stand-in's route once (deepCopyIn:, so that a stand-in met in
 several places gets one copy, and the copy keeps the original's sharing), in the order the walk met
@@ -46,7 +50,7 @@ with one of them, as a rebuild of copies that are equal does."
 Class {
 	#name : #RemoteDeepCopies,
 	#superclass : #DeepCopies,
-	#instVars : [ 'placeholders', 'unfinished', 'waiting' ],
+	#instVars : [ 'placeholders', 'unfinished', 'waiting', 'direct' ],
 	#category : 'Kernel-Objects'
 }
 
@@ -86,7 +90,7 @@ RemoteDeepCopies >> copyOfMember: anObject occurrences: anInteger of: aCopy [
 	(super defersCopyOf: anObject) ifTrue: [
 		self defer: anObject as: #member extra: anInteger in: aCopy.
 		^ anObject ].
-	stored := self placeFor: (anObject deepCopyIn: self) in: aCopy.
+	stored := self placeFor: (self walked: anObject) in: aCopy.
 	(self isPlaceholder: stored) ifTrue: [ self defer: stored as: #member extra: anInteger in: aCopy ].
 	^ stored
 ]
@@ -95,8 +99,10 @@ RemoteDeepCopies >> copyOfMember: anObject occurrences: anInteger of: aCopy [
 RemoteDeepCopies >> copyOf: anObject as: aRole extra: anExtra in: aCopy [
 	"As DeepCopies', for a slot: anObject's deep copy, or anObject itself, recorded, when defersCopyOf:
 	answers true. aCopy is unfinished where that is a stand-in or an unfinished copy."
-	| copied |
+	| before copied |
+	before := self deferredCount.
 	copied := super copyOf: anObject as: aRole extra: anExtra in: aCopy.
+	copied == anObject ifFalse: [ self noteSince: before in: copied ].
 	((self isUnfinished: copied) or: [ copied == anObject and: [ self defersStandIn: anObject ] ]) ifTrue: [ self note: copied in: aCopy ].
 	^ copied
 ]
@@ -115,10 +121,10 @@ RemoteDeepCopies >> copyOfKey: aKey value: aValue into: aDictionary [
 		^ super copyOfKey: aKey value: aValue into: aDictionary ].
 	storedKey := isStandIn
 		ifTrue: [ self placeholderOf: aKey ]
-		ifFalse: [ self placeFor: (aKey deepCopyIn: self) in: aDictionary ].
+		ifFalse: [ self placeFor: (self walked: aKey) in: aDictionary ].
 	isStandIn ifTrue: [ self note: aKey in: aDictionary ].
 	valueDeferred := self defersCopyOf: aValue.
-	storedValue := valueDeferred ifTrue: [ aValue ] ifFalse: [ aValue deepCopyIn: self ].
+	storedValue := valueDeferred ifTrue: [ aValue ] ifFalse: [ self walked: aValue ].
 	((self isUnfinished: storedValue) or: [ valueDeferred and: [ self defersStandIn: aValue ] ]) ifTrue: [ self note: storedValue in: aDictionary ].
 	(self isPlaceholder: storedKey) ifTrue: [
 		self defer: (isStandIn ifTrue: [ aKey ] ifFalse: [ storedKey ]) as: #key extra: storedValue in: aDictionary ].
@@ -129,7 +135,7 @@ RemoteDeepCopies >> copyOfKey: aKey value: aValue into: aDictionary [
 { #category : #testing }
 RemoteDeepCopies >> isUnfinished: aCopy [
 	"Whether aCopy holds a stand-in that waits for its copy, or a copy that does (note:in:), as far as the
-	walk has seen it: a part that is walked still, since it holds what holds aCopy, is not among them."
+	walk has seen it: not by a part that is walked still, since it holds what holds aCopy (direct)."
 	^ unfinished notNil and: [ unfinished includesKey: aCopy ]
 ]
 
@@ -143,8 +149,13 @@ RemoteDeepCopies >> note: aPart in: aCopy [
 { #category : #private }
 RemoteDeepCopies >> placeFor: aCopy in: aCollection [
 	"What aCollection, a collection the walk rebuilds, stores for aCopy, a member's or a key's copy: a
-	placeholder that holds it where it is unfinished, else itself."
-	(self isUnfinished: aCopy) ifFalse: [ ^ aCopy ].
+	placeholder that holds it where it is unfinished, else itself, aCollection noted in direct unless
+	aCopy is a value."
+	(self isUnfinished: aCopy) ifFalse: [
+		(Behavior isValueClass: (Behavior classOf: aCopy)) ifFalse: [
+			direct isNil ifTrue: [ direct := IdentitySet new ].
+			direct add: aCollection ].
+		^ aCopy ].
 	self note: aCopy in: aCollection.
 	^ RemoteCopyPlaceholder holding: aCopy
 ]
@@ -182,8 +193,9 @@ RemoteDeepCopies >> replaceStandIns [
 	that the route answers inside a TESSERA turn defers, which is walked with me too (the staged copy's
 	deepCopyIn:), is asked after. When nothing is left to ask, the copies are put in place: in slots and
 	as values first, then as members and keys, which are hashed by what they hold, collection by
-	collection (finish:). What else was deferred stays in deferred, in its order, each record naming what
-	is stored now: the copy, where a stand-in was the key or the value beside its referent."
+	collection (finish:); last, the collections in direct are rehashed. What else was deferred stays in
+	deferred, in its order, each record naming what is stored now: the copy, where a stand-in was the key
+	or the value beside its referent."
 	| others placed |
 	others := OrderedCollection new.
 	placed := OrderedCollection new.
@@ -201,6 +213,8 @@ RemoteDeepCopies >> replaceStandIns [
 		others addAll: (records reject: [ :record | self isMine: record ]) ].
 	placed do: [ :record | self replace: record ].
 	waiting keys do: [ :each | self finish: each ].
+	(direct notNil and: [ placed notEmpty or: [ waiting notEmpty ] ]) ifTrue: [ direct do: [ :each | each rehash ] ].
+	direct := nil.
 	unfinished := nil.
 	waiting := nil.
 	others isEmpty ifTrue: [ ^ self ].
@@ -292,4 +306,31 @@ RemoteDeepCopies >> store: anObject inSlot: index of: aCopy [
 	index <= named
 		ifTrue: [ aCopy instVarAt: index put: anObject ]
 		ifFalse: [ aCopy basicAt: index - named put: anObject ]
+]
+
+{ #category : #private }
+RemoteDeepCopies >> deferredCount [
+	"How many records the walk has deferred since the last round (replaceStandIns)."
+	^ self deferred isNil ifTrue: [ 0 ] ifFalse: [ self deferred size ]
+]
+
+{ #category : #private }
+RemoteDeepCopies >> walked: anObject [
+	"anObject's deep copy, noted as unfinished where its walk has deferred a stand-in and no hook of mine
+	was asked for the slot: a class whose deepCopyInto: sends deepCopyIn: itself."
+	| before copied |
+	before := self deferredCount.
+	copied := anObject deepCopyIn: self.
+	copied == anObject ifFalse: [ self noteSince: before in: copied ].
+	^ copied
+]
+
+{ #category : #private }
+RemoteDeepCopies >> noteSince: anInteger in: aCopy [
+	"aCopy, whose walk has just ended, is unfinished where the walk has deferred a stand-in or a waiting copy
+	since anInteger records were there and no hook has noted it: the copies those records name are its parts."
+	(self deferredCount = anInteger or: [ self isUnfinished: aCopy ]) ifTrue: [ ^ self ].
+	anInteger + 1 to: self deferredCount do: [ :index | | record |
+		record := self deferred at: index.
+		(self isMine: record) ifTrue: [ self note: (record at: 1) in: aCopy ] ]
 ]

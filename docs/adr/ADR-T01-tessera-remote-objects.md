@@ -7227,8 +7227,12 @@ The review found faults, two of them new with the changed rules, and the repair 
   mostly stored in a second entry, and the first kept the stand-in. It is so since D.11 was built (T57). Now a key
   that holds a stand-in waits, and is placed after whatever it holds. Every other key is stored during the walk as
   before, since a collection of a class with its own rule for its keys may send them a message, which a placeholder
-  does not understand; such a class still meets one where a key of it holds a remote object. A member that
-  holds one and occurs n times in a `Bag` costs n steps, as a stand-in does.
+  does not understand; such a class still meets one where a key of it holds a remote object. A key whose class
+  copies itself with `deepCopyIn:` waits where its walk has deferred something. A key may hash by an object that is
+  walked still when the key is stored, the owner of the `Dictionary` that the key names: so each collection that has
+  stored an object at once is rehashed at the end, where the walk met a stand-in. A member that holds a stand-in and
+  occurs n times in a `Bag` costs n steps, as a stand-in does. In a turn a staged copy holds what was staged with it as
+  itself, and no stand-in: the case arises there with the stand-ins that the turn puts into keys of its own.
 - **Not repaired here: a closed child of the turn** (C.8, C.9, D.9). The home answers `enqueue:`, §1.1.3's primitives and
   the reads of other homes in a handler around the turn, and no signal but a failure leaves a nested
   transaction (ADR-019 L.1). `guide.md` names the limit.
