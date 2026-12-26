@@ -85,8 +85,9 @@ ConformanceOfferExhaustionTest >> testAnOfferThatCannotBeDescribedIsNotSilentlyM
 	#omitted for the record; #minimal at the encoder's entry; four #omitted, two for the declaration,
 	which the block made and which is copied out, and two for the rows; three #minimal for the failure's
 	description; six #omitted for the summary and the offer; two #minimal for the causes; #described when
-	nothing failed. In a future 16, for the declaration is not copied there. In a reconstruction two:
-	#minimal, #described."
+	nothing failed. In a future 22, since the offer is described where it is made, with a description of the
+	failure that is its own: 15 #omitted for the two; six #minimal for the description that is delivered;
+	#described. In a reconstruction two: #minimal, #described."
 	#(#transaction #child #future) do: [ :way | | answers |
 		answers := self failIn: way offering: #use at: #duringFailureEncoding class: #reporting operation: #failureEncode.
 		self assert: #omitted equals: answers first.
@@ -100,13 +101,83 @@ ConformanceOfferExhaustionTest >> testAnOfferThatCannotBeDescribedIsNotSilentlyM
 { #category : #tests }
 ConformanceOfferExhaustionTest >> testAnOfferThatTheCauseOfAScopeFailureCannotHave [
 	"§10.8, §27.6.4: the failure of a scope's body keeps its lapsed offer. Whichever allocation of the report fails, the
-	scope failure arrives with the failure itself, and that says that an offer was omitted."
-	| answers |
+	scope failure arrives with the failure itself, and that says that an offer was omitted. When the offer is made, the
+	scope failure describes the failure once more (testADescriptionThatAScopeFailureCannotHave), and a shortage there
+	takes nothing from the cause."
+	| answers omitted |
 	answers := self failIn: #scope offering: #use at: #duringFailureEncoding class: #reporting operation: #failureEncode.
 	self assert: (answers size > 10) description: answers printString.
+	omitted := answers count: [ :each | each == #omitted ].
+	self assert: omitted > 10 description: answers printString.
 	self
-		assert: (answers allButLast allSatisfy: [ :each | each == #omitted ])
+		assert: ((answers copyFrom: 1 to: omitted) allSatisfy: [ :each | each == #omitted ])
+		description: answers printString.
+	self
+		assert: ((answers copyFrom: omitted + 1 to: answers size) allSatisfy: [ :each | each == #described ])
 		description: answers printString
+]
+
+{ #category : #fixtures }
+ConformanceOfferExhaustionTest >> failureOfAScope [
+	"The failure of a scope whose body offers #use."
+	^ [ TaskScope run: [ :scope |
+		[ Error signal: 'no memory' ]
+			withRestart: #use offering: { #given -> #scalar } report: 'Use another' do: [ :given | given ] ] ]
+				on: ScopeFailure
+				do: [ :e | e return: e ]
+]
+
+{ #category : #fixtures }
+ConformanceOfferExhaustionTest >> toldByTheBodyOf: aFailure [
+	"#described where the entry of the body has the offer, #omitted where it says that one is missing, #lost where the scope
+	failure says that the entry is missing; #silent where nothing says so."
+	self assert: 'no memory' equals: aFailure cause messageText.
+	aFailure isBodyFailureOmitted ifTrue: [ ^ #lost ].
+	aFailure bodyFailure lapsedOffer notNil ifTrue: [ ^ #described ].
+	^ aFailure bodyFailure isOfferOmitted ifTrue: [ #omitted ] ifFalse: [ #silent ]
+]
+
+{ #category : #tests }
+ConformanceOfferExhaustionTest >> testADescriptionThatAScopeFailureCannotHave [
+	"§10.8, §27.6.4: the scope failure contains the failure of its body as a description too. Whichever allocation of the
+	report fails, the scope failure arrives and says what is missing. The minimal failure that was allocated with the scope
+	and stands in for one that cannot be built has the description as well (testTheMinimalScopeFailureDescribesItsBody)."
+	| var nth var fired told |
+	told := OrderedCollection new.
+	nth := 0.
+	fired := true.
+	[ fired == true ] whileTrue: [ | var failure |
+		nth := nth + 1.
+		failure := nil.
+		fired := RuntimeFaultInjection
+			failAt: #duringFailureEncoding
+			class: #reporting
+			operation: #failureEncode
+			nth: nth
+			during: [ failure := self failureOfAScope ].
+		fired == #notAvailable ifTrue: [ self skip: 'needs feature fault-injection' ].
+		told add: (self toldByTheBodyOf: failure) ].
+	self assert: #described equals: told last.
+	self assert: (told includes: #omitted) description: told printString.
+	self assert: (told includes: #lost) description: told printString.
+	self deny: (told includes: #silent) description: told printString
+]
+
+{ #category : #tests }
+ConformanceOfferExhaustionTest >> testTheMinimalScopeFailureDescribesItsBody [
+	"§27.6.10, row 7: the failure that was allocated with the scope is delivered, and has what was described before."
+	| var failure fired |
+	failure := nil.
+	fired := RuntimeFaultInjection
+		failAt: #duringAggregateConstruction
+		class: #reporting
+		operation: #aggregateBuild
+		nth: 1
+		during: [ failure := self failureOfAScope ].
+	fired == #notAvailable ifTrue: [ self skip: 'needs feature fault-injection' ].
+	self assert: fired.
+	self assert: failure isTruncated.
+	self assert: #described equals: (self toldByTheBodyOf: failure)
 ]
 
 { #category : #tests }

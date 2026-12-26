@@ -225,7 +225,14 @@ fn a_scope_fails_in_an_image_whose_failures_have_no_slot_for_its_body() {
     let directory = Path::new(env!("CARGO_TARGET_TMPDIR")).join("corpus-of-layout-14");
     let _ = std::fs::remove_dir_all(&directory);
     copy_tree(&corpus(), &directory, &|name, text| match name {
-        "StructuredFailure.class.st" => text.replace(", 'bodyFailure' ]", " ]"),
+        "StructuredFailure.class.st" => {
+            // The variable, and the one method that writes it.
+            let from = text
+                .find("{ #category : #accessing }\nStructuredFailure >> cause:")
+                .expect("cause:");
+            let to = from + 1 + text[from + 1..].find("{ #category").expect("a next method");
+            format!("{}{}", &text[..from], &text[to..]).replace(", 'bodyFailure' ]", " ]")
+        }
         "ScopeFailure.class.st" => {
             let accessors = text
                 .find("{ #category : #accessing }")

@@ -49,7 +49,7 @@
 //! cause, each through its own schema or descriptively — up to the schema's `causalLimit`
 //! (default [`Limits::causal_depth`]); a longer chain, a cycle (cut by identity) or a cause that the
 //! execution may not read (§19.11.5: `Encoder::readable`, asked for each, and for the exception
-//! itself: [`encode_one`]) sets
+//! itself: `encode_one`) sets
 //! `TRUNCATED` (F-34.3-183). In the outcome of a process (§8.9, slice NF1) `CAUSES` goes on beside
 //! that limit with what the failure contains besides: the child failures of a structured failure
 //! ([`Limits::children`]; at an abort boundary too, the module `children`), and last, for a process whose cancellation was under way, a descriptive
