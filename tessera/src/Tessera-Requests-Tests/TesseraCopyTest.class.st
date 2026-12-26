@@ -347,3 +347,66 @@ TesseraCopyTest >> testUnderASharedRegionsAllocationTheCopiesAreTheRegions [
 	self assert: refusal reason = #mutableRemoteOfOtherHome description: 'is refused as anywhere'.
 	self assert: refusal subject names: other
 ]
+
+{ #category : #tests }
+TesseraCopyTest >> testAKeyThatHoldsAStandInIsFoundInTheCopy [
+	"D.11: a member or a key that is no stand-in may hold one, and hash by it — an Array, an Array in an Array, a Dictionary that has such a key itself, an object of a class with its own = and hash. In a deep copy it is found by what it holds then, the copied object in the stand-in's place, in a Dictionary, a Set and a Bag; a stand-in that is the value beside such a key has its copy in that entry, and each collection has as many entries as the original. So too in a shared graph, whose walk runs inside a transaction."
+	| other first second region local shared |
+	other := self openShop.
+	first := self on: other request: 'o1' send: #publishNew:count: with: { 'catalog'. 3 }.
+	second := self on: other request: 'o2' send: #publishNew:count: with: { 'spare'. 5 }.
+	local := self graphKeyedBy: first and: second.
+	self checkKeysOf: local deepCopy.
+	region := SharedRegion create.
+	shared := region allocateDuring: [ self graphKeyedBy: first and: second ].
+	self assert: shared basicIsShared.
+	self checkKeysOf: shared deepCopy.
+	self checkKeysOf: (region allocateDuring: [ shared deepCopy ]).
+	{ first. second } do: [ :each | | copy |
+		copy := (Dictionary new at: { each. 2 } put: each; yourself) deepCopy.
+		self assert: copy size equals: 1.
+		self deny: (self isLeftover: copy values asArray first).
+		self assert: (copy at: { copy values asArray first. 2 } ifAbsent: [ #lost ]) == copy values asArray first ].
+	self assert: ((local at: 1) at: { first. 2 }) equals: 'plain'.
+	self assert: (local at: 1) size equals: 5
+]
+
+{ #category : #helpers }
+TesseraCopyTest >> graphKeyedBy: first and: second [
+	"A Dictionary, a Set and a Bag whose keys and members hold the two stand-ins, then the stand-ins."
+	| dictionary inner |
+	inner := Dictionary new at: { first. 9 } put: second; yourself.
+	dictionary := Dictionary new
+		at: { first. 2 } put: 'plain';
+		at: { second. 2 } put: first;
+		at: { 1. { first. { second } } } put: 'nested';
+		at: inner put: 'a dictionary as key';
+		at: 'k' put: second;
+		yourself.
+	^ {
+		dictionary.
+		Set new add: { first. 2 }; add: { second. 2 }; add: (TesseraPlaceFixture aisle: { first } shelf: 1); add: 7; yourself.
+		Bag new add: { first. 2 } withOccurrences: 3; add: { second. 2 }; add: first withOccurrences: 2; yourself.
+		first.
+		second }
+]
+
+{ #category : #helpers }
+TesseraCopyTest >> checkKeysOf: copy [
+	"What testAKeyThatHoldsAStandInIsFoundInTheCopy says of copy, a deep copy of graphKeyedBy:and:'s."
+	| dictionary set bag first second var inner |
+	dictionary := copy at: 1. set := copy at: 2. bag := copy at: 3. first := copy at: 4. second := copy at: 5.
+	self assert: { first count. second count } equals: { 3. 5 }.
+	self assert: { dictionary size. set size. bag size } equals: { 5. 4. 6 }.
+	self assert: (dictionary at: { first. 2 } ifAbsent: [ #lost ]) equals: 'plain'.
+	self assert: (dictionary at: { second. 2 } ifAbsent: [ #lost ]) == first description: 'a value beside such a key'.
+	self assert: (dictionary at: { 1. { first. { second } } } ifAbsent: [ #lost ]) equals: 'nested'.
+	inner := Dictionary new at: { first. 9 } put: second; yourself.
+	self assert: (dictionary at: inner ifAbsent: [ #lost ]) equals: 'a dictionary as key'.
+	self assert: (dictionary at: 'k') == second.
+	inner := dictionary keys detect: [ :each | each isKindOf: Dictionary ].
+	self assert: (inner at: { first. 9 } ifAbsent: [ #lost ]) == second description: 'inside the key'.
+	self assert: { set includes: { first. 2 }. set includes: { second. 2 }. set includes: (TesseraPlaceFixture aisle: { first } shelf: 1). set includes: 7 } equals: { true. true. true. true }.
+	self assert: { bag occurrencesOf: { first. 2 }. bag occurrencesOf: { second. 2 }. bag occurrencesOf: first } equals: { 3. 1. 2 }.
+	self deny: ((dictionary keys asArray , dictionary values asArray , set asArray , bag asArray) anySatisfy: [ :each | self isLeftover: each ]) description: 'nothing remote, no placeholder'
+]

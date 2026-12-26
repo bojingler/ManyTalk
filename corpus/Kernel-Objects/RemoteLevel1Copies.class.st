@@ -24,3 +24,9 @@ RemoteLevel1Copies >> defersStandIn: anObject [
 	"Nothing: a stand-in the walk meets keeps itself (RemoteStandIn >> deepCopyIn:)."
 	^ false
 ]
+
+{ #category : #hooks }
+RemoteLevel1Copies >> waitsForPlace: aCopy [
+	"None: what a copy holds is in its place when the walk leaves it, stand-ins among it."
+	^ false
+]

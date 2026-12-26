@@ -33,6 +33,9 @@ A review asked which of ManyTalk 0.10.0's new features TESSERA should use (few: 
 - **An exception that is no `Error` is the application's failure** (R5.3), recorded as a rejection, and a `Warning`
   that a handler hands on with `pass` or `outer` goes on, as outside a turn. Both ended the request without an
   answer of TESSERA's.
+- **A deep copy finds its keys.** In the `deepCopy` of a local graph, a key or a member that holds a remote object, as
+  the `Array` in `prices at: { item. 2 } put: 7`, was there and not found, since it was placed before the object was
+  copied in, and an entry whose value is a remote object too could be there twice. The original was not concerned, nor what a home keeps. Under the hood (`RemoteDeepCopies`).
 - **The guide names a limit**: no `enqueue:`, no primitive and no read of another home inside `Transaction
   atomicNested:`.
 
