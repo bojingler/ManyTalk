@@ -285,7 +285,10 @@ Left by the review of ManyTalk 0.10.0's new features (2026-12-26; ADR-T01's last
   limit until then.
 - **A restart `#sendAgain`** where a request got no answer: a handler anywhere above sends the same request again
   under its key, which it never sees and cannot change by mistake.
-- **A `hash` or `=` of an application's class that never ends** holds up the application of an entry, where no work
+- **A key that has no place, refused by the home that runs the turn.** Every replica counts what the hashes of an
+  entry read, and leaves a key without a place where they read too much ([modelling.md](docs/modelling.md)).
+  The leader could count it before it logs the entry, and refuse the request.
+- **A `hash` of an application's class that never ends** holds up the application of an entry, where no work
   bound counts. One that fails is caught.
 
 ## Hood items still to build

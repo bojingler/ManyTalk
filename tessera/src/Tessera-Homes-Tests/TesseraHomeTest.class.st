@@ -1184,9 +1184,10 @@ TesseraHomeTest >> testAKeyWhoseHashDoesNotEndStopsNoHome [
 
 { #category : #tests }
 TesseraHomeTest >> testWhatADefaultActionSignalsIsTheTurns [
-	"The default action of a Warning that no handler takes runs inside the turn, where it was signalled: an Error in it is the application's to handle, and else its failure; an effect in it is refused, also where a handler of the application would take any other error of it."
+	"The default action of a Warning that no handler takes runs inside the turn while the signal lasts, so that it may resume it or choose a restart: an Error in it is the application's to handle, and else its failure; an effect in it is refused, also where a handler of the application would take any other error of it."
 	| refused |
-	self assert: (self submit: #warn:handling: with: { 'answer'. false } token: 't1') result equals: #answered.
+	{ 'answer' -> #answered. 'warn and answer' -> #answered. 'resume' -> 5. 'choose' -> 6. 'enqueue' -> 1 } do: [ :each |
+		self assert: (self submit: #warn:handling: with: { each key. false } token: 'a-' , each key) result equals: each value ].
 	#('fail' 'warn') do: [ :each | | failed |
 		failed := self submit: #warn:handling: with: { each. false } token: 't-' , each.
 		self assert: failed isRejected description: each.

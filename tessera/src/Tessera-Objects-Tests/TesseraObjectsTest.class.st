@@ -278,7 +278,7 @@ TesseraObjectsTest >> testAHashThatReadsCollectionsIsAskedOnceTheyAreFull [
 
 { #category : #tests }
 TesseraObjectsTest >> testTheKeysOfAFillShareOneBudget [
-	"A turn may put many keys that hold one Array, and then store into this a chain of Arrays, each holding the one before it twice: each key has a hash that ends, and all together would take minutes, on every replica, each time the Dictionary is installed. What the hashes of a fill may read is limited in all (TesseraHashedFill budget). All keys stay, and those with a light hash are found, wherever they stand."
+	"A turn may put many keys that hold one Array, and then store into this a chain of Arrays, each holding the one before it twice: each key has a hash that ends, and all together would take minutes, on every replica, each time the Dictionary is installed. What the hashes of a fill may read is bounded for all of them (TesseraHashedFill budget). All keys stay, and those with a light hash are found, wherever they stand."
 	| shared register var chain versions copy |
 	shared := Array new: 1.
 	register := Dictionary new.
@@ -296,10 +296,10 @@ TesseraObjectsTest >> testTheKeysOfAFillShareOneBudget [
 
 { #category : #tests }
 TesseraObjectsTest >> testKeysWithTheSameHashAreToldApart [
-	"The hash of an Array reads its first eight elements: keys that differ only after them have the same one, and are compared."
+	"The hash of an Array reads its first eight elements: keys that differ only after them have the same one, however many there are. A fill compares none of them (TesseraKeyTable), and all are found."
 	| register versions |
 	register := Dictionary new.
-	1 to: 120 do: [ :i | register at: { 1. 2. 3. 4. 5. 6. 7. 8. { i }. Dictionary new at: { i } put: i; yourself } put: i ].
+	1 to: 400 do: [ :i | register at: { 1. 2. 3. 4. 5. 6. 7. 8. { i }. Dictionary new at: { i } put: i; yourself } put: i ].
 	versions := self versionsOf: register.
 	{ versions. versions reversed } do: [ :each | self assert: (self installed: each root: (TesseraObjectVersions oidOf: versions first)) holds: register ]
 ]
