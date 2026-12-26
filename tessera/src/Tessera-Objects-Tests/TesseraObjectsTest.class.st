@@ -294,14 +294,47 @@ TesseraObjectsTest >> testTheKeysOfAFillShareOneBudget [
 	1 to: 20 do: [ :i | self assert: (copy at: { 'light'. i } ifAbsent: [ #lost ]) equals: i negated ]
 ]
 
-{ #category : #tests }
-TesseraObjectsTest >> testKeysWithTheSameHashAreToldApart [
-	"The hash of an Array reads its first eight elements: keys that differ only after them have the same one, however many there are. A fill compares none of them (TesseraKeyTable), and all are found."
+{ #category : #helpers }
+TesseraObjectsTest >> findBeginnings: aGroupCount keysOfEach: aCount [
+	"aCount keys with each of aGroupCount beginnings, stored in turn, are found after a fill. The hash of an Array reads its first eight elements: keys that differ only after them have the same one, however many there are, and a fill compares none of them (TesseraKeyTable)."
 	| register versions |
 	register := Dictionary new.
-	1 to: 400 do: [ :i | register at: { 1. 2. 3. 4. 5. 6. 7. 8. { i }. Dictionary new at: { i } put: i; yourself } put: i ].
+	1 to: aCount do: [ :i |
+		1 to: aGroupCount do: [ :group |
+			register at: { 1. 2. 3. 4. 5. 6. 7. group. { i }. Dictionary new at: { i } put: i; yourself } put: group * 1000 + i ] ].
 	versions := self versionsOf: register.
 	{ versions. versions reversed } do: [ :each | self assert: (self installed: each root: (TesseraObjectVersions oidOf: versions first)) holds: register ]
+]
+
+{ #category : #tests }
+TesseraObjectsTest >> testManyKeysWithOneHashAreToldApart [
+	self findBeginnings: 1 keysOfEach: 250
+]
+
+{ #category : #tests }
+TesseraObjectsTest >> testKeysOfManyHashesInTurnAreToldApart [
+	self findBeginnings: 15 keysOfEach: 16
+]
+
+{ #category : #tests }
+TesseraObjectsTest >> testATableIsLaidOutAsPlainScanningDoes [
+	"Three hundred tables of 6 to 65 drawn keys with a few hashes among them, equal keys too: slot for slot what one scan after the other gives, each key in the first free place from its hash's remainder on."
+	1 to: 300 do: [ :seed | | var state draw count table set plain var index |
+		state := seed.
+		draw := [ :limit | state := state * 1103515245 + 12345 \\ 2147483648. state // 65536 \\ limit ].
+		count := 6 + (draw value: 60).
+		table := TesseraKeyTable room: count.
+		plain := Array new: (TesseraKeyTable capacityFor: count).
+		count timesRepeat: [ | key |
+			key := draw value: 12.
+			table place: key.
+			index := key hash \\ plain size + 1.
+			[ (plain at: index) isNil ] whileFalse: [ index := index \\ plain size + 1 ].
+			plain at: index put: key ].
+		set := Set new.
+		table installIn: set.
+		self assert: set size equals: count.
+		self assert: (set instVarAt: 1) = plain description: 'the table drawn with ' , seed printString ]
 ]
 
 { #category : #tests }
