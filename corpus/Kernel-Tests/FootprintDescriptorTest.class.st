@@ -142,17 +142,29 @@ FootprintDescriptorTest >> collectionsSoFar [
 ]
 
 { #category : #asking }
+FootprintDescriptorTest class >> given: anAnswer [
+	"1 if somebody was told anAnswer, 0 for nil and #refused."
+	^ (anAnswer isNil or: [ anAnswer == #refused ]) ifTrue: [ 0 ] ifFalse: [ 1 ]
+]
+
+{ #category : #asking }
+FootprintDescriptorTest class >> targetGivenBy: aDescriptor [
+	^ aDescriptor isNil ifTrue: [ 0 ] ifFalse: [ self given: (self told: [ aDescriptor target ]) ]
+]
+
+{ #category : #asking }
+FootprintDescriptorTest class >> partsGivenBy: aDescriptor [
+	^ aDescriptor isNil ifTrue: [ 0 ] ifFalse: [ self given: (self told: [ aDescriptor parts ]) ]
+]
+
+{ #category : #asking }
 FootprintDescriptorTest class >> askIn: aStorage [
 	"Ask the descriptor in the first cell of aStorage for its target and its parts until the second cell is
-	set, and answer how often there was something else than nil or an OwnershipError."
+	set, and answer how often it told something."
 	| var given |
 	given := 0.
 	[ (aStorage at: 2) isNil ] whileTrue: [
-		| descriptor |
-		descriptor := aStorage at: 1.
-		descriptor isNil ifFalse: [
-			{ self told: [ descriptor target ]. self told: [ descriptor parts ] } do: [ :answer |
-				(answer isNil or: [ answer == #refused ]) ifFalse: [ given := given + 1 ] ] ] ].
+		given := given + (self targetGivenBy: (aStorage at: 1)) + (self partsGivenBy: (aStorage at: 1)) ].
 	^ given
 ]
 
@@ -190,18 +202,77 @@ FootprintDescriptorTest >> testNobodyIsToldBecauseARegistrationEnds [
 		self assert: { 0. 0. 0 } equals: given asArray ]
 ]
 
+{ #category : #tests }
+FootprintDescriptorTest >> testALoanOfAPartTellsNothingOfTheRest [
+	"§4.11.2, §4.15.2: a loan that only overlaps a footprint does not cover it. The holder of one slot is
+	refused the reference to the whole storage, and the holder of one slot of a subregion's object the
+	members. The holder of the whole region is told of both what lies in it."
+	| control slot region member range sub told |
+	control := SharedStorage managedSize: 2 initial: 7.
+	slot := control registerRangeFrom: 1 length: 1.
+	region := OwnedRegion create.
+	member := region allocateDuring: [ Array with: 7 with: 8 ].
+	range := region registerRangeOf: member from: 1 length: 1.
+	sub := region registerSubregionContaining: { member }.
+	told := { slot -> control footprint. range -> sub. region control wholeRegionFootprint -> sub. region control wholeRegionFootprint -> range }
+		collect: [ :each |
+			| lent asked |
+			lent := each key.
+			asked := each value.
+			TaskScope run: [ :scope |
+				(scope fork: [ FootprintDescriptorTest tellsOf: asked ] under: (BorrowRequest readOnly: lent)) value ] ].
+	self assert: { { #refused. nil }. { nil. #refused }. { nil. 1 }. { 7. nil } } equals: told
+]
+
+{ #category : #tests }
+FootprintDescriptorTest >> testABorrowerLendsNothingOnThatHasEnded [
+	"§4.13.4, §4.15.3: a child that may lend parts of its loan on names a range whose registration has ended,
+	alone or in a union, and that is the reason. For one that stands and is not its own the reason is
+	its authority."
+	| region buffer mine ended other union reasons |
+	region := OwnedRegion create.
+	buffer := region allocateDuring: [ Array new: 6 withAll: 0 ].
+	mine := region registerRangeOf: buffer from: 1 length: 2.
+	ended := region registerRangeOf: buffer from: 3 length: 2.
+	other := region registerRangeOf: buffer from: 5 length: 2.
+	union := FootprintDescriptor unionOf: { mine. ended }.
+	region control unregister: ended.
+	reasons := TaskScope run: [ :scope |
+		(scope
+			fork: [
+				({ ended. union. other } collect: [ :each |
+					TaskScope run: [ :inner |
+						[ (inner fork: [ #lent ] under: (BorrowRequest exclusive: each)) value ]
+							on: Error
+							do: [ :e | e return: e class name ] ] ]) asReadOnlyCopy ]
+			under: (BorrowRequest exclusive: mine delegation: #partition)) value ].
+	self assert: #(InvalidFootprint InvalidFootprint OwnershipError) asArray equals: reasons asArray
+]
+
+{ #category : #'tests - what is held' }
+FootprintDescriptorTest >> testTheEndOfOthersTakesNothing [
+	"§4.13.4, §4.14.4: owners and managers of the same kinds of registrations end, and collections retire them.
+	The registrations of the running process stand: their descriptors tell what they told, and are lent."
+	| descriptors before |
+	descriptors := FootprintDescriptorTest kinds collect: [ :kind | FootprintDescriptorTest register: kind holding: 7 ].
+	before := descriptors collect: [ :each | FootprintDescriptorTest tellsOf: each ].
+	3 timesRepeat: [
+		(FootprintDescriptorTest kinds collect: [ :kind |
+			Task execute: [ (FootprintDescriptorTest register: kind holding: 8) isValid ] ])
+			do: [ :each | each awaitOutcome ].
+		RuntimeDiagnostics collectGarbage ].
+	self assert: before asArray equals: (descriptors collect: [ :each | FootprintDescriptorTest tellsOf: each ]) asArray.
+	descriptors do: [ :each |
+		self assert: #lent equals: (TaskScope run: [ :scope | (scope fork: [ #lent ] under: (BorrowRequest exclusive: each)) value ]) ]
+]
+
 { #category : #asking }
 FootprintDescriptorTest class >> askAllIn: aStorage [
-	"Ask the descriptors in every cell of aStorage but the first for their targets until the first is set, and
-	answer how often there was something else than nil or an OwnershipError."
+	"The same for the targets of the descriptors in every cell but the first, until the first is set."
 	| var given |
 	given := 0.
 	[ (aStorage at: 1) isNil ] whileTrue: [
-		2 to: aStorage size do: [ :i |
-			| descriptor answer |
-			descriptor := aStorage at: i.
-			answer := descriptor isNil ifFalse: [ self told: [ descriptor target ] ].
-			(answer isNil or: [ answer == #refused ]) ifFalse: [ given := given + 1 ] ] ].
+		2 to: aStorage size do: [ :i | given := given + (self targetGivenBy: (aStorage at: i)) ] ].
 	^ given
 ]
 
