@@ -4749,7 +4749,7 @@ For a resumable exception, `outer` is therefore a signal in every respect on whi
 - while it lasts, it is the signal of the exception. `resume:`, `invokeRestart: #resume with:`, and restart inspection through the exception concern it, and the standard restart of the earlier signal is not visible to it (above);
 - when the `outer` expression has returned, the earlier signal is the signal of the exception again. A `resume:` by the forwarding handler then returns at the signal point of that signal.
 
-Where no enclosing handler accepts the exception, its default action runs, and for a resumable exception the `outer` expression has the value of that action. For `pass`, and for `outer` on a non-resumable exception, the signal expression has that value, as where no handler accepted the signal, and the forwarding handler does not continue.
+Where no enclosing handler accepts the exception, its default action runs, and for a resumable exception the `outer` expression has the value of that action. For `pass`, and for `outer` on a non-resumable exception, the signal expression has that value, as where no handler accepted the signal, and the forwarding handler does not continue. After the exception has crossed an abort boundary, §18.2 decides whether its default action runs and what follows.
 
 `pass` signals nothing. The enclosing handler handles the signal that the passing handler was handling, with the restart stack of that signal’s signal point (§5.5.3). A restart that the passing handler established is not on it. `pass` has no offer point of its own either: the signal that continues has the offer points of its own signal point (§19.12.4). A re-signal with `signal` is a signal like any other, and its signal point is the `signal` expression. Its handler search begins there, so it reaches a handler that the re-signaling handler established around the expression.
 
@@ -9858,6 +9858,8 @@ A handler within a transaction may likewise invoke a restart that is in scope fo
 
 A `Warning` or `Notification` that no handler within the transaction accepts does not cross the abort boundary: its handler search ends there and its default action runs at the signal point within the transaction (§16.6).
 
+This applies to one that is raised in the transaction. One that has already crossed the boundary of a nested transaction and that no handler here accepts runs no default action here and crosses this boundary as well (§18.2).
+
 A handler within the transaction may forward the exception it handles with `pass` or `outer`. A forwarded exception that no further handler within the transaction accepts crosses under §18.2, a `Warning` or `Notification` included. A re-signal with `signal` does not forward. It is a new signal inside the transaction (§5.5.5): a `Warning` or `Notification` that no handler within the transaction accepts then has its default action at the `signal` expression, and every other exception crosses under §18.2. A handler that was established beyond the boundary and forwards from inside the transaction has no further handler within it, and its exception crosses in the same way (§18.5). An exception forwarded with `pass` or `outer` is then offered to the handlers that enclose the forwarding handler, and to no handler that the forwarding handler established itself (§18.5).
 
 Every other exception that no handler within the transaction accepts crosses under §18.2.
@@ -9886,6 +9888,10 @@ The transition is:
 An outside handler must never execute against the aborting scope’s tentative state.
 
 Step 8 continues the handler search that step 1 intercepted. It begins no new one. For a signal raised in the scope, the search continues with the handlers beyond the boundary, from the entry of the scope outwards. For an exception that a handler forwards with `pass` or `outer`, it continues with the handlers that enclose the forwarding handler, which are the handlers that the forwarding addresses (§5.5.5). The two differ where the forwarding handler was established beyond the boundary and has itself established handlers around the scope (§18.5).
+
+The default action of an exception that has crossed an abort boundary cannot continue the program as if nothing had been lost. It runs only where no handler beyond the boundary accepts the exception and no transaction scope remains to be crossed. An enclosing transaction does not run it, and the exception crosses that boundary as well. This holds for a `Warning` or a `Notification` that was forwarded out with `pass` or `outer` too, notwithstanding §18.1.
+
+Where the default action returns, its value is discarded, and the expression of the outermost transaction crossed signals a non-resumable `TransactionFailure` with the exception as its cause. This is a new signal, and its handler search begins at that expression. Where the default action ends the process, the process ends with the exception itself. The default action of `TransactionFailure` does not return.
 
 Nothing that a cleanup block does during step 2 keeps the scope (§18.4). A non-local return that leaves a cleanup block is not performed. A failure that escapes a cleanup block crosses in place of the first one, and the remaining steps are performed for it. A wait request in a cleanup block ends step 2, and the remaining steps are performed for the failure that was crossing (§16.9.4).
 

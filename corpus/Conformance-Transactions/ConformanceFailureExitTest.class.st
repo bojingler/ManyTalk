@@ -271,7 +271,8 @@ ConformanceFailureExitTest class >> forward: aClass by: aWay leaving: aNest with
 	that signal and not the handler, and forwards the exception in a cleanup block of its own: there as it is,
 	in a transaction, or in an atomicNested: in one; or as it is, to a handler further out that forwards it from
 	a transaction. #outerBefore does so with outer before the body fails again as well, and then with pass. With
-	aBoolean the handler takes a CannotReturn around that, but not one that the handler further out gets."
+	aBoolean the handler takes a CannotReturn or a TransactionFailure around that, but not one that the handler
+	further out gets."
 	| run |
 	run := [ [ [ TaskScope run: [ :scope |
 		[ [ ZeroDivide signal ] ensure: [ aClass new signal ] ] ensure: [ self note: #first ] ] ]
@@ -291,7 +292,7 @@ ConformanceFailureExitTest class >> forward: aClass by: aWay leaving: aNest with
 						self note: #wentOn ].
 					[ KeyNotFound signal ] ensure: [
 						aBoolean
-							ifTrue: [ leaving on: CannotReturn do: [ :g | self note: #caught. g return: nil ] ]
+							ifTrue: [ leaving on: CannotReturn , TransactionFailure do: [ :g | self note: #caught. g return: nil ] ]
 							ifFalse: [ leaving value ] ] ] ].
 	aNest == #further ifFalse: [ ^ run value ].
 	^ run on: aClass do: [ :e | Transaction atomic: [
@@ -814,10 +815,10 @@ ConformanceFailureExitTest >> testSuchAReturnAndTransactions [
 
 { #category : #'tests - a task scope' }
 ConformanceFailureExitTest >> testAHandlerOutsideForwardsAfterItsSignalHasEnded [
-	"§5.5.5, §5.5.6, §18.5: nobody takes the exception, and its default action answers for a signal that the
-	second failure has ended. CannotReturn, where the exception is forwarded or at the entry of the transaction
-	that it has left, which is discarded; and the body fails with that, or goes on failing where the handler
-	takes it."
+	"§5.5.5, §5.5.6: nobody takes the exception, and its default action answers for a signal that the second failure
+	has ended. CannotReturn, where the exception is forwarded. Where it has left a transaction on the way, that
+	one's expression signals TransactionFailure whatever has become of the signal (§18.2). The body fails with
+	that, or goes on failing where the handler takes it."
 	{ Notification. ConformanceResumableSignal } do: [ :class |
 		#(#pass #outer #outerBefore) do: [ :way |
 			#(#nothing #transaction #layer #further) do: [ :nest | | cell run |
@@ -826,18 +827,21 @@ ConformanceFailureExitTest >> testAHandlerOutsideForwardsAfterItsSignalHasEnded 
 				self assert: #(#failed #ScopeFailure) asArray equals: (self endOf: [
 					ConformanceFailureExitTest forward: class by: way leaving: nest with: cell catching: false ]).
 				self
-					assert: #CannotReturn
+					assert: (nest == #nothing ifTrue: [ #CannotReturn ] ifFalse: [ #TransactionFailure ])
 					equals: ([ run value: false ] on: ScopeFailure do: [ :e | e return: e cause class name asSymbol ]).
 				self
-					assert: (nest == #further ifTrue: [ #CannotReturn ] ifFalse: [ #KeyNotFound ])
+					assert: (nest == #further ifTrue: [ #TransactionFailure ] ifFalse: [ #KeyNotFound ])
 					equals: ([ run value: true ] on: ScopeFailure do: [ :e | e return: e cause class name asSymbol ]).
 				self
-					assert: ((nest == #nothing or: [ nest == #further ]) ifTrue: [ #tentative ] ifFalse: [ #before ])
+					assert: ((nest == #nothing or: [ nest == #further and: [ way ~~ #outerBefore ] ])
+						ifTrue: [ #tentative ]
+						ifFalse: [ #before ])
 					equals: (cell at: 1).
 				self assert: #before equals: (cell at: 2) ] ] ].
 	self assert: 72 equals: (self arrivalsAt: #first).
 	self assert: 72 equals: (self arrivalsAt: #second).
-	self assert: 24 equals: (self arrivalsAt: #cameBack).
+	"The handler further out takes the first outer as well, and that does not come back out of its transaction."
+	self assert: 18 equals: (self arrivalsAt: #cameBack).
 	self assert: 18 equals: (self arrivalsAt: #caught).
 	self assert: 0 equals: (self arrivalsAt: #wentOn)
 ]
@@ -847,7 +851,7 @@ ConformanceFailureExitTest >> testAnEarlierSignalDoesNotStandInForTheOneThatHasE
 	"§5.5.5: a resumption and the value of a pass go to 'the signal that the handler handles'. The scope's failure
 	has ended that one. An earlier signal of the same exception, which another handler handles, is still active
 	outside the scope, and does not take its place: the failure is not lost. After pass the handler has that
-	earlier signal, and goes on with it. return: needs no signal."
+	earlier signal, and goes on with it. return: needs no signal. The sixth leaves a transaction (§18.2)."
 	| actions |
 	actions := {
 		[ :e | e pass ].
@@ -859,15 +863,18 @@ ConformanceFailureExitTest >> testAnEarlierSignalDoesNotStandInForTheOneThatHasE
 		[ :e | Transaction atomic: [ e resume: #back ] ].
 		[ :e | e resignalAs: Warning new ] }.
 	#(#signal #outer) do: [ :way |
-		actions do: [ :each |
+		actions doWithIndex: [ :each :i |
 			self
-				assert: #CannotReturn
+				assert: (i = 6 ifTrue: [ #TransactionFailure ] ifFalse: [ #CannotReturn ])
 				equals: ([ self class signalAgainBy: way then: each ]
 					on: ScopeFailure
 					do: [ :e | e return: e cause class name asSymbol ]) ] ].
 	self assert: 0 equals: (self arrivalsAt: #wentOn).
 	self assert: #left equals: (self class signalAgainBy: #signal then: [ :e | e return: #left ]).
-	#(1 6) do: [ :i | self assert: nil equals: (self class signalAgainBy: #pass then: (actions at: i)) ].
+	self assert: nil equals: (self class signalAgainBy: #pass then: actions first).
+	self assert: #TransactionFailure equals: ([ self class signalAgainBy: #pass then: (actions at: 6) ]
+		on: ScopeFailure
+		do: [ :e | e return: e cause class name asSymbol ]).
 	#(3 4 7) do: [ :i | self assert: #back equals: (self class signalAgainBy: #pass then: (actions at: i)) ].
 	self assert: 0 equals: (self arrivalsAt: #wentOn)
 ]

@@ -904,7 +904,9 @@ stock at: #bolt put: 3.
 
 A class without a schema of its own, one whose schema asks for descriptive delivery, or one whose
 payload the boundary refuses arrives as a `TransactionFailure` with its tag instead; a `Warning` or
-a `Notification` stays inside unless a handler there forwards it. The programming-model examples
+a `Notification` stays inside unless a handler there forwards it. Where nobody takes one that has left the
+transaction, its default action runs, and `atomic:` signals a `TransactionFailure` with it as the cause:
+the program does not go on as if the writes had been kept (§18.2). The programming-model examples
 16–19 ([programming-model/](programming-model/README.md)) walk through typed reconstruction, an
 explicit omission, a refused payload and a descriptive domain tag.
 

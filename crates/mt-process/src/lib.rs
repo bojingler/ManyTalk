@@ -924,7 +924,7 @@ impl Process {
     /// cancellation mask it held for its cleanup. A native frame releases the mask held for a
     /// cleanup the unwinder runs, a structured join or a scope's exit (ADR-018 E.5–E.6),
     /// restores the allocation domain of a native `allocateDuring:` (§4.12.2 mandatory
-    /// cleanup), passes a queued waiting access's turn on (ADR-019 I.2: its ticket leaves the
+    /// cleanup), gives back the reservation of a crossing's delivery ([`NativeKind::Crossed`]), passes a queued waiting access's turn on (ADR-019 I.2: its ticket leaves the
     /// queue through [`access_exit`](Self::access_exit), the next whose wait has ended woken), and
     /// leaves the registration of a transaction's boundary frame that waits at its retry point
     /// for the grants over a storage (I.3, [`AccessExit::leave_retry`]), a grant's return (F.3)
@@ -955,6 +955,13 @@ impl Process {
                     self.cancel.mask_depth = self.cancel.mask_depth.saturating_sub(1);
                 }
                 NativeKind::AllocateDuring { depth } => self.restore_allocation(depth as usize),
+                // The next transaction's entry takes the reservation again, if the process has got none
+                // meanwhile (ADR-019 L.7).
+                NativeKind::Crossed { reserved, .. } | NativeKind::Forwarded { reserved, .. }
+                    if self.reserved_failure.is_null() =>
+                {
+                    self.reserved_failure = reserved;
+                }
                 // The governor `faultInject` installed is removed on every exit of its block.
                 NativeKind::FaultScope => mt_ledger::clear_governor(),
                 // ADR-022 N.1 (slice WS-L1.2): `withoutLevelZeroDo:`'s extent ends, whatever ends
@@ -1691,11 +1698,35 @@ impl Process {
         signals.count() == 1
     }
 
-    /// The frame of the signal that the running handler of the `on:do:` frame `handler` handles.
-    pub fn signal_handled_by(&self, handler: FrameRef) -> Option<usize> {
-        let mut running = self.handlers.iter().rev();
-        let activation = running.find(|h| h.handler == handler)?;
-        self.signal_of(activation.exception)
+    /// The innermost frame below `at` that has delivered `exception` beyond a boundary which it has crossed
+    /// (§18.2).
+    fn delivery_below(&self, at: usize, exception: Oop) -> Option<usize> {
+        (0..at).rev().find(|&index| {
+            matches!(self.frames[index].kind, FrameKind::Native(
+                NativeKind::Crossed { exception: of, .. } | NativeKind::Forwarded { exception: of, .. }
+            ) if of == exception)
+        })
+    }
+
+    /// Whether the signal that the search or the default action at the frame `at` belongs to is the one by
+    /// which `exception` is delivered beyond a boundary (§18.2).
+    pub fn delivers(&self, at: usize, exception: Oop) -> bool {
+        self.delivery_below(at, exception)
+            .is_some_and(|delivery| self.goes_on_with(delivery, at, exception))
+    }
+
+    /// The default action of `exception`, which was [delivered](Self::delivers) below the frame `at`, has
+    /// returned: the frame of the delivery keeps that what comes back to it is lost (§18.2). It is noted
+    /// when the value is there and not when the action begins, for a completion or a restart can leave the
+    /// action, and the block of the exception's own `signal` goes on.
+    pub fn lose_crossed(&mut self, at: usize, exception: Oop) {
+        if let Some(delivery) = self.delivery_below(at, exception)
+            && let FrameKind::Native(
+                NativeKind::Crossed { lost, .. } | NativeKind::Forwarded { lost, .. },
+            ) = &mut self.frames[delivery].kind
+        {
+            *lost = true;
+        }
     }
 
     /// The frame of the signal that the running handler of the `on:do:` frame `handler` forwards with
@@ -1716,6 +1747,7 @@ impl Process {
                         exception: crossed,
                         handler,
                         pass: true,
+                        ..
                     }) if crossed == exception => Some((handler, index)),
                     _ => None,
                 });
@@ -2498,13 +2530,11 @@ mod tests {
         let passing = search(&mut p, e, SearchBy::Pass);
         assert_eq!(p.signal_of(e), Some(first), "pass signals nothing");
         assert!(p.goes_on_with(bottom, passing, e), "it goes on with it");
-        assert_eq!(p.signal_handled_by(handler), None);
         p.push_handler(HandlerActivation {
             exception: e,
             handler,
             run: p.frame_ref(first),
         });
-        assert_eq!(p.signal_handled_by(handler), Some(first));
         // What `pass` took out of a transaction is, handed on by a further handler, still that signal.
         let height = p.frames.len();
         for (pass, expected) in [(true, Some(first)), (false, None)] {
@@ -2512,16 +2542,18 @@ mod tests {
                 exception: int(7),
                 handler,
                 pass,
+                lost: false,
+                reserved: Oop::NULL,
             };
             p.push_native_fresh(delivery, Marker::None, Oop::NULL);
             let delivered = search(&mut p, int(7), SearchBy::Signal);
+            assert!(p.delivers(delivered, int(7)) && !p.delivers(delivered, e));
             p.push_handler(HandlerActivation {
                 exception: int(7),
                 handler: other_handler,
                 run: p.frame_ref(delivered),
             });
             let top = p.frames.len();
-            assert_eq!(p.signal_handled_by(other_handler), Some(delivered));
             assert_eq!(
                 p.signal_passed_by(other_handler, top),
                 expected.or(Some(delivered))
@@ -3196,6 +3228,41 @@ mod tests {
         p.trace(Visit::Read, &mut |o| seen.push(*o));
         assert_eq!(seen.len(), without + 1);
         assert!(seen.contains(&Oop::small_integer(42).unwrap()));
+    }
+
+    #[test]
+    fn the_delivery_of_a_crossing_holds_the_reservation() {
+        // §27.6.4; ADR-019 L.7: a root while the frame has it. It goes back when the frame goes, unless
+        // the process has another by then, and a layer's delivery has none.
+        let mut p = process();
+        for (held, before, after) in [
+            (int(32), Oop::NULL, int(32)),
+            (int(32), int(33), int(33)),
+            (Oop::NULL, int(33), int(33)),
+            (Oop::NULL, Oop::NULL, Oop::NULL),
+        ] {
+            let crossed = NativeKind::Crossed {
+                exception: int(7),
+                lost: false,
+                reserved: held,
+            };
+            let forwarded = NativeKind::Forwarded {
+                exception: int(7),
+                handler: FrameRef::default(),
+                pass: true,
+                lost: false,
+                reserved: held,
+            };
+            for delivery in [crossed, forwarded] {
+                p.reserved_failure = before;
+                p.push_native_fresh(delivery, Marker::None, Oop::NULL);
+                let mut seen = Vec::new();
+                p.trace(Visit::Read, &mut |o| seen.push(*o));
+                assert_eq!(seen.contains(&int(32)), !held.is_null());
+                p.drop_all_frames();
+                assert_eq!(p.reserved_failure, after);
+            }
+        }
     }
 
     #[test]

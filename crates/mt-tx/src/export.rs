@@ -466,37 +466,9 @@ fn descriptive(
     if !reconstruction_check(interp) {
         return deliver_reserved(interp, heap, mark, exhausted);
     }
-    let Some(class) = interp.well_known_class(well_known_classes::TRANSACTION_FAILURE) else {
-        return Err(VmError::MissingClass("TransactionFailure"));
+    let Some(fresh) = fresh_failure(interp, heap, process, placement)? else {
+        return deliver_reserved(interp, heap, mark, exhausted);
     };
-    let Some(record) = heap.classes().get(class) else {
-        return Err(VmError::MissingClass("TransactionFailure"));
-    };
-    let request = AllocRequest {
-        class,
-        format: record.format,
-        branch: record.branch,
-        tag: Tag::RUNTIME,
-        len: record.instance_size as usize,
-        alloc_class: AllocationClass::Reporting,
-        runtime: false,
-        outside_attempt: false,
-    };
-    let allocated = placement
-        .request(interp, process, request)
-        .and_then(|request| interp.alloc(heap, process, request));
-    let fresh = match allocated {
-        Ok(fresh) => fresh,
-        Err(VmError::Allocation(_) | VmError::AllocFault(_)) => {
-            return deliver_reserved(interp, heap, mark, exhausted);
-        }
-        Err(e) => return Err(e),
-    };
-    if !is_failure_record(heap, fresh) {
-        return Err(VmError::Layout(
-            "a TransactionFailure's slots (ADR-019 A.2)",
-        ));
-    }
     // Nothing allocates below: the pinned oops are current. C.11: this runs after the rollback
     // or the layer's discard — reads of the frozen description, stores into the fresh
     // `TransactionFailure` just allocated in the worker's current allocation frame.
@@ -521,6 +493,95 @@ fn descriptive(
         heap.set_slot(fresh, slot, value);
     }
     Ok(fresh)
+}
+
+/// `TxHooks::value_lost` (§18.2; ADR-019's amendment on the default action after a crossing): the default
+/// action of `crossed`, a reconstruction that nobody took, has returned. A fresh `TransactionFailure` in the
+/// process's current allocation frame, with that exception as its cause, its tag and origin, and the reason
+/// `#defaultActionReturned`; it has no description, since the cause is there. Under a shortage
+/// `reserved`, armed as [`reconstruct`] arms it, with the cause; the caller forgets it then.
+pub fn value_lost(
+    interp: &mut Interpreter,
+    heap: &mut Heap,
+    process: &mut Process,
+    crossed: Oop,
+    reserved: Oop,
+) -> Result<Oop, VmError> {
+    let mark = interp.pinned().len();
+    // As `deliver_reserved` has them: the reservation, the tag, the origin; then the cause.
+    let tag = failure::tag_of(interp, heap, crossed)?;
+    interp.pinned().extend([reserved, tag, crossed, crossed]);
+    let origin = if interp.is_error(heap, crossed) {
+        "error"
+    } else {
+        "nonError"
+    };
+    let origin = symbol(interp, heap, process, origin);
+    interp.pinned()[mark + 2] = origin;
+    let result = (|| -> Result<Oop, VmError> {
+        let reason = symbol(interp, heap, process, "defaultActionReturned");
+        interp.pinned().push(reason);
+        let allocated = if reconstruction_check(interp) {
+            fresh_failure(interp, heap, process, Placement::OutsideAttempt)?
+        } else {
+            None
+        };
+        let Some(fresh) = allocated else {
+            let minimal = failure::minimal_failure(Reason::ReconstructionExhaustion, process.pid);
+            let failure = deliver_reserved(interp, heap, mark, minimal)?;
+            heap.set_slot(failure, tf::CAUSE, interp.pinned_roots()[mark + 3]);
+            return Ok(failure);
+        };
+        let [tag, origin, cause, reason] = [1, 2, 3, 4].map(|i| interp.pinned_roots()[mark + i]);
+        for (slot, value) in [
+            (tf::MESSAGE_TEXT, tag),
+            (tf::CAUSE, cause),
+            (tf::TAG, tag),
+            (tf::REASON, reason),
+            (tf::ORIGIN, origin),
+        ] {
+            heap.set_slot(fresh, slot, value);
+        }
+        Ok(fresh)
+    })();
+    interp.pinned().truncate(mark);
+    result
+}
+
+/// A `TransactionFailure` with the runtime tag, placed by `placement`, its slots `nil`; `None` when the
+/// heap refuses it.
+fn fresh_failure(
+    interp: &mut Interpreter,
+    heap: &mut Heap,
+    process: &mut Process,
+    placement: Placement,
+) -> Result<Option<Oop>, VmError> {
+    let missing = || VmError::MissingClass("TransactionFailure");
+    let class = interp
+        .well_known_class(well_known_classes::TRANSACTION_FAILURE)
+        .ok_or_else(missing)?;
+    let record = heap.classes().get(class).ok_or_else(missing)?;
+    let request = AllocRequest {
+        class,
+        format: record.format,
+        branch: record.branch,
+        tag: Tag::RUNTIME,
+        len: record.instance_size as usize,
+        alloc_class: AllocationClass::Reporting,
+        runtime: false,
+        outside_attempt: false,
+    };
+    let allocated = placement
+        .request(interp, process, request)
+        .and_then(|request| interp.alloc(heap, process, request));
+    match allocated {
+        Ok(fresh) if is_failure_record(heap, fresh) => Ok(Some(fresh)),
+        Ok(_) => Err(VmError::Layout(
+            "a TransactionFailure's slots (ADR-019 A.2)",
+        )),
+        Err(VmError::Allocation(_) | VmError::AllocFault(_)) => Ok(None),
+        Err(e) => Err(e),
+    }
 }
 
 /// The delivery under exhaustion (L.7; §27.6.4, §27.6.5, §19.11.11; ADR-020 F.5): the

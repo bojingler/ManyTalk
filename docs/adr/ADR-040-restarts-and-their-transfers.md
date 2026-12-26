@@ -453,22 +453,17 @@ Built: A to E, without step 3 of E. What the sections above leave open:
   allocation lease does not receive it.
 - **What a default action's value means after a crossing** (F.6, with question 1). The reconstruction
   is signalled anew, at the entry of the transaction, and it is not resumable. When no handler takes
-  it, its default action runs there. Whose value the action's answer is depends on which signal has
-  crossed (§18.5, "The offer point of a forwarded exception"):
-  - *`outer` of a resumable exception* raised a signal in the transaction. It ended with the
-    transaction, and the reconstruction stands in its place at the entry. The transaction's expression
-    has the value, and the handler goes on after it. `outer` itself has not returned.
-  - *`pass`, and `outer` of any other exception,* raised none: "The signal that continues was raised
-    beyond the boundary." That signal's expression has the value, as without the transaction, and the
-    handler does not go on (§5.5.5).
+  it, its default action runs there. *Amended for 0.11.0* (§18.2, the administrator, 2026-12-26): its value
+  is nobody's. It is discarded, and the expression of the outermost transaction signals a
+  `TransactionFailure` with the reconstruction as its cause (ADR-019 L.1), after `outer` as after `pass`, and
+  whether or not the signal that was passed still lives. The failure is a new signal in the block of the
+  forwarding handler, so a handler that this one has set up around the transaction is asked.
 
-    That signal can have ended while its handler goes on: a cleanup of a failing body raised it, the
-    handler lies outside the task scope, and the body has failed again in the handler (§10.8; ADR-003,
-    amendment of 2026-12-25). Then no expression can have the value, and `CannotReturn` is signalled where
-    the exception was forwarded (§5.5.6): at the `pass`, or, where that stood in a transaction, at the
-    transaction's entry. The scope with the `pass` in it was discarded before anybody was asked, and no
-    handler or cleanup of it is left. The reconstruction is a signal at the entry (§18.5), so that is the
-    innermost expression of the forwarding handler which still runs and stands for the `pass`.
+  Up to 0.10.0 the value depended on which signal had crossed (§18.5, "The offer point of a forwarded
+  exception"). `outer` of a resumable exception raised one in the transaction, which ended with it, and the
+  transaction's expression had the value. `pass` raised none, so the signal that it passed had it, or, where
+  that had ended meanwhile, `CannotReturn` was signalled at the transaction's entry. For the offer point the
+  difference remains.
 
   So `pass` travels with the crossing (`Pending::Forward`, `NativeKind::Forwarded`), through every
   scope that the exception leaves. An `outer` or a `pass` that a later handler sends to the

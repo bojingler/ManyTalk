@@ -71,11 +71,12 @@ pub mod export;
 pub mod transfer;
 
 /// The hooks [`install`] sets (ADR-019 A.6): [`export::reserve_failure`], [`export::export`],
-/// [`export::reconstruct`] and [`transfer::extract`].
+/// [`export::reconstruct`], [`export::value_lost`] and [`transfer::extract`].
 pub const HOOKS: TxHooks = TxHooks {
     reserve_failure: export::reserve_failure,
     export: export::export,
     reconstruct: export::reconstruct,
+    value_lost: export::value_lost,
     extract: transfer::extract,
 };
 

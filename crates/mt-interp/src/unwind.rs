@@ -474,40 +474,42 @@ impl Interpreter {
                 self.unwind(heap, process, Pending::HandlerReturn { handler, value })
             }
             NativeKind::UnwindContinue(_) => self.end_cleanup(heap, process),
-            // §5.5.5, §18.5: nobody took the reconstruction of a passed exception, and its default
-            // action has answered. The signal that was passed has that value, as it has without the
-            // transaction, and the handler that passed it does not go on.
-            NativeKind::Forwarded {
-                handler,
-                pass: true,
+            // §18.2: nobody took the reconstruction, and its default action has answered. That can't go on
+            // as if nothing had been lost: the value is discarded, and the expression of the transaction
+            // signals what has happened, a signal of its own.
+            NativeKind::Crossed {
+                exception,
+                lost: true,
+                reserved,
+            }
+            | NativeKind::Forwarded {
+                exception,
+                lost: true,
+                reserved,
                 ..
             } => {
-                let value = pop_operand(process, index).unwrap_or(self.nil);
-                let Some(signal) = process.signal_handled_by(handler) else {
-                    // The body that raised it has failed again since: its signal has ended (§10.8), and
-                    // the handler, from outside the scope, goes on. `CannotReturn`, as without the
-                    // transaction (§5.5.6). That is discarded with the `pass` in it, and its entry, where
-                    // the reconstruction is a signal (§18.5), is what the handler still runs of it.
-                    let Some(f) = process.pop_frame() else {
-                        return Step::Error(VmError::NotRunnable);
-                    };
-                    process.stack.truncate(f.receiver_slot());
-                    return self.signal_well_known(
-                        heap,
-                        process,
-                        well_known_classes::CANNOT_RETURN,
-                        "pass: no handler of the exception is running",
-                        FaultCompletion::PushValue,
-                    );
+                let Some(hooks) = self.tx_hooks else {
+                    return Step::Error(VmError::Layout(
+                        "a crossed exception without transaction hooks (ADR-019 A.6: mt_tx::install)",
+                    ));
                 };
-                let pending = Pending::Resume {
-                    signal: process.frame_ref(signal),
-                    value,
-                    evaluate: false,
+                let Some(f) = process.pop_frame() else {
+                    return Step::Error(VmError::NotRunnable);
                 };
-                self.unwind(heap, process, pending)
+                process.stack.truncate(f.receiver_slot());
+                let failure = match (hooks.value_lost)(self, heap, process, exception, reserved) {
+                    Ok(failure) => failure,
+                    Err(e) => return Step::Error(e),
+                };
+                // The frame has given the reservation back as it went; delivered, it is spent.
+                if failure == process.reserved_failure {
+                    process.reserved_failure = Oop::NULL;
+                }
+                self.signal_failure(heap, process, failure)
             }
-            NativeKind::AfterFault(_) | NativeKind::Forwarded { .. } => {
+            NativeKind::AfterFault(_)
+            | NativeKind::Crossed { .. }
+            | NativeKind::Forwarded { .. } => {
                 let completion = match kind {
                     NativeKind::AfterFault(completion) => completion,
                     _ => FaultCompletion::PushValue,
@@ -525,6 +527,11 @@ impl Interpreter {
                     FaultCompletion::Discard => Step::Continue,
                     FaultCompletion::BlockReturn => self.return_from_top(heap, process, value),
                     FaultCompletion::Negate => self.negate_answer(heap, process, value),
+                    FaultCompletion::LoseCrossed => {
+                        process.lose_crossed(index, f.receiver);
+                        process.stack.push(value);
+                        Step::Continue
+                    }
                 }
             }
             NativeKind::AllocateDuring { .. } => {
@@ -664,6 +671,37 @@ impl Interpreter {
         }
     }
 
+    /// Nobody accepts `exception`: the body of the send at the frame `index` runs the default action, and
+    /// the signal lasts until it has returned (§5.5.5; ADR-040 B). Where that signal delivers what has
+    /// crossed a boundary, the value of the action is lost (§18.2), and a frame below notes it when it
+    /// comes ([`FaultCompletion::LoseCrossed`]). After `pass` it goes to `Exception >> primAnswer:`, which
+    /// does the same.
+    fn run_default_action(
+        &mut self,
+        heap: &mut Heap,
+        process: &mut Process,
+        index: usize,
+        exception: Oop,
+        signal: RunsFor,
+    ) -> Step {
+        let unhandled = Marker::DefaultAction(signal);
+        if signal == RunsFor::PassedSignal || !process.delivers(index, exception) {
+            return self.native_fail_into_body(heap, process, index, unhandled);
+        }
+        let f = process.frames[index];
+        debug_assert_eq!(f.num_temps, 0, "`signal` has no argument");
+        process.drop_frames_above(index);
+        process.pop_frame();
+        process.stack.truncate(f.receiver_slot());
+        let lose = NativeKind::AfterFault(FaultCompletion::LoseCrossed);
+        process.push_native_fresh(lose, Marker::None, exception);
+        process.stack.push(exception);
+        match activate_method(self, heap, process, f.code, 0, unhandled) {
+            Ok(()) => Step::Continue,
+            Err(e) => Step::Error(e),
+        }
+    }
+
     /// The first step of a signal, whose search the frame `index` holds (§5.5.5): whether it can be
     /// resumed, asked once, before a handler is asked to take it. The answer stays in the frame, and
     /// goes on into those of the handler and of the default action. `Err` with the step that sends
@@ -752,9 +790,6 @@ impl Interpreter {
         {
             return step;
         }
-        // Nobody accepts: the body runs the default action, and the signal lasts until it has
-        // returned (§5.5.5; ADR-040 B).
-        let unhandled = Marker::DefaultAction(signal);
         let mut pass = pass;
         // Where the search goes on: below the handler it asked last, or a plan that did not apply. The
         // walk begins at that handler each time, which is live: a plan is asked in a cleanup of an exit
@@ -771,6 +806,7 @@ impl Interpreter {
                     exception: crossed,
                     handler,
                     pass,
+                    ..
                 }) if crossed == exception && process.goes_on_with(i, index, exception) => {
                     process.live_index(handler).map(|i| (i, pass))
                 }
@@ -803,7 +839,7 @@ impl Interpreter {
                 found = found.max(stop.or_else(crossed));
             }
             let Some(i) = found else {
-                return self.native_fail_into_body(heap, process, index, unhandled);
+                return self.run_default_action(heap, process, index, exception, signal);
             };
             if plan(i) {
                 // §18.1: a `Warning` whose default action goes on is not asked for (ADR-041, question 4).
@@ -841,7 +877,7 @@ impl Interpreter {
             // aborts.
             Marker::AbortBoundary => {
                 if self.stays_inside_attempt(heap, process, exception, index, i) {
-                    return self.native_fail_into_body(heap, process, index, unhandled);
+                    return self.run_default_action(heap, process, index, exception, signal);
                 }
                 return self.abort_boundary_crossing(heap, process, exception, None);
             }
@@ -1536,13 +1572,29 @@ impl Interpreter {
         failure: Oop,
         forwarder: Option<Forwarder>,
     ) -> Step {
-        let Some(Forwarder { handler, pass }) = forwarder else {
-            return self.signal_failure(heap, process, failure);
+        // The transaction's reservation, unless this delivery has spent it. In a transaction it is that
+        // one's, which goes on.
+        let reserved = if process.attempt.is_none() {
+            std::mem::replace(&mut process.reserved_failure, Oop::NULL)
+        } else {
+            Oop::NULL
         };
-        let below = NativeKind::Forwarded {
-            exception: failure,
-            handler,
-            pass,
+        let below = match forwarder {
+            Some(Forwarder { handler, pass }) => NativeKind::Forwarded {
+                exception: failure,
+                handler,
+                pass,
+                lost: false,
+                reserved,
+            },
+            None => {
+                self.replace_cancellation(process, failure);
+                NativeKind::Crossed {
+                    exception: failure,
+                    lost: false,
+                    reserved,
+                }
+            }
         };
         self.signal_above(heap, process, below, failure)
     }
@@ -1559,10 +1611,16 @@ impl Interpreter {
         process: &mut Process,
         failure: Oop,
     ) -> Step {
+        self.replace_cancellation(process, failure);
+        self.signal_existing(heap, process, failure, FaultCompletion::PushValue)
+    }
+
+    /// The outcome of the cancellation that is under way, if one is, becomes `failure`
+    /// ([`signal_failure`](Self::signal_failure)).
+    fn replace_cancellation(&self, process: &mut Process, failure: Oop) {
         if process.is_cancelling() {
             process.continue_cancellation(failure, self.nil);
         }
-        self.signal_existing(heap, process, failure, FaultCompletion::PushValue)
     }
 
     /// A fresh instance of exception `class` whose `messageText` is `message`, in the process's

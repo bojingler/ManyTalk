@@ -198,6 +198,33 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
   the one that did so is asked as well, and one around the `pass` is not. Unchanged: a cleanup block that runs as the handler leaves asks the
   handlers around itself; restarts are seen from the signal point; and where the handler lies outside a task
   scope whose body has signalled, an error of its block still fails that scope.
+- **A transaction that is lost no longer passes for one that has answered nil** (§18.1, §18.2; ADR-019 L.1,
+  L.6). An exception leaves the transaction, nobody outside handles it, and its default action returns. Up to
+  0.10.0 `atomic:` answered the value of that action, and the program went on without what the transaction had
+  written. Now the expression signals `TransactionFailure`, and `cause` is the exception. The `reason` is
+  `#defaultActionReturned`.
+
+  ```smalltalk
+  Transaction atomic: [ cell at: 1 put: 1. Exception new signal. 5 ]
+  Transaction atomic: [ [ Warning signal: 'low' ] on: Warning do: [ :e | e pass ] ]
+  Transaction atomic: [ [ MyNote signal ] on: MyNote do: [ :e | e pass ] ]    "a Notification without a schema"
+  ```
+
+  | | Up to 0.10.0 | Now |
+  |---|---|---|
+  | The first | nil, and the write is gone | a `TransactionFailure`; unhandled, it ends the process |
+  | The second | shows the message, then nil | shows the message, then a `TransactionFailure` whose cause is the `Warning` |
+  | The third | nil | a `TransactionFailure` with the tag `#MyNote`; unhandled, it ends the process |
+
+  To go on without the transaction, say so with a handler around it:
+  `[ Transaction atomic: [ … ] ] on: TransactionFailure do: [ :e | e return: nil ]`. To keep what it has
+  written, handle the exception inside. In a nested transaction the default action does not run at all: the
+  exception leaves the transaction around as well, and only the outermost expression fails. A handler that
+  has entered a transaction and forwards its exception out of it with `pass` or `outer` meets the same: a
+  handler around that transaction gets the failure. A cancelled task whose cleanup block loses a transaction
+  so fails with it, as after any other error there; it ended as cancelled. Unchanged: an exception whose
+  default action ends the process, such as `ZeroDivide`, ends it under its own name, and a `Warning` that
+  nobody forwards stays in the transaction.
 - **Where a handler or a restart takes a task scope out of a failure, a later `^` no longer changes that**
   (§10.8; ADR-003's amendment of 2026-12-25). The body of the scope is failing, and a handler outside takes a
   signal of its cleanup block and leaves, by `^`, `return:` or a restart. A cleanup block that this transfer runs

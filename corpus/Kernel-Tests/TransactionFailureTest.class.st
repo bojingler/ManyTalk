@@ -2,15 +2,16 @@
 §19, §27.6.4; ADR-019 L.3–L.7; slice WS-X1.1 of ADR-019 R): resuming an exception reconstructed
 at the boundary signals TransactionBoundaryError, and one reconstructed from a future's failure
 ProtectedSemanticsError (L.5); a TransactionFailure's tag, messageText, reason and origin, and its
-default action — ending the process for #error, answering nil for #nonError, the transaction
-answering it (L.6) —, a TransactionFailure crossing a future's boundary as itself through its own
+default action, which ends the process whatever the origin (L.6), a TransactionFailure crossing a
+future's boundary as itself through its own
 schema; values the attempt built copied out with their class, equality and hash, a value outside
 its chunks kept, a value too large for a description delivered descriptively (L.3); a
 projection of the attempt's identity graph whole after a collection; and, in the fault-injection
 build, the reserved TransactionFailure delivered under encoding and reconstruction exhaustion
 (L.7) over owned state — X-27.6.10-03's row tests write a shared cell as well — with the tag, the
 origin and the packed minimal record, the next transaction reserving anew, and a descriptive
-delivery's TransactionFailure that cannot be allocated delivering the reservation too.
+delivery's TransactionFailure that cannot be allocated delivering the reservation too, as does the failure
+where a default action has returned, whose reservation no other transaction spends.
 Slice WS-X1.2 adds a region-0 exception's own fields read in the attempt's view (L.3): what the
 attempt stored there read from its redo buffer, a fresh object of a shared region making the
 delivery descriptive and one from before the attempt surviving with its identity, the shared
@@ -185,12 +186,11 @@ TransactionFailureTest >> testANonErrorCrossesWithTheNonErrorOrigin [
 ]
 
 { #category : #tests }
-TransactionFailureTest >> testUnhandledItEndsTheProcessForAnErrorAndAnswersNilOtherwise [
-	"L.6: unhandled, a TransactionFailure whose origin is #error ends its process as an unhandled
-	Error does — here a future's, whose failure then crosses the future's boundary as a
-	TransactionFailure through its own typed schema, tag, reason and origin kept —, and one whose
-	origin is #nonError answers nil, which the atomic: send answers, the process going on."
-	| failure answer |
+TransactionFailureTest >> testUnhandledItEndsTheProcessWhateverItsOrigin [
+	"L.6, §18.2: unhandled, a TransactionFailure ends its process as an unhandled Error does — here a future's,
+	whose failure then crosses the future's boundary as a TransactionFailure through its own typed schema, tag,
+	reason and origin kept. So does one whose origin is #nonError, for which atomic: answered nil up to 0.10.0."
+	| var failure |
 	failure := [ [ Transaction atomic: [ TransactionSchemalessErrorFixture signal: 'in a future' ] ] future value. #survived ]
 		on: TransactionFailure
 		do: [ :e | e return: e ].
@@ -199,8 +199,12 @@ TransactionFailureTest >> testUnhandledItEndsTheProcessForAnErrorAndAnswersNilOt
 	self assert: #descriptive equals: failure reason.
 	self assert: #error equals: failure origin.
 	self assert: failure description isDescriptive.
-	answer := [ (Transaction atomic: [ TransactionSchemalessFailureFixture new signal: 'not an error'. #fellThrough ]) -> #continued ] future value.
-	self assert: nil -> #continued equals: answer
+	failure := [ [ (Transaction atomic: [ TransactionSchemalessFailureFixture new signal: 'not an error'. #fellThrough ]) -> #continued ] future value ]
+		on: TransactionFailure
+		do: [ :e | e return: e ].
+	self assert: TransactionFailure equals: failure class.
+	self assert: #TransactionSchemalessFailureFixture equals: failure tag.
+	self assert: #nonError equals: failure origin
 ]
 
 { #category : #tests }
@@ -395,13 +399,52 @@ TransactionFailureTest >> testReconstructionExhaustionDeliversTheReservedFailure
 ]
 
 { #category : #tests }
-TransactionFailureTest >> testANonErrorUnderExhaustionAnswersNilUnhandled [
-	"L.6–L.7: under exhaustion the reserved TransactionFailure keeps the origin the export armed it
-	with: a schemaless non-Error's is #nonError, and unhandled in a future's process it answers
-	nil, which the atomic: send answers. Needs the fault-injection build."
-	| var answer |
-	answer := nil.
+TransactionFailureTest >> testANonErrorUnderExhaustionEndsTheProcessUnhandled [
+	"L.6–L.7, §18.2: under exhaustion the reserved TransactionFailure keeps the origin the export armed it
+	with, a schemaless non-Error's is #nonError, and unhandled it ends a future's process. Needs the
+	fault-injection build."
+	| var outcome |
+	outcome := nil.
 	self failAt: #duringFailureEncoding operation: #failureEncode nth: 1 during: [
-		answer := [ (Transaction atomic: [ TransactionSchemalessFailureFixture new signal: 'not an error'. #fellThrough ]) -> #continued ] future value ].
-	self assert: nil -> #continued equals: answer
+		outcome := [ (Transaction atomic: [ TransactionSchemalessFailureFixture new signal: 'not an error'. #fellThrough ]) -> #continued ] future awaitOutcome ].
+	self assert: #TransactionFailure equals: outcome failureDescription className
+]
+
+{ #category : #tests }
+TransactionFailureTest >> testALostValueUnderExhaustionDeliversTheReservedFailure [
+	"§18.2, §27.6.4; L.7: the Warning crosses typed, nobody takes it and its default action returns. The failure
+	that atomic: signals then cannot be allocated: the reservation of the process arrives, with the Warning as
+	its cause, and the next transaction reserves anew. Needs the fault-injection build."
+	| var failure |
+	failure := nil.
+	self failAt: #duringFailureEncoding operation: #failureReconstruct nth: 2 during: [
+		failure := [ Transaction atomic: [ [ Notification signal: 'lost' ] on: Notification do: [ :e | e pass ] ] ]
+			on: TransactionFailure do: [ :e | e return: e ] ].
+	self assertReserved: failure reason: #reconstructionExhaustion tag: #Notification origin: #nonError.
+	self assert: 'lost' equals: failure cause messageText.
+	self assert: #committed equals: (Transaction atomic: [ #committed ])
+]
+
+{ #category : #tests }
+TransactionFailureTest >> testTheReservationIsThatOfTheCrossing [
+	"§18.2, §27.6.4; L.7: the exception has crossed, and before its default action returns another transaction of the
+	process is lost in a shortage, by that action or by a handler that passes the exception. It spends a reservation of
+	its own. Memory is still short as the action returns, and the first transaction has its reservation. Needs the
+	fault-injection build."
+	(TransactionShortageFixture short: [ ]) == #notAvailable ifTrue: [ ^ self skip: 'needs feature fault-injection' ].
+	#('action' 'handler') do: [ :who | | state failure |
+		state := SharedStorage size: 3 initial: nil.
+		failure := [ [ Transaction atomic: [ (TransactionShortageFixture state: state text: who) signal ] ]
+			on: TransactionShortageFixture
+			do: [ :e |
+				who = 'handler' ifTrue: [ e exhaust ].
+				e pass ] ]
+					on: TransactionFailure
+					do: [ :e | e return: e ].
+		state at: 1 put: #over.
+		[ (state at: 3) isNil ] whileTrue: [ Processor yield ].
+		self assert: #(true true) asArray equals: { state at: 2. state at: 3 }.
+		self assertReserved: failure reason: #reconstructionExhaustion tag: #TransactionShortageFixture origin: #nonError.
+		self assert: who equals: failure cause messageText ].
+	self assert: #committed equals: (Transaction atomic: [ #committed ])
 ]

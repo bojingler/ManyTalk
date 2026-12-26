@@ -230,7 +230,8 @@ it is unique among live transactions, and it is what a commit writes into the or
 ```text
 transaction_failure  the exception_object prefix (MESSAGE_TEXT, SIGNAL_CONTEXT, CAUSE), then
                      DESCRIPTION (the FailureDescription, or nil), TAG (Symbol or nil), REASON
-                     (#descriptive #unsupported #encodingExhaustion #reconstructionExhaustion),
+                     (#descriptive #unsupported #defaultActionReturned #encodingExhaustion
+                     #reconstructionExhaustion),
                      MINIMAL (the packed MinimalFailure, or nil), ORIGIN (#error or #nonError,
                      L.6)
 shared_region        REGION (SmallInteger RegionId), DESCRIPTOR (RegionDescriptor), MANAGER
@@ -1501,9 +1502,29 @@ decision on open question 9 added to the Foundation (roadmap D33) and their deci
   (`unwind(Pending::Terminate(Unhandled(e)))`, which stops at the boundary, L.2).
 - **After a crossing.** The reconstruction is signalled at the `atomic:` send (L.4), and resuming
   it signals `TransactionBoundaryError` (§18.3). When no outside handler accepts it, its
-  `defaultAction` runs there, after the rollback, and answers the `atomic:` send: an `Error` ends
-  the process as it would outside, a forwarded `Warning` prints and `atomic:` answers nil, and a
-  forwarded `Notification` answers nil — the transaction aborted in each case. `Warning`,
+  `defaultAction` runs there, after the rollback: an `Error` ends the process as it would outside, and
+  a forwarded `Warning` prints. *Amended for 0.11.0* (§18.2, the administrator, 2026-12-26): **an action
+  that returns does not let the program go on as if nothing had been lost.** Its value is discarded, and
+  the `atomic:` send signals a `TransactionFailure` (L.6) with the exception as its cause. Up to 0.10.0
+  the send answered the value, nil for a forwarded `Warning` or `Notification`, and after a `pass` of a
+  handler that had entered the transaction the value went to the signal that was passed.
+
+  In `atomicNested:` in a transaction the action does not run at all: the boundary around stops the
+  search, so the exception crosses that one too, and only the outermost send runs the action and fails.
+  The frame below the reconstruction's signal says what has happened: `NativeKind::Crossed`, or
+  `Forwarded` where a handler has entered the scope. When the action of the delivering signal has
+  returned, that is noted there (`Process::lose_crossed`), and what comes back to such a frame is lost.
+  Without the note the value is that of a handler in the exception's own method `signal`, which has
+  accepted it, and it stays the value of the send. *Rejected:* to note it as the action begins. A
+  completion or a restart can leave the action for such a handler, and the note would have to be taken
+  back on each of these ways. So a frame below the activation that runs the action notes it when the
+  value comes (`FaultCompletion::LoseCrossed`), and after a `pass` in that handler `Exception >>
+  primAnswer:` does. `TxHooks::value_lost` makes the failure. It is a new
+  signal at the send, so its search asks every handler there, one that a forwarding handler has set up
+  around the transaction among them, and it has an offer point of its own; the exception itself reaches
+  none, since its action returned.
+
+  `Warning`,
   `Notification` and SUnit's `TestFailure` and `TestSkipped` declare typed schemas, so each crosses
   as itself: an outside `on: Warning do:` receives a forwarded warning, and a failed assertion
   inside `atomic:` is still a test failure. Schemas are not inherited, though (§19.11.2: "a
@@ -1511,9 +1532,8 @@ decision on open question 9 added to the Foundation (roadmap D33) and their deci
   `Notification` or `Warning`. A forwarded application subclass without a schema of its own
   crosses descriptively, as a `TransactionFailure` tagged with its class name (L.3, L.6), which no
   handler of the original class receives (§19.11.7: descriptive delivery "does not masquerade").
-  Such a failure records that its original was not an `Error`, and its `defaultAction` answers
-  nil, as the original's would have unhandled outside a transaction, instead of ending the process
-  (L.6). A subclass meant to reach outside handlers of its own class declares its schema.
+  Such a failure records that its original was not an `Error`; unhandled it ends the process all the
+  same (L.6). A subclass meant to reach outside handlers of its own class declares its schema.
 - **The scope boundary differs.** It lets non-`Error` exceptions pass (ADR-018 E.6): it guards no
   tentative state, and an abort boundary does, so there an outer handler can see an exception only
   after the rollback.
@@ -1591,8 +1611,8 @@ explicit lease's destination or a shared region — and after the fault hook
 
 The fresh exception is signalled at the `atomic:` send: handler selection starts below the boundary
 (§18.2 step 8), so no outside handler and no outside `ensure:` block ran before the receiving
-domain's state was restored (§17.5). If no handler accepts it, its `defaultAction` runs there and
-its value answers the `atomic:` send, as `Exception >> signal` answers it at a signal point (L.1).
+domain's state was restored (§17.5). If no handler accepts it, its `defaultAction` runs there, and
+where that returns the `atomic:` send signals a `TransactionFailure` (L.1, as amended).
 
 **L.5 `TransactionBoundaryError` on resumption (§18.3).** `Interpreter::mark_non_resumable` records
 a kind with each exception — `Reconstructed` for M2's futures, `Boundary` for an abort boundary —;
@@ -1615,7 +1635,7 @@ runtime layout version, a rule for the image and one for every copy.
 (layout A.2): the standardized failure of a transaction abort whose information is not
 reconstructed typed. It carries the description (the tag, the explicitly converted payloads,
 `isOmitted`, `isTruncated`, the bounded causes), its `tag`, a `reason` (`#descriptive`,
-`#unsupported`, `#encodingExhaustion`, `#reconstructionExhaustion`) and, under exhaustion, the
+`#unsupported`, `#defaultActionReturned`, `#encodingExhaustion`, `#reconstructionExhaustion`) and, under exhaustion, the
 minimal record; it answers `isDescriptive`, and its `messageText` is the tag's name. It never
 masquerades as the original class (§19.11.7), retains no hidden reference (§19.8), and its own
 typed schema lets it cross later boundaries. The specification names the class and what it
@@ -1624,21 +1644,28 @@ carries, not its protocol: the accessors `description`, `tag`, `reason`, `minima
 
 Its `origin` is `#error` when the exception that crossed was an `Error` and `#nonError`
 otherwise, decided by the class test the scope boundary uses (`Interpreter::is_error`), since
-extraction may run no application method (§19.11.5), `isResumable` included. Its `defaultAction`
-ends the process, as an unhandled `Error`'s does, for `#error`, and answers nil for `#nonError`:
-a forwarded application `Notification` or `Warning` subclass without a schema of its own crosses
-as a `TransactionFailure` (§19.11.2, L.1), and unhandled it must not end a process that the
-original, unhandled outside a transaction, would have left running with nil. The choice keeps
-the delivery what §19.8 requires — "a standardized non-resumable `TransactionFailure`" with a
-safe type name, nothing hidden —; it does not masquerade (§19.11.7): it is no instance of the
-original class, whose handlers do not run, and it stays an `Error`, so `on: Error do:` around
-`atomic:` sees the abort, which a failure of the transaction is. A `Warning` subclass's own
-default action, application code of a discarded exception, never runs, so its text is not
-printed. A schema-less exception that is neither an `Error` nor resumable — none in the corpus;
-SUnit's two declare schemas — answers nil as well; a class that must end the process unhandled
-declares its schema. The other variant the review offered, a second standardized class that is
-not an `Error`, would split §19.8's one `TransactionFailure` in two, and `on: Error do:` around
-`atomic:` would miss the aborts it reports.
+extraction may run no application method (§19.11.5), `isResumable` included. Unhandled it ends the
+process, whatever the origin (*amended for 0.11.0*: §18.2, "The default action of `TransactionFailure`
+does not return"). Up to 0.10.0 its `defaultAction` answered nil for `#nonError`, so that a forwarded
+application `Notification` or `Warning` subclass without a schema of its own did not end a process
+that the original, unhandled outside a transaction, would have left running. But the transaction was
+lost, and the program was not told. The choice keeps the delivery what §19.8 requires — "a
+standardized non-resumable `TransactionFailure`" with a safe type name, nothing hidden —; it does not
+masquerade (§19.11.7): it is no instance of the original class, whose handlers do not run, and it is an
+`Error`, so `on: Error do:` around `atomic:` sees the abort, which a failure of the transaction is. A
+`Warning` subclass's own default action, application code of a discarded exception, never runs, so its
+text is not printed.
+
+One with the reason `#defaultActionReturned` (L.1) is no delivery of an export. Its `cause` is the
+reconstruction that nobody took, its `tag` and its `origin` are that one's, and it has no description,
+since the cause is there. It is allocated after the rollback, as a descriptive delivery is, behind the
+same fault hook. When that fails, the transaction's reservation is armed for it, with the cause: a typed
+delivery has not spent it (L.7). From the delivery on the frame below the signal holds it
+(`NativeKind::Crossed`, `Forwarded`) and no longer the process, for the promise belongs to this crossing: a
+handler or the default action can run a transaction of its own meanwhile and lose it in the same shortage. That
+one's entry finds no reservation held and allocates its own. The frame gives it back to the process as it
+leaves the stack, whatever ends it, unless the process has another by then; so an exception that a handler
+takes costs the next entry no allocation, as before.
 
 **L.7 Exhaustion and the reserved failure pool** (ADR-011's open item; decision queue 5;
 X-27.6.10-03, F-34.3-184).

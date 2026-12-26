@@ -242,6 +242,14 @@ pub fn exception_answer(
     process: &mut Process,
     call: &PrimCall,
 ) -> Out {
+    // §18.2: the value of the action is lost where the signal delivers what has crossed a boundary.
+    let exception = call.receiver(process);
+    if let Some(sender) = process.top_index()
+        && process.signal_of(exception).is_some()
+        && process.delivers(sender, exception)
+    {
+        process.lose_crossed(sender, exception);
+    }
     let answered = answer_signal(interp, heap, process, call, false)?;
     if matches!(answered, PrimResult::Fail)
         && let Some(sender) = process.frames.last_mut()
