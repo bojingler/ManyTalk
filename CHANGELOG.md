@@ -927,6 +927,10 @@ yours that defines `~=`. Each has its entry under "Changed", with what to write 
   around the expression, `[ a / b ] withRestart: #useValue offering: { #value -> #scalar } do: [ :value | value ]`,
   and choose that. A handler in the process itself resumes them as before. In 0.11 `ZeroDivide` will declare one, and
   a supervised child will wait at a division by zero, where it fails today (D244).
+- **The runtime believes the field `failures` of a `ScopeFailure`**, which it fills itself. A program that writes something
+  other than an Array of descriptions into it, a subclass's method for example, ends with an internal error when that
+  failure leaves a transaction; in 0.9.3 it was a `TransactionFailure`. And the descriptions in such an Array leave the
+  transaction although the Array is lent. Leave the field alone.
 - **Short pieces of work inside one transaction scale less than we want** (D242): the 0.10 series is held to
   2.5 times one worker's speed on 15 workers, as 0.9 was; 5 times stays an open target.
 
