@@ -119,6 +119,8 @@ gates.
 **0.11** takes up what 0.10.0 leaves:
 - `TransactionFailure` for an exception that left a transaction and that nobody handles (D228);
 - the ten cases that D221 puts off, the known deviations of stage 10 among them;
+- an evaluation, in the workspace or over MCP, that waits at its error on request until somebody chooses how it goes
+  on: a restart, a value, the message sent again after its method is defined, or giving up (D243);
 - the consolidation of the specification into its nine layers, with its one renumbering (D227);
 - a sentence of §10.8 that can be read in two ways: a handler outside a failing scope fails in its own block, one
   of its cleanup blocks chooses a restart outside, and a further one leaves with `^`. The runtime completes the
@@ -236,7 +238,7 @@ gates.
   - persisted non-quiescent images;
   - a Linux VM;
   - Unicode text: character properties, case mapping and normalisation (D168);
-  - debugger edit and restart.
+  - the debugger, with edit and restart (§31; the error-report viewer stands in for it until then, D37, D243).
 
   Its parcels supply the larger corpus the levers want.
 
