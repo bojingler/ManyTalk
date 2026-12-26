@@ -156,9 +156,9 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
   - **A description cannot be answered.** `answer:`, `answer:with:`, `answer:withArguments:` and
     `decline`, sent to one, signal `TransactionBoundaryError` for the offer of a transaction, else
     `OfferStateError`. A waiting child's offer is answered through the next entry.
-  - A footprint's descriptor is kept, of whatever kind. Its holder can ask it for its kind, its first slot
-    and its length, and not for the object. **Known limit:** the descriptor of a shared storage's footprint
-    keeps the storage in memory until its manager has ended (ADR-018's amendment on what a descriptor holds).
+  - **Known limit.** The specification lets a summary keep every footprint descriptor. ManyTalk keeps that
+    of a whole region. The descriptor of a range or a subregion holds the object it covers, and that of a
+    shared storage a reference to it, so these are left out like any object of a process (ADR-041 H.2).
 - **A child asks the process that created it, instead of failing: supervised children**
   (§19.12.8 to §19.12.12; ADR-041 G, I, J). Write `futureSupervised`, `Task executeSupervised:`,
   `scope forkSupervised:` or `parallelCollectSupervised:`, or give any other form `under: CapturePlan
@@ -254,6 +254,10 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
   When a registration has ended, by `unregister:`, by a `basicResize:` that cuts the range, or with its
   owner, `target` and the members of a subregion are nil, and whoever still has the descriptor keeps nothing
   alive by it. Reflection no longer finds them in the instance variables of that name.
+
+  The summary of a lapsed offer keeps the descriptor of every registered footprint now (ADR-041 H.2), not
+  only that of a whole region; 0.10.0 names this as a known limit. **Known limit:** the descriptor of a shared
+  storage's footprint keeps the storage in memory until the storage's manager has ended.
 - **What is lent beside a range no longer keeps it from being registered** (§4.13.3; ADR-018's
   amendment). A range of an object is `BorrowConflict` when a live borrow covers one of its own slots,
   and only then; a loan of another range of the object refused it before. The borrow is now the reason

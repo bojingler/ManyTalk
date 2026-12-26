@@ -205,8 +205,8 @@ ConformanceBorrowTest >> testFailedEstablishmentLeavesNoChildAndNoLease [
 	first := region registerRangeOf: data from: 1 length: 2.
 	stale := region registerRangeOf: data from: 3 length: 2.
 	region unregister: stale.
-	"A subregion's or range's descriptor holds objects of its region and does not cross a future's
-	result boundary; the whole-region footprint of a region the future created does."
+	"The footprint of a region that the future created: a descriptor crosses the result boundary and grants
+	nothing (§4.11.2)."
 	foreign := [ OwnedRegion create control wholeRegionFootprint ] future value.
 	owned := OrderedCollection with: #owned.
 	log := self newLog.

@@ -7,10 +7,15 @@ nonoverlapping footprints of one region or one shared storage (#union) — and, 
 SharedStorageControl >> registerRangeFrom:length:, §4.14.1) has neither a region nor a target: I do not
 show which storage it is.
 
-I grant nothing (§4.11.2), so I cross every boundary, stay the same object and may be kept in a failure's
-summary (§19.12.3). Everybody can ask me for my kind, my first slot, my length and isValid. What I cover,
-target and parts answer the owner or manager and whoever has a live loan of it, and nobody else
-(OwnershipError). To let others read, pass them a reference, not me: control readOnly for a storage.
+I grant nothing (§4.11.2). So as long as I describe what is registered, I cross every boundary, whatever my
+kind, a subregion, a range and a union included: a block may capture me, a future may answer me, a failure's
+summary keeps me (§19.12.3), and everywhere I am the same object. A borrower lends on the union that was
+lent to it as it is. Only a temporary footprint (below) crosses no boundary.
+
+Everybody can ask me for my kind, my first slot, my length and isValid, and a union for its parts. What I
+cover, the target of a range or a storage and the parts of a subregion, I tell the owner or manager and
+whoever has a live loan of it, and nobody else (OwnershipError). To let others read, pass them a reference,
+not me: control readOnly for a storage.
 I hold what I cover as long as I am registered. When that has ended, or my owner has, target is nil, and
 whoever has kept me keeps nothing alive by it. (The footprints of a shared storage end with its manager.)
 
@@ -49,7 +54,7 @@ FootprintDescriptor class >> unionOf: footprints [
 	InvalidFootprint when they overlap, belong to different ones or are invalid. footprints is an Array,
 	read once, as at: reads it: AccessSuspended while it is lent exclusively. A union can be collected
 	footprint by footprint, FootprintDescriptor unionOf: { union. next }; one within which unions lie more than
-	eight deep is valid but not lent (InvalidFootprint)."
+	eight deep is valid but not lent (InvalidFootprint). A union crosses every boundary, as its parts do."
 	<primitive: #footprintUnion>
 	^ InvalidFootprint signal: 'cannot form a union: it takes an Array of valid footprints of one region or one shared storage that do not overlap'
 ]
