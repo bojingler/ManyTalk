@@ -121,7 +121,8 @@ gates.
   and answers `BorrowConflict` (§4.21.5);
 - the registrations that take an Array ask for the right to read it, copy it once and use the copy alone (§4.13.2,
   §4.13.3);
-- whoever follows a descriptor's `parts` checks each against the descriptor's record (§4.13.1).
+- whoever follows a descriptor's `parts` checks each against the descriptor's record (§4.13.1);
+- `FailureDescription of:` ends the chain of causes at one that the caller may not read (§4.15.4).
 
 **0.11** takes up what 0.10.0 leaves:
 - a part of a shared storage that can be lent, first of all (§4.14.1, D247), with the waiting order for each slot

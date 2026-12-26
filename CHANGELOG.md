@@ -961,6 +961,9 @@ In 0.9.3 and before too:
   the rest of the session: a value may become writable. An Array written at the call is safe.
 - **The Array that `FootprintDescriptor >> parts` answers is the descriptor's own** (§4.13.1). A program that stores
   into it can end with an internal error, or make a loan that covers nothing. Only read it.
+- **`FailureDescription of:` describes the causes of an exception without asking whether the caller may read them**
+  (§§4.15.4, 19.4). An exception that another process still holds can be read so, its text for example, by whoever has
+  a reference to it and makes it the `cause` of an exception of their own.
 - **The footprint descriptor of a `SharedStorage` lets whoever holds it read the storage**, through `target`
   (§4.11.2, §7.5), where a descriptor should give no access at all. It never lets anybody write. Give it only to
   code that may read the storage. 0.11 takes the access away: pass `control readOnly` where reading is meant.
