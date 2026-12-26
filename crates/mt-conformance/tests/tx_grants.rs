@@ -4,7 +4,7 @@
 //! **Slice WS-A9.2b: the waiting forms inside an attempt.** `awaitAt:` and `awaitAt:put:` inside
 //! `Transaction atomic:` never wait in the attempt: under a suspending ordinary grant the attempt
 //! is rolled back and waits at its retry point, registered among the storage's retry waiters in
-//! the authority tables — beside the storage's FIFO, with no ticket —, and a grant's return takes
+//! the authority tables — beside the storage's queue, with no ticket —, and a grant's return takes
 //! the registrations under the write lock that removes the grant and wakes them
 //! (`Interpreter::return_lease`), allocation-free. These tests drive that wait through the
 //! executors and read the tables between the workloads:
@@ -23,8 +23,8 @@
 //! - `a_cancelled_retry_wait_leaves_nothing_registered`: a transaction cancelled while it waits
 //!   at its retry point leaves no registration behind, while the borrow it waited for still
 //!   lives;
-//! - `an_attempt_waits_beside_the_fifo_with_no_ticket`: between two queued writers, a
-//!   transaction waits at its retry point registered beside the FIFO — the tickets are the
+//! - `an_attempt_waits_beside_the_queue_with_no_ticket`: between two queued writers, a
+//!   transaction waits at its retry point registered beside the queue — the tickets are the
 //!   writers' alone, its wait-chain dependency is the borrower —, and at the return the writers
 //!   write in order while the transaction commits.
 //!
@@ -45,7 +45,7 @@
 //!   (ADR-020 I.3) —; reads proceed under the read-only one; the commit returns both without a
 //!   version change;
 //! - `an_ordinary_shared_write_waits_for_a_transaction_local_grant`: `at:put:` and `at:` under
-//!   an exclusive grant wait in the storage's FIFO as local tickets — no error, the storage
+//!   an exclusive grant wait in the storage's queue as local tickets — no error, the storage
 //!   `PENDING_EXTERNAL`, an `#access` edge to the granting attempt's process in the diagnostics —
 //!   and perform after the commit returned it, in order;
 //! - `bytecode_and_primitive_accesses_to_a_test_object_wait`: the owner of a region whose
@@ -140,7 +140,7 @@ use mt_process::{
 use tm_support::{ExecSession, Executors, int, scaled, small};
 
 /// What the session's authority tables hold of the waiting forms: the live access queues, their
-/// tickets (FIFO waiters) and their retry waiters (ADR-019 I.2, I.3).
+/// tickets (the queued accesses) and their retry waiters (ADR-019 I.2, I.3).
 fn registrations(s: &ExecSession) -> (usize, usize, usize) {
     let tables = s.interp.authority.read();
     let queues = tables.access_queues();
@@ -408,7 +408,7 @@ fn a_cancelled_retry_wait_leaves_nothing_registered() {
 }
 
 #[test]
-fn an_attempt_waits_beside_the_fifo_with_no_ticket() {
+fn an_attempt_waits_beside_the_queue_with_no_ticket() {
     // ADR-019 I.3, I.4 (WS-A9.2b): W1 queues `awaitAt:put:` under the borrow, a transaction's
     // `awaitAt: 2 put:` waits at its retry point, W2 queues. All three park on the storage's
     // queue (`WaitReason::Access`), but the queue's tickets are W1's and W2's alone, the
@@ -475,9 +475,12 @@ fn an_attempt_waits_beside_the_fifo_with_no_ticket() {
                 "{executors:?}: the tickets are the writers' alone, in arrival order"
             );
             assert_eq!(
-                fifo.retry_waiters(queue),
+                fifo.retry_waiters(queue)
+                    .iter()
+                    .map(|w| (w.pid, w.op))
+                    .collect::<Vec<_>>(),
                 [(attempt, mt_authority::Access::Write)],
-                "{executors:?}: the transaction waits beside the FIFO"
+                "{executors:?}: the transaction waits beside them, with no ticket"
             );
             match tables.access_dependency(queue, attempt) {
                 AccessDependency::Holders(holders) => {
@@ -493,7 +496,7 @@ fn an_attempt_waits_beside_the_fifo_with_no_ticket() {
         release_and_join(&mut s);
         await_cell(&mut s, 0, 2);
         await_cell(&mut s, 1, 3);
-        // W2 wrote after W1 (FIFO), and nothing waits any more.
+        // W2 wrote after W1, to the same slot, and nothing waits any more.
         let deadline = Instant::now() + Duration::from_secs(120);
         while registrations(&s) != (0, 0, 0) {
             assert!(
@@ -595,7 +598,7 @@ fn state_of(s: &ExecSession, storage: Oop) -> i64 {
     cells::state(&s.heap, storage).expect("a storage")
 }
 
-/// What the authority tables hold of every kind of wait: the live queues, the FIFO tickets, the
+/// What the authority tables hold of every kind of wait: the live queues, the tickets, the
 /// retry waiters (the pending ones among them) and the waiters for transaction-local grants'
 /// returns.
 fn all_registrations(s: &ExecSession) -> (usize, usize, usize, usize) {
@@ -1066,7 +1069,7 @@ fn a_running_attempt_receives_transaction_local_grants_through_the_grant_api() {
 fn an_ordinary_shared_write_waits_for_a_transaction_local_grant() {
     // ADR-019 F.3, I.2, I.4 (§4.16.6 "Required external behavior", "Diagnostics"): under another
     // attempt's exclusive transaction-local grant an `at:put:` and then an `at:` of the storage —
-    // otherwise authorized, a read-write reference — wait in the storage's FIFO without an error:
+    // otherwise authorized, a read-write reference — wait in the storage's queue without an error:
     // local tickets, the storage pending external (`PENDING_EXTERNAL`), each waiter's wait-chain
     // dependency the granting attempt's process. The holder's commit returns the grant; the write
     // performs, then the read, which answers the written value (the FIFO), and the storage is no
@@ -1696,7 +1699,7 @@ fn a_registration_waits_for_an_allocation_lease_of_another_transaction() {
 
 #[test]
 fn a_cancelled_wait_leaves_the_operation_unperformed() {
-    // ADR-019 F.3 (§4.16.6 "Waiting and cancellation"): a write waiting in the storage's FIFO and
+    // ADR-019 F.3 (§4.16.6 "Waiting and cancellation"): a write waiting in the storage's queue and
     // a bytecode access waiting under a `ReExecute` frame for another attempt's transaction-local
     // grant are cancelled: each wait is a cancellation point, each task ends cancelled, nothing
     // of either operation is performed, their registrations left with their frames — the ticket,
@@ -2282,8 +2285,8 @@ fn another_attempt_meeting_a_transaction_local_grant_retries() {
     // transaction's recovery and cancellation rules"): an `at:put:` inside another transaction
     // under the exclusive transaction-local grant neither waits in its attempt nor signals: the
     // attempt retries and waits at its retry point for the grant's return (`RetryWait::Lease`, an
-    // `#access` wait in the grant's lease queue, outside the FIFO), and after the holder's commit
-    // its next attempt writes and commits.
+    // `#access` wait in the grant's lease queue, outside the storage's), and after the holder's
+    // commit its next attempt writes and commits.
     for executors in BOTH {
         let mut s = ExecSession::open(executors);
         let leg = open_storage_leg(&mut s, "#committed");
@@ -2318,7 +2321,7 @@ fn another_attempt_meeting_a_transaction_local_grant_retries() {
                 "{executors:?}: the lease's queue"
             );
             assert_eq!(queues.lease_waiters(queue), [other], "{executors:?}");
-            assert_eq!(queues.waiting(), 0, "{executors:?}: no FIFO ticket");
+            assert_eq!(queues.waiting(), 0, "{executors:?}: no ticket");
             assert_eq!(
                 tables.access_dependency(queue, other),
                 AccessDependency::Holders(vec![leg.holder]),

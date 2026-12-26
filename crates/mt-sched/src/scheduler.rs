@@ -2457,6 +2457,20 @@ impl Scheduler {
         }
     }
 
+    /// Wakes the process that `pid` finds for each of `waiting`: the accesses whose turn one return
+    /// of a grant gives, and the transactions that waited for it at their retry point (ADR-019 I.2,
+    /// I.3). Allocates nothing: the order is drawn from the seed in place, as
+    /// [`wake_all`](Self::wake_all) draws it. No event of the processes, as [`wake`](Self::wake) is
+    /// none.
+    pub fn wake_each<T>(&self, waiting: &mut [T], pid: impl Fn(&T) -> Pid) {
+        if self.is_reference() && waiting.len() > 1 {
+            lock(&self.rng).shuffle(waiting);
+        }
+        for each in waiting.iter() {
+            self.wake(pid(each));
+        }
+    }
+
     /// Moves a runnable `pid` to the front of its band (helping, §27.3: "run the awaited
     /// process now"); `false` when it is not runnable.
     pub fn prefer(&self, pid: Pid) -> bool {

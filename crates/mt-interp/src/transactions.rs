@@ -595,27 +595,28 @@ pub struct TxHooks {
 ///
 /// **How it is used.** The in-attempt form decides first, as I.3 says: `AccessSuspended` at
 /// once when the waiter or a structured ancestor holds a suspending grant, otherwise
-/// `Interpreter::retry_attempt(heap, process, RetryWait::Grants { storage, op })`, whose `Step`
-/// its primitive answers as `PrimResult::Control`. The attempt is rolled back there, the
-/// boundary frame enters its `Retry` phase, and once the frame has arrived at `#atomicRetrying`
-/// and backed off it calls this hook with the storage and the access's operation (a read-only
-/// grant suspends a write and no read) — outside any attempt, in the boundary's step, every
-/// time the frame is stepped in that phase until the hook answers `None`. The hook checks the
-/// live grants over the storage under the lock a grant's return takes to wake its waiters and,
-/// while one still suspends the access, registers the process among the storage's retry
-/// waiters (`mt_authority::RetryWaiters`, beside the FIFO; WS-A9.2b) and answers
+/// `Interpreter::retry_attempt(heap, process, RetryWait::Grants { storage, slot, op })`, whose
+/// `Step` its primitive answers as `PrimResult::Control`. The attempt is rolled back there, the
+/// boundary frame enters its `Retry` phase, and once the frame has arrived at `#atomicRetrying` and
+/// backed off it calls this hook with the storage and what the access is to it, its slot and its
+/// operation (a read-only grant suspends a write and no read) — outside any attempt, in the
+/// boundary's step, every time the frame is stepped in that phase until the hook answers `None`.
+/// The hook checks the live grants over the storage under the lock a grant's return takes to wake
+/// its waiters and, while one still suspends the access, registers the process among the storage's
+/// retry waiters (`mt_authority::RetryWaiters`, with no ticket; WS-A9.2b) and answers
 /// `Some(reason)`: the process parks on it, a managed wait, and the next wake — a return, or a
-/// cancellation request, which the retry point delivers before it asks again, the frame's drop
-/// hook leaving the registration — steps the frame on. `None` — nothing suspends the access any
-/// more, or the at-once rule now holds — leaves any registration and begins the next attempt,
-/// which re-executes the block from its start and so its waiting access too, if it repeats it.
-/// The attempt holds no ticket of the storage's FIFO meanwhile (I.3). Without a hook installed,
+/// cancellation request, which the retry point delivers before it asks again, the frame's drop hook
+/// leaving the registration — steps the frame on. `None` — nothing suspends the access any more, or
+/// the at-once rule now holds — leaves any registration and begins the next attempt, which
+/// re-executes the block from its start and so its waiting access too, if it repeats it. The
+/// attempt holds no place in the order of the slot meanwhile (I.3). Without a hook installed,
 /// `Grants` waits for nothing beyond the backoff, like `RetryWait::None`.
 pub type RetryWaitHook = fn(
     &mut Interpreter,
     &mut Heap,
     &mut Process,
     Oop,
+    u32,
     mt_authority::Access,
 ) -> Result<Option<WaitReason>, VmError>;
 
@@ -3930,9 +3931,9 @@ impl Interpreter {
         }
         // 4.
         match wait {
-            RetryWait::Grants { storage, op } => {
+            RetryWait::Grants { storage, slot, op } => {
                 if let Some(hook) = self.retry_wait {
-                    match hook(self, heap, process, storage, op) {
+                    match hook(self, heap, process, storage, slot, op) {
                         // Registered among the storage's retry waiters, it keeps nobody waiting:
                         // the holder of the ordinary grant may need a transaction-local grant
                         // before it settles, over a footprint this transaction waited for before

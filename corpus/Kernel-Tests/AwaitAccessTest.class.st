@@ -7,14 +7,14 @@ cancelled once they have parked, the first in the queue and one behind it, leave
 borrow and the order of the others alone; F-34.3-218's is cancelled before it parks. waitChains
 follows a waiting access to the borrower and names the cycle a borrower waiting for the waiter
 closes (I.4). An access waits for the grants that suspend it and behind an earlier access only when
-none suspends that one either (§4.14.2, 'Waiting order'), so a holder that waits for what it lent on
-never waits for a stranger. Inside
+that one is to the same slot and none suspends it either (§4.14.2, 'Waiting order'), so a holder that
+waits for what it lent on never waits for a stranger, and nobody for an access to another slot. Inside
 Transaction atomic: (I.3, WS-A9.2b; §4.14.2: 'a waiting access follows the transaction's
 coordination and recovery rules'): at: and at:put: under a borrow signal AccessSuspended inside
 the attempt; the waiting forms are performed in the attempt when nothing suspends them,
 AccessSuspended at once under the at-once rule, and otherwise the attempt rolls back, waits at
 its retry point (#atomicRetrying, wait kind #access, a waitChains edge to the borrower) outside
-the storage's FIFO, whose waiters keep their order, and re-executes once the borrow returns — a
+the order of its slot, whose waiters keep theirs, and re-executes once the borrow returns — a
 retried attempt that no longer awaits strands nothing, and a cancellation while it waits ends the
 transaction at its entry state. Checkpoint arrivals, never rolled back, count what discarded
 attempts did. The waiters are independent tasks named for the diagnostics; children and tasks
@@ -445,6 +445,70 @@ AwaitAccessTest >> testAWaiterCancelledAfterItsWakePassesTheTurnOn [
 		self assert: first awaitOutcome isCancelled.
 		self assert: #second equals: second value ].
 	self assert: #second equals: (ref at: 1)
+]
+
+{ #category : #fixtures }
+AwaitAccessTest >> write: aValue to: anInteger of: aReference named: aString [
+	"A task named aString that waits for its write of aValue into slot anInteger, once it does wait."
+	| task |
+	task := Task execute: [
+		Processor activeProcess name: aString.
+		aReference awaitAt: anInteger put: aValue ].
+	self waitUntil: [ self isProcessNamed: aString waitingOn: #access ].
+	^ task
+]
+
+{ #category : #tests }
+AwaitAccessTest >> testAnAccessToAnotherSlotDoesNotWaitForOneWhoseTurnHasCome [
+	"§4.14.2, Waiting order: 'accesses to different slots are not ordered against each other'. Two
+	writes to slot 1 wait under a borrow, then one to slot 2. The borrow returns, and the first is held
+	before its access. The second waits behind it; the third, which began last, is made. The script
+	releases the first when that has happened."
+	| control ref flag script |
+	control := SharedStorage managedSize: 2 initial: 0.
+	ref := control readWrite.
+	flag := SharedStorage size: 2 initial: false.
+	script := ScheduleScript named: #ownTurns.
+	script checkpoint: #awaitBeforeAccess for: 'ownFirst' occurrence: 1.
+	script checkpoint: #otherSlotWritten.
+	script order: #otherSlotWritten before: #awaitBeforeAccess.
+	self runSchedule: script during: [
+		TaskScope run: [ :scope |
+			| first second other |
+			self holdBorrowOf: control in: scope until: flag.
+			first := self write: #first to: 1 of: ref named: 'ownFirst'.
+			second := self write: #second to: 1 of: ref named: 'ownSecond'.
+			other := self write: #other to: 2 of: ref named: 'ownOther'.
+			flag at: 1 put: true.
+			scope join.
+			self assert: #other equals: other value.
+			self assert: #other equals: (ref at: 2).
+			self assert: 0 equals: (ref at: 1).
+			self assert: (self isProcessNamed: 'ownSecond' waitingOn: #access).
+			Checkpoint reach: #otherSlotWritten.
+			self assert: #first equals: first value.
+			self assert: #second equals: second value ] ].
+	self assert: #second equals: (ref at: 1)
+]
+
+{ #category : #tests }
+AwaitAccessTest >> testOneReturnEndsTheWaitsForManySlots [
+	"§4.14.2: a return ends the waits for every slot that it suspended. Two writes wait for each of 40
+	slots, more slots than a return wakes in one go (ADR-019 I.2). All are made, for each slot in the
+	order in which they began."
+	| control ref flag |
+	control := SharedStorage managedSize: 40 initial: 0.
+	ref := control readWrite.
+	flag := SharedStorage size: 2 initial: false.
+	TaskScope run: [ :scope |
+		| writers |
+		self holdBorrowOf: control in: scope until: flag.
+		writers := (1 to: 80) collect: [ :k |
+			self write: k to: k - 1 \\ 40 + 1 of: ref named: 'many' , k printString ].
+		flag at: 1 put: true.
+		scope join.
+		writers doWithIndex: [ :each :k | self assert: k equals: each value ] ].
+	1 to: 40 do: [ :slot | self assert: slot + 40 equals: (ref at: slot) ]
 ]
 
 { #category : #fixtures }
@@ -978,7 +1042,7 @@ AwaitAccessTest >> testATransactionThatWaitsForABorrowLetsTheBorrowerLendOn [
 { #category : #'tests - transactions' }
 AwaitAccessTest >> testAnAttemptWaitsOutsideTheQueueWhoseWaitersKeepTheirOrder [
 	"ADR-019 I.3 (§4.14.2: waiting accesses proceed in the order they began waiting): an attempt
-	never takes a ticket of the storage's FIFO. W1 queues awaitAt:put: under a read-only borrow,
+	never takes a ticket of the storage's queue. W1 queues awaitAt:put: under a read-only borrow,
 	then a transaction's awaitAt: 2 put: waits at its retry point, then W2 queues — all three
 	wait on #access. At the borrow's return W1 and then W2 write cell 1 in the order they began
 	waiting, the attempt between them taking no turn, and the attempt re-executes and commits
@@ -1013,9 +1077,9 @@ AwaitAccessTest >> testAnAttemptWaitsOutsideTheQueueWhoseWaitersKeepTheirOrder [
 AwaitAccessTest >> testARetriedAttemptThatNoLongerAwaitsStrandsNothing [
 	"ADR-019 I.3: 'a retried attempt — which may not repeat its awaitAt: at all — can strand no
 	queue'. A transaction writes cell 1 with awaitAt:put: only while a switch holds true: under a
-	read-only borrow it waits at its retry point, and a writer queues in the storage's FIFO after
+	read-only borrow it waits at its retry point, and a writer queues for the same slot after
 	it. The test turns the switch off and lets the borrow return: the attempt re-executes, skips
-	the access and commits, the writer — the FIFO's head, the attempt holding no ticket — writes,
+	the access and commits, the writer — the first in the queue, the attempt holding no ticket — writes,
 	and a later awaitAt:put: performs at once."
 	| control ref flag switch |
 	control := SharedStorage managedSize: 1 initial: 0.

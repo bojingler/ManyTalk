@@ -554,6 +554,16 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
 
 ### Fixed
 
+- **Accesses that wait for different slots of a storage no longer wait for each other** (§4.14.2;
+  ADR-019's amendment on a turn for each slot). `awaitAt:` and `awaitAt:put:` wait until the borrows
+  that suspend them have returned. The order in which they began to wait was kept for the whole
+  storage: an access that could go on but had not yet, since a schedule script held it or a transaction
+  that conflicts keep discarding held its write back (§16.8.2), kept the accesses to every other slot
+  waiting. Now each slot has an order of its own, and a borrow that returns lets the first access to
+  each slot go on. For one slot nothing changes. An access whose wait cannot be recorded for lack of
+  memory signals `ResourceExhausted` before anything has changed. The known deviation "waiting order
+  for each slot" is gone; the row F-34.3-434 also needs two parts of one storage that are lent at the
+  same time, and waits for that.
 - **Nothing is made of a block in the storage of a returned lease** (§4.21.9, §6.8.11; ADR-018's
   amendment). A child that has returned an explicit allocation lease may no longer reach what its own
   settled children left there: `block value` signals `OwnershipError`. `block asSafeCallable`,

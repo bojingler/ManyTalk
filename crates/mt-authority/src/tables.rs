@@ -748,7 +748,7 @@ pub struct AuthorityTables {
     pub(crate) grants: crate::grants::GrantTable,
     /// The allocation leases (ADR-018 C; WS-A8): one record per live lease, beside its grant.
     pub(crate) fresh: crate::fresh::FreshTable,
-    /// The FIFO queues of the waiting shared-storage accesses (ADR-019 I.2; WS-A9.2), behind the
+    /// The queues of the waiting shared-storage accesses (ADR-019 I.2; WS-A9.2), behind the
     /// tables' lock so that a waiter's check and enqueueing and a return's wake exclude each
     /// other.
     pub(crate) access_queues: crate::grants::AccessQueues,

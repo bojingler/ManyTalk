@@ -2138,23 +2138,24 @@ impl Interpreter {
     /// world stop: the holder, the only one who reached the cells in place, has stopped
     /// accessing them — it settled or returns the lease itself.
     ///
-    /// It wakes the access whose turn it is in the storage's access queue: the first whose wait the
-    /// return has ended (`next_access_to_wake`; ADR-019 I.2; ADR-018 B.6 as amended). It is found
-    /// under the same lock — the lock a waiting access holds while it checks the grants and queues,
-    /// so no wake is lost — and woken once the lock is released: it revalidates and performs, fails
-    /// for an independent reason, or waits on for a grant accepted meanwhile. Where the grants that
-    /// the waiting accesses wait for still suspend them all, as a stranger's under the grant this
-    /// one was lent on from, none is woken. Beside it
-    /// the return wakes every transaction waiting at its retry point for the storage's grants (I.3,
-    /// WS-A9.2b), taken out of the queue under the same lock, under which each registered with its
-    /// grant check: each re-executes its attempt, or registers again while another grant suspends
-    /// it. For a
-    /// transaction-local grant of any coverage it also takes, under the same lock, the processes
-    /// waiting for its return in the grant's lease queue (ADR-019 F.3, WS-A9.3: parked bytecodes,
-    /// primitives and establishments, attempts at their retry point), each registered under that
-    /// lock while the grant lived, and wakes them after it: no wake is lost.
-    /// Allocation-free: the restoration stores atomically, the access's ticket was secured when it
-    /// queued, and the retry waiters' and the lease queue's lists move out whole.
+    /// It wakes, for each slot of the storage that accesses wait for, the access whose turn it is:
+    /// the first one to that slot whose wait the return has ended (`AuthorityTables::turns`;
+    /// ADR-019 I.2; ADR-018 B.6 as amended). They are found under the same lock — the lock a
+    /// waiting access holds while it checks the grants and queues, so no wake is lost — and woken
+    /// once the lock is released: each revalidates and performs, fails for an independent reason,
+    /// or waits on for a grant accepted meanwhile. Where the grants that the accesses to a slot
+    /// wait for still suspend them all, as a stranger's under the grant this one was lent on from,
+    /// none of them is woken. Those of more slots than `Turns` holds are found under a new lock, a
+    /// number of slots at a time. Beside them the return wakes every transaction waiting at its
+    /// retry point for the storage's grants (I.3, WS-A9.2b), taken out of the queue under the same
+    /// lock, under which each registered with its grant check: each re-executes its attempt, or
+    /// registers again while another grant suspends it. For a transaction-local grant of any
+    /// coverage it also takes, under the same lock, the processes waiting for its return in the
+    /// grant's lease queue (ADR-019 F.3, WS-A9.3: parked bytecodes, primitives and establishments,
+    /// attempts at their retry point), each registered under that lock while the grant lived, and
+    /// wakes them after it: no wake is lost. Allocation-free: the restoration stores atomically,
+    /// the accesses' tickets were secured when they queued, `Turns` has its room in itself, and the
+    /// retry waiters' and the lease queue's lists move out whole.
     pub fn return_lease(&self, lease: LeaseIdx) -> LeaseReturn {
         self.return_lease_with(lease, |_, _| {})
     }
@@ -2176,13 +2177,13 @@ impl Interpreter {
             ReturnStep::Wait(child) => return LeaseReturn::Wait(child),
             ReturnStep::Ready => {}
         }
-        let (storage, turn, mut retrying, mut local) = {
+        let (storage, mut turns, mut retrying, mut local) = {
             let mut tables = self.authority.write();
             // ADR-019 F.3 (WS-A9.3): the processes waiting for this grant's return — external
             // executions excluded only by it, attempts at their retry point — are taken under the
             // lock that removes it, under which each registered while it lived: no wake is lost.
             let local = tables.take_local_waiters(lease);
-            let (storage, turn, retrying) = match tables.remove_grant(lease) {
+            let (storage, turns, retrying) = match tables.remove_grant(lease) {
                 Some(grant) => match grant.coverage {
                     Coverage::SharedCells { storage } => {
                         // The marks go in the step that removes the grant: no access is admitted
@@ -2212,7 +2213,7 @@ impl Interpreter {
                         }
                         (
                             Some(storage),
-                            tables.next_access_to_wake(storage),
+                            Some(tables.turns(storage)),
                             tables.take_retry_waiters(storage),
                         )
                     }
@@ -2220,16 +2221,17 @@ impl Interpreter {
                 },
                 None => (None, None, RetryWaiters::default()),
             };
-            (storage, turn, retrying, local)
+            (storage, turns, retrying, local)
         };
         if let Some(storage) = storage {
             released(self, storage);
         }
-        if let Some(next) = turn {
-            self.sched.wake(next.pid);
+        while let Some(woken) = &mut turns {
+            self.sched.wake_each(woken.as_mut_slice(), |&pid| pid);
+            turns = self.authority.read().further_turns(woken);
         }
-        self.sched.wake_all(&mut retrying.reads);
-        self.sched.wake_all(&mut retrying.writes);
+        self.sched
+            .wake_each(retrying.as_mut_slice(), |waiter| waiter.pid);
         self.sched.wake_all(&mut local);
         if self
             .ledger

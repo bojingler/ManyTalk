@@ -39,7 +39,7 @@
 //!   frame (`Interpreter::wait_for_local_grant`, `Interpreter::step_re_execute`), a primitive and
 //!   an establishment through their `Resend` frame (`Interpreter::park_on_local_grant`) — each on
 //!   the grant's lease queue (`WaitReason::Access`, a managed wait and a cancellation point) —,
-//!   and a `SharedStorage` access in the storage's FIFO (`mt_facilities::shared`), whose baton
+//!   and a `SharedStorage` access in the storage's queue (`mt_facilities::shared`), whose baton
 //!   rule applies. A woken operation executes again from its start, so nothing validated before
 //!   the suspension is reused ("Revalidation after suspension").
 //! - **Another transaction** that meets a transaction-local grant retries through its own
@@ -1159,8 +1159,8 @@ impl mt_process::AccessExit for SessionQueues {
     /// The ticket leaves under the tables' write lock — a local ticket's registration in the
     /// storage's pending count with it, and when it was the storage's last ordinary waiter the
     /// storage's `PENDING_EXTERNAL` bit clears in the same step (ADR-020 I.5) —, and the
-    /// access whose turn it is then and the transactions waiting for the count are woken after the
-    /// lock is released. Allocation-free: a settlement runs it.
+    /// access to its slot whose turn it is then and the transactions waiting for the count are
+    /// woken after the lock is released. Allocation-free: a settlement runs it.
     fn leave(&self, queue: AccessWaitIdx, ticket: u64) {
         let _zone = mt_core::NoAllocZone::enter();
         let left = {

@@ -3668,8 +3668,8 @@ by a test of each: a row that turns out to be met gets its test and stage 1.
   its unit, whether or not a collection ran before; today by what its root reaches
 - **direct shared allocation by children** (§4.21.2): 8 rows — a structured child whose invoker
   allocates in a shared region allocates there itself
-- **waiting order for each slot** (§4.14.2): 1 row — accesses wait in order for each slot, not for each
-  storage
+- **lending a part of a shared storage** (§4.14.1): 1 row — the management capability registers and lends
+  ranges of the storage's slots; today a `SharedStorage` is lent as a whole
 - **waiting-access selection** (§4.14.5): 15 rows — an extent in which accesses to the objects of a
   shared region wait for a grant
 - **transfer arguments** (§15.11.2): 12 rows — a message carries a unit in a one-shot argument object

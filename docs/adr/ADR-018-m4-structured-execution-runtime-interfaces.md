@@ -511,6 +511,10 @@ transaction-local grants reuse the encoding and the `PENDING_EXTERNAL` bit for t
   *Amended by slice WS-RA:* removing an ordinary grant, or ending a default allocation lease (A9.1),
   first records the global clock's position on each subdivision it gives back, so that an attempt
   of the issuer's takes the authority under a view that contains the return (ADR-019's amendment).
+  *Amended 2026-12-26:* the return of a grant over a shared storage wakes, for each slot that accesses
+  wait for, the one whose turn it is, once. They are found under the lock that removes the grant, those
+  of more than 32 slots under a new one, and nothing is allocated for them (ADR-019's amendment on a turn
+  for each slot).
 
 #### B.7 Disjoint plans and sequential lending (§4.16.3–4.16.4, §14.2)
 
@@ -4603,7 +4607,8 @@ ADR-019 (M5's runtime interfaces, Proposed; its questions decided by the adminis
   return — B.5 and the implementation note "Return without a stop (B.6)" — releases
   `Unlocked(max(GVC, saved_version) + 1)`, the version at which "M5's TL2 validation sees the
   change" (D.3).
-- **B.6**: a return wakes the storage's access queue (I.2).
+- **B.6**: a return wakes the storage's access queue (I.2): the first access whose wait it has ended
+  (ADR-019's amendment on the waiting accesses' turn), since 2026-12-26 the first for each slot.
 - **C.2**: the reserved failure and the reconstruction take `runtime_tag`'s tag (L.4, L.7).
 - **K**: the inspector lists shared regions under `lifecycle.regions` (J.9).
 

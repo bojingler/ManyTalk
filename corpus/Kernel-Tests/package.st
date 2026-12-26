@@ -72,7 +72,7 @@ queued in order under one, revalidated when woken, AccessSuspended at once for t
 its fork, a cancelled waiter passing the turn, the #access wait kind and waitChains); WS-A9.2b
 adds their in-attempt form (I.3: at: and at:put: AccessSuspended inside a transaction, the
 waiting forms performed in the attempt, AccessSuspended at once, or the attempt rolled back to
-wait at its retry point outside the FIFO and re-executed at the return; cancellation there, a
+wait at its retry point outside the queue and re-executed at the return; cancellation there, a
 retry that no longer awaits, the diagnostics). WS-T2.2 replaces TransactionTest's refusal of
 region-0 writes with their commit and abort, their invisibility to another process before the
 commit and a conflict's retry, and adds to TransactionLitmusTest isolation, opacity, SB, MP and

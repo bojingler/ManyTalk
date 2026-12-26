@@ -7,14 +7,15 @@ and a write through a read-only reference fails with OwnershipError before touch
 While a borrow of the storage suspends an access — an exclusive one everyone's but its holder's, a
 read-only one every write —, at: and at:put: signal AccessSuspended before touching contents, the
 OwnershipError of authority present but suspended (§4.14.2, §4.15.6; ADR-019 I.1). The waiting
-forms awaitAt: and awaitAt:put: wait instead (I.2, WS-A9.2): the waiting accesses to one storage
+forms awaitAt: and awaitAt:put: wait instead (I.2, WS-A9.2): the waiting accesses to one cell
 queue in the order they began waiting — an access no borrow suspends never queues, so the order
-is among waiters only —, the wait is a cancellation point that leaves the access unperformed,
-and the return of a borrow wakes the first waiter that no borrow left suspends, which revalidates
-and performs, or waits again under a borrow accepted meanwhile; whatever ends a waiting access
-passes the turn to the next such one. So the order holds among those whose wait can end: a holder
-waiting for the return of what it lent on is held up by no one who waits for the holder's own
-return. The wait ends only when the borrows that suspend it have returned, which an ordinary
+is among waiters only, and accesses to different cells do not wait for each other —, the wait is a
+cancellation point that leaves the access unperformed, and the return of a borrow wakes, for each
+cell, the first waiter that no borrow left suspends, which revalidates and performs, or waits again
+under a borrow accepted meanwhile; whatever ends a waiting access passes the turn to the next such one
+to its cell. So the order holds among those whose wait can end: a holder waiting for the return of
+what it lent on is held up by no one who waits for the holder's own return. The wait ends only when
+the borrows that suspend it have returned, which an ordinary
 borrow does when its holder settles: nothing preempts it, so no progress is promised against a
 borrower that never settles (§4.14.2). A waiting access whose suspending borrow is held by the
 waiter itself or by one of its structured ancestors signals AccessSuspended at once. While only a
@@ -82,13 +83,13 @@ SharedReference >> awaitAt: index [
 	"The value of cell index (1-based), as at: reads it, but waiting while a live ordinary grant —
 	an exclusive borrow of the storage held by another execution — suspends the read, instead of
 	signalling AccessSuspended (spec §4.14.2; ADR-019 I.2). An index outside 1..size fails with
-	SubscriptOutOfBounds first. The waiting accesses to one storage proceed in the order they
-	began waiting; the wait is a cancellation point, and each access revalidates everything when
-	the borrow's return wakes it, waiting again while a grant still suspends it. AccessSuspended
-	at once when the waiter itself or one of its structured ancestors holds the suspending grant,
-	which cannot return before the waiter settles (F-34.3-217). See the class comment for what
-	the wait does not promise and for transactions, inside which the transaction itself waits,
-	rolled back, and runs again (ADR-019 I.3)."
+	SubscriptOutOfBounds first. The waiting accesses to one cell proceed in the order they
+	began waiting, those to different cells in any; the wait is a cancellation point, and each
+	access revalidates everything when the borrow's return wakes it, waiting again while a grant
+	still suspends it. AccessSuspended at once when the waiter itself or one of its structured
+	ancestors holds the suspending grant, which cannot return before the waiter settles
+	(F-34.3-217). See the class comment for what the wait does not promise and for transactions,
+	inside which the transaction itself waits, rolled back, and runs again (ADR-019 I.3)."
 	<primitive: #sharedAwaitAt>
 	^ SubscriptOutOfBounds signalFor: index
 ]
@@ -100,10 +101,11 @@ SharedReference >> awaitAt: index put: anObject [
 	inadmissible value with BoundaryViolation, all before anything waits —, but waiting while a
 	live ordinary grant suspends the write instead of signalling AccessSuspended (spec §4.14.2;
 	ADR-019 I.2): any read-only borrow of the storage, or an exclusive one held by another
-	execution. Waiting writes proceed in the order they began waiting, each revalidated when woken
-	(F-34.3-216); cancellation while waiting leaves the cell unchanged and the borrow unaffected
-	(F-34.3-218); AccessSuspended at once when the writer or a structured ancestor holds the
-	suspending grant (F-34.3-217). Inside a transaction see the class comment (ADR-019 I.3)."
+	execution. Waiting writes to one cell proceed in the order they began waiting, each revalidated
+	when woken (F-34.3-216), those to different cells in any; cancellation while waiting leaves the
+	cell unchanged and the borrow unaffected (F-34.3-218); AccessSuspended at once when the writer
+	or a structured ancestor holds the suspending grant (F-34.3-217). Inside a transaction see the
+	class comment (ADR-019 I.3)."
 	<primitive: #sharedAwaitAtPut>
 	self isReadOnly ifTrue: [ ^ OwnershipError signal: 'the shared reference is read-only' ].
 	(index isInteger and: [ index between: 1 and: self size ]) ifFalse: [ ^ SubscriptOutOfBounds signalFor: index ].
