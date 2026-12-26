@@ -2614,13 +2614,30 @@ impl AuthorityTables {
     /// every part is (§4.13.4). A freed record answers the validity it had when it was freed
     /// (ADR-018 G.3); an id never issued is invalid.
     pub fn footprint_is_valid(&self, id: FootprintId) -> bool {
-        match self.footprint(id) {
-            Some(record) if record.valid => match &record.kind {
-                FootprintKind::Union(parts) => parts.iter().all(|&p| self.footprint_is_valid(p)),
-                _ => true,
-            },
-            Some(_) => false,
-            None => id.0 < self.next_footprint && self.valid_freed.get(id.0),
+        // Unions may lie within unions as deep as a program has nested them: the parts still to look at
+        // are kept in a list, which only a union within a union needs.
+        let mut pending: Vec<&[FootprintId]> = Vec::new();
+        let mut looked_at = std::slice::from_ref(&id);
+        loop {
+            for &id in looked_at {
+                match self.footprint(id) {
+                    Some(record) if !record.valid => return false,
+                    Some(record) => {
+                        if let FootprintKind::Union(parts) = &record.kind {
+                            pending.push(parts);
+                        }
+                    }
+                    None => {
+                        if id.0 >= self.next_footprint || !self.valid_freed.get(id.0) {
+                            return false;
+                        }
+                    }
+                }
+            }
+            match pending.pop() {
+                Some(parts) => looked_at = parts,
+                None => return true,
+            }
         }
     }
 

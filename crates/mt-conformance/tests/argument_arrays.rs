@@ -1,6 +1,6 @@
-//! A primitive that is handed an Array reads it once (§4.13.2, §4.13.3; ADR-018's amendment on the
-//! arguments of a registration): what it has checked is what it registers, though another process
-//! writes the Array meanwhile.
+//! A primitive that is handed an Array reads it once (§4.13.1 to §4.13.3; ADR-018's amendments on the
+//! arguments of a registration and on the parts of a descriptor): what it has checked is what it
+//! registers, though another process writes the Array meanwhile.
 //!
 //! The Arrays lie in a shared region, whose objects any process may write. The other process is a
 //! worker of the heap on a thread of its own, which writes at one exact moment: when the first
@@ -69,17 +69,15 @@ const THINGS: [&str; 6] = [
     "SharedRegion create allocateDuring: [ Array with: 5 with: 6 ]",
 ];
 
-/// Runs a program whose region has the member `named` and whose Array `array` — or, for an
-/// `outer`, the Array around it — is the argument of `call`, beside the worker, which writes
-/// `thing` into slot 1 of `array`. The footprint registered is that of `named`, as `registered`
-/// answers it, and the only one; the thing keeps its tag, by which every access to it is decided.
-fn registers_what_it_has_checked(
-    thing: &str,
-    array: &str,
-    outer: &str,
-    call: &str,
-    registered: &str,
-) {
+/// What the program names: a member of the region, or a footprint of one.
+const MEMBER: &str = "shared allocateDuring: [ Array with: 1 with: 2 ]";
+const FOOTPRINT: &str =
+    "control registerRangeOf: (shared allocateDuring: [ Array new: 1 ]) from: 1 length: 1";
+
+/// Runs `program`, whose `self` is the storage it shares with the worker, beside the worker, and answers
+/// the Integers it answers. What the worker has written keeps its tag, by which every access to it is
+/// decided.
+fn beside_the_writer(program: &str) -> Vec<i64> {
     let mut s = ExecSession::open(Executors::Reference(1));
     let reference = s.eval("^ SharedStorage size: 3 initial: 0");
     s.interp.pinned().push(reference);
@@ -90,26 +88,7 @@ fn registers_what_it_has_checked(
     let reference = s.interp.pinned_roots()[pin];
     let worker = thread::spawn(move || write_at_the_first_armed_stop(heap, reference));
     s.heap.set_gc_stress_every(1);
-    let answer = s.eval_on(
-        pin,
-        &format!(
-            "| shared control named thing array argument footprint |
-            shared := SharedRegion create.
-            control := shared control.
-            named := shared allocateDuring: [ Array with: 1 with: 2 ].
-            thing := {thing}.
-            array := shared allocateDuring: [ {array} ].
-            argument := shared allocateDuring: [ {outer} ].
-            self at: 2 put: array.
-            self at: 3 put: thing.
-            self at: 1 put: 1.
-            footprint := {call}.
-            self at: 1 put: 0.
-            ^ {{ (array at: 1) == thing. {registered} == named.
-                control registeredFootprints size = 1 }}
-                collect: [ :each | each ifTrue: [ 1 ] ifFalse: [ 0 ] ]"
-        ),
-    );
+    let answer = s.eval_on(pin, program);
     let answer: Vec<i64> = (0..s.heap.len(answer))
         .map(|i| small(s.heap.slot(answer, i)))
         .collect();
@@ -122,14 +101,47 @@ fn registers_what_it_has_checked(
     let storage = s.heap.slot(s.interp.pinned_roots()[pin], sr::STORAGE);
     let written = read_cell(&s.heap, storage, WRITTEN).expect("a cell");
     let after = written.is_reference().then(|| s.heap.tag(written));
+    assert_eq!(after, before, "the tag of what was written: {program}");
+    answer
+}
+
+/// Runs a program whose region has `named` and whose Array `array` — or, for an `outer`, the Array
+/// around it — is the argument of `call`, beside the worker, which writes `thing` into slot 1 of
+/// `array`. What was registered, or formed, is that of `named`, as `registered` answers it, and there is
+/// one registration in the region.
+fn registers_what_it_has_checked(
+    named: &str,
+    thing: &str,
+    array: &str,
+    outer: &str,
+    call: &str,
+    registered: &str,
+) {
+    let answer = beside_the_writer(&format!(
+        "| shared control named thing array argument footprint |
+        shared := SharedRegion create.
+        control := shared control.
+        named := {named}.
+        thing := {thing}.
+        array := shared allocateDuring: [ {array} ].
+        argument := shared allocateDuring: [ {outer} ].
+        self at: 2 put: array.
+        self at: 3 put: thing.
+        self at: 1 put: 1.
+        footprint := {call}.
+        self at: 1 put: 0.
+        ^ {{ (array at: 1) == thing. {registered} == named.
+            control registeredFootprints size = 1 }}
+            collect: [ :each | each ifTrue: [ 1 ] ifFalse: [ 0 ] ]"
+    ));
     assert_eq!(answer, [1, 1, 1], "{thing}: written, registered, alone");
-    assert_eq!(after, before, "{thing}: its tag");
 }
 
 #[test]
 fn a_subregion_takes_the_members_that_were_checked() {
     for thing in THINGS {
         registers_what_it_has_checked(
+            MEMBER,
             thing,
             "Array with: named",
             "nil",
@@ -143,6 +155,7 @@ fn a_subregion_takes_the_members_that_were_checked() {
 fn ranges_are_registered_of_the_specifications_that_were_checked() {
     for thing in THINGS {
         registers_what_it_has_checked(
+            MEMBER,
             thing,
             "Array with: (Array with: named with: 1 with: 1)",
             "nil",
@@ -156,11 +169,26 @@ fn ranges_are_registered_of_the_specifications_that_were_checked() {
 fn ranges_are_registered_of_the_targets_that_were_checked() {
     for thing in THINGS {
         registers_what_it_has_checked(
+            MEMBER,
             thing,
             "Array with: named with: 1 with: 1",
             "Array with: array",
             "(control registerDisjointRanges: argument) at: 1",
             "footprint target",
+        );
+    }
+}
+
+#[test]
+fn a_union_is_formed_of_the_footprints_that_were_checked() {
+    for thing in THINGS {
+        registers_what_it_has_checked(
+            FOOTPRINT,
+            thing,
+            "Array with: named",
+            "nil",
+            "FootprintDescriptor unionOf: array",
+            "(footprint parts at: 1)",
         );
     }
 }

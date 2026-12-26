@@ -937,6 +937,47 @@ fn new_descriptor(
     Ok(descriptor)
 }
 
+/// The `PARTS` of a descriptor: an Array of what is rooted at `interp.scratch[mark..mark + count]`.
+/// `FootprintDescriptor >> parts` answers copies of it; only reflection reaches the Array itself, so
+/// whoever follows a union's asks [`union_parts`].
+fn parts_array(
+    interp: &mut Interpreter,
+    heap: &mut Heap,
+    process: &mut Process,
+    mark: usize,
+    count: usize,
+) -> Result<Oop, VmError> {
+    let parts = interp.new_runtime_array(heap, process, count)?;
+    for i in 0..count {
+        rt_set_slot(heap, parts, i, interp.scratch[mark + i])?;
+    }
+    Ok(parts)
+}
+
+/// The parts of the union `descriptor`, whose record names `ids`: the descriptors its `PARTS` holds,
+/// if each is the one the record names there, else `None`: a program has reached the Array by
+/// reflection and stored into it. The record says what a union is; the descriptor adds the objects,
+/// which the tables do not hold. A part's record is older than the union's, so no union lies within
+/// itself.
+fn union_parts(
+    interp: &Interpreter,
+    heap: &Heap,
+    descriptor: Oop,
+    ids: &[FootprintId],
+) -> Option<Vec<Oop>> {
+    let parts = rt_slot(heap, descriptor, fd::PLACEHOLDER_PARTS).ok()?;
+    if !interp.is_array(heap, parts) || heap.len(parts) != ids.len() {
+        return None;
+    }
+    ids.iter()
+        .enumerate()
+        .map(|(i, &id)| {
+            let part = rt_slot(heap, parts, i).ok()?;
+            (footprint_of(interp, heap, part) == Some(id)).then_some(part)
+        })
+        .collect()
+}
+
 /// Appends `descriptor` to `control`'s registration list.
 fn append_registration(
     interp: &mut Interpreter,
@@ -1279,10 +1320,7 @@ fn register_subregion(
         }
         Some(Err(_)) | None => return Ok(PrimResult::Fail),
     };
-    let parts = interp.new_runtime_array(heap, process, count)?;
-    for i in 0..count {
-        rt_set_slot(heap, parts, i, interp.scratch[mark + i])?;
-    }
+    let parts = parts_array(interp, heap, process, mark, count)?;
     let descriptor = new_descriptor(
         interp,
         heap,
@@ -1453,40 +1491,44 @@ enum Leaf {
     Whole,
 }
 
+/// The leaves of `descriptor`, a union's by the parts its record names ([`union_parts`]), into `out`;
+/// `false` for anything that has none in a region. A union may lie within unions as deep as a program
+/// has nested them, one more with each footprint it collects, so the walk keeps the parts it has still
+/// to look at in a list of its own.
 fn leaves(
     interp: &Interpreter,
     heap: &Heap,
     descriptor: Oop,
     out: &mut Vec<Leaf>,
 ) -> Result<bool, VmError> {
-    let Some(id) = footprint_of(interp, heap, descriptor) else {
-        return Ok(false);
-    };
-    let Some(record) = interp.authority.footprint(id) else {
-        return Ok(false);
-    };
-    match &record.kind {
-        FootprintKind::Range { .. } => {
-            if let Some((t, f, l)) = range_of(heap, descriptor)?
-                && l > 0
-            {
-                out.push(Leaf::Range(t, f, l));
-            }
-        }
-        FootprintKind::Subregion(sub) => {
-            if !interp.authority.read().is_memberless(*sub) {
-                out.push(Leaf::Subregion(sub.tag()));
-            }
-        }
-        FootprintKind::WholeRegion(_) => out.push(Leaf::Whole),
-        FootprintKind::SharedStorage { .. } => return Ok(false),
-        FootprintKind::Union(_) => {
-            let parts = rt_slot(heap, descriptor, fd::PLACEHOLDER_PARTS)?;
-            for i in 0..heap.len(parts) {
-                let part = rt_slot(heap, parts, i)?;
-                if !leaves(interp, heap, part, out)? {
-                    return Ok(false);
+    let mut pending = vec![descriptor];
+    while let Some(descriptor) = pending.pop() {
+        let Some(id) = footprint_of(interp, heap, descriptor) else {
+            return Ok(false);
+        };
+        let Some(record) = interp.authority.footprint(id) else {
+            return Ok(false);
+        };
+        match &record.kind {
+            FootprintKind::Range { .. } => {
+                if let Some((t, f, l)) = range_of(heap, descriptor)?
+                    && l > 0
+                {
+                    out.push(Leaf::Range(t, f, l));
                 }
+            }
+            FootprintKind::Subregion(sub) => {
+                if !interp.authority.read().is_memberless(*sub) {
+                    out.push(Leaf::Subregion(sub.tag()));
+                }
+            }
+            FootprintKind::WholeRegion(_) => out.push(Leaf::Whole),
+            FootprintKind::SharedStorage { .. } => return Ok(false),
+            FootprintKind::Union(ids) => {
+                let Some(parts) = union_parts(interp, heap, descriptor, ids) else {
+                    return Ok(false);
+                };
+                pending.extend(parts);
             }
         }
     }
@@ -1506,7 +1548,8 @@ fn disjoint(heap: &Heap, a: Leaf, b: Leaf) -> bool {
 }
 
 /// `FootprintDescriptor class >> unionOf:` (§4.13.1): a union over valid, pairwise disjoint
-/// footprints of one region. Unions are descriptors, not registrations.
+/// footprints of one region. Unions are descriptors, not registrations. The argument is read once, by
+/// the caller's authority, as in [`region_register_disjoint_ranges`].
 pub fn footprint_union(
     interp: &mut Interpreter,
     heap: &mut Heap,
@@ -1517,11 +1560,15 @@ pub fn footprint_union(
     if !interp.is_array(heap, footprints) || interp.logical_len(heap, footprints) == 0 {
         return Ok(PrimResult::Fail);
     }
+    let count = interp.logical_len(heap, footprints);
+    let footprints = match read_arguments(interp, heap, process, footprints, count) {
+        Ok(footprints) => footprints,
+        Err(f) => return Ok(fault(interp, heap, process, call, f)),
+    };
     let mut ids = Vec::new();
     let mut all_leaves = Vec::new();
     let mut region = None;
-    for i in 0..interp.logical_len(heap, footprints) {
-        let d = rt_slot(heap, footprints, i)?;
+    for &d in &footprints {
         let Some(id) = footprint_of(interp, heap, d) else {
             return Ok(PrimResult::Fail);
         };
@@ -1548,21 +1595,33 @@ pub fn footprint_union(
     let Some(region) = region else {
         return Ok(PrimResult::Fail);
     };
-    let control = interp.authority.region_control(region);
-    if control.is_null() {
+    if interp.authority.region_control(region).is_null() {
         return Ok(PrimResult::Fail);
     }
     let Ok(id) = interp.authority.create_union(region, &ids) else {
         return Ok(PrimResult::Fail);
     };
-    let parts = interp.copy_runtime_array(
-        heap,
-        process,
-        footprints,
-        interp.logical_len(heap, footprints),
-    )?;
+    let mark = interp.scratch.len();
+    interp.scratch.extend_from_slice(&footprints);
+    let descriptor = union_descriptor(interp, heap, process, region, id, mark, count);
+    interp.scratch.truncate(mark);
+    Ok(PrimResult::Return(descriptor?))
+}
+
+/// The descriptor of the union `id` over the footprints rooted at
+/// `interp.scratch[mark..mark + count]`; the caller takes them off the holder.
+fn union_descriptor(
+    interp: &mut Interpreter,
+    heap: &mut Heap,
+    process: &mut Process,
+    region: RegionId,
+    id: FootprintId,
+    mark: usize,
+    count: usize,
+) -> Result<Oop, VmError> {
+    let parts = parts_array(interp, heap, process, mark, count)?;
     let control = interp.authority.region_control(region);
-    let descriptor = new_descriptor(
+    new_descriptor(
         interp,
         heap,
         process,
@@ -1575,8 +1634,7 @@ pub fn footprint_union(
             parts,
             id,
         },
-    )?;
-    Ok(PrimResult::Return(descriptor))
+    )
 }
 
 /// `Object >> basicResize:` (§4.13.4): shrinks an owned, writable indexed identity object to
@@ -1854,14 +1912,13 @@ impl Interpreter {
                     None => Coverage::Union(Vec::new()),
                 }
             }
-            FootprintKind::Union(_) => {
+            FootprintKind::Union(ids) => {
                 if depth > 8 {
                     return None;
                 }
-                let parts = rt_slot(heap, descriptor, fd::PLACEHOLDER_PARTS).ok()?;
-                let mut coverages = Vec::with_capacity(heap.len(parts));
-                for i in 0..heap.len(parts) {
-                    let part = rt_slot(heap, parts, i).ok()?;
+                let parts = union_parts(self, heap, descriptor, &ids)?;
+                let mut coverages = Vec::with_capacity(parts.len());
+                for part in parts {
                     coverages.push(self.descriptor_coverage(heap, part, depth + 1)?);
                 }
                 Coverage::Union(coverages)

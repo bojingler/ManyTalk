@@ -184,3 +184,25 @@ ConformanceDisjointPlanTest >> testSequentialLendingNeverOverlapsItsGrants [
 	account at: 2 put: 0.
 	self assert: 0 equals: (account at: 2)
 ]
+
+{ #category : #tests }
+ConformanceDisjointPlanTest >> testAPlanKeepsTheFootprintsItWasMadeWith [
+	"§4.15.1, §4.16.3: exclusiveEach: takes a copy of the footprints. What the Array holds later, and what
+	is stored into the Array that footprint answers, changes nothing in the request, and each child's lease names the footprint that it was lent, however late the
+	child begins."
+	| shared members footprints request kept named |
+	shared := SharedRegion create.
+	members := shared allocateDuring: [ (1 to: 40) collect: [ :i | Array with: i ] ].
+	footprints := (members collect: [ :each | shared control registerRangeOf: each from: 1 length: 1 ]) asArray.
+	kept := shared allocateDuring: [ footprints copy ].
+	request := BorrowRequest exclusiveEach: kept.
+	request footprint at: 1 put: 7.
+	self assert: (request footprint at: 1) == (footprints at: 1).
+	named := (1 to: 40)
+		parallelCollect: [ :i :authority |
+			i = 1 ifTrue: [ 1 to: 40 do: [ :k | kept at: k put: 7 ] ].
+			authority leases first footprint ]
+		under: request.
+	self assert: 7 equals: (kept at: 40).
+	1 to: 40 do: [ :i | self assert: (named at: i) == (footprints at: i) ]
+]

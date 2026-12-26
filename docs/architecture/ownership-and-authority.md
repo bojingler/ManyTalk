@@ -43,6 +43,11 @@ or anyone where it lies in a shared region. A registration therefore reads its A
 barrier with the caller's authority (`primitives::read_arguments`), and checks, registers and retags
 from that copy, which is rooted in `Interpreter::scratch` (ADR-018's amendment to B.3 and C.8).
 
+**What a union is.** Its record names the ids of its parts, and the descriptor's `PARTS` holds their
+descriptors, since the tables hold no objects. Whoever walks over the parts goes through `union_parts`, which
+compares the two. Unions nest as deep as a program makes them, so a walk over one that is not lent keeps
+its own list; one that is lent is at most eight deep (ADR-018's amendment to A.2, B.3 and G.3).
+
 **Another process's block.** A block reached through storage is checked at its activation, and only
 where the process of its outer context is another (`Interpreter::admit_foreign`, §6.8.11): refused
 with `OwnershipError` when it lies in the storage of an allocation lease the process has returned or

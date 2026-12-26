@@ -952,6 +952,15 @@ Faster are a warning that is resumed in many processes at once (a fifth of the t
   specifications in it, is lent exclusively, they signal `AccessSuspended`, and they signal
   `OwnershipError` for an Array of another process. Register before you lend the Array, or after the join.
   The refusals no longer print the argument, which could fail in its turn. In 0.9.3 and before too.
+- **A footprint made of others no longer changes** (§4.13.1, §4.11.2; ADR-018's amendment). `parts` of a
+  union handed out the Array from which the runtime took what a borrow of the union covers. After
+  `union parts at: 1 put: union` the next `FootprintDescriptor unionOf: { union }` ended the whole system,
+  and with the footprint of another process's region in it the union was lent as if its owner could lend
+  that; the borrower got no access by it, and the other process lost none. `parts` answers a fresh Array
+  each time now, that of a subregion too, and storing into it changes nothing in the footprint. A union
+  that has been changed by reflection is `InvalidFootprint`. Like a registration, `unionOf:` reads its
+  Array once, as `at:` does. `BorrowRequest exclusiveEach:` keeps a copy: storing into the Array afterwards
+  made the leases of later children name the wrong footprint. In 0.9.3 and before too.
 
 ### Known limits
 
@@ -995,9 +1004,6 @@ In 0.9.3 and before too:
   unregistered (§§4.13.2, 4.13.5): `registerSubregionContaining:` answers `InvalidFootprint`. In 0.9.3 too. Where
   the division stays the same, keep the subregion registered and lend it again. Where a program divides its data
   anew for each phase, register ranges, which can be registered again, or make the objects of each phase afresh.
-- **The Array that `FootprintDescriptor >> parts` answers is the descriptor's own** (§4.13.1). A program that stores
-  into it can end with an internal error, or make a loan that covers nothing. Only read it. And `BorrowRequest
-  exclusiveEach:` keeps the Array it is given: don't store into that one afterwards either.
 - **`FailureDescription of:`, and the description of a failed task, include the causes of an exception without asking
   whether their reader may see them** (§§4.15.4, 19.4). An exception that another process still holds can be read so,
   its text for example, by whoever has a reference to it and makes it the `cause` of an exception of their own.

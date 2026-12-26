@@ -90,10 +90,11 @@ BorrowRequest class >> exclusiveEach: footprints [
 	"A disjoint plan (§4.16.3): footprint i of the sequence footprints is lent exclusively to
 	invocation or fork i; overlapping footprints are InvalidFootprint before any child starts.
 	The request and its copy of the footprints are made in the current process's own region (see
-	mode:footprint:delegation:assignment:)."
+	mode:footprint:delegation:assignment:): what the sequence holds later changes nothing in the
+	request."
 	AllocationDomain current isNil ifFalse: [
 		^ AllocationDomain select: nil during: [ self exclusiveEach: footprints ] ].
-	^ self mode: #exclusive footprint: footprints asArray delegation: #none assignment: #each
+	^ self mode: #exclusive footprint: footprints asArray copy delegation: #none assignment: #each
 ]
 
 { #category : #'instance creation' }
@@ -120,8 +121,18 @@ BorrowRequest >> mode [
 
 { #category : #accessing }
 BorrowRequest >> footprint [
-	"The FootprintDescriptor lent, or for exclusiveEach: the Array of them."
-	^ footprint
+	"The FootprintDescriptor lent, or for exclusiveEach: a fresh Array of them each time, made in the
+	process's own region: storing into it changes nothing in me. A process that may not read them can
+	ask the answer for its size alone."
+	footprint isArray ifFalse: [ ^ footprint ].
+	AllocationDomain current isNil ifFalse: [ ^ AllocationDomain select: nil during: [ self footprintsForCaller ] ].
+	^ self footprintsForCaller
+]
+
+{ #category : #private }
+BorrowRequest >> footprintsForCaller [
+	"A copy of my Array, or the Array itself for a process that may neither read nor write it."
+	^ [ footprint copy ] on: OwnershipError do: [ :e | e return: footprint ]
 ]
 
 { #category : #accessing }
