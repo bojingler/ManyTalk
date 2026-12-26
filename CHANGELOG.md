@@ -942,6 +942,16 @@ Faster are a warning that is resumed in many processes at once (a fifth of the t
   `registerDisjointRanges:`. Both signal `BorrowConflict` now until the first child has settled, as they did
   where it had allocated under an explicit lease (`allocationNamed:`). Register the range after the join. In
   0.9.3 and before too.
+- **What a registration has checked is what it registers** (§4.13.2, §4.13.3, §4.15.6; ADR-018's amendment).
+  `registerSubregionContaining:` and `registerDisjointRanges:` read the Array they are given several times
+  and did not ask whether the owner may read it. A child that has borrowed the Array, or anyone if it lies
+  in a shared region, could put something else into it between the check and the registration. The
+  subregion then took what was never checked: an object that others were using, a class, or a completed
+  value, which the owner could then write; a SmallInteger there ended the whole system, and in a range an
+  object without indexed slots did so too. Both read the Array once now, as `at:` reads it: while it, or one of the
+  specifications in it, is lent exclusively, they signal `AccessSuspended`, and they signal
+  `OwnershipError` for an Array of another process. Register before you lend the Array, or after the join.
+  The refusals no longer print the argument, which could fail in its turn. In 0.9.3 and before too.
 
 ### Known limits
 
@@ -981,12 +991,6 @@ In 0.9.3 and before too:
 - **A value under construction that its owner completes while a transaction of another process already holds
   a reference to it** is read as completed there, whatever that transaction read before (§3.4.1, §16.3).
   Pass a value on only when it is complete; one made by its class's constructor always is.
-- **Do not register an Array of members or of specifications that another process may change meanwhile**
-  (`registerSubregionContaining:`, `registerDisjointRanges:`; §§4.13.2, 4.13.3, 4.15.4): one that a running child
-  holds, itself or a part of it, or one in a shared region. Nothing refuses it, and with several workers the
-  registration can take objects that it has not checked. The program can end with an internal error, and values,
-  classes and shared objects can be damaged for the rest of the session: a value may become writable. An Array
-  written at the call is safe.
 - **An object that has been in a subregion cannot be registered in another one**, not even after the first has been
   unregistered (§§4.13.2, 4.13.5): `registerSubregionContaining:` answers `InvalidFootprint`. In 0.9.3 too. Where
   the division stays the same, keep the subregion registered and lend it again. Where a program divides its data

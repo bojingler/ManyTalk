@@ -5431,3 +5431,33 @@ issuer's own fresh storage (`check_temporaries`); a subregion takes members with
 **Test.** `ConformanceDefaultAllocationTest >>
 testARangeOfAChildsStorageIsNotLentWhileTheChildRuns`, for both kinds of lease; `mt-authority`'s
 `a_live_lease_covers_what_was_allocated_under_it_until_the_outermost_has_ended`.
+
+## Amendment (B.3, C.8: the arguments of a registration are read once, 2026-12-26)
+
+`regionRegisterSubregion` and `regionRegisterDisjointRanges` take an Array, the second one with an
+Array for each range. They read both with `rt_slot`, the runtime's own read, which asks for no
+authority, and they read them again after the checks: the ranges after an allocation, the subregion
+inside the quiescence round of a shared region, once more to retag the members and once more for the
+descriptor's `PARTS`. An Array may change in between without any safepoint. The borrower of its slot
+runs on another worker, and an Array in a shared region is anybody's to write. `set_tag` then met an
+object that no check had seen: an object of another region or a class got the subregion's tag, a
+completed value lost its immutability, and a SmallInteger, which has no header, ended the VM.
+
+**Rule.** A primitive that acts on what an argument Array holds reads it once, through the barrier with
+the caller's authority (`primitives::read_arguments`), before it checks anything. The copy is what it
+checks and what it acts on. It lies in `Interpreter::scratch` across every allocation and every round, as
+any oop does there. So a lent argument is `AccessSuspended`, a foreign one `OwnershipError`, and behind
+another transaction's local grant the caller waits (ADR-019 F.3), all before any effect. Inside the round
+of a shared region `register_members` checks the tags of the copy again, since the members themselves may
+have moved to another subregion meanwhile.
+
+Asking for authority alone would not do, since no borrow protects an Array of a shared region, nor would
+the copy alone: the owner would act on what §4.15.6 denies it to read. An access, an allocation and a send
+do nothing more than they did; the primitives read one Array through the barrier where they read it twice
+or more without.
+
+**Tests.** `ConformanceBorrowTest >>
+testTheArgumentsOfARegistrationAreReadWithTheOwnersAuthority`, without a race, on both executors;
+`mt-conformance`'s `argument_arrays.rs`, where another worker writes one of six kinds of things into the
+Array at the first stop inside the primitive; `tx_grants.rs`'s
+`a_registration_waits_for_the_array_it_is_given`.

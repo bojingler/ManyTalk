@@ -421,3 +421,64 @@ ConformanceBorrowTest >> testCleanupFailureDuringReturnIsReportedOnceAndKeepsNoL
 	self assert: failure retainsCancellation.
 	self assert: 1 equals: (failure causes count: [ :each | each messageText = 'the cleanup fails' ])
 ]
+
+{ #category : #tests }
+ConformanceBorrowTest >> testTheArgumentsOfARegistrationAreReadWithTheOwnersAuthority [
+	"§4.11.4, §4.13.2, §4.13.3, §4.15.6: registerSubregionContaining: and registerDisjointRanges: read
+	their Array, and each specification in it, as the owner reads them. While a child has one of them
+	under an exclusive borrow, it may change it at any moment: the registration signals AccessSuspended,
+	as at: does, and nothing is registered. Under a read-only borrow the owner reads it and registers.
+	After the join the owner finds what the child has left there: 7, which is no member of a region, is
+	InvalidFootprint."
+	| region |
+	region := OwnedRegion create.
+	#(names specifications specification) do: [ :lent |
+		#(exclusive readOnly) do: [ :mode |
+			| member names specification specifications array footprint plan flag before register answers |
+			member := region allocateDuring: [ Array with: #own with: 2 ].
+			names := region allocateDuring: [ Array with: member ].
+			specification := region allocateDuring: [ Array with: member with: 1 with: 1 ].
+			specifications := region allocateDuring: [ Array with: specification ].
+			array := lent == #names
+				ifTrue: [ names ]
+				ifFalse: [ lent == #specification ifTrue: [ specification ] ifFalse: [ specifications ] ].
+			register := lent == #names
+				ifTrue: [ [ region registerSubregionContaining: names ] ]
+				ifFalse: [ [ region registerDisjointRanges: specifications ] ].
+			footprint := region registerRangeOf: array from: 1 length: 1.
+			plan := mode == #exclusive
+				ifTrue: [ BorrowRequest exclusive: footprint ]
+				ifFalse: [ BorrowRequest readOnly: footprint ].
+			flag := self newFlag.
+			before := region registeredFootprints size.
+			answers := TaskScope run: [ :scope |
+				| seen |
+				scope
+					fork: [
+						flag at: 1 put: 1.
+						ConformanceBorrowTest waitFor: 2 in: flag.
+						mode == #exclusive ifTrue: [ array at: 1 put: 7 ].
+						#done ]
+					under: plan.
+				ConformanceBorrowTest waitFor: 1 in: flag.
+				seen := { ConformanceBorrowCase faultOf: [ array at: 1 ]. ConformanceBorrowCase faultOf: register }.
+				flag at: 1 put: 2.
+				scope join.
+				seen ].
+			mode == #exclusive
+				ifTrue: [
+					self assert: { #AccessSuspended. #AccessSuspended } equals: answers.
+					self assert: before equals: region registeredFootprints size.
+					self assert: #InvalidFootprint equals: (ConformanceBorrowCase faultOf: register).
+					self assert: before equals: region registeredFootprints size ]
+				ifFalse: [
+					self assert: { #ok. #ok } equals: answers.
+					self assert: before + 1 equals: region registeredFootprints size ] ] ]
+]
+
+{ #category : #tasks }
+ConformanceBorrowTest class >> waitFor: anInteger in: aFlag [
+	"Yield until cell 1 of aFlag holds anInteger."
+	[ (aFlag at: 1) = anInteger ] whileFalse: [ Processor yield ].
+	^ #done
+]

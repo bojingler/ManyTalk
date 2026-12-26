@@ -49,7 +49,7 @@ use mt_ledger::{GrantClass, Holder, Issuer, LeaseInit, LeaseKind, Reservation, R
 use mt_process::{FaultCompletion, FrameKind, Marker, NativeKind, Process, WaitReason};
 
 use super::objects::{indexed_size, instance_size};
-use super::{PrimCall, PrimResult, fault, int_arg};
+use super::{PrimCall, PrimResult, fault, int_arg, read_arguments};
 use crate::placeholders::{
     footprint_descriptor_object as fd, global_names, owned_region_object,
     region_control_object as rc, region_descriptor_object,
@@ -1051,6 +1051,11 @@ pub fn region_register_range(
 /// `RegionControl >> registerDisjointRanges:` (§4.13.3): every `{object. first. count}`
 /// specification is validated (kinds, membership, bounds, overlap with existing registrations
 /// and pairwise disjointness) before anything is registered; then all are, in order.
+///
+/// The argument and each specification are read once, by the caller's authority
+/// ([`read_arguments`]: `AccessSuspended` where one is lent): another process may write them while
+/// this one runs — the borrower of a slot, or anyone in a shared region. What was read is what is
+/// validated and registered.
 pub fn region_register_disjoint_ranges(
     interp: &mut Interpreter,
     heap: &mut Heap,
@@ -1072,17 +1077,23 @@ pub fn region_register_disjoint_ranges(
         return Ok(PrimResult::Fail);
     }
     let count = interp.logical_len(heap, specs);
+    let specs = match read_arguments(interp, heap, process, specs, count) {
+        Ok(specs) => specs,
+        Err(f) => return Ok(fault(interp, heap, process, call, f)),
+    };
     let mut parsed: Vec<(Oop, i64, i64)> = Vec::with_capacity(count);
-    for i in 0..count {
-        let spec = rt_slot(heap, specs, i)?;
-        if !interp.is_array(heap, spec) || heap.len(spec) != 3 {
+    for spec in specs {
+        if !interp.is_array(heap, spec) || interp.logical_len(heap, spec) != 3 {
             return Ok(PrimResult::Fail);
         }
-        let target = rt_slot(heap, spec, 0)?;
-        let (Some(first), Some(len)) = (
-            rt_slot(heap, spec, 1)?.small_integer_value(),
-            rt_slot(heap, spec, 2)?.small_integer_value(),
-        ) else {
+        let spec = match read_arguments(interp, heap, process, spec, 3) {
+            Ok(spec) => spec,
+            Err(f) => return Ok(fault(interp, heap, process, call, f)),
+        };
+        let target = spec[0];
+        let (Some(first), Some(len)) =
+            (spec[1].small_integer_value(), spec[2].small_integer_value())
+        else {
             return Ok(PrimResult::Fail);
         };
         if !range_spec_ok(interp, heap, region, target, first, len)
@@ -1100,16 +1111,37 @@ pub fn region_register_disjoint_ranges(
             return Ok(out);
         }
     }
+    // The targets as they were validated, rooted across the allocations of the registration.
+    let mark = interp.scratch.len();
+    interp
+        .scratch
+        .extend(parsed.iter().map(|&(target, ..)| target));
+    let spans: Vec<(i64, i64)> = parsed.iter().map(|&(_, first, len)| (first, len)).collect();
+    let out = register_ranges(interp, heap, process, call, region, mark, &spans);
+    interp.scratch.truncate(mark);
+    out
+}
+
+/// The registration of the validated ranges of [`region_register_disjoint_ranges`], in order: range
+/// `i` is `spans[i]`, `(first, count)`, of the object rooted at `interp.scratch[targets + i]`. The
+/// caller takes the targets off the holder, and what an allocation that fails leaves above them.
+fn register_ranges(
+    interp: &mut Interpreter,
+    heap: &mut Heap,
+    process: &mut Process,
+    call: &PrimCall,
+    region: RegionId,
+    targets: usize,
+    spans: &[(i64, i64)],
+) -> Out {
     // The answer holds descriptors of the caller's own storage: a runtime-made result of the
     // registration protocol, in the home region whatever is selected (ADR-018 C.2), so that a
     // registration under an allocation lease never fails after its effect.
-    let results = interp.new_runtime_array(heap, process, count)?;
+    let results = interp.new_runtime_array(heap, process, spans.len())?;
     let mark = interp.scratch.len();
     interp.scratch.push(results);
-    for (i, &(_, first, len)) in parsed.iter().enumerate() {
-        let specs = call.arg(process, 0);
-        let spec = rt_slot(heap, specs, i)?;
-        let target = rt_slot(heap, spec, 0)?;
+    for (i, &(first, len)) in spans.iter().enumerate() {
+        let target = interp.scratch[targets + i];
         let size = indexed_size(interp, heap, target) as u32;
         let id = interp
             .authority
@@ -1142,14 +1174,16 @@ pub fn region_register_disjoint_ranges(
         let results = interp.scratch[mark];
         rt_set_slot(heap, results, i, descriptor)?;
     }
-    let results = interp.scratch[mark];
-    interp.scratch.truncate(mark);
-    Ok(PrimResult::Return(results))
+    Ok(PrimResult::Return(interp.scratch[mark]))
 }
 
 /// `RegionControl >> registerSubregionContaining:` (§4.13.2): distinct direct members of the
 /// region's root subdivision move to a fresh child subdivision (their H1 tag is rewritten under
 /// the quiescence handshake, a no-op with one worker).
+///
+/// The argument is read once, by the caller's authority, as in
+/// [`region_register_disjoint_ranges`]; the members that were checked are the ones that move, across
+/// a quiescence round too.
 pub fn region_register_subregion(
     interp: &mut Interpreter,
     heap: &mut Heap,
@@ -1172,30 +1206,63 @@ pub fn region_register_subregion(
     }
     let root = interp.authority.root_tag(region);
     let count = interp.logical_len(heap, members);
-    let mut seen: Vec<Oop> = Vec::with_capacity(count);
-    for i in 0..count {
-        let member = rt_slot(heap, members, i)?;
-        if !member.is_reference() || heap.tag(member) != root || seen.contains(&member) {
+    let members = match read_arguments(interp, heap, process, members, count) {
+        Ok(members) => members,
+        Err(f) => return Ok(fault(interp, heap, process, call, f)),
+    };
+    for (i, &member) in members.iter().enumerate() {
+        if !member.is_reference() || heap.tag(member) != root || members[..i].contains(&member) {
             return Ok(PrimResult::Fail);
         }
-        seen.push(member);
     }
     // Moving members into a subregion relocates their logical membership (§4.13.2, §4.13.4).
-    for member in seen {
+    for &member in &members {
         if let Some(out) = lent_storage_conflict(interp, heap, process, call, member) {
             return Ok(out);
         }
     }
+    let mark = interp.scratch.len();
+    interp.scratch.extend_from_slice(&members);
+    let out = register_subregion(interp, heap, process, call, region, mark, count);
+    interp.scratch.truncate(mark);
+    out
+}
+
+/// The registration of the validated members of [`region_register_subregion`], rooted at
+/// `interp.scratch[mark..mark + count]`, and its descriptor. The caller takes the members off the
+/// holder, and what an allocation that fails leaves above them.
+fn register_subregion(
+    interp: &mut Interpreter,
+    heap: &mut Heap,
+    process: &mut Process,
+    call: &PrimCall,
+    region: RegionId,
+    mark: usize,
+    count: usize,
+) -> Out {
     // The registration and the retag of its members as one step. Over a shared region of ordinary
     // objects any process may be accessing the members under a verdict cached for the root's tag,
     // so both happen inside a quiescence round that flushes every authority cache in it (ADR-019
-    // J.6): the round is a GC point, after which the members are read and checked again.
+    // J.6): the round is a GC point, after which the members, rooted meanwhile, are checked again.
+    let root = interp.authority.root_tag(region);
     let registered = if interp.authority.is_shared_region(region) {
         interp.install_in_round(heap, process, |interp, heap, process| {
-            register_members(interp, heap, call.arg(process, 0), count, root, process)
-        })?
+            register_members(
+                interp,
+                heap,
+                &interp.scratch[mark..mark + count],
+                root,
+                process,
+            )
+        })
     } else {
-        register_members(interp, heap, members, count, root, process)?
+        register_members(
+            interp,
+            heap,
+            &interp.scratch[mark..mark + count],
+            root,
+            process,
+        )
     };
     let id = match registered {
         Some(Ok((_, id))) => id,
@@ -1212,8 +1279,10 @@ pub fn region_register_subregion(
         }
         Some(Err(_)) | None => return Ok(PrimResult::Fail),
     };
-    let members = call.arg(process, 0);
-    let parts = interp.copy_runtime_array(heap, process, members, count)?;
+    let parts = interp.new_runtime_array(heap, process, count)?;
+    for i in 0..count {
+        rt_set_slot(heap, parts, i, interp.scratch[mark + i])?;
+    }
     let descriptor = new_descriptor(
         interp,
         heap,
@@ -1240,36 +1309,33 @@ pub fn region_register_subregion(
 /// refusal.
 type Registration = Result<(SubdivisionId, FootprintId), mt_core::ErrorCategory>;
 
-/// The registration of `registerSubregionContaining:` (§4.13.2): the `count` members of
-/// `members` — still direct members of the root subdivision tagged `root` — move into a fresh
-/// child subregion, the tables' record and every member's H1 tag in one step. `None` when a
-/// member no longer is one (checked again after a quiescence round's GC point); the tables'
-/// refusal otherwise (`ResourceFailure` for a spent tag budget).
+/// The registration of `registerSubregionContaining:` (§4.13.2): `members` — still direct members
+/// of the root subdivision tagged `root` — move into a fresh child subregion, the tables' record and
+/// every member's H1 tag in one step. `None` when a member no longer is one (checked again after a
+/// quiescence round's GC point); the tables' refusal otherwise (`ResourceFailure` for a spent tag
+/// budget). `members` is the primitive's own copy, which nobody else writes.
 fn register_members(
     interp: &Interpreter,
     heap: &Heap,
-    members: Oop,
-    count: usize,
+    members: &[Oop],
     root: Tag,
     process: &Process,
-) -> Result<Option<Registration>, VmError> {
-    for i in 0..count {
-        if heap.tag(rt_slot(heap, members, i)?) != root {
-            return Ok(None);
-        }
+) -> Option<Registration> {
+    if members.iter().any(|&member| heap.tag(member) != root) {
+        return None;
     }
     let registered = interp
         .authority
         .register_subregion(&process.authority, SubdivisionId(root.0));
     if let Ok((subdivision, _)) = registered {
-        if count == 0 {
+        if members.is_empty() {
             interp.authority.note_memberless(subdivision);
         }
-        for i in 0..count {
-            heap.set_tag(rt_slot(heap, members, i)?, subdivision.tag());
+        for &member in members {
+            heap.set_tag(member, subdivision.tag());
         }
     }
-    Ok(Some(registered))
+    Some(registered)
 }
 
 /// `RegionControl >> unregister:` (§4.13.5).
