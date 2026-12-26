@@ -818,6 +818,13 @@ fn release_covered(heap: &SharedHeap, descriptor: Oop) {
     heap.set_slot(descriptor, fd::PLACEHOLDER_COVERED, heap.nil());
 }
 
+/// The same for a descriptor of an opened image. One of an earlier layout has no such slot.
+pub(crate) fn release_saved(heap: &SharedHeap, descriptor: Oop) {
+    if heap.len(descriptor) >= fd::PLACEHOLDER_SLOT_COUNT {
+        release_covered(heap, descriptor);
+    }
+}
+
 /// The same for the descriptor of a footprint of a shared storage that one of `managers` managed.
 pub(crate) fn release_covered_of(heap: &SharedHeap, descriptor: Oop, managers: &[Domain]) {
     use mt_core::layout::shared_storage_object as so;

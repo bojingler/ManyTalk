@@ -1867,6 +1867,43 @@ fn registrations_end_with_the_image() {
     assert_eq!(s.interp.ledger.actor_count(), 0);
 }
 
+/// §4.12.4, ADR-018's amendment on what a descriptor holds: an image ends the registrations, so a
+/// descriptor that an actor has kept in it holds nothing of what it described. The actor has registered the
+/// footprint itself, of a storage, or a task that had ended before the save.
+#[test]
+fn a_descriptor_holds_nothing_in_an_image() {
+    let own = ["storage", "slots"].map(|kind| (kind, "me"));
+    let others = ["range", "subregion", "union", "shared", "storage", "slots"];
+    let others = others.map(|kind| (kind, "another"));
+    for (kind, by) in own.into_iter().chain(others) {
+        let mut s = Session::open(1, None);
+        let keep = format!(
+            "((Actor spawn: SharedStorageManagerFixture) reference \
+                request: #keepOnlyTheDescriptorOf:by: with: #{kind} with: #{by}) value"
+        );
+        assert_eq!(s.int(&keep), 1, "{kind} by {by}: registered");
+        s.drain();
+        let ids = s.interp.ledger.actor_ids();
+        let [keeper] = ids[..] else {
+            panic!("one actor: {ids:?}")
+        };
+        let bytes = s.save();
+        let mut s = Session::open_bytes(&bytes, 1, None);
+        let ask = |s: &mut Session| {
+            let method = s.compile("(self request: #holdsTheMark) value");
+            let actor = s.interp.ledger.with_actor(keeper, |r| r.reference).unwrap();
+            let process = s.interp.spawn(&mut s.heap, actor, method, &[]).unwrap();
+            let mut executor = Executor::new(&mut s.interp, &mut s.heap);
+            let pid = executor.admit(process).expect("admitted");
+            match executor.run_until(pid, Some(50_000_000), None) {
+                Run::Done(v) => v.small_integer_value().expect("a SmallInteger"),
+                other => panic!("{kind} by {by}: {other:?}"),
+            }
+        };
+        assert_eq!(ask(&mut s), 0, "{kind} by {by}: in the image");
+    }
+}
+
 /// ADR-018 G.3, §4.14.4: the records of a shared storage's footprints, whole and ranges, go with the
 /// process that managed it, and `isValid` answers as before.
 #[test]

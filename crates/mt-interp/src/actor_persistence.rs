@@ -226,6 +226,27 @@ impl Interpreter {
         Ok(())
     }
 
+    /// Takes from every footprint descriptor of an opened image what it covered: the registrations have
+    /// ended with the saved session, so whoever has kept a descriptor holds nothing by it (§4.12.4;
+    /// ADR-018's amendment on what a descriptor holds). Not at the save, since that session goes on.
+    /// Walks the image once; [`restore_actors`](Self::restore_actors) asks for it only if the saved
+    /// session had issued footprints. Allocates nothing.
+    fn release_saved_descriptors(&self, heap: &Heap) {
+        let Some(class) = self.descriptor_class else {
+            return;
+        };
+        for chunk in heap.chunks() {
+            let mut at = chunk.start;
+            while at < chunk.top {
+                let object = Oop::from_address(heap.base() + 8 * at as u64);
+                at += heap.object_words(object);
+                if heap.class_index(object) == class {
+                    crate::primitives::release_saved(heap.shared(), object);
+                }
+            }
+        }
+    }
+
     /// Restores the actors of an opened image from its persisted roots (see the module
     /// documentation) into this interpreter's fresh ledger and authority tables: the saved
     /// region ids retired, every actor region recreated with its root tag (ascending), the
@@ -304,6 +325,9 @@ impl Interpreter {
         }
         self.authority.retire_regions(regions);
         self.authority.retire_footprints(footprints);
+        if footprints > 0 {
+            self.release_saved_descriptors(heap);
+        }
         by_tag.sort_unstable();
         let mut restored: Vec<Vec<(u32, u32)>> = vec![Vec::new(); count];
         for (tag, i) in by_tag {

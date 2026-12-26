@@ -81,7 +81,7 @@ pub use ownership::{
     region_grants, region_whole_footprint, shared_storage_footprint,
 };
 /// What the end of a registration's owner takes from its descriptor (`crate::retirement`).
-pub(crate) use ownership::{release_all_covered, release_covered_of};
+pub(crate) use ownership::{release_all_covered, release_covered_of, release_saved};
 /// The shared-region primitives of transactions' milestone (ADR-019 J, O), implemented beside
 /// the ownership primitives and registered by `mt-facilities`: declared by slice M5.0, filled by
 /// WS-A9.4 (§4.14.5: creation with its manager, the manager's control).

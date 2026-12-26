@@ -251,9 +251,10 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
     [ table at: 1 ] future value.           "until now: [ range target at: 1 ] future value"
     ```
 
-  When a registration has ended, by `unregister:`, by a `basicResize:` that cuts the range, or with its
-  owner, `target` and the members of a subregion are nil, and whoever still has the descriptor keeps nothing
-  alive by it. Reflection no longer finds them in the instance variables of that name.
+  When a registration has ended, by `unregister:`, by a `basicResize:` that cuts the range, with its
+  owner, or with the session whose image is opened, `target` and the members of a subregion are nil, and
+  whoever still has the descriptor keeps nothing alive by it. Reflection no longer finds them in the
+  instance variables of that name.
 
   The summary of a lapsed offer keeps the descriptor of every registered footprint now (ADR-041 H.2), not
   only that of a whole region; 0.10.0 names this as a known limit. **Known limit:** the descriptor of a shared

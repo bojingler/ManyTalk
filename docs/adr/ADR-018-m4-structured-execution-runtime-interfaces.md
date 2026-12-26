@@ -5797,10 +5797,16 @@ non-resumable exceptions have), and the batch empties those whose manager has en
 
 A shared region never retires, so its registrations stand and hold their storage when its manager has ended.
 
+*An image* ends every registration. A save empties nothing, since that session goes on, so an opened session
+empties the descriptors it finds (`Interpreter::release_saved_descriptors`). It walks once over the image for
+that, and only over one whose session had issued footprints (`session_marks::FOOTPRINT_COUNT`). What the walk
+costs an opening has not been measured.
+
 **An unregistered range of a storage** names no storage any more, so its manager can't be read from it: a
 borrow of it is `InvalidFootprint` for whoever asks, and no longer `OwnershipError` for a stranger.
 
 **Tests.** `FootprintDescriptorTest`: who is told what, also while the registration ends on another worker,
 every kind across a boundary, a union that its borrower lends on, a transfer beside a kept descriptor, the end of a registration, and what is held, by an
 object that is held weakly and lies in the described storage. `ConformanceRestartOfferTest` has the
-summary's descriptors.
+summary's descriptors, and `executor.rs` in mt-interp an image
+(`a_descriptor_holds_nothing_in_an_image`).

@@ -4,7 +4,7 @@ descriptor."
 Class {
 	#name : #SharedStorageManagerFixture,
 	#superclass : #IdentityObject,
-	#instVars : [ 'control', 'ranges' ],
+	#instVars : [ 'control', 'ranges', 'weakMark' ],
 	#category : 'Kernel-Tests'
 }
 
@@ -57,4 +57,25 @@ SharedStorageManagerFixture >> register: aKind in: aStorage [
 	"FootprintDescriptorTest class >> register:markedIn:, in a turn of mine."
 	ranges := FootprintDescriptorTest register: aKind markedIn: aStorage.
 	^ ranges kind
+]
+
+{ #category : #turns }
+SharedStorageManagerFixture >> keepOnlyTheDescriptorOf: aKind by: aSymbol [
+	"Keep the descriptor of a footprint over storage with a new mark and, weakly, the mark. I have
+	registered it myself for #me, or a task that has ended for #another."
+	| cells |
+	cells := SharedStorage size: 2 initial: nil.
+	aSymbol == #me
+		ifTrue: [ FootprintDescriptorTest register: aKind markedIn: cells ]
+		ifFalse: [ (Task execute: [ FootprintDescriptorTest register: aKind markedIn: cells ]) awaitOutcome ].
+	ranges := cells at: 1.
+	weakMark := WeakArray with: (cells at: 2).
+	^ 1
+]
+
+{ #category : #turns }
+SharedStorageManagerFixture >> holdsTheMark [
+	"1 as long as the mark is there after a few collections, 0 when it is gone."
+	3 timesRepeat: [ RuntimeDiagnostics collectGarbage ].
+	^ weakMark first isNil ifTrue: [ 0 ] ifFalse: [ 1 ]
 ]
