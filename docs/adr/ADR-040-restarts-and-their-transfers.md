@@ -529,7 +529,10 @@ The readings below are what is built. The administrator approved the wording for
    event". *Settled:* the row is recorded as a path that this implementation does not have, after
    R3b has shown two things by fault injection: every shortage of an extraction is reported at the
    point of call with nothing unwound; and the transfer completes when every allocation between the
-   first rollback and the start of the restart's block would fail. Both are shown (F.3).
+   first rollback and the start of the restart's block would fail. Both are shown (F.3). *Under
+   `--low-latency`* the second one was shown for the global way of an allocation alone until 2026-12-26:
+   the local way did not ask the hook, so that the check could notice nothing there. Every allocation
+   asks once now, whichever way it takes (`Interpreter::injected_shortage`).
 5. **§18.5, the receiver of a block that does not use it.** "The receiver that the block had,
    extracted as an argument is." *Settled:* only a receiver that the block or a nested block uses is
    captured (§6.8.3), so that a block without `self` is not refused for the object whose method
