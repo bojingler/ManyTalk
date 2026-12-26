@@ -150,8 +150,10 @@ terms of sale. From Phase 0b these are what another home's turn may read, staged
   `hash`. A `Set` and a `ByteBuffer` are equal to nothing but themselves.
 - **Do not change an object while it is a key.** The leader leaves it where it was placed, and a replica
   that is rebuilt places it anew: the two answer differently. Nothing is lost by it. A key that can no
-  longer be placed, because it holds itself or because its class's `hash` fails, stays in its collection
-  with its value, and is not found.
+  longer be placed, because it holds itself, because its class's `hash` fails, or because it holds one Array
+  after another twice, stays in its collection with its value, and is not found; a turn that makes the collection
+  grow is rejected. The way out is a new collection, filled from the old one by `keysAndValuesDo:` or
+  `do:` without the keys that are broken.
 
 ## What a turn costs
 

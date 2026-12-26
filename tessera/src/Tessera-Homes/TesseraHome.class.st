@@ -641,7 +641,7 @@ TesseraHome >> evaluate: aBlock in: aTurn [
 { #category : #evaluating }
 TesseraHome >> evaluate: aBlock answering: aServiceBlock [
 	"The application's code in aBlock run to its end inside the turn's transaction, aServiceBlock answering what it asks of the turn: { #answer. its value } or { #failure. its REJ }.
-	Whatever no handler of the application takes ends here. A refusal (isRefusal:) is noted, the application's blocks end, and only then the refusal is signalled again: an ensure: block of theirs that fails, or that leaves by a ^, no longer takes its place, as it would were the refusal to leave the transaction through them (§18.4); the attempt ends with it (R5.7). A Warning or a Notification goes on with its default action's value, also one that a handler passed on, as outside a transaction. Any other exception, an Error or not, and one that has left a transaction inside the turn, is the application's failure (R5.3; failureOf:)."
+	Whatever no handler of the application takes ends here. A refusal (isRefusal:) is noted, the application's blocks end, and only then the refusal is signalled again: an ensure: block of theirs that fails, or that leaves by a ^, no longer takes its place, as it would were the refusal to leave the transaction through them (§18.4); the attempt ends with it (R5.7). A Warning or a Notification goes on with its default action's value, also one that a handler passed on, as outside a transaction; the action runs where it was signalled, so that what it signals itself finds the application's handlers, and else this one. Any other exception, an Error or not, and one that has left a transaction inside the turn, is the application's failure (R5.3; failureOf:), whatever default action its class has."
 	| var refusal answer |
 	refusal := nil.
 	answer := [ [ { #answer. aBlock value } ]
@@ -655,7 +655,7 @@ TesseraHome >> evaluate: aBlock answering: aServiceBlock [
 					e return: nil ]
 				ifFalse: [
 					(((e isKindOf: Warning) or: [ e isKindOf: Notification ]) and: [ e isResumable ])
-						ifTrue: [ e resume: e defaultAction ]
+						ifTrue: [ e primResumeEvaluating: [ e defaultAction ] ]
 						ifFalse: [ e return: { #failure. self failureOf: e } ] ] ].
 	refusal isNil ifFalse: [ ^ TesseraNotAdmitted new signal: refusal asString ].
 	^ answer

@@ -630,3 +630,11 @@ TesseraShopFixture >> keepAKeyOfItself [
 	key at: 1 put: key.
 	^ large size
 ]
+
+{ #category : #requests }
+TesseraShopFixture >> warn: aText handling: aBoolean [
+	"A Warning that nothing here handles, with a handler of the errors of its default action around it or without."
+	sold := sold + 1.
+	aBoolean ifFalse: [ ^ TesseraFussyWarning signal: aText ].
+	^ [ TesseraFussyWarning signal: aText ] on: Error do: [ :e | e return: #handled ]
+]

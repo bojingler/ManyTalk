@@ -7191,26 +7191,35 @@ The review found faults, two of them new with the changed rules, and the repair 
   refusal, returns, so that the blocks end inside the transaction, and signals it then. The same method
   takes every exception and not only an `Error`: one that nobody handles is the application's failure (R5.3),
   and a `Warning` or a `Notification` goes on with its default action's value, a handed on one too. Left to the
-  transaction's boundary, a handed on one discarded the turn, and `atomic:` answered `nil` (§18.1).
+  transaction's boundary, a handed on one discarded the turn, and `atomic:` answered `nil` (§18.1). The action
+  runs where the signal stands, so that an error of its own finds the application's handlers and then this
+  one. Other than outside a turn, an exception of a class directly below `Exception` is a failure even if its
+  class has a default action that goes on.
 - **An instruction may be an array literal** (T74): `isInstruction:` did not know the kind 64.
-- **Hashed collections are filled last, and in order** (E.5; `TesseraFillOrder`). `applyAll:` makes every object, then
-  fills each, so that versions may refer to each other in any order. A `Set` or a `Dictionary` was filled
-  before the Arrays that are its keys: these were empty, those of one size equal, and entries were lost on
-  every replica alike. The digests agreed, since they are taken from the versions. So everything else is
-  filled first, then the collections that place values, and last those that place objects, each after the
-  Dictionaries among its keys. A staged copy, a copy of a remote object and `deeplyImmutableCopy` fill in the
-  same way. The bytes are unchanged.
+- **Hashed collections are filled last** (E.5; `TesseraHashedFill`). `applyAll:` makes every object, then fills each, so
+  that versions may refer to each other in any order. A `Set` or a `Dictionary` was filled before the Arrays that
+  are its keys: these were empty, those of one size equal, and entries were lost on every replica alike. The
+  digests agreed, since they are taken from the versions. So everything else is filled first. Then each
+  collection that places an object holds its entries, unplaced, and is right for whoever enumerates it or asks
+  its size; then the keys are placed. A `Dictionary` that the equality of a key reads is placed before the
+  comparison, and the collections whose keys have a hash of their class's own come last, since such a hash may read
+  any other. A staged copy, a copy of a remote object and `deeplyImmutableCopy` fill in the same way. The bytes
+  are unchanged.
 - **Every committed entry can be applied** (T83). A turn may change a key after it has placed it, into one that
   holds itself, or one whose class's `hash` then fails. Its entry could not be applied, on any replica, at any
-  later time, and neither could a checkpoint that holds the collection. So the fill counts what a key's equality reads,
-  up to 2^20 objects and values, and takes what a class's `=` or `hash` signals; a key that fails either is
-  stored in a free place of the table (`HashedCollection >> tesseraKeep:`): it is held, counted and enumerated,
-  and not found, as no turn could find it. The alternative, to refuse a class of a home that defines `=` or
-  `hash` as one that defines `==` (T47), was not taken: D.3 sends `=` to the home because a class may define it,
-  and it would not help a key that holds itself.
+  later time, and neither could a checkpoint that holds the collection. Now the fill counts what a hash and a
+  comparison read before it asks for them. A hash that reads up to 64 objects and values is always asked for;
+  the others and the comparisons of keys with the same hash share one budget of 2^20 for the whole fill, about a
+  second's work: a bound for each key would let one Array, put into a thousand keys and then grown, take minutes on
+  every replica each time. What a class's `=` or `hash` signals is taken, a `ResourceExhausted` excepted, which
+  says nothing about the key. A key that fails any of this stays in the table, in a place that other scans
+  hardly meet (`TesseraKeyTable`): it is held and enumerated, and not found, as no turn could find it. The
+  alternative, to refuse a class of a home that defines `=` or `hash` as one that defines `==` (T47), was not
+  taken: D.3 sends `=` to the home because a class may define it, and it would not help a key that holds itself.
+  A class's own `hash` that never ends holds the application up still.
 - **Not repaired here: a closed child of the turn** (C.8, C.9, D.9). The home answers `enqueue:`, §1.1.3's primitives and
   the reads of other homes in a handler around the turn, and no signal but a failure leaves a nested
   transaction (ADR-019 L.1). `guide.md` names the limit.
 
-A `Dictionary` whose keys are values costs what it did. An Array as a key costs about a third more than its
-own version.
+A `Dictionary` whose keys are values costs what it did. Installing an Array and its place as a key costs about
+twice what it cost before.

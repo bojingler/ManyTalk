@@ -24,7 +24,7 @@ A review asked which of ManyTalk 0.10.0's new features TESSERA should use (few: 
   concerned too, not values: Strings, Symbols, numbers and array literals.
 - **No entry stops a home.** A key that a turn changes into one that holds itself, or whose class's `hash` fails in
   the state it is left in, made an entry that no replica could apply: the home answered nobody again. Such a key
-  stays in its collection now, and is not found.
+  stays in its collection now, and is not found. What the keys of one entry may cost is bounded as a whole.
 - **A refused turn is `NotAdmitted`, whatever its cleanup does** (R5.7). Where an `ensure:` block of the application
   failed while the refusal left the turn, the caller got that error, and from a node no answer at all. New with
   the changes to the Foundation that came on 2026-12-25.

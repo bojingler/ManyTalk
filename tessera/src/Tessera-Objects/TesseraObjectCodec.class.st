@@ -34,42 +34,30 @@ TesseraObjectCodec >> applyAll: someVersions [
 
 { #category : #applying }
 TesseraObjectCodec >> fillAll: someVersions into: aBlock [
-	"Fill the object that aBlock answers for each version, all of them made before. A Set or a Dictionary places what it holds by its hash and its equality, which an Array, an OrderedCollection, a Dictionary and a resident that defines them take from what they hold. So everything else is filled first, then the collections that place nothing but values, and last those that place objects, in TesseraFillOrder's order.
-	Whatever versions a turn committed can be installed, and no element of a collection is lost (fill:with:keys:order:)."
-	| placing order |
+	"Fill the object that aBlock answers for each version, all of them made before. A Set or a Dictionary places what it holds by its hash and its equality, which an Array, an OrderedCollection, a Dictionary and a resident that defines them take from what they hold: one that places an object is filled last, with all others of its kind (TesseraHashedFill). Whatever versions a turn committed can be installed, and nothing is lost by it."
+	| placing fill |
 	placing := OrderedCollection new.
 	someVersions do: [ :version | | object |
 		object := aBlock value: version.
-		(self isHashed: object)
-			ifTrue: [ (self fill: object placingValues: (TesseraObjectVersions indexedOf: version)) ifFalse: [ placing add: { object. version } ] ]
+		((self isHashed: object) and: [ self placesObjects: object from: (TesseraObjectVersions indexedOf: version) ])
+			ifTrue: [ placing add: { object. version } ]
 			ifFalse: [ self fill: object from: version ] ].
 	placing isEmpty ifTrue: [ ^ self ].
-	order := TesseraFillOrder on: self.
-	self keepsFailingKeys ifTrue: [ order keepFailingKeys ].
-	placing do: [ :each | order fill: each first with: (self slotsOf: each first from: (TesseraObjectVersions indexedOf: (each at: 2))) ].
-	order inOrderDo: [ :collection :slots :keys | self fill: collection with: slots keys: keys order: order ]
+	fill := TesseraHashedFill on: self.
+	self keepsFailingKeys ifTrue: [ fill keepFailingKeys ].
+	placing do: [ :each | | slots |
+		slots := self slotsOf: each first from: (TesseraObjectVersions indexedOf: (each at: 2)).
+		fill add: each first slots: slots keys: (self keysOf: slots in: each first) ].
+	fill fill
 ]
 
 { #category : #applying }
-TesseraObjectCodec >> fill: aCollection placingValues: someStructures [
-	"Fill aCollection, a Set or a Dictionary, where every key that it places is a value, whose hash is its own, and answer true; false, and nothing done, where one is an object."
-	| step size |
-	step := (self is: aCollection kindOf: Dictionary) ifTrue: [ 2 ] ifFalse: [ 1 ].
-	size := someStructures size.
-	1 to: size by: step do: [ :i | (self isReference: (someStructures at: i)) ifTrue: [ ^ false ] ].
-	aCollection tesseraRoomFor: size // step.
-	step = 1
-		ifTrue: [ 1 to: size do: [ :i | aCollection tesseraPlace: (TesseraValues valueOf: (someStructures at: i)) ] ]
-		ifFalse: [
-			1 to: size by: 2 do: [ :i |
-				aCollection tesseraPlace: (Association key: (TesseraValues valueOf: (someStructures at: i)) value: (self valueOf: (someStructures at: i + 1))) ] ].
-	^ true
-]
-
-{ #category : #testing }
-TesseraObjectCodec >> isReference: aStructure [
-	"Whether aStructure is a stored reference, [6, oid]."
-	^ aStructure isArray and: [ aStructure notEmpty and: [ aStructure first = 6 ] ]
+TesseraObjectCodec >> placesObjects: aCollection from: someStructures [
+	"Whether a key that aCollection, a Set or a Dictionary, places is an object: a stored reference, [6, oid]. A value has a hash of its own."
+	1 to: someStructures size by: ((self is: aCollection kindOf: Dictionary) ifTrue: [ 2 ] ifFalse: [ 1 ]) do: [ :i | | each |
+		each := someStructures at: i.
+		(each isArray and: [ each notEmpty and: [ each first = 6 ] ]) ifTrue: [ ^ true ] ].
+	^ false
 ]
 
 { #category : #applying }
@@ -80,22 +68,14 @@ TesseraObjectCodec >> slotsOf: aCollection from: someStructures [
 ]
 
 { #category : #applying }
-TesseraObjectCodec >> fill: aCollection with: someSlots keys: someKeys order: anOrder [
-	"Fill aCollection, a Set or a Dictionary, with someSlots; someKeys, in the same order, are the keys that anOrder knows, the slots' own or what they are copies of. A slot whose key cannot be placed is kept all the same, and only not found: one that holds itself (TesseraFillOrder place:with:), one equal to another, since a turn changed it after it had placed it, and, of a committed version (keepsFailingKeys), one whose = or hash, a resident's class's own, fails for the state it is in."
-	| kept |
-	kept := OrderedCollection new.
-	aCollection tesseraRoomFor: someSlots size.
-	1 to: someSlots size do: [ :i | | key slot |
-		key := someKeys at: i.
-		slot := someSlots at: i.
-		(anOrder place: key with: [ aCollection tesseraPlace: slot ]) ifFalse: [ kept add: slot ] ].
-	aCollection tesseraKeep: kept.
-	^ aCollection
+TesseraObjectCodec >> keysOf: someSlots in: aCollection [
+	"The keys of someSlots, which aCollection holds or is to hold."
+	^ (self is: aCollection kindOf: Dictionary) ifTrue: [ someSlots collect: [ :each | each key ] ] ifFalse: [ someSlots ]
 ]
 
 { #category : #applying }
 TesseraObjectCodec >> keepsFailingKeys [
-	"Whether a key stays in its collection, and is only not found, where the = or the hash of a resident's class fails for it (TesseraFillOrder place:with:). What I fill is committed: it is applied."
+	"Whether a key stays in its collection, and is only not found, where the = or the hash of a resident's class fails for it (TesseraHashedFill keepFailingKeys). What I fill is committed: it is applied."
 	^ true
 ]
 
@@ -183,6 +163,9 @@ TesseraObjectCodec >> fillBytes: aBuffer from: someBytes [
 { #category : #applying }
 TesseraObjectCodec >> fillCollection: aCollection from: someStructures [
 	aCollection removeAll.
+	(aCollection isKindOf: Dictionary) ifTrue: [
+		1 to: someStructures size by: 2 do: [ :i | aCollection at: (self valueOf: (someStructures at: i)) put: (self valueOf: (someStructures at: i + 1)) ].
+		^ aCollection ].
 	someStructures do: [ :each | aCollection add: (self valueOf: each) ].
 	^ aCollection
 ]
@@ -329,7 +312,7 @@ TesseraObjectCodec >> isStandIn: anObject [
 { #category : #copying }
 TesseraObjectCodec >> copyGraphOf: anObject sharing: aBlock [
 	"A copy of the persistent object anObject and of every persistent object it reaches through objects copied, each a new object of its class whose children are the copies; a child that is no persistent object (a value), or for which aBlock answers true (a part to share), is the child itself (§1.1.3, deeplyImmutableCopy). The Sets and the Dictionaries are filled last, as fillAll:into: fills them. Answers { the copy of anObject. every copy, in the order made }."
-	| copies order queue hashed |
+	| copies order queue fill |
 	copies := IdentityDictionary new.
 	order := OrderedCollection new.
 	queue := OrderedCollection new.
@@ -344,9 +327,11 @@ TesseraObjectCodec >> copyGraphOf: anObject sharing: aBlock [
 				order add: child.
 				queue add: child ] ] ].
 	(order reject: [ :each | self isHashed: each ]) do: [ :each | self fillCopy: (copies at: each) of: each from: copies ].
-	hashed := TesseraFillOrder on: self.
-	(order select: [ :each | self isHashed: each ]) do: [ :each | hashed fill: each with: ((self is: each kindOf: Dictionary) ifTrue: [ each associations ] ifFalse: [ each asArray ]) ].
-	hashed inOrderDo: [ :each :slots :keys | self fillCopy: (copies at: each) with: slots keys: keys from: copies order: hashed ].
+	fill := TesseraHashedFill on: self.
+	(order select: [ :each | self isHashed: each ]) do: [ :each | | slots |
+		slots := (self is: each kindOf: Dictionary) ifTrue: [ each associations ] ifFalse: [ each asArray ].
+		fill add: (copies at: each) slots: (self copiesOf: slots in: each from: copies) keys: (self keysOf: slots in: each) ].
+	fill fill.
 	^ { copies at: anObject. (order collect: [ :each | copies at: each ]) asArray }
 ]
 
@@ -460,15 +445,10 @@ TesseraObjectCodec >> oidOfForeign: anObject [
 ]
 
 { #category : #copying }
-TesseraObjectCodec >> fillCopy: aCopy with: someSlots keys: someKeys from: someCopies order: anOrder [
-	"Fill aCopy, a Set or a Dictionary, with the copies of its original's slots, as fillCopy:of:from: fills anything else; someKeys, the original's, say which can be placed."
+TesseraObjectCodec >> copiesOf: someSlots in: aCollection from: someCopies [
+	"The slots of aCollection's copy: someSlots, its own, with the copies of what they hold."
 	| mapped |
 	mapped := [ :each | someCopies at: each ifAbsent: [ each ] ].
-	^ self
-		fill: aCopy
-		with: ((self is: aCopy kindOf: Dictionary)
-			ifTrue: [ someSlots collect: [ :each | Association key: (mapped value: each key) value: (mapped value: each value) ] ]
-			ifFalse: [ someSlots collect: mapped ])
-		keys: someKeys
-		order: anOrder
+	(self is: aCollection kindOf: Dictionary) ifFalse: [ ^ someSlots collect: mapped ].
+	^ someSlots collect: [ :each | Association key: (mapped value: each key) value: (mapped value: each value) ]
 ]

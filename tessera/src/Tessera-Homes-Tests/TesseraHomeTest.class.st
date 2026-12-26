@@ -1181,3 +1181,18 @@ TesseraHomeTest >> testAKeyWhoseHashDoesNotEndStopsNoHome [
 	self assert: (self ask: replica to: #recover) equals: (self ask: home to: #revision).
 	self assert: (self ask: replica to: #stateDigest) equals: (self ask: home to: #stateDigest)
 ]
+
+{ #category : #tests }
+TesseraHomeTest >> testWhatADefaultActionSignalsIsTheTurns [
+	"The default action of a Warning that no handler takes runs inside the turn, where it was signalled: an Error in it is the application's to handle, and else its failure; an effect in it is refused, also where a handler of the application would take any other error of it."
+	| refused |
+	self assert: (self submit: #warn:handling: with: { 'answer'. false } token: 't1') result equals: #answered.
+	#('fail' 'warn') do: [ :each | | failed |
+		failed := self submit: #warn:handling: with: { each. false } token: 't-' , each.
+		self assert: failed isRejected description: each.
+		self assert: failed detail equals: #(#signal #Error 'the default action failed') asArray.
+		self assert: (self submit: #warn:handling: with: { each. true } token: 'h-' , each) result equals: #handled ].
+	refused := self submit: #warn:handling: with: { 'read the clock'. false } token: 't2'.
+	self assert: refused kind equals: #notAdmitted.
+	self assert: refused text equals: #'LimitExceeded(instructionSet)'
+]
