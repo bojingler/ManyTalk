@@ -483,7 +483,8 @@ sub-lease) and refuse everyone else, the manager included, with `OwnershipError`
 return restores every orec to `Unlocked(saved_version + 1)`, so versions only grow and M5's TL2
 validation sees the change. This is ADR-006 hook 6's `Granted` orec in use; M5's
 transaction-local grants reuse the encoding and the `PENDING_EXTERNAL` bit for the waits of
-§4.16.6. Cell-range footprints over shared storage are not provided in M4 (open question).
+§4.16.6. Cell-range footprints over shared storage are not provided in M4 (question 7; a known
+deviation since 0.10.0, D247).
 
 #### B.6 Return: explicit and mandatory, allocation-free, without a stop (§4.16.1–4.16.2)
 
@@ -1964,7 +1965,8 @@ Questions with defaults that need no decision unless a stream raises them:
 
 7. **Cell ranges of shared storage** (B.5): whole storage only; per-cell `Granted` orecs make ranges
    a registration change, not a layout change.
-   *Closed:* whole storage only, as built.
+   *Closed:* whole storage only, as built. *Open again since 2026-12-26 (D247):* the specification means a
+   part of the storage too (§4.14.1, §20.13.2); built in 0.11, a known deviation until then.
 8. **Endpoint capacity and transfer collections** (F.5): one endpoint record per position;
    compacting them like invocations if a use needs more than `--ledger-endpoints`.
    *Closed:* one record per position, as built.

@@ -4,8 +4,9 @@ Spec: §33.6 item 26, §20.13.1–20.13.3, §4.15.6, §4.16.3–4.16.5, §20.2. 
 `corpus/Examples-ProgrammingModel/Example26TransactionOrderIsNotAuthority.class.st` (matrix row
 E-33.6-26), with the fixture `ExampleTwoSlotStorage`: three tests, the counterexample, the
 scheduling qualification and the remedy. Run it with `manytalk test --filter Example26`.
-The conformance test of the same counterexample is R-20.13.2-01's
-(`Conformance-TransactionLocal.ConformanceAuthorityPlanTest`); the example sits beside it.
+The conformance test of the same counterexample is `Conformance-TransactionLocal.ConformanceAuthorityPlanTest`;
+the example sits beside it. Both take the two slots of an Array in a shared region, since a `SharedStorage` can be
+lent only as a whole so far: row R-20.13.2-01 waits for that (`docs/conformance.md`, "The known deviations").
 
 ## The rule
 

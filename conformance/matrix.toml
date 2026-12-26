@@ -3290,9 +3290,10 @@ group = "Transaction-local grants, waiting accesses, and shared storage"
 text = "a transaction that has read a shared cell, then lends a range of shared storage to a closed child under a transaction-local grant, after a publication of another execution rewrote both the cell and the range: the child never continuing with both the earlier datum and the range’s new contents (§3.4.1)"
 source = "spec/foundation_specification.md:14856"
 class = "B"
-stage = 1
-tests = ["Conformance-TransactionLocal.ConformanceLocalGrantTest>>testALentRangeNeverJoinsAnEarlierRead"]
-status = "passing"
+stage = 10
+awaits = "lending a part of a shared storage"
+tests = []
+status = "missing"
 
 [[requirement]]
 id = "F-34.3-087"
@@ -7395,9 +7396,10 @@ group = "Restarts and restart offers"
 text = "a failure summary including a region descriptor, a footprint descriptor, and a class reference that the exception carries, each `==` to the original, its holder gaining no access to the region or to the registered storage, and the same summary withholding a region control capability and a borrow lease"
 source = "spec/foundation_specification.md:15313"
 class = "B"
-stage = 1
-tests = ["Conformance-Schemas.ConformanceRestartOfferTest>>testASummaryKeepsDescriptorsAndClasses"]
-status = "passing"
+stage = 10
+awaits = "footprint descriptors in a failure summary"
+tests = []
+status = "missing"
 
 [[requirement]]
 id = "F-34.3-707"
@@ -9671,9 +9673,10 @@ id = "R-20.13.2-01"
 group = "normative-examples"
 text = "Required executable counterexample: transaction order does not override the accepted disjoint plan; answers = #(#denied #updated) and (storage at: 2) = 99 with all grants accepted before either callback begins"
 source = "spec/foundation_specification.md:11891"
-stage = 6
-tests = ["Conformance-TransactionLocal.ConformanceAuthorityPlanTest>>testTransactionOrderDoesNotOverrideTheAcceptedPlan"]
-status = "passing"
+stage = 10
+awaits = "lending a part of a shared storage"
+tests = []
+status = "missing"
 
 [[requirement]]
 id = "R-23.7.5-01"

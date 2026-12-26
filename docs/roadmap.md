@@ -63,7 +63,7 @@ hashed (image format 2, ADR-038, ADR-039), and a heap that runs low says so befo
   (§§4.9, 4.12 to 4.21).
 
 Main has runtime layout 14 and image format 3, so images are rebuilt; the bytecode format stays 2. Of
-the matrix's 959 rows 720 have tests, 11 are withdrawn, 118 wait as known deviations (stage 10) and 110
+the matrix's 959 rows 717 have tests, 11 are withdrawn, 121 wait as known deviations (stage 10) and 110
 belong to optional facilities that are left out (stage 9). No row planned for 0.10.0 is open. Nothing
 of it has been timed yet (D211).
 

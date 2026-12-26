@@ -177,7 +177,7 @@ yours that defines `~=`. Each has its entry under "Changed", with what to write 
   - **A description cannot be answered.** `answer:`, `answer:with:`, `answer:withArguments:` and
     `decline`, sent to one, signal `TransactionBoundaryError` for the offer of a transaction, else
     `OfferStateError`. A waiting child's offer is answered through the next entry.
-  - **Known limit.** The specification lets a summary keep every footprint descriptor. ManyTalk keeps that
+  - **Known deviation** (D248). The specification lets a summary keep every footprint descriptor. ManyTalk keeps that
     of a whole region. The descriptor of a range or a subregion holds the object it covers, and that of a
     shared storage a reference to it, so these are left out like any object of a process (ADR-041 H.2).
 - **A child asks the process that created it, instead of failing: supervised children**
@@ -363,13 +363,15 @@ yours that defines `~=`. Each has its entry under "Changed", with what to write 
 - **ManyTalk no longer claims full conformance.** The new text requires what ManyTalk does not meet
   yet, finalizers, transfer arguments of messages and a layout change that reaches existing instances
   among it. The staged-conformance statement (`docs/conformance.md`) lists these **known deviations**,
-  12 names with 118 rows, apart from **what ManyTalk leaves out**, 11 names with 110 rows. It also names
+  14 names with 121 rows, apart from **what ManyTalk leaves out**, 11 names with 110 rows. It also names
   the implementation paths of §34.3 that ManyTalk uses. A program asks the image with `StagedConformance
   current paths`, `leftOut` and `deviations`; `printOn:` answers what it did.
-- **Two rows go from passing to missing**: F-34.3-198 (another process writes a captured cell between
-  snapshot and abort) and F-34.3-040 (borrowed cells and borrowed referents). The new text asks them of
-  an implementation with live shared or with borrowed lexical bindings, which ManyTalk leaves out. No
-  test went: the tests of the two show R-17.2-02 and R-6.8.5-01 now, which say what they test.
+- **Three rows go from passing to missing**: F-34.3-198 (another process writes a captured cell between
+  snapshot and abort) and F-34.3-040 (borrowed cells and borrowed referents), which the new text asks of
+  an implementation with live shared or with borrowed lexical bindings, and ManyTalk leaves those out; and
+  R-20.13.2-01 (the counterexample of §20.13.2), which means two slots of a shared storage, where ManyTalk's
+  test lends those of an Array in a shared region (D247). No test went: the tests of the first two show
+  R-17.2-02 and R-6.8.5-01 now, which say what they test, and the third's shows its rule.
   F-34.3-142, "every exhaustion scenario", is open again until the two new scenarios have their tests.
 - **F-34.3-194 is withdrawn** for F-34.3-380 to F-34.3-385, which ask more of nested parallel
   collections inside a transaction. Its two tests go on running and carry no ID, since they show
@@ -915,8 +917,10 @@ yours that defines `~=`. Each has its entry under "Changed", with what to write 
 
 ### Known limits
 
-- **The new specification is not met as a whole**: the 118 known deviations and the facilities left out are in
+- **The new specification is not met as a whole**: the 121 known deviations and the facilities left out are in
   [the staged-conformance statement](docs/conformance.md#the-staged-conformance-statement-of-manytalk-010).
+- **A `SharedStorage` is lent only as a whole** (§4.14.1, D247). To lend single slots, use an Array in a shared region
+  and register ranges of it, as the example of §20.13.2 does here. 0.11 brings the ranges of a storage.
 - **An answer plan cannot resume an error or a warning of ManyTalk's own classes**, such as `ZeroDivide`: a plan and a
   supervised child see `#resume` only where the class's escape schema declares a resumption value, and none of
   them does. `AnswerPlan on: ZeroDivide choose: #resume with: { 0 }` is accepted and never applies. Offer a restart

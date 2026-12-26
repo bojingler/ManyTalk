@@ -392,7 +392,7 @@ A request is known by its class. It may hold no reference at all, as `Allocation
 or be made in the scope that ends, so the engine asks before anything else. It also looks into values
 without references, which pass everywhere else unseen (ADR-016 §2), at each part once.
 
-> **Known limit: some footprint descriptors stay behind.** §19.12.3 includes a footprint descriptor
+> **Known deviation (D248): some footprint descriptors stay behind.** §19.12.3 includes a footprint descriptor
 > whatever it covers, since it "identifies storage and grants nothing" (§4.11.2, §7.5). In ManyTalk
 > the descriptor of a range holds the indexed object (`TARGET`), that of a subregion its members
 > (`PARTS`), and that of a shared storage's footprint a read-only shared reference. The first two
