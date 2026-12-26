@@ -43,7 +43,7 @@ use mt_heap::symbols::{Insertion, SymbolTableFault};
 use mt_heap::{AllocRequest, ClassRecord, Heap, ImageMeta, Roots, Visit};
 use mt_syntax::tonel::{ClassKind, EscapeSchema, ExportProjectionDecl, InstanceShape, StonValue};
 use mt_syntax::{ClassSideForm, DeclaredRule, TemporariesPolicy};
-use mt_values::{Declaration, DeclarationError, DeclaredDomain, Values};
+use mt_values::{CompilerClasses, Declaration, DeclarationError, DeclaredDomain, Values};
 
 use crate::declared::{
     FacilityBinding, FacilityLayouts, FacilityTarget, RuntimeDeclaration, generate, generated_rules,
@@ -92,7 +92,7 @@ impl<'h> LiveHeap<'h> {
         let (symbol_class, array_class) = {
             let view = ImageView::new(heap).map_err(|_| HeapBuildError::Layout("image root"))?;
             let class = |name: &str, what: &'static str| {
-                view.class_named(name)
+                view.kernel_class(name)
                     .and_then(|c| class_index_of(&view, c))
                     .ok_or(HeapBuildError::Layout(what))
             };
@@ -114,6 +114,11 @@ impl<'h> LiveHeap<'h> {
     /// The heap.
     pub fn heap(&self) -> &Heap {
         self.heap
+    }
+
+    /// The session's value state, given to [`new`](Self::new).
+    pub(crate) fn values(&self) -> &'h Values {
+        self.values
     }
 
     /// Roots `oop` in the handle stack and answers its handle.
@@ -701,7 +706,37 @@ pub fn class_context(view: &ImageView<'_>, class: Oop) -> Result<ClassContext, L
     })
 }
 
-/// The [`CodeClasses`] of a loaded image, by class name; `ScaledDecimal`'s, which no name finds
+/// The classes of [`CompilerClasses`] as the image has them, found at the session's first compilation
+/// ([`ImageView::kernel_class`]).
+pub(crate) fn compiler_classes(view: &ImageView<'_>, values: &Values) -> CompilerClasses {
+    values.compiler_classes(|| {
+        let index = |name: &str| {
+            view.kernel_class(name)
+                .and_then(|class| class_index_of(view, class))
+        };
+        CompilerClasses {
+            capture_plan: index("CapturePlan"),
+            escape_schema: index("ExceptionEscapeSchema"),
+            process_local: index("ProcessLocal"),
+            dynamic_binding: index("DynamicBinding"),
+            write_once: index("WriteOnce"),
+            package: index("Package"),
+            system_dictionary: index("SystemDictionary"),
+        }
+    })
+}
+
+/// The instance variables of the class `index` and of its superclasses, outermost first.
+pub(crate) fn layout_of(view: &ImageView<'_>, index: ClassIndex) -> Vec<String> {
+    let class = view.class_object(index);
+    (class.into_iter())
+        .flat_map(|class| view.superclass_chain(class))
+        .flat_map(|c| view.instance_variable_names(c))
+        .collect()
+}
+
+/// The [`CodeClasses`] of a loaded image: the kernel's classes, whatever their globals are bound to
+/// ([`ImageView::kernel_class`]); `ScaledDecimal`'s, which no name finds
 /// (D175), from `values`' known classes: the session found it by class when it opened the image
 /// (`KnownClasses::with_scaled_decimal_of`), and no class declared later may take the numeric
 /// domain (§1.8.1), so the answer holds for the session's life. Slice WS-K94: that walk of the
@@ -709,47 +744,36 @@ pub fn class_context(view: &ImageView<'_>, class: Oop) -> Result<ClassContext, L
 /// O(M × C), a third of its time at 30 000 classes (the size audit's F23 row).
 pub fn code_classes(view: &ImageView<'_>, values: &Values) -> Result<CodeClasses, LiveError> {
     let index = |name: &str| {
-        view.class_named(name)
+        view.kernel_class(name)
             .and_then(|class| class_index_of(view, class))
     };
     let required = |name: &str| {
         index(name).ok_or_else(|| LiveError::Layout(format!("the image has no class {name}")))
     };
-    let manifest_slots = match view.class_named("CaptureManifest") {
-        Some(class) => {
-            let layout: Vec<String> = view
-                .superclass_chain(class)
-                .into_iter()
-                .flat_map(|c| view.instance_variable_names(c))
-                .collect();
-            Some(ManifestSlots::from_layout(&layout).map_err(|slot| {
+    let manifest_slots = match index("CaptureManifest") {
+        Some(manifest) => Some(
+            ManifestSlots::from_layout(&layout_of(view, manifest)).map_err(|slot| {
                 LiveError::Layout(format!("CaptureManifest has no instance variable {slot}"))
-            })?)
-        }
+            })?,
+        ),
         None => None,
     };
     // The class of a capture-plan literal (ADR-022 J row 3): the image's CapturePlan, its slots
     // by its fields, as the boot found them in the plan.
-    let capture_plan = match view.class_named("CapturePlan") {
-        Some(class) => {
-            let layout: Vec<String> = view
-                .superclass_chain(class)
-                .into_iter()
-                .flat_map(|c| view.instance_variable_names(c))
-                .collect();
-            let slots = CapturePlanSlots::from_layout(&layout).map_err(|problem| {
-                LiveError::Layout(match problem {
-                    PlanLayoutError::Missing(slot) => {
-                        format!("CapturePlan has no instance variable {slot}")
-                    }
-                    PlanLayoutError::Unexpected(slot) => format!(
-                        "CapturePlan has the instance variable {slot}, which a capture-plan literal cannot fill"
-                    ),
-                })
-            })?;
-            let index = class_index_of(view, class)
-                .ok_or_else(|| LiveError::Layout("CapturePlan has no class index".into()))?;
-            Some((index, slots))
+    let capture_plan = match compiler_classes(view, values).capture_plan {
+        Some(plan) => {
+            let slots =
+                CapturePlanSlots::from_layout(&layout_of(view, plan)).map_err(|problem| {
+                    LiveError::Layout(match problem {
+                        PlanLayoutError::Missing(slot) => {
+                            format!("CapturePlan has no instance variable {slot}")
+                        }
+                        PlanLayoutError::Unexpected(slot) => format!(
+                            "CapturePlan has the instance variable {slot}, which a capture-plan literal cannot fill"
+                        ),
+                    })
+                })?;
+            Some((plan, slots))
         }
         None => None,
     };
@@ -888,7 +912,7 @@ pub fn compile_doit_into_image(
 /// ([`class_context`]: the instance variables of the chain, the class variables with their
 /// declaring classes and forms, the class side for a metaclass) under the temporaries policy of
 /// the class's package (ADR-012 §6), read from the `Package` record `Smalltalk packages` carries
-/// for the class object's PACKAGE Symbol ([`ImageView::package_temporaries`]; ADR-021 C.1) —
+/// for the class object's PACKAGE Symbol (`ImageView::package_temporaries`; ADR-021 C.1) —
 /// `#immutable` when the image has no record for it, the policy of every corpus package today —
 /// so the method compiles as `build` compiled the installed one. Globals are the image's globals
 /// table; `primitive_effects` is the runtime's primitive table (for `<primitive:>` pragmas).
@@ -931,7 +955,9 @@ pub fn compile_method_into_image(
         let policy = view
             .slot(instance_side, class_object::PACKAGE)
             .and_then(|package| view.text(package))
-            .and_then(|package| view.package_temporaries(&package))
+            .and_then(|package| {
+                view.package_temporaries(&package, &compiler_classes(&view, values))
+            })
             .unwrap_or_default();
         let scope = ImageGlobals::new(&view, Some(primitive_effects));
         let position = |span: mt_syntax::Span| span.line_column(source);
@@ -1432,7 +1458,7 @@ pub fn define_class(
     let view = ImageView::new(heap).map_err(|e| LiveError::Layout(e.to_string()))?;
     let context = {
         let class_index = |name: &str, what: &str| -> Result<ClassIndex, LiveError> {
-            view.class_named(name)
+            view.kernel_class(name)
                 .and_then(|c| class_index_of(&view, c))
                 .ok_or_else(|| LiveError::Layout(format!("the image has no class {what}")))
         };
@@ -1479,21 +1505,16 @@ pub fn define_class(
         let schema = match &spec.escape_schema {
             None => None,
             Some(_) => {
-                let class = view.class_named("ExceptionEscapeSchema").ok_or_else(|| {
-                    LiveError::Layout("the image has no class ExceptionEscapeSchema".into())
-                })?;
-                let layout: Vec<String> = view
-                    .superclass_chain(class)
-                    .iter()
-                    .flat_map(|&c| view.instance_variable_names(c))
-                    .collect();
-                let slots = EscapeSchemaSlots::from_layout(&layout).map_err(|slot| {
-                    LiveError::Layout(format!("ExceptionEscapeSchema lacks the slot {slot}"))
-                })?;
-                Some((
-                    class_index("ExceptionEscapeSchema", "ExceptionEscapeSchema")?,
-                    slots,
-                ))
+                let class = compiler_classes(&view, values)
+                    .escape_schema
+                    .ok_or_else(|| {
+                        LiveError::Layout("the image has no class ExceptionEscapeSchema".into())
+                    })?;
+                let slots =
+                    EscapeSchemaSlots::from_layout(&layout_of(&view, class)).map_err(|slot| {
+                        LiveError::Layout(format!("ExceptionEscapeSchema lacks the slot {slot}"))
+                    })?;
+                Some((class, slots))
             }
         };
         let projection_class = match &spec.export_projection {
@@ -1510,7 +1531,7 @@ pub fn define_class(
         let policy = spec
             .package
             .as_deref()
-            .and_then(|package| view.package_temporaries(package))
+            .and_then(|package| view.package_temporaries(package, &compiler_classes(&view, values)))
             .unwrap_or_default();
         DefinitionContext {
             super_class_side,
@@ -1523,7 +1544,7 @@ pub fn define_class(
                 view.special(special_objects::TRUE),
                 view.special(special_objects::FALSE),
             ),
-            layouts: FacilityLayouts::read(&view),
+            layouts: FacilityLayouts::read(&view, values),
             metaclass_class: class_index("Metaclass", "Metaclass")?,
             string_class: class_index("String", "String")?,
             super_index,

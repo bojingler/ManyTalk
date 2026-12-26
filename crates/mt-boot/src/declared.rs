@@ -59,7 +59,9 @@ use mt_values::Values;
 use crate::heap_builder::{Handle, HeapBuildError};
 use crate::image::{ImageBuilder, WellKnownObjects};
 use crate::inspect::{ImageView, class_index_of};
-use crate::live::{LiveBindings, LiveError, LiveHeap, class_context, code_classes};
+use crate::live::{
+    LiveBindings, LiveError, LiveHeap, class_context, code_classes, compiler_classes, layout_of,
+};
 use crate::lower::{Bindings, CodeClasses, CodeLowerer};
 use crate::plan::{declared_binding_statement, declared_bindings_source};
 
@@ -461,20 +463,16 @@ pub(crate) struct FacilityLayouts {
 
 impl FacilityLayouts {
     /// Reads the layouts from the image (a class it lacks is refused when a facility needs it).
-    pub(crate) fn read(view: &ImageView<'_>) -> FacilityLayouts {
-        let layout = |name: &str| -> Option<(ClassIndex, Vec<String>)> {
-            let class = view.class_named(name)?;
-            let index = class_index_of(view, class)?;
-            let names = view
-                .superclass_chain(class)
-                .into_iter()
-                .flat_map(|c| view.instance_variable_names(c))
-                .collect();
-            Some((index, names))
+    pub(crate) fn read(view: &ImageView<'_>, values: &Values) -> FacilityLayouts {
+        let classes = compiler_classes(view, values);
+        let layout = |class: Option<ClassIndex>| class.map(|c| (c, layout_of(view, c)));
+        let index = |name: &str| {
+            view.kernel_class(name)
+                .and_then(|class| class_index_of(view, class))
         };
         let at = |names: &[String], slot: &str| names.iter().position(|n| n == slot);
         FacilityLayouts {
-            process_local: layout("ProcessLocal").and_then(|(index, names)| {
+            process_local: layout(classes.process_local).and_then(|(index, names)| {
                 Some((
                     index,
                     names.len(),
@@ -482,15 +480,15 @@ impl FacilityLayouts {
                     at(&names, "initializer")?,
                 ))
             }),
-            dynamic_binding: layout("DynamicBinding")
+            dynamic_binding: layout(classes.dynamic_binding)
                 .and_then(|(index, names)| Some((index, names.len(), at(&names, "default")?))),
-            safe_callable: layout("SafeCallable").map(|(index, _)| index),
-            write_once: layout("WriteOnce").and_then(|(index, names)| {
+            safe_callable: index("SafeCallable"),
+            write_once: layout(classes.write_once).and_then(|(index, names)| {
                 Some((index, names.len(), at(&names, "cell")?, at(&names, "rule")?))
             }),
-            shared_storage: layout("SharedStorage").map(|(index, _)| index),
-            shared_reference: layout("SharedReference").map(|(index, _)| index),
-            array: layout("Array").map(|(index, _)| index),
+            shared_storage: index("SharedStorage"),
+            shared_reference: index("SharedReference"),
+            array: index("Array"),
         }
     }
 }
@@ -684,7 +682,8 @@ fn unbound_marker(live: &mut LiveHeap<'_>) -> Result<Handle, LiveError> {
     let marker = {
         let view = ImageView::new(live.heap()).map_err(|e| LiveError::Layout(e.to_string()))?;
         let nil = view.nil();
-        view.class_named("WriteOnce")
+        (compiler_classes(&view, live.values()).write_once)
+            .and_then(|class| view.class_object(class))
             .into_iter()
             .flat_map(|class| view.class_variable_bindings(class))
             .find(|&binding| {
@@ -840,7 +839,9 @@ pub fn update_declared_bindings(
         let policy = view
             .slot(class, class_object::PACKAGE)
             .and_then(|package| view.text(package))
-            .and_then(|package| view.package_temporaries(&package))
+            .and_then(|package| {
+                view.package_temporaries(&package, &compiler_classes(&view, values))
+            })
             .unwrap_or_default();
         // The image's globals asked per name, nothing copied (slice WS-K81; the size audit's F21).
         let globals = crate::live::ImageGlobals::new(&view, None);
@@ -856,7 +857,7 @@ pub fn update_declared_bindings(
             metaclass,
             code_classes(&view, values)?,
             known,
-            FacilityLayouts::read(&view),
+            FacilityLayouts::read(&view, values),
             class_name,
         )
     };
@@ -1023,7 +1024,9 @@ pub fn bind_facilities(
         let policy = view
             .slot(class, class_object::PACKAGE)
             .and_then(|package| view.text(package))
-            .and_then(|package| view.package_temporaries(&package))
+            .and_then(|package| {
+                view.package_temporaries(&package, &compiler_classes(&view, values))
+            })
             .unwrap_or_default();
         // The image's globals asked per name, nothing copied (slice WS-K81; the size audit's F21).
         let globals = crate::live::ImageGlobals::new(&view, None);
@@ -1040,7 +1043,7 @@ pub fn bind_facilities(
             metaclass,
             code_classes(&view, values)?,
             known,
-            FacilityLayouts::read(&view),
+            FacilityLayouts::read(&view, values),
             variables,
         )
     };

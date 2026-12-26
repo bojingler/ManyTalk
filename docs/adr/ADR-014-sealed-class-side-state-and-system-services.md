@@ -553,3 +553,61 @@ binding likewise, an unbound one a guard (its rule is an application callback).
 *Declared in slice M8.0 (2026-10-29; ADR-022 "Implementation notes (M8.0)"):* the guarded dispatch
 admits a tag-1 read (`mt_authority`'s `dispatch_guarded`); no mode is guarded before WS-L1.1, and
 nothing changed here.
+
+## Amendment (the runtime's own names: classes it knows by their global, 2026-12-26)
+
+Point 3 lets code modification rebind a sealed binding, a global's too. The runtime itself asked the
+globals for more than thirty classes that are not in the image's table of well-known classes, each time it
+needed one. `Smalltalk removeKey: #TransactionEffectError` ended the run at the next refused effect,
+with a fatal error, as the removal of `RegionSealed`, `ProducerCancelled` and `IdentityDictionary` did
+and as `Smalltalk at: #RegionDescriptor put: Object` did at the next region. With `Warning` bound to
+`Object` every exception was a Warning, and a transaction ran without end. The others gave wrong answers:
+`BorrowConflict` became `MessageNotUnderstood` or `InvalidFootprint`, an exception left a transaction as
+`TransactionFailure`, a region's older control was refused.
+
+**The table.** `KERNEL_CLASSES` (`mt-interp/src/kernel_classes.rs`) has every name the runtime asks for.
+`KernelClasses::resolve` finds the classes once, when the session begins: in the table of well-known
+classes where that has the name, and otherwise as the first class of the name in the heap's class table.
+What the global is bound to decides nothing. The kernel's classes are the first there: a build records them
+before a program can make one, the table keeps every class that it has recorded, and an image
+keeps its order. The workers' interpreters copy the result. `Interpreter::global_class` answers from it,
+and so do `signal_named`, `signal_from_primitive` and `is_kind_of_global`, whose callers give a name as
+before. It holds class indices, and a class changed in place keeps its index. The package manager makes no
+new version of a kernel class. A program's own class that has taken the name is never asked for. The
+two class tests that compared a class's `NAME` with `ValueObject` and `IdentityObject` ask the table as
+well.
+
+**Every name is in it.** A debug build ends at a name that isn't. One test reads the sources for the names
+given to those functions, another counts the places that ask for the value of a global, so that a new
+one is looked at. Typed constants in place of the names would let the compiler of Rust find it; that
+rewrite touches every file that signals, and is left for later.
+
+**The compiler at run time** made its literals, methods and blocks of classes it looked up by name at each
+compilation: `Compiler evaluate: '1.5'` was a `CompilationError` once `Float` was removed.
+`ImageView::kernel_class` finds a class by the same rule as the runtime's table, so that the two never hold
+different ones. The seven of `mt_values::CompilerClasses` that are not well known (`CapturePlan`,
+`ExceptionEscapeSchema`, the facilities of class-side bindings, and `Package` and `SystemDictionary`, by
+which it reads the temporaries policy of a method's package) are found at the session's first
+compilation. The known classes of `mt-values` come from the well-known table as well when an image is
+opened: no session could open an image whose load step had removed `Float`. The classes of the
+model that the compiler written in Smalltalk hands over (`MethodModel` and six more, `compiled_code.rs`) are in
+the runtime's table.
+
+**What an image brings** is therefore no matter: an application may remove `PackageManager` in its load step,
+so that nobody changes the delivered code, and its image is saved, opens and runs. A first version of
+this change refused such an image. It also would have refused the images of an earlier release of the same
+layout as soon as the table got a name that they lack. A class that an image doesn't have at all is
+`None`, as before.
+
+**What this does not cover.** The kernel's Smalltalk code reads the binding, as all code does. After
+`Smalltalk at: #Interval put: Object` the runtime is whole and `1 to: 3` fails. So does new source text
+that names the class: a brace array is a send to `Array`, and the generated initializer of a `local`,
+`dynamic` or `once` binding names `ProcessLocal`, `DynamicBinding` or `WriteOnce`. And whoever puts a class
+of their own under such a name, a subclass or one defined again after `removeKey:`, still gets the kernel's
+exception from the runtime, which a handler for the new class misses.
+
+**Tests.** `crates/manytalk/tests/kernel_names.rs` runs a program for each class with the name as it is,
+bound to `Object` and removed, within a time limit; a class changed in place; a program's own class of
+the same name; an image whose load step has removed fourteen names, and one with classes of its own under
+three. `mt-interp`'s `kernel_classes` tests and
+`an_image_in_which_a_name_of_the_runtimes_was_changed_has_the_kernels_class`.

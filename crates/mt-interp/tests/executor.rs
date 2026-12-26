@@ -1890,6 +1890,24 @@ fn the_footprints_of_a_storage_retire_with_its_manager() {
     assert_eq!(valid.count(), 40, "a whole footprint and a range of each");
 }
 
+/// ADR-014's amendment on the runtime's own names: an image keeps what a name is bound to, and the
+/// session that begins with it finds the kernel's class all the same.
+#[test]
+fn an_image_in_which_a_name_of_the_runtimes_was_changed_has_the_kernels_class() {
+    let mut s = Session::open(1, None);
+    let kernels = s.interp.global_class(&s.heap, "RegionDescriptor");
+    let create = "(OwnedRegion create allocateDuring: [ Array new: 2 ]) size";
+    let source = format!("Smalltalk at: #RegionDescriptor put: Object. {create}");
+    assert_eq!(s.int(&source), 2);
+    let bytes = s.save_roots(&[]);
+    let mut s = Session::open_bytes(&bytes, 1, None);
+    let bound = s.interp.global(&s.heap, "RegionDescriptor");
+    assert_eq!(bound, s.interp.global_class_object(&s.heap, "Object"));
+    let found = s.interp.global_class(&s.heap, "RegionDescriptor");
+    assert!(found.is_some() && found == kernels);
+    assert_eq!(s.int(create), 2);
+}
+
 /// ADR-005's note "runtime layout version 16": what an image of layout 14 has is read. A control of
 /// two slots gives its references and has no room for registrations; a descriptor of eight slots is
 /// invalid, whatever is registered under its number; marks without the number of footprints restore.
@@ -1902,7 +1920,8 @@ fn what_an_image_of_layout_14_holds_is_read() {
     let small = |n: i64| Oop::small_integer(n).unwrap();
     // Nothing here collects: the heap is far from full.
     let object = |s: &mut Session, class: &str, tag: mt_core::Tag, slots: &[Oop]| {
-        let class = s.interp.global_class(&s.heap, class).expect("the class");
+        let class = s.interp.global(&s.heap, class).expect("the class");
+        let class = s.interp.class_index_of_class(&s.heap, class).unwrap();
         let request = mt_heap::AllocRequest::pointers(class, slots.len()).with_tag(tag);
         let worker = mt_core::WorkerId(0);
         let oop = s.heap.alloc(worker, &mut s.interp, request).expect("room");

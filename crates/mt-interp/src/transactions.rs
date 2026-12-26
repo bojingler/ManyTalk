@@ -2842,22 +2842,8 @@ impl Interpreter {
     /// `isResumable` included —, as `Interpreter::is_error` tests for `Error`. `false` when the
     /// image has no such class.
     pub(crate) fn is_kind_of_global(&self, heap: &Heap, oop: Oop, name: &str) -> bool {
-        let Some(target) = self.global_class(heap, name) else {
-            return false;
-        };
-        let Ok(mut class) = self.class_of(heap, oop) else {
-            return false;
-        };
-        while !class.is_null() && class != self.nil {
-            if self.class_index_of_class(heap, class).ok() == Some(target) {
-                return true;
-            }
-            match rt_slot(heap, class, mt_core::layout::class_object::SUPERCLASS) {
-                Ok(superclass) => class = superclass,
-                Err(_) => return false,
-            }
-        }
-        false
+        self.class_of(heap, oop)
+            .is_ok_and(|class| self.inherits_from(heap, class, name))
     }
 
     /// L.1's rule at the abort boundary (§18.1): whether `exception`, whose handler search at the

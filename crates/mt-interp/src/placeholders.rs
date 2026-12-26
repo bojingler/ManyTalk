@@ -214,8 +214,6 @@ pub mod global_names {
     pub const ERROR: &str = "Error";
     /// Signalled before effect by primitives forbidden in a transaction (ADR-006 hook 9).
     pub const TRANSACTION_EFFECT_ERROR: &str = "TransactionEffectError";
-    /// The class whose class side runs `atomic:` (ADR-019 A.2, B.1; never instantiated).
-    pub const TRANSACTION: &str = "Transaction";
     /// Signalled by resuming an exception reconstructed at an abort boundary (ADR-019 A.2, L.5;
     /// §18.3).
     pub const TRANSACTION_BOUNDARY_ERROR: &str = "TransactionBoundaryError";

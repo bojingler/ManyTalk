@@ -590,6 +590,18 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
 
 ### Fixed
 
+- **A program that binds the name of a kernel class to something else, or removes it, no longer harms the
+  runtime** (§28.3; ADR-014's amendment). The runtime looked up more than thirty classes by name each time it
+  needed one. After `Smalltalk removeKey: #RegionSealed` an allocation into a sealed region ended the run
+  with a fatal error, after `Smalltalk at: #Warning put: Object` a transaction could run without end, and
+  after `Smalltalk removeKey: #BorrowConflict` the conflict was reported as `InvalidFootprint`, in 0.9.3 and
+  before too. The runtime and the compiler now take the kernel's own class, whatever its name is bound to.
+  After `Smalltalk removeKey: #Float` a text with `1.5` in it did not compile, and an application that had
+  removed `Float` as it was built had an image that no session could open. The kernel's own Smalltalk code
+  follows the name as before: whoever binds `Interval` to `Object` breaks `1 to: 3`. Changed on purpose: a
+  class of your own under such a name is not the runtime's any more. After `InvalidPriority` is removed and
+  defined again by hand, `on: InvalidPriority do:` names the new class and misses the runtime's error, which
+  is an instance of the kernel's class.
 - **An actor manages the shared storages it has made in every turn** (§4.14.4). Their control answered
   `readWrite`, `readOnly` and `footprint` only in the turn that had made the storage, and
   `OwnershipError` in every later one.

@@ -324,7 +324,8 @@ pub(super) fn indexed_size(interp: &Interpreter, heap: &Heap, oop: Oop) -> usize
             let named = instance_size(heap, oop);
             let hidden = len == fd::SLOT_COUNT
                 && named == fd::NAMED_SLOTS
-                && interp.descriptor_class == Some(heap.class_index(oop));
+                && interp.global_class(heap, global_names::FOOTPRINT_DESCRIPTOR)
+                    == Some(heap.class_index(oop));
             let len = if hidden { fd::READABLE_SLOTS } else { len };
             len.saturating_sub(named)
         }
@@ -1592,11 +1593,11 @@ pub fn behavior_is_abstract(
 ) -> Out {
     let class = recorded_receiver_or_fail!(interp, heap, process, call);
     let index = interp.class_index_of_class(heap, class).ok();
-    let name = rt_slot(heap, class, class_object::NAME)?;
     let is_abstract = class_kind(heap, class)? == class_object::KIND_ABSTRACT
-        || index.is_some() && index == interp.well_known_class(well_known_classes::OBJECT)
-        || symbol_is(heap, name, b"IdentityObject")
-        || symbol_is(heap, name, b"ValueObject");
+        || index.is_some()
+            && ["Object", "IdentityObject", global_names::VALUE_OBJECT]
+                .into_iter()
+                .any(|root| index == interp.global_class(heap, root));
     ret(interp.boolean(is_abstract))
 }
 
@@ -2157,7 +2158,7 @@ pub fn value_class_declare(
         return Ok(refused);
     }
     let superclass = interp
-        .global(heap, global_names::VALUE_OBJECT)
+        .global_class_object(heap, global_names::VALUE_OBJECT)
         .unwrap_or(interp.nil);
     let result = super::system::with_host(interp, heap, process, |host, heap, roots| {
         host.define_value_class(

@@ -1198,7 +1198,8 @@ impl Interpreter {
         if dictionary.is_null() {
             match answer {
                 None => {
-                    let Some(dict_class) = self.global(heap, global_names::IDENTITY_DICTIONARY)
+                    let Some(dict_class) =
+                        self.global_class_object(heap, global_names::IDENTITY_DICTIONARY)
                     else {
                         return self.native_fail_into_body(heap, process, index, Marker::None);
                     };

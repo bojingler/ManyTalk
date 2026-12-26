@@ -934,6 +934,10 @@ fn builds_and_reloads_a_small_kernel() {
         view.well_known(well_known_classes::CAPTURE_MANIFEST),
         view.class_named("CaptureManifest").unwrap()
     );
+    // The kernel's class of a name: at its place there, or the first that the class table has.
+    for name in ["Object", "CaptureManifest", "Message"] {
+        assert_eq!(view.kernel_class(name), view.class_named(name), "{name}");
+    }
     assert_eq!(
         heap.len(view.special(special_objects::WELL_KNOWN_CLASSES)),
         well_known_classes::COUNT

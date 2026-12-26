@@ -1655,22 +1655,7 @@ impl Interpreter {
     /// that runs no application method, `isResumable` included: also what decides a
     /// `TransactionFailure`'s `origin` at an abort boundary (ADR-019 L.6; §19.11.5).
     pub fn is_error(&self, heap: &Heap, exception: Oop) -> bool {
-        let Some(error) = self.global_class(heap, "Error") else {
-            return false;
-        };
-        let Ok(mut class) = self.class_of(heap, exception) else {
-            return false;
-        };
-        while !class.is_null() && class != self.nil {
-            if self.class_index_of_class(heap, class).ok() == Some(error) {
-                return true;
-            }
-            match rt_slot(heap, class, mt_core::layout::class_object::SUPERCLASS) {
-                Ok(superclass) => class = superclass,
-                Err(_) => return false,
-            }
-        }
-        false
+        self.is_kind_of_global(heap, exception, "Error")
     }
 
     /// Steps a scope's exit frame (E.6): while the body ran, its return begins the exit; during

@@ -1391,7 +1391,7 @@ pub(crate) fn temporary_footprints(
     call: &crate::PrimCall,
     handle: LeaseHandle,
 ) -> Result<crate::PrimResult, VmError> {
-    use crate::placeholders::footprint_descriptor_object as fd;
+    use crate::placeholders::{footprint_descriptor_object as fd, global_names};
     use mt_core::ErrorCategory as C;
     use mt_core::{AllocationClass, FaultOperation, InjectionPoint};
     if handle.holder.0 != process.pid {
@@ -1554,7 +1554,7 @@ pub(crate) fn temporary_footprints(
     // The descriptors and the answer first — establishment cannot fail for want of them —,
     // rooted in the scratch holder across the allocations.
     let class = interp
-        .descriptor_class
+        .global_class(heap, global_names::FOOTPRINT_DESCRIPTOR)
         .ok_or(VmError::MissingClass("FootprintDescriptor"))?;
     let mark = interp.scratch.len();
     let built = (|| -> Result<Resolution, VmError> {
@@ -1658,10 +1658,10 @@ pub(crate) fn footprint_release(
     process: &mut Process,
     call: &crate::PrimCall,
 ) -> Result<crate::PrimResult, VmError> {
-    use crate::placeholders::footprint_descriptor_object as fd;
+    use crate::placeholders::{footprint_descriptor_object as fd, global_names};
     let descriptor = call.receiver(process);
     if !descriptor.is_reference()
-        || interp.descriptor_class
+        || interp.global_class(heap, global_names::FOOTPRINT_DESCRIPTOR)
             != heap.class_index_of(descriptor)
         || heap.len(descriptor) < fd::PLACEHOLDER_SLOT_COUNT
         // Slice WS-RG: a descriptor the runtime made (read-only), as `footprint_of` takes it.

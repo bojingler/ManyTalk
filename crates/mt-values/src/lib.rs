@@ -101,6 +101,8 @@ pub use numeric::{
 };
 pub use representation::{Added, Mark, Refusal, Representations, number_bytes};
 
+use std::sync::OnceLock;
+
 use mt_core::{ClassIndex, Format, Oop, OopKind};
 /// The one hash of a Symbol's name (ADR-038 A), at home below this crate, where the symbol table's
 /// loader needs it too.
@@ -310,6 +312,29 @@ pub(crate) struct Ctx {
 pub struct Values {
     generator: DomainGenerator,
     ctx: Ctx,
+    compiler_classes: OnceLock<CompilerClasses>,
+}
+
+/// The kernel's classes besides [`KnownClasses`] and those of the image's table of well-known classes
+/// that a compilation at run time needs: it makes instances of them, laid out by their instance
+/// variables, and reads the packages' records. The compiler finds them itself, once a session
+/// ([`Values::compiler_classes`]).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct CompilerClasses {
+    /// `CapturePlan`: capture-plan literals.
+    pub capture_plan: Option<ClassIndex>,
+    /// `ExceptionEscapeSchema`: the schema of an exception class.
+    pub escape_schema: Option<ClassIndex>,
+    /// `ProcessLocal`, the facility of a `local` binding.
+    pub process_local: Option<ClassIndex>,
+    /// `DynamicBinding`, the facility of a `dynamic` binding.
+    pub dynamic_binding: Option<ClassIndex>,
+    /// `WriteOnce`, the facility of a `once` binding.
+    pub write_once: Option<ClassIndex>,
+    /// `Package`: the records of the packages, whose temporaries policy a method is compiled under.
+    pub package: Option<ClassIndex>,
+    /// `SystemDictionary`, whose class variable holds the records.
+    pub system_dictionary: Option<ClassIndex>,
 }
 
 impl Values {
@@ -321,7 +346,13 @@ impl Values {
                 known,
                 salt: heap.hash_salt(),
             },
+            compiler_classes: OnceLock::new(),
         }
+    }
+
+    /// The classes a compilation needs, which `find` finds at the session's first one.
+    pub fn compiler_classes(&self, find: impl FnOnce() -> CompilerClasses) -> CompilerClasses {
+        *self.compiler_classes.get_or_init(find)
     }
 
     /// The state restored from a saved image: `heap` is the loaded heap (its class table

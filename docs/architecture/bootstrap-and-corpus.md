@@ -3,7 +3,8 @@
 **Modules:** `crates/mt-boot` · `crates/mt-boot/src/image.rs` · `crates/mt-boot/src/declared.rs` ·
 `crates/mt-boot/src/projection.rs` · `crates/manytalk/src/build.rs` ·
 `crates/mt-interp/src/primitives` · `crates/mt-interp/src/class_order.rs` ·
-`crates/mt-interp/src/subclasses.rs` · `corpus/Kernel-Objects` · `corpus/Kernel-Collections` ·
+`crates/mt-interp/src/subclasses.rs` · `crates/mt-interp/src/kernel_classes.rs` ·
+`corpus/Kernel-Objects` · `corpus/Kernel-Collections` ·
 `corpus/Kernel-Numbers` · `corpus/Kernel-Text` · `corpus/Kernel-Exceptions` ·
 `corpus/Kernel-Closures` · `corpus/Kernel-Values` · `corpus/System` · `corpus/SUnit` ·
 `tools/baseline_check.py` · `tools/literal_arrays.py`
@@ -69,6 +70,26 @@ The corpus is ManyTalk-native rather than an import of a standard library:
   application code keeps working;
 - classic behaviour the kernel deliberately lacks is logged in `docs/compatibility-plan.md` for a
   deferred compatibility parcel rather than built into the kernel.
+
+## The classes the runtime knows by name
+
+The runtime makes and reads instances of kernel classes, signals them and sends to them. The image's
+table of well-known classes has 80 of them by position. Some forty others it knows by name
+(`KERNEL_CLASSES` in `mt-interp/src/kernel_classes.rs`): the errors it signals, `RegionDescriptor`,
+`CapturePlan` and the like. Each is the first class of its name in the heap's class table, found
+once, when the session begins, and `Interpreter::global_class`, `signal_named` and
+`is_kind_of_global` answer from that table
+([ADR-014](../adr/ADR-014-sealed-class-side-state-and-system-services.md)'s amendment on the
+runtime's own names).
+
+- **A program that binds such a name to something else, or removes it,** changes nothing for the
+  runtime. The kernel's Smalltalk code follows the binding like any code.
+- **The compiler at run time** finds its classes by the same rule (`ImageView::kernel_class`), so that it
+  and the runtime never hold two different ones.
+- **An application** may remove such names in its load step: its image is saved, opens and runs.
+- **A new name** goes into the table. A debug build ends at one that isn't there, and
+  `every_class_the_runtime_names_is_in_the_table` finds it in the sources.
+  `nobody_asks_the_globals_for_a_class_of_the_kernel` counts the places that ask for a global.
 
 ## Array literals and Arrays
 
