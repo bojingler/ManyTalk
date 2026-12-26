@@ -2297,17 +2297,29 @@ ToolSession >> listKey: aKey values: aCollection quoted: aBoolean on: out [
 
 { #category : #'operations - browsing' }
 ToolSession >> valueKeysOf: aClass on: out [
-	"The #kind, #domain, #fields, #equalityKey and #constraints lines of a value class header."
-	| descriptor constrained |
+	"The #kind, #domain, #fields, #equalityKey and #constraints lines of a value class header. #fields and #constraints are the class's own: the inherited fields stand in its superclasses' headers. #equalityKey stands only when the key is not the default of section 1.7.1, every representation field in declaration order, the inherited ones first: a default written out would leave out the field that the class, or a superclass, gains later. It names inherited fields too, and is [ ] for a key without fields. An abstract value class has no descriptor: its fields and their constraints (Behavior fieldConstraintsOf:)."
+	| descriptor |
 	descriptor := Behavior valueDescriptorOf: aClass.
-	descriptor isNil ifTrue: [ ^ out nextPut: $,; lf; tab; nextPutAll: '#kind : #abstract' ].
-	out nextPut: $,; lf; tab; nextPutAll: '#kind : #value'.
-	descriptor domain isSymbol ifTrue: [ out nextPut: $,; lf; tab; nextPutAll: '#domain : #'; nextPutAll: descriptor domain asString ].
-	self listKey: '#fields' values: descriptor fieldNames quoted: false on: out.
-	self listKey: '#equalityKey' values: descriptor equalityKeyNames quoted: false on: out.
+	out nextPut: $,; lf; tab; nextPutAll: '#kind : '; nextPutAll: (descriptor isNil ifTrue: [ '#abstract' ] ifFalse: [ '#value' ]).
+	(descriptor notNil and: [ descriptor domain isSymbol ]) ifTrue: [ out nextPut: $,; lf; tab; nextPutAll: '#domain : #'; nextPutAll: descriptor domain asString ].
+	self listKey: '#fields' values: (Behavior instanceVariableNamesOf: aClass) quoted: false on: out.
+	(descriptor isNil or: [ descriptor equalityKeyNames asArray = descriptor fieldNames asArray ]) ifFalse: [
+		descriptor equalityKeyNames isEmpty
+			ifTrue: [ out nextPut: $,; lf; tab; nextPutAll: '#equalityKey : [ ]' ]
+			ifFalse: [ self listKey: '#equalityKey' values: descriptor equalityKeyNames quoted: false on: out ] ].
+	self constraintsKeyOf: aClass on: out
+]
+
+{ #category : #'operations - browsing' }
+ToolSession >> constraintsKeyOf: aClass on: out [
+	"The #constraints line of a value class header: the constraints of the fields aClass declares, in layout order; nothing when none is constrained."
+	| constraints own constrained |
+	constraints := Behavior fieldConstraintsOf: aClass.
+	constraints isNil ifTrue: [ ^ self ].
+	own := (Behavior instanceVariableNamesOf: aClass) collect: [ :each | each asSymbol ].
 	constrained := OrderedCollection new.
-	descriptor fieldNames with: descriptor constraints do: [ :field :constraint |
-		constraint isNil ifFalse: [ constrained add: field -> constraint ] ].
+	(Behavior allInstanceVariableNamesOf: aClass) with: constraints do: [ :field :constraint |
+		(constraint isNil not and: [ own includes: field asSymbol ]) ifTrue: [ constrained add: field -> constraint ] ].
 	constrained isEmpty ifTrue: [ ^ self ].
 	out nextPut: $,; lf; tab; nextPutAll: '#constraints : { '.
 	constrained

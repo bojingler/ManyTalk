@@ -260,6 +260,8 @@ nest 30000 deep, in children and as the keys of collections too.
 SequentialRegrantTest holds for whom a lending in input order inside a transaction waits before it
 grants its next member the footprint (ADR-020's amendment on whom a regrant waits for).
 CopyRangeTest copies ranges at the edges of every kind of sequence and far beyond them.
-Kernel packages never require SUnit; this
+LargeCommitTest has a
+small transaction beside a large commit (ADR-019 B.9), apart from ConformanceRetryTest because of its
+many allocations. Kernel packages never require SUnit; this
 package does, so it loads after the kernel and the system."
 Package { #name : #'Kernel-Tests', #requires : [ #SUnit, #'Kernel-Text' ] }

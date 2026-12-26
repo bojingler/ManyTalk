@@ -1487,6 +1487,7 @@ pub fn prim_scope_state(
 // ---------------------------------------------------------------------------------------------
 
 /// What a scope's exit does once its children have settled (§10.8).
+#[derive(Clone, Copy)]
 enum ExitAction {
     /// Complete the transfer that reached the frame.
     Complete,
@@ -1532,48 +1533,57 @@ impl Interpreter {
     /// recorded in the frame and the mask raised (the frame's drop hook releases it); the frame is
     /// no longer a boundary.
     ///
-    /// Then in this order: the cancellation of the unfinished children is requested, for a body
-    /// that failed or was cancelled and for every exit from an operation; the channel closes; the
-    /// scope closes, which may record its outcome. A child that waits for an answer is therefore
-    /// cancelled and its offer withdrawn, where the channel's closing would abandon the offer and
-    /// the child fail (§19.12.10).
+    /// Then in this order: the cancellation of the unfinished children has been requested, for a
+    /// body that failed or was cancelled, or is requested here, for every other exit from an
+    /// operation; the channel closes; the scope closes, which may record its outcome. A child that
+    /// waits for an answer is therefore cancelled and its offer withdrawn, where the channel's closing
+    /// would abandon the offer and the child fail (§19.12.10).
     ///
-    /// A failure that took the place of the owner's cancellation — an exception that escaped a
-    /// cleanup of it — is F with C, so the scope's failure retains the cancellation (§8.9; slices
-    /// WS-CX and NF1).
+    /// The end of a body asks where it begins, not here: a failure in `Interpreter::end_signal` and
+    /// `Interpreter::end_unhandled`, the owner's cancellation where it is accepted
+    /// ([`cancel_bodies_above`](Self::cancel_bodies_above)). What the unwinding meets on its way here
+    /// may wait for a child, a cleanup as the exit of an operation. A failure that took the place of
+    /// the owner's cancellation is F with C, so the scope's failure retains the cancellation (§8.9).
+    ///
+    /// `mark` is that of a cleanup in the frame's place (`Process::cleanup_mark`), taken while the
+    /// frames above were there. The exit of an operation keeps it where the body around is ending, by a
+    /// failure or by the owner's cancellation: the operation is left on the way, and what the body had
+    /// established has ended (§10.8, §5.4, §8.3). A task scope contains the failure of its body, and the
+    /// body around it has not failed.
     pub(crate) fn begin_scope_exit(
         &mut self,
         process: &mut Process,
         index: usize,
         transfer: ExitTransfer,
+        mark: Marker,
     ) {
         let (scope, operation) = match process.frames[index].kind {
             FrameKind::Native(NativeKind::ScopeExit { scope, .. }) => (scope, false),
             FrameKind::Native(NativeKind::StructuredJoin { scope, .. }) => (scope, true),
             _ => return,
         };
-        let request = match transfer {
-            ExitTransfer::Pending(Pending::Terminate(Termination::Cancelled)) => {
-                Some(CancelSource::Body { cancelled: true })
-            }
-            // The invoker's exit cancels the operation and nothing else, as an owner its scope.
-            _ if operation => Some(CancelSource::Scope),
-            ExitTransfer::Pending(Pending::Terminate(Termination::Unhandled(_))) => {
-                Some(CancelSource::Body {
-                    cancelled: process.is_cancelling(),
-                })
-            }
-            _ => None,
-        };
+        let ending = matches!(transfer, ExitTransfer::Pending(Pending::Terminate(_)));
+        debug_assert!(
+            !ending
+                || (self.ledger)
+                    .with_scope(scope, |r| r.is_cancelled() || r.recorded.is_some())
+                    .unwrap_or(true),
+            "a body ends whose children nobody has asked: {transfer:?}"
+        );
         let accepts = process.cancel.mask_depth == 0;
         process.cancel.mask_depth += 1;
         process.frames[index].kind = FrameKind::Native(NativeKind::ScopeExit {
             scope,
             phase: ScopePhase::Exit { transfer, accepts },
         });
-        process.frames[index].marker = Marker::RuntimeCleanup;
-        if let Some(source) = request {
-            self.cancel_structured(scope, source);
+        process.frames[index].marker = if operation && ends_body(mark) {
+            mark
+        } else {
+            Marker::RuntimeCleanup
+        };
+        // The invoker's exit cancels the operation and nothing else, as an owner its scope.
+        if operation && !ending {
+            self.cancel_structured(scope, CancelSource::Scope);
         }
         // §19.12.10: a task scope's channel closes with its body, an operation's when it settles. An
         // invocation that reaches its offer point meanwhile finds the channel open and its request
@@ -1585,28 +1595,60 @@ impl Interpreter {
         self.ledger.close_scope(scope);
     }
 
-    /// An `Error` signalled inside a scope's body found no handler above the scope's boundary
-    /// at `boundary` (E.6): handler search does not continue below it. The unfinished children's
-    /// cancellation is requested, then the body unwinds — its cleanups run — to the exit frame,
-    /// which settles the children and signals a `ScopeFailure` whose cause is `exception` from
-    /// below the boundary (§10.8).
-    pub(crate) fn scope_body_failure(
-        &mut self,
-        heap: &mut Heap,
-        process: &mut Process,
-        boundary: usize,
-        exception: Oop,
-    ) -> Step {
-        if let FrameKind::Native(NativeKind::ScopeExit { scope, .. }) =
-            process.frames[boundary].kind
-        {
-            self.cancel_structured(scope, CancelSource::Body { cancelled: false });
+    /// A failure that nobody has handled begins to unwind from the top of the stack and ends the body
+    /// of the first task scope that it leaves. The cancellation of the scope's unfinished children is
+    /// requested here, before anything on the way runs that may wait for one to end. The scopes around
+    /// it are not asked, for a handler between may take the `ScopeFailure` (§10.8; E.6). Every collection
+    /// and reduction on the way, whose offer a handler that is left has handled, is left for certain, and
+    /// its invocations are asked as well (§19.12.9; J.3).
+    pub(crate) fn cancel_failing_body(&self, process: &Process) {
+        for frame in process.frames.iter().rev() {
+            match frame.kind {
+                FrameKind::Native(NativeKind::ScopeExit {
+                    scope,
+                    phase: ScopePhase::Body,
+                }) => {
+                    self.cancel_structured(scope, CancelSource::Body { cancelled: false });
+                    return;
+                }
+                FrameKind::Native(NativeKind::StructuredJoin {
+                    scope,
+                    delivery: JoinDelivery::Operation,
+                    ..
+                }) => {
+                    self.cancel_structured(scope, CancelSource::Scope);
+                }
+                // What leaves a transaction is another signal, outside it (§18.2).
+                _ if frame.marker == Marker::AbortBoundary => return,
+                _ => {}
+            }
         }
-        self.unwind(
-            heap,
-            process,
-            Pending::Terminate(Termination::Unhandled(exception.into())),
-        )
+    }
+
+    /// The cancellation of `process` ends the body of every task scope that its transfer leaves:
+    /// those whose exit frame lies at or above `floor`, which is 0 but for a cancellation that ends
+    /// one cleanup only (§8.4). Nobody can stop it, so the unfinished children of all of them are
+    /// asked to end where it begins (§8.6, §10.8), and a cleanup of an inner body may wait for the
+    /// children of an outer one. So are those of a collection or a reduction, if the cancellation is
+    /// accepted while its invoker handles an offer (§19.12.9; J.3); while the invoker waits, the
+    /// join asks them (E.5). A scope that a cleanup opens later is not concerned (§8.4).
+    pub(crate) fn cancel_bodies_above(&self, process: &Process, floor: usize) {
+        for frame in process.frames.get(floor..).into_iter().flatten() {
+            if let FrameKind::Native(
+                NativeKind::ScopeExit {
+                    scope,
+                    phase: ScopePhase::Body,
+                }
+                | NativeKind::StructuredJoin {
+                    scope,
+                    delivery: JoinDelivery::Operation,
+                    ..
+                },
+            ) = frame.kind
+            {
+                self.cancel_structured(scope, CancelSource::Body { cancelled: true });
+            }
+        }
     }
 
     /// Whether `exception` is an `Error` (the boundary of E.6 stops handler search for errors
@@ -1646,7 +1688,7 @@ impl Interpreter {
         let accepts = match phase {
             ScopePhase::Body => {
                 // The block returned: its value is on the frame's operand stack.
-                self.begin_scope_exit(process, index, ExitTransfer::Normal);
+                self.begin_scope_exit(process, index, ExitTransfer::Normal, Marker::RuntimeCleanup);
                 return Step::Continue;
             }
             ScopePhase::Exit { accepts, .. } => accepts,
@@ -1677,6 +1719,7 @@ impl Interpreter {
             // §8.3, §8.9: the owner's own transfer begins here; the settlement is its first part.
             process.begin_cancellation();
             c_now = !self.cancel_structured(scope, CancelSource::OwnerAccepted);
+            self.cancel_bodies_above(process, 0);
         }
         if let Some(step) = self.resume_join_hold(process, accepted) {
             return Err(step);
@@ -1761,6 +1804,11 @@ impl Interpreter {
             self.end_operation_plan(scope);
             self.dispose_endpoints(heap, process, scope);
         }
+        if kind == ScopeKind::Forks
+            && let Err(e) = self.describe_offer_of_body(heap, process, index, scope)
+        {
+            return Step::Error(e);
+        }
         // The record's last words into the handle, below; on the scratch list over the failure's
         // allocation.
         let mark = self.scratch.len();
@@ -1799,7 +1847,7 @@ impl Interpreter {
             ExitTransfer::Pending(Pending::Terminate(Termination::Unhandled(failed)))
                 if kind == ScopeKind::Forks =>
             {
-                Some(failed.exception)
+                Some(failed)
             }
             _ => None,
         };
@@ -1813,12 +1861,15 @@ impl Interpreter {
             );
         let failed_children = undelivered == Some(RecordedOutcome::Failed);
         let incorporate = cancelled || aggregate_c;
-        let action = if let Some(b) = body_failure {
+        let action = if let Some(failed) = body_failure {
+            let b = failed.exception;
             if !delivered_failure.is_null() && b == delivered_failure {
                 // The failure the scope's own join delivered escaped the body: not duplicated
-                // as a body failure and a second copy of the aggregate (§10.8).
+                // as a body failure and a second copy of the aggregate (§10.8). It is the scope's
+                // failure, which has no offer of its own.
                 Ok(ExitAction::Signal(b))
             } else {
+                self.keep_lapsed_offer(heap, process, failed);
                 self.structured_failure(heap, process, scope, b, failed_children, incorporate)
                     .map(ExitAction::Signal)
             }
@@ -1856,6 +1907,9 @@ impl Interpreter {
         if let Some(credits) = ledger.free_scope(scope) {
             self.authority.return_tag_credits(credits);
         }
+        if ends_body(process.frames[index].marker) {
+            return self.go_on_ending(heap, process, index, action, transfer);
+        }
         match (action, transfer) {
             (ExitAction::Complete, ExitTransfer::Normal) => {
                 let value = process
@@ -1880,6 +1934,102 @@ impl Interpreter {
             }
         }
     }
+
+    /// Describes the offer that the failure of the body of `scope` has made (§10.8, §19.12.11), in the
+    /// exit frame at `index`, which holds the two. Nothing for a failure that the scope's own join has
+    /// delivered: it leaves as the scope's failure, which has no offer of its own.
+    fn describe_offer_of_body(
+        &mut self,
+        heap: &mut Heap,
+        process: &mut Process,
+        index: usize,
+        scope: ScopeIdx,
+    ) -> Result<(), VmError> {
+        let FrameKind::Native(NativeKind::ScopeExit {
+            phase:
+                ScopePhase::Exit {
+                    transfer:
+                        ExitTransfer::Pending(Pending::Terminate(Termination::Unhandled(failed))),
+                    ..
+                },
+            ..
+        }) = process.frames[index].kind
+        else {
+            return Ok(());
+        };
+        let delivered =
+            (self.ledger).with_scope(scope, |r| r.delivered_failure == failed.exception);
+        if delivered == Some(true) {
+            return Ok(());
+        }
+        let offer = self.offer_lapsed_with_body(heap, process, failed)?;
+        // The frame has kept the exception, which may have moved.
+        if let FrameKind::Native(NativeKind::ScopeExit {
+            phase:
+                ScopePhase::Exit {
+                    transfer:
+                        ExitTransfer::Pending(Pending::Terminate(Termination::Unhandled(failed))),
+                    ..
+                },
+            ..
+        }) = &mut process.frames[index].kind
+        {
+            failed.offer = offer;
+        }
+        Ok(())
+    }
+
+    /// The exit of an operation at `index` is over, which the end of the body around has left on its
+    /// way ([`begin_scope_exit`](Self::begin_scope_exit)). The frame becomes that of a cleanup which
+    /// has ended and hands its mark on, as `Interpreter::end_cleanup` leaves one. A failure that the
+    /// exit delivers takes the outcome's place and does not undo the end of the body: it is signalled
+    /// above the frame, where no handler and no restart of the body is found (§10.8, §5.4, §8.9). A
+    /// failure that was leaving stands where the owner's cancellation is accepted meanwhile (§8.9: "An
+    /// established failure takes precedence").
+    fn go_on_ending(
+        &mut self,
+        heap: &mut Heap,
+        process: &mut Process,
+        index: usize,
+        action: ExitAction,
+        transfer: ExitTransfer,
+    ) -> Step {
+        let failing = |failure: Oop| Pending::Terminate(Termination::Unhandled(failure.into()));
+        let pending = match (action, transfer) {
+            (ExitAction::Signal(failure), _) => failing(failure),
+            (ExitAction::Complete, ExitTransfer::Pending(pending))
+            | (
+                ExitAction::Cancel,
+                ExitTransfer::Pending(pending @ Pending::Terminate(Termination::Unhandled(_))),
+            ) => pending,
+            (ExitAction::Cancel, _) => Pending::Terminate(Termination::Cancelled),
+            (ExitAction::Complete, ExitTransfer::Normal) => {
+                return Step::Error(VmError::Layout("a body that ends without a transfer"));
+            }
+        };
+        let frame = &mut process.frames[index];
+        frame.kind = FrameKind::Native(NativeKind::UnwindContinue(pending));
+        if process.cancel.is_under_way() {
+            frame.marker = Marker::CancellationCleanup;
+        }
+        let operands = frame.operand_base();
+        process.stack.truncate(operands);
+        match action {
+            ExitAction::Signal(failure) => self.signal_existing(
+                heap,
+                process,
+                failure,
+                mt_process::FaultCompletion::PushValue,
+            ),
+            _ => self.unwind(heap, process, pending),
+        }
+    }
+}
+
+/// Whether `mark` is that of a cleanup which the end of a body runs, by a failure or by the owner's
+/// cancellation (`Process::cleanup_mark`).
+fn ends_body(mark: Marker) -> bool {
+    matches!(mark, Marker::CancellationCleanup | Marker::FailureCleanup)
 }
 
 /// How a transfer collection's handoff went (F.5).
@@ -1972,6 +2122,11 @@ impl Interpreter {
             return Step::Error(VmError::Layout("a delivery without its scope"));
         };
         let mut recorded = recorded.unwrap_or(RecordedOutcome::Failed);
+        // Only an exit cancels a collection or a reduction so (J.3), and no exit comes back.
+        debug_assert!(
+            kind == ScopeKind::Forks || recorded != RecordedOutcome::CancelledByOwner,
+            "the join of an operation that its invoker has left"
+        );
         // Authority returns before the outcome becomes visible (D.3): the operation's own grants,
         // a sequential lending's record, and the leases of positions that never started
         // (§4.16.2) — for a transfer collection before its handoff, which allocates in the

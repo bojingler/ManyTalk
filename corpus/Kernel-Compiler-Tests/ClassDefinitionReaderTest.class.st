@@ -79,6 +79,22 @@ ClassDefinitionReaderTest >> testReadsAValueClassWithEveryHeaderKey [
 ]
 
 { #category : #tests }
+ClassDefinitionReaderTest >> testAnEqualityKeyMayNameInheritedFields [
+	"§1.7.1: a header shows the fields its class declares, not the inherited ones. A key that names
+	another field is read, for PackageManager to compare with the superclass's fields; a header
+	without a key names none; a repeated entry is refused here, and so is an unknown one in a class
+	without a superclass (testHeaderErrorsNameLineAndColumn)."
+	| definition |
+	definition := self read: 'Class { #name : #A, #superclass : #B, #kind : #value, #fields : [ #x ], #equalityKey : [ #tag, #x ] }'.
+	self assert: definition fields equals: #(#x) asArray.
+	self assert: definition equalityKey equals: #(#tag #x) asArray.
+	self assert: definition equalityKey isReadOnly.
+	self assert: (self read: 'Class { #name : #A, #superclass : #B, #kind : #value, #fields : [ #x ] }') equalityKey isNil.
+	self assert: (self read: 'Class { #name : #A, #superclass : #B, #kind : #value, #fields : [ #x ], #equalityKey : [ ] }') equalityKey equals: #() asArray.
+	self assertError: 'Class { #name : #A, #superclass : #B, #kind : #value, #equalityKey : [ #tag, #tag ] }' mentions: '#equalityKey names #tag twice'
+]
+
+{ #category : #tests }
 ClassDefinitionReaderTest >> testReadsAnIdentityClassWithVariablesAndShape [
 	| definition |
 	definition := self read: 'Class {
@@ -101,7 +117,7 @@ ClassDefinitionReaderTest >> testReadsAnIdentityClassWithVariablesAndShape [
 	self assert: definition classInstanceVariableNames equals: #(#instanceCount) asArray.
 	self assert: definition comment equals: 'Comment in the header.'.
 	self assert: definition fields isEmpty.
-	self assert: definition equalityKey isEmpty.
+	self assert: definition equalityKey isNil.
 	self assert: definition slotNames equals: #(#entries #count) asArray.
 	self assert: definition extra equals: (Array with: #package -> 'Kernel-Objects').
 	self assert: (definition extraAt: #package) equals: 'Kernel-Objects'.
@@ -173,7 +189,7 @@ ClassDefinitionReaderTest >> testReadsRootAbstractAndExceptionClasses [
 	self assert: abstract kind equals: #abstract.
 	self assert: abstract isValueClass.
 	self assert: abstract fields equals: #(#tag) asArray.
-	self assert: abstract equalityKey equals: #(#tag) asArray.
+	self assert: abstract equalityKey isNil.
 	exception := self read: 'Class {
 	#name : #ValidationFailure,
 	#superclass : #Error,

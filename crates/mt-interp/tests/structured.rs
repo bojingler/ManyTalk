@@ -385,6 +385,64 @@ fn a_join_contains_the_cancellation_of_a_scope_its_owner_cancelled_and_no_other(
 }
 
 #[test]
+fn a_failing_body_contains_the_cancellation_of_a_child_that_ended_before() {
+    // §10.8, §10.5: a fork has been cancelled alone, by nobody whom the corpus knows, before the body
+    // fails. The failure cancels the scope as its owner would, and that contains this cancellation
+    // too: a join in a cleanup block returns, and what takes the failure's place arrives. Without the
+    // failure the same scope delivers the cancellation (the test above).
+    let mut s = Session::open(1);
+    s.install_in_array(
+        "cancelThisForkAlone",
+        "cancelThisForkAlone <primitive: #testCancelThisForkAlone> ^ self primitiveFailed",
+    );
+    let body = |cleanup: &str| {
+        format!(
+            "TaskScope run: [ :scope | | fork | \
+                 fork := scope fork: [ (Array new: 0) cancelThisForkAlone. [ true ] whileTrue: [ Processor yield ] ]. \
+                 log at: 1 put: fork outcome isCancelled. \
+                 [ ZeroDivide signal ] ensure: [ {cleanup} ] ]"
+        )
+    };
+    let joining = body("scope join. log at: 2 put: scope recordedOutcome");
+    let failure = "on: ScopeFailure do: [ :e | e return: e cause class name asSymbol ]";
+    let restarting = body("[ Error signal ] on: Error do: [ :e | e invokeRestart: #outside ]");
+    let completing = body("w return: #left");
+    let signalling = body("ConformanceResumableSignal signal");
+    for (program, answer, recorded) in [
+        (
+            format!("[ {joining} ] {failure}"),
+            "ZeroDivide",
+            "cancelledByOwner",
+        ),
+        (
+            format!("[ {restarting} ] withRestart: #outside do: [ #left ]"),
+            "left",
+            "nothing",
+        ),
+        (
+            format!("[ Warning signal ] on: Warning do: [ :w | {completing} ]"),
+            "left",
+            "nothing",
+        ),
+        (
+            format!("ConformanceFailureExitTest returnBy: #direct from: [ {signalling} ]"),
+            "returned",
+            "nothing",
+        ),
+    ] {
+        let source = format!(
+            "| log outcome | log := SharedStorage size: 2 initial: #nothing. \
+             outcome := [ {program} ] future awaitOutcome. \
+             (outcome isSucceeded and: [ outcome value == #{answer} and: [ (log at: 1) == true \
+                 and: [ (log at: 2) == #{recorded} ] ] ]) ifTrue: [ 1 ] ifFalse: [ 0 ]"
+        );
+        assert_eq!(s.int(&source), 1, "{program}");
+    }
+    let counts = s.interp.ledger.counts();
+    assert_eq!((counts.children, counts.scopes), (0, 0));
+}
+
+#[test]
 fn a_scopes_exit_keeps_what_it_delivers_across_a_collection() {
     // The exit makes the Symbols of the scope's last states, which allocates only where they are
     // new: each case is the first scope of its session, and no join made them before. What the

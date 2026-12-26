@@ -273,6 +273,23 @@ is merged in, and one full check passes on the exact tree. The branch also deliv
 Main and the administrator own the README's status, ManyTalk's roadmap and the conformance
 statement. TESSERA is maintained on `main` afterwards.
 
+## After the merge
+
+Left by the review of ManyTalk 0.10.0's new features (2026-12-26; ADR-T01's last notes):
+
+- **TESSERA's messages inside `Transaction atomicNested:`.** `enqueue:`, §1.1.3's three primitives and a read of
+  another home's object are signals that the home's handler answers, and a nested transaction lies between.
+  A restart that the home establishes around the turn, and that the messages ask for, reaches past it, and
+  past a handler of the application that takes a refusal (R5.6, R5.7). [guide.md](docs/guide.md) names the
+  limit until then.
+- **A restart `#sendAgain`** where a request got no answer: a handler anywhere above sends the same request again
+  under its key, which it never sees and cannot change by mistake.
+- **A key that has no place, refused by the home that runs the turn.** Every replica counts what the hashes of an
+  entry read, and leaves a key without a place where they read too much ([modelling.md](docs/modelling.md)).
+  The leader could count it before it logs the entry, and refuse the request.
+- **A `hash` of an application's class that never ends** holds up the application of an entry, where no work
+  bound counts. One that fails is caught.
+
 ## Hood items still to build
 
 Built so far: H1 to H6 and H8 to H14 (see

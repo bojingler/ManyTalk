@@ -19,8 +19,8 @@
 //! whose body still runs as it stops at an `ensure:` activation — whichever is innermost — and
 //! hands the frame its pending transfer (`Interpreter::begin_scope_exit`), never discarding it
 //! with a bounded hook, because the exit waits and may allocate; handler search for an `Error`
-//! does not continue below such a frame (`Interpreter::scope_body_failure`). The exit frame and
-//! the structured join are stepped by `mt_interp::structured`.
+//! does not continue below such a frame. The exit frame and the structured join are stepped by
+//! `mt_interp::structured`.
 //!
 //! **The abort boundary** (ADR-019 B.5, B.7, L.1–L.2; §18.2): a transaction's boundary frame is
 //! a boundary of the same kind while its attempt is open — the unwinder hands it the transfers
@@ -44,12 +44,13 @@
 //! `mt_interp::transactions`.
 
 use mt_authority::{AccessFault, AccessMode};
+use mt_bytecode::{Instruction, layout::method};
 use mt_core::layout::{class_object, context, well_known_classes};
 use mt_core::{ClassIndex, Oop};
 use mt_heap::Heap;
 use mt_process::{
     Failed, FaultCompletion, FrameKind, FrameRef, HandlerActivation, Marker, NativeKind, Pending,
-    Process, ProcessState, SearchBy, Termination,
+    Process, ProcessState, RunsFor, SearchBy, Termination,
 };
 
 use crate::answer_plans::governs_in_place;
@@ -175,10 +176,8 @@ impl Interpreter {
 
     /// Starts or continues the unwind of `pending`: runs the innermost pending cleanup above the
     /// transfer's floor (one per call, through an `UnwindContinue` frame), or completes the
-    /// transfer when none is left. A non-local return that would leave a cleanup of an accepted
-    /// cancellation, or of a transaction scope's abortive exit, goes as far as that cleanup and
-    /// ends it, its value dropped: the exit goes on in its place (§8.3, §18.4). The completion of a
-    /// handler beyond the scope's boundary takes the exit's place instead (§18.4).
+    /// transfer when none is left. A non-local return begins in `begin_return`,
+    /// which decides whether it leaves the cleanup of an exit.
     ///
     /// A cancellation's unwinding in a member of a doomed transaction abandons instead, its frames
     /// above its boundary dropped without their cleanups (ADR-020 E.3; slice WS-F4.2;
@@ -215,6 +214,8 @@ impl Interpreter {
             );
             self.level0_cancel(heap, process);
         }
+        let begins = matches!(pending, Pending::Terminate(Termination::Cancelled))
+            && !process.cancel.is_under_way();
         if matches!(pending, Pending::Terminate(Termination::Cancelled)) {
             process.begin_cancellation();
         }
@@ -227,8 +228,7 @@ impl Interpreter {
             }
             _ => None,
         };
-        let mut pending = pending;
-        let mut floor = match pending {
+        let floor = match pending {
             Pending::Return { home, .. } => match process.live_index(home) {
                 Some(i) => i,
                 None => return self.cannot_return(heap, process, FaultCompletion::Discard),
@@ -257,25 +257,8 @@ impl Interpreter {
             },
             Pending::Terminate(_) => within.unwrap_or(0),
         };
-        // §8.3, §18.4 (ADR-003's amendments of slices WS-CX and NF1): a cleanup of a cancellation or
-        // of a scope's abortive exit is as far as a non-local return goes. One whose home lies
-        // below it is not performed — it would commit the scope —: it is turned to the frame that
-        // continues the cleanup, which `complete_unwind` ends there. Where a failure has left that
-        // cleanup, the one the failure runs is marked too and is the innermost. What it meets above
-        // — a cleanup inside the cleanup, a scope or a transaction it opened — acts first, as for
-        // every transfer: such a transaction commits. The mask is up in every such cleanup, so an
-        // unmasked process has none. A completion finds its handler only where the handler has not
-        // ended (`Process::find_handler`): in the cleanup, or beyond the scope's boundary, and
-        // then it replaces the exit and discards the scope in its place.
-        if process.cancel.mask_depth != 0
-            && matches!(pending, Pending::Return { .. })
-            && let Some(running) = process.exit_cleanup_above(floor)
-        {
-            pending = Pending::Return {
-                home: process.frame_ref(running),
-                value: self.nil,
-            };
-            floor = running;
+        if begins || within.is_some() {
+            self.cancel_bodies_above(process, floor);
         }
         let cleanup = process.next_cleanup_above(floor);
         let boundary = crate::structured::innermost_boundary(process, floor);
@@ -287,6 +270,7 @@ impl Interpreter {
         if let Some(boundary) = boundary
             && cleanup.is_none_or(|i| boundary > i)
         {
+            let mark = process.cleanup_mark(boundary, pending);
             process.drop_frames_above(boundary);
             let transfer = mt_process::ExitTransfer::Pending(pending);
             match process.frames[boundary].kind {
@@ -306,7 +290,7 @@ impl Interpreter {
                 FrameKind::Native(NativeKind::ChildBoundary { .. }) => {
                     self.begin_child_exit(process, boundary, transfer);
                 }
-                _ => self.begin_scope_exit(process, boundary, transfer),
+                _ => self.begin_scope_exit(process, boundary, transfer, mark),
             }
             return Step::Continue;
         }
@@ -328,9 +312,10 @@ impl Interpreter {
     }
 
     /// The cleanup the unwinder ran has ended, its `UnwindContinue` frame on top: the frame goes,
-    /// the mask with it, and the transfer it holds goes on. The frame of a cancellation's cleanup
-    /// stays on the stack until `unwind` drops it on its way: that is where `Process::arm_cleanup`
-    /// looks for the mark it hands on to the next cleanup (slice WS-CX), whatever ended this one.
+    /// the mask with it, and the transfer it holds goes on. The frame of a cleanup of a
+    /// cancellation, or of a failure that ends a body, stays on the stack until `unwind` drops it
+    /// on its way: that is where `Process::arm_cleanup` looks for the mark it hands on to the next
+    /// cleanup (slice WS-CX; §10.8), whatever ended this one.
     fn end_cleanup(&mut self, heap: &mut Heap, process: &mut Process) -> Step {
         let Some(frame) = process.frames.last().copied() else {
             return Step::Error(VmError::NotRunnable);
@@ -338,7 +323,10 @@ impl Interpreter {
         let FrameKind::Native(NativeKind::UnwindContinue(pending)) = frame.kind else {
             return Step::Error(VmError::Layout("a cleanup without its continuation"));
         };
-        if frame.marker != Marker::CancellationCleanup {
+        if !matches!(
+            frame.marker,
+            Marker::CancellationCleanup | Marker::FailureCleanup
+        ) {
             process.pop_frame();
             process.stack.truncate(frame.receiver_slot());
         }
@@ -468,14 +456,28 @@ impl Interpreter {
                 exception,
                 cursor,
                 begun_by,
-            } => self.step_handler_search::<M>(
-                heap,
-                process,
-                index,
-                exception,
-                cursor as usize,
-                begun_by == SearchBy::Pass,
-            ),
+                resumable,
+            } => {
+                let resumable = match resumable {
+                    Some(resumable) => resumable,
+                    None => match self.ask_resumable::<M>(heap, process, index, exception) {
+                        Ok(resumable) => resumable,
+                        Err(step) => return step,
+                    },
+                };
+                let signal = match begun_by {
+                    SearchBy::Pass => RunsFor::PassedSignal,
+                    _ => RunsFor::OwnSignal { resumable },
+                };
+                self.step_handler_search::<M>(
+                    heap,
+                    process,
+                    index,
+                    exception,
+                    cursor as usize,
+                    signal,
+                )
+            }
             NativeKind::HandlerRun { handler, .. } => {
                 let Some(value) = pop_operand(process, index) else {
                     return Step::Error(VmError::StackUnderflow);
@@ -493,7 +495,21 @@ impl Interpreter {
             } => {
                 let value = pop_operand(process, index).unwrap_or(self.nil);
                 let Some(signal) = process.signal_handled_by(handler) else {
-                    return Step::Error(VmError::Layout("a passed exception without its signal"));
+                    // The body that raised it has failed again since: its signal has ended (§10.8), and
+                    // the handler, from outside the scope, goes on. `CannotReturn`, as without the
+                    // transaction (§5.5.6). That is discarded with the `pass` in it, and its entry, where
+                    // the reconstruction is a signal (§18.5), is what the handler still runs of it.
+                    let Some(f) = process.pop_frame() else {
+                        return Step::Error(VmError::NotRunnable);
+                    };
+                    process.stack.truncate(f.receiver_slot());
+                    return self.signal_well_known(
+                        heap,
+                        process,
+                        well_known_classes::CANNOT_RETURN,
+                        "pass: no handler of the exception is running",
+                        FaultCompletion::PushValue,
+                    );
                 };
                 let pending = Pending::Resume {
                     signal: process.frame_ref(signal),
@@ -659,6 +675,71 @@ impl Interpreter {
         }
     }
 
+    /// The first step of a signal, whose search the frame `index` holds (§5.5.5): whether it can be
+    /// resumed, asked once, before a handler is asked to take it. The answer stays in the frame, and
+    /// goes on into those of the handler and of the default action. `Err` with the step that sends
+    /// `isResumable` to `exception`; its value, the next time, is a yes only as `true`.
+    fn ask_resumable<M: Mode>(
+        &mut self,
+        heap: &mut Heap,
+        process: &mut Process,
+        index: usize,
+        exception: Oop,
+    ) -> Result<bool, Step> {
+        let known = match pop_operand(process, index) {
+            Some(answer) => Some(answer == self.true_object),
+            None => self.resumability(heap, exception).map_err(Step::Error)?,
+        };
+        let Some(known) = known else {
+            let selector =
+                require(self.selectors.is_resumable, "isResumable").map_err(Step::Error)?;
+            process.stack.push(exception);
+            return Err(self.send_in::<M>(heap, process, selector, 0, None));
+        };
+        if let FrameKind::Native(NativeKind::HandlerSearch { resumable, .. }) =
+            &mut process.frames[index].kind
+        {
+            *resumable = Some(known);
+        }
+        Ok(known)
+    }
+
+    /// What `isResumable` answers for `exception` as far as the runtime can tell without a send: no for
+    /// a reconstruction, which nothing can resume (§18.3), and for a receiver without the method, and
+    /// else what a method that does nothing but answer `true` or `false` says. `None` for every other
+    /// method.
+    fn resumability(&self, heap: &Heap, exception: Oop) -> Result<Option<bool>, VmError> {
+        if self.refuses_resumption(heap, exception).is_some() {
+            return Ok(Some(false));
+        }
+        let class = self.class_of(heap, exception)?;
+        let selector = self.selectors.is_resumable;
+        let found = if selector.is_null() {
+            None
+        } else {
+            self.lookup_method(heap, class, selector)?
+        };
+        let Some(found) = found else {
+            return Ok(Some(false));
+        };
+        // Another primitive than the runtime's own answers before the body does.
+        if self.resolve_method(heap, selector, found)? != self.is_resumable_primitive() {
+            return Ok(None);
+        }
+        let code = rt_bytes(heap, rt_slot(heap, found, method::BYTECODES)?)?;
+        let instruction = |pc| Instruction::decode(code, pc).ok();
+        let Some((first, next)) = instruction(0) else {
+            return Ok(None);
+        };
+        let answered = match first {
+            Instruction::PushTrue => true,
+            Instruction::PushFalse => false,
+            _ => return Ok(None),
+        };
+        let returns = matches!(instruction(next), Some((Instruction::ReturnMethod, _)));
+        Ok(returns.then_some(answered))
+    }
+
     fn step_handler_search<M: Mode>(
         &mut self,
         heap: &mut Heap,
@@ -666,23 +747,25 @@ impl Interpreter {
         index: usize,
         exception: Oop,
         mut cursor: usize,
-        pass: bool,
+        signal: RunsFor,
     ) -> Step {
         let answer = pop_operand(process, index);
         if answer == Some(self.true_object) {
-            return self.accept_handler(heap, process, index, exception, cursor, pass);
+            return self.accept_handler(heap, process, index, exception, cursor, signal);
         }
+        let pass = signal == RunsFor::PassedSignal;
         // `outer` signals where it stands and searches below the handler that forwards. An answer plan
         // of a block between is asked first (§19.12.4); `pass` signals nothing.
         if answer.is_none()
             && !pass
-            && let Some(step) = self.ask_flattened_above(heap, process, exception, index, cursor)
+            && let Some(step) =
+                self.ask_flattened_above(heap, process, exception, index, index, cursor)
         {
             return step;
         }
         // Nobody accepts: the body runs the default action, and the signal lasts until it has
         // returned (§5.5.5; ADR-040 B).
-        let unhandled = Marker::DefaultAction { pass };
+        let unhandled = Marker::DefaultAction(signal);
         let mut pass = pass;
         // Where the search goes on: below the handler it asked last, or a plan that did not apply. The
         // walk begins at that handler each time, which is live: a plan is asked in a cleanup of an exit
@@ -706,7 +789,7 @@ impl Interpreter {
                     exception: crossed,
                     handler,
                     pass,
-                }) if crossed == exception && !process.searched_between(i, index, exception) => {
+                }) if crossed == exception && process.goes_on_with(i, index, exception) => {
                     process.live_index(handler).map(|i| (i, pass))
                 }
                 _ => None,
@@ -758,14 +841,29 @@ impl Interpreter {
             let Some((handler, passed)) = forwarded(i) else {
                 break i;
             };
-            // A reconstruction that `outer` forwards is a signal in the blocks between as well.
-            if !passed
-                && let Some(step) = self.ask_flattened_above(heap, process, exception, i, handler)
+            // The reconstruction is a signal in the blocks between as well: after `outer` in each of
+            // them, after `pass` in those in which the signal was raised that the handler forwards.
+            let raised = if passed {
+                process.signal_passed_by(process.frame_ref(handler), i)
+            } else {
+                Some(i)
+            };
+            if let Some(raised) = raised
+                && let Some(step) =
+                    self.ask_flattened_above(heap, process, exception, i, raised, handler)
             {
                 return step;
             }
             (cursor, pass, from) = (handler, passed, handler);
         };
+        // The plans of the scopes around an ending body come first (§19.12.4). On the branch TESSERA they
+        // are asked before a pause ends, as those of flattened blocks are: what one resumes goes on
+        // inside the pause.
+        if process.frames[i].marker == Marker::ScopeBoundary
+            && let Some(step) = self.ask_scopes_below(heap, process, exception, i)
+        {
+            return step;
+        }
         let ended = process.end_pauses_above(i);
         match process.frames[i].marker {
             // ADR-019 L.1 (§18.1): a `Warning` or `Notification` that `signal` signals ends its
@@ -782,9 +880,15 @@ impl Interpreter {
                 return paused_end(ended, step);
             }
             // ADR-018 E.6: an `Error` no handler inside a scope's body accepted does not
-            // reach the handlers below the scope; the scope settles and signals its failure.
+            // reach the handlers below the scope. It ends the body that it unwinds first, that of this
+            // scope or of one inside it, which a handler of this body has opened and forwards from
+            // (§10.8): that scope settles and signals its failure. The signal has the offer point first
+            // that it would have if it ended the process; an answer lets the body go on.
             Marker::ScopeBoundary => {
-                let step = self.scope_body_failure(heap, process, i, exception);
+                let step = match self.offer_point(heap, process, exception) {
+                    Ok(failed) => self.end_signal(heap, process, failed),
+                    Err(step) => step,
+                };
                 return paused_end(ended, step);
             }
             _ => {}
@@ -817,7 +921,8 @@ impl Interpreter {
     /// the unwind reaches the boundary frame, which exports, rolls back and signals the
     /// reconstruction below itself. With `forwarder`, a handler established below the boundary
     /// that forwards the exception from inside, the search goes on below that handler (§18.5).
-    /// Between the interception and the unwinding lies the scope's offer point (§19.12.7).
+    /// Between the interception and the unwinding lies the scope's offer point (§19.12.7), if the
+    /// signal that leaves was raised in the scope.
     pub(crate) fn abort_boundary_crossing(
         &mut self,
         heap: &mut Heap,
@@ -828,9 +933,22 @@ impl Interpreter {
         if let Some(step) = self.abort_intercepted(heap, process) {
             return step;
         }
-        let failed = match self.offer_point(heap, process, exception) {
-            Ok(failed) => failed,
-            Err(step) => return step,
+        // A signal that `pass` forwards from beyond the boundary has no offer point in the scope,
+        // whether or not it has left a child there first (§18.5, §19.12.4).
+        let beyond = |signal: usize| {
+            (process.frames[signal..].iter()).any(|f| f.marker == Marker::AbortBoundary)
+        };
+        let from_beyond = forwarder.as_ref().is_some_and(|by| {
+            let signal = process.signal_passed_by(by.handler, process.frames.len());
+            by.pass && signal.is_none_or(beyond)
+        });
+        let failed = if from_beyond {
+            exception.into()
+        } else {
+            match self.offer_point(heap, process, exception) {
+                Ok(failed) => failed,
+                Err(step) => return step,
+            }
         };
         let pending = match forwarder {
             Some(Forwarder { handler, pass }) => Pending::forward(handler, pass, failed),
@@ -849,14 +967,14 @@ impl Interpreter {
         index: usize,
         exception: Oop,
         handler_index: usize,
-        pass: bool,
+        signal: RunsFor,
     ) -> Step {
         let handler = process.frame_ref(handler_index);
         let run = process.frame_ref(index);
         process.frames[index].kind = FrameKind::Native(NativeKind::HandlerRun {
             exception,
             handler,
-            pass,
+            signal,
         });
         process.frames[handler_index].marker = Marker::Handler { active: true };
         process.push_handler(HandlerActivation {
@@ -1011,6 +1129,18 @@ impl Interpreter {
                 }
                 Err(f) => return crate::primitives::fault(self, heap, process, call, f),
             }
+            // §10.8, §19.12.11: what an earlier signal offered in the body of a task scope is not on offer
+            // for this one. The store is that of the context, which the exception has just admitted.
+            if self.holds_offer_of_a_body(heap, process, exception) {
+                let _ = crate::runtime::rt_set_owned_slot::<_, M::Store>(
+                    &mut M::access(&mut process.attempt),
+                    &self.authority,
+                    heap,
+                    exception,
+                    mt_core::layout::exception_object::LAPSED_OFFER,
+                    self.nil,
+                );
+            }
         }
         let cursor = process.frames.len() as u32;
         process.push_native(
@@ -1018,6 +1148,7 @@ impl Interpreter {
                 exception,
                 cursor,
                 begun_by: SearchBy::Signal,
+                resumable: None,
             },
             Marker::None,
             0,
@@ -1059,11 +1190,14 @@ impl Interpreter {
         } else {
             SearchBy::Outer
         };
+        // The signal of an `outer` takes the answer over. After a `pass` it is that of the signal below.
+        let resumable = process.signal_resumable(exception).unwrap_or(false);
         process.push_native(
             NativeKind::HandlerSearch {
                 exception,
                 cursor: handler_index as u32,
                 begun_by,
+                resumable: Some(resumable),
             },
             Marker::None,
             0,
@@ -1136,9 +1270,41 @@ impl Interpreter {
         self.send_in::<M>(heap, process, at_put, 2, None)
     }
 
+    /// A non-local return of `value` to `home`, a live home activation of this process, begins (§5.4).
+    /// A cleanup of a cancellation, of a scope's abortive exit or of a failure that ends a body is as
+    /// far as it goes (§8.3, §18.4, §10.8; ADR-003's amendments of slices WS-CX and NF1). One whose
+    /// home lies below it is not performed — it would commit the scope, or lose the failure —: it is
+    /// turned to the frame that continues the cleanup, which `complete_unwind` ends there. What it
+    /// meets above — a cleanup inside the cleanup, a scope or a transaction it opened — acts first, as
+    /// for every transfer: such a transaction commits. The mask is up in every such cleanup, so an
+    /// unmasked process has none. `Process::return_stops_at` knows the one that is performed all the
+    /// same, by a handler from outside a failing scope. A completion meets no such test: it finds its
+    /// handler only where the handler has not ended (`Process::find_handler`), in the cleanup or beyond
+    /// the scope's boundary, and then it replaces the exit and discards the scope in its place.
+    pub(crate) fn begin_return(
+        &mut self,
+        heap: &mut Heap,
+        process: &mut Process,
+        home: FrameRef,
+        value: Oop,
+    ) -> Step {
+        let stops = match process.live_index(home) {
+            Some(floor) if process.cancel.mask_depth != 0 => process.return_stops_at(floor),
+            _ => None,
+        };
+        let pending = match stops {
+            Some(running) => Pending::Return {
+                home: process.frame_ref(running),
+                value: self.nil,
+            },
+            None => Pending::Return { home, value },
+        };
+        self.unwind(heap, process, pending)
+    }
+
     /// A non-local return to `home`, a home activation that has returned or is another process's:
-    /// `CannotReturn` (§5.4) — but for one that leaves a cleanup of a cancellation or of a
-    /// transaction scope's abortive exit, which is not performed whatever its home, its validity
+    /// `CannotReturn` (§5.4) — but for one that leaves a cleanup of an exit
+    /// ([`begin_return`](Self::begin_return)), which is not performed whatever its home, its validity
     /// not examined: the cleanup ends and the exit goes on (§8.3, §18.4). It leaves the cleanup
     /// unless its home was entered while the cleanup ran, by this process.
     pub(crate) fn invalid_return(
@@ -1148,7 +1314,7 @@ impl Interpreter {
         home: Oop,
     ) -> Step {
         if process.cancel.mask_depth != 0
-            && let Some(running) = process.exit_cleanup_above(0)
+            && let Some(running) = process.return_stops_at(0)
         {
             let inside = match self.home_generation(heap, process, home) {
                 Ok(generation) => {
@@ -1593,11 +1759,50 @@ impl Interpreter {
         process: &mut Process,
         exception: Oop,
     ) -> Step {
+        // §19.12.4: the plans of the scopes that a `Warning` or a `Notification` would leave are asked
+        // here, where no handler has taken it and its default action does not go on.
+        if self.has_quiet_default(heap, exception)
+            && let Some(signal) = process.signal_of(exception)
+            && let Some(step) = self.ask_scopes_below(heap, process, exception, signal)
+        {
+            return step;
+        }
         let failed = match self.offer_point(heap, process, exception) {
             Ok(failed) => failed,
             Err(step) => return step,
         };
+        self.end_signal(heap, process, failed)
+    }
+
+    /// The signal of `failed`, whose offer point is over without an answer, ends the block that it was
+    /// about to leave (§19.12.4). On top is the frame of its search where that is the body of a task
+    /// scope: a failure of its own follows, and the process, which goes on with that, reports nothing
+    /// (§10.8). Else it is the activation of its default action, and the process ends.
+    pub(crate) fn end_signal(
+        &mut self,
+        heap: &mut Heap,
+        process: &mut Process,
+        failed: Failed,
+    ) -> Step {
+        let searching = |f: &mt_process::Frame| {
+            matches!(f.kind, FrameKind::Native(NativeKind::HandlerSearch { exception, .. })
+                if exception == failed.exception)
+        };
+        if process.frames.last().is_some_and(searching) {
+            let failure = self.begin_failure(process, failed);
+            return self.unwind(heap, process, failure);
+        }
         self.end_unhandled(heap, process, failed)
+    }
+
+    /// A failure begins to unwind: nobody has handled `failed`, and its offer point is over. That is
+    /// where the body fails that it ends, of a task scope or of the process (§10.8, §5.4), whatever the
+    /// unwinding meets first: a cleanup, the exit of an operation or the scope's own. So the children
+    /// are asked to end here, and nowhere on the way. A failure that takes the place of this one is a
+    /// signal of its own and comes here in its turn. Answers the transfer.
+    fn begin_failure(&self, process: &Process, failed: Failed) -> Pending {
+        self.cancel_failing_body(process);
+        Pending::Terminate(Termination::Unhandled(failed))
     }
 
     /// Reports the unhandled exception through the host and terminates the process after its cleanups
@@ -1621,7 +1826,7 @@ impl Interpreter {
             offer: self.scratch[mark + 1],
         };
         self.scratch.truncate(mark);
-        let pending = Pending::Terminate(Termination::Unhandled(failed));
+        let pending = self.begin_failure(process, failed);
         if std::mem::take(&mut self.yield_requested) {
             // §16.8.2: a transaction runs alone since the report. The unwinding, which may return
             // grants, begins with the process's next step.

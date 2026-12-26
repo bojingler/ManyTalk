@@ -91,7 +91,8 @@ ConformanceOfferWakeTest >> testAPostingAndAPublicationWakeAClaim [
 
 { #category : #tests }
 ConformanceOfferWakeTest >> testAnAnswerWhileTheChildIsHeldAfterItsPosting [
-	"The answer's wake is spent on the child's hold at #offerPosted, and so is that of a decline."
+	"The answer's wake is spent on the child's hold at #offerPosted, and so is that of a decline. The child is
+	held first: one that finds its answer as soon as it has posted waits for nothing and comes to no hold."
 	{ [ :offer | offer answer: #skip ] -> #skipped. [ :offer | offer decline ] -> #declined } do: [ :each |
 		| log script |
 		log := self newLog.
@@ -100,10 +101,11 @@ ConformanceOfferWakeTest >> testAnAnswerWhileTheChildIsHeldAfterItsPosting [
 		script checkpoint: #ended.
 		script order: #ended before: #offerPosted.
 		self runSchedule: script during: [
-			| future outcome |
+			| future offer outcome |
 			future := [ ConformanceOfferTest ask: 'asking' in: log ] futureSupervised.
-			each key value: future awaitOutcomeOrOffer.
+			offer := future awaitOutcomeOrOffer.
 			self waitUntil: [ self isProcessNamed: 'asking' waitingOn: #checkpoint ].
+			each key value: offer.
 			self assert: future isPending.
 			Checkpoint reach: #ended.
 			outcome := future awaitOutcome.

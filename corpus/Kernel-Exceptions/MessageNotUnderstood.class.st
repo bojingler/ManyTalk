@@ -56,7 +56,6 @@ MessageNotUnderstood >> description [
 
 { #category : #testing }
 MessageNotUnderstood >> isResumable [
-	"See Exception >> isResumable."
-	<primitive: #exceptionIsResumable>
+	"A handler may answer the message with resume:."
 	^ true
 ]

@@ -12,7 +12,8 @@ read-only Arrays of VariableDeclarations, each with its form — #constant, #var
 #once (F.1) — and its rule; classSideForms answers their { name. form } pairs in the shape of the
 metaclass's declarations record and formOf: one name's form. category is the String of the
 header (or nil), comment the leading comment or #comment. For a value class: fields (Symbols),
-equalityKey (Symbols, every field by default), constraints (field -> constraint Associations: the
+equalityKey (Symbols, or nil when the header names none: every field, the inherited ones included,
+which a header does not show), constraints (field -> constraint Associations: the
 vocabulary #number #integer #text #value #identity) and domain (the privileged domain Symbol of
 §1.8, or nil). escapeSchema is an EscapeSchemaDefinition or nil, exportProjection an
 ExportProjectionDefinition or nil, and extra keeps every header key the reader does not interpret
@@ -20,8 +21,9 @@ as key -> datum Associations (#package, #exportDescriber — whose selector expo
 answers —, ...), where a STON datum is nil, true,
 false, an Integer, a String, a Symbol, a read-only Array of data, or a dictionary as a read-only
 Array of key -> datum Associations. The structural rules of §1.7.1 the reader checks before I exist:
-distinct names, equality keys and constraints naming declared fields, no value keys on an identity
-class, no #instVars on a value class."
+distinct names, constraints naming declared fields, no value keys on an identity class, no #instVars
+on a value class. An equality key may name inherited fields, so whether its entries are fields is
+PackageManager's to say, which knows the superclass."
 Class {
 	#name : #ClassDefinition,
 	#superclass : #ValueObject,
@@ -45,7 +47,7 @@ ClassDefinition class >> extensionNamed: aSymbol [
 			category: nil
 			comment: nil
 			fields: #()
-			equalityKey: #()
+			equalityKey: nil
 			constraints: #()
 			domain: nil
 			escapeSchema: nil
@@ -69,7 +71,7 @@ ClassDefinition class >> name: aSymbol superclassName: aSuperclassName kind: aKi
 			category: aCategory
 			comment: aComment
 			fields: fieldNames asArray asReadOnlyCopy
-			equalityKey: keyNames asArray asReadOnlyCopy
+			equalityKey: (keyNames isNil ifTrue: [ nil ] ifFalse: [ keyNames asArray asReadOnlyCopy ])
 			constraints: constraintPairs asArray asReadOnlyCopy
 			domain: aDomain
 			escapeSchema: aSchemaOrNil
@@ -171,13 +173,16 @@ ClassDefinition >> comment [
 
 { #category : #accessing }
 ClassDefinition >> fields [
-	"A value class's fields, Symbols in a read-only Array."
+	"The fields a value class declares, Symbols in a read-only Array; the inherited ones are its
+	superclasses'."
 	^ fields
 ]
 
 { #category : #accessing }
 ClassDefinition >> equalityKey [
-	"A value class's equality key, Symbols in a read-only Array (every field by default)."
+	"The equality key a value class's header names, Symbols in a read-only Array, or nil when it
+	names none: the key is then every representation field in declaration order, the inherited ones
+	first (§1.7.1; PackageManager class >> equalityKeyOfDefinition:superclass:)."
 	^ equalityKey
 ]
 

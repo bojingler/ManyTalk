@@ -270,6 +270,64 @@ ConformanceSchemasTest >> testReconstructionIsFreshAndNotResumable [
 	self deny: d reconstruct == r
 ]
 
+{ #category : #fixtures }
+ConformanceSchemasTest >> resuming: anException [
+	"What a handler gets that resumes the signal of anException with 7: 7, or the name of the refusal."
+	^ [ [ anException signal ] on: anException class do: [ :e | e resume: 7 ] ]
+		on: Error
+		do: [ :e | e return: e class name asSymbol ]
+]
+
+{ #category : #tests }
+ConformanceSchemasTest >> testAReconstructionStaysOneAsLongAsItLives [
+	"§19.11.8: however many others there are or have died, and wherever a collection has moved it. Its
+	copy is a new exception and none (§28.2), and neither is one that the program has made."
+	| description kept |
+	description := FailureDescription of: (ConformanceResumableFailure new messageText: 'r'; yourself).
+	kept := Array new: 100.
+	1 to: 100 do: [ :i |
+		10 timesRepeat: [ description reconstruct ].
+		kept at: i put: description reconstruct ].
+	1 to: 4 do: [ :round |
+		kept do: [ :each |
+			self deny: each isResumable.
+			self assert: #ProtectedSemanticsError equals: (self resuming: each).
+			self assert: each copy isResumable.
+			self assert: 7 equals: (self resuming: each copy) ].
+		round to: 100 by: 3 do: [ :i | kept at: i put: description reconstruct ].
+		RuntimeDiagnostics collectGarbage ].
+	self assert: 7 equals: (self resuming: ConformanceResumableFailure new)
+]
+
+{ #category : #tests }
+ConformanceSchemasTest >> testADiscardedAttemptLeavesWhatIsKnownOfReconstructions [
+	"§18.3, §19.11.8: neither what was known before the transaction, nor what is known of its own failure.
+	A reconstruction that a transaction has made and kept is one after the commit too."
+	| description before many failure made |
+	description := FailureDescription of: (ConformanceResumableFailure new messageText: 'r'; yourself).
+	before := description reconstruct.
+	many := [ :last |
+		| made |
+		made := Array new: 200.
+		1 to: 200 do: [ :i | made at: i put: description reconstruct ].
+		self assert: #ProtectedSemanticsError equals: (self resuming: before).
+		made do: [ :each | self assert: #ProtectedSemanticsError equals: (self resuming: each) ].
+		last value: made ].
+	failure := [ Transaction atomic: [ many value: [ :all | ConformanceResumableFailure new signal ] ] ]
+		on: ConformanceResumableFailure
+		do: [ :e | e return: e ].
+	1 to: 2 do: [ :round |
+		self assert: #TransactionBoundaryError equals: (self resuming: failure).
+		self deny: failure isResumable.
+		self assert: 7 equals: (self resuming: failure copy).
+		self assert: #ProtectedSemanticsError equals: (self resuming: before).
+		self assert: #ProtectedSemanticsError equals: (self resuming: description reconstruct).
+		RuntimeDiagnostics collectGarbage ].
+	made := Transaction atomic: [ many value: [ :all | all ] ].
+	RuntimeDiagnostics collectGarbage.
+	made do: [ :each | self assert: #ProtectedSemanticsError equals: (self resuming: each) ]
+]
+
 { #category : #tests }
 ConformanceSchemasTest >> testEstablishedSchemaIsImmutableAndSurvivesRebinding [
 	<conforms: 'F-34.3-186'>

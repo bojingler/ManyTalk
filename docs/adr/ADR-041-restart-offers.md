@@ -44,13 +44,15 @@ has gone when the outside handler runs. §19.12 lets the choice cross as data, i
 ### A. The offer point
 
 One function of the interpreter, `offer_point`, runs the steps of §19.12.4: the plan, the live
-offer, the lapse. It is called at three places:
+offer, the lapse. It is called for the first three rows. The last two name plans that the search asks:
 
 | Governed block | Called | Steps |
 |---|---|---|
 | Body of a process | In `Interpreter::unhandled`, before the report to the host and before the unwinding | Plan, live offer, lapse |
+| The same, for an `Error` in the body of a task scope | Where the search meets the scope's boundary, before the unwinding and before the children are cancelled | Plan, live offer |
 | Transaction, layer, closed child | Where the search meets the abort boundary, before the in-scope unwinding | Plan, lapse |
 | Flattened `atomic:` with a plan | Where the search meets the plan's activation (section E) | Plan |
+| Body of a task scope with a plan | The same; for a `Warning` or a `Notification` in `Interpreter::unhandled`, before the first row | Plan |
 
 - **In a process body the default action has run first.** A signal reaches the offer point if it
   "would otherwise end a process body as a failure". Only the default action knows that: a
@@ -64,20 +66,40 @@ offer, the lapse. It is called at three places:
   that signal's frame lies above the block's base. A `pass` from inside of a signal raised outside
   therefore has none, and an `outer` has one (§18.5, F-34.3-400 to F-34.3-403). The base is the
   abort boundary, the plan's activation, or the bottom of the stack.
-- **The body of a task scope is no governed block.** Its error becomes a `ScopeFailure`, signalled
-  below the scope (§10.8), and that signal has the offer point of the process.
+- **An `Error` that is about to end the body of a task scope** has the offer point that it would have if
+  it ended the process (§10.8, decided on 2026-12-25). The body is no governed block of its own: the
+  plan and the channel are the process's, and offered is what the signal sees in the process. A restart
+  around the scope is among that. Choosing it leaves the scope as every transfer does, and the children
+  settle first.
+  - *Where:* the search ends at `Marker::ScopeBoundary` (ADR-018 E.6) and asks there. No default action
+    runs, before the offer or after it. An exception that is no `Error` passes the boundary and has the
+    offer point of the first row, and no second one.
+  - *When:* nothing has unwound and no child is cancelled while the offer waits. A child that fails
+    meanwhile ends the scope, not the wait. Whoever supervises is asked before a handler around the scope
+    is, for that one takes the `ScopeFailure`.
+  - *Afterwards:* the end of the wait finds the frame of the search on top, where it finds the activation
+    of the default action at the end of a process (`Interpreter::end_signal`). The body fails and nothing
+    is reported as unhandled. The `ScopeFailure` is another signal with its own offer point, and so is that
+    of every scope around, and an error of a cleanup block on the way.
+  - *The offer that lapses* stays with the failure of the body, the cause of the `ScopeFailure` (H.4).
 - An applied entry or an accepted answer makes no unhandled report. A lapse goes on as today.
 
 ### B. The offered restarts
 
-One walk computes them for every use: the plan, the description, the check of an answer.
+One walk computes them for every use: the plan, the description and through it the check of an answer.
 
 1. From the signal's frame, innermost first, over the live `Marker::Restart` frames (ADR-040 C).
 2. The first frame of each name stands for the name; later ones are dropped.
 3. Of those, the ones with a declaration whose frame lies above the block's base are offered.
 
-At most 32 are offered; the outermost are cut and the description says so. A plan sees the same
-list.
+A description lists at most 32; the outermost are cut and it says so. The limit is the description's
+alone (question 5):
+
+- **A plan finds every offered restart.** It names one without having seen a description, so where a
+  plan governs the block the walk goes on to the block's base. Without one it ends with the first
+  restart that is cut.
+- **Whoever chooses from the description chooses among those it lists**: the supervising process, whose
+  answer with another name is `InvalidAnswer`, and `planChoosing:`.
 
 > **The binding needs no state.** Between the offer point and the answer nothing unwinds. An answer
 > is stored as the number of the entry in the list, and the same walk finds the same establishment.
@@ -87,24 +109,18 @@ the cleanup block are offered (§18.4, §8.3).
 
 ### C. The standard restart
 
-`#resume` is offered when the exception is resumable and its escape schema declares a resumption
-kind. The runtime may send nothing here (§19.12.3), so it cannot ask `isResumable`. It looks the
-method up from the exact class and reads its code. The kernel's methods, and most others, do nothing
-but answer a constant (`Exception`, `ZeroDivide`, `MessageNotUnderstood`: true; `Error`: false). Those
-that answer true name the primitive `exceptionIsResumable`, which answers false for a reconstruction
-(ADR-040 G) and else leaves the answer to the constant, so the runtime reads such a method as one without
-a primitive. A method with any other primitive counts as one that computes its answer:
+`#resume` is offered when the signal can be resumed and the escape schema of the exception's class
+declares a resumption kind. The runtime may send nothing here (§19.12.3), and need not: the class has
+answered `isResumable` as the signal began, and the frame of the signal has the answer (ADR-040 B).
 
-| The method `isResumable` of the exact class | `#resume` |
+| The signal | `#resume` |
 |---|---|
-| Answers the constant `true` | Offered with a resumption kind; else hidden (F-34.3-695) |
-| Answers the constant `false` | There is none; an application's `#resume` is a restart like others |
-| Computes its answer | Not offered, and an application's `#resume` is hidden (question 3) |
-| Any, for a reconstruction | There is none |
+| Can be resumed | Offered with a resumption kind; else hidden (F-34.3-695) |
+| Cannot | There is none; an application's `#resume` is a restart like others |
+| Is that of a reconstruction | There is none |
 
 The class comment of `Exception` says how a class gets `#resume` offered: a resumption kind in its
-schema, and an `isResumable` that answers a constant. An answer to `#resume` is `resume: value`
-(ADR-040 B).
+schema, and an `isResumable` that answers true. An answer to `#resume` is `resume: value` (ADR-040 B).
 
 ### D. Declarations
 
@@ -203,8 +219,38 @@ process's default allocation domain.
 - **Forwarding from inside** (ADR-040 F.6) skips the handlers between the forwarding handler and the
   boundary, but no plan. `outer` signals where it stands and searches below the handler, so the
   search first asks the plans of the flattened blocks between, up to the first abort boundary; the
-  same holds for the reconstruction that goes on below that handler after a crossing. `pass`
-  signals nothing in those blocks, and their plans are not asked (§19.12.4).
+  same holds for the reconstruction that goes on below that handler after a crossing.
+- **After `pass` the place of the signal that it forwards decides** (§18.5, §19.12.4): the plan of a
+  block is asked for a signal raised in that block, and `pass` raises none. Out of a child it leaves a
+  reconstruction, whose signal point is the entry of the child. For it the plan of a block around the
+  child is asked if the exception was signalled in that block, with the restarts visible at that point,
+  and not if the handler has entered the block. A closed child that the handler has entered has no offer
+  point after `pass` either: it asks no plan, and the failure carries no offer, whether `pass` left it
+  straight or out of a child in it. It has one for a signal that was raised in it all the same: the
+  handler signals a `Warning` again there, nobody in the child takes it, and its default action sends
+  `pass`. `Process::signal_passed_by` finds the frame of the signal in both places. Where the exception
+  is itself the reconstruction of one that another handler passed out of a transaction, it is the signal
+  forwarded there: two handlers that pass raise as little as one.
+- **The body of a task scope** (`TaskScope run:answering:`, decided on 2026-12-25). `governed:by:` wraps the
+  block, as that of `Transaction` does, so there is no new frame and no new marker. Its place tells the
+  plan of such a body: two activations above `Marker::ScopeBoundary` (`governs_scope_body`). The search
+  asks it like that of a flattened block, on its way out of the body. Two rules differ:
+  - *A `Warning` or a `Notification`* passes the plan. A handler outside the scope may take it, and its
+    default action may go on. Where that would end the process, `unhandled` asks the plans of all scopes
+    around the signal, from the inside outwards, and then goes to the process's offer point
+    (`ask_scopes_below`).
+  - *An `Error`* ends its search at the innermost scope. The plans of the scopes around that one are asked
+    there by the same function, before the process's own plan and its channel. Each chooses among the
+    restarts above its activation, those of the inner bodies included. For any other exception the search
+    goes on, so a handler between two scopes comes before the plan of the outer one.
+  - *In a cleanup block of the failing body* the plan is found although the exit has begun, as in a
+    transaction, and only the restarts of the cleanup block are live. The exit goes on after the block.
+  - *A child* has a stack of its own and does not see the plan. The failure that `join` signals is a signal
+    of the body.
+- **What is not covered:** a signal raised in a child, by that second `signal`, ends with the child. The
+  plan of a further block around the child, which the handler has entered as well, is then not asked for
+  the reconstruction, although the signal was raised in that block too. It would take a record in
+  `NativeKind::Forwarded`.
 
 | Operation | Becomes |
 |---|---|
@@ -396,7 +442,8 @@ what the failure carries, costs little.
   description is made again for another recipient (ADR-020's amendment), so is its offer, with a new
   identity.
 - An exception that crosses a further boundary gets the offer made there or none. Its earlier one is
-  not copied (§19.12.11).
+  not copied (§19.12.11). It survives where that exception is the cause of another: the description of a
+  cause holds the lapsed offer that the exception has (§19.11.9; `encode_cause`).
 - **A copy keeps the offer.** §28.2 asks a copy for "the same fields", and `lapsedOffer` is one. It
   describes, so nothing is duplicated that acts.
 - **Omission is explicit** (§27.6.4). If the rows, the summary or the description cannot be made,
@@ -408,6 +455,29 @@ what the failure carries, costs little.
 - **The names of a discarded transaction.** `invokeRestart:` through a failure signals
   `TransactionBoundaryError` for a name that its lapsed offer lists and that no restart of the
   receiver has (§18.5). At a process boundary the text gives no such rule: `RestartSelectionError`.
+
+**H.4 The failure of a scope's body keeps its offer** (§10.8, decided on 2026-12-25). It crosses no
+boundary: the `ScopeFailure` holds the exception itself as its cause, in the same process. So the
+exception's own slot `lapsedOffer` gets the offer, when the scope's exit is over and before the
+`ScopeFailure` is made (`Interpreter::keep_lapsed_offer`). The `ScopeFailure` has none through this. A
+handler outside the scope can make a plan of `failure cause lapsedOffer` and run the work again, in a new
+process or by `TaskScope run:answering:`.
+
+- *Described then.* A declined or abandoned offer has its description. The record of one that nobody was
+  asked about is described at the exit, `#unanswered`, by the encoder. That costs the description of the
+  failure, for an error with restarts on offer, and nothing without. A shortage leaves the mark of an
+  omitted offer.
+- *An earlier offer gives way.* An exception that has left a transaction in the body brings that offer.
+  It gets the one made at the end of the body, or none, as its description does at the end of a process.
+- *A new signal clears it.* The exception can be taken out of the `ScopeFailure` and signalled again, and
+  then the slot would show what an earlier signal had on offer. `begin_signal` clears it, by a store that an
+  abort takes back. It leaves alone what a boundary has put into an exception that it made. The two are told
+  apart by the description, which names this process and no abort boundary
+  (`Interpreter::holds_offer_of_a_body`). The older `ScopeFailure` then shows the new offer in its cause, or
+  none, because the two share the exception.
+- *No store into shared storage*, or where the process may not write the exception any more: the offer is
+  lost there.
+- The failure of the scope's own `join` leaves the body as the `ScopeFailure` that it is, and gets nothing.
 
 ### I. Offer channels
 
@@ -429,8 +499,8 @@ for all its supervised children; an independent future or task has its own.
 
 **I.2 Posting** (§19.12.8):
 
-1. At a process body with an open channel, a restart on offer, and no cancellation under way or
-   deferred in a cleanup block (§8.4). Else the step is left out.
+1. At a process body, or that of a task scope in it, with an open channel, a restart on offer, and no
+   cancellation under way or deferred in a cleanup block (§8.4). Else the step is left out.
 2. Level 0 settles what is speculative.
 3. The description is built and a record reserved. A failure of either is a lapse with the omission
    marked. The fault operation `#offerPost` (`BeforeCompoundAcceptance`, `Reporting`) stands before
@@ -630,6 +700,19 @@ The cancellation is recorded as that of an owner who cancels a scope (`CancelSou
 the operation contains. An error that leaves the handler is one of these transfers and no failure of
 the operation: its own handlers were asked before anything unwound.
 
+The exit frame requests it once the handler's cleanups have run, since a cleanup of a return or a `retry` can
+still choose another way. Two exits are certain and request it where they begin (0.10.0; ADR-018 E.6): the
+invoker's own cancellation, accepted in the handler (§8.6; `Interpreter::cancel_bodies_above`), and a failure
+that nobody handles, on its way to the end of the body or the process around
+(`Interpreter::cancel_failing_body`). Until then a cleanup of the handler that waited for another invocation
+waited for ever. Both ask for everything that they leave, the operations around this one and the children of
+the scope: the cleanup of an invocation here may wait for one of those, and the exit waits for the invocation.
+
+Neither of the two is undone by the exit: a failure of another invocation takes the place of what was leaving
+and is found by no handler of the body, which has failed or been cancelled (ADR-003's amendment on the end of
+a body, "An operation on the way"). A handler there would otherwise go on in a body whose children had been
+cancelled, and an operation around it would answer without the results of the invocations it had asked to end.
+
 **J.4 As data.** `awaitOutcomeOrOffer` of a supervised future or task waits in the same way and
 answers the live offer or the `Outcome`. It signals neither.
 
@@ -824,8 +907,9 @@ close a channel, which R7 calls under the endpoint's lock. Neither takes another
 
 ## Questions on the text, and how they were settled
 
-The readings below are what is built. The third follows from the text. The others go to the
-administrator as proposed wording, and the text stays as it is until they decide.
+The readings below are what is built. The administrator approved wording for them on 2026-12-25, and the
+text says it now; for the third they decided otherwise: the
+answer is to be recorded when the exception is signalled.
 
 1. **§19.12.10, a pending offer when the scope's body fails.** The section says both that a failure
    of the owning scope's body cancels a waiting child "and withdraws its offer", and that the
@@ -839,18 +923,18 @@ administrator as proposed wording, and the text stays as it is until they decide
    behavior runs" (§19.12.10, after a decline) then means the report and the termination, and the
    default action does not run twice.
 3. **§19.12.2 and §19.12.3, `#resume` for a class whose `isResumable` computes its answer.**
-   Building an offer runs no application code, so the runtime cannot ask. *Settled:* the offer does
-   not list `#resume`, and an application's `#resume` is hidden. "An offer lists a name only when
-   invocation by that name at the signal point would reach" the restart (§19.12.3). Listing the name
-   on a guess could break that sentence; leaving it out cannot. A class that wants the offer answers
-   a constant.
+   Building an offer runs no application code, so the runtime cannot ask. Settled at first by leaving
+   `#resume` out. *The administrator's decision of 2026-12-25:* the class is asked once, as the signal
+   begins, and the answer is recorded with the signal (ADR-040 B). The offer reads it, and lists `#resume`
+   for such a class as for any other.
 4. **§19.12.6, a `Warning` or `Notification` that leaves a flattened block governed by a plan.** Its
    handler search goes on in the enclosing transaction, which §19.12.4 calls an offer point; the
    same section says that one whose default action continues reaches none. *Settled:* the second:
    the plan is not asked, as at an abort boundary (§18.1). One that `pass` or `outer` forwards is asked
    in both places; one that a handler signals again with `signal` in neither.
-5. **§19.12.3, more restarts than the limit.** *Settled:* what the description does not
-   list is not on offer, for a plan either. The limit is 32, innermost first, and the cut is marked.
+5. **§19.12.3, more restarts than the limit.** *Settled* by the administrator on 2026-12-25: the limit
+   shortens the description alone. It lists the 32 innermost and marks the cut; a plan still finds a
+   restart that was cut. Until then a plan saw the shortened list.
 6. **§19.12.12, the error of a supervised transfer producer with a foreign receiver.** The text
    names none. *Settled:* `InvalidArgument`.
 7. **§19.12.11, answering a description of an offer that is still pending**, taken from a live

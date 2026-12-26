@@ -680,3 +680,81 @@ testNoClassDefinesAProtectedSelector`; `mt-interp`'s `tests/interp.rs`
 `tests/jit.rs`' differential and `tests/level0.rs`
 (`a_negated_equality_is_decided_once_whatever_becomes_of_its_attempt`); `mt-compiler`'s
 `tests/policy.rs`.
+
+## Amendment (value classes that inherit representation fields, 2026-12-25)
+
+§1.7.1 gives a value class "a finite, ordered list of representation fields" and a default equality
+key that "contains every representation field in declaration order". A concrete value class may stand
+under another, or under an abstract one that declares fields. Its representation fields are then the
+inherited ones, the root's first, and its own after them: the layout of its instances. The header
+shows the class's own fields. What follows from that was decided nowhere, and the paths disagreed. The
+Tonel reader took the header's fields for all of them, so an image built from files, and a class saved
+in the browser, had a default key without the inherited fields; `Behavior primDefine:` without a key
+took every field.
+
+**The rules.**
+
+- **The default key** is every representation field, the inherited ones first, on every path. A
+  subclass of a class with a narrower key does not inherit that key: its descriptor is its own
+  (§1.7.2), and the default is every field.
+- **An explicit `#equalityKey`** may name any representation field, in any order, and leave any out. An
+  entry that names no field, own or inherited, is refused, a repeated one too.
+- **`#constraints`** names the class's own fields. An inherited field keeps the constraint that the
+  header declaring it gives it, an abstract class's header too. The specification says neither; a
+  field that is a number in the methods of its class is one in the inherited methods as well. A
+  constraint outside the vocabulary is refused where it stands (§1.9.2).
+- **A header rendered from the image** has the class's own `#fields` and their `#constraints`.
+  `#equalityKey` stands only where the key is not the default, `[ ]` for a key without fields. Written
+  out, a default would no longer be one: a field that the class gains by an edit of the header, or a
+  superclass gains in its file, would be missing from the key without a word. Files that write the
+  default out read as they did; an export or a write under `--sources-dir` leaves the line away.
+
+**Who checks what.** Neither reader sees the superclass. Both keep whether a key was given
+(`ClassDef::equality_key` an `Option`, `ClassDefinition >> equalityKey` or `nil`), refuse a repeated
+entry, and refuse an unknown one only in a class without a superclass. The rest is decided where the
+chain is known:
+
+| Path | The default key and the constraints | An entry that names no field, an unknown constraint |
+|---|---|---|
+| an image or a project built from files | `mt_boot::plan`, from the instance layout and the headers of the chain | `BootErrorKind::Value`, at the header's line and column |
+| a class defined in a running image | `mt_boot::live::define_class`, the constraints from the nearest superclass that records any | the same texts, `InvalidDeclaration`; a constraint of an inherited field, which the readers refuse, too |
+| the browser, MCP, `--sources-dir`, a load from disk | `PackageManager`, which leaves the key out of `classDefine`'s argument when the header has none | the same texts (`valueProblemsOf:superclass:`): a refusal, and `#refused` deciding `#equalityKey` or `#constraints` from the classifier |
+
+**The classifier** compares a header's own fields and constraints with the class's own, and the key
+that the definition gives, the default filled in, with the descriptor's. A default written out is
+therefore no change. A field added to a header without `#equalityKey` changes `#fields` and
+`#equalityKey`. Under a superclass that no class is bound to, the superclass alone is refused: no
+field of it is known.
+
+**Abstract value classes.** In a file one may declare `#fields`; at run time none may (ADR-021 C.3).
+The manager passes the fields on, so that the definition is refused rather than made without them, and
+the classifier answers that no new version is possible for a header that declares some.
+
+An abstract class has no descriptor, and `valueDescriptor` answers `nil`, which tells it from a
+concrete one. Its constraints matter to the classes under it, and a header rendered without them would
+delete them from its file. So the image has them: `class_object::DESCRIPTOR` of an abstract value class
+with a constrained field, its own or inherited, holds a read-only Array parallel to the instance
+layout, the constraint Symbol of each field or `nil`, which is what a `ValueDescriptor` has under
+`constraints`. For every other abstract value class the slot is `nil` as before, the kernel's among
+them. The slot holds an exception class's escape schema already (ADR-005), and every reader of it but
+one asked for the class of what it finds; `valueDescriptor` now asks for the kind of the class. `Behavior
+class >> fieldConstraintsOf:` (the primitive `behaviorFieldConstraintsOf`) reads the constraints of
+abstract and concrete classes alike; the header, the classifier and `define_class` go by them.
+Neither the runtime layout nor the image format gets a new number: both are new since 0.9.3. *Rejected:* a
+descriptor for abstract classes, since the kernel's tools and applications tell an abstract class by its
+absence.
+
+An `#equalityKey` in an abstract class's header is checked and has no effect, for a key is not
+inherited. The image does not keep it.
+
+No class of the kernel inherits a field, so every descriptor of the kernel is what it was.
+
+Tests: `ValueEqualityTest`, with the fixtures `ConformanceQuantity`, `ConformanceBareQuantity`,
+`ConformanceCount` and `ConformanceNotedCount`, which `CorpusParseTest` and `ClassDefinitionTest`'s
+own-header tests meet too; `ClassDefinitionTest >> testAValueClassInheritsRepresentationFields`,
+`testTheHeaderOfAValueClassThatInheritsFieldsReadsBack`,
+`testAnEqualityKeyEntryThatNamesNoFieldIsRefused`, `testAConstraintThatAHeaderCannotGiveIsRefused`,
+`testAnAbstractValueClassWithFieldsComesFromAFileAlone` and
+`testTheConstraintsOfAnAbstractValueClassAreKept`; `ToolSessionTest >>
+testDescribesAValueClassThatInheritsFields`; `ClassDefinitionReaderTest >>
+testAnEqualityKeyMayNameInheritedFields`; `mt-boot`'s `plan.rs`; `manytalk`'s `tests/export.rs`.

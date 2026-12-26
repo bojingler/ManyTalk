@@ -5533,7 +5533,7 @@ merged). What landed, and where:
   C.8's sentence (`classSideStateText`) for a `BoundaryViolation`; the unbound class stays in the
   class table, never listed. *A new version* (`applyNewVersion:definition:`): the class bound to the
   header's name (`notFound` otherwise), classified against the header with the save's package and
-  comment; `newVersionPossible` false is refused before effect (`newVersionRefusalFor:of:`: the
+  comment; `newVersionPossible` false is refused before effect (`newVersionRefusalFor:definition:of:`: the
   classifier's refusal, or the subclasses — named as the properties —, the kernel or the missing
   sources, the classification attached); every method of the old class and metaclass from its
   `sourceCode` (`sourcesOf:`, the generated `initializeDeclaredBindings` left out), those the save's

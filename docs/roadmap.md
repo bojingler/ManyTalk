@@ -50,6 +50,11 @@ hashed (image format 2, ADR-038, ADR-039), and a heap that runs low says so befo
   leaves (§18.5); a `^` out of a cleanup saves neither a failing transaction nor a cancelled process
   (§8.3, §18.4), and `signal` in a handler forwards nothing (§18.1, D229).
 - **The owner cancels its task scope and goes on** (§10.5).
+- **How a process and a task scope fail** (§§5.4, 8.4, 10.8; D234 to D239): nothing in a cleanup brings
+  them back, a failing body cancels its scope and not the owner, and a handler outside the scope decides
+  how the owner goes on. An error in the body is asked about before the body fails.
+- **Whether an exception can be resumed** is asked once, at its signal (§5.5.5, D232).
+- **Value classes that inherit fields** compare by them (§1.7.1; ADR-004), and inherited constraints hold.
 - **Array literals are values** (§1.11; [ADR-042](adr/ADR-042-array-literals-are-values.md)), an
   identity object never equals a value (§1.7.4), and limits count what a value is (§1.4).
 - **Isolation and progress:** no transaction holds a refused access beside the same access made
@@ -58,7 +63,7 @@ hashed (image format 2, ADR-038, ADR-039), and a heap that runs low says so befo
   (§§4.9, 4.12 to 4.21).
 
 Main has runtime layout 14 and image format 3, so images are rebuilt; the bytecode format stays 2. Of
-the matrix's 945 rows 706 have tests, 11 are withdrawn, 118 wait as known deviations (stage 10) and 110
+the matrix's 959 rows 720 have tests, 11 are withdrawn, 118 wait as known deviations (stage 10) and 110
 belong to optional facilities that are left out (stage 9). No row planned for 0.10.0 is open. Nothing
 of it has been timed yet (D211).
 
@@ -107,18 +112,8 @@ The [README](../README.md) gives the status in short, a line per release.
 
 Each round starts on the administrator's word. Since D167 the JIT's slices run in D164's order.
 
-**0.10.0**, the changes to the Foundation (D221), which are on main but for a second, smaller delivery
-from the administrator's answers of 2026-12-25 on the wording:
-- an answer plan finds every offered restart, also those that the description leaves out (§19.12.3);
-- a plan is asked after `pass` where the exception was signalled in its block, and only there (§18.5,
-  §19.12.4);
-- a class that overrides `signal` and forwards there meets the same handlers with and without a
-  transaction (§18.5);
-- `isResumable` is asked once, at the signal, and recorded with it (§5.5.5, §19.12.2);
-- the handlers and restarts from before the failure that ends a process end with it (§8.5);
-- the sentences of the text that go with them.
-
-Then the next full §34.4 baseline (D207), about 5½ hours of a quiet machine, and both release gates.
+**0.10.0**, the changes to the Foundation (D221), which main now holds whole (D230 to D240): the version's
+cut, the next full §34.4 baseline (D207), about 5½ hours of a quiet machine, and both release gates.
 
 **0.11** takes up what 0.10.0 leaves:
 - `TransactionFailure` for an exception that left a transaction and that nobody handles (D228);
@@ -127,7 +122,8 @@ Then the next full §34.4 baseline (D207), about 5½ hours of a quiet machine, a
 - a faster multiplication of large Integers, quadratic today, which also shortens the time in which one
   product holds its worker;
 - for the readings: nested blocks whose answer plans do not apply walk the frames again for each plan,
-  and each offer walks again from the signal, so N nested blocks cost about N²/2 frames.
+  and each offer walks again from the signal, so N nested blocks cost about N²/2 frames; and every
+  signal looks up `isResumable` and takes the locks of two tables (D232).
 
 **After 0.10.0** (D211), the readings and the optimizations that wait:
 - **A timed night on the administrator's Windows machine**: ADR-039 H's rows, a park and a wake, a

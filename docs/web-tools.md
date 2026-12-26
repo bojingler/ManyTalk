@@ -2302,7 +2302,8 @@ for a package the registry holds without a class.
 instanceVariableNames, classVariableNames, classInstanceVariableNames, definition, retired, version
 }` (`identityHash` for a retired class) plus `fields`, `equalityKey`, `constraints` (field →
 constraint, declared ones only) and `domain` (`numeric`, `text`, …, or `nominal`) for a value class
-with a descriptor, and `escapeSchema` `{ tag, delivery, version, fields, omissions, causalLimit, resumption, summary }`
+with a descriptor — of every representation field, the inherited ones first; `instanceVariableNames`
+has those the class declares —, and `escapeSchema` `{ tag, delivery, version, fields, omissions, causalLimit, resumption, summary }`
 for an exception class with one.
 
 `definition` is the Tonel class header as `code.export` renders it from the image — since slice
@@ -2310,7 +2311,9 @@ WS-E8.4 with `#type` as `Behavior >> instanceShape` answers it (`#variableByte`,
 `#weak`, `#ephemeron` since slice WS-W2.2, `#immediate`, `#compiledMethod`; ADR-023 B.2, D.1); the
 runtime records neither a `#variable` pointer class apart from a `#normal` one nor an
 `#exportDescriber`, which therefore appear only in an export under `--sources-dir`, taken from the
-class's file (below).
+class's file (below). Of a value class it has the `#fields` and `#constraints` that the class
+declares, without the inherited ones, and `#equalityKey` only when the key is not every field (§1.7.1;
+ADR-004's amendment of 2026-12-25).
 
 `code.protocols { class, side, identityHash? }` (`side` is `instance` or `class`) answers `[{ name,
 selectors }]` sorted with sorted selectors.
@@ -2911,8 +2914,8 @@ The answer is `{ kind, properties, newVersionPossible, subclasses, text }`:
   `fields`, `equalityKey`, `constraints`, `domain`, `escapeSchema`, `exportProjection`,
   `classVariables`, `classInstanceVariables`, `package`, `category`, `comment`, in that order);
 - `newVersionPossible` whether the new-version workflow may apply the header — not refused, no class
-  of `Kernel-*`, `System` or `SUnit`, no subclass bound to its name (D37 question 12), every
-  method's source in the image;
+  of `Kernel-*`, `System` or `SUnit`, no subclass bound to its name (D37 question 12), no abstract
+  value class with fields (ADR-021 C.3), every method's source in the image;
 - `subclasses` the subclasses that prevent one, sorted, and `text` the classifier's sentence.
 
 Its refusals: `compileFailed { line, column, text }` for a header that does not read (the header's

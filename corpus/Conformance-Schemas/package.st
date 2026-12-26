@@ -39,7 +39,7 @@ failure tells of the restarts that were on offer, and what the summary in it lea
 §19.12.11; ADR-041 H; F-34.3-641, F-34.3-650, F-34.3-690, F-34.3-695, F-34.3-696, F-34.3-698 to
 F-34.3-700, F-34.3-702, F-34.3-703, F-34.3-705 to F-34.3-707), and ConformanceFallbackOfferTest, that an
 offer whose summary has no field is answered like any other (F-34.3-701), with the fixtures
-ConformanceOfferedFailure, ConformanceOfferedCondition, ConformanceComputedCondition and
-ConformanceProjectedValue, and of the kernel's resumable exceptions ConformanceOfferedWarning, ConformanceOfferedNotification,
+ConformanceOfferedFailure, ConformanceOfferedCondition, ConformanceComputedCondition,
+ConformanceComputedLocalCondition and ConformanceProjectedValue, and of the kernel's resumable exceptions ConformanceOfferedWarning, ConformanceOfferedNotification,
 ConformanceOfferedZeroDivide and ConformanceOfferedNotUnderstood."
 Package { #name : #'Conformance-Schemas', #requires : [ #SUnit, #'Kernel-Shared', #'Kernel-Concurrency', #'Kernel-Ownership', #'Kernel-Transfer', #'Kernel-Structured', #'Kernel-Transactions', #'Kernel-Actors', #'Conformance-Values' ] }

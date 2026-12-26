@@ -21,16 +21,17 @@ refused them), #instVars, #classVars and
 one declaration of slice WS-B7.1's grammar, `[ form ] name [ ':=' rule ]` — 'Count', 'var Armed',
 'local Cache := [ Dictionary new ]', 'dynamic Current := nil', 'once Default := [ self new ]' —,
 read as a VariableDeclaration by declarationsIn: with tonel.rs's refusals, messages and positions
-inside the entry, slice WS-B6.3), #fields, #equalityKey (every field by default), #constraints,
-#domain (value classes), #escapeSchema (an EscapeSchemaDefinition), #exportProjection (an
-ExportProjectionDefinition) and #comment; every other key is kept as data in extra — among them
-#exportDescriber (ADR-016 §4, A.2), which must be a name and is answered by ClassDefinition >>
-exportDescriber. The structural
-rules of §1.7.1 are checked here as the Rust reader checks them — distinct names, keys and
-constraints naming declared fields, identity classes without value keys, value classes without
-#instVars or a reference shape —; every error is a ParseError with the Rust reader's message and
-the line and column of the header dictionary (or of the malformed text). The declaration primitives
-(classDefine, C.3) validate the semantics afterwards.
+inside the entry, slice WS-B6.3), #fields, #equalityKey (nil when left out, for every field, the
+inherited ones too), #constraints, #domain (value classes), #escapeSchema (an
+EscapeSchemaDefinition), #exportProjection (an ExportProjectionDefinition) and #comment; every other
+key is kept as data in extra — among them #exportDescriber (ADR-016 §4, A.2), which must be a name
+and is answered by ClassDefinition >> exportDescriber. The structural rules of §1.7.1 are checked
+here as the Rust reader checks them — distinct names, constraints naming declared fields, identity
+classes without value keys, value classes without #instVars or a reference shape —, but for a key's
+entry that is no declared field: it may name an inherited one, so it is refused here in a class
+without a superclass alone, and else by PackageManager; every error is a ParseError with the Rust
+reader's message and the line and column of the header dictionary (or of the malformed text). The
+declaration primitives (classDefine, C.3) validate the semantics afterwards.
 
 A read is a pure computation over the text (ADR-009 P8); I hold the bytes of one read and nothing
 else."
@@ -860,7 +861,7 @@ ClassDefinitionReader >> classDefinitionFrom: pairs comment: leadingComment [
 	domain := self pairs: pairs optionalName: #domain.
 	equalityKey := (self pairs: pairs has: #equalityKey)
 		ifTrue: [ self pairs: pairs nameList: #equalityKey ]
-		ifFalse: [ fields ].
+		ifFalse: [ nil ].
 	kind == #identity
 		ifTrue: [
 			#(#fields #equalityKey #constraints #domain) do: [ :each |
@@ -876,9 +877,13 @@ ClassDefinitionReader >> classDefinitionFrom: pairs comment: leadingComment [
 			(type == #weak or: [ type == #ephemeron or: [ type == #compiledMethod ] ]) ifTrue: [
 				^ self headerError: 'a value class cannot have the #type ' , (self pairs: pairs optionalName: #type) asString ].
 			self checkDistinct: fields in: #fields.
-			self checkDistinct: equalityKey in: #equalityKey.
-			equalityKey do: [ :each |
-				(fields includes: each) ifFalse: [ ^ self headerError: '#equalityKey entry #' , each asString , ' is not a declared field' ] ].
+			equalityKey isNil ifFalse: [
+				self checkDistinct: equalityKey in: #equalityKey.
+				"An entry may name an inherited field (§1.7.1), which this header does not show; a root
+				inherits nothing."
+				superclassName isNil ifTrue: [
+					equalityKey do: [ :each |
+						(fields includes: each) ifFalse: [ ^ self headerError: '#equalityKey entry #' , each asString , ' is not a declared field' ] ] ] ].
 			constraints do: [ :each |
 				(fields includes: each key) ifFalse: [ ^ self headerError: '#constraints entry #' , each key asString , ' is not a declared field' ] ] ].
 	self checkDistinct: (classVariables collect: [ :each | each name ]) in: #classVars.

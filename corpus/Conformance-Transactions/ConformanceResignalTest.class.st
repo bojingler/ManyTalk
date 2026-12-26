@@ -187,6 +187,31 @@ ConformanceResignalTest >> testWhatWasForwardedOutOfAChild [
 ]
 
 { #category : #tests }
+ConformanceResignalTest >> testAnExceptionWhoseOwnSignalForwardsItLeavesATransaction [
+	"§18.5: 'None that it established around the transaction', also if the class handles its own signal and
+	hands it on: with the transaction or the child the same handlers are asked as without."
+	#(#pass #outer) do: [ :own |
+		#(#pass #outer) do: [ :how |
+			#(#none #transaction #child) do: [ :way | | handled |
+				handled := [
+					[ [ ConformanceGuardedSignal signal: own ]
+						on: ConformanceGuardedSignal
+						do: [ :e | | leave |
+							leave := [ self forward: e with: how ].
+							[ way == #none ifTrue: leave ifFalse: [
+								way == #child
+									ifTrue: [ Transaction atomicNested: leave ]
+									ifFalse: [ Transaction atomic: leave ] ] ]
+										on: ConformanceGuardedSignal
+										do: [ :between | between return: #between ] ] ]
+											on: ConformanceGuardedSignal
+											do: [ :e | e return: #outside ] ].
+				self
+					assert: #outside
+					equals: (way == #child ifTrue: [ Transaction atomic: handled ] ifFalse: [ handled value ]) ] ] ]
+]
+
+{ #category : #tests }
 ConformanceResignalTest >> testWhomASignalAgainAsksAfterAForwarding [
 	"§5.5.5: 'Its handler search begins there'. A handler leaves a child with pass or outer, under a handler
 	that it has established around the child. That one is not asked, for it does not enclose the forwarding

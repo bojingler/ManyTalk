@@ -59,6 +59,11 @@ ConformanceStructuredActor >> lendUntilClosed: aFlag releasing: aRelease [
 ]
 
 { #category : #turns }
+ConformanceStructuredActor >> waitInACleanupUntilClosed: aFlag [
+	ConformanceScopeTest waitInACleanup: #wait log: log started: aFlag
+]
+
+{ #category : #turns }
 ConformanceStructuredActor >> collectAnswering: aBoard [
 	"A supervised transfer collection of the turn, which answers its one offer with 20 (§11.9.8). Answers
 	what the roots hold; the actor keeps them."

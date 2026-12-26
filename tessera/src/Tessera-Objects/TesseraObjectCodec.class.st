@@ -24,12 +24,80 @@ TesseraObjectCodec class >> on: aTable classes: someClasses [
 
 { #category : #applying }
 TesseraObjectCodec >> applyAll: someVersions [
-	"Install versions in the table: every object made or found first, with the immutable flag a version carries (§1.1.3, R3's flags bit 0), then every field filled."
+	"Install versions in the table: every object made or found first, with the immutable flag a version carries (§1.1.3, R3's flags bit 0), then every field filled (fillAll:into:)."
 	someVersions do: [ :version |
 		self objectFor: version.
 		(TesseraObjectVersions isImmutable: version) ifTrue: [ table markImmutable: (TesseraObjectVersions oidOf: version) ] ].
-	someVersions do: [ :version | self fill: (table objectAt: (TesseraObjectVersions oidOf: version)) from: version ].
+	self fillAll: someVersions into: [ :version | table objectAt: (TesseraObjectVersions oidOf: version) ].
 	^ someVersions size
+]
+
+{ #category : #applying }
+TesseraObjectCodec >> fillAll: someVersions into: aBlock [
+	"Fill the object that aBlock answers for each version, all of them made before. A Set or a Dictionary places what it holds by its hash and its equality, which an Array, an OrderedCollection, a Dictionary and a resident that defines them take from what they hold: one that places an object is filled last, with all others of its kind (TesseraHashedFill). Whatever versions a turn committed can be installed, and nothing is lost by it."
+	| placing fill |
+	placing := OrderedCollection new.
+	someVersions do: [ :version | | object |
+		object := aBlock value: version.
+		((self isHashed: object) and: [ self placesObjects: object from: (TesseraObjectVersions indexedOf: version) ])
+			ifTrue: [ placing add: { object. version } ]
+			ifFalse: [ self fill: object from: version ] ].
+	placing isEmpty ifTrue: [ ^ self ].
+	fill := TesseraHashedFill on: self.
+	self keepsFailingKeys ifTrue: [ fill keepFailingKeys ].
+	placing do: [ :each | | slots |
+		slots := self slotsOf: each first from: (TesseraObjectVersions indexedOf: (each at: 2)).
+		fill add: each first slots: slots keys: (self keysOf: slots in: each first) ].
+	fill fill
+]
+
+{ #category : #applying }
+TesseraObjectCodec >> placesObjects: aCollection from: someStructures [
+	"Whether a key that aCollection, a Set or a Dictionary, places is an object: a stored reference, [6, oid]. A value has a hash of its own."
+	1 to: someStructures size by: ((self is: aCollection kindOf: Dictionary) ifTrue: [ 2 ] ifFalse: [ 1 ]) do: [ :i | | each |
+		each := someStructures at: i.
+		(each isArray and: [ each notEmpty and: [ each first = 6 ] ]) ifTrue: [ ^ true ] ].
+	^ false
+]
+
+{ #category : #applying }
+TesseraObjectCodec >> slotsOf: aCollection from: someStructures [
+	"What aCollection, a Set or a Dictionary, is to hold: its members, or its Associations."
+	(self is: aCollection kindOf: Dictionary) ifFalse: [ ^ someStructures collect: [ :each | self valueOf: each ] ].
+	^ (1 to: someStructures size by: 2) collect: [ :i | Association key: (self valueOf: (someStructures at: i)) value: (self valueOf: (someStructures at: i + 1)) ]
+]
+
+{ #category : #applying }
+TesseraObjectCodec >> keysOf: someSlots in: aCollection [
+	"The keys of someSlots, which aCollection holds or is to hold."
+	^ (self is: aCollection kindOf: Dictionary) ifTrue: [ someSlots collect: [ :each | each key ] ] ifFalse: [ someSlots ]
+]
+
+{ #category : #applying }
+TesseraObjectCodec >> keepsFailingKeys [
+	"Whether a key stays in its collection, and is only not found, where the = or the hash of a resident's class fails for it (TesseraHashedFill keepFailingKeys). What I fill is committed: it is applied."
+	^ true
+]
+
+{ #category : #testing }
+TesseraObjectCodec >> isHashed: anObject [
+	"Whether anObject, a persistent object, places what it holds by its hash."
+	| class |
+	class := Behavior classOf: anObject.
+	^ Set == class or: [ Dictionary == class ]
+]
+
+{ #category : #testing }
+TesseraObjectCodec >> comparesContents: aClass [
+	"Whether the hash or the equality of aClass's objects reads what they hold: Array, OrderedCollection, Dictionary, and the class of a resident that defines = or hash, or inherits one from below RemoteObject; read without a message to the class. A value has its own, and a Set and a ByteBuffer are equal to nothing but themselves."
+	| var class |
+	(Array == aClass or: [ OrderedCollection == aClass or: [ Dictionary == aClass ] ]) ifTrue: [ ^ true ].
+	(Set == aClass or: [ ByteBuffer == aClass or: [ Behavior isValueClass: aClass ] ]) ifTrue: [ ^ false ].
+	class := aClass.
+	[ nil == class or: [ RemoteObject == class ] ] whileFalse: [
+		((Behavior includesSelector: #= in: class) or: [ Behavior includesSelector: #hash in: class ]) ifTrue: [ ^ true ].
+		class := Behavior superclassOf: class ].
+	^ false
 ]
 
 { #category : #publishing }
@@ -243,8 +311,8 @@ TesseraObjectCodec >> isStandIn: anObject [
 
 { #category : #copying }
 TesseraObjectCodec >> copyGraphOf: anObject sharing: aBlock [
-	"A copy of the persistent object anObject and of every persistent object it reaches through objects copied, each a new object of its class whose children are the copies; a child that is no persistent object (a value), or for which aBlock answers true (a part to share), is the child itself (§1.1.3, deeplyImmutableCopy). Answers { the copy of anObject. every copy, in the order made }."
-	| copies order queue |
+	"A copy of the persistent object anObject and of every persistent object it reaches through objects copied, each a new object of its class whose children are the copies; a child that is no persistent object (a value), or for which aBlock answers true (a part to share), is the child itself (§1.1.3, deeplyImmutableCopy). The Sets and the Dictionaries are filled last, as fillAll:into: fills them. Answers { the copy of anObject. every copy, in the order made }."
+	| copies order queue fill |
 	copies := IdentityDictionary new.
 	order := OrderedCollection new.
 	queue := OrderedCollection new.
@@ -258,7 +326,12 @@ TesseraObjectCodec >> copyGraphOf: anObject sharing: aBlock [
 				copies at: child put: (self emptyCopyOf: child).
 				order add: child.
 				queue add: child ] ] ].
-	order do: [ :each | self fillCopy: (copies at: each) of: each from: copies ].
+	(order reject: [ :each | self isHashed: each ]) do: [ :each | self fillCopy: (copies at: each) of: each from: copies ].
+	fill := TesseraHashedFill on: self.
+	(order select: [ :each | self isHashed: each ]) do: [ :each | | slots |
+		slots := (self is: each kindOf: Dictionary) ifTrue: [ each associations ] ifFalse: [ each asArray ].
+		fill add: (copies at: each) slots: (self copiesOf: slots in: each from: copies) keys: (self keysOf: slots in: each) ].
+	fill fill.
 	^ { copies at: anObject. (order collect: [ :each | copies at: each ]) asArray }
 ]
 
@@ -278,9 +351,6 @@ TesseraObjectCodec >> fillCopy: aCopy of: anOriginal from: someCopies [
 		1 to: (Behavior allInstanceVariableNamesOf: (Behavior classOf: anOriginal)) size do: [ :i | aCopy instVarAt: i put: (mapped value: (anOriginal instVarAt: i)) ].
 		^ aCopy ].
 	(self is: anOriginal kindOf: ByteBuffer) ifTrue: [ ^ self fillBytes: aCopy from: anOriginal asByteArray ].
-	(self is: anOriginal kindOf: Dictionary) ifTrue: [
-		anOriginal keysAndValuesDo: [ :key :value | aCopy at: (mapped value: key) put: (mapped value: value) ].
-		^ aCopy ].
 	Array == (Behavior classOf: anOriginal) ifTrue: [
 		1 to: anOriginal size do: [ :i | aCopy at: i put: (mapped value: (anOriginal at: i)) ].
 		^ aCopy ].
@@ -372,4 +442,13 @@ TesseraObjectCodec >> oidOfForeign: anObject [
 	"The OID of the other home's object that anObject, a staged copy the running turn may hold, copies, or nil (foreign:)."
 	foreign ifNil: [ ^ nil ].
 	^ foreign at: anObject ifAbsent: [ nil ]
+]
+
+{ #category : #copying }
+TesseraObjectCodec >> copiesOf: someSlots in: aCollection from: someCopies [
+	"The slots of aCollection's copy: someSlots, its own, with the copies of what they hold."
+	| mapped |
+	mapped := [ :each | someCopies at: each ifAbsent: [ each ] ].
+	(self is: aCollection kindOf: Dictionary) ifFalse: [ ^ someSlots collect: mapped ].
+	^ someSlots collect: [ :each | Association key: (mapped value: each key) value: (mapped value: each value) ]
 ]

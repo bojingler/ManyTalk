@@ -96,7 +96,9 @@ pub enum Marker {
     /// ends here. No non-local return goes past it:
     /// one whose home lies below ends the cleanup, and the frame's own termination goes on
     /// (`Interpreter::unwind`). Set by [`Process::arm_cleanup`](crate::Process::arm_cleanup) and
-    /// [`Process::continue_cancellation`](crate::Process::continue_cancellation).
+    /// [`Process::continue_cancellation`](crate::Process::continue_cancellation). So is the exit frame
+    /// of a collection or a reduction marked that the transfer leaves through the handler of an offer
+    /// ([`Process::cleanup_mark`](crate::Process::cleanup_mark)).
     CancellationCleanup,
     /// The [`NativeKind::UnwindContinue`] frame of a cleanup that the abortive exit of a
     /// transaction or of an `atomicNested:` layer runs, whether a failure or the completion of a
@@ -112,10 +114,7 @@ pub enum Marker {
     /// The activation of the body that runs because no handler accepted an exception, its receiver:
     /// of `signal`, `outer` or `pass`. The exception's signal lasts until it returns (§5.5.5;
     /// ADR-040 B).
-    DefaultAction {
-        /// Whether `pass` searched, which signals nothing.
-        pass: bool,
-    },
+    DefaultAction(RunsFor),
     /// The activation of a block that an answer plan governs (§19.12.6; ADR-041 E): the plan in its
     /// argument slot, the counts of its applied entries in the temporary after the arguments. The
     /// search for a handler asks the plan where it comes to the frame. Unlike a handler or a restart
@@ -130,6 +129,13 @@ pub enum Marker {
     /// J.2), the live offer its receiver: the offer condition is signalled above it. While it is
     /// live the offer is not delivered again ([`Process::handled_offers`](crate::Process::handled_offers)).
     Delivery,
+    /// The [`NativeKind::UnwindContinue`] frame of a cleanup that a failure runs which nobody has
+    /// handled and which ends the process or the body of a task scope (§5.4, §10.8), or that a
+    /// transfer runs which leaves the scope in the place of such a failure: what is true
+    /// below a [`Marker::CancellationCleanup`] is true here, for a scope's body down to its
+    /// [`Marker::ScopeBoundary`]. Set by [`Process::arm_cleanup`](crate::Process::arm_cleanup), and
+    /// for the exit frame of an operation as [`Marker::CancellationCleanup`] is.
+    FailureCleanup,
 }
 
 /// What a runtime-raised fault completion does with the value a resumed exception answers.
@@ -275,6 +281,19 @@ pub enum SearchBy {
     Pass,
 }
 
+/// The signal that a handler or a default action runs for (§5.5.5; ADR-040 B). One byte.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RunsFor {
+    /// The one that the frame itself stands for.
+    OwnSignal {
+        /// Whether it can be resumed: what the exception's `isResumable` answered as it began, which
+        /// holds until it ends.
+        resumable: bool,
+    },
+    /// One further down: `pass` began the search, which raises none.
+    PassedSignal,
+}
+
 /// The state of a native continuation frame.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum NativeKind {
@@ -288,6 +307,9 @@ pub enum NativeKind {
         cursor: u32,
         /// What began the search.
         begun_by: SearchBy,
+        /// Whether the signal can be resumed ([`RunsFor::OwnSignal`]). `None` until the first step knows
+        /// it: the exception's own `isResumable` may be running above.
+        resumable: Option<bool>,
     },
     /// The runtime continuation above the signal context while a handler block runs; a normal
     /// return of the handler block becomes `exceptionReturn` of its value, a resumption makes
@@ -297,8 +319,8 @@ pub enum NativeKind {
         exception: Oop,
         /// The `on:do:` frame whose handler runs.
         handler: FrameRef,
-        /// Whether the search was one of `pass` (§5.5.5).
-        pass: bool,
+        /// The signal it handles.
+        signal: RunsFor,
     },
     /// Pushed above an `Unwind` frame whose cleanup is running; when the cleanup returns, the
     /// unwind continues with the pending transfer. Decrements the cancellation mask on discard.
@@ -310,9 +332,11 @@ pub enum NativeKind {
     /// Below the signal of `exception`, the reconstruction of one that `handler` forwarded out of a
     /// transaction (§18.5; slice NF1). When the search of that signal comes to this frame, it goes on
     /// below `handler`, so that no handler is asked that this one established around the
-    /// transaction. A later search for the same exception, begun by whoever received it, passes over
-    /// the frame: its signal point lies above those handlers (§5.5.5). The value of the signal, which only a default action gives it, is that of the
-    /// transaction's expression, or after `pass` of the signal that was passed (§5.5.5).
+    /// transaction. Whoever received the exception and signals it again begins another search, which
+    /// passes over the frame: its signal point lies above those handlers (§5.5.5). A handler in the
+    /// exception's own `signal` that passes it goes on with this one. The value of the signal, which
+    /// only a default action gives it, is that of the transaction's expression, or after `pass` of the
+    /// signal that was passed (§5.5.5).
     Forwarded {
         /// The reconstruction.
         exception: Oop,

@@ -7172,3 +7172,54 @@ And in TESSERA itself:
   (`TesseraBoundedReader`), beside the opening's bound of bytes (finding 36 for the nesting).
 - **A checkpoint in pieces.** A message of the voters that is larger than 256 KiB, which only a checkpoint is,
   goes as pieces on the same channel, each when nothing else waits there (`TesseraPieces`).
+
+## Implementation notes of the review of the Foundation's new features (2026-12-26)
+
+The administrator asked to what extent TESSERA can and should use what ManyTalk 0.10.0 brings (ADR-040 to -042).
+**Little of it.** A home is one actor whose turn starts nothing, so task scopes, supervised children and
+`TaskScope cancel` have no place in it, and TESSERA has no task scope elsewhere: staging sends messages with a
+reply token and may park past its deadline (§1.2 rule 5). An answer plan in a request, or a lapsed offer in a
+rejection, would be new bytes in a published record, for something that a handler in the block says today. Two
+uses are worth their cost, after the merge (`tessera/ROADMAP.md`, "After the merge"). Restarts and answer plans
+work inside a turn as they do elsewhere, under its work bound.
+
+The review found faults, two of them new with the changed rules, and the repair of one led to a sixth:
+
+- **A refusal ends the application's blocks before it leaves the turn** (C.7; R5.7). It left the transaction through
+  them, and since a failure in a cleanup block takes the place of the one that is leaving (§18.4) and asks no
+  handler outside, the caller got the cleanup's error. `TesseraHome >> evaluate:answering:` notes the
+  refusal, returns, so that the blocks end inside the transaction, and signals it then. The same method
+  takes every exception and not only an `Error`: one that nobody handles is the application's failure (R5.3),
+  and a `Warning` or a `Notification` goes on with its default action's value, a handed on one too. Left to the
+  transaction's boundary, a handed on one discarded the turn, and `atomic:` answered `nil` (§18.1). The action
+  runs while the signal lasts (§5.5.5), and what it signals finds the application's handlers first and then a
+  second one around the first (ADR-040's open question 7 decides which handlers a signal in a handler block
+  reaches; `TesseraHomeTest >> testWhatADefaultActionSignalsIsTheTurns` guards it). Other than outside a turn, an exception of a class directly below `Exception` is a failure even if its
+  class has a default action that goes on.
+- **An instruction may be an array literal** (T74): `isInstruction:` did not know the kind 64.
+- **Hashed collections are filled last** (E.5; `TesseraHashedFill`). `applyAll:` makes every object, then fills each, so
+  that versions may refer to each other in any order. A `Set` or a `Dictionary` was filled before the Arrays that
+  are its keys: these were empty, those of one size equal, and entries were lost on every replica alike. The
+  digests agreed, since they are taken from the versions. So everything else is filled first. Then each
+  collection that places an object holds its entries, unplaced, and is right for whoever enumerates it or asks
+  its size; then the keys are placed, those of the collections last whose keys have a hash of their class's own,
+  since such a hash may read any other. No key is asked whether it equals another: keys with the same hash stand one
+  behind the other (`TesseraKeyTable`). A staged copy, a copy of a remote object and `deeplyImmutableCopy` fill in the same way. The bytes
+  are unchanged.
+- **Every committed entry can be applied** (T83). A turn may change a key after it has placed it, into one that
+  holds itself, or one whose class's `hash` then fails. Its entry could not be applied, on any replica, at any
+  later time, and neither could a checkpoint that holds the collection. Now the fill counts what a hash reads before it
+  asks for it. One that reads up to 64 objects and values is always asked for; the others share one budget of 2^20
+  for the whole fill, about a second's work: a bound for each key would let one Array, put into a thousand keys and
+  then grown, take minutes on every replica each time. What a class's `hash` signals is taken, a
+  `ResourceExhausted` excepted, which says nothing about the key. A key that fails either stays in the table, in a place that other scans
+  hardly meet (`TesseraKeyTable`): it is held and enumerated, and not found, as no turn could find it. The
+  alternative, to refuse a class of a home that defines `=` or `hash` as one that defines `==` (T47), was not
+  taken: D.3 sends `=` to the home because a class may define it, and it would not help a key that holds itself.
+  A class's own `hash` that never ends holds the application up still.
+- **Not repaired here: a closed child of the turn** (C.8, C.9, D.9). The home answers `enqueue:`, §1.1.3's primitives and
+  the reads of other homes in a handler around the turn, and no signal but a failure leaves a nested
+  transaction (ADR-019 L.1). `guide.md` names the limit.
+
+A `Dictionary` whose keys are values costs what it did. Installing an Array and its place as a key costs about
+twice what it cost before.

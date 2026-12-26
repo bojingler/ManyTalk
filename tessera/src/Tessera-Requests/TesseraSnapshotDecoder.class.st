@@ -12,8 +12,14 @@ TesseraSnapshotDecoder >> applyAll: someVersions [
 	| fresh |
 	fresh := someVersions reject: [ :each | objects includesKey: (TesseraObjectVersions oidOf: each) ].
 	fresh do: [ :each | self objectFor: each ].
-	fresh do: [ :each | self fill: (objects at: (TesseraObjectVersions oidOf: each)) from: each ].
+	self fillAll: fresh into: [ :each | objects at: (TesseraObjectVersions oidOf: each) ].
 	^ fresh size
+]
+
+{ #category : #applying }
+TesseraSnapshotDecoder >> keepsFailingKeys [
+	"No: a caller asked for the copy, and hears why it cannot be made."
+	^ false
 ]
 
 { #category : #accessing }

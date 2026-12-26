@@ -1074,6 +1074,27 @@ ToolSessionTest >> testDescribesAValueClass [
 ]
 
 { #category : #tests }
+ToolSessionTest >> testDescribesAValueClassThatInheritsFields [
+	"Section 1.7.1: code.class's fields, equalityKey and constraints are the descriptor's, over every representation field; the header shows the fields the class declares, a key only where it is not the default, and no constraint of an inherited field; saved as it stands, it is no change."
+	| session package upper lower header var result |
+	session := ToolSession on: connection.
+	package := self scratchPackageIn: session.
+	upper := (self freshName: 'VkUpper') asString.
+	lower := (self freshName: 'VkLower') asString.
+	self define: (self header: upper keys: ', #superclass : #ValueObject, #kind : #value, #fields : [ #x ], #constraints : { #x : #number }') in: package through: session.
+	self define: (self header: lower keys: ', #superclass : #' , upper , ', #kind : #value, #fields : [ #y ]') in: package through: session.
+	result := (self ask: session op: 'code.class' args: (self args: { 'name'. lower })) at: 'result'.
+	self assert: { #('x' 'y') asArray. #('x' 'y') asArray. #('y') asArray } equals: { (result at: 'fields') asArray. (result at: 'equalityKey') asArray. (result at: 'instanceVariableNames') asArray }.
+	self assert: 'number' equals: ((result at: 'constraints') at: 'x').
+	header := result at: 'definition'.
+	self assert: (header includesSubstring: '#fields : [ #y ]').
+	self deny: (header includesSubstring: '#equalityKey').
+	self deny: (header includesSubstring: '#constraints').
+	result := (self ask: session op: 'code.defineClass' args: (self args: { 'package'. package. 'definition'. header })) at: 'result'.
+	self assert: 'noChange' equals: (result at: 'change')
+]
+
+{ #category : #tests }
 ToolSessionTest >> testDescribesAnExceptionClass [
 	| result schema |
 	result := (self replyTo: '{"id": 1, "op": "code.class", "args": {"name": "ZeroDivide"}}') at: 'result'.

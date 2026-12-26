@@ -38,7 +38,8 @@ runtime-handled exception-control field (§19.11.1) that escape schemas do not d
 trusted encoder encodes the chain into a FailureDescription under the schema's causalLimit,
 cutting cycles by identity (ADR-011 F.2, F-34.3-183). lapsedOffer, the third such field, is the
 runtime's: an exception that was reconstructed beyond a boundary answers the offer that lapsed there
-(OfferDescription, §19.12.11).
+(OfferDescription, §19.12.11), and the cause of a ScopeFailure the one with which the scope's body failed,
+until it is signalled again (§10.8).
 
 Since slice WS-L1a also ANSI's tag (tag: sets it; else messageText), kept in a table of the current
 process's beside the exception rather than in a slot, so that the layout and the escape schemas
@@ -151,15 +152,13 @@ Exception >> retryUsing: aBlock [
 Exception >> resume: anObject [
 	"Discard the handler activation and answer anObject from the signal send. A reconstruction
 	has no signal point to resume, whatever a subclass answers to isResumable, so the runtime refuses it first
-	(primRefuseIfReconstructed): one delivered across a transaction's abort boundary signals
+	(primRequireSignalToResume): one delivered across a transaction's abort boundary signals
 	TransactionBoundaryError (§18.3), one reconstructed from a future's failure description
 	ProtectedSemanticsError (F-34.3-185). Any other exception whose signal has ended signals
-	CannotReturn, resumable or not (primRestarts, signalNotActive:; §5.5.6). While the signal lasts,
+	CannotReturn, resumable or not, and its class is not asked (§5.5.6). While the signal lasts,
 	in a handler as in the default action, one that is not resumable is refused with an Error."
-	self primRefuseIfReconstructed.
-	self isResumable ifFalse: [
-		self primRestarts.
-		^ self error: self class name, ' is not resumable' ].
+	self primRequireSignalToResume.
+	self isSignalResumable ifFalse: [ ^ self error: self class name, ' is not resumable' ].
 	^ self primResume: anObject
 ]
 
@@ -187,7 +186,7 @@ Exception >> outer [
 	CannotReturn, as return: says. Inside a transaction that the handler has entered I do not
 	return: the transaction is discarded first, and the outer handlers receive a reconstruction
 	(§18.5). When none takes it, the handler goes on after the transaction."
-	^ self isResumable ifTrue: [ self primOuter ] ifFalse: [ self pass ]
+	^ self isSignalResumable ifTrue: [ self primOuter ] ifFalse: [ self pass ]
 ]
 
 { #category : #restarts }
@@ -198,7 +197,7 @@ Exception >> restarts [
 	signal itself, #resume, is the first when the receiver is resumable."
 	| rows standard found |
 	rows := self primRestarts.
-	standard := rows first and: [ self isResumable ].
+	standard := rows first.
 	found := OrderedCollection new.
 	standard ifTrue: [ found add: RestartDescription standard ].
 	2 to: rows size by: 5 do: [ :i |
@@ -253,7 +252,7 @@ Exception >> transferToRestart: aName arguments: anArray [
 	parameterCount := self
 		primInvokeRestart: aName
 		withArguments: anArray
-		standard: (aName == #resume and: [ self isResumable ]).
+		standard: (aName == #resume and: [ self isSignalResumable ]).
 	offer := self lapsedOffer.
 	(parameterCount isNil and: [ (offer isMemberOf: OfferDescription) and: [ offer endedWithTransaction: aName ] ])
 		ifTrue: [ ^ TransactionBoundaryError signal: 'the restart ' , aName printString
@@ -272,9 +271,9 @@ Exception >> primInvokeRestart: aName withArguments: anArray standard: aBoolean 
 
 { #category : #private }
 Exception >> primRestarts [
-	"Whether anything can resume the receiver — a reconstruction nothing can —, then five elements for
-	each restart around the signal, innermost first: name, report text, number of parameters, offer
-	declaration, and whether it lies outside a transaction that contains the signal."
+	"Whether the signal of the receiver can be resumed, then five elements for each restart around it,
+	innermost first: name, report text, number of parameters, offer declaration, and whether it lies
+	outside a transaction that contains the signal."
 	<primitive: #exceptionRestarts>
 	^ self signalNotActive: #restarts
 ]
@@ -354,6 +353,15 @@ Exception >> defaultAction [
 
 { #category : #private }
 Exception >> primResume: anObject [
+	<primitive: #exceptionResume>
+	^ self signalNotActive: #resume:
+]
+
+{ #category : #private }
+Exception >> primRequireSignalToResume [
+	"What resume: signals before it goes by isSignalResumable: the refusal of
+	primRefuseIfReconstructed, else CannotReturn when the receiver is not signalled in this process.
+	Answer nil while it is."
 	<primitive: #exceptionResume>
 	^ self signalNotActive: #resume:
 ]
@@ -462,9 +470,10 @@ Exception >> cause: anException [
 
 { #category : #accessing }
 Exception >> lapsedOffer [
-	"What the failing code offered when the failure left its process or transaction (§19.12.11), an
-	OfferDescription; nil where it offered nothing, in an exception that crossed no boundary, and where
-	the offer could not be described (isOfferOmitted)."
+	"What the failing code offered when the failure left its process or transaction (§19.12.11), or ended the
+	body of a TaskScope, where I am the cause of the ScopeFailure (§10.8): an OfferDescription; nil where it
+	offered nothing, in any other exception that crossed no boundary, and where the offer could not be
+	described (isOfferOmitted)."
 	^ lapsedOffer == true ifTrue: [ nil ] ifFalse: [ lapsedOffer ]
 ]
 
@@ -478,12 +487,24 @@ Exception >> isOfferOmitted [
 
 { #category : #testing }
 Exception >> isResumable [
-	"Whether the signal that I am in can be resumed (§5.5.5). A reconstruction cannot be, whatever its
-	class: the primitive answers false for it (§18.3). For any other exception the constant below
-	answers, which an offer point reads instead of asking me (§19.12.3). A subclass that overrides me
-	names the primitive as well, or answers true for its reconstructions too."
+	"Whether the signal that I am in can be resumed (§5.5.5). A subclass may compute the answer. It is
+	asked once, as the signal begins, before any handler is asked to take the exception, and only true is
+	a yes. The answer is the signal's and holds until it ends: resume:, restarts, outer and an offer
+	(§19.12.3) go by it, and so does whoever sends isResumable meanwhile, because the runtime answers
+	that send before the method runs, in every subclass. A handler that needs another answer signals the
+	exception again. A reconstruction cannot be resumed, whatever its class says (§18.3). Outside a signal
+	the method runs, and it runs at every send if it names a primitive of its own; the messages above go by
+	the signal's answer all the same."
 	<primitive: #exceptionIsResumable>
 	^ true
+]
+
+{ #category : #private }
+Exception >> isSignalResumable [
+	"What isResumable answered as my signal began, whatever a send of it runs now. False while the signal is
+	asking, and outside a signal, where nothing can be resumed: the class is not asked for that."
+	<primitive: #exceptionIsResumable>
+	^ false
 ]
 
 { #category : #printing }

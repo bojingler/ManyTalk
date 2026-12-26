@@ -198,9 +198,11 @@ CorpusParseTest >> checkHeaderOf: aClass renderedBy: aToolSession [
 		ifTrue: [ self assert: definition instanceVariables = (aClass instanceVariableNames collect: [ :each | each asSymbol ]) description: 'instance variables' ]
 		ifFalse: [
 			self assert: definition instanceVariables isEmpty description: 'no instVars on a value class'.
+			"A header shows the fields its class declares; without #equalityKey the key is every
+			representation field, the inherited ones first (§1.7.1)."
+			self assert: definition fields = (aClass instanceVariableNames collect: [ :each | each asSymbol ]) asArray description: 'fields'.
 			expectedKind == #value ifTrue: [
-				self assert: definition fields = (aClass valueDescriptor fieldNames collect: [ :each | each asSymbol ]) description: 'fields'.
-				self assert: definition equalityKey = (aClass valueDescriptor equalityKeyNames collect: [ :each | each asSymbol ]) description: 'equality key' ] ].
+				self assert: (definition equalityKey ifNil: [ (aClass allInstanceVariableNames collect: [ :each | each asSymbol ]) asArray ]) = (aClass valueDescriptor equalityKeyNames collect: [ :each | each asSymbol ]) asArray description: 'equality key' ] ].
 	self assert: definition classVariableNames = (aClass classVariableNames collect: [ :each | each asSymbol ]) description: 'class variables'.
 	self assert: definition classInstanceVariableNames = (aClass class instanceVariableNames collect: [ :each | each asSymbol ]) description: 'class-side instance variables'.
 	self assert: definition classSideForms = aClass classSideDeclarations description: 'class-side forms'.
@@ -227,14 +229,16 @@ CorpusParseTest >> constraintsOf: aDefinition [
 
 { #category : #helpers }
 CorpusParseTest >> constraintsOfClass: aClass [
-	"The constraints the class's value descriptor holds, as { field. constraint } pairs."
-	| descriptor pairs |
-	aClass isValueClass ifFalse: [ ^ Array new: 0 ].
-	descriptor := aClass valueDescriptor.
-	descriptor isNil ifTrue: [ ^ Array new: 0 ].
+	"The constraints the class records for the fields it declares — in its value descriptor, or an
+	abstract value class without one (Behavior fieldConstraintsOf:) —, as { field. constraint } pairs;
+	an inherited field's stands in its superclass's header."
+	| constraints own pairs |
+	constraints := Behavior fieldConstraintsOf: aClass.
+	constraints isNil ifTrue: [ ^ Array new: 0 ].
+	own := aClass instanceVariableNames collect: [ :each | each asSymbol ].
 	pairs := OrderedCollection new.
-	descriptor fieldNames with: descriptor constraints do: [ :field :constraint |
-		constraint isNil ifFalse: [ pairs add: (Array with: field asSymbol with: constraint asSymbol) ] ].
+	aClass allInstanceVariableNames with: constraints do: [ :field :constraint |
+		(constraint isNil not and: [ own includes: field asSymbol ]) ifTrue: [ pairs add: (Array with: field asSymbol with: constraint asSymbol) ] ].
 	^ pairs asArray
 ]
 

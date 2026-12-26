@@ -12,7 +12,9 @@ Class {
 
 { #category : #fixtures }
 ConformanceOfferExhaustionTest >> run: aBlock in: way [
-	"The exception that a handler outside receives."
+	"The exception that a handler outside receives; for a task scope its cause, which made the offer."
+	way == #scope ifTrue: [
+		^ [ TaskScope run: [ :scope | aBlock value ] ] on: ScopeFailure do: [ :e | e return: e cause ] ].
 	way == #child ifTrue: [ ^ Transaction atomic: [
 		[ Transaction atomicNested: aBlock ] on: Error do: [ :e | e return: e ] ] ].
 	^ [ way == #future ifTrue: [ aBlock future value ] ifFalse: [ Transaction atomic: aBlock ] ]
@@ -52,7 +54,7 @@ ConformanceOfferExhaustionTest >> failIn: way offering: name at: pointSymbol cla
 		during: [
 			failure := self
 				run: [
-					way == #future ifFalse: [ cell at: 1 put: #tentative ].
+					(way == #future or: [ way == #scope ]) ifFalse: [ cell at: 1 put: #tentative ].
 					name == #resume
 						ifTrue: [ ConformanceOfferedCondition signal: 'no memory' ]
 						ifFalse: [
@@ -93,6 +95,18 @@ ConformanceOfferExhaustionTest >> testAnOfferThatCannotBeDescribedIsNotSilentlyM
 	#(#transaction #child) do: [ :way | | answers |
 		answers := self failIn: way offering: #use at: #duringFailureEncoding class: #reporting operation: #failureReconstruct.
 		self assert: (answers includes: #minimal) description: way , ': ' , answers printString ]
+]
+
+{ #category : #tests }
+ConformanceOfferExhaustionTest >> testAnOfferThatTheCauseOfAScopeFailureCannotHave [
+	"§10.8, §27.6.4: the failure of a scope's body keeps its lapsed offer. Whichever allocation of the report fails, the
+	scope failure arrives with the failure itself, and that says that an offer was omitted."
+	| answers |
+	answers := self failIn: #scope offering: #use at: #duringFailureEncoding class: #reporting operation: #failureEncode.
+	self assert: (answers size > 10) description: answers printString.
+	self
+		assert: (answers allButLast allSatisfy: [ :each | each == #omitted ])
+		description: answers printString
 ]
 
 { #category : #tests }

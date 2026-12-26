@@ -2,7 +2,7 @@
 
 Spec §33.6 requires the corpus to document 30 programming-model examples with executable code — 27
 since the revision of 2026-10-19 withdrew 13, 27 and 28 with the redelegation depth, keeping their
-numbers —, and since the revision of 2026-12-24 examples 31 to 59 as well. Each
+numbers —, and since the revisions of 2026-12-24 and 2026-12-25 examples 31 to 60 as well. Each
 example is a class in `corpus/Examples-ProgrammingModel/`: a `TestCase` whose class comment is the
 documentation and whose test method is the executable example, carrying the `<conforms: 'E-33.6-nn'>`
 pragma of its matrix row. The narrative documents in this directory add the longer explanation.
@@ -110,9 +110,10 @@ answers, and what to write (§1.11; ADR-042; `ArrayLiteralTest` in `corpus/Confo
 | 53 | [An owner that cancels its scope and goes on, beside an owner that is cancelled while it joins](53-owner-cancels-its-scope.md) | 1 | 0.10.0 | executable (`Example53OwnerCancelsItsScope`) |
 | 55 | [A process-local binding whose rule has an external effect, first read outside and inside a transaction](55-rule-with-an-effect.md) | 1 | 0.10.0 | executable (`Example55RuleWithAnEffect`) |
 | 56 | [A handler that forwards a resumable exception with `outer` out of a transaction with an answer plan, beside one that forwards it with `pass`](56-outer-and-pass-under-a-plan.md) | 1 | 0.10.0 | executable (`Example56OuterAndPassUnderAPlan`, fixture `ExampleMissingValue`) |
+| 60 | [A program that survives an error with `on: Error do:`, beside `ifCurtailed: [ ^ nil ]`, which does not save a process that ends by it](60-surviving-an-error.md) | 1 | 0.10.0 | executable (`Example60SurvivingAnError`) |
 
-The revision of 2026-12-24 added examples 31 to 59. Those not in the table wait for a facility that
-is not built yet: `docs/coverage.md` lists their rows, E-33.6-31 to E-33.6-59, with their stage.
+The revisions of 2026-12-24 and 2026-12-25 added examples 31 to 60. Those not in the table wait for a facility that
+is not built yet: `docs/coverage.md` lists their rows, E-33.6-31 to E-33.6-60, with their stage.
 
 Conventions for a new example: class `ExampleNN<Topic>` in `corpus/Examples-ProgrammingModel/`,
 fixtures named `Example<Topic>...` (a pattern the specification names keeps its name: `TreeBuilder`), a class comment that explains the behaviour with the spec

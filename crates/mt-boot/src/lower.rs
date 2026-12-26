@@ -66,7 +66,9 @@
 //! CLASS_VARIABLES an Array (possibly empty) of binding objects for the class variables this
 //! class declares; CATEGORY a Symbol or `nil`; COMMENT a String or `nil`; THIS_CLASS `nil`;
 //! CLASS_INDEX the SmallInteger class index; KIND `KIND_IDENTITY` / `KIND_VALUE` /
-//! `KIND_ABSTRACT`; DESCRIPTOR the completer's descriptor for a `#value` class, else `nil`;
+//! `KIND_ABSTRACT`; DESCRIPTOR the completer's descriptor for a `#value` class, for an
+//! `#abstract` one with constrained fields a read-only Array of the fields' constraints parallel
+//! to the instance layout, else `nil` (see "Escape schemas" for an exception class);
 //! SUBCLASSES an Array (possibly empty) of the direct subclasses' class objects in plan
 //! order; PACKAGE the package Symbol; DOMAIN the `#domain` Symbol or `nil`;
 //! EXPORT_PROJECTION the class's own `ExportProjection` (see "Export projections") or `nil`.
@@ -1171,6 +1173,26 @@ impl<B: ImageBuilder> Lowering<'_, B> {
         Ok(array)
     }
 
+    /// The `DESCRIPTOR` of an abstract value class with constrained fields: a read-only Array
+    /// parallel to its instance layout, the constraint Symbol of each field or `nil`, as a
+    /// `ValueDescriptor` has them (`mt_values::layout::value_descriptor::CONSTRAINTS`).
+    fn field_constraints(
+        &mut self,
+        layout: &[String],
+        constraints: &[(String, String)],
+    ) -> Res<B::Handle, B> {
+        let mut items = Vec::with_capacity(layout.len());
+        for field in layout {
+            items.push(match constraints.iter().find(|(f, _)| f == field) {
+                Some((_, constraint)) => self.sym(constraint)?,
+                None => self.nil(),
+            });
+        }
+        let array = self.array_of(&items, Tag::RUNTIME)?;
+        self.b.freeze(array)?;
+        Ok(array)
+    }
+
     /// Completes `nil`, `true` and `false` once their classes are declared.
     fn complete_well_known_objects(&mut self) -> Res<(), B> {
         for object in [
@@ -1374,6 +1396,9 @@ impl<B: ImageBuilder> Lowering<'_, B> {
             };
             let descriptor = match (&descriptor, &class.escape_schema) {
                 (None, Some(schema)) => Some(self.escape_schema(h.class, schema)?),
+                _ if class.kind == ClassKind::Abstract && !class.constraints.is_empty() => {
+                    Some(self.field_constraints(&class.layout.instance, &class.constraints)?)
+                }
                 _ => descriptor,
             };
             let value = descriptor.unwrap_or(self.nil());

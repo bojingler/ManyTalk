@@ -3,7 +3,7 @@
 the boundary, so there is no signal point inside the discarded attempt to resume. The runtime
 records every typed reconstruction at a boundary with the boundary kind, and a
 TransactionFailure — delivered descriptively, or the reserved one under exhaustion — is of that
-kind by its class; Exception >> resume: asks the primitive (primRefuseIfReconstructed) before it
+kind by its class; Exception >> resume: asks the primitive (primRequireSignalToResume) before it
 consults isResumable, so resuming a reconstructed Error reports the boundary rather than its
 non-resumability, and resuming a reconstructed resumable exception, such as a forwarded Warning,
 signals me instead of resuming (F-34.3-230; the forwarding is WS-T1.3's). ProtectedSemanticsError

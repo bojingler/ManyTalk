@@ -1,6 +1,7 @@
 "Fixture of the restart offers' tests: whether I am resumable is computed, and a checkpoint named
-#askedIsResumable shows that somebody asked. The runtime does not ask while it makes an offer, so
-#resume is not on offer, although my schema names a kind (§19.12.3; ADR-041, question 3)."
+#askedIsResumable shows that somebody asked. My signal does, once, as it begins (§5.5.5); an offer goes by
+that answer and does not ask (§19.12.3), and lists #resume with the kind that my schema names. Signalled
+with the text 'final' I cannot be resumed."
 Class {
 	#name : #ConformanceComputedCondition,
 	#superclass : #Error,
@@ -11,5 +12,5 @@ Class {
 { #category : #testing }
 ConformanceComputedCondition >> isResumable [
 	Checkpoint reach: #askedIsResumable.
-	^ true
+	^ (self messageText = 'final') not
 ]

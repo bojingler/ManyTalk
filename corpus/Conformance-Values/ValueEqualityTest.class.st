@@ -6,8 +6,10 @@ baseline numeric domain (§1.8.4) — whose equal values of different classes st
 distinguishable and whose order is total and exact, with scaled decimals since the revision of
 2026-12-08 (F-34.3-231 to F-34.3-233; the administrator's decision D175) —, representation
 identity (§1.1-1.2) and values whose components are shared (§1.4; F-34.3-358, F-34.3-359,
-F-34.3-367): compared, hashed and handed over at the cost of what is stored. Each test names
-its rows with <conforms: 'ID'> pragmas."
+F-34.3-367): compared, hashed and handed over at the cost of what is stored. A test that shows a
+row names it with a <conforms: 'ID'> pragma. The three tests of inherited fields (§1.7.1, §1.9.2)
+show none: ConformanceQuantity and the classes under it, built from their files, have the keys and
+the constraints that their headers and their superclasses' headers declare."
 Class {
 	#name : #ValueEqualityTest,
 	#superclass : #TestCase,
@@ -52,6 +54,90 @@ ValueEqualityTest >> testEqualValuesEqualHashes [
 	self assert: (ConformanceBox around: loud) = (ConformanceBox around: loud).
 	self shouldnt: [ (ConformanceBox around: loud) hash ] raise: Error.
 	self assert: (ConformanceBox around: loud) hash = (ConformanceBox around: loud) hash
+]
+
+{ #category : #tests }
+ValueEqualityTest >> testTheDefaultKeyHasTheInheritedFields [
+	"§1.7.1: the default equality key contains every representation field in declaration order. A
+	class that declares no field has its superclass's in its key, and one that declares some has the
+	inherited ones before them."
+	| metres feet set dictionary |
+	self assert: ConformanceQuantity valueDescriptor isNil.
+	self assert: ConformanceBareQuantity valueDescriptor fieldNames asArray equals: #(#unit) asArray.
+	self assert: ConformanceBareQuantity valueDescriptor equalityKeyNames asArray equals: #(#unit) asArray.
+	self assert: ConformanceCount valueDescriptor fieldNames asArray equals: #(#unit #count) asArray.
+	self assert: ConformanceCount valueDescriptor equalityKeyNames asArray equals: #(#unit #count) asArray.
+	self deny: (ConformanceBareQuantity unit: #metre) = (ConformanceBareQuantity unit: #foot).
+	self deny: (ConformanceBareQuantity unit: #metre) hash = (ConformanceBareQuantity unit: #foot) hash.
+	self assert: (ConformanceBareQuantity unit: #metre) = (ConformanceBareQuantity unit: #metre).
+	metres := ConformanceCount unit: #metre count: 3.
+	feet := ConformanceCount unit: #foot count: 3.
+	self deny: metres = feet.
+	self assert: metres ~= feet.
+	self deny: metres == feet.
+	self deny: metres hash = feet hash.
+	self deny: metres = (ConformanceCount unit: #metre count: 4).
+	self assert: metres = (ConformanceCount unit: #metre count: 3).
+	self assert: metres == (ConformanceCount unit: #metre count: 3).
+	self assert: metres hash = (ConformanceCount unit: #metre count: 3) hash.
+	set := Set new.
+	set add: metres; add: feet; add: (ConformanceCount unit: #metre count: 3).
+	self assert: set size equals: 2.
+	self assert: (set includes: (ConformanceCount unit: #foot count: 3)).
+	self deny: (set includes: (ConformanceCount unit: #yard count: 3)).
+	dictionary := Dictionary new.
+	dictionary at: metres put: 'metres'.
+	dictionary at: feet put: 'feet'.
+	self assert: dictionary size equals: 2.
+	self assert: (dictionary at: (ConformanceCount unit: #metre count: 3)) equals: 'metres'.
+	self assert: (dictionary at: (ConformanceCount unit: #foot count: 3)) equals: 'feet'.
+	"A subclass has a domain of its own (§1.7.2), whatever fields the two share."
+	self deny: ConformanceBareQuantity valueDescriptor domain == ConformanceCount valueDescriptor domain
+]
+
+{ #category : #tests }
+ValueEqualityTest >> testAKeyNamesInheritedFieldsAndLeavesOneOut [
+	"§1.7.1: an explicit key selects among all representation fields, the inherited ones too, in its
+	own order; values that differ in a field left out are equal, and not the same representation
+	(§1.1)."
+	| metres feet |
+	self assert: ConformanceNotedCount valueDescriptor fieldNames asArray equals: #(#unit #count #note) asArray.
+	self assert: ConformanceNotedCount valueDescriptor equalityKeyNames asArray equals: #(#note #count) asArray.
+	self assert: ConformanceNotedCount valueDescriptor equalityKey asArray equals: #(2 1) asArray.
+	metres := ConformanceNotedCount unit: #metre count: 3 note: 'a'.
+	feet := ConformanceNotedCount unit: #foot count: 3 note: 'a'.
+	self assert: metres = feet.
+	self assert: metres hash = feet hash.
+	self deny: metres == feet.
+	self assert: metres unit equals: #metre.
+	self assert: feet unit equals: #foot.
+	self assert: (Set new add: metres; add: feet; yourself) size equals: 1.
+	self deny: metres = (ConformanceNotedCount unit: #metre count: 4 note: 'a').
+	self deny: metres = (ConformanceNotedCount unit: #metre count: 3 note: 'b')
+]
+
+{ #category : #tests }
+ValueEqualityTest >> testAnInheritedFieldKeepsItsConstraint [
+	"§1.9.1, §1.9.2: ConformanceCount constrains count to a number, and count is a number in
+	ConformanceNotedCount too, whose header does not repeat it; unit, a field of the abstract
+	ConformanceQuantity, is a value in all three classes under it."
+	self assert: ConformanceBareQuantity valueDescriptor constraints asArray equals: { #value }.
+	self assert: ConformanceCount valueDescriptor constraints asArray equals: { #value. #number }.
+	self assert: ConformanceNotedCount valueDescriptor constraints asArray equals: { #value. #number. nil }.
+	self should: [ ConformanceBareQuantity unit: OrderedCollection new ] raise: ValueConstructionError.
+	self should: [ ConformanceCount unit: OrderedCollection new count: 3 ] raise: ValueConstructionError.
+	self should: [ ConformanceCount unit: #metre count: 'three' ] raise: ValueConstructionError.
+	self should: [ ConformanceNotedCount unit: #metre count: 'three' note: 'a' ] raise: ValueConstructionError.
+	self should: [ ConformanceNotedCount fromFields: { #metre. 'three'. 'a' } ] raise: ValueConstructionError.
+	self assert: (ConformanceNotedCount fromFields: { 1. 3. 2 }) count equals: 3.
+	"The image has the constraints of an abstract class, which has no descriptor."
+	self assert: ConformanceQuantity valueDescriptor isNil.
+	self assert: (Behavior fieldConstraintsOf: ConformanceQuantity) asArray equals: { #value }.
+	self assert: (Behavior fieldConstraintsOf: ConformanceCount) == ConformanceCount valueDescriptor constraints.
+	self assert: (Behavior fieldConstraintsOf: ValueObject) isNil.
+	self assert: (Behavior fieldConstraintsOf: ZeroDivide) isNil.
+	self should: [ (Behavior fieldConstraintsOf: ConformanceQuantity) at: 1 put: nil ] raise: ImmutableError.
+	self should: [ Behavior fieldConstraintsOf: ConformanceQuantity class ] raise: InvalidArgument
 ]
 
 { #category : #tests }

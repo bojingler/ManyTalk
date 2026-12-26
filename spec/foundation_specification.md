@@ -1629,6 +1629,8 @@ The minimum protocol distinguishes at least:
 - `TransferStateError` — operation invalid for the endpoint’s state;
 - `AlreadyClaimed` — a second claim;
 - `TransactionEffectError` — operation unavailable in the current transaction;
+- `CapabilityUnavailable` — an operation of an optional capability that the implementation does not provide. It is signaled before effect, and in place of `TransactionEffectError` where the operation would be forbidden in the current transaction as well;
+- `InvalidArgument` — a receiver or an argument that the protocol of an operation does not admit, detected before effect;
 - resource failure under the implementation’s declared resource protocol.
 
 These conditions must be distinguishable by programmatic inspection. Exact exception class names are a corpus choice.
@@ -3929,8 +3931,8 @@ A default allocation lease is selected for the child’s entire execution (§4.2
 
 | Lease | Explicit return by its designated child |
 |---|---|
-| Default allocation lease | Never permitted: signals `OwnershipError` before effect |
-| Explicit allocation lease in use by the returning execution | Signals `OwnershipError` before effect |
+| Default allocation lease, outside a transaction | Never permitted: signals `OwnershipError` before effect |
+| Explicit allocation lease in use by the returning execution, outside a transaction | Signals `OwnershipError` before effect |
 | Explicit allocation lease not in use by the returning execution | Permitted outside a transaction, and proceeds as specified above |
 | Any allocation lease, inside a transaction | Signals `TransactionEffectError` before effect (§4.16.1) |
 
@@ -4552,6 +4554,10 @@ It does not:
 
 Physical inlining does not change this rule.
 
+#### A process that ends by an unhandled exception
+
+The exit of the process begins when its unwinding begins. From then on no transfer out of a cleanup block keeps the process. A non-local return whose home activation was entered before the cleanup block began is not performed: the cleanup block ends, the value is discarded, and the exit continues. The handlers and restarts that the process established before the exit began have ended. A cleanup block runs with those that it establishes itself. An exception that escapes a cleanup block replaces the failure of the process, which may record the earlier one in its causal description (§19.10).
+
 ### 5.5 Restarts
 
 #### 5.5.1 Purpose and required facility
@@ -4677,6 +4683,8 @@ are equivalent: the value is returned at the signal point of the signal that the
 
 Signaling a non-resumable exception establishes no standard restart.
 
+**When it is decided:** Whether a signal is resumable is determined once, when the exception is signaled and before any handler is asked. The exception answers `isResumable`, and the answer is recorded with the signal. Only `true` makes the signal resumable, and an error of the method arises at the signal expression. While the signal is active, `isResumable` answers the record in the process that signaled the exception, and `resume:`, the standard restart, and restart offers follow it, whatever has become of the state of the exception. `outer` takes the record over. Signaling the exception again determines it anew. A class that answers `true` can therefore rely on `resume:`.
+
 ##### The name `#resume` and resumability
 
 Resumability is a property of a signal. Restart selection goes by name. The two meet only in the standard restart:
@@ -4743,7 +4751,7 @@ For a resumable exception, `outer` is therefore a signal in every respect on whi
 - while it lasts, it is the signal of the exception. `resume:`, `invokeRestart: #resume with:`, and restart inspection through the exception concern it, and the standard restart of the earlier signal is not visible to it (above);
 - when the `outer` expression has returned, the earlier signal is the signal of the exception again. A `resume:` by the forwarding handler then returns at the signal point of that signal.
 
-Where no enclosing handler accepts the exception, its default action runs, and for a resumable exception the `outer` expression has the value of that action.
+Where no enclosing handler accepts the exception, its default action runs, and for a resumable exception the `outer` expression has the value of that action. For `pass`, and for `outer` on a non-resumable exception, the signal expression has that value, as where no handler accepted the signal, and the forwarding handler does not continue.
 
 `pass` signals nothing. The enclosing handler handles the signal that the passing handler was handling, with the restart stack of that signal’s signal point (§5.5.3). A restart that the passing handler established is not on it. `pass` has no offer point of its own either: the signal that continues has the offer points of its own signal point (§19.12.4). A re-signal with `signal` is a signal like any other, and its signal point is the `signal` expression. Its handler search begins there, so it reaches a handler that the re-signaling handler established around the expression.
 
@@ -4765,7 +4773,7 @@ The `outer` expression has the value 42, the inner handler continues, and `log` 
 
 A restart belongs to the logical process that established it.
 
-Restart inspection and invocation through an exception are available only to the process in which that exception was signaled, and only while that signal is active. Attempted elsewhere, they signal `CannotReturn` in the executing process and inspect nothing.
+Restart inspection and invocation through an exception are available only to the process in which that exception was signaled, and only while that signal is active. A signal is active until its expression returns or is unwound, its default action included. Attempted elsewhere, they signal `CannotReturn` in the executing process and inspect nothing.
 
 Consequently:
 
@@ -5336,7 +5344,7 @@ Retaining the block does not extend the lifetime of its home activation or make 
 
 **No passage.** Reaching a block does not make it data that may cross. Wherever boundary validation applies (§7.1), the block is still rejected: as an argument, a capture, a message, or a validated result of the process that reached it, exactly as for its creator. That process may construct a safe callable from the block only when the block has no mutable lexical cell. Construction then applies §6.9 in full, and rejects a non-local return or a capture that is not admissible for repeated sharing.
 
-The safe callable remains the only form in which executable behavior crosses a boundary as data. A block reached through storage has none of the properties that passage needs: it is not shareable, its captures are not validated for sharing, and only an execution that already holds authority over the storage containing it can evaluate it.
+The safe callable remains the only form in which executable behavior crosses a boundary as data. A block reached through storage has none of the properties that passage needs: it is not shareable, its captures are not validated for sharing, and only an execution that is authorized to read the storage that refers to it can reach and evaluate it.
 
 ##### Callable protocols
 
@@ -5790,7 +5798,7 @@ Required `ensure:` cleanup executes.
 
 Ordinary exception handlers cannot resume or suppress this transfer. A facility may provide a separate, explicitly defined cancellation-handling protocol.
 
-A non-local return that leaves a cleanup block during the transfer does not suppress it either. The return is not performed: the cleanup block ends, its value is discarded, and the cancellation control transfer continues. A transaction scope that the transfer abandons is therefore not committed by such a return. §18.4 specifies when a return leaves a cleanup block, and it applies the same rule to the abortive exits of a transaction.
+A non-local return that leaves a cleanup block during the transfer does not suppress it either. The return is not performed: the cleanup block ends, its value is discarded, and the cancellation control transfer continues. A transaction scope that the transfer abandons is therefore not committed by such a return. §18.4 specifies when a return leaves a cleanup block, and it applies the same rule to the abortive exits of a transaction. A transaction that the cleanup block itself has entered is not abandoned by the transfer. A non-local return that leaves both exits that transaction normally, which commits it, and then ends at the boundary of the cleanup block.
 
 No restart is visible to this transfer, and no restart offer is made for it (§5.5.7). Delivery to a process in an offer wait withdraws its pending offer (§19.12.10).
 
@@ -5813,13 +5821,13 @@ For a signal that a cleanup block raises during the transfer:
 | A handler or a restart established within the cleanup block deals with the signal | Ordinary control flow within the cleanup block (§5.5.7). The cleanup block continues, and the transfer continues when it completes |
 | A handler within the cleanup block inspects the restarts of the signal | `restarts` and `hasRestart:` answer for the restarts established within the cleanup block and for the standard restart of a resumable signal (§5.5.5). A restart established before the transfer began is not visible, whatever its name (§5.5.3) |
 | A handler within the cleanup block invokes a restart that was established before the transfer began | The invocation signals the restart-selection error at its point of call, as for any name that no visible restart has (§5.5.4). Nothing has unwound, the handler may choose otherwise, and the transfer is unaffected |
-| No handler within the cleanup block accepts the signal | No handler established before the transfer began is offered the signal. The exception escapes the cleanup. The unwinding continues, the remaining cleanup blocks run once each, and the execution ends as a failure and not as cancelled (§8.5) |
+| No handler within the cleanup block accepts the signal | No handler established before the transfer began is offered the signal. The exception escapes the cleanup. The handlers and the restarts that the cleanup block had established around the signal end with it: a cleanup block further inside, which runs on the way out, reaches only those that it establishes itself. The unwinding continues, the remaining cleanup blocks run once each, and the execution ends as a failure and not as cancelled (§8.5) |
 
 A `Warning` or `Notification` that no handler within the cleanup block accepts has its default action at the signal point (§18.1).
 
 An invocation is refused and not dropped. A non-local return has no point at which it could be refused, so it is not performed (above). A restart is selected by name among the visible restarts. A handler that asks therefore learns that the restart cannot be chosen, and a handler that invokes it receives an error that it can handle.
 
-**Signals that were active:** A signal whose handler was running when the cancellation was accepted ends with that handler. A cleanup block that still holds its exception cannot resume it. Restart inspection and invocation through that exception, `resume:` included, signal `CannotReturn`, as for every signal that is no longer active (§5.5.6). A handler-completion operation on it finds no active handler and transfers no control (§5.5.5).
+**Signals that were active:** A signal whose handler was running when the cancellation was accepted ends with that handler. A cleanup block that still holds its exception cannot resume it. Restart inspection and invocation through that exception, `resume:` included, signal `CannotReturn`, as for every signal that is no longer active (§5.5.6). A handler-completion or forwarding operation on it finds no active handler and signals `CannotReturn` as well, at its point of call. Handled within the cleanup block, that error changes nothing about the transfer. Unhandled, it escapes the cleanup like any failure, and the execution ends as a failure (above).
 
 **Inside a transaction:** The transfer abandons the transaction and continues in the receiving domain (§8.7). For a failure or a restart transfer, the restarts beyond the abort boundary stay visible to the cleanup blocks of the scope, and a signal whose handler lies beyond it stays active (§18.4). For cancellation they do not. They belong to the cancelled execution, and they end with the others. A wait request in a cleanup block of a scope that the transfer abandons makes no process wait and executes nothing again. It ends the unwinding of that scope, whose remaining cleanup blocks do not run, and the transfer continues (§16.9.4).
 
@@ -5842,7 +5850,7 @@ Repeated requests must not interrupt mandatory settlement indefinitely.
 
 #### Cleanup blocks
 
-A cleanup block is the argument of `ensure:`, or the block of another protocol by which the corpus establishes required cleanup of the application. It runs from its activation until control leaves it. Everything that its execution evaluates in between runs within it: the methods that it calls, the handlers that it establishes, and the protected blocks and cleanup blocks nested in it. Another execution that it starts does not run within it, however that execution is scheduled.
+A cleanup block is the argument of `ensure:` or of `ifCurtailed:`, or the block of another protocol by which the corpus establishes required cleanup of the application. It runs from its activation until control leaves it. Everything that its execution evaluates in between runs within it: the methods that it calls, the handlers that it establishes, and the protected blocks and cleanup blocks nested in it. Another execution that it starts does not run within it, however that execution is scheduled.
 
 > No cancellation request ends a cleanup block. While a cleanup block of an execution runs, delivery to that execution is deferred.
 
@@ -5902,6 +5910,7 @@ A terminal outcome is established only after required cleanup and settlement.
 - A normal computation may complete before cancellation delivery wins.
 - Once cancellation delivery is accepted, ordinary successful return does not override it.
 - An unhandled exception escaping cancellation cleanup produces failure, not a successful cancellation outcome.
+- An unhandled exception ends its process, and nothing in the cleanup of that exit keeps the process (§5.4).
 - A cancellation request does not erase an already established failure.
 - Exactly one terminal outcome is published.
 
@@ -5976,7 +5985,7 @@ Let:
 - **C** mean that a cancellation of the invoker has been accepted for the enclosing operation, or that a required child has established a cancelled outcome. In a task scope that its owner has cancelled, the cancelled outcome of a child does not count;
 - **O** mean that the owner of a task scope has cancelled the scope before it settled (§10.5). Only a task scope has this condition.
 
-A reportable failure includes an established child failure, an applicable body or operation-level failure, or an exception escaping required cleanup. A provisional signal, discarded candidate outcome, or cancellation request alone is not a reportable failure.
+A reportable failure includes an established child failure, an applicable body or operation-level failure, or an exception escaping required cleanup. A provisional signal, discarded candidate outcome, or cancellation request alone is not a reportable failure. A failure of the body that a transfer has replaced (§10.8) is no longer reportable.
 
 | Established conditions after required settlement | Facility outcome |
 |---|---|
@@ -6617,11 +6626,13 @@ Every accepted borrow is returned before the scope becomes settled.
 
 The scope records one immutable **child settlement outcome** after all accepted children settle.
 
+In this section and in §8.9, a failure of the body that begins its exit before the scope has settled counts as scope cancellation by the owner (§10.8).
+
 | Child outcomes and settlement conditions | Recorded outcome |
 |---|---|
 | One or more established child failures, or a failure of required settlement | Failed |
 | No failure, and scope cancellation by the owner before the scope settled | Cancelled by its owner |
-| No failure and no scope cancellation by the owner, but at least one cancelled child or cancellation accepted while joining | Cancelled |
+| No failure and no scope cancellation by the owner, but at least one cancelled child, or a cancellation of the owner accepted before the scope settled. A scope that a cleanup block opened during the owner’s cancellation control transfer does not count that cancellation (§8.4) | Cancelled |
 | Every child completed successfully, with no accepted cancellation, no scope cancellation by the owner, and no settlement failure | Successful |
 | No children, with no accepted cancellation, no scope cancellation by the owner, and no settlement failure | Successful |
 
@@ -6666,6 +6677,7 @@ Once the scope carries the condition, its recorded outcome can no longer be Succ
 | An established child failure | Failed |
 | An established child cancellation | Cancelled, or Failed when a failure is also established, or Cancelled by its owner when the owner also cancels the scope and no failure is established |
 | Scope cancellation by the owner | Cancelled by its owner, or Failed when a failure is also established |
+| A failure of the body (§10.8) | Cancelled by its owner, or Failed when a child or settlement failure is also established |
 
 For example:
 
@@ -6795,7 +6807,19 @@ If the scope has not settled, exit closes it and settles its children.
 
 A body failure or accepted body cancellation requests cancellation of unfinished children.
 
-Implicit join delivers no restart offer. Body exit closes the offer channels of the scope’s children, and an offer still pending is then abandoned (§19.12.10).
+A failure of the body cancels the scope as its owner would (§10.5). The cancellation is contained: without an established child failure, the scope records Cancelled by its owner, and no cancelled child delivers cancellation to the owner. The failure of the body leaves the scope as the scope failure. Where a transfer replaces that failure, the transfer completes after settlement, unless a child failure or a cancellation of the owner itself takes precedence.
+
+**Which handlers are asked:** The search for a handler of an `Error` raised in the body ends at the scope. Where no handler within the body accepts it, the body fails. No handler outside the scope is offered the original exception: after the children have settled, the scope failure that contains it is signaled where the scope was run (table below). An exception that is not an `Error`, such as a `Warning` or a `Notification`, is offered to the handlers outside the scope as it was signaled. Where no handler accepts it and its default action would end the process, the body fails, and the scope failure contains it. A handler that resumes it lets the body continue. One that completes otherwise leaves the body by a transfer (§5.5.5): the body is not failing then, and the paragraph below does not apply.
+
+The exit of a failing body begins when its unwinding begins. From then on a non-local return that leaves a cleanup block of the body is not performed: the cleanup block ends, the value is discarded, and the exit continues with the failure. The handlers and restarts that were established in the body before the exit began have ended. Those that the owner established outside the scope stay in force. A handler that the owner established outside the scope may accept a signal that a cleanup block of the body raises. A non-local return that this handler performs is a transfer of the handler and not of the cleanup block. It is performed as `return:` and a restart transfer are: it replaces the failure of the body, and it takes effect after the settlement of the scope, unless a child failure replaces it.
+
+Before the body fails, the signal has the offer point that it would have if it ended the process (§19.12.4). An answer or a plan entry that is applied there continues the body. The scope failure is a signal of its own, with its own offer point. A supervisor that declined the offer for the failure of the body may therefore be asked again for the scope failure, with the restarts that are then still live. The scope failure contains the failure of the body, with its lapsed offer where it made one (§19.12.11). The offer belongs to that entry, beside those of failed children.
+
+What a cleanup block of the body signals follows the same rules. While the body is failing, an `Error` that no handler within the block accepts takes the place of the failure: the scope failure contains it, and it may record the earlier failure in its causal description (§19.10). Any other exception is offered to the handlers outside the scope as it was signaled. During a cancellation control transfer of the owner those handlers have ended, and §8.3 applies.
+
+A transaction draws this line elsewhere (§18.1). An exception that no handler within it accepts crosses its boundary as a reconstructed failure, except that a `Warning` or a `Notification` has its default action inside, unless a handler forwards it with `pass` or `outer`. A scope rolls nothing back, so its body’s state is still valid for a handler outside. An exception that is not an `Error` therefore reaches the handlers outside the scope as it was signaled, a `Warning` or a `Notification` included.
+
+Implicit join delivers no restart offer. Body exit closes the offer channels of the scope’s children. An offer that is still pending is withdrawn where the exit cancels the child, and abandoned otherwise (§19.12.10).
 
 Implicit scope exit observes the child settlement outcome only if that outcome has not already been delivered by an explicit join.
 
@@ -7222,7 +7246,7 @@ widgets := items
 
 An answer supplies data and never a unit (§19.12.5):
 
-- an answer transfers no ownership. Exclusively owned mutable storage is not an admissible argument, and neither a transfer argument nor a transfer-unit descriptor crosses as an argument of an answer (§7.5);
+- an answer transfers no ownership. Exclusively owned mutable storage is not an admissible argument, and neither a transfer argument nor a transfer-result descriptor crosses as an argument of an answer (§7.5);
 - a restart that replaces the result of a callback therefore builds the replacement in the callback, in storage that the callback owns, from the data of the answer, as in the example;
 - a reference among the arguments conveys what its own protocol conveys. It gives the callback no access to existing owned storage of the invoking domain (§11.9.1).
 
@@ -9180,6 +9204,8 @@ Every other discard is **unattributed**. Its cause lies in the implementation, f
 - provisional execution, of the same process or of another, that touches the location speculatively;
 - a policy of the runtime, such as a change of view that it chose to make.
 
+A limit of the second kind belongs to a way of executing the attempt. The runtime must eventually supply another way, which is not subject to it (§16.8.2). The transaction ends with a resource failure only where the resources that its execution requires are unavailable (§27.6).
+
 Unattributed discards are permitted. §16.8.2 bounds them.
 
 #### 16.8.2 Quiescent completion
@@ -9249,7 +9275,7 @@ A **condition wait** lets a transaction wait until state that it has read has ch
 
 > A condition wait discards the attempt and executes the transaction again after something that the attempt observed has changed. While it waits, the transaction has published nothing and holds nothing.
 
-Condition waits are an optional capability (Conformance). An implementation that does not provide them rejects the waiting entry form before effect. Where they are provided, this section is normative.
+Condition waits are an optional capability (Conformance). An implementation that does not provide them rejects the waiting entry form before effect, with `CapabilityUnavailable` (§4.11.4). Where they are provided, this section is normative.
 
 They are optional because of what they require of every transaction mechanism:
 
@@ -9863,7 +9889,7 @@ The failure information extracted in step 4 retains the scope’s lapsed restart
 
 A reconstructed transaction outcome cannot resume the aborted signal point.
 
-Attempted resumption signals `TransactionBoundaryError`.
+Attempted resumption signals `TransactionBoundaryError`. The signal of a reconstructed exception is recorded as non-resumable, whatever its class answers (§5.5.5).
 
 The same holds for the aborted scope’s restarts. They ended with the scope, and an attempt to invoke one, or to answer its lapsed offer, signals `TransactionBoundaryError` (§18.5).
 
@@ -9903,7 +9929,7 @@ From the beginning of a scope’s exit until the scope is discarded:
 | Has a handler within it invoke a restart beyond the scope’s boundary | The new restart transfer replaces the pending exit (§18.5). The scope is discarded all the same |
 | Completes or forwards an exception whose handler lies beyond the scope’s boundary | The completion, or the crossing of the forwarded exception, replaces the pending exit (§18.5). The scope is discarded all the same (“Handler completion in a cleanup block”, below) |
 
-**Returns:** A non-local return **leaves** a cleanup block of the exit when its home activation was entered before the exit began. Such a return is not performed, wherever its home activation lies: inside the scope being discarded, in an enclosing transaction, or outside every transaction. The cleanup block ends as it would at the end of its code, the value is discarded, and the cleanup blocks that remain run once each, as the exit requires. The validity of the return is not examined, and it signals no `CannotReturn` (§5.4). A return whose home activation was entered while the cleanup block ran is control flow within the cleanup block, and it is performed as usual.
+**Returns:** A non-local return **leaves** a cleanup block of the exit unless its home activation was entered while that cleanup block ran. Such a return is not performed, wherever its home activation lies: inside the scope being discarded, in an enclosing transaction, or outside every transaction. The cleanup block ends as it would at the end of its code, the value is discarded, and the cleanup blocks that remain run once each, as the exit requires. Where a further failure has already left the cleanup block in place of the pending exit, the exit that continues is that failure’s. The validity of the return is not examined, and it signals no `CannotReturn` (§5.4). A return whose home activation was entered while the cleanup block ran is control flow within the cleanup block, and it is performed as usual. A transaction that the cleanup block itself has entered is not abandoned by the transfer. A non-local return that leaves both exits that transaction normally, which commits it, and then ends at the boundary of the cleanup block.
 
 **Handlers and restarts of the scope:** The handlers and the restarts that were established in the scope before its exit began end when the exit begins, as they would if the unwinding had already passed them. A cleanup block runs with the handlers and restarts that it establishes itself, and with the restarts beyond the scope’s boundary (§18.5). A signal that a cleanup block raises is therefore offered to no handler of the scope outside that cleanup block, and no restart of the scope outside it is visible to the signal (§5.5.3). A `Warning` or `Notification` that no handler within the cleanup block accepts has its default action at the signal point (§18.1).
 
@@ -9913,7 +9939,7 @@ From the beginning of a scope’s exit until the scope is discarded:
 
 | Handler of the signal | The signal during the exit | A completion or forwarding operation in a cleanup block |
 |---|---|---|
-| Established in a scope whose exit has begun | Ends with its handler when that exit begins | Finds no active handler and transfers no control. Restart inspection and invocation through the exception, `resume:` included, signal `CannotReturn` (§5.5.6). The exit continues |
+| Established in a scope whose exit has begun | Ends with its handler when that exit begins | Finds no active handler and signals `CannotReturn` at its point of call, as restart inspection and invocation through the exception do, `resume:` included (§5.5.6). Handled within the cleanup block, the exit continues. Unhandled, it replaces the pending exit, as any failure of the cleanup block does |
 | Established beyond the boundary of every scope whose exit has begun. The handler has entered the transaction (§18.5) | Stays active | `return:`, `retry`, `retryUsing:`, `resume:`, and invocation of the standard restart are transfers that leave the scope, and each replaces the pending exit as a restart transfer does. `pass` and `outer` cross the boundary as a failure, which replaces the pending exit as well. The scope is discarded all the same |
 
 The first row is the rule of §8.3 for the signals of a cancelled execution, applied to the scope. A completion there would end at an activation inside the scope and would keep it. The second row keeps nothing. Every such operation abandons the scope that it leaves (§18.5), so it is performed, where a non-local return is not: the return would commit. The operation follows §18.5 from its own point of call. A value that cannot be exported is refused there, before the operation replaces anything.
@@ -10118,7 +10144,7 @@ The block is created inside the transaction that the operation abandons. As an o
 |---|---|
 | A binding of an activation that was entered outside every abandoned scope | The same binding. It has its valid contents: what an abandoned scope assigned to it is discarded with that scope (§17.2) |
 | A binding of an activation that was entered inside an abandoned scope | A new binding, which no other code shares. Its contents are those at the point of call, extracted as an argument is (§§19.3–19.5) |
-| Its receiver | The receiver that the block had, extracted as an argument is |
+| Its receiver, where the block or a block nested in it uses it | The receiver that the block had, extracted as an argument is |
 | The home of its non-local returns | The same activation, where that was entered outside every abandoned scope. An activation inside one is discarded with its scope, and a non-local return from the reconstructed block is then a return to an activation that has exited (§5.4) |
 
 In the example, `mode` is a binding of the block of the transaction. Its contents are extracted at the point of call, the transaction is discarded, and the reconstructed block is evaluated in place of the protected block with `mode` bound to what the transaction read. The value reports a valid tentative computation, as a restart argument does (§19.2). Had `mode` been declared in the handler block, the assignment would have been discarded with the transaction, and the replacement block would have read `nil`.
@@ -10129,7 +10155,7 @@ The following hold for every reconstructed block:
 - a receiver, or contents of a new binding, that cannot be exported make the operation signal `TransactionBoundaryError` at its point of call, as any argument does. An identity object that an abandoned scope allocated is such contents, unless it is a block (§19.5);
 - the extraction is fixed at the point of call. A cleanup block that assigns to a captured binding during the unwinding does not change what the reconstructed block receives (“Crossing several boundaries”, below);
 - the reconstructed block is a new object in the working domain of its process (§4.14.5, §19.9). It is not the block that the scope created, and no reference leads from one to the other (§19.5);
-- only a block that is itself an argument, a completion value, or a replacement block is reconstructed, together with the blocks that its bindings hold. A reference to a block of an abandoned scope that a value embeds, or that another object holds, stays forbidden (§19.3).
+- only a block that is itself an argument, a completion value, or a replacement block is reconstructed, together with the blocks that its bindings hold and a block that is its receiver. A reference to a block of an abandoned scope that a value embeds, or that another object holds, stays forbidden (§19.3). A block from outside every abandoned scope that a value embeds is a surviving reference and keeps its identity (§19.4).
 
 **Why a block may be reconstructed:** An object that a scope allocated carries state that the scope built, and a reference to it would give access to discarded state (§19.4). A block carries none of its own. What it reads is either state that exists outside the scope, which has its valid contents after the rollback, or contents that the same transfer could have carried as arguments. `failure retryUsing: [ self fallback: mode ]` therefore carries what the invocation of a restart with `mode` as its argument carries, and nothing more.
 
@@ -10683,7 +10709,7 @@ Three forms of recovery follow:
 
 | Form | When the choice is made | Where it applies |
 |---|---|---|
-| Answer plan (§19.12.6) | Before the governed block runs | Process boundaries, abort boundaries, and the extent of a flattened inner `atomic:` |
+| Answer plan (§19.12.6) | Before the governed block runs | Process boundaries, abort boundaries, the extent of a flattened inner `atomic:`, and the body of a task scope |
 | Live offer (§§19.12.8–19.12.9) | While the offering child is suspended at its signal point | Process boundaries with an offer channel |
 | Answered re-execution (§19.12.11) | After the failure has been delivered | Every boundary |
 
@@ -10724,7 +10750,7 @@ A declaration:
 - is descriptive, runs no application code, and grants nothing;
 - fixes the restart’s report text as immutable text. A computed report is not supported.
 
-The standard restart `#resume` (§5.5.5) is offerable only when the exception class’s escape schema declares a resumption kind (§19.11.2). Otherwise it is local and, like any local restart, hides its name from an offer of its own signal (§19.12.3). It plays no part in an offer of another signal (§5.5.5).
+The standard restart `#resume` (§5.5.5) is offerable only when the exception class’s escape schema declares a resumption kind (§19.11.2). Otherwise it is local and, like any local restart, hides its name from an offer of its own signal (§19.12.3). It plays no part in an offer of another signal (§5.5.5). Whether the signal has a standard restart is read from its record (§5.5.5), so that describing an offer runs no application code.
 
 A facility may establish declared restarts of its own around a child’s body, for example to evaluate the body again or to complete the child with a supplied result. They are ordinary offerable restarts of the child’s process. The facility must document their names, parameters, and effects.
 
@@ -10746,7 +10772,7 @@ The offered restarts are determined by shadowing and then filtering, and the off
 
 Building a description reads only what establishment recorded and what the exception’s schema permits. It invokes no application accessor, printer, equality, hash, or serializer (§19.11.5).
 
-A description is bounded. The number of restarts, the report text, and the failure summary have declared limits, and truncation is marked (§19.11.9).
+A description is bounded. The number of restarts, the report text, and the failure summary have declared limits, and truncation is marked (§19.11.9). The limit on the number of restarts shortens the description alone, which lists the innermost ones. An answer plan can choose any offered restart, listed or not (§19.12.6). A supervising execution, and a plan derived from a lapsed offer, choose among the listed ones (§§19.12.5, 19.12.11).
 
 A description is non-authorizing data, admissible for repeated sharing with any execution, and every part of it is validated as such. A holder can read it and can do nothing more with it. In particular, it does not permit answering the offer, inspecting the offering execution, or operating on any object or activity that the failure mentions.
 
@@ -10887,15 +10913,17 @@ The binding is runtime state of the offer, held in the offering execution. It is
 A **governed block** is:
 
 - the body of a logical process, bounded by its process boundary;
-- a transaction scope with an abort boundary (§18.1), bounded by that boundary; or
-- a flattened inner `atomic:` block to which an answer plan was supplied, bounded by its dynamic extent (§19.12.6).
+- a transaction scope with an abort boundary (§18.1), bounded by that boundary;
+- a flattened inner `atomic:` block to which an answer plan was supplied, bounded by its dynamic extent (§19.12.6); or
+- the body of a task scope to which an answer plan was supplied, bounded by its dynamic extent (§19.12.6).
 
-The first two kinds end at a boundary that a failure crosses. The third has no boundary. It is part of the enclosing transaction and is a governed block only for the plan supplied to it. A flattened inner `atomic:` without a plan is not a governed block.
+The first two kinds end at a process boundary or an abort boundary. The other two have neither. A flattened block is part of the enclosing transaction, and the body of a scope is part of its process. Each is a governed block only for the plan supplied to it, and without a plan it is not one.
 
 An **offer point** arises when a signal raised in a governed block has found no accepting handler within it and:
 
-- would otherwise end a process body or a transaction scope as a failure; or
-- would otherwise continue its handler search beyond a flattened block, in the enclosing transaction.
+- would otherwise end a process body, the body of a task scope, or a transaction scope as a failure;
+- would otherwise continue its handler search beyond a flattened block, in the enclosing transaction; or
+- would otherwise leave the body of a task scope to which an answer plan was supplied.
 
 **Forwarded exceptions:** The offer point is that of the signal which is propagating, and a block has one only for a signal that was raised within it. A handler that forwards determines that signal (§5.5.5):
 
@@ -10907,7 +10935,9 @@ An **offer point** arises when a signal raised in a governed block has found no 
 
 A transaction scope that a handler has entered is therefore left without an offer by `pass`, and an answer plan may keep it for a resumable `outer` (§18.5).
 
-A `Warning` or `Notification` whose default action continues execution reaches no offer point (§18.1). Cancellation reaches none (§5.5.7).
+**Out of a child in the block:** A handler may forward an exception out of a transaction or a synchronous closed child (§20.14) that lies in the block. The reconstructed failure is then a signal at the entry of that scope (§18.5), and the restarts visible there are offered for it. After `outer` for a resumable exception, the block has this offer point wherever the exception was signaled. After `pass`, and after `outer` for a non-resumable exception, it has it only if the signal that is forwarded was raised in the block. Where that exception is itself a reconstruction that `pass` took out of such a scope, this is the signal that was passed there.
+
+A signal reaches no offer point where its default action continues execution within the block. In a process body this holds for every exception whose default action returns; in a transaction scope, for a `Warning` or `Notification` that is not forwarded out of it with `pass` or `outer` (§18.1). Cancellation reaches none (§5.5.7).
 
 An offer exists only when at least one restart is offered (§19.12.3). Without one, the signal proceeds as unhandled and its failure description carries no offer.
 
@@ -10921,6 +10951,10 @@ Step 2 is omitted for a process whose cancellation control transfer is under way
 
 At the offer point of a flattened block, only step 1 applies. Without an applicable entry nothing lapses and no failure description is built. Handler search continues in the enclosing transaction with the signal unchanged, including its identity and resumability (§18.1). If the signal finds no accepting handler in the enclosing governed block either, that block has its own offer point, and the offer there is determined for that block.
 
+At the offer point that the plan of a scope body has, only step 1 applies as well. Without an applicable entry the signal goes on as it would without the plan (§10.8). For a `Warning` or a `Notification` the plan of a scope body is asked only when no handler accepts it and its default action would end the process.
+
+Where scopes with plans are nested, their plans are consulted from the innermost scope outwards, for the signal as it was raised and before any of the bodies fails. The offer point of the process body follows, with its plan and its offer channel. Each plan chooses only among the restarts established in the body that it governs, the bodies nested in it included. For an exception that is not an `Error`, the handlers between two scopes are asked before the plan of the outer one.
+
 In every step, application code runs only in its own execution: a restart’s block in the offering execution, and any deciding handler in the receiving execution.
 
 An offer point is established only by valid execution. A signal in an unvalidated candidate posts no offer and establishes no lapsed offer until its logical position is established (§20.5, §25.4). A plan entry it applies remains provisional with the candidate.
@@ -10931,12 +10965,12 @@ An **answer** names one restart of one offer and supplies its arguments.
 
 An answer is data. It is validated before it takes effect:
 
-- the name must be one the offer lists;
+- the name must be one the offer lists or, for a plan entry, that of an offered restart (§19.12.6);
 - the arguments must match the restart’s parameter declaration in number and kind;
 - every argument must be admissible for the offering execution under §7;
 - encoding and reconstruction use the trusted rules of §19.3 and invoke no application code.
 
-A name the offer does not list is invalid, even when a restart with that name is live in the offering process (§19.12.3).
+Any other name is invalid, even when a restart with that name is live in the offering process (§19.12.3).
 
 An answer has no authority of its own. It transfers no ownership, establishes no borrow, and gives neither execution authority over the other. Exclusively owned mutable storage is not an admissible argument. A program that must hand storage to the offering execution uses a transfer protocol separately.
 
@@ -10965,7 +10999,7 @@ An exception class selects itself and its subclasses, as a handler for that clas
 
 A class is selected whether or not it has an established schema. An entry records the class, not its name, and carries it as a class reference, which is admissible for repeated sharing (§4.9). A selector that is none of these five kinds is rejected when the plan is constructed.
 
-The application bound is an integer of at least 1 (§1.8.4). Zero, a negative integer, and a number that is not an integer are rejected when the plan is constructed, as an invalid selector is. `2.0` and a fraction with denominator 1 are not integers, although each is `=` to one. An entry that should never apply is left out of the plan. No value of the bound means without limit: an entry applies a finite number of times in each evaluation of the governed block.
+The application bound is an integer of at least 1 (§1.8.4). Zero, a negative integer, and a number that is not an integer are rejected when the plan is constructed, as an invalid selector is. `2.0` and a fraction with denominator 1 are not integers, although each is `=` to one. An entry that should never apply is left out of the plan. No value of the bound means without limit: an entry applies a finite number of times in each evaluation of the governed block. The rejection signals `InvalidArgument`, and no plan is constructed. An argument that may not cross the boundary signals `BoundaryViolation`.
 
 Conceptually:
 
@@ -10996,11 +11030,13 @@ A plan is descriptive. It does not itself:
 
 Its argument values are passed as an answer’s are. A plan holds them: they are reachable for as long as the plan is reachable or governs an execution that has not settled (§4.12.4). A reference among them reaches every execution the plan governs, and every holder the plan is passed to, with what its own protocol conveys (§19.12.5, §19.12.14).
 
-A plan governs one block (§19.12.4): the body of each child an operation creates, or the block of one `atomic:` or `atomicNested:`. That block is a transaction scope with an abort boundary, or a flattened inner `atomic:`.
+A plan governs one block (§19.12.4): the body of each child an operation creates, the block of one `atomic:` or `atomicNested:`, or the body of one task scope. The block of a transaction is a transaction scope with an abort boundary, or a flattened inner `atomic:`.
 
-The same answer-plan facility must be available to futures, tasks, structured forks, parallel collection and reduction operations, `atomic:`, and `atomicNested:`. Transfer-result collection is one of these operations (§11.9.8).
+The same answer-plan facility must be available to futures, tasks, structured forks, task-scope bodies, parallel collection and reduction operations, `atomic:`, and `atomicNested:`. Transfer-result collection is one of these operations (§11.9.8).
 
 A plan supplied at child creation crosses as data. Its arguments are validated for the child during the facility’s boundary setup, and inadmissible arguments reject the creation before acceptance (§6.8.9). A plan supplied at transaction entry crosses no process boundary.
+
+A plan supplied to a task scope governs the body alone. It governs no child of the scope, and it chooses among the restarts established in the body. The plan of a scope body is consulted for a signal of a cleanup block of that body as well. Once the exit of the body has begun, only the restarts established within the cleanup block can be chosen. An entry that applies continues the cleanup block and not the body: the exit continues when the cleanup block completes.
 
 ##### Selecting by class
 
@@ -11044,7 +11080,7 @@ A plan presents the selector of each entry for inspection: a class, a set of cla
 At an offer point, entries are considered in plan order. An entry applies when:
 
 1. Its selector matches the signaled exception: the selector is every exception, the exception’s exact class is a selected class or inherits from one, the exception’s exact class is the selector’s exact class, or the established tag of that exact class is the selector’s tag.
-2. The offer lists its restart name.
+2. Its restart name is that of an offered restart, whether or not the description lists it (§19.12.3).
 3. Its arguments satisfy that restart’s parameter declaration.
 4. Its application bound is not exhausted.
 
@@ -11052,7 +11088,7 @@ The first applicable entry is applied as an answer to that offer (§19.12.5), an
 
 Entries whose selectors overlap are distinguished by plan order alone. No entry is preferred for being more specific: an entry for a subclass takes precedence over an entry for its superclass only when it is placed first.
 
-An entry holds a name, not an establishment. It is matched against each offer separately. An entry whose name the offer does not list does not apply, even when a restart with that name is live in the governed block (§19.12.3).
+An entry holds a name, not an establishment. It is matched against each offer separately. An entry whose name is that of no offered restart does not apply, even when a restart with that name is live in the governed block (§19.12.3).
 
 Applications are counted per evaluation of the governed block, as part of that evaluation’s execution state. An entry has one bound, however many classes it selects, and its applications to different classes count against that bound. Rollback or retry of the evaluation restores the count (§16.2, Companion §2.4).
 
@@ -11178,7 +11214,7 @@ It runs under the supervising execution’s current authority. Storage lent to c
 | A decline, resumption without an answer, or no accepting handler | Declined | Continues |
 | Return, `retry`, or another transfer out of the observation | Remains pending | Ends |
 
-Answering or declining through the offer condition also resumes the condition, so control returns to the observation.
+Answering or declining through the offer condition also resumes the condition, so control returns to the observation. Through a condition whose signal has ended, both signal `CannotReturn` before effect, and the offer stays as it is. The live offer obtained as data can still be answered.
 
 If the offer is no longer pending when the handler answers or declines through the condition, the operation has no effect and the condition resumes. The observation then reports the facility’s outcome.
 
@@ -11197,7 +11233,7 @@ Leaving a collection or reduction operation from an offer handler is exit from t
 
 The second row is the rule above and not an exception to it. The failure is established during the settlement of the exit, so it replaces the transfer: the return, the `retry`, or the other transfer of the handler is not performed, and the operation signals its failure in the supervising execution. A handler that must leave whatever the other invocations are doing handles that failure outside the operation.
 
-Implicit join is not a delivery point. Task-scope body exit closes the offer channels of the scope’s children, so an offer still pending is then abandoned, and exit proceeds under §10.8 (§19.12.10).
+Implicit join is not a delivery point. Task-scope body exit closes the offer channels of the scope’s children, so an offer still pending then ends, as withdrawn or as abandoned (§19.12.10), and exit proceeds under §10.8.
 
 ##### Data delivery
 
@@ -11266,13 +11302,15 @@ An offer channel closes when:
 
 Before a supervising process’s termination is established, the runtime closes every offer channel that process supervises. This is mandatory lifecycle bookkeeping (Companion §1.1). It is independent of the reachability of any handle.
 
-A pending offer on a closing channel is abandoned, unless cancellation delivery withdraws it first. A child whose channel has closed makes no further live offers, and its later offer points lapse at once (§19.12.4).
+A pending offer on a closing channel is abandoned, unless cancellation delivery withdraws it first. A child whose channel has closed makes no further live offers, and its later offer points lapse at once (§19.12.4). A child whose cancellation has been requested takes the cancellation at its offer point outside a cleanup block instead of offering (§8.3).
+
+The exit of a scope body that requests cancellation of the scope’s children, by a failure or an accepted cancellation, does so before it closes their channels. A child that is then in an offer wait outside every cleanup block receives the cancellation, and its offer ends as withdrawn. After a normal return, or a transfer that is treated as a return (§10.8), no cancellation is requested: the offer is abandoned, and the child fails. The offer of a child that waits inside a cleanup block is abandoned in every case (§8.4).
 
 Abandonment of a `Pending` endpoint is the one closing that withdraws. It requests cancellation of the producer and, when the producer is in an offer wait, delivers that request in the same event (§4.20.2). The offer ends as withdrawn, not as abandoned, and the producer unwinds under cancellation (§8.3). Where the offer wait lies inside a cleanup block, the request is deferred (§8.4), and the offer ends as abandoned.
 
 ##### After a decline or abandonment
 
-The signal proceeds as unhandled at its signal point. The exception’s unhandled behavior runs, the process unwinds with required cleanup, and the facility establishes its failure outcome with the offer recorded as declined or abandoned (§19.12.11).
+The signal remains unhandled. Its default action does not run again: in a process body it has run before the offer (§19.12.4), and in a transaction the failure crosses the boundary without it (§18.1). The process unwinds with required cleanup, and the facility establishes its failure outcome with the offer recorded as declined or abandoned (§19.12.11).
 
 The minimum protocol provides no timed abandonment. A channel whose supervising execution remains live and never reaches a delivery point leaves its offering child waiting.
 
@@ -11296,9 +11334,9 @@ A lapsed offer is descriptive. It:
 - cannot be answered;
 - grants no authority over the failed execution.
 
-An attempt to answer one signals the offer-state error, or `TransactionBoundaryError` for an offer that lapsed at an abort boundary (§18.3).
+An attempt to answer one signals the offer-state error, or `TransactionBoundaryError` for an offer that lapsed at an abort boundary (§18.3). An answer through a description signals the offer-state error also while the offer is still pending: a description is never the answer endpoint.
 
-A name in a lapsed offer denotes an establishment that has ended. It is unrelated to any restart with the same name visible to the receiving handler. Invocation through the delivered failure selects among the receiving execution’s own restarts (§5.5.6, §18.5).
+A name in a lapsed offer denotes an establishment that has ended. It is unrelated to any restart with the same name visible to the receiving handler. Invocation through the delivered failure selects among the receiving execution’s own restarts (§5.5.6, §18.5). A restart that the owner established outside a failed scope may still be live. A handler of the scope failure chooses it by name through that failure (§5.5.4), not through the lapsed offer.
 
 A lapsed offer is available from a safe failure description (§9.8.2), from a typed reconstruction (§19.11.8), and from each entry of a structured failure aggregate.
 
@@ -11319,7 +11357,7 @@ A receiving handler may derive an answer plan from a lapsed offer and execute th
 
 Re-execution is a new execution: a new transaction, a new child, or a new request.
 
-The derived plan carries a restart name and arguments. It is bound to no establishment of the lapsed offer. Its entry selects the exact class of the signaled exception: by its tag where that class has an established schema, and otherwise by the class reference that the failure summary carries (§19.12.3, §19.12.6). It never selects every exception. An entry for every exception would apply, in the new execution, to an unrelated signal whose offer happens to list a restart of the same name. A handler that wants the entry to cover a class with its subclasses constructs the plan itself (§19.12.6). In the new execution its entry applies only where an offer lists that name, and it then invokes the establishment that offer binds (§19.12.6).
+The derived plan carries a restart name that the lapsed offer lists, and arguments that match the restart’s declaration in number and kind. Anything else is rejected. The rejection signals `InvalidArgument`, and no plan is constructed. An argument that may not cross the boundary signals `BoundaryViolation`. The plan is bound to no establishment of the lapsed offer. Its entry selects the exact class of the signaled exception: by its tag where that class has an established schema, and otherwise by the class reference that the failure summary carries (§19.12.3, §19.12.6). It never selects every exception. An entry for every exception would apply, in the new execution, to an unrelated signal whose offer happens to list a restart of the same name. A handler that wants the entry to cover a class with its subclasses constructs the plan itself (§19.12.6). In the new execution its entry applies only where a restart of that name is offered, listed or not, and it then invokes the establishment that this offer binds (§§19.12.3, 19.12.6).
 
 It is not resumption (§18.3). The earlier signal point is gone, effects validly published before the failure remain (§5.1), and nothing guarantees that the new execution reaches the same offer point or makes the same offer.
 
@@ -11339,7 +11377,7 @@ A future or task created in transfer-result mode has no ordinary result observat
 
 The minimum protocol supervises such a producer only when its receiving endpoint is bound to the creating process. The supervising execution and the designated receiving domain are then one process, and the transfer receiver is the one handle through which that process claims and is delivered offers.
 
-A supervised creation that designates any other receiving domain is rejected before creation acceptance (§8.11.3). An endpoint bound to an actor ownership domain is not eligible, including when the creator is a turn of that actor: a later turn could claim, but it would not be the supervising execution.
+A supervised creation that designates any other receiving domain is rejected with `InvalidArgument` before creation acceptance (§8.11.3). An endpoint bound to an actor ownership domain is not eligible, including when the creator is a turn of that actor: a later turn could claim, but it would not be the supervising execution.
 
 Answer authority and claim authority remain distinct (§8.11.1). Supervising a producer does not permit claiming its result, and designation as its receiving domain does not permit answering its offers. The minimum protocol requires only that one process hold both.
 
@@ -13001,6 +13039,8 @@ No sequence of these operations duplicates a protected runtime object, produces 
 
 A rejected operation signals `ProtectedObjectError` before effect. It allocates nothing, inspects no protected state, and leaves the receiver as it was. The name is a corpus choice, as in §4.11.4. A copy of a context is a copy of its activation: §28.1 rejects it, with the error named there.
 
+A corpus may use `basicNew` of a value class as the first step of its construction protocol. It then answers construction storage under §1.3, which is no value and must not escape, and only completion makes a value of it. Outside that protocol raw instantiation of a value class is rejected.
+
 **Ordinary copies:** A field-for-field copy of an ordinary identity object is a sequence of reads and one allocation.
 
 > A field-for-field copy is one allocation. It is accepted complete, after every read and every validation has succeeded, or no object is created.
@@ -13563,7 +13603,7 @@ An incompatible equality or hashing revision requires a new domain. Existing val
 
 ### 28.7 Image save and restore
 
-An **image** is a saved state of a running system from which that system can be continued. Saving and restoring images is an optional capability (Conformance). This document relies on it in §1.2, §1.7.5, §2.1, §19.11.2, and §28.6.6, and an implementation that provides it obeys this section.
+An **image** is a saved state of a running system from which that system can be continued. Saving and restoring images is an optional capability (Conformance). An implementation that does not provide it rejects a request to save or to restore with `CapabilityUnavailable` (§4.11.4). This document relies on it in §1.2, §1.7.5, §2.1, §19.11.2, and §28.6.6, and an implementation that provides it obeys this section.
 
 > An image is one cut of the committed history, with the logical execution state of that cut. A restoration continues a permitted execution from there.
 
@@ -14233,6 +14273,7 @@ The corpus must additionally document, with executable examples:
 57. A handler that enters a transaction and performs `retryUsing:` with a block literal that reads a temporary of the block of the transaction, beside the same handler with that variable declared in the handler block: the replacement block evaluating with what the transaction read in the first, and with the contents from before the transaction in the second (§17.2, §18.5).
 58. Where condition waits are provided: a first block of `orElse:` that writes and then fails, with a handler outside the `orElse:` that completes the exception, beside the same block wrapped in `atomicNested:` inside the first block: the write kept and the exception arriving as signaled in the first, and the write discarded and a reconstruction arriving in the second (§16.9.5, §20.14).
 59. A class that gains an instance variable while one of its instances is lent under an exclusive borrow and another is a member of a unit in escrow: the modification accepted, the borrower and the later claimant finding the new field holding `nil`, and each domain filling the field of its own instances afterwards (§28.3).
+60. A program that survives an error with `on: Error do: [ :e | e return: nil ]`, beside `ifCurtailed: [ ^ nil ]`, which returns when a handler has taken the error and does not save a process that ends by it (§5.4).
 
 #### The wrapped private result
 
@@ -14755,7 +14796,8 @@ Conformance testing must cover combinations, including:
 - **F** (live shared lexical bindings) transactional captured cell written by another process between snapshot and abort (§17.2’s no-physical-snapshot rule);
 - **F** (replay) replay divergence handling and cancellation-observation-point fidelity.
 
-Full baseline conformance includes §6.8, §11.9, and the corpus helper of §33.5 (Conformance).
+Full baseline conformance includes §6.8, §11.9, and the corpus helper of §33.5 (Conformance);
+- **B** an allocation whose weak references a collection has cleared being yielded by no later weak-reference read or instance enumeration.
 
 #### Cancellation, reductions, and task scopes
 
@@ -14771,6 +14813,11 @@ Full baseline conformance includes §6.8, §11.9, and the corpus helper of §33.
 - **B** caught explicit scope-join failure not being reported again at implicit exit;
 - **B** repeated explicit joins re-observing the cached settlement outcome;
 - **B** a new body failure after a caught join failure without duplicate child-failure entries;
+- **B** a cleanup block of a failing scope body signaling again, or returning non-locally: no handler of the body asked, the return not performed, and the scope failure signaled outside after the children have settled;
+- **B** a handler outside a scope offered a `Warning` of the body as signaled, and offered an `Error` of the body only as the scope failure;
+- **B** a handler outside a failing scope that accepts a `Warning` of a cleanup block of the body: its `return:`, its restart and its non-local return each performed after the settlement, in place of the scope failure; and a non-local return of a handler established inside the cleanup block not performed;
+- **B** a failing scope body whose cleanup block joins, with an unfinished child, and with a child cancelled before the failure: the join returning, the scope recording Cancelled by its owner, and the scope failure signaled outside;
+- **B** the failure of a scope body replaced by a `return:`, a restart and a non-local return of a handler outside: where all children have succeeded, and where the failure has cancelled one, the owner continuing with the value after the settlement; and where a child fails during its cleanup, the scope failure in its place;
 - **B** unauthorized scope operations by a child failing before observation or effect;
 - **B** cancellation-only transfer collection settlement discarding unclaimed successful units;
 - **I** (provisional execution) provisional transactional cancellation producing no established sibling-cancellation effect;
@@ -15205,7 +15252,7 @@ Where A aborts, this outcome is a **B** test. Where A retries, it is an **I** te
 - **I** (internal retry) internal transaction retry discarding restart establishments and invocations without running `ensure:` blocks;
 - **B** a restart beyond an abort boundary invoked from inside the transaction discarding its tentative writes before the restart’s block runs;
 - **B** the same invocation with an inexportable argument signaling `TransactionBoundaryError` before any unwinding;
-- **B** invocation of an aborted scope’s restart through a reconstructed failure signaling `TransactionBoundaryError`;
+- **B** invocation of a restart that the lapsed offer of an aborted scope lists, through the reconstructed failure, signaling `TransactionBoundaryError`;
 - **B** a restart transfer crossing a closed child boundary and an outer abort boundary: the child’s `ensure:` blocks running against the child’s tentative state, the outer scope’s `ensure:` blocks running after the child’s changes have been discarded, and the restart’s block running after both rollbacks;
 - **B** the arguments of such a transfer being extracted before any unwinding, unaffected by what the cleanup blocks do, and reconstructed once in the receiving domain;
 - **B** a signal in a cleanup block that is handled inside that block leaving the restart transfer to complete;
@@ -15226,9 +15273,11 @@ Where A aborts, this outcome is a **B** test. Where A retries, it is an **I** te
 - **B** a cleanup block performing `return:` on an exception whose handler was established beyond the boundary, while a failure crosses the boundary of a transaction that the handler has entered: the transaction publishing nothing, the remaining cleanup blocks running once each, the failure reaching no handler beyond the boundary, and the `on:do:` expression of that handler answering the value;
 - **B** the same with `retry` and with `resume:`, and while a restart transfer beyond the boundary is pending: the pending transfer replaced, its restart’s block not running, and the transaction publishing nothing;
 - **B** `pass` performed in such a cleanup block: the reconstruction of the forwarded exception replacing the pending exit and reaching the handlers that enclose the forwarding handler;
-- **B** a cleanup block performing `return:` on an exception whose handler was established in the scope and was running when the exit began: no control transferred, `resume:` through that exception signaling `CannotReturn`, and the exit continuing with the pending failure or transfer;
+- **B** a cleanup block performing `return:` on an exception whose handler was established in the scope and was running when the exit began: `CannotReturn` signaled at the point of call, as by `resume:` through that exception, the exit continuing with the pending failure or transfer where the cleanup block handles that error, and the error replacing the pending exit where it does not;
 - **B** a non-local return from a cleanup block of a closed child whose failure a handler of the enclosing transaction then handles: the child being discarded, and the enclosing transaction continuing and publishing without the child’s changes;
 - **B** an `ensure:` block executing a non-local return during the cancellation control transfer of its process: the transaction not committing, and the cancellation being delivered;
+- **B** a non-local return out of a cleanup block of a process that ends by an unhandled exception: not performed, the remaining cleanup blocks running once each, and the process ending as a failure, for `ensure:` and `ifCurtailed:` alike;
+- **B** the same return performed where a handler has taken the exception and unwinds;
 - **B** a cleanup block signaling during the cancellation control transfer of its process, with a restart that the process established outside the cleanup block: `hasRestart:` answering false for its name in a handler within the cleanup block, its invocation signaling the restart-selection error with nothing unwound, its block not running, and the process ending as cancelled; and a restart established within the cleanup block being visible and its invocation completing there;
 - **B** the same signal with no handler within the cleanup block and a handler for it that the process established before the cancellation: that handler not running, the remaining cleanup blocks running once each, and the process ending as a failure and not as cancelled;
 - **B** a cleanup block resuming, during the cancellation control transfer, an exception whose handler was running when the cancellation was accepted: `CannotReturn`, the signal point not continuing, and the process ending as cancelled when the cleanup block handles that error;
@@ -15237,6 +15286,7 @@ Where A aborts, this outcome is a **B** test. Where A retries, it is an **I** te
 - **B** a second cancellation request recorded for a process during its cancellation control transfer, while a cleanup block of the transfer waits in a waiting access: the wait lasting until the access is granted, the cleanup block and the remaining cleanup blocks running once each to completion, and the process ending as cancelled with one terminal outcome;
 - **B** an explicit cancellation check inside a cleanup block with a request pending: the check returning, the cleanup block completing, and the request delivered at the first cancellation point outside the block;
 - **B** a join inside a cleanup block of a scope whose recorded outcome is Cancelled, during a cancellation control transfer that is already under way: the cleanup block ending at the join, a cleanup block nested around the join running, and the remaining cleanup blocks running once each, with the process ending as cancelled;
+- **B** a join inside a cleanup block of a cancelled owner, in a scope that has not settled and whose children had all finished before the cancellation: the cleanup block ending at the join, a cleanup block nested around the join running, and the results of the children remaining observable; and the join returning where the scope had settled before the cancellation;
 - **F** (cancellation of a scope child) the same join on a normal exit, where a child of the scope was cancelled through a cancellation capability and the owner did not cancel the scope: the same observations, with the process ending as cancelled;
 - **B** a task scope opened inside a cleanup block during the cancellation control transfer of its process: its forks accepted without a cancellation request, its children running their bodies, and its join returning the scope;
 - **B** a cancellation request recorded while a cleanup block of a restart transfer runs: the cleanup block completing, and the cancellation accepted either between two cleanup blocks, in place of the transfer, or after the restart’s block has begun, and in neither case inside a cleanup block;
@@ -15286,6 +15336,7 @@ Where A aborts, this outcome is a **B** test. Where A retries, it is an **I** te
 - **B** a plan with no applicable entry leaving the crossing, rollback, and reconstruction unchanged, with the lapsed offer retained;
 - **B** a plan supplied to a flattened inner `atomic:` applying an entry when a signal leaves the block with no accepting handler inside it, as an in-scope choice of the enclosing transaction;
 - **B** a plan supplied to a flattened inner `atomic:` with no applicable entry: handler search continuing in the enclosing transaction with the signal’s identity and resumability, and no lapsed offer arising at the block;
+- **B** an exception that a handler passes on with `pass` out of a closed child inside a governed block: the plan consulted for the reconstructed failure where the exception was signaled in that block, and not where it was signaled outside it;
 - **I** (provisional execution) a plan entry applied in a stale candidate child leaving no application-visible trace;
 - **B** a supervised child suspended at its signal point until answered, with nothing unwound before the answer;
 - **B** an answer with a restart name the offer does not list, a wrongly typed argument, or an inadmissible reference being rejected with the offer still pending;
@@ -15294,6 +15345,10 @@ Where A aborts, this outcome is a **B** test. Where A retries, it is an **I** te
 - **B** a handler leaving the observation with the offer pending, and the offer being delivered again at the next delivery point;
 - **B** leaving a supervised collection from an offer handler cancelling and settling every invocation before the transfer completes;
 - **B** an offer pending at task-scope body exit being abandoned, and implicit join delivering none;
+- **B** a supervised process whose scope body signals an `Error` that no handler within the body accepts: the offer made before the body fails, a restart inside the body that the supervisor chooses continuing the body, and after a decline the scope failure signaled outside;
+- **B** a task scope whose body signals an `Error` that no handler within it accepts, under a plan with an entry for it: the restart in the body invoked, the body continuing, no child cancelled, and neither the plan of the process nor its supervisor asked; and, with no applicable entry, the outcome that the scope has without a plan;
+- **B** nested task scopes in a process that is governed by a plan as well, with an `Error` in the inner body that no handler within that body accepts, and a restart in the inner body for each of the three plans to choose: the restart of the inner scope’s plan invoked when all three have an applicable entry, that of the outer scope’s plan when the inner one has none, and that of the process’s plan when neither scope’s plan has one, each time with the inner body continuing and no child cancelled; and, for an exception that is not an `Error`, a handler between the two scopes running although the plan of the outer one has an applicable entry;
+- **B** a cleanup block of a failing scope body that signals an `Error` which no handler within the block accepts, under a plan of that body: with an entry that names a restart established within the cleanup block, that restart invoked, the cleanup block completing, and the scope failure containing the original failure; and with an entry that names only a restart established in the body outside the cleanup block, that restart not invoked, and the scope failure containing the `Error` of the cleanup block;
 - **B** cancellation of a child in an offer wait withdrawing the offer, with a racing answer either taking effect or failing, never both;
 - **B** an established sibling failure cancelling a child in an offer wait;
 - **B** supervising-process termination abandoning the pending offer of an independent supervised future;
@@ -15368,8 +15423,7 @@ Where A aborts, this outcome is a **B** test. Where A retries, it is an **I** te
 - **I** (collection timing: unendable-wait detection) where condition waits are provided, the same two transactions once no other execution can obtain such a reference, through a reference, a weak reference, or an enumeration, and no cancellation request can be recorded for either, for an implementation that states this arrangement among those that its detection covers: each receiving `WaitCannotEnd` after a forced collection, at the entry of its transaction and with nothing published, its observable counterpart permitting both to go on waiting;
 - **I** (collection timing) where condition waits are provided, the same two transactions while no execution outside the two can obtain such a reference and a third process holds a cancellation capability for one of them: neither receiving `WaitCannotEnd` after a forced collection, whether or not the implementation detects unendable waits, and after the cancellation a write by a cleanup block of the cancelled process ending the wait of the other;
 - **I** (collection timing) where condition waits are provided, a waiting transaction whose process alone reaches an object that holds a read-write reference to the storage that it awaits, while another process holds a weak reference to that object: the weak reference not cleared and the process not receiving `WaitCannotEnd` after a forced collection, whether or not the implementation detects unendable waits, and a write by the other process through the object that its weak reference yields ending the wait;
-- **I** (collection timing: unendable-wait detection) where condition waits are provided, the same transaction where no weak reference designates the object, for an implementation that states this arrangement among those that its detection covers: the process receiving `WaitCannotEnd` after a forced collection, still holding the object, and a later write through it succeeding, its observable counterpart permitting the process to go on waiting;
-- **B** an allocation whose weak references a collection has cleared being yielded by no later weak-reference read or instance enumeration.
+- **I** (collection timing: unendable-wait detection) where condition waits are provided, the same transaction where no weak reference designates the object, for an implementation that states this arrangement among those that its detection covers: the process receiving `WaitCannotEnd` after a forced collection, still holding the object, and a later write through it succeeding, its observable counterpart permitting the process to go on waiting.
 
 #### Image save and restore
 

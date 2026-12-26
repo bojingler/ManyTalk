@@ -1915,13 +1915,22 @@ The fresh exception is signalled at the `atomic:` send: handler selection starts
 domain's state was restored (§17.5). If no handler accepts it, its `defaultAction` runs there and
 its value answers the `atomic:` send, as `Exception >> signal` answers it at a signal point (L.1).
 
-**L.5 `TransactionBoundaryError` on resumption (§18.3).** `Interpreter::mark_non_resumable`
-records a kind with each exception — `Reconstructed` for M2's futures, `Boundary` for an abort
-boundary —; `exceptionResume` answers `TransactionBoundaryError` (`Kernel-Transactions`, an `Error`
-with a typed schema) for the boundary kind and `ProtectedSemanticsError` for the other, as today
+**L.5 `TransactionBoundaryError` on resumption (§18.3).** `Interpreter::mark_non_resumable` records
+a kind with each exception — `Reconstructed` for M2's futures, `Boundary` for an abort boundary —;
+`exceptionResume` answers `TransactionBoundaryError` (`Kernel-Transactions`, an `Error` with a
+typed schema) for the boundary kind and `ProtectedSemanticsError` for the other, as today
 (F-34.3-185); and `Exception >> resume:` consults the primitive before `isResumable`, so resuming
 an `Error` reconstructed at a boundary reports the boundary. M6's `atomicNested:` reuses it
-(F-34.3-222).
+(F-34.3-222). *Since 0.10.0* every signal asks for the record as it begins (ADR-040 B), so the
+question takes no lock, and its cost does not grow with the records (`mt_interp::non_resumable`):
+each kind has a weak table hashed by the identity hash, of whose places at most half have ever held
+an entry, cleared ones counted. A reader needs no lock because an entry keeps its place, a full
+table is replaced by a new one, and only a collection moves or clears anything, with the world
+stopped, or takes the replaced table's storage. A writer's release fence after the entry, before
+the exception leaves its hands, and the reader's acquire fence after it got the exception make the
+entry visible to whoever has the exception. *Rejected:* a mark in the exception's header. H0 has no
+free bit (ADR-001: the last one is reserved), so it would be a new format kind, and with it a
+runtime layout version, a rule for the image and one for every copy.
 
 **L.6 `TransactionFailure` (§19.8, §19.11.11).** `Kernel-Transactions`, a non-resumable `Error`
 (layout A.2): the standardized failure of a transaction abort whose information is not
@@ -3484,7 +3493,7 @@ Where the record left room:
 - **L.5.** A `TransactionFailure` (exactly that class) is of the boundary kind by its class, without
   a record in the weak table: the runtime creates one only at an abort boundary, so delivering the
   reservation allocates nothing. Only typed reconstructions take a record, in a second weak table
-  (`World::boundary_non_resumable`).
+  (`World::boundary_non_resumable`; L.5 says how the tables are read).
 - **O.** The registry keeps its 225 rows: `Exception >> primRefuseIfReconstructed` is a second
   method on the primitive `exceptionResume`, told apart by its arity. Resuming an `Error`
   reconstructed from a future's failure therefore signals `ProtectedSemanticsError` (F-34.3-185)
@@ -6264,5 +6273,6 @@ more, up to the first that is held.
 
 Tests: `one_hold_costs_a_transaction_one_attempt_however_long_it_lasts` and
 `a_commit_that_gives_way_waits_with_nothing_held_until_that_hold_has_ended` in `mt-authority`;
-`testASmallTransactionLosesFewAttemptsToALargeCommit` in the corpus's `ConformanceRetryTest`, and
-`testACancelledProcessThatWaitsForALargeCommitEnds` for the cancellation.
+`testASmallTransactionLosesFewAttemptsToALargeCommit` in the corpus's `LargeCommitTest`, and
+`testACancelledProcessThatWaitsForALargeCommitEnds` there for the cancellation. The release gate's runs over
+many seeds leave that class out for its many allocations.

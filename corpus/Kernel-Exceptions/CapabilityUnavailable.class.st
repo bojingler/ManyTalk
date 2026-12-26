@@ -4,8 +4,8 @@
 of its own, a misspelt selector (MessageNotUnderstood) or an operation refused where it stands
 (TransactionEffectError). StagedConformance current leftOut names what is not provided.
 
-The specification asks for the refusal and leaves its error open: §4.11.4 lists no category for it.
-The category is ManyTalk's own until the specification names one."
+The category is one of §4.11.4's. Where the operation would be forbidden in the current transaction as
+well, I am signalled in place of TransactionEffectError."
 Class {
 	#name : #CapabilityUnavailable,
 	#superclass : #Error,

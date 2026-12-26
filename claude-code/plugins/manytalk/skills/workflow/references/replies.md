@@ -65,7 +65,6 @@ Class {
 	#superclass : #Shape,
 	#kind : #value,
 	#fields : [ #side ],
-	#equalityKey : [ #side ],
 	#constraints : { #side : #number },
 	#category : 'Shapes'
 }

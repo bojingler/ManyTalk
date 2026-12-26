@@ -164,6 +164,33 @@ fn an_exported_value_class_reads_back_as_its_corpus_file() {
     assert_exported_class_reads_back("value-class", "Web-Server", "SessionToken");
 }
 
+/// A value class that inherits a field and declares another: its header has its own field, that
+/// field's constraint, and no key, for the key is every representation field (§1.7.1).
+#[test]
+fn an_exported_value_class_that_inherits_fields_reads_back_as_its_corpus_file() {
+    assert_exported_class_reads_back("inheriting-class", "Conformance-Values", "ConformanceCount");
+}
+
+/// A value class whose key names an inherited field and leaves another out.
+#[test]
+fn an_exported_key_with_an_inherited_field_reads_back_as_its_corpus_file() {
+    assert_exported_class_reads_back(
+        "inherited-key",
+        "Conformance-Values",
+        "ConformanceNotedCount",
+    );
+}
+
+/// An abstract value class that declares a field.
+#[test]
+fn an_exported_abstract_value_class_with_a_field_reads_back_as_its_corpus_file() {
+    assert_exported_class_reads_back(
+        "abstract-class",
+        "Conformance-Values",
+        "ConformanceQuantity",
+    );
+}
+
 /// An exception class with an escape schema.
 #[test]
 fn an_exported_exception_class_reads_back_as_its_corpus_file() {
