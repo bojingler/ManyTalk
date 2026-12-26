@@ -597,7 +597,8 @@ the runtime's table.
 so that nobody changes the delivered code, and its image is saved, opens and runs. A first version of
 this change refused such an image. It also would have refused the images of an earlier release of the same
 layout as soon as the table got a name that they lack. A class that an image doesn't have at all is
-`None`, as before.
+`None`, as before. Whoever adds a name to the table thinks of the images of the same layout that lack
+the class: where an application has a class of that name, the runtime would take it for the kernel's.
 
 **What this does not cover.** The kernel's Smalltalk code reads the binding, as all code does. After
 `Smalltalk at: #Interval put: Object` the runtime is whole and `1 to: 3` fails. So does new source text
