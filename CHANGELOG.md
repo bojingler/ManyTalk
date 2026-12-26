@@ -920,7 +920,8 @@ yours that defines `~=`. Each has its entry under "Changed", with what to write 
   supervised child see `#resume` only where the class's escape schema declares a resumption value, and none of
   them does. `AnswerPlan on: ZeroDivide choose: #resume with: { 0 }` is accepted and never applies. Offer a restart
   around the expression, `[ a / b ] withRestart: #useValue offering: { #value -> #scalar } do: [ :value | value ]`,
-  and choose that. A handler in the process itself resumes them as before.
+  and choose that. A handler in the process itself resumes them as before. In 0.11 `ZeroDivide` will declare one, and
+  a supervised child will wait at a division by zero, where it fails today (D244).
 - **Short pieces of work inside one transaction scale less than we want** (D242): the 0.10 series is held to
   2.5 times one worker's speed on 15 workers, as 0.9 was; 5 times stays an open target.
 
