@@ -785,7 +785,8 @@ impl AccessQueues {
 
     /// Registers `pid`, which begins to wait now, as `waiter` in the pending count of `key`, which
     /// covers `coverage` — created when it has none (ADR-020 I.5). A process registered already
-    /// keeps its registration, its kind replaced. Answers the count's queue. May allocate: the
+    /// keeps its registration and its moment; the kind and the slot are those of the wait that
+    /// begins. Answers the count's queue. May allocate: the
     /// registration is the waiting side's.
     pub fn register_count(
         &mut self,
@@ -820,7 +821,10 @@ impl AccessQueues {
         }
         let registrations = &mut queue.registrations;
         match registrations.iter_mut().find(|r| r.pid == registration.pid) {
-            Some(registered) => registered.waiter = registration.waiter,
+            Some(registered) => {
+                registered.waiter = registration.waiter;
+                registered.slot = registration.slot;
+            }
             None => registrations.push(registration),
         }
         AccessWaitIdx::new(index as u32, entry.generation)
@@ -1855,6 +1859,30 @@ mod tests {
         assert!(!t.access_queues().pending_external(a));
         drop(_zone);
         assert_eq!(t.access_queues().queue_count(), 0, "freed once idle");
+    }
+
+    #[test]
+    fn a_registration_names_the_slot_of_the_wait_that_began_last() {
+        // ADR-020 I.5: a process has one registration in a count. One that registers again keeps
+        // its place and its moment, and the slot is the new wait's, or none for a wait that has no
+        // ticket.
+        let mut t = AuthorityTables::new();
+        let (a, pid) = (storage(1), Pid(10));
+        let key = PendingKey::Storage(a);
+        let registered = |t: &AuthorityTables| {
+            let one = t.access_queues().pending_registrations(key);
+            assert_eq!(one.len(), 1);
+            (one[0].slot, one[0].waiter, one[0].since)
+        };
+        t.enqueue_access(a, 2, pid, Access::Write, true).unwrap();
+        let (slot, waiter, since) = registered(&t);
+        assert_eq!((slot, waiter), (Some(2), PendingWaiter::Ordinary));
+        t.enqueue_access(a, 5, pid, Access::Read, true).unwrap();
+        assert_eq!(registered(&t), (Some(5), PendingWaiter::Ordinary, since));
+        let cells = Coverage::SharedCells { storage: a };
+        let age = PendingWaiter::Transaction { age: AttemptId(3) };
+        t.access_queues.register_count(key, &cells, pid, age);
+        assert_eq!(registered(&t), (None, age, since));
     }
 
     #[test]
