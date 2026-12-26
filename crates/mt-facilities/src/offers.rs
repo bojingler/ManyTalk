@@ -350,7 +350,7 @@ impl Encoder<'_> {
         let known = interp.known_classes().copied();
         let exported = interp.exported_mut();
         exported.described.begin(known);
-        exported.bare.clear();
+        exported.made.clear();
         self.descriptions = Descriptions::default();
     }
 }

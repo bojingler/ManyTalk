@@ -28,22 +28,30 @@ ProjectedReportGraphTest class >> generator: aSeed [
 { #category : #graphs }
 ProjectedReportGraphTest class >> plan: aSeed limits: aBoolean [
 	"{ the number of scopes. for each object { its scope. its kind. what it holds } }. An object holds nil, a number, a
-	text as { size. letter }, or an object as { #object. index }, an older one unless it lies in a circle."
+	text as { size. letter }, bytes as { #bytes. size }, or an object as { #object. index }, an older one unless it lies
+	in a circle."
 	| next scopes count scopeOf kinds |
 	next := self generator: aSeed.
 	scopes := 1 + (next value: 3).
 	count := 2 + (next value: 7).
 	scopeOf := (1 to: count) collect: [ :i | i = count ifTrue: [ scopes ] ifFalse: [ next value: scopes ] ].
 	kinds := aBoolean
-		ifTrue: [ #(#plain #wide #bounded #back #deep) ]
-		ifFalse: [ #(#plain #plain #plain #plain #plain) ].
+		ifTrue: [ #(#plain #wide #bounded #back #deep #everyBounded) ]
+		ifFalse: [ #(#plain #plain #plain #plain #plain #every) ].
 	^ { scopes. (1 to: count) collect: [ :i | | kind |
 		kind := i = count
-			ifTrue: [ kinds at: (next value: 5) ]
-			ifFalse: [ (kinds , #(#value #value #list #array #builder #dictionary #stream)) at: (next value: 12) ].
-		{ scopeOf at: i. kind. (1 to: ((#(#list #array #builder #dictionary #stream) includes: kind)
-			ifTrue: [ next value: 5 ]
-			ifFalse: [ 2 ])) collect: [ :k | self content: next of: i kind: kind in: scopeOf ] } ] }
+			ifTrue: [ kinds at: (next value: 6) ]
+			ifFalse: [ (kinds , #(#value #value #list #array #builder #dictionary #stream #copy #copy #association))
+				at: (next value: 16) ].
+		{ scopeOf at: i. kind. (1 to: (self sizeOf: kind by: next)) collect: [ :k |
+			self content: next of: i kind: kind in: scopeOf ] } ] }
+]
+
+{ #category : #graphs }
+ProjectedReportGraphTest class >> sizeOf: aSymbol by: next [
+	(#(#every #everyBounded) includes: aSymbol) ifTrue: [ ^ 8 ].
+	(#(#list #array #builder #dictionary #stream #copy) includes: aSymbol) ifTrue: [ ^ next value: 5 ].
+	^ 2
 ]
 
 { #category : #graphs }
@@ -52,10 +60,10 @@ ProjectedReportGraphTest class >> content: next of: anIndex kind: aSymbol in: sc
 	which := next value: 10.
 	last := scopeOf size.
 	circles := (scopeOf at: anIndex) = (scopeOf at: last)
-		and: [ (#(#value #stream) includes: aSymbol) not and: [ (next value: 5) = 1 ] ].
+		and: [ (#(#value #stream #copy #association) includes: aSymbol) not and: [ (next value: 5) = 1 ] ].
 	from := (1 to: (circles ifTrue: [ last ] ifFalse: [ anIndex - 1 ]))
 		select: [ :each | (scopeOf at: each) <= (scopeOf at: anIndex) ].
-	which = 1 ifTrue: [ ^ nil ].
+	which = 1 ifTrue: [ ^ (next value: 3) = 1 ifTrue: [ { #bytes. next value: 45 } ] ifFalse: [ nil ] ].
 	which = 2 ifTrue: [ ^ next value: 99 ].
 	(which <= 4 or: [ from isEmpty ]) ifTrue: [ ^ { next value: 45. next value: 26 } ].
 	^ { #object. from at: (next value: from size) }
@@ -63,18 +71,20 @@ ProjectedReportGraphTest class >> content: next of: anIndex kind: aSymbol in: sc
 
 { #category : #graphs }
 ProjectedReportGraphTest class >> contentsOf: aSpec in: objects [
-	^ (aSpec at: 3) collect: [ :each |
-		each isArray
-			ifFalse: [ each ]
-			ifTrue: [ (each at: 1) = #object
-				ifTrue: [ objects at: (each at: 2) ]
-				ifFalse: [ String new: (each at: 1) withAll: (Character value: 96 + (each at: 2)) ] ] ]
+	^ (aSpec at: 3) collect: [ :each | each isArray ifTrue: [ self content: each in: objects ] ifFalse: [ each ] ]
+]
+
+{ #category : #graphs }
+ProjectedReportGraphTest class >> content: anArray in: objects [
+	(anArray at: 1) = #object ifTrue: [ ^ objects at: (anArray at: 2) ].
+	(anArray at: 1) = #bytes ifTrue: [ ^ ByteArray new: (anArray at: 2) ].
+	^ String new: (anArray at: 1) withAll: (Character value: 96 + (anArray at: 2))
 ]
 
 { #category : #graphs }
 ProjectedReportGraphTest class >> make: aSpec in: objects [
-	"The object of aSpec. A value and a stream have what they hold, the others get it afterwards."
-	| kind size |
+	"The object of aSpec. What cannot change later has what it holds, the others get it afterwards."
+	| kind size contents |
 	kind := aSpec at: 2.
 	size := (aSpec at: 3) size.
 	kind == #plain ifTrue: [ ^ ProjectionKeepingFixture new ].
@@ -82,24 +92,28 @@ ProjectedReportGraphTest class >> make: aSpec in: objects [
 	kind == #bounded ifTrue: [ ^ ProjectionBoundedKeepingFixture new ].
 	kind == #back ifTrue: [ ^ ProjectionBackKeepingFixture new ].
 	kind == #deep ifTrue: [ ^ ProjectionDeepKeepingFixture new ].
+	kind == #every ifTrue: [ ^ ProjectionEveryKindFixture new ].
+	kind == #everyBounded ifTrue: [ ^ ProjectionEveryKindBoundedFixture new ].
 	kind == #list ifTrue: [ ^ OrderedCollection new ].
 	kind == #array ifTrue: [ ^ Array new: size ].
 	kind == #dictionary ifTrue: [ ^ Dictionary new ].
 	kind == #builder ifTrue: [
 		^ StringBuilder new nextPutAll: (String new: size * 13 withAll: (Character value: 64 + size)); yourself ].
-	kind == #stream ifTrue: [ ^ ReadStream on: (self contentsOf: aSpec in: objects) ].
-	^ ProjectionKeepingValueFixture
-		kept: ((self contentsOf: aSpec in: objects) at: 1)
-		made: ((self contentsOf: aSpec in: objects) at: 2)
+	contents := self contentsOf: aSpec in: objects.
+	kind == #stream ifTrue: [ ^ ReadStream on: contents ].
+	kind == #copy ifTrue: [ ^ contents asReadOnlyCopy ].
+	kind == #association ifTrue: [ ^ (contents at: 1) -> (contents at: 2) ].
+	^ ProjectionKeepingValueFixture kept: (contents at: 1) made: (contents at: 2)
 ]
 
 { #category : #graphs }
 ProjectedReportGraphTest class >> fill: anObject by: aSpec in: objects [
 	| kind contents |
 	kind := aSpec at: 2.
-	(#(#value #stream #builder) includes: kind) ifTrue: [ ^ self ].
+	(#(#value #stream #builder #copy #association) includes: kind) ifTrue: [ ^ self ].
 	contents := self contentsOf: aSpec in: objects.
 	kind == #list ifTrue: [ ^ contents do: [ :each | anObject add: each ] ].
+	(#(#every #everyBounded) includes: kind) ifTrue: [ ^ anObject setAll: contents ].
 	(#(#array #dictionary) includes: kind) ifTrue: [
 		^ 1 to: contents size do: [ :i | anObject at: i put: (contents at: i) ] ].
 	anObject setKept: (contents at: 1) made: (contents at: 2)
@@ -183,6 +197,21 @@ ProjectedReportGraphTest >> testHoldersWithLimits [
 { #category : #tests }
 ProjectedReportGraphTest >> testHoldersWithoutLimits [
 	self assert: { #(). 0. 0 } equals: (ProjectedReportGraphTest count: (1 to: 300) limits: false)
+]
+
+{ #category : #tests }
+ProjectedReportGraphTest >> testEqualDescriptionsOfOneValueAndOfTwo [
+	"A value that does not fit the bytes of the holder is told by its class. Three of these descriptions are equal here:
+	one of a list's element, and one that stands in both fields of an object, where it counts once. So it does again."
+	0 to: 14 do: [ :size | | fail |
+		fail := [ | long |
+			long := 1 -> (String new: 100 withAll: $l).
+			(ProjectionFailureFixture report: (ProjectionWideKeepingFixture
+				kept: { long. ProjectionKeepingFixture kept: long made: long. (1 to: size) asOrderedCollection }
+				made: nil)) signal ].
+		self
+			assert: (ProjectedReportGraphTest within: true do: [ Transaction atomic: fail ])
+			equals: (ProjectedReportGraphTest within: true do: [ Transaction atomic: [ Transaction atomicNested: fail ] ]) ]
 ]
 
 { #category : #tests }

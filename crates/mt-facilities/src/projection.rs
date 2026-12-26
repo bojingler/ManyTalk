@@ -151,18 +151,18 @@ struct Caps {
 }
 
 /// The values an export described field by field (the module's text): `ExportedValues::described`
-/// holds them and their descriptions.
+/// holds them, and `ExportedValues::made` their descriptions.
 #[derive(Debug, Default)]
 pub(crate) struct Descriptions {
-    /// The record of a description, by the record of the value, its depth and the context.
+    /// Where a description lies in `made`, by the record of the value, its depth and the context.
     made: HashMap<(usize, usize, u32), usize>,
     /// The innermost object under description that is no value or declares limits: what is
     /// described below it at one depth meets the same limits and the same path.
     context: u32,
     /// How many contexts there were.
     contexts: u32,
-    /// Where `ExportedValues::bare` has the descriptions without fields that were made again: by the
-    /// record that all equal ones have, the depth and the context.
+    /// Where the descriptions without fields that were made again lie in `made`, each before the new one: by
+    /// the record that all equal ones have, the depth and the context.
     bare: HashMap<(usize, usize, u32), Vec<usize>>,
 }
 
@@ -546,10 +546,10 @@ impl Encoder<'_> {
             return Ok(Err(Exhausted));
         };
         let key = (added.root, depth, self.descriptions.context);
-        let bare = &interp.exported().bare;
+        let all = &interp.exported().made;
         let known = self.descriptions.bare.get(&key);
-        if let Some(&at) = known.and_then(|known| known.iter().find(|&&at| bare[at] == value)) {
-            return Ok(Ok(bare[at + 1]));
+        if let Some(&at) = known.and_then(|known| known.iter().find(|&&at| all[at] == value)) {
+            return Ok(Ok(all[at + 1]));
         }
         let pins = Pins::open(interp);
         let source = pins.hold(interp, value);
@@ -557,13 +557,13 @@ impl Encoder<'_> {
         let source = pins.get(interp, source);
         pins.release(interp);
         let made = attempt!(made);
-        let bare = &mut interp.exported_mut().bare;
+        let all = &mut interp.exported_mut().made;
         self.descriptions
             .bare
             .entry(key)
             .or_default()
-            .push(bare.len());
-        bare.extend([source, made]);
+            .push(all.len());
+        all.extend([source, made]);
         Ok(Ok(made))
     }
 
@@ -619,7 +619,7 @@ impl Encoder<'_> {
         let occurrence = attempt!(Ok(record_of(interp, heap, object)))
             .map(|record| (record, depth, self.descriptions.context));
         if let Some(&made) = occurrence.and_then(|key| self.descriptions.made.get(&key)) {
-            return Ok(Ok(interp.exported().described.value(made)));
+            return Ok(Ok(interp.exported().made[made]));
         }
         let pins = Pins::open(interp);
         let result = self.describe(
@@ -627,10 +627,10 @@ impl Encoder<'_> {
         );
         pins.release(interp);
         let description = attempt!(result);
-        if let Some(key) = occurrence
-            && let Some(record) = attempt!(Ok(record_of(interp, heap, description)))
-        {
-            self.descriptions.made.insert(key, record);
+        if let Some(key) = occurrence {
+            let all = &mut interp.exported_mut().made;
+            self.descriptions.made.insert(key, all.len());
+            all.push(description);
         }
         Ok(Ok(description))
     }

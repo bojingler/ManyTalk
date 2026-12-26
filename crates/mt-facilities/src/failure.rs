@@ -543,7 +543,7 @@ impl Encoder<'_> {
             .carried
             .open(limits.payload_nodes, limits.payload_bytes);
         exported.described.begin(known);
-        exported.bare.clear();
+        exported.made.clear();
         Encoder {
             recipient,
             mode: Mode::RepeatedSharing,
