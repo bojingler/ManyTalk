@@ -5306,15 +5306,16 @@ ToolSessionTest >> testAClassPaneSavesAgainstItsBase [
 
 { #category : #'tests - views' }
 ToolSessionTest >> testListsTheStreamNewestFirstWithTheVersionsOfAChange [
-	"changes.list { limit? } and changes.versions { seq } (ADR-035 K.3, the Changes view; slice WS-MV2): the ring's latest records newest first, with the stream's fields, and the seq published last; a record's versions — the source the change installed and the one it replaced —; a seq that is no positive Integer a badRequest, one the ring does not hold notFound, a limit beyond the ring's capacity a badRequest."
-	| var session var listed var mine var versions var reply |
+	"changes.list { limit? } and changes.versions { seq } (ADR-035 K.3, the Changes view; slice WS-MV2): the ring's latest records newest first, with the stream's fields, and the seq published last; a record's versions — the source the change installed and the one it replaced —; a seq that is no positive Integer a badRequest, one the ring does not hold notFound, a limit beyond the ring's capacity a badRequest. The ring still has what an earlier run of the test in the same session changed, so the test looks at the records after its base."
+	| var session var base var listed var mine var versions var reply |
 	[ session := ToolSession on: connection.
+	base := SystemChangeNotifier latestSeq.
 	self install: 'toolListed ^ 1' in: ToolSessionEditFixture.
 	self install: 'toolListed ^ 2' in: ToolSessionEditFixture.
 	SystemChangeNotifier flush.
 	listed := (self ask: session op: 'changes.list' args: (self args: { 'limit'. 50 })) at: 'result'.
 	self assert: (listed at: 'seq') >= ((listed at: 'changes') first at: 'seq').
-	mine := (listed at: 'changes') select: [ :each | (each at: 'selector') = 'toolListed' ].
+	mine := (listed at: 'changes') select: [ :each | (each at: 'selector') = 'toolListed' and: [ (each at: 'seq') > base ] ].
 	self assert: #('methodChanged' 'methodAdded') asArray equals: (mine collect: [ :each | each at: 'kind' ]) asArray.
 	self assert: ((mine at: 1) at: 'seq') > ((mine at: 2) at: 'seq').
 	versions := (self ask: session op: 'changes.versions' args: (self args: { 'seq'. (mine at: 1) at: 'seq' })) at: 'result'.
