@@ -1,14 +1,16 @@
 # The port's edition of the reproducibility part (edition MT-4)
 
 Edition MT-4 (2026-12-26, the profile's version 7) stands beside edition 18, names version 7 in the
-context of a secure channel (section 6, with its two vectors), and changes no other byte of MT-3.
+context of a secure channel (section 6, with its two vectors), and has a snapshot hold its object
+versions as canonical bytes (section 4, SNAP-02 in the place of SNAP-01). It changes no other byte that
+MT-3 fixes; what a home's log and its checkpoints hold as bytes since is in section 5.
 Edition MT-3 (2026-12-25, the profile's version 6) added section 6, the profile version that the
 context of a secure channel names, and section 7, the value kind of an array literal, each with
 its vectors, and changed no byte of MT-2. Edition MT-2 (2026-12-08, the profile's version 4) added
-section 4, the snapshot of a copy, and changed no byte of MT-1. MT-2 is this document without
-sections 6 and 7 and MT-1 without section 4 besides, under the SHA-384 that the conformance
-reports of their milestones name for each: TM4's and TM5's for MT-1, TM6's for MT-2, and for MT-3
-TM7's, which holds its vectors of section 6.
+section 4, the snapshot of a copy, and changed no byte of MT-1. The earlier editions are in the
+repository's history, under the SHA-384 that the conformance reports of their milestones name for
+each: TM4's and TM5's for MT-1, TM6's for MT-2, and for MT-3 TM7's, which holds its vectors of
+section 6.
 
 TESSERA's profile has two parts (§1.3). The sizing part sets bounds; the reproducibility part
 fixes what two implementations must agree on byte for byte. The port takes edition 18 as Appendix
@@ -35,9 +37,8 @@ secret with the codes under it. The port reproduces every `TS` vector (`TesseraT
 signature scheme is checked with the suite `TS-1` itself.
 
 R1's two bounds hold for whatever the port reads or writes: arrays and maps nest at most 4,096 deep, and
-a bignum has at most 512 bytes. A value that records hold — a binding, a query, a result, an object
-version, an instruction — nests at most 4,064 deep, so that the records around it stay within R1's bound
-([profile.md](profile.md), difference 35).
+a bignum has at most 512 bytes. A value passes them where a record that holds it would (§1.3): so a binding
+and a result nest at most 4,095 deep by themselves, an instruction 4,093, an object version and a query 4,096.
 
 What is not taken: the instruction set `TIS-1` and its vectors `CODE`, `CLASS`, `MAN` and `EXE`.
 Turns run ManyTalk bytecode over the kernel's corpus (decision T1); the code identity below takes
@@ -105,8 +106,9 @@ record 90:
 - `revision`, the home's revision the snapshot was read at; `rootOid`, the object's OID.
 - `classes`, per class of a version, `[classOid, name, [instance-variable name, ...]]`, the names
   as UTF-8 bytes, a kernel collection's list empty, in ascending order of class OID (T14, T55).
-- `versions`, every version (`OBJ`, R3) of the home's objects the root reaches through stored
-  references, the root's among them, in ascending order of OID.
+- `versions`, the canonical bytes of every version (`OBJ`, R3) of the home's objects the root reaches
+  through stored references, the root's among them, in ascending order of OID. Until MT-3 the versions
+  themselves stood here, two levels deeper than an `OBJ` may stand that nests as deep as it may.
 - `outside`, the OIDs of other homes those versions refer to, ascending, each once.
 
 A snapshot whose `RES` would pass the result bound is answered with the application failure
@@ -117,7 +119,7 @@ for an OID the home does not hold.
 
 | Vector | Value | Bytes |
 |---|---|---|
-| SNAP-01 | revision 7, root `0000000000000001 0000000000000002`, one class `TesseraItemFixture` (`label`, `count`), its version with `'catalog'` and 3, nothing outside | `86185a07500000000000000001000000000000000281835012f2d1432ae2708333035fc5b452ef2852546573736572614974656d4669787475726582456c6162656c45636f756e7481880150000000000000000100000000000000025012f2d1432ae2708333035fc5b452ef28010000a201820247636174616c6f670203f680` |
+| SNAP-02 | revision 7, root `0000000000000001 0000000000000002`, one class `TesseraItemFixture` (`label`, `count`), its version with `'catalog'` and 3, nothing outside | `86185a07500000000000000001000000000000000281835012f2d1432ae2708333035fc5b452ef2852546573736572614974656d4669787475726582456c6162656c45636f756e74815836880150000000000000000100000000000000025012f2d1432ae2708333035fc5b452ef28010000a201820247636174616c6f670203f680` |
 
 (`TesseraRecordsTest >> testTheSnapshotRecordOfThePortsEdition`.)
 
@@ -128,14 +130,15 @@ the implementation, R5.5, R8). Two implementations need not share them: they fra
 its checkpoints and the Phase 0 identity authority's journal. They are listed so that a reader of
 a log or a history knows them.
 
-- **A home's log** (`TesseraHomeEntries`), type codes from 64: TRN 64 a keyed request's
-  transition; GEN 65 the home's opening; OBV 66 a logged observation; BLK 68 an allocation block;
-  NOP 69; TCK 70 a tick; CKC 71 a checkpoint's content; CPT 72 a checkpoint cut; INC 73 an
-  inclusion record; RET 74 a retirement; SCL 75 a session's close; SRT 76 a session's compaction;
-  OBP 77 an observation of publication (TM5's slice 5e1); RSC 78 a certified range's close and
-  coverage (TM6's slice 6a); RSV 79 a further range of the home's reservations (TM4's slice 4f5);
-  SRR 92 a run's compaction to a retired range (TM6's slice 6d); OBC 93 the state changes of
-  outbox items (TM6's slice 6h).
+- **A home's log** (`TesseraHomeEntries`), type codes from 64: TRN 64 a keyed request's transition;
+  GEN 65 the home's opening; both hold their object versions as canonical bytes, since MT-4; OBV 66
+  a logged observation, the canonical bytes of its `OBS`, since MT-4; BLK 68 an allocation block;
+  NOP 69; TCK 70 a tick; CKC 71 a checkpoint's content, a completion's outcome in it as canonical
+  bytes, since MT-4; CPT 72 a checkpoint cut; INC 73 an inclusion record; RET 74 a retirement; SCL
+  75 a session's close; SRT 76 a session's compaction; OBP 77 an observation of publication (TM5's
+  slice 5e1); RSC 78 a certified range's close and coverage (TM6's slice 6a); RSV 79 a further range
+  of the home's reservations (TM4's slice 4f5); SRR 92 a run's compaction to a retired range (TM6's
+  slice 6d); OBC 93 the state changes of outbox items (TM6's slice 6h).
 - **An entry** (`TesseraLogEntry`) is seven fields: group, term, index, home, type, payload,
   checksum. The types are §2.1's eighteen, then the port's: 19 AllocationBlock, 20
   AuthorityRecord, 21 RangeReservation, 22 PublicationObservation (TM5's slice 5e1), 23

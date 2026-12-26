@@ -153,13 +153,13 @@ TesseraHistoryWriter >> record: aPayload [
 	code = 69 ifTrue: [ ^ self object: #() ].
 	code = 68 ifTrue: [ ^ self object: { 'term' -> (aPayload at: 3). 'serials' -> (self value: { aPayload at: 4. aPayload at: 5 }). 'effects' -> (self value: { aPayload at: 6. aPayload at: 7 }) } ].
 	code = 65 ifTrue: [ | oids pairs |
-		oids := (aPayload at: 4) collect: [ :each | TesseraObjectVersions oidOf: each ].
+		oids := (TesseraHomeEntries versionsOf: aPayload) collect: [ :each | TesseraObjectVersions oidOf: each ].
 		published addAll: oids.
 		pairs := { 'root' -> (TesseraTce hexOf: (aPayload at: 3)). 'published' -> (self array: (oids collect: [ :each | TesseraTce hexOf: each ])) }.
 		^ self object: (version >= 3 ifTrue: [ { 'control' -> 'homeCreate' } , pairs ] ifFalse: [ pairs ]) ].
 	code = 64 ifTrue: [ | oids fresh pairs |
 		keysByDigest at: (TesseraRecords digestOf: (aPayload at: 2)) put: (aPayload at: 2).
-		oids := ((aPayload at: 5) collect: [ :each | TesseraObjectVersions oidOf: each ]) asArray.
+		oids := (TesseraHomeEntries versionsOf: aPayload) collect: [ :each | TesseraObjectVersions oidOf: each ].
 		fresh := oids reject: [ :each | published includes: each ].
 		published addAll: oids.
 		pairs := {
@@ -173,7 +173,7 @@ TesseraHistoryWriter >> record: aPayload [
 			ifTrue: [ pairs , { 'dependencies' -> (self dependencies: (aPayload size >= 9 ifTrue: [ aPayload at: 9 ] ifFalse: [ #() ])) } ]
 			ifFalse: [ pairs ]) ].
 	code = 66 ifTrue: [ | observation |
-		observation := aPayload at: 2.
+		observation := TesseraHomeEntries recordOf: (aPayload at: 2).
 		(observation at: 2) = 1 ifTrue: [ ^ self object: { 'observation' -> 'status'. 'key' -> (self key: (observation at: 3)). 'answer' -> (observation at: 5) } ].
 		^ self object: { 'observation' -> 'read'. 'query' -> (TesseraTce hexOf: (observation at: 3)). 'result' -> (self outcome: (observation at: 5)) } ].
 	(code = 77 and: [ version >= 3 ]) ifTrue: [ ^ self object: { 'observation' -> 'publication' } ].

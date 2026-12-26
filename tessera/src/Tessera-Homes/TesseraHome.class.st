@@ -75,11 +75,13 @@ TesseraHome >> failureOf: anError [
 
 { #category : #applying }
 TesseraHome >> install: someVersions nextSerial: aSerial [
-	"Install someVersions (the codec's applyAll:), keep the canonical bytes of each as the version applied, note each OID published for the first time at the revision the entry brings the home to (TesseraHomeTable notePublished:at:; the publication a supplier's statement names, edition 18 R9.3 type 14 — a restored checkpoint puts its own in place, restoreFrom:), and record anew what holds the elements of each kernel collection among them (TesseraObjectCodec storageOf:, TesseraHomeTable holdStorage:of:), since applying fills a collection into an array of its own."
-	codec applyAll: someVersions.
-	someVersions do: [ :each | | oid object |
+	"Install the object versions that someVersions hold (TesseraHomeEntries recordOf:; the codec's applyAll:), keep the canonical bytes of each as the version applied, note each OID published for the first time at the revision the entry brings the home to (TesseraHomeTable notePublished:at:; the publication a supplier's statement names, edition 18 R9.3 type 14 — a restored checkpoint puts its own in place, restoreFrom:), and record anew what holds the elements of each kernel collection among them (TesseraObjectCodec storageOf:, TesseraHomeTable holdStorage:of:), since applying fills a collection into an array of its own."
+	| versions |
+	versions := (someVersions collect: [ :each | TesseraHomeEntries recordOf: each ]) asArray.
+	codec applyAll: versions.
+	versions doWithIndex: [ :each :i | | oid object |
 		oid := TesseraObjectVersions oidOf: each.
-		versionBytes at: oid put: (TesseraTce encode: each).
+		versionBytes at: oid put: (TesseraHomeEntries bytesOf: (someVersions at: i)).
 		table notePublished: oid at: revision + 1.
 		object := table objectAt: oid.
 		(object isKindOf: TesseraObject) ifFalse: [ table holdStorage: (codec storageOf: object) of: object ] ].
@@ -132,7 +134,7 @@ TesseraHome >> leaveWithGenesis [
 	^ self leaveWith: (TesseraHomeEntries
 		genesisHome: configuration home
 		root: (table oidOf: made)
-		versions: (fresh collect: [ :each | codec versionOf: each ])
+		versions: (fresh collect: [ :each | TesseraTce encode: (codec versionOf: each) ])
 		nextSerial: table nextSerial)
 ]
 
@@ -182,7 +184,7 @@ TesseraHome >> queryFrom: someBytes [
 	"The QUERY (R6) of a strict query, or nil when it is malformed or names no object of this home. Its declared dependencies are checked as BIND's are (TesseraRecords checkDeclared:): each [kind, reference], kind 1 or 2, strictly ascending by the references' bytes (§2.3, 'Queries that read across homes'; TM5's slice 5h1)."
 	| query operation |
 	(someBytes class == ByteArray and: [ someBytes size <= TesseraProfile bindingBound ]) ifFalse: [ ^ nil ].
-	query := [ TesseraTce decodeHeld: someBytes ] on: TesseraEncodingError do: [ :e | e return: nil ].
+	query := [ TesseraTce decode: someBytes ] on: TesseraEncodingError do: [ :e | e return: nil ].
 	(query isArray and: [ query size = 5 and: [ query first = 12 ] ]) ifFalse: [ ^ nil ].
 	(self isOwnReference: (query at: 2)) ifFalse: [ ^ nil ].
 	operation := query at: 3.
@@ -385,7 +387,7 @@ TesseraHome >> instructionStructureOf: anInstruction within: aBudget [
 
 { #category : #evaluating }
 TesseraHome >> bounding: aName during: aBlock [
-	"What aBlock answers, which encodes what a turn made: its result, the objects it would write or its instructions. Where that would pass the bounds of the canonical encoding (edition 18, R1; TesseraProfile valueNesting), the attempt ends NotAdmitted(LimitExceeded(nesting)), and where it is found too long before it is encoded, NotAdmitted(LimitExceeded(aName)); nothing is recorded (§1.3), and a query is Unavailable."
+	"What aBlock answers, which encodes what a turn made: its result, the objects it would write or its instructions. Where that would pass the bounds of the canonical encoding (TESSERA §1.3, edition 18 R1), by itself or in the records that hold it, the attempt ends NotAdmitted(LimitExceeded(nesting)), and where it is found too long before it is encoded, NotAdmitted(LimitExceeded(aName)); nothing is recorded (§1.3), and a query is Unavailable."
 	^ [ aBlock on: TesseraEncodingBoundError do: [ :e | TesseraNotAdmitted new signal: 'LimitExceeded(nesting)' ] ]
 		on: TesseraLengthError
 		do: [ :e | TesseraNotAdmitted new signal: 'LimitExceeded(' , aName , ')' ]
@@ -476,7 +478,7 @@ TesseraHome >> applyTransition: anEntry at: aPosition [
 	receipt := TesseraRecords receiptKey: key binding: binding revision: revision manifest: configuration manifest outcome: outcome effects: (effects collect: [ :each | { each first. each at: 2 } ]) asArray.
 	completions
 		at: (TesseraRecords digestOf: key)
-		put: (TesseraCompletion binding: (TesseraRecords digestOf: binding) outcome: outcome revision: revision receipt: (TesseraTce encode: receipt)).
+		put: (TesseraCompletion binding: (TesseraRecords digestOf: binding) outcome: (TesseraTce encode: outcome) revision: revision receipt: (TesseraTce encode: receipt)).
 	transition := TesseraRecords transitionGroup: configuration group term: (aPosition at: 2) index: aPosition first home: configuration home revision: revision.
 	effects do: [ :each |
 		outbox
@@ -711,10 +713,10 @@ TesseraHome >> leaveCommitting: anObject turn: aTurn key: aKey binding: aBinding
 	aTurn frozen do: [ :each | table markImmutable: (table oidOf: each) ].
 	outcome := self outcomeOf: anObject.
 	outcome first = 21 ifTrue: [ ^ self leaveRejecting: outcome key: aKey binding: aBinding turn: aTurn ].
-	(self bounding: 'resultBytes' during: [ TesseraTce encodeHeld: outcome ]) size > TesseraProfile resultBound ifTrue: [ ^ TesseraNotAdmitted new signal: 'LimitExceeded(resultBytes)' ].
+	(self bounding: 'resultBytes' during: [ TesseraTce encode: outcome under: TesseraRecords levelsAroundOutcome ]) size > TesseraProfile resultBound ifTrue: [ ^ TesseraNotAdmitted new signal: 'LimitExceeded(resultBytes)' ].
 	structures := self instructionStructuresOf: instructions.
 	structures ifNil: [ ^ self leaveRejecting: (TesseraRecords applicationFailure: { #instructionNotAValue }) key: aKey binding: aBinding turn: aTurn ].
-	(structures inject: 0 into: [ :sum :each | sum + (self bounding: 'effectBytes' during: [ TesseraTce encodeHeld: each ]) size ]) > TesseraProfile effectBytes
+	(structures inject: 0 into: [ :sum :each | sum + (self bounding: 'effectBytes' during: [ TesseraTce encode: each under: TesseraRecords levelsAroundInstruction ]) size ]) > TesseraProfile effectBytes
 		ifTrue: [ ^ TesseraNotAdmitted new signal: 'LimitExceeded(effectBytes)' ].
 	effects := (1 to: structures size) collect: [ :i | { i. self allocateEffectId. structures at: i } ].
 	changed := [ self bounding: 'transitionBytes' during: [ self changedVersionsOf: written , fresh ] ] on: TesseraEncodingError do: [ :e | e return: e messageText ].
@@ -734,7 +736,7 @@ TesseraHome >> leaveCommitting: anObject turn: aTurn key: aKey binding: aBinding
 			transitionKey: aKey
 			binding: aBinding
 			outcome: outcome
-			versions: (changed collect: [ :pair | pair first ])
+			versions: (changed collect: [ :pair | pair last ])
 			effects: effects asArray
 			nextSerial: table nextSerial
 			nextEffect: nextEffect
@@ -1153,7 +1155,7 @@ TesseraHome >> changedVersionsOf: someObjects [
 		(table inOidOrder: someObjects) do: [ :each | | version bytes before |
 			before := budget taken.
 			version := codec versionOf: each.
-			bytes := TesseraTce encodeHeld: version.
+			bytes := TesseraTce encode: version.
 			(versionBytes at: (TesseraObjectVersions oidOf: version) ifAbsent: [ nil ]) = bytes
 				ifTrue: [ budget taken: before ]
 				ifFalse: [ changed add: { version. bytes } ] ] ].
@@ -1320,7 +1322,7 @@ TesseraHome >> canonicalKeysOf: aDictionary [
 
 { #category : #checkpoints }
 TesseraHome >> checkpointContent [
-	"The home's applied state as of the index it applied through, as a full checkpoint's content (§5.1, Appendix A 'Checkpoints'; TM4's slices 4b to 4d, 4f5, TM5's slice 5b2, TM6's slices 6a, 6d, 6h and 6n): CKC [71, homeId, cutIndex, cutTerm, revision, blocks, rootOid, nextSerial, nextEffect, versions, completions, sessions, outbox, ledger, qualified, captured, retired, includedRevision, closed, sessionKeys, markers, records, recordStats, furtherRanges, publications, rangeClosures, coverage, retiredRanges] — the blocks committed; nextSerial and nextEffect the first serial and the first effect ID that no committed block has taken (at least the configuration's first effect ID), from which a restored replica's cursors start: a replica allocates only from a block of its own term, taken above every earlier one (§1.1.1, nextBlockAbove:), so they bound what any leader before the cut gave out, and they are a function of the applied prefix, where a voter's own cursors are not — the leader's take its block's start and its refused turns' burns, the followers' do not (until TM6's slice 6n the content carried those, and once every voter had led a term with no transition after its block no two copies of a cut agreed and none qualified: L2525) —; every object's version as the canonical OBJ bytes applied, in the order of their OIDs; each completion as [keyDigest, bindingDigest, outcome, revision, receipt]; each session as [sessionId, caller]; each outbox item as [effectId, state, OBX bytes, attempt] (the attempt since TM6's slice 6h); the ledger as [creditedTime, lastTick, delays], each delay [cut, [capturedRevision, baseline]]; the qualifying checkpoint known, [cut, C, holders] or nil; each checkpoint captured and not yet included as [cut, revision]; each retired key as [keyDigest, disposition]; the revision the qualifying checkpoints have included; each session closed alone at the home as [sessionId, the revision of its first closure, the baseline of its inclusion or nil]; each session's completed keys as [sessionId, keyDigests]; each SessionRetired marker as [sessionId, revision]; each record of a disposition, oldest first, as [revision, index, sessionId, disposition, baseline or nil] for a session compacted alone, or [revision, index, runs, admitted, baseline or nil] for a retired range's run, its runs [[low, high], ...] and admitted its sessions with admissions, ascending (TM6's slice 6d); [dropped by the bound, the shortest time a record was kept or nil, records never kept]; each further range as [kind (1 OIDs, 2 effect IDs), number, low, high], in the order the RSVs added them; each object's publication as [oid, the home revision that published it], in the order of the OIDs (TesseraHomeTable publications); each range closure as [runs, revision, baseline or nil], its runs [[low, high], ...], in the order the RSCs added them; the certified coverage as runs; and the retired ranges as runs, the horizon the first where it starts at 1001 (TM6's slice 6d). Every list in canonical order, so that replicas that applied the same prefix capture the same bytes. The port's own record: edition 18 encodes no checkpoint."
+	"The home's applied state as of the index it applied through, as a full checkpoint's content (§5.1, Appendix A 'Checkpoints'; TM4's slices 4b to 4d, 4f5, TM5's slice 5b2, TM6's slices 6a, 6d, 6h and 6n): CKC [71, homeId, cutIndex, cutTerm, revision, blocks, rootOid, nextSerial, nextEffect, versions, completions, sessions, outbox, ledger, qualified, captured, retired, includedRevision, closed, sessionKeys, markers, records, recordStats, furtherRanges, publications, rangeClosures, coverage, retiredRanges] — the blocks committed; nextSerial and nextEffect the first serial and the first effect ID that no committed block has taken (at least the configuration's first effect ID), from which a restored replica's cursors start: a replica allocates only from a block of its own term, taken above every earlier one (§1.1.1, nextBlockAbove:), so they bound what any leader before the cut gave out, and they are a function of the applied prefix, where a voter's own cursors are not — the leader's take its block's start and its refused turns' burns, the followers' do not (until TM6's slice 6n the content carried those, and once every voter had led a term with no transition after its block no two copies of a cut agreed and none qualified: L2525) —; every object's version as the canonical OBJ bytes applied, in the order of their OIDs; each completion as [keyDigest, bindingDigest, the outcome's bytes, revision, receipt]; each session as [sessionId, caller]; each outbox item as [effectId, state, OBX bytes, attempt] (the attempt since TM6's slice 6h); the ledger as [creditedTime, lastTick, delays], each delay [cut, [capturedRevision, baseline]]; the qualifying checkpoint known, [cut, C, holders] or nil; each checkpoint captured and not yet included as [cut, revision]; each retired key as [keyDigest, disposition]; the revision the qualifying checkpoints have included; each session closed alone at the home as [sessionId, the revision of its first closure, the baseline of its inclusion or nil]; each session's completed keys as [sessionId, keyDigests]; each SessionRetired marker as [sessionId, revision]; each record of a disposition, oldest first, as [revision, index, sessionId, disposition, baseline or nil] for a session compacted alone, or [revision, index, runs, admitted, baseline or nil] for a retired range's run, its runs [[low, high], ...] and admitted its sessions with admissions, ascending (TM6's slice 6d); [dropped by the bound, the shortest time a record was kept or nil, records never kept]; each further range as [kind (1 OIDs, 2 effect IDs), number, low, high], in the order the RSVs added them; each object's publication as [oid, the home revision that published it], in the order of the OIDs (TesseraHomeTable publications); each range closure as [runs, revision, baseline or nil], its runs [[low, high], ...], in the order the RSCs added them; the certified coverage as runs; and the retired ranges as runs, the horizon the first where it starts at 1001 (TM6's slice 6d). Every list in canonical order, so that replicas that applied the same prefix capture the same bytes. The port's own record: edition 18 encodes no checkpoint."
 	| oids |
 	oids := versionBytes keys asArray sorted: [ :a :b | (TesseraRecords isBytes: b before: a) not ].
 	^ {
@@ -1363,20 +1365,19 @@ TesseraHome >> restoreFrom: aContent [
 	"Install a checkpoint's content (CKC, checkpointContent) into this replica, which has applied nothing yet, in one transaction: from then on it holds the home's state as of the cut and applies only the committed entries after it (§5.1: 'Recovery loads a verified checkpoint and replays only committed suffixes'). Answers the cut's index. What is kept of the decoded content that may cross actors (the last tick, the qualifying checkpoint) is made read-only at every level, and so are the delays, the closures, the records (restoredRecord:) and the further ranges. The objects' publications are the content's (position 25); a content written before it had them dates every object to the cut's revision, the latest it can have been published at. The range closures and the certified coverage are the content's (positions 26 and 27; TM6's slice 6a), and so are the retired ranges (position 28; TM6's slice 6d); a content written before them has none. An outbox item's attempt is its row's fourth element (TM6's slice 6h), 0 in a row written before it."
 	revision = 0 ifFalse: [ ^ TesseraLogFault new signal: 'a checkpoint is restored only into a replica that applied nothing' ].
 	(aContent first = 71 and: [ (aContent at: 2) = configuration home ]) ifFalse: [ ^ TesseraEncodingError new signal: 'not a checkpoint of this home' ].
-	Transaction atomic: [ | versions |
+	Transaction atomic: [
 		appliedIndex := aContent at: 3.
 		appliedTerm := aContent at: 4.
 		revision := aContent at: 5.
 		blocks := ((aContent at: 6) collect: [ :each | each asArray ]) asOrderedCollection.
-		versions := ((aContent at: 10) collect: [ :each | TesseraTce decode: each ]) asArray.
-		self install: versions nextSerial: (aContent at: 8).
+		self install: (aContent at: 10) nextSerial: (aContent at: 8).
 		table restorePublications: (aContent size >= 25
 			ifTrue: [ aContent at: 25 ]
-			ifFalse: [ versions collect: [ :each | { TesseraObjectVersions oidOf: each. revision } ] ]).
+			ifFalse: [ versionBytes keys asArray collect: [ :each | { each. revision } ] ]).
 		root := (aContent at: 7) ifNotNil: [ :oid | table objectAt: oid ].
 		nextEffect := aContent at: 9.
 		(aContent at: 11) do: [ :each |
-			completions at: each first put: (TesseraCompletion binding: (each at: 2) outcome: (each at: 3) revision: (each at: 4) receipt: (each at: 5)) ].
+			completions at: each first put: (TesseraCompletion binding: (each at: 2) outcome: (TesseraHomeEntries bytesOf: (each at: 3)) revision: (each at: 4) receipt: (each at: 5)) ].
 		(aContent at: 12) do: [ :each | sessions at: each first put: each last ].
 		(aContent at: 13) do: [ :each |
 			outbox at: each first put: { (each at: 2) utf8Decoded asSymbol. each size >= 4 ifTrue: [ each at: 4 ] ifFalse: [ 0 ]. each at: 3 } ].
@@ -1930,7 +1931,7 @@ TesseraHome >> chargeOfInstruction: anInstruction [
 	"Edition 18 R5.4 row 83's extra work for an outbox instruction: its encoded bytes / 64, rounded up; for one that does not encode as an instruction, which the commit rejects or refuses (instructionStructureOf:within:), the same of what was counted until that was found, so that a turn pays for every instruction it has the home look at."
 	| budget |
 	budget := TesseraByteBudget of: TesseraProfile effectBytes.
-	^ [ ((TesseraTce encodeHeld: (self instructionStructureOf: anInstruction within: budget)) size + 63) // 64 ] on: Error do: [ :e | e return: (budget taken + 63) // 64 ]
+	^ [ ((TesseraTce encode: (self instructionStructureOf: anInstruction within: budget) under: TesseraRecords levelsAroundInstruction) size + 63) // 64 ] on: Error do: [ :e | e return: (budget taken + 63) // 64 ]
 ]
 
 { #category : #allocating }
@@ -3283,16 +3284,14 @@ TesseraHome >> leaveRejecting: aRejection key: aKey binding: aBinding turn: aTur
 { #category : #copying }
 TesseraHome >> snapshotRecordOf: anOid [
 	"The SNAP of the graph of anOid, an object of this home (TesseraRecords snapshotRevision:root:classes:versions:outside:; ADR-T01 D.11, the decision T53), read from the versions this replica applied at its revision: every object of this home the root reaches through stored references, breadth-first, each once; the OIDs of other homes those versions refer to, listed and not followed; per class of the versions its name and instance-variable names (T55)."
-	| waiting seen versions outside classOids byOid |
+	| waiting seen outside classOids byOid |
 	waiting := OrderedCollection with: anOid.
 	seen := Set with: anOid.
-	versions := OrderedCollection new.
 	outside := Set new.
 	classOids := Set new.
 	[ waiting isEmpty ] whileFalse: [ | oid version |
 		oid := waiting removeFirst.
 		version := TesseraTce decode: (versionBytes at: oid).
-		versions add: version.
 		classOids add: (TesseraObjectVersions classOidOf: version).
 		(TesseraObjectVersions referencesOf: version) do: [ :each |
 			(table isOwnOid: each)
@@ -3306,7 +3305,7 @@ TesseraHome >> snapshotRecordOf: anOid [
 		snapshotRevision: revision
 		root: anOid
 		classes: ((classOids asArray sorted: byOid) collect: [ :each | self snapshotClassEntryOf: each ])
-		versions: (versions asArray sorted: [ :a :b | byOid value: (TesseraObjectVersions oidOf: a) value: (TesseraObjectVersions oidOf: b) ])
+		versions: ((seen asArray sorted: byOid) collect: [ :each | versionBytes at: each ])
 		outside: (outside asArray sorted: byOid)
 ]
 

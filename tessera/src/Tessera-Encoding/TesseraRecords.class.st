@@ -13,9 +13,9 @@ TesseraRecords class >> applicationFailure: aValue [
 
 { #category : #bindings }
 TesseraRecords class >> bindingFromBytes: aByteArray [
-	"The binding whose bytes these are, or TesseraEncodingError for a malformed one (R6)."
+	"The binding whose bytes these are, or TesseraEncodingError for a malformed one (R6), such as one too deep for the records of its completion (levelsAroundOutcome)."
 	aByteArray size > TesseraProfile bindingBound ifTrue: [ ^ self refuse: 'a binding past the binding bound' ].
-	^ self checkBinding: (TesseraTce decodeHeld: aByteArray)
+	^ self checkBinding: (TesseraTce decode: aByteArray under: self levelsAroundOutcome)
 ]
 
 { #category : #bindings }
@@ -244,9 +244,9 @@ TesseraRecords class >> result: aValue [
 
 { #category : #results }
 TesseraRecords class >> result: aValue within: aBudget [
-	"The RES of aValue, which stands one deeper than its record, its bytes counted in aBudget."
+	"The RES of aValue, its bytes counted in aBudget: aValue stands one deeper than the RES, and that one deeper than the records that hold it (levelsAroundOutcome)."
 	| structure |
-	structure := TesseraValues structureOf: aValue depth: TesseraTce heldDepth + 1 within: aBudget.
+	structure := TesseraValues structureOf: aValue depth: self levelsAroundOutcome + 2 within: aBudget.
 	(self isResultValue: structure) ifFalse: [ ^ self refuse: 'a result holding a stored reference or a block' ].
 	^ { 20. 1. 1. structure }
 ]
@@ -300,25 +300,39 @@ TesseraRecords class >> snapshotSelector [
 	^ #tesseraSnapshot
 ]
 
+{ #category : #bounds }
+TesseraRecords class >> levelsAroundOutcome [
+	"A completion (CMP), a receipt, an observation and an outbox item each hold a binding, a result or a rejection one level down (TESSERA §1.3, 'The bounds of the encoding'), so that each of these nests at most 4,095 levels by itself."
+	^ 1
+]
+
+{ #category : #bounds }
+TesseraRecords class >> levelsAroundInstruction [
+	"A journal registration (JREG) holds an instruction three levels down (TESSERA §1.3), and so does a home's transition (TesseraHomeEntries): it nests at most 4,093 levels by itself."
+	^ 3
+]
+
 { #category : #snapshots }
 TesseraRecords class >> snapshotRevision: aRevision root: anOid classes: someClasses versions: someVersions outside: someOids [
-	"SNAP, the port's record 90 (ADR-T01 D.11, the decision T53; tessera/docs/edition.md): [90, revision, rootOid, classes, versions, outside] — the home's revision the snapshot was read at; the root's OID; per class of a version, [classOid, name, [instance-variable name, ...]], names as UTF-8 bytes, a kernel collection's list empty, in ascending order of class OID (T55); every version (OBJ, R3) of the home's objects the root reaches through stored references, the root's among them, in ascending order of OID; the OIDs of other homes those versions refer to, ascending, each once."
+	"SNAP, the port's record 90 (ADR-T01 D.11, the decision T53; tessera/docs/edition.md): [90, revision, rootOid, classes, versions, outside] — the home's revision the snapshot was read at; the root's OID; per class of a version, [classOid, name, [instance-variable name, ...]], names as UTF-8 bytes, a kernel collection's list empty, in ascending order of class OID (T55); the canonical bytes of every version (OBJ, R3) of the home's objects the root reaches through stored references, the root's among them, in ascending order of OID (bytes since edition MT-4, so that a version may nest as deep as it may by itself: TESSERA §1.3); the OIDs of other homes those versions refer to, ascending, each once."
 	^ { 90. aRevision. anOid. someClasses asArray. someVersions asArray. someOids asArray }
 ]
 
 { #category : #snapshots }
 TesseraRecords class >> checkSnapshot: aStructure [
-	"aStructure if it is a well-formed SNAP (snapshotRevision:root:classes:versions:outside:), else TesseraEncodingError: its fields of their kinds, each class entry [classOid, name, names], each version an OBJ (TesseraObjectVersions check:), the root's among them."
-	| root |
+	"aStructure with its versions decoded, if it is a well-formed SNAP (snapshotRevision:root:classes:versions:outside:), else TesseraEncodingError: its fields of their kinds, each class entry [classOid, name, names], each version the bytes of an OBJ (TesseraObjectVersions checkForeign:), the root's among them."
+	| root versions |
 	(aStructure isArray and: [ aStructure size = 6 and: [ aStructure first = 90 ] ]) ifFalse: [ ^ self refuse: 'not a snapshot (SNAP, record 90)' ].
 	((aStructure at: 2) isInteger and: [ (aStructure at: 3) class == ByteArray and: [ (aStructure at: 4) isArray and: [ (aStructure at: 5) isArray and: [ (aStructure at: 6) isArray ] ] ] ]) ifFalse: [ ^ self refuse: 'a snapshot with a field of another kind' ].
 	(aStructure at: 4) do: [ :each |
 		(each isArray and: [ each size = 3 and: [ (each at: 1) class == ByteArray and: [ (each at: 2) class == ByteArray and: [ (each at: 3) isArray ] ] ] ]) ifFalse: [ ^ self refuse: 'a snapshot class entry of another form' ] ].
-	(aStructure at: 5) do: [ :each | TesseraObjectVersions checkForeign: each ].
+	versions := (aStructure at: 5) collect: [ :each |
+		each class == ByteArray ifFalse: [ ^ self refuse: 'a snapshot version that is no byte string' ].
+		TesseraObjectVersions checkForeign: (TesseraTce decode: each) ].
 	root := aStructure at: 3.
-	((aStructure at: 5) anySatisfy: [ :each | (TesseraObjectVersions oidOf: each) = root ]) ifFalse: [ ^ self refuse: 'a snapshot without its root' ].
+	(versions anySatisfy: [ :each | (TesseraObjectVersions oidOf: each) = root ]) ifFalse: [ ^ self refuse: 'a snapshot without its root' ].
 	((aStructure at: 6) allSatisfy: [ :each | each class == ByteArray ]) ifFalse: [ ^ self refuse: 'a snapshot with an outside OID of another kind' ].
-	^ aStructure
+	^ { 90. aStructure at: 2. root. aStructure at: 4. versions asArray. aStructure at: 6 }
 ]
 
 { #category : #snapshots }

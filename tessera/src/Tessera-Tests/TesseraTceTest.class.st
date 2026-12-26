@@ -182,15 +182,16 @@ TesseraTceTest >> testTheVectorsAtTheBounds [
 
 { #category : #vectors }
 TesseraTceTest >> testAValueThatRecordsHoldLeavesThemRoom [
-	"encodeHeld: and decodeHeld: take a value nested TesseraProfile valueNesting deep and none deeper, so that R1's bound holds for whatever records stand around it: a binding at that depth in the CMP of its completion (R8), an instruction in the JREG."
-	| nested exact |
+	"encode:under: and decode:under: take a value nested nestingBound deep less the levels around it and none deeper, so that the record that holds it so far down is within R1's bound (TESSERA §1.3)."
+	| nested |
 	nested := [ :depth | (1 to: depth - 1) inject: #() asArray into: [ :inner :i | { inner } ] ].
-	exact := nested value: TesseraProfile valueNesting.
-	self assert: (TesseraTce encodeHeld: exact) equals: (TesseraTce encode: exact).
-	self assert: (TesseraTce encode: (TesseraTce decodeHeld: (TesseraTce encode: exact))) equals: (TesseraTce encode: exact).
-	self should: [ TesseraTce encodeHeld: { exact } ] raise: TesseraEncodingBoundError.
-	self should: [ TesseraTce decodeHeld: (TesseraTce encode: { exact }) ] raise: TesseraEncodingBoundError.
-	self assert: (TesseraTce encode: { 33. { { 1. #[1]. exact } } }) size > exact size
+	#(0 1 3) do: [ :levels | | exact |
+		exact := nested value: TesseraTce nestingBound - levels.
+		self assert: (TesseraTce encode: exact under: levels) equals: (TesseraTce encode: exact).
+		self assert: (TesseraTce encode: (TesseraTce decode: (TesseraTce encode: exact) under: levels)) equals: (TesseraTce encode: exact).
+		self assert: (TesseraTce encode: ((1 to: levels) inject: exact into: [ :inner :i | { inner } ])) size equals: TesseraTce nestingBound.
+		self should: [ TesseraTce encode: { exact } under: levels ] raise: TesseraEncodingBoundError.
+		levels > 0 ifTrue: [ self should: [ TesseraTce decode: (TesseraTce encode: { exact }) under: levels ] raise: TesseraEncodingBoundError ] ]
 ]
 
 { #category : #'tests - bytes from outside' }

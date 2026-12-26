@@ -8,8 +8,8 @@ and the spikes of `tessera/src/Tessera-Spikes` only. Its number is the branch's 
 decisions are T1, T2, …: it gets its ADR number, and they their D-numbers, when the branch merges
 into `main`, which is its outcome (T5).
 Date: 2026-11-24
-Spec: TESSERA v1.6, its thirteenth draft since 2026-12-26 (its twelfth from 2026-12-25 03:15, its eleventh
-from an hour before, its tenth from 2026-12-24, its ninth from 2026-12-23 12:42, its eighth from that noon,
+Spec: TESSERA v1.6, its fourteenth draft since 2026-12-26 19:07 (its thirteenth from 15:34 that day, its
+twelfth from 2026-12-25 03:15, its eleventh from an hour before, its tenth from 2026-12-24, its ninth from 2026-12-23 12:42, its eighth from that noon,
 its seventh from that morning, its sixth from 2026-12-18 13:19, its fifth from that noon, its fourth from
 that morning, its third from 2026-12-17, its second from 2026-12-15; v1.5's fourteenth draft until
 2026-12-05)
@@ -198,6 +198,7 @@ transition and never run the method again (§1.3, §2.1). TESSERA defines its ow
    lookup or a strict read), and since TM2 BLK `[68, homeId, term, lowSerial, highSerial, lowEffect,
    highEffect]` (an allocation block, log type `allocationBlock`, the port's 19th) and NOP `[69]` (a
    failed strict query's place, log type `noOp`); every applied entry advances the home revision.
+   Since 2026-12-26 `versions` and the OBS of an OBV are canonical bytes (the last notes below).
    The expected versions are not charged: R5.5's charge counts the versions themselves,
    and the dependency charge counted the dependencies the binding declared; since slice 5q it
    counts the dependency set, 32 bytes an object.
@@ -435,7 +436,7 @@ transition and never run the method again (§1.3, §2.1). TESSERA defines its ow
      revision: every object of the home the root reaches through stored references, and the OIDs
      of other homes they refer to, listed and not followed. Its result is the port's record SNAP
      (record 90, edition MT-2: revision, root, each class with its instance-variable names, the
-     versions, the outside OIDs), logged as any strict read; nothing is published, keyed or
+     versions — their canonical bytes since edition MT-4 —, the outside OIDs), logged as any strict read; nothing is published, keyed or
      stored. Each outside OID is then fetched from its home as a closure bundle
      (`TesseraHome >> answerFetch:`, any replica, unlogged): a deeply immutable object's members
      are checked against the bundle's digests and immutable flags, and so are the objects of
@@ -3968,6 +3969,19 @@ differ, `TS-CHCTX-01` and `-02` in the profile's name. References to lines are m
 The voter's rule is the port's since the review of 2026-12-25, and so are both bounds in its decoder. What it
 lacked is in the last notes below ('the thirteenth draft').
 
+**TESSERA v1.6, its fourteenth draft (2026-12-26, 19:07).** The administrator agreed with the three findings that
+taking in the thirteenth had brought. Four lines of the text differ, none moves, and edition 18, its files and
+`P0-default-24` stand.
+
+- *What a record can hold* (38; §1.3, L578, and §7.2's case, L2195): a value passes the bounds of the encoding where
+  its own encoding does, or where a record of A.1 that holds it would. So a binding, a result and a rejection nest at
+  most 4,095 levels by themselves, an instruction 4,093, an object version and a query 4,096. Where an
+  implementation's own entries or messages hold such a record, they hold its canonical bytes, or otherwise keep
+  within the bounds.
+- *One name for both bounds* (39, L578): `LimitExceeded(nesting)`, as the port has it.
+- *The broken variant* (40, §7.10, L3221) exhausts the machine's stack, or holds the machine up while it follows the
+  nesting to its end.
+
 **What the port decides itself:**
 
 - **Batches stay off** in the implementation (`maxBatch = 1`; optional for Phase 0 conformance,
@@ -7258,7 +7272,7 @@ The review found faults, two of them new with the changed rules, and the repair 
 A `Dictionary` whose keys are values costs what it did. Installing an Array and its place as a key costs about
 twice what it cost before.
 
-## Implementation notes of what the thirteenth draft asks (2026-12-26)
+## Implementation notes of what the thirteenth and the fourteenth draft ask (2026-12-26)
 
 - **A value's depth is counted where it becomes a structure** (`TesseraValues structureOf:depth:within:`), not only where
   its bytes are written. A turn's result and its instructions are encoded by the home after the evaluation, outside
@@ -7275,14 +7289,21 @@ twice what it cost before.
   ends by that bound's name, `resultBytes`, `effectBytes` or `transitionBytes`, as it always did for what could be
   encoded. A version that comes out unchanged is not counted, as it is not charged. An instruction that is refused is
   charged what was counted of it; it was free, so a turn could have the home look at one again and again.
-- **A value that records hold nests at most 4,064 deep** (`TesseraProfile valueNesting`; difference 35 of the profile).
-  R1 bounds every input at 4,096, and §7.2 (L2195) wants a binding and a result nested to that bound accepted; but
-  `CMP`, `RCPT` and `OBS` hold a `BIND` or a `RES` one level deeper, and `JREG` an instruction three (R7, R8). Edition 18's
-  own program encodes a `BIND` 4,096 deep and refuses the `CMP` around it. So such a value is written and read as
-  though 32 arrays stood around it already (`encodeHeld:`, `decodeHeld:`), and no record, entry or message that holds it
-  meets R1's bound. Finding 38 proposes this number or, without a number, that the deepest record counts.
+- **A value nests as deep as the deepest record that holds it lets it** (§1.3, L578). `TesseraTce encode:under:` and
+  `decode:under:` take how many levels stand around it: one around a binding or a result (`TesseraRecords
+  levelsAroundOutcome`: CMP, RCPT, OBS, OBX), three around an instruction (`levelsAroundInstruction`: JREG), none around an
+  object version or a query. For the few hours between the two drafts the port kept 32 levels back for every value.
+- **The port's own records keep within that by holding bytes.** A TRN holds its binding and its outcome one level down and
+  its instructions three, exactly as deep as A.1's records do, so these stay structures. Deeper stood, and are canonical
+  bytes now: the object versions in TRN and GEN (two levels down) and in SNAP (two), the OBS in an OBV, whose RES stands
+  two down, and a completion's outcome in CKC (three). `TesseraCompletion` keeps the outcome's bytes, which is what it
+  answers. All other messages and stores held bytes already. The leader puts the bytes into the entry that it has
+  just encoded to compare them, and a replica keeps those it reads, so that a version is encoded once less on each side.
+- **What was written before is read** (`TesseraHomeEntries recordOf:`, `bytesOf:`): a field that is no byte string is the
+  structure that entries and checkpoints held before. This serves a machine that is started on a newer version. A group
+  cannot run two versions side by side, since machines under different profile versions open no channel to each other.
 - **One name for two bounds.** §1.3 names `nesting` for a value past either bound, so an Integer of 2^4096 as a result is
-  `LimitExceeded(nesting)` too, where it was recorded as `#resultNotAValue`. Under `TIS-1` no turn can hold one (finding 39).
+  `LimitExceeded(nesting)` too, where it was recorded as `#resultNotAValue`. Under `TIS-1` no turn can hold one.
 - **The checker reads without recursion** (`tessera_support/tce.rs`). It stopped at 64 levels, which refused input that R1
   has a decoder accept. With 4,096 allowed, the recursive reader overflowed a thread's stack of 1 MiB. It keeps the arrays
   that are still open in a list now, and passes the four vectors on half a megabyte. The second peer stopped at 64 as well.

@@ -182,7 +182,7 @@ Bound the retries where the homes are busy; each round costs two snapshots and t
 
 The profile P0-default-24's bounds hold (`TesseraProfile`), and a turn that passes one is
 `NotAdmitted` and records nothing: at most sixteen effects or 64 KiB of encoded instructions, a
-result of 64 KiB, a result, an instruction or an object nested 4,064 levels deep
+result of 64 KiB, a result nested 4,095 levels deep, an instruction 4,093 or an object 4,096
 (`LimitExceeded(nesting)`; an `Array` in an `Array` takes two levels, and one that holds itself has no
 end), a transition charged 960 KiB (R5.5), an entry of 1 MiB, 1,000,000 steps of
 work (`LimitExceeded(turnWork)`; the port's steps, not edition 18's bytecodes, so the numbers are

@@ -26,7 +26,7 @@ TesseraGroupAllocationTest >> serialsOfLastTransition [
 	"The serials of the OIDs whose versions the committed log's last transition records."
 	| transition |
 	transition := ((self ask: #committedLog) select: [ :each | each type = #mutationCompletion ]) last.
-	^ ((TesseraTce decode: transition payload) at: 5) asArray collect: [ :each | TesseraOids serialOf: (TesseraObjectVersions oidOf: each) ]
+	^ (TesseraHomeEntries versionsOf: (TesseraTce decode: transition payload)) collect: [ :each | TesseraOids serialOf: (TesseraObjectVersions oidOf: each) ]
 ]
 
 { #category : #helpers }

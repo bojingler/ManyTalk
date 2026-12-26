@@ -49,7 +49,7 @@ TesseraGeneralExhaustionTest >> largestGrowth [
 	| transition |
 	self assert: (self submit: (self mutationOf: 65536) first with: (self mutationOf: 65536) last token: 'probe' attempt: 1 home: homes size) isCommitted.
 	transition := self lastTransition first.
-	^ 65536 + TesseraProfile transitionBound - (TesseraRecords chargeOfBinding: (transition at: 3) dependencies: (transition at: 9) size objects: (transition at: 5) outcome: (transition at: 4) effects: #())
+	^ 65536 + TesseraProfile transitionBound - (TesseraRecords chargeOfBinding: (transition at: 3) dependencies: (transition at: 9) size objects: (TesseraHomeEntries versionsOf: transition) outcome: (transition at: 4) effects: #())
 ]
 
 { #category : #helpers }

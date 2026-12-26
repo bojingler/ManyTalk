@@ -158,7 +158,7 @@ TesseraAwaitingTest >> lastSerialOf: aHome [
 	"The highest serial whose version aHome's latest completion records: after a completion that published objects, the last OID its leader gave out."
 	| transition |
 	transition := ((self ask: #committedLog) select: [ :each | each home = aHome and: [ each type = #mutationCompletion ] ]) last.
-	^ (((TesseraTce decode: transition payload) at: 5) asArray collect: [ :each | TesseraOids serialOf: (TesseraObjectVersions oidOf: each) ]) inject: 0 into: [ :highest :each | highest max: each ]
+	^ ((TesseraHomeEntries versionsOf: (TesseraTce decode: transition payload)) collect: [ :each | TesseraOids serialOf: (TesseraObjectVersions oidOf: each) ]) inject: 0 into: [ :highest :each | highest max: each ]
 ]
 
 { #category : #tests }
