@@ -9,14 +9,28 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
 
 ### Added
 
+- **A part of a `SharedStorage` is lent** (§4.14.1, §4.15, §4.16.3; F-34.3-434, F-34.3-854 to F-34.3-858;
+  ADR-018's amendment on the loans of a part). Each invocation gets a slot of its own:
+
+  ```smalltalk
+  control := SharedStorage managedSize: 3 initial: 0.
+  storage := control readWrite.
+  slots := control registerDisjointRanges: #( #(1 1) #(2 1) ).
+  #(1 2) parallelDo: [ :i | storage at: i put: i ] under: (BorrowRequest exclusiveEach: slots).
+  ```
+
+  While the invocations run, slot 1 is the first one's alone: `storage at: 1` is `AccessSuspended`
+  for the second and for everybody else. Slot 3 stays everybody's, and an access to it waits for no
+  lock. The holder of an exclusive loan that permits it (`delegation: #partition`) lends a range on
+  and gets it back. A waiting access waits for the loans of its own slot alone. `FootprintDescriptor
+  unionOf:` takes ranges of one storage. Before, only the whole storage could be lent. Inside a
+  transaction that is still so: a loan of a range there is `InvalidFootprint`.
 - **The slots of a `SharedStorage` are registered in ranges** (§4.14.1, §4.13.3, §4.13.5; F-34.3-853;
   ADR-018's amendment). `control registerDisjointRanges: #( #(1 4) #(5 4) )` registers all of the
   ranges or none and answers a descriptor for each. `registerRangeFrom:length:` registers one,
   `unregister:` ends a registration, `registeredFootprints` lists the valid ones. Only the manager of
   the storage may do this, and not inside a transaction. A range's descriptor tells its first slot and
-  its length. It has no region and no target, and nothing in it leads a program to the storage. A range
-  cannot be lent yet: a borrow over one is `InvalidFootprint`, and `control footprint` lends the whole
-  storage.
+  its length. It has no region and no target, and nothing in it leads a program to the storage.
 - **An owner lends in parts what its children have built** (§4.13.2, §4.13.3; ADR-018's amendment).
   `registerSubregionContaining:` takes objects that were allocated under an allocation lease: those of
   several children, of a grandchild and of a parallel collection, beside the owner's own.

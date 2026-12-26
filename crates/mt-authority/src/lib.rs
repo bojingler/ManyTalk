@@ -303,8 +303,8 @@ pub use grants::deny_access_room;
 pub use grants::{
     AccessDependency, AccessQueues, AccessTicket, Coverage, Delegation, Grant, GrantRefusal,
     GrantRequest, Left, Lent, LocalConflict, Locality, PendingKey, PendingRegistration,
-    PendingRegrant, PendingWaiter, Released, RetryWaiter, RetryWaiters, SharedVerdict, SlotProbe,
-    Turns, Verdict, mark_pending_external,
+    PendingRegrant, PendingWaiter, Released, RetryWaiter, RetryWaiters, SharedCell, SharedVerdict,
+    SlotProbe, Turns, Verdict, mark_pending_external,
 };
 pub use mode::{AccessMode, ModeFault, Plain};
 pub use mt_ledger::GrantClass;

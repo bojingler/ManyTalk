@@ -23,7 +23,8 @@ Runtime-protected structures reference each other by id, never by address:
   returned }`; `returned` holds the clock positions at which reading and writing its storage last
   came back (below)
 - `Footprint = Sub(id) | Range { obj, first, len, layout_ver } | Union(..) | SharedStorage { storage,
-  manager } | StorageRange { storage, first, len, manager }`
+  manager } | StorageRange { storage, first, len, manager }`; the last two cover cells of one storage
+  (`Coverage::SharedCells`), and so does a union of them
 - `Lease { kind: Exclusive | ReadOnly | Alloc { dest, delegable, quota, fresh_sub }, footprint,
   principal, issuer, lifetime, state, grant_class: Ordinary | TransactionLocal(age),
   ledger links, wait_queue }`
@@ -134,7 +135,7 @@ slow path asks the access mode before it admits owner-only storage (`AccessMode:
 ordinary execution goes on without a look, and a transaction's attempt extends its view past the
 position or retries ([part 6](transactions.md#what-needs-conflict-detection)). A hit asks nothing,
 because no cache keeps a tag from before the event.
-The return of an exclusive grant over a `SharedStorage` releases its cells with a version above the
+The return of an exclusive grant over cells of a `SharedStorage` releases them with a version above the
 clock, which is what everybody else meets. The cells of an exclusive holder are `Granted` and carry
 no version. So the return of what that holder lent on records its position in the holder's grant
 (`Grant::returned`; ADR-018's amendment on sub-leases of a storage), and the access mode is asked
@@ -166,7 +167,16 @@ execution takes neither.
 - A subdivision with a live range grant is decided per access. That decision reads the grant
   table's range index — the range parts of the live grants per target identity hash, ordered by
   first slot, apart from a region's subtree grants — and finds the grants over the slots it
-  touches in O(log n) (ADR-022 J row 4; WS-A12.2; measured by `family_costs`' `parks`).
+  touches in O(log n) (ADR-022 J row 4; WS-A12.2; measured by `family_costs`' `parks`). The
+  grants over cells of a `SharedStorage` lie in the same index, by the storage's hash.
+
+**A shared storage is lent whole or in parts** (§4.14.1; ADR-018 B.5 and its amendment on the loans of a
+part). Whether an access has to ask the grant tables stands in the storage itself, and
+`AuthorityTables::mark_cells` and `unmark_cells` keep it so in the locked step that installs or removes a
+grant: a loan of the whole marks the `STATE` word, a loan of a part its cells' orecs and one bit of `STATE`.
+An access to a cell that carries no mark takes no lock ([part 6](transactions.md#shared-locations)). The
+verdict is the cell's (`SharedCell`): only the grants that cover it count, so the holder of one part
+is a stranger to the others.
 
 ## What primitives may read and write
 

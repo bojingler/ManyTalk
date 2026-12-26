@@ -25,7 +25,8 @@ slices it names merged: WS-A9.1 (AccessSuspended), WS-A9.2 (the waiting forms) a
 too. Since WS-A9.4 every row runs.
 
 ConformanceSharedStorageRangesTest covers the registration of ranges of a shared storage's slots
-(§4.14.1; F-34.3-853).
+(§4.14.1; F-34.3-853), ConformanceSharedStorageLoansTest their loans outside a transaction (F-34.3-434,
+F-34.3-854 to F-34.3-858).
 
 ConformanceCopyTest covers copies and raw instances of ordinary identity objects (§28.2;
 F-34.3-606 to F-34.3-608, F-34.3-615 to F-34.3-617, F-34.3-622, F-34.3-624, F-34.3-625), whose

@@ -40,6 +40,12 @@
 //! frame too: a failed revalidation before it signals, a cancellation delivered at the `Resend`
 //! frame's safepoint as the unwind passes it, the fatal end (`Executor::settle`).
 //!
+//! **A part of the storage is lent** (§4.14.1; ADR-018's amendment on the loans of a part): only the
+//! grants over the accessed cell count, so every question to the tables names the cell
+//! (`mt_authority::SharedCell`), and an access asks them only where the storage's `STATE` or, while
+//! nothing but parts is lent, the cell's own orec says that a grant may cover it
+//! (`mt_authority::shared::cell_is_lent`).
+//!
 //! **Transaction-local grants** (ADR-019 F.3, I.5; §4.16.6; slice WS-A9.3): an access that only
 //! the transaction-local grants of other attempts exclude (`AuthorityTables::shared_verdict`
 //! answers `SharedVerdict::Coordinate`) is otherwise authorized, and `at:` and `at:put:` as well
@@ -85,8 +91,7 @@ use mt_authority::boundary::{self, Mode, Recipient};
 use mt_authority::shared as cells;
 use mt_authority::tm::Location;
 use mt_authority::{
-    AccessMode, AuthorityTables, ModeFault, Plain, RetryWaiter, SharedVerdict,
-    mark_pending_external,
+    AccessMode, AuthorityTables, ModeFault, Plain, SharedCell, SharedVerdict, mark_pending_external,
 };
 use mt_core::layout::{
     shared_reference as sr, shared_storage_control as sc, shared_storage_object as so,
@@ -397,7 +402,8 @@ const SUSPENDED: &str = "a borrow of the shared storage suspends this access";
 /// witness when it is a closed child's (ADR-020 D.3: "every `SharedStorage` verdict"). A
 /// candidate whose verdict a preceding position's grant decides waits for its turn instead,
 /// recording nothing, and the access is issued again after its promotion (ADR-020 J.3; slice
-/// WS-F4.2: `Interpreter::park_for_turn`). One load of `STATE` while nothing is lent.
+/// WS-F4.2: `Interpreter::park_for_turn`). One load of `STATE` while nothing is lent, and of the
+/// cell's orec while only other parts of the storage are (§4.14.1).
 fn ordinary_in_attempt<M: transactions::Mode>(
     interp: &mut Interpreter,
     heap: &mut Heap,
@@ -406,20 +412,21 @@ fn ordinary_in_attempt<M: transactions::Mode>(
     (storage, i): (Oop, usize),
     op: Access,
 ) -> Out {
-    if cells::has_grants(heap, storage) {
+    if cells::cell_is_lent(heap, storage, i) {
+        let cell = SharedCell::of(heap, storage, i);
         let (decided, position, ground) = {
             let tables = interp.authority.read();
-            let decided = tables.shared_verdict(&process.authority, storage, op);
+            let decided = tables.shared_verdict(&process.authority, cell, op);
             (
                 decided,
-                tables.storage_returned_since(&process.authority, storage, op),
+                tables.cell_returned_since(&process.authority, cell, op),
                 ground_of_suspension(interp, &tables, heap, (storage, op), decided.verdict),
             )
         };
         if mt_interp::local_grants::process_awaits_turn(process, decided.decider) {
             return Ok(interp.park_for_turn(process));
         }
-        record_shared_verdict(process, storage, op, decided);
+        record_shared_verdict(heap, process, cell, op, decided);
         match decided.verdict {
             SharedVerdict::Admitted => {
                 if let Some(out) = take_cells_back::<M>(interp, heap, process, position) {
@@ -499,10 +506,12 @@ const FAMILY: &str = "a transaction-local grant of the same transaction excludes
 
 /// Records a `SharedStorage` verdict in the witness of the attempt `process` runs, when it is a
 /// closed child's (ADR-020 D.3; `mt_interp::local_grants::record_verdict`): the storage, the
-/// operation, the verdict and its decider.
+/// operation, the verdict and its decider. While a part of the storage is lent one slot's verdict
+/// says nothing of another's, so the entry names the slot; else one entry stands for all of them.
 fn record_shared_verdict(
+    heap: &Heap,
     process: &mut Process,
-    storage: Oop,
+    cell: SharedCell,
     op: Access,
     decided: mt_authority::tm::Decided<SharedVerdict>,
 ) {
@@ -521,7 +530,14 @@ fn record_shared_verdict(
     mt_interp::local_grants::record_verdict_of(
         process,
         VerdictEntry {
-            subject: VerdictSubject::Storage(storage),
+            subject: match cells::has_parts_lent(heap, cell.storage) {
+                true => VerdictSubject::Slots {
+                    object: cell.storage,
+                    first: cell.slot,
+                    len: 1,
+                },
+                false => VerdictSubject::Storage(cell.storage),
+            },
             op: match op {
                 Access::Read => VerdictOp::Read,
                 Access::Write => VerdictOp::Write,
@@ -744,9 +760,9 @@ fn access_in<M: transactions::Mode>(
             Form::Waiting => await_in_attempt::<M>(interp, heap, process, call, (storage, i), op),
         };
     }
-    // Nothing queued and nothing lent: the access performs at once, as it always has (one load of
-    // `STATE`).
-    if queued.is_none() && !cells::has_grants(heap, storage) {
+    // Nothing queued and the cell not lent: the access performs at once, as it always has (one load
+    // of `STATE`, and of the cell's orec while other parts of the storage are lent).
+    if queued.is_none() && !cells::cell_is_lent(heap, storage, i) {
         return perform::<M>(interp, heap, process, call, (storage, i), op);
     }
     // A re-executed access whose last arrival at #awaitParked held re-arrives there first: only
@@ -772,20 +788,18 @@ fn access_in<M: transactions::Mode>(
     // The at-once rule compares the suspending grants with the waiter's structured ancestry,
     // asked of the ledger before the tables' lock is taken (the two locks never nest). Grants
     // over the storage are installed in a world stop, so none appears while this runs.
-    let ancestry = if form == Form::Waiting && cells::has_grants(heap, storage) {
+    let ancestry = if form == Form::Waiting && cells::cell_is_lent(heap, storage, i) {
         interp.ledger.structured_ancestry(Pid(process.pid))
     } else {
         Vec::new()
     };
     let scheduled = is_scheduled(interp, process);
     let pid = Pid(process.pid);
-    let slot = slot_of_cell(i);
+    let cell = SharedCell::of(heap, storage, i);
     let chained = process.level0_chain_open();
     let (decision, released, turn) = {
         let mut tables = interp.authority.write();
-        let verdict = tables
-            .shared_verdict(&process.authority, storage, op)
-            .verdict;
+        let verdict = tables.shared_verdict(&process.authority, cell, op).verdict;
         let decision = match verdict {
             SharedVerdict::Admitted => match queued {
                 None => Decision::Perform,
@@ -797,16 +811,14 @@ fn access_in<M: transactions::Mode>(
             SharedVerdict::Suspended => match form {
                 Form::Ordinary => Decision::Suspended,
                 Form::Waiting
-                    if tables.suspended_by_ancestry(&process.authority, storage, op, &ancestry) =>
+                    if tables.suspended_by_ancestry(&process.authority, cell, op, &ancestry) =>
                 {
                     Decision::AtOnce
                 }
                 // A process its host steps outside the scheduler cannot wait.
                 Form::Waiting if !scheduled => Decision::AtOnce,
                 Form::Waiting if chained => Decision::Barrier,
-                Form::Waiting => {
-                    queue_or_wait(&mut tables, queued, (storage, slot), pid, op, false)
-                }
+                Form::Waiting => queue_or_wait(&mut tables, queued, cell, pid, op, false),
             },
             // ADR-019 F.3 (§4.16.6): only another attempt's transaction-local grant excludes the
             // access, which is otherwise authorized — never a refusal: it waits in the queue as a
@@ -816,9 +828,7 @@ fn access_in<M: transactions::Mode>(
                 Form::Waiting => Decision::AtOnce,
             },
             SharedVerdict::Coordinate(_) if chained => Decision::Barrier,
-            SharedVerdict::Coordinate(_) => {
-                queue_or_wait(&mut tables, queued, (storage, slot), pid, op, true)
-            }
+            SharedVerdict::Coordinate(_) => queue_or_wait(&mut tables, queued, cell, pid, op, true),
             // ADR-020 I.1: a grant of the accessor's own transaction (a holder outside its
             // attempt, which no ordinary execution is): `OwnershipError`, never a wait.
             SharedVerdict::Family(_) => Decision::Family,
@@ -832,7 +842,7 @@ fn access_in<M: transactions::Mode>(
             Decision::Wait(queue, ticket) if verdict != SharedVerdict::Admitted => {
                 let local = matches!(verdict, SharedVerdict::Coordinate(_));
                 let released = tables.set_access_local(queue, ticket, local);
-                (released, tables.next_access_to_wake(storage, slot))
+                (released, tables.next_access_to_wake(cell))
             }
             _ => (None, None),
         };
@@ -917,26 +927,20 @@ fn access_in<M: transactions::Mode>(
     }
 }
 
-/// The slot of cell `i` in the waiting order (§4.14.2). Cells from 2³² - 1 on share the last one,
-/// which may delay an access and loses none.
-fn slot_of_cell(i: usize) -> u32 {
-    u32::try_from(i).unwrap_or(u32::MAX)
-}
-
-/// Queues the access of `pid` to the slot of the storage, or keeps it waiting if it is queued
+/// Queues the access of `pid` to `cell`, or keeps it waiting if it is queued
 /// already. A new ticket is `local` when the access waits for a transaction-local grant (ADR-019
 /// F.3). The caller holds the tables' write lock.
 fn queue_or_wait(
     tables: &mut AuthorityTables,
     queued: Option<(AccessWaitIdx, u64)>,
-    (storage, slot): (Oop, u32),
+    cell: SharedCell,
     pid: Pid,
     op: Access,
     local: bool,
 ) -> Decision {
     match queued {
         Some((queue, ticket)) => Decision::Wait(queue, ticket),
-        None => match tables.enqueue_access(storage, slot, pid, op, local) {
+        None => match tables.enqueue_access(cell, pid, op, local) {
             Some((queue, ticket)) => Decision::Enqueued(queue, ticket),
             None => Decision::NoRoom,
         },
@@ -969,17 +973,18 @@ fn await_in_attempt<M: transactions::Mode>(
     (storage, i): (Oop, usize),
     op: Access,
 ) -> Out {
-    if cells::has_grants(heap, storage) {
+    if cells::cell_is_lent(heap, storage, i) {
+        let cell = SharedCell::of(heap, storage, i);
         // The ancestry first: the ledger's lock and the tables' never nest.
         let ancestry = interp.ledger.structured_ancestry(Pid(process.pid));
         let scheduled = is_scheduled(interp, process);
         let (decided, at_once, position, ground) = {
             let tables = interp.authority.read();
-            let decided = tables.shared_verdict(&process.authority, storage, op);
+            let decided = tables.shared_verdict(&process.authority, cell, op);
             let at_once = decided.verdict == SharedVerdict::Suspended
                 && (!scheduled
-                    || tables.suspended_by_ancestry(&process.authority, storage, op, &ancestry));
-            let position = tables.storage_returned_since(&process.authority, storage, op);
+                    || tables.suspended_by_ancestry(&process.authority, cell, op, &ancestry));
+            let position = tables.cell_returned_since(&process.authority, cell, op);
             let ground =
                 ground_of_suspension(interp, &tables, heap, (storage, op), decided.verdict);
             (decided, at_once, position, ground)
@@ -988,7 +993,7 @@ fn await_in_attempt<M: transactions::Mode>(
         if mt_interp::local_grants::process_awaits_turn(process, decided.decider) {
             return Ok(interp.park_for_turn(process));
         }
-        record_shared_verdict(process, storage, op, decided);
+        record_shared_verdict(heap, process, cell, op, decided);
         let suspended = match decided.verdict {
             SharedVerdict::Admitted => None,
             SharedVerdict::Coordinate(lease) => {
@@ -1020,7 +1025,7 @@ fn await_in_attempt<M: transactions::Mode>(
                 );
             }
             Some(false) => {
-                let slot = slot_of_cell(i);
+                let slot = cell.slot;
                 let wait = RetryWait::Grants { storage, slot, op };
                 return Ok(PrimResult::Control(
                     interp.retry_attempt(heap, process, wait),
@@ -1063,7 +1068,8 @@ pub fn retry_wait(
     let pid = Pid(process.pid);
     // Grants over the storage are installed in a world stop, so none appears while this runs;
     // the ancestry is asked of the ledger before the tables' lock is taken (they never nest).
-    let granted = cells::has_grants(heap, storage);
+    let cell = SharedCell::of(heap, storage, slot as usize);
+    let granted = cells::cell_is_lent(heap, storage, slot as usize);
     let ancestry = if granted {
         interp.ledger.structured_ancestry(pid)
     } else {
@@ -1076,13 +1082,10 @@ pub fn retry_wait(
     // A transaction-local grant alone does not hold it here: the next attempt meets it and waits
     // for it registered in the storage's pending count (`RetryWait::Lease`; ADR-020 I.5).
     let waits = granted
-        && tables
-            .shared_verdict(&process.authority, storage, op)
-            .verdict
-            == SharedVerdict::Suspended
-        && !tables.suspended_by_ancestry(&process.authority, storage, op, &ancestry);
+        && tables.shared_verdict(&process.authority, cell, op).verdict == SharedVerdict::Suspended
+        && !tables.suspended_by_ancestry(&process.authority, cell, op, &ancestry);
     if waits {
-        let queue = tables.register_retry_wait(storage, RetryWaiter { pid, slot, op });
+        let queue = tables.register_retry_wait(cell, pid, op);
         return Ok(Some(WaitReason::Access(queue)));
     }
     tables.leave_retry_wait(storage, pid);

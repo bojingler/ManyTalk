@@ -106,8 +106,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use mt_authority::boundary::{Violation, validate_result, validate_structured};
-use mt_authority::shared as cells;
-use mt_authority::{Coverage, Principal, RegionId, UnitId};
+use mt_authority::{Principal, RegionId, UnitId};
 use mt_core::layout::{
     cancellation_description, child_authority, failure_description, scoped_result,
     structured_failure, task_scope, well_known_classes as w,
@@ -118,7 +117,7 @@ use mt_core::{
 use mt_heap::{AllocRequest, Heap, Roots};
 use mt_ledger::{
     CancelSource, ChildInit, EndpointInit, EndpointState, FailureEntry, Holder, Issuer, LEAF,
-    LeaseInit, LeaseKind, MinimalFailure, NO_POSITION, Plan, PlanLease, PositionState, Reason,
+    LeaseInit, MinimalFailure, NO_POSITION, Plan, PlanLease, PositionState, Reason,
     Recipient as EndpointRecipient, RecordedOutcome, ResultMode, ScopeInit, ScopeKind, ScopeState,
     Settled, Topology, flags,
 };
@@ -3977,7 +3976,7 @@ impl Interpreter {
                 .world
                 .with_sequential(scope, |lending| {
                     (
-                        matches!(lending.request.coverage, Coverage::SharedCells { .. }),
+                        lending.request.coverage.storage().is_some(),
                         lending
                             .request
                             .region
@@ -4003,15 +4002,8 @@ impl Interpreter {
                 } else {
                     self.grant_sequential(lending, holder, pid)
                 };
-                if let (Ok(lease), Some(stop), Coverage::SharedCells { storage }) =
-                    (&granted, &stop, &lending.request.coverage)
-                {
-                    if kind == LeaseKind::Exclusive {
-                        let saved = cells::grant_exclusive(stop, *storage, lease.slot);
-                        self.authority.write().set_saved_version(*lease, saved);
-                    } else {
-                        cells::grant_read_only(stop, *storage);
-                    }
+                if let (Ok(lease), Some(stop)) = (&granted, &stop) {
+                    self.authority.write().mark_cells(stop, *lease);
                 }
                 granted.map(|lease| (lease, kind))
             });

@@ -4,9 +4,10 @@ mt_core::layout::shared_reference). at: and at:put: are the versioned-cell proto
 SubscriptOutOfBounds before any cell access; the stored value boundary validated first,
 F-34.3-017), readOnly derives a read-only reference to the same storage and is not reversible,
 and a write through a read-only reference fails with OwnershipError before touching contents.
-While a borrow of the storage suspends an access — an exclusive one everyone's but its holder's, a
-read-only one every write —, at: and at:put: signal AccessSuspended before touching contents, the
-OwnershipError of authority present but suspended (§4.14.2, §4.15.6; ADR-019 I.1). The waiting
+While a borrow of the storage, or of a range that has the cell (§4.14.1), suspends an access — an
+exclusive one everyone's but its holder's, a read-only one every write —, at: and at:put: signal
+AccessSuspended before touching contents, the OwnershipError of authority present but suspended
+(§4.14.2, §4.15.6; ADR-019 I.1). The waiting
 forms awaitAt: and awaitAt:put: wait instead (I.2, WS-A9.2): the waiting accesses to one cell
 queue in the order they began waiting — an access no borrow suspends never queues, so the order
 is among waiters only, and accesses to different cells do not wait for each other —, the wait is a

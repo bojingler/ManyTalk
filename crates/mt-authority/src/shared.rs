@@ -3,8 +3,8 @@
 //! `shared_storage_object` (`mt_core::layout::shared_storage_object`).
 //!
 //! A cell is two words, the value and its *orec*: a SmallInteger whose low two bits are the state
-//! (`Unlocked`, `TxLocked`, `Granted`) and whose remaining bits are the version, the holder's age
-//! or the lease id ([`Orec`]). Being an immediate the orec is invisible to the collector and never
+//! (`Unlocked`, `TxLocked`, `Granted`, `Lent`) and whose remaining bits are the version, the holder's
+//! age or the lease id ([`Orec`]). Being an immediate the orec is invisible to the collector and never
 //! a reference. [`GVC`] is the global clock of ADR-006; it exists from the first `SharedStorage`
 //! and **only transactions move it** (ADR-019 D.3, D.5, D.8): a writing commit ticks it under D.8's
 //! default commit clock (`wv := GVC.fetch_add(1) + 1`, `tm::Tick`; `tm::NoTick` reads it after the
@@ -30,6 +30,18 @@
 //!   meets a hold, and debug builds assert that a heap with a single worker never does;
 //! - a `Granted` orec is never spun on: the authority verdict suspends every access but the
 //!   exclusive holder's before the orec is read (`AccessSuspended`, a waiting access's queue).
+//!
+//! **The marks of the grants** (§4.14.1, §4.15; ADR-018 B.5 and its amendment on parts). A grant over
+//! the whole storage marks its `STATE` word: a read-only one counts itself, an exclusive one sets
+//! `EXCLUSIVE_ACTIVE`, and an ordinary exclusive one makes every cell `Granted` besides. A grant over a
+//! part marks the cells it covers, `Granted` under an ordinary exclusive one and `Lent(version)`
+//! under any other, and sets `PARTS_LENT`. So one load of `STATE` tells an access that nothing is
+//! lent, and while parts are lent the cell's own orec tells it whether a grant covers this cell
+//! ([`cell_is_lent`]): an access to any other cell takes no lock. `Lent(v)` keeps the version: a read,
+//! a validation and the extension of a view take it as `Unlocked(v)`; a write or a commit that comes to
+//! it without having asked the tables is refused. A grant is accepted while the world is stopped and an
+//! access reaches no safepoint between its look at the orec and the cell, so no mark appears in between.
+//! One may go, since a return stops nobody; the cell is free then.
 //!
 //! Bounds, the read-only mode of a reference and boundary validation of the stored value are the
 //! callers' business (the `shared*` primitives of `mt-facilities`): this module touches a cell
@@ -91,8 +103,11 @@ pub enum Orec {
     /// (`TxLocked(0)`, its pseudo-attempt) or a transactional commit, whose payload is the
     /// transaction's age (ADR-019 A.1, B.9).
     TxLocked(u64),
-    /// A lease covers the cell (M4); the payload is the lease id.
+    /// An ordinary exclusive lease covers the cell (M4); the payload is the lease id.
     Granted(u32),
+    /// A grant over a part of the storage covers the cell, read-only or transaction-local (§4.14.1):
+    /// nobody holds the cell, its version stands, and nobody writes it before the grant returns.
+    Lent(u64),
 }
 
 impl Orec {
@@ -108,8 +123,8 @@ impl Orec {
             .expect("an orec fits a SmallInteger by construction")
     }
 
-    /// Decodes a cell's orec word; `None` for anything that is not a non-negative SmallInteger
-    /// with a known state (a corrupt cell).
+    /// Decodes a cell's orec word; `None` for anything that is not a non-negative SmallInteger (a
+    /// corrupt cell).
     pub fn from_oop(oop: Oop) -> Option<Orec> {
         let word = oop.small_integer_value()?;
         if word < 0 {
@@ -127,12 +142,12 @@ impl Orec {
             Orec::Unlocked(v) => (so::OREC_UNLOCKED, v),
             Orec::TxLocked(a) => (so::OREC_TX_LOCKED, a),
             Orec::Granted(l) => (so::OREC_GRANTED, l as u64),
+            Orec::Lent(v) => (so::OREC_LENT, v),
         };
         ((payload & Self::PAYLOAD_MAX) << so::OREC_STATE_BITS) | state as u64
     }
 
-    /// Decodes an orec word ([`to_word`](Self::to_word)); `None` for a word with an unknown state
-    /// or beyond 62 bits.
+    /// Decodes an orec word ([`to_word`](Self::to_word)); `None` for a word beyond 62 bits.
     pub const fn from_word(word: u64) -> Option<Orec> {
         if word >> (Self::PAYLOAD_BITS + so::OREC_STATE_BITS) != 0 {
             return None;
@@ -142,15 +157,16 @@ impl Orec {
             so::OREC_UNLOCKED => Some(Orec::Unlocked(payload)),
             so::OREC_TX_LOCKED => Some(Orec::TxLocked(payload)),
             so::OREC_GRANTED => Some(Orec::Granted(payload as u32)),
-            _ => None,
+            // Two bits: the fourth state.
+            _ => Some(Orec::Lent(payload)),
         }
     }
 
-    /// The version of an unlocked cell.
+    /// The version of a cell that nobody holds, `Unlocked` or `Lent`: what a read of it is read at.
     pub const fn version(self) -> Option<u64> {
         match self {
-            Orec::Unlocked(v) => Some(v),
-            _ => None,
+            Orec::Unlocked(v) | Orec::Lent(v) => Some(v),
+            Orec::TxLocked(_) | Orec::Granted(_) => None,
         }
     }
 }
@@ -165,8 +181,8 @@ pub enum CellError {
     ReadOnlyGranted,
     /// The storage's `STATE` word records an exclusive grant (§4.16.6; M4).
     ExclusiveActive,
-    /// A writer met a lease's `Granted` orec, which it may not write through (§4.16.6; the
-    /// grant's `STATE` refuses first). A hold (`TxLocked`) is no refusal: it is waited for
+    /// A writer met the orec of a lent cell, `Granted` or `Lent`, which it may not write through
+    /// (§4.16.6; the verdict refuses first). A hold (`TxLocked`) is no refusal: it is waited for
     /// (ADR-019 D.6).
     Locked,
     /// The orec word is not a valid state word, or it is held by nobody: it names a commit that no
@@ -527,7 +543,7 @@ pub fn cell_count(heap: &SharedHeap, storage: Oop) -> Option<usize> {
 }
 
 /// The `STATE` word of `storage` (§4.16.6; ADR-011 C.2): `readonly_count` in the low bits,
-/// `EXCLUSIVE_ACTIVE` and `PENDING_EXTERNAL` above.
+/// `PARTS_LENT`, `EXCLUSIVE_ACTIVE` and `PENDING_EXTERNAL` above.
 pub fn state(heap: &SharedHeap, storage: Oop) -> Option<i64> {
     if !storage.is_reference()
         || !heap.format(storage).holds_oops()
@@ -539,8 +555,8 @@ pub fn state(heap: &SharedHeap, storage: Oop) -> Option<i64> {
 }
 
 /// The `STATE` check a writer performs before touching a cell: a non-zero `readonly_count` or
-/// an active exclusive grant sends it to the grant wait of §4.16.6 (M4; reported as an error
-/// until leases exist).
+/// an active exclusive grant sends it to the grant wait of §4.16.6. What covers a part of the storage
+/// stands in the cells' orecs, which the writer meets next.
 pub fn state_permits_write(heap: &SharedHeap, storage: Oop) -> Result<(), CellError> {
     let state = state(heap, storage).ok_or(CellError::Bounds)?;
     if state & so::EXCLUSIVE_ACTIVE != 0 {
@@ -560,7 +576,8 @@ pub(crate) fn load_orec(heap: &SharedHeap, storage: Oop, i: usize) -> Result<Ore
 /// What one versioned read of a cell found ([`load_cell`]).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum CellRead {
-    /// The value, read between two loads of an orec that stayed `Unlocked(version)`.
+    /// The value, read between two loads of an orec that stayed `Unlocked(version)`, or
+    /// `Lent(version)`.
     Versioned {
         /// The cell's value.
         value: Oop,
@@ -590,7 +607,7 @@ pub(crate) fn load_cell(heap: &SharedHeap, storage: Oop, i: usize) -> Result<Cel
                 wait_for_hold(heap, &mut waits, || load_orec(heap, storage, i).ok())?;
                 continue;
             }
-            Orec::Unlocked(v) => Some(v),
+            Orec::Unlocked(v) | Orec::Lent(v) => Some(v),
             Orec::Granted(_) => None,
         };
         let value = heap.slot_seqcst(storage, so::value_slot(i));
@@ -642,7 +659,7 @@ pub fn write_cell(heap: &Heap, storage: Oop, i: usize, value: Oop) -> Result<u64
                 // Another writer claimed it first: contention.
             }
             Orec::TxLocked(_) => {}
-            Orec::Granted(_) => return Err(CellError::Locked),
+            Orec::Granted(_) | Orec::Lent(_) => return Err(CellError::Locked),
         }
         wait_for_hold(heap, &mut waits, || load_orec(heap, storage, i).ok())?;
     };
@@ -808,9 +825,9 @@ pub(crate) fn inline_orec(heap: &SharedHeap, location: Location) -> Option<OrecA
 
 /// The versioned read of D.2 over `orec` (D.3 step 2): load the orec, wait while it is held,
 /// read with `load`, reload the orec, and repeat on a change. `Granted` is a cell's alone (an
-/// exclusive borrow, reached only by its holder): over a binding's orec or a stripe, which have
-/// no `Granted` state (D.3), it is a corrupt word. Answers the value with the version it was read
-/// at, `None` for a `Granted` cell.
+/// exclusive borrow, reached only by its holder), and so is `Lent`: over a binding's orec or a
+/// stripe, which have neither state (D.3), both are corrupt words. Answers the value with the version
+/// it was read at, `None` for a `Granted` cell.
 #[inline]
 fn load_versioned<T>(
     heap: &SharedHeap,
@@ -828,7 +845,7 @@ fn load_versioned<T>(
             }
             Orec::Unlocked(v) => Some(v),
             Orec::Granted(_) if granted => None,
-            Orec::Granted(_) => return Err(CellError::Corrupt),
+            Orec::Granted(_) | Orec::Lent(_) => return Err(CellError::Corrupt),
         };
         let value = load();
         if orec.load() == Some(before) {
@@ -943,7 +960,7 @@ pub(crate) fn load_unit(
 /// D.2's ordinary write over `orec`, which is not a cell's (a binding's `OREC`, a stripe): CAS
 /// `Unlocked(v)` to `TxLocked(0)` — waiting for another writer's or a commit's hold (D.6) —, run
 /// `store`, read the clock and release `Unlocked(max(GVC, v) + 1)` without ticking it. Answers
-/// the new version. Neither has a `Granted` state, so meeting one is a corrupt word.
+/// the new version. Neither has a `Granted` or a `Lent` state, so meeting one is a corrupt word.
 fn write_versioned(
     heap: &SharedHeap,
     orec: OrecAt<'_>,
@@ -960,7 +977,7 @@ fn write_versioned(
                 // Another writer claimed it first: contention.
             }
             Orec::TxLocked(_) => {}
-            Orec::Granted(_) => return Err(CellError::Corrupt),
+            Orec::Granted(_) | Orec::Lent(_) => return Err(CellError::Corrupt),
         }
         wait_for_hold(heap, &mut waits, || orec.load())?;
     };
@@ -1129,6 +1146,74 @@ fn update_state(heap: &SharedHeap, storage: Oop, f: impl Fn(i64) -> i64) -> Opti
     }
 }
 
+/// The cells of one storage that a footprint names, counted from 0: `first..first + len`, and whether
+/// they are the storage itself (`SharedStorageControl >> footprint`) or a registered range
+/// (§4.14.1). A range of every cell names the same locations as the storage (§4.13.4), but a grant over
+/// it is marked in the cells and not in `STATE`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct CellRange {
+    /// The first cell.
+    pub first: u32,
+    /// How many cells; none is no location, so nothing overlaps them (§4.13.4 "Empty footprints").
+    pub len: u32,
+    /// Whether this is the whole storage.
+    pub whole: bool,
+}
+
+impl CellRange {
+    /// The whole of a storage whose size nobody has at hand: it overlaps every range that has a cell.
+    pub const EVERY: CellRange = CellRange {
+        first: 0,
+        len: u32::MAX,
+        whole: true,
+    };
+
+    /// The whole of a storage of `size` cells. Those from 2³² - 2 on share the last slot
+    /// ([`SharedCell::of`](crate::SharedCell::of)), so that the length has room for every storage.
+    pub fn whole(size: usize) -> CellRange {
+        CellRange {
+            len: u32::try_from(size).unwrap_or(u32::MAX),
+            ..CellRange::EVERY
+        }
+    }
+
+    /// A registered range.
+    pub const fn part(first: u32, len: u32) -> CellRange {
+        CellRange {
+            first,
+            len,
+            whole: false,
+        }
+    }
+
+    /// One past the last cell.
+    const fn end(self) -> u64 {
+        self.first as u64 + self.len as u64
+    }
+
+    /// Whether the two have a cell in common.
+    pub const fn overlaps(self, other: CellRange) -> bool {
+        self.len > 0
+            && other.len > 0
+            && (self.first as u64) < other.end()
+            && (other.first as u64) < self.end()
+    }
+
+    /// Whether `inner` lies within these cells.
+    pub const fn contains(self, inner: CellRange) -> bool {
+        self.first <= inner.first && inner.end() <= self.end()
+    }
+
+    /// The cells in `storage`.
+    pub(crate) fn cells(self, heap: &SharedHeap, storage: Oop) -> std::ops::Range<usize> {
+        let count = cell_count(heap, storage).unwrap_or(0);
+        match self.whole {
+            true => 0..count,
+            false => (self.first as usize).min(count)..(self.end() as usize).min(count),
+        }
+    }
+}
+
 /// A read-only grant over every cell takes effect (ADR-018 B.5, §4.15.5): `readonly_count`
 /// grows by one, so every write through any `SharedReference` fails while it lives. The caller
 /// runs it inside the acceptance's world stop, so no write is in flight.
@@ -1157,20 +1242,33 @@ pub fn return_read_only(heap: &SharedHeap, storage: Oop) {
 /// highest version it replaced, which the return resumes from, so versions only grow. The caller
 /// runs it inside the acceptance's world stop: no ordinary writer holds a cell.
 pub fn grant_exclusive(heap: &SharedHeap, storage: Oop, lease_slot: u32) -> u64 {
-    let mut saved = 0;
-    if let Some(n) = cell_count(heap, storage) {
-        for i in 0..n {
-            if let Ok(Orec::Unlocked(v)) = load_orec(heap, storage, i) {
-                saved = saved.max(v);
-            }
-            heap.set_slot_seqcst(
-                storage,
-                so::orec_slot(i),
-                Orec::Granted(lease_slot).to_oop(),
-            );
-        }
-    }
+    let saved = grant_cells(heap, storage, CellRange::EVERY, lease_slot);
+    begin_exclusive(heap, storage);
+    saved
+}
+
+/// An exclusive grant over the whole storage lives: `EXCLUSIVE_ACTIVE` is set.
+pub(crate) fn begin_exclusive(heap: &SharedHeap, storage: Oop) {
     let _ = update_state(heap, storage, |w| w | so::EXCLUSIVE_ACTIVE);
+}
+
+/// The cells `cells` become `Granted(lease_slot)`: an ordinary exclusive grant takes effect over them.
+/// Answers the highest version it replaced, 0 where an outer exclusive grant had them already. Inside
+/// the acceptance's world stop.
+pub(crate) fn grant_cells(
+    heap: &SharedHeap,
+    storage: Oop,
+    cells: CellRange,
+    lease_slot: u32,
+) -> u64 {
+    let granted = Orec::Granted(lease_slot).to_oop();
+    let mut saved = 0;
+    for i in cells.cells(heap, storage) {
+        if let Some(v) = load_orec(heap, storage, i).ok().and_then(Orec::version) {
+            saved = saved.max(v);
+        }
+        heap.set_slot_seqcst(storage, so::orec_slot(i), granted);
+    }
     saved
 }
 
@@ -1183,7 +1281,8 @@ pub fn grant_exclusive(heap: &SharedHeap, storage: Oop, lease_slot: u32) -> u64 
 /// under that lock (`AuthorityTables::shared_access`), so none is admitted while the cells are
 /// released — none takes the holder's in-place path or reads a `Granted` cell — and the holder,
 /// the only one who reached the cells in place, has stopped accessing them. A grant lent on from
-/// another exclusive one returns through [`return_to_outer_exclusive`] instead.
+/// another exclusive one gives its cells back to that one instead
+/// ([`AuthorityTables::unmark_cells`](crate::AuthorityTables::unmark_cells)).
 ///
 /// The clock is read here, after the holder's last store (ADR-019 D.3, amending ADR-018 B.5's
 /// `saved_version + 1`): the released version then lies above every read version a transaction
@@ -1191,29 +1290,38 @@ pub fn grant_exclusive(heap: &SharedHeap, storage: Oop, lease_slot: u32) -> u64 
 /// it must extend, and its revalidation fails on the first cell. `saved_version + 1` alone can
 /// lie at or below such a read version, when other commits carried the clock past the cells.
 pub fn return_exclusive(heap: &SharedHeap, storage: Oop, saved_version: u64) {
-    if let Some(n) = cell_count(heap, storage) {
-        let clock = GVC.load(Ordering::SeqCst);
-        let released = Orec::Unlocked(clock.max(saved_version) + 1).to_oop();
-        for i in 0..n {
-            heap.set_slot_seqcst(storage, so::orec_slot(i), released);
-        }
+    release_cells(heap, storage, CellRange::EVERY, saved_version);
+    end_exclusive(heap, storage);
+}
+
+/// The cells `cells` become free at a version above the clock and above `saved_version`: the return
+/// of an ordinary exclusive grant over them that no other one encloses. The cells of a part are each
+/// free for others from their own store on, which is right: the grant is gone from the tables, and
+/// its holder has stopped.
+pub(crate) fn release_cells(heap: &SharedHeap, storage: Oop, cells: CellRange, saved_version: u64) {
+    let clock = GVC.load(Ordering::SeqCst);
+    let released = Orec::Unlocked(clock.max(saved_version) + 1).to_oop();
+    for i in cells.cells(heap, storage) {
+        heap.set_slot_seqcst(storage, so::orec_slot(i), released);
     }
+}
+
+/// No exclusive grant over the whole storage lives any more: `EXCLUSIVE_ACTIVE` is cleared, after the
+/// cells were released.
+pub(crate) fn end_exclusive(heap: &SharedHeap, storage: Oop) {
     let _ = update_state(heap, storage, |w| w & !so::EXCLUSIVE_ACTIVE);
 }
 
 /// An exclusive grant's return to the holder of the exclusive grant it was lent on from, in
-/// `lease_slot` (§4.15.4, §4.16.1; ADR-018's amendment on sub-leases of a storage): the marks of
-/// that outer grant again, every orec `Granted(lease_slot)` and `EXCLUSIVE_ACTIVE` left set, so
-/// that nobody else reaches the cells until it returns too. No version is released: the outer
-/// grant kept the highest one it replaced, and its return resumes from that ([`return_exclusive`]).
-/// Allocation-free, under the tables' write lock in the step that removes the inner grant, as
-/// [`return_exclusive`].
-pub fn return_to_outer_exclusive(heap: &SharedHeap, storage: Oop, lease_slot: u32) {
-    if let Some(n) = cell_count(heap, storage) {
-        let granted = Orec::Granted(lease_slot).to_oop();
-        for i in 0..n {
-            heap.set_slot_seqcst(storage, so::orec_slot(i), granted);
-        }
+/// `lease_slot` (§4.15.4, §4.16.1; ADR-018's amendment on sub-leases of a storage): the cells
+/// `cells` are `Granted(lease_slot)` again, so that nobody else reaches them until that grant returns
+/// too. No version is released: the outer grant kept the highest one it replaced, and its return
+/// resumes from that ([`return_exclusive`]). Allocation-free, under the tables' write lock in the step
+/// that removes the inner grant, as [`return_exclusive`].
+pub(crate) fn return_cells_to(heap: &SharedHeap, storage: Oop, cells: CellRange, lease_slot: u32) {
+    let granted = Orec::Granted(lease_slot).to_oop();
+    for i in cells.cells(heap, storage) {
+        heap.set_slot_seqcst(storage, so::orec_slot(i), granted);
     }
 }
 
@@ -1224,19 +1332,60 @@ pub fn return_to_outer_exclusive(heap: &SharedHeap, storage: Oop, lease_slot: u3
 /// checks the verdict before it touches an orec (ADR-019 D.6), so an external access still
 /// coordinates and a sibling still meets `OwnershipError`. Unlike [`grant_exclusive`] it saves no
 /// version: nothing will be written in place. Declared by slice M6.0; every transaction-local
-/// exclusive grant over a storage takes this form since WS-A10.1 (`mt-interp`'s
-/// `set_storage_marks`).
+/// exclusive grant over a whole storage takes this form since WS-A10.1
+/// ([`AuthorityTables::mark_cells`](crate::AuthorityTables::mark_cells)).
 pub fn grant_exclusive_local(heap: &SharedHeap, storage: Oop) {
-    let _ = update_state(heap, storage, |w| w | so::EXCLUSIVE_ACTIVE);
+    begin_exclusive(heap, storage);
 }
 
 /// A transaction-local exclusive grant's return (ADR-020 I.3): clears `EXCLUSIVE_ACTIVE` without
 /// a version change — nothing was written in place. Allocation-free, under the tables' write
 /// lock in the step that removes the grant, as [`return_exclusive`]. Declared by slice M6.0;
-/// every such return takes it since WS-A10.1 (`mt-interp`'s `return_lease`), but for a grant lent
+/// every such return takes it since WS-A10.1
+/// ([`AuthorityTables::unmark_cells`](crate::AuthorityTables::unmark_cells)), but for a grant lent
 /// on from another exclusive one: the marks are then the outer grant's and stay as they are.
 pub fn return_exclusive_local(heap: &SharedHeap, storage: Oop) {
-    let _ = update_state(heap, storage, |w| w & !so::EXCLUSIVE_ACTIVE);
+    end_exclusive(heap, storage);
+}
+
+/// The cells `cells` become `Lent` at the versions they have: a grant over them takes effect that
+/// leaves them their versions, a read-only one or a transaction-local one. A cell that an outer
+/// ordinary exclusive grant has stays `Granted`. Inside the acceptance's world stop, where no cell
+/// is held.
+pub(crate) fn lend_cells(heap: &SharedHeap, storage: Oop, cells: CellRange) {
+    for i in cells.cells(heap, storage) {
+        if let Ok(Orec::Unlocked(v)) = load_orec(heap, storage, i) {
+            heap.set_slot_seqcst(storage, so::orec_slot(i), Orec::Lent(v).to_oop());
+        }
+    }
+}
+
+/// The return of a grant that [`lend_cells`] marked: each of the cells that no other grant over a part
+/// covers, as `covered` answers, is free again at the version it kept. Allocation-free, under the
+/// tables' write lock in the step that removes the grant: nobody but a return writes the orec of a
+/// `Lent` cell.
+pub(crate) fn free_lent_cells(
+    heap: &SharedHeap,
+    storage: Oop,
+    cells: CellRange,
+    covered: impl Fn(u32) -> bool,
+) {
+    for i in cells.cells(heap, storage) {
+        if let Ok(Orec::Lent(v)) = load_orec(heap, storage, i)
+            && !covered(i as u32)
+        {
+            heap.set_slot_seqcst(storage, so::orec_slot(i), Orec::Unlocked(v).to_oop());
+        }
+    }
+}
+
+/// Records in `STATE` whether a grant over a part of the storage lives, one that covers a cell: set
+/// with the first one's marks and cleared with the last one's, after its cells were restored.
+pub(crate) fn set_parts_lent(heap: &SharedHeap, storage: Oop, lent: bool) {
+    let _ = update_state(heap, storage, |w| match lent {
+        true => w | so::PARTS_LENT,
+        false => w & !so::PARTS_LENT,
+    });
 }
 
 /// A write by the holder of an exclusive grant (ADR-018 B.5): the cell's orec stays
@@ -1258,15 +1407,42 @@ pub fn write_granted_cell(
     Ok(())
 }
 
-/// Whether the storage's `STATE` word records a grant: one load, the shared primitives' fast
-/// path while nothing is lent.
-pub fn has_grants(heap: &Heap, storage: Oop) -> bool {
-    state(heap, storage).is_some_and(|w| w & (so::READONLY_COUNT_MASK | so::EXCLUSIVE_ACTIVE) != 0)
+/// Whether the storage's `STATE` word records a grant, over the whole storage or a part of it: one
+/// load.
+pub fn has_grants(heap: &SharedHeap, storage: Oop) -> bool {
+    state(heap, storage).is_some_and(|w| w & so::GRANTS_MASK != 0)
+}
+
+/// Whether a grant over a part of `storage` lives, one that covers a cell. One load.
+pub fn has_parts_lent(heap: &SharedHeap, storage: Oop) -> bool {
+    state(heap, storage).is_some_and(|w| w & so::PARTS_LENT != 0)
+}
+
+/// Whether a live grant may cover cell `i` of `storage`, so that an access has to ask the tables
+/// ([`AuthorityTables::shared_verdict`](crate::AuthorityTables::shared_verdict)): one load of `STATE`,
+/// the shared primitives' fast path while nothing of the storage is lent, and while only parts of it
+/// are, one of the cell's orec besides. An access that hears no goes to the cell before its next
+/// safepoint, and no grant can be accepted in between (the module documentation).
+pub fn cell_is_lent(heap: &SharedHeap, storage: Oop, i: usize) -> bool {
+    let Some(state) = state(heap, storage) else {
+        return false;
+    };
+    match state & so::GRANTS_MASK {
+        0 => false,
+        so::PARTS_LENT => {
+            cell_ok(heap, storage, i)
+                && matches!(
+                    load_orec(heap, storage, i),
+                    Ok(Orec::Granted(_) | Orec::Lent(_))
+                )
+        }
+        _ => true,
+    }
 }
 
 /// Whether cell `i` of `storage` is `Granted`: an ordinary exclusive grant's cell, which its
 /// holder writes in place ([`write_granted_cell`]) — a transaction-local exclusive grant leaves
-/// its cells `Unlocked` and its holder writes through TL2 (ADR-020 I.3). One load.
+/// its cells their versions and its holder writes through TL2 (ADR-020 I.3). One load.
 pub fn cell_granted(heap: &SharedHeap, storage: Oop, i: usize) -> bool {
     cell_ok(heap, storage, i) && matches!(load_orec(heap, storage, i), Ok(Orec::Granted(_)))
 }
@@ -1339,6 +1515,8 @@ mod tests {
             Orec::Unlocked(Orec::PAYLOAD_MAX),
             Orec::TxLocked(7),
             Orec::Granted(u32::MAX),
+            Orec::Lent(0),
+            Orec::Lent(Orec::PAYLOAD_MAX),
         ] {
             let oop = orec.to_oop();
             assert!(oop.is_small_integer());
@@ -1347,10 +1525,12 @@ mod tests {
         assert_eq!(Orec::Unlocked(0).to_oop(), int(so::OREC_UNLOCKED));
         assert_eq!(Orec::TxLocked(0).to_oop(), int(so::OREC_TX_LOCKED));
         assert_eq!(Orec::Granted(0).to_oop(), int(so::OREC_GRANTED));
+        assert_eq!(Orec::Lent(0).to_oop(), int(so::OREC_LENT));
         assert_eq!(Orec::Unlocked(5).version(), Some(5));
+        assert_eq!(Orec::Lent(5).version(), Some(5), "a lent cell keeps it");
         assert_eq!(Orec::TxLocked(5).version(), None);
+        assert_eq!(Orec::Granted(5).version(), None);
         assert_eq!(Orec::from_oop(int(-4)), None, "negative words are corrupt");
-        assert_eq!(Orec::from_oop(int(0b11)), None, "state 3 is unassigned");
         assert_eq!(Orec::from_oop(Oop::NULL), None);
         assert_eq!(Orec::PAYLOAD_BITS, 60);
         // ADR-019 D.1: the word an orec outside the heap holds is the SmallInteger's value.
@@ -1359,6 +1539,7 @@ mod tests {
             Orec::Unlocked(Orec::PAYLOAD_MAX),
             Orec::TxLocked(3),
             Orec::Granted(11),
+            Orec::Lent(12),
         ] {
             assert_eq!(Orec::from_word(orec.to_word()), Some(orec));
             assert_eq!(
@@ -1371,7 +1552,6 @@ mod tests {
             0,
             "a fresh stripe is Unlocked(0)"
         );
-        assert_eq!(Orec::from_word(0b11), None, "state 3 is unassigned");
         assert_eq!(Orec::from_word(1 << 62), None, "beyond 62 bits");
     }
 
@@ -1823,7 +2003,7 @@ mod tests {
             "no version left to replace"
         );
         write_granted_cell(&heap, s, 0, int(3)).unwrap();
-        return_to_outer_exclusive(&heap, s, 7);
+        return_cells_to(&heap, s, CellRange::EVERY, 7);
         assert_eq!(state(&heap, s), Some(so::EXCLUSIVE_ACTIVE));
         for i in 0..2 {
             assert_eq!(load_orec(&heap, s, i), Ok(Orec::Granted(7)));

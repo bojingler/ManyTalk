@@ -1,6 +1,7 @@
 "I identify registered storage (spec §4.13.1): a whole registered subregion (#subregion), a
 registered range of logical slots within one indexed object (#range), or a finite union of
-nonoverlapping footprints (#union) — and, for lending (ADR-018 B.3, B.5), a whole region
+nonoverlapping footprints of one region or one shared storage (#union) — and, for lending
+(ADR-018 B.3, B.5), a whole region
 (#region, RegionControl >> wholeRegionFootprint) or every cell of a shared storage
 (#sharedStorage, SharedStorageControl >> footprint, my target a read-only SharedReference to it).
 A range of a shared storage's slots (#range, SharedStorageControl >> registerRangeFrom:length:,
@@ -36,13 +37,13 @@ FootprintDescriptor class >> new [
 
 { #category : #'instance creation' }
 FootprintDescriptor class >> unionOf: footprints [
-	"A union footprint over the given nonoverlapping footprints of one region; InvalidFootprint
-	when they overlap, belong to different regions or are invalid. footprints is an Array, read once,
-	as at: reads it: AccessSuspended while it is lent exclusively. A union can be collected footprint
-	by footprint, FootprintDescriptor unionOf: { union. next }; one within which unions lie more than
+	"A union footprint over the given nonoverlapping footprints of one region or of one shared storage;
+	InvalidFootprint when they overlap, belong to different ones or are invalid. footprints is an Array,
+	read once, as at: reads it: AccessSuspended while it is lent exclusively. A union can be collected
+	footprint by footprint, FootprintDescriptor unionOf: { union. next }; one within which unions lie more than
 	eight deep is valid but not lent (InvalidFootprint)."
 	<primitive: #footprintUnion>
-	^ InvalidFootprint signal: 'cannot form a union: it takes an Array of valid footprints of one region that do not overlap'
+	^ InvalidFootprint signal: 'cannot form a union: it takes an Array of valid footprints of one region or one shared storage that do not overlap'
 ]
 
 { #category : #accessing }

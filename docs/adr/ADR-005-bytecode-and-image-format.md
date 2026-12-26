@@ -890,6 +890,11 @@ another branch's. Slots are appended, and none moves:
 | `shared_storage_control` | `FOOTPRINTS` (2) and `FOOTPRINT_COUNT` (3), its registrations; 4 slots |
 | `session_marks` | `FOOTPRINT_COUNT` (3), the footprints issued; 4 slots |
 
+In `shared_storage_object` no slot moves, and two words say more (ADR-018's amendment on the loans of a
+part): `STATE` counts the read-only loans of the whole storage in 29 bits, one fewer, and bit 29 is
+`PARTS_LENT`; an orec's fourth state, `0b11`, is `Lent(version)`. A saved storage has nothing lent, so every
+image reads as before. The loader refuses one with a cell that is held or lent.
+
 `PRINCIPAL` of a control and `MANAGER` of a storage may be negative, which names an actor. An image of
 layout 14 is still read, with what it has: a control without room for registrations, marks without the
 number of footprints, descriptors of eight slots, which are invalid. `manytalk verify` refuses it for its

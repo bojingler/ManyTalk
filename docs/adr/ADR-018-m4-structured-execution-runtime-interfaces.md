@@ -5571,8 +5571,7 @@ nothing and is admitted, by its evaluation too.
 §4.14.1: "The management capability registers ranges of the storage's slots, singly or as a disjoint
 batch, under the rules of §4.13.3. The storage itself takes the place of the indexed object. It also
 unregisters them (§4.13.5)." B.5 knew the footprint of a whole storage alone. This amendment adds the
-registration. Lending a range is a change of its own: a borrow over one is `InvalidFootprint`, which says
-so (`Interpreter::not_lent`).
+registration. Lending a range is a change of its own, the next amendment.
 
 **The operations** are the control's: `registerRangeFrom:length:`, `registerDisjointRanges:` with
 `{ first. count }` for each range, `unregister:` and `registeredFootprints`
@@ -5638,4 +5637,76 @@ issued a footprint. A descriptor of an earlier layout is known by its size and i
 `ConformanceExhaustionTest >> testAdmissionFailureBeforeARangeIsRegisteredEstablishesNothing`; in
 mt-authority the tests of `tables.rs`, `shared_tables.rs`, `grants.rs` and `boundary.rs`; in mt-interp's `executor.rs`
 `the_footprints_of_a_storage_retire_with_its_manager`, `registrations_end_with_the_image` and
-`what_an_image_of_layout_14_holds_is_read`. F-34.3-857 and F-34.3-858 need a range that is lent and wait for it.
+`what_an_image_of_layout_14_holds_is_read`.
+
+## Amendment: the loans of a part of a shared storage (2026-12-26)
+
+The manager lends the ranges it has registered (§4.14.1, §4.15.2), as it lends the whole storage, and the
+holder of an exclusive loan that permits it lends a range within its own on. B.5 marks a loan in the
+storage's `STATE` word, which is right for every cell or for none. This amendment gives a cell a mark of
+its own. A transaction doesn't lend a part yet (`InvalidFootprint`, `PART_IN_TRANSACTION`).
+
+**The coverage** is `Coverage::SharedCells { storage, hash, cells }` for both, `cells` being a
+`shared::CellRange { first, len, whole }`. Two of them overlap where they have a cell of one storage in
+common, and one contains another by its bounds (§4.13.4, §4.15.2): a range of every cell names the same
+locations as the storage. An empty one has none. A union has its parts from one storage. Its record goes with
+those of its parts when the manager has ended (`AuthorityTables::create_storage_union`).
+
+**The index.** The cells of every live grant lie in the range index, beside the ranges of ordinary objects
+(ADR-022 J row 4), by the storage's identity hash, and each hit is confirmed by the storage. So a question
+about a cell costs O(log n) in the loans of its storage. Before, every question walked the storage loans
+of the whole session. A plan's pairs are swept with the ranges'.
+
+**The marks.** The orec has a fourth state, `Lent(version)`, and `STATE` a bit, `PARTS_LENT`; the count of
+the read-only loans gives up its top bit for it (ADR-005's note on layout 16).
+
+| Loan | Of the whole storage, as before | Of a part |
+|---|---|---|
+| Read-only | the count in `STATE` | its cells `Lent(v)`, and `PARTS_LENT` |
+| Exclusive, ordinary | `EXCLUSIVE_ACTIVE`, every cell `Granted(lease)` | its cells `Granted(lease)`, and `PARTS_LENT` |
+| Exclusive, of a transaction | `EXCLUSIVE_ACTIVE` | (its cells `Lent(v)`, and `PARTS_LENT`) |
+
+`Lent(v)` keeps the cell's version. A read, a validation and the extension of a view take it as
+`Unlocked(v)`, since nobody writes the cell meanwhile: a read-only loan discards no transaction that only
+read. An ordinary write and a commit's lock are refused there, as `STATE` refuses them for the whole
+storage. A commit can't ask the tables, because whoever waits for it may have their lock (ADR-019 D.6), so
+the cell has to say it. A cell that an ordinary exclusive loan has made `Granted` stays so under what is lent
+on read-only.
+
+**Who asks the tables.** `shared::cell_is_lent` reads `STATE`, and while only parts are lent the cell's
+orec. An access to a cell without a mark goes on without a lock. No mark can appear before it has reached the
+cell: a loan is accepted in a world stop, and there is no safepoint in between. One can disappear, and
+then the cell is free. While nothing is lent, an access costs the one load of `STATE` it always did.
+
+**The verdict is a cell's** (`SharedCell`: the storage, its hash, the slot). The rule is the one of the
+amendment on sub-leases (`visit_suspending`, before `suspending_among`), over the grants that cover the
+cell. Asked for the storage it would be wrong: the holder of one part would pass for the holder of another.
+The at-once rule, the diagnostics' edge, the turn of a waiting access and the position at which cells came
+back (`cell_returned_since`, before `storage_returned_since`) ask for the cell as well. A member's
+witness names the slot while a part of the storage is lent, and the storage otherwise.
+
+**The return** (B.6). `mark_cells` and `unmark_cells` (`grants/cell_marks.rs`) set the marks at each
+acceptance and restore them at the return, for every kind of coverage; the callers don't choose between
+them any more. The marks are a function of the grants that live. The cells of an exclusive loan go to the
+exclusive loan it was lent on from, or are freed above the clock. Those of any other loan are freed unless
+another part covers them. The cells of all its parts come first and `STATE` after them, and nothing is
+allocated. A return finds the turns of the slots that the loan covered; those of other slots it can't have
+changed. The transactions waiting at their retry point are woken whatever their slot, and look again.
+
+**What a loan costs a transaction.** The versions of the grants stay one pair for each storage (ADR-019's
+amendment "Refusals and grants in an attempt's view"). An attempt that has written slot 5 is discarded when
+slot 1 is lent or comes back, once for each such event. Reads aren't affected. One version for each slot would
+cost every transactional write an entry more.
+
+**An unregistration** finds the loans over a storage too (`lenders_of`), and a registration asks for the
+loans of its own slots alone (`cells_lent_by`). A range that was unregistered is `InvalidFootprint` for the
+manager (§4.13.4), so the manager is read from the descriptor's storage and not from the coverage.
+
+**An image** has no loan, so the loader refuses one with a cell that is not `Unlocked`.
+
+**Tests.** `ConformanceSharedStorageLoansTest` (F-34.3-434, F-34.3-854 to F-34.3-858) and
+`SharedStorageLoanTest`: which loans go together, unions, a sequential loan, 300 loans in one plan,
+transactions and loans beside writers. In mt-authority `random_loans_of_parts_admit_and_mark_as_the_model_says`
+compares the tables and the marks with a model that knows only who lent which cells to whom, and
+`random_runs_wake_whoever_the_order_of_each_slot_gives_the_turn` lends ranges;
+`a_lent_cell_is_read_and_validated_as_a_free_one_and_fails_the_commit_that_writes_it` is a transaction's.

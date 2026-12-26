@@ -1027,10 +1027,11 @@ fn an_image_carrying_a_second_nil_true_or_false_is_refused() {
 }
 
 #[test]
-fn an_image_carrying_a_held_cell_is_refused() {
+fn an_image_carrying_a_held_or_a_lent_cell_is_refused() {
     // ADR-019 D.6 (§3.4): a hold lasts one step, so a save finds none, and an access that meets one
     // waits until it ends. The loader refuses an image in which a cell of a shared storage is held,
-    // whichever cell; one whose cells are unlocked at any version loads.
+    // whichever cell; one whose cells are unlocked at any version loads. So it is with a cell that a
+    // grant covers (§4.14.1): an image keeps no lease, and nobody could return it.
     use mt_core::layout::{shared_storage_object as so, well_known_classes};
     let plan = plan_kernel(
         "held-cell",
@@ -1047,7 +1048,13 @@ fn an_image_carrying_a_held_cell_is_refused() {
         Box::new(ValuesCompleter::new()),
     )
     .unwrap();
-    for held in [None, Some(0), Some(2)] {
+    for held in [
+        None,
+        Some((0, so::OREC_TX_LOCKED)),
+        Some((2, so::OREC_TX_LOCKED)),
+        Some((1, so::OREC_GRANTED)),
+        Some((2, so::OREC_LENT)),
+    ] {
         let loaded = Heap::load(&bytes, 0x4000_0000).unwrap();
         let mut heap = loaded.heap;
         let mut roots = mt_heap::RootSet {
@@ -1076,11 +1083,7 @@ fn an_image_carrying_a_held_cell_is_refused() {
         heap.set_slot(storage, so::STATE, int(0));
         heap.set_slot(storage, so::SIZE, int(3));
         for i in 0..3 {
-            let state = if held == Some(i) {
-                so::OREC_TX_LOCKED
-            } else {
-                so::OREC_UNLOCKED
-            };
+            let state = (held.filter(|&(cell, _)| cell == i)).map_or(so::OREC_UNLOCKED, |(_, s)| s);
             heap.set_slot(storage, so::value_slot(i), int(1));
             heap.set_slot(
                 storage,
@@ -1094,7 +1097,7 @@ fn an_image_carrying_a_held_cell_is_refused() {
             .unwrap();
         assert_eq!(
             Heap::load(&saved, 0x5000_0000).err(),
-            held.map(|_| mt_heap::ImageError::Corrupt("a held cell of a shared storage")),
+            held.map(|_| mt_heap::ImageError::Corrupt("a held or lent cell of a shared storage")),
             "{held:?}"
         );
     }

@@ -1972,8 +1972,7 @@ impl AuthorityTables {
     /// answers now ([`free_footprint`](Self::free_footprint)). Answers how many went. Outside every
     /// settlement, as the regions' retirement.
     pub fn retire_storage_footprints(&mut self, manager: Domain) -> usize {
-        let managed = self.storage_footprints.get(&manager);
-        let ids: Vec<u32> = managed.into_iter().flatten().copied().collect();
+        let ids = (self.storage_footprints.remove(&manager)).unwrap_or_default();
         for &id in &ids {
             self.free_footprint(FootprintId(id));
         }
@@ -2755,6 +2754,19 @@ impl AuthorityTables {
             return Err(ErrorCategory::InvalidFootprint);
         }
         Ok(self.add_footprint(region, FootprintKind::Union(parts.to_vec())))
+    }
+
+    /// [`create_union`](Self::create_union) of footprints of one shared storage, managed by `manager`:
+    /// the record goes with those of the parts when the manager has ended
+    /// ([`retire_storage_footprints`](Self::retire_storage_footprints)).
+    pub fn create_storage_union(
+        &mut self,
+        manager: Domain,
+        parts: &[FootprintId],
+    ) -> Result<FootprintId, ErrorCategory> {
+        let id = self.create_union(self.shared_region(), parts)?;
+        (self.storage_footprints.entry(manager).or_default()).insert(id.0);
+        Ok(id)
     }
 
     /// The footprint record of `id` (`None` for a freed or never-issued id).
@@ -3650,6 +3662,12 @@ mod tests {
         let range = t.register_storage_ranges(0x50, ended, &[(0, 1), (1, 1)]);
         let unregistered = FootprintId(range.0 + 1);
         t.unregister(7, unregistered).unwrap();
+        // A union goes with its parts, one of an unregistered range is none.
+        let union = t.create_storage_union(ended, &[range]).unwrap();
+        assert_eq!(
+            t.create_storage_union(ended, &[range, unregistered]),
+            Err(ErrorCategory::InvalidFootprint)
+        );
         let kept = t.register_storage_ranges(0x50, other, &[(0, 1)]);
         let by_actor = t.shared_storage_footprint(0x51, Domain::Actor(actor(1)));
         assert_eq!(t.storage_managers(&[5, 7], false), [ended]);
@@ -3660,13 +3678,17 @@ mod tests {
         );
         assert_eq!(
             t.retire_storage_footprints(ended),
-            2,
+            3,
             "one was freed before"
         );
-        assert!(t.footprint(whole).is_none() && t.footprint(range).is_none());
+        assert!(
+            [whole, range, union]
+                .iter()
+                .all(|&id| t.footprint(id).is_none())
+        );
         assert_eq!(
-            [whole, range, unregistered].map(|id| t.footprint_is_valid(id)),
-            [true, true, false]
+            [whole, range, union, unregistered].map(|id| t.footprint_is_valid(id)),
+            [true, true, true, false]
         );
         assert_eq!(
             t.storage_range_conflict(0x50, (0, 2), &mut |_| true),

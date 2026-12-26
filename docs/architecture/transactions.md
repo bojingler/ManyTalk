@@ -73,7 +73,7 @@ there is no `TxPolicy` trait (ADR-019).
 ### Versioned cells and the clock
 
 Shared-domain locations are `VersionedCell { value, orec }` with `orec ∈ { Unlocked(v) |
-TxLocked(attempt) | Granted(lease) }` and a global clock (TL2-hybrid):
+TxLocked(attempt) | Granted(lease) | Lent(v) }` and a global clock (TL2-hybrid):
 
 - **Transactional access.** Reads validate against the entry cut; writes go to a redo buffer keyed
   by identity hash; the commit locks, validates and writes back.
@@ -90,6 +90,11 @@ TxLocked(attempt) | Granted(lease) }` and a global clock (TL2-hybrid):
   transaction-local one leaves the orecs `Unlocked` and marks the storage exclusively lent, its
   holder's writes staying in the redo buffer (ADR-020 I.3). External conflicting access waits on
   the lease's return (a cancellation point) and revalidates (§4.16.6).
+- **Grants over a part.** A read-only grant over some of the cells makes them `Lent(v)`, which keeps their
+  version: whoever only reads treats it as `Unlocked(v)`, and a writer or a commit that comes to it is
+  refused. An exclusive one makes them `Granted(lease)`. The storage's `STATE` says that a part is lent, so
+  that an access looks at its cell's orec before it asks the tables (`shared::cell_is_lent`; ADR-018's
+  amendment on the loans of a part).
 
 ### Where each orec lives
 
@@ -346,13 +351,14 @@ return runs its transaction again from the start.
 The waiting forms queue where the grants live (ADR-019 I.2, I.4; WS-A9.2):
 
 - **Queues.** `mt_authority::AccessQueues`, a generation-checked table of queues, each found by what it
-  serves, sits behind the authority tables' lock. A storage with waiting accesses has one queue, which
-  keeps the order of each slot: its tickets lie by slot and, for one slot, in the order in which the
-  accesses began to wait (§4.14.2). Accesses to different slots do not wait for each other. The decision
-  to wait (under the write lock, with the grant check) and a return's wakes cannot interleave into a
-  lost wake: `Interpreter::return_lease` finds, for each slot, whose turn it is under the same lock
-  (`AuthorityTables::turns`) and wakes them after the marks are restored. It allocates nothing, so it
-  takes 32 at a time, the further ones under a new lock.
+  serves, sits behind the authority tables' lock. A storage with waiting accesses has one queue,
+  which keeps the order of each slot: its tickets lie by slot and, for one slot, in the order in
+  which the accesses began to wait (§4.14.2). Accesses to different slots do not wait for each
+  other. The decision to wait (under the write lock, with the grant check) and a return's wakes
+  cannot interleave into a lost wake: `Interpreter::return_lease` finds, for each slot the grant
+  covered, whose turn it is under the same lock (`AuthorityTables::turns`) and wakes them after the
+  marks are restored. It allocates nothing, so it takes 32 at a time, the further ones under a new
+  lock.
 - **Room.** The ticket's room, and that of its registration in the pending count, is secured before
   anything is entered; when it is denied the access signals `ResourceExhausted` and nothing has changed.
 - **Whose turn it is.** For each slot the first ticket's whose wait has ended
@@ -394,10 +400,11 @@ The registration lives in the tables rather than on the leases' `waiters`, which
 later under the ledger's lock; the two locks never nest. The boundary frame's drop hook
 (`AccessExit::leave_retry`) removes a registration on every other exit.
 
-**Marks.** The return restores the storage's marks (`return_exclusive`, `return_read_only`) in the
-same step, under the tables' lock, that removes the grant. Every access is admitted under that
-lock, so none sees the grant gone while the marks still record it, which would send its write down
-the holder's in-place path, without the orec's version.
+**Marks.** The return restores the storage's marks (`AuthorityTables::unmark_cells`) in the
+same step, under the tables' lock, that removes the grant. Every access to a cell that is marked is
+admitted under that lock, so none sees the grant gone while the marks still record it, which would send
+its write down the holder's in-place path, without the orec's version. An access that finds its cell free
+already goes on without the lock: the cell has its version, and the event of the return came before.
 
 ### Meeting a transaction-local grant
 

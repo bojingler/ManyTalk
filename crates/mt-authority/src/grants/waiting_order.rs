@@ -5,8 +5,11 @@
 use mt_core::{AccessWaitIdx, AttemptId, LeaseIdx, NoAllocZone, Oop, Pid};
 use mt_ledger::{GrantClass, LeaseKind};
 
-use super::{Coverage, Delegation, GrantRequest, JUDGED, PendingKey, SharedVerdict, Turns};
+use super::{
+    Coverage, Delegation, GrantRequest, JUDGED, PendingKey, SharedCell, SharedVerdict, Turns,
+};
 use crate::context::{Access, AuthorityContext};
+use crate::shared::CellRange;
 use crate::tables::{AuthorityTables, Domain, SubdivisionId};
 
 /// A storage that process 1 manages, with the tables of its session.
@@ -43,6 +46,18 @@ impl Cells {
     /// The whole storage lent to `to` by `from`, within the transaction aged `age` if one is given;
     /// `None` when the tables refuse it.
     fn lend(&mut self, from: u64, kind: LeaseKind, age: Option<u64>, to: u64) -> Option<LeaseIdx> {
+        self.lend_cells(from, kind, age, to, CellRange::EVERY)
+    }
+
+    /// [`lend`](Self::lend) of `cells` alone.
+    fn lend_cells(
+        &mut self,
+        from: u64,
+        kind: LeaseKind,
+        age: Option<u64>,
+        to: u64,
+        cells: CellRange,
+    ) -> Option<LeaseIdx> {
         let footprint = self.t.shared_storage_footprint(0x77, Domain::Process(1));
         let mut requests = vec![GrantRequest {
             kind,
@@ -52,9 +67,7 @@ impl Cells {
             delegation: Delegation::Partition,
             footprint,
             region: None,
-            coverage: Coverage::SharedCells {
-                storage: self.storage,
-            },
+            coverage: Coverage::cells_in_test(self.storage, cells),
             holder: Pid(to),
             parent: None,
             manager: from == 1,
@@ -72,7 +85,12 @@ impl Cells {
     /// Queues a write of `pid` to `slot`, which waits for an ordinary grant.
     fn write(&mut self, slot: u32, pid: u64) -> (AccessWaitIdx, u64) {
         self.t
-            .enqueue_access(self.storage, slot, Pid(pid), Access::Write, false)
+            .enqueue_access(
+                SharedCell::in_test(self.storage, slot),
+                Pid(pid),
+                Access::Write,
+                false,
+            )
             .expect("room")
     }
 
@@ -81,7 +99,7 @@ impl Cells {
         let mut woken = Vec::with_capacity(4096);
         let _zone = NoAllocZone::enter();
         assert!(self.t.remove_grant(lease).is_some());
-        let mut turns = Some(self.t.turns(self.storage));
+        let mut turns = Some(self.t.turns(&Coverage::storage_in_test(self.storage)));
         while let Some(batch) = turns {
             woken.extend_from_slice(batch.as_slice());
             turns = self.t.further_turns(&batch);
@@ -160,7 +178,7 @@ fn a_queue_that_was_freed_between_two_batches_has_nobody_left_to_wake() {
         .map(|slot| c.write(slot, 100 + u64::from(slot)))
         .collect();
     c.t.remove_grant(lease).unwrap();
-    let batch = c.t.turns(c.storage);
+    let batch = c.t.turns(&Coverage::storage_in_test(c.storage));
     assert_eq!(batch.as_slice(), pids(100..100 + u64::from(count) - 1));
     let rest = c.t.further_turns(&batch).expect("one slot is left");
     assert_eq!(rest.as_slice(), [Pid(99 + u64::from(count))]);
@@ -201,8 +219,12 @@ fn a_denied_allocation_leaves_nothing_of_an_access_that_would_queue() {
         let mut denied = 0;
         let (queue, ticket) = loop {
             super::deny_access_room(Some(denied));
-            let queued =
-                c.t.enqueue_access(storage, 1, Pid(30), Access::Write, local);
+            let queued = c.t.enqueue_access(
+                SharedCell::in_test(storage, 1),
+                Pid(30),
+                Access::Write,
+                local,
+            );
             super::deny_access_room(None);
             if let Some(queued) = queued {
                 break queued;
@@ -262,10 +284,10 @@ fn a_return_judges_each_waiting_access_at_most_once_and_a_leaving_one_those_of_i
 }
 
 /// Numbers drawn from a seed (SplitMix64).
-struct Draw(u64);
+pub(super) struct Draw(pub(super) u64);
 
 impl Draw {
-    fn below(&mut self, n: u64) -> u64 {
+    pub(super) fn below(&mut self, n: u64) -> u64 {
         self.0 = self.0.wrapping_add(0x9E37_79B9_7F4A_7C15);
         let mut z = self.0;
         z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
@@ -301,8 +323,9 @@ struct Waiting {
 struct Returning {
     /// What it has woken last.
     turns: Turns,
-    /// The first slot that it has not come to.
+    /// The first slot that it has not come to, and where the slots of its grant end.
     rest: u32,
+    end: u32,
     /// [`Model::emptied`] when it released the lock.
     emptied: usize,
 }
@@ -323,13 +346,17 @@ struct Model {
 impl Model {
     fn verdict(&self, w: &Waiting) -> SharedVerdict {
         let ctx = self.c.context(w.pid);
-        self.c.t.shared_verdict(&ctx, self.c.storage, w.op).verdict
+        self.c
+            .t
+            .shared_verdict(&ctx, SharedCell::in_test(self.c.storage, w.slot), w.op)
+            .verdict
     }
 
     /// Whether the wait of `w` has ended: no grant of the kind it waits for suspends it.
     fn ended(&self, w: &Waiting) -> bool {
         let ctx = self.c.context(w.pid);
-        let suspending = self.c.t.suspending_grants(&ctx, self.c.storage, w.op);
+        let cell = SharedCell::in_test(self.c.storage, w.slot);
+        let suspending = self.c.t.suspending_grants(&ctx, cell, w.op);
         !(suspending.iter()).any(|g| (g.class != GrantClass::Ordinary) == w.local)
     }
 
@@ -375,7 +402,7 @@ impl Model {
         };
         let storage = self.c.storage;
         w.place = (self.c.t)
-            .enqueue_access(storage, slot, Pid(pid), op, w.local)
+            .enqueue_access(SharedCell::in_test(storage, slot), Pid(pid), op, w.local)
             .expect("room");
         self.waiting.push(w);
     }
@@ -401,7 +428,10 @@ impl Model {
         self.waiting[at].local = local;
         self.waiting[at].state = State::Asleep;
         self.c.t.set_access_local(queue, ticket, local);
-        let next = self.c.t.next_access_to_wake(self.c.storage, w.slot);
+        let next = self
+            .c
+            .t
+            .next_access_to_wake(SharedCell::in_test(self.c.storage, w.slot));
         let expected = self.first(w.slot, Self::ended).map(|w| w.pid);
         assert_eq!(next.map(|t| t.pid.0), expected);
         expected.into_iter().for_each(|pid| self.wake(pid));
@@ -410,12 +440,15 @@ impl Model {
     /// The return of the grant at `at`, which nothing was lent on from.
     fn give_back(&mut self, at: usize) {
         let (lease, ..) = self.grants.remove(at);
-        let turns = {
+        let (turns, grant) = {
             let _zone = NoAllocZone::enter();
-            assert!(self.c.t.remove_grant(lease).is_some());
-            self.c.t.turns(self.c.storage)
+            let grant = self.c.t.remove_grant(lease).expect("it lives");
+            (self.c.t.turns(&grant.coverage), grant)
         };
-        self.wakes(turns, 0);
+        let Coverage::SharedCells { cells, .. } = grant.coverage else {
+            unreachable!("only cells are lent here");
+        };
+        self.wakes(turns, cells.first, cells.first.saturating_add(cells.len));
     }
 
     /// The return at `at` goes on, under a new lock.
@@ -431,18 +464,19 @@ impl Model {
             assert!(turns.as_slice().is_empty());
             assert!(self.c.t.further_turns(&turns).is_none());
         } else {
-            self.wakes(turns, returning.rest);
+            self.wakes(turns, returning.rest, returning.end);
         }
     }
 
-    /// A return has found `turns` from the slot `from` on, and wakes them: the first access whose wait
-    /// has ended for each slot, once, as many as there is room for.
-    fn wakes(&mut self, turns: Turns, from: u32) {
+    /// The return of a grant over the slots up to `end` has found `turns` from the slot `from` on, and
+    /// wakes them: the first access whose wait has ended for each of these slots, once, as many as there
+    /// is room for.
+    fn wakes(&mut self, turns: Turns, from: u32, end: u32) {
         let mut slots: Vec<u32> = self.waiting.iter().map(|w| w.slot).collect();
         slots.sort_unstable();
         slots.dedup();
         let (mut expected, mut rest) = (Vec::new(), None);
-        for slot in slots.into_iter().filter(|&slot| slot >= from) {
+        for slot in slots.into_iter().filter(|slot| (from..end).contains(slot)) {
             if expected.len() == Turns::ROOM {
                 rest = Some(slot);
                 break;
@@ -457,6 +491,7 @@ impl Model {
             self.returning.push(Returning {
                 turns,
                 rest,
+                end,
                 emptied,
             });
         }
@@ -468,7 +503,8 @@ impl Model {
     /// accesses to each slot in the order in which they began.
     fn check(&self) {
         for w in &self.waiting {
-            let coming = |r: &Returning| r.emptied == self.emptied && r.rest <= w.slot;
+            let coming =
+                |r: &Returning| r.emptied == self.emptied && (r.rest..r.end).contains(&w.slot);
             if self.ended(w) && !self.returning.iter().any(coming) {
                 let before = |v: &&Waiting| v.slot == w.slot && v.place.1 <= w.place.1;
                 assert!(
@@ -513,9 +549,14 @@ impl Model {
                     _ => 1,
                 };
                 let kind = [LeaseKind::ReadOnly, LeaseKind::Exclusive][d.below(2) as usize];
+                // The storage or a range of it, an empty one too.
+                let cells = match d.below(3) {
+                    0 => CellRange::EVERY,
+                    _ => CellRange::part(d.below(4) as u32, d.below(4) as u32),
+                };
                 // Who waits receives nothing.
                 if self.waiting.iter().all(|w| w.pid != to)
-                    && let Some(lease) = self.c.lend(from, kind, age, to)
+                    && let Some(lease) = self.c.lend_cells(from, kind, age, to, cells)
                 {
                     self.grants.push((lease, from, to));
                 }
@@ -563,9 +604,10 @@ impl Model {
 #[test]
 fn random_runs_wake_whoever_the_order_of_each_slot_gives_the_turn() {
     // §4.14.2; ADR-019 I.2, F.3: accesses to four slots begin, are woken, look, perform late and
-    // are cancelled at any point, also while a return wakes, and the storage is lent, lent on and
-    // given back, by ordinary grants and by those of a transaction. After every step nobody whose wait has ended is
-    // forgotten; once the grants have returned and nothing is cancelled, everybody proceeds.
+    // are cancelled at any point, also while a return wakes, and the storage and ranges of it are
+    // lent, lent on and given back, by ordinary grants and by those of a transaction. After every
+    // step nobody whose wait has ended is forgotten; once the grants have returned and nothing is
+    // cancelled, everybody proceeds.
     let (mut woken, mut waited) = (0, 0);
     for seed in 0..400 {
         let mut d = Draw(seed);
@@ -576,7 +618,7 @@ fn random_runs_wake_whoever_the_order_of_each_slot_gives_the_turn() {
             returning: Vec::new(),
             emptied: 0,
         };
-        for _ in 0..150 {
+        for _ in 0..300 {
             m.step(&mut d);
             m.check();
             waited += usize::from(m.waiting.len() > 3);

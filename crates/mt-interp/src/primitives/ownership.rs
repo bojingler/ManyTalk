@@ -32,7 +32,7 @@
 //! shared region's object, and `transferUnitDefine` (`mt-facilities`) the region itself.
 
 use mt_authority::precedence::Mark;
-use mt_authority::shared as cells;
+use mt_authority::shared::{self as cells, CellRange};
 use mt_authority::tm::Decided;
 use mt_authority::{
     Access, AccessFault, AuthorityContext, Coverage, Domain, FootprintId, FootprintKind,
@@ -44,8 +44,8 @@ use mt_core::{
     AllocationClass, Branch, ClassIndex, FaultOperation, InjectionPoint, LeaseIdx, NoAllocZone,
     Oop, Pid, Tag,
 };
-use mt_heap::{AllocRequest, Heap, SharedHeap};
-use mt_ledger::{GrantClass, Holder, Issuer, LeaseInit, LeaseKind, Reservation, ReturnStep};
+use mt_heap::{AllocRequest, Heap};
+use mt_ledger::{GrantClass, Holder, Issuer, LeaseInit, Reservation, ReturnStep};
 use mt_process::{FaultCompletion, FrameKind, Marker, NativeKind, Process, WaitReason};
 
 use super::objects::{indexed_size, instance_size};
@@ -56,35 +56,6 @@ use crate::placeholders::{
 };
 use crate::runtime::{rt_int, rt_set_slot, rt_slot, small};
 use crate::{Interpreter, VmError};
-
-/// Sets the marks of the `SharedStorage` whose cells the installed grant of `request` covers
-/// (ADR-018 B.5; ADR-020 I.3), in the acceptance's world stop and under the tables' write lock that
-/// installed it, before any `shared*` primitive can run: an ordinary exclusive grant sets
-/// `EXCLUSIVE_ACTIVE` and `Granted` orecs, the version its return resumes from saved; a
-/// transaction-local exclusive grant sets `EXCLUSIVE_ACTIVE` alone and leaves the orecs
-/// `Unlocked` — its holder's writes stay in its redo buffer until the outer commit, its reads are
-/// recorded TL2 reads, and every access path checks the verdict before it touches an orec —; a
-/// read-only grant counts itself. Nothing for any other coverage.
-pub(crate) fn set_storage_marks(
-    tables: &mut mt_authority::AuthorityTables,
-    heap: &SharedHeap,
-    request: &GrantRequest,
-    lease: LeaseIdx,
-) {
-    let Coverage::SharedCells { storage } = request.coverage else {
-        return;
-    };
-    match (request.kind, request.class) {
-        (LeaseKind::Exclusive, GrantClass::Ordinary) => {
-            let saved = cells::grant_exclusive(heap, storage, lease.slot);
-            tables.set_saved_version(lease, saved);
-        }
-        (LeaseKind::Exclusive, GrantClass::TransactionLocal(_)) => {
-            cells::grant_exclusive_local(heap, storage);
-        }
-        _ => cells::grant_read_only(heap, storage),
-    }
-}
 
 type Out = Result<PrimResult, VmError>;
 
@@ -601,6 +572,9 @@ fn lent_range_conflict(
     lent_slots_conflict(interp, heap, process, call, target, slots, RANGE_IS_LENT)
 }
 
+/// Why a transaction lends no part of a shared storage.
+pub(crate) const PART_IN_TRANSACTION: &str = "a part of a shared storage is lent outside a transaction only: lending one inside a transaction is not supported yet (§4.14.1, §20.13.2)";
+
 /// Why a range that a live borrow covers is not registered.
 const RANGE_IS_LENT: &str = "a live borrow covers a slot of the range (§4.13.3)";
 
@@ -918,7 +892,7 @@ struct Spec {
     kind: &'static [u8],
     control: Oop,
     target: Oop,
-    /// The storage object of a shared storage's footprint, null for any other.
+    /// The storage object of a shared storage's footprint or of a union of such, null for any other.
     storage: Oop,
     first: Option<i64>,
     length: Option<i64>,
@@ -1600,10 +1574,46 @@ enum Leaf {
     Subregion(Tag),
     /// The whole region (`wholeRegionFootprint`): it overlaps every footprint of its region.
     Whole,
+    /// Cells of the one shared storage that a union has its parts of.
+    Cells(CellRange),
+}
+
+/// The shared storage that `descriptor` names and the cells of it that its record `kind` covers: a
+/// storage's footprint or a registered range of it (§4.14.1). `None` for any other footprint.
+fn storage_cells(heap: &Heap, descriptor: Oop, kind: &FootprintKind) -> Option<(Oop, CellRange)> {
+    let (hash, range) = match *kind {
+        FootprintKind::SharedStorage { storage_hash, .. } => (storage_hash, None),
+        FootprintKind::StorageRange {
+            storage_hash,
+            first,
+            len,
+            ..
+        } => (storage_hash, Some(CellRange::part(first, len))),
+        _ => return None,
+    };
+    let storage = descriptor_storage(heap, descriptor).filter(|&s| heap.ident_hash(s) == hash)?;
+    let cells = match range {
+        Some(range) => range,
+        None => CellRange::whole(cells::cell_count(heap, storage)?),
+    };
+    Some((storage, cells))
+}
+
+/// Who manages the shared storage `storage` (§4.14.4), as the storage itself records it.
+fn storage_manager(heap: &Heap, storage: Oop) -> Option<Domain> {
+    use mt_core::layout::shared_storage_object as so;
+    (rt_int(heap, storage, so::MANAGER).ok()).and_then(Domain::from_manager_payload)
+}
+
+/// The storage object in the hidden slot of `descriptor`, a shared storage's footprint, a range's or a
+/// union's of these; the slot is nil in every other one.
+fn descriptor_storage(heap: &Heap, descriptor: Oop) -> Option<Oop> {
+    (rt_slot(heap, descriptor, fd::PLACEHOLDER_STORAGE).ok())
+        .filter(|&s| s.is_reference() && s != heap.nil())
 }
 
 /// The leaves of `descriptor`, a union's by the parts its record names ([`union_parts`]), into `out`;
-/// `false` for anything that has none in a region. A union may lie within unions as deep as a program
+/// `false` for anything that is no footprint. A union may lie within unions as deep as a program
 /// has nested them, one more with each footprint it collects, so the walk keeps the parts it has still
 /// to look at in a list of its own.
 fn leaves(
@@ -1634,9 +1644,12 @@ fn leaves(
                 }
             }
             FootprintKind::WholeRegion(_) => out.push(Leaf::Whole),
-            // Nothing but a region's parts forms a union yet.
             FootprintKind::SharedStorage { .. } | FootprintKind::StorageRange { .. } => {
-                return Ok(false);
+                match storage_cells(heap, descriptor, &record.kind) {
+                    Some((_, cells)) if cells.len > 0 => out.push(Leaf::Cells(cells)),
+                    Some(_) => {}
+                    None => return Ok(false),
+                }
             }
             FootprintKind::Union(ids) => {
                 let Some(parts) = union_parts(interp, heap, descriptor, ids) else {
@@ -1658,12 +1671,17 @@ fn disjoint(heap: &Heap, a: Leaf, b: Leaf) -> bool {
         (Leaf::Range(t, _, _), Leaf::Subregion(tag))
         | (Leaf::Subregion(tag), Leaf::Range(t, _, _)) => heap.tag(t) != tag,
         (Leaf::Subregion(x), Leaf::Subregion(y)) => x != y,
+        // One storage's, as the caller has checked.
+        (Leaf::Cells(a), Leaf::Cells(b)) => !a.overlaps(b),
+        // A storage lies in no region.
+        (Leaf::Cells(_), _) | (_, Leaf::Cells(_)) => true,
     }
 }
 
 /// `FootprintDescriptor class >> unionOf:` (§4.13.1): a union over valid, pairwise disjoint
-/// footprints of one region. Unions are descriptors, not registrations. The argument is read once, by
-/// the caller's authority, as in [`region_register_disjoint_ranges`].
+/// footprints of one region, or of one shared storage (§4.14.1), which lies in no region. Unions are
+/// descriptors, not registrations. The argument is read once, by the caller's authority, as in
+/// [`region_register_disjoint_ranges`].
 pub fn footprint_union(
     interp: &mut Interpreter,
     heap: &mut Heap,
@@ -1679,7 +1697,8 @@ pub fn footprint_union(
     let count = footprints.len();
     let mut ids = Vec::new();
     let mut all_leaves = Vec::new();
-    let mut region = None;
+    // The region and the storage of the first one, which the others share.
+    let mut within = None;
     for &d in &footprints {
         let Some(id) = footprint_of(interp, heap, d) else {
             return Ok(PrimResult::Fail);
@@ -1687,10 +1706,11 @@ pub fn footprint_union(
         let Some(record) = interp.authority.footprint(id) else {
             return Ok(PrimResult::Fail);
         };
-        if !interp.authority.footprint_is_valid(id) || region.is_some_and(|r| r != record.region) {
+        let lies_in = (record.region, descriptor_storage(heap, d));
+        if !interp.authority.footprint_is_valid(id) || within.is_some_and(|w| w != lies_in) {
             return Ok(PrimResult::Fail);
         }
-        region = Some(record.region);
+        within = Some(lies_in);
         let mut mine = Vec::new();
         if !leaves(interp, heap, d, &mut mine)? {
             return Ok(PrimResult::Fail);
@@ -1704,13 +1724,17 @@ pub fn footprint_union(
         all_leaves.extend(mine);
         ids.push(id);
     }
-    let Some(region) = region else {
+    let Some((region, storage)) = within else {
         return Ok(PrimResult::Fail);
     };
-    if interp.authority.region_control(region).is_null() {
-        return Ok(PrimResult::Fail);
-    }
-    let Ok(id) = interp.authority.create_union(region, &ids) else {
+    let control = interp.authority.region_control(region);
+    let manager = storage.and_then(|storage| storage_manager(heap, storage));
+    let id = match (storage, manager) {
+        (Some(_), Some(manager)) => (interp.authority.write()).create_storage_union(manager, &ids),
+        (None, _) if !control.is_null() => interp.authority.create_union(region, &ids),
+        _ => return Ok(PrimResult::Fail),
+    };
+    let Ok(id) = id else {
         return Ok(PrimResult::Fail);
     };
     let mark = interp.scratch.len();
@@ -1732,7 +1756,12 @@ fn union_descriptor(
     count: usize,
 ) -> Result<Oop, VmError> {
     let parts = parts_array(interp, heap, process, mark, count)?;
-    let control = interp.authority.region_control(region);
+    // A shared storage's parts have no region, whose descriptor the union would name.
+    let storage = descriptor_storage(heap, interp.scratch[mark]);
+    let control = match storage {
+        Some(_) => Oop::NULL,
+        None => interp.authority.region_control(region),
+    };
     new_descriptor(
         interp,
         heap,
@@ -1741,7 +1770,7 @@ fn union_descriptor(
             kind: b"union",
             control,
             target: Oop::NULL,
-            storage: Oop::NULL,
+            storage: storage.unwrap_or(Oop::NULL),
             first: None,
             length: None,
             parts,
@@ -1965,10 +1994,9 @@ impl Interpreter {
     /// Resolves `descriptor`, a `FootprintDescriptor`, into what a grant would cover (ADR-018
     /// B.2–B.3): a subregion or the whole region as a subtree, a range as identity-confirmed
     /// slots of its target (the descriptor holds the target, the record its identity hash), a
-    /// union part by part. A footprint whose record is gone (a retired region's, G.3) covers
-    /// nothing; the issuer check refuses it first. `None` for anything that is not a descriptor, and
-    /// for a range of a shared storage, which is registered but not lent
-    /// ([`not_lent`](Self::not_lent)).
+    /// union part by part, a shared storage or a range of it as its cells (§4.14.1). A footprint whose
+    /// record is gone (a retired region's, G.3) covers nothing; the issuer check refuses it first.
+    /// `None` for anything that is not a descriptor.
     pub fn footprint_coverage(&self, heap: &Heap, descriptor: Oop) -> Option<FootprintCoverage> {
         let footprint = footprint_of(self, heap, descriptor)?;
         let region = rt_slot(heap, descriptor, fd::PLACEHOLDER_REGION)
@@ -1980,35 +2008,15 @@ impl Interpreter {
             .and_then(|id| u32::try_from(id).ok())
             .map(RegionId);
         let coverage = self.descriptor_coverage(heap, descriptor, 0)?;
-        let manager = match coverage {
-            Coverage::SharedCells { storage } => rt_int(
-                heap,
-                storage,
-                mt_core::layout::shared_storage_object::MANAGER,
-            )
-            .ok()
-            .and_then(Domain::from_manager_payload),
-            _ => None,
-        };
+        // By the descriptor's storage and not by the coverage: a range that was unregistered covers
+        // nothing, and its manager is told that it is no footprint any more (§4.13.4).
+        let manager = descriptor_storage(heap, descriptor).and_then(|s| storage_manager(heap, s));
         Some(FootprintCoverage {
             footprint,
             region: if manager.is_some() { None } else { region },
             coverage,
             manager,
         })
-    }
-
-    /// Why `descriptor` is no footprint that a borrow lends
-    /// ([`footprint_coverage`](Self::footprint_coverage) answers `None`).
-    pub fn not_lent(&self, heap: &Heap, descriptor: Oop) -> &'static str {
-        let record =
-            footprint_of(self, heap, descriptor).and_then(|id| self.authority.footprint(id));
-        match record.map(|record| record.kind) {
-            Some(FootprintKind::StorageRange { .. }) => {
-                "a shared storage is lent as a whole, by its control's footprint: lending a part of one is not supported yet (§4.14.1)"
-            }
-            _ => "a borrow lends a FootprintDescriptor",
-        }
     }
 
     /// The coverage of one descriptor (a union's parts recursively, to a bounded depth).
@@ -2040,13 +2048,13 @@ impl Interpreter {
                     sub: SubdivisionId(heap.tag(target).0),
                 }
             }
-            FootprintKind::StorageRange { .. } => return None,
-            FootprintKind::SharedStorage { storage_hash, .. } => {
-                let storage = rt_slot(heap, descriptor, fd::PLACEHOLDER_STORAGE)
-                    .ok()
-                    .filter(|s| s.is_reference() && heap.ident_hash(*s) == storage_hash);
-                match storage {
-                    Some(storage) => Coverage::SharedCells { storage },
+            FootprintKind::StorageRange { .. } | FootprintKind::SharedStorage { .. } => {
+                match storage_cells(heap, descriptor, &record.kind) {
+                    Some((storage, cells)) => Coverage::SharedCells {
+                        storage,
+                        hash: heap.ident_hash(storage),
+                        cells,
+                    },
                     None => Coverage::Union(Vec::new()),
                 }
             }
@@ -2108,9 +2116,7 @@ impl Interpreter {
         reservation: &Reservation<'_>,
     ) -> Result<(), GrantRefusal> {
         let leases = &reservation.lease_indices()[..requests.len()];
-        let cells = requests
-            .iter()
-            .any(|r| matches!(r.coverage, Coverage::SharedCells { .. }));
+        let cells = requests.iter().any(|r| r.coverage.storage().is_some());
         let region = {
             let tables = self.authority.read();
             requests.iter().any(|r| {
@@ -2178,8 +2184,8 @@ impl Interpreter {
         let mut tables = self.authority.write();
         let installed = tables.install_grants(issuer, requests, leases);
         if installed.is_ok() {
-            for (request, &lease) in requests.iter().zip(leases) {
-                set_storage_marks(&mut tables, heap, request, lease);
+            for &lease in leases {
+                tables.mark_cells(heap, lease);
             }
         }
         installed
@@ -2265,7 +2271,7 @@ impl Interpreter {
     /// world stop: the holder, the only one who reached the cells in place, has stopped
     /// accessing them — it settled or returns the lease itself.
     ///
-    /// It wakes, for each slot of the storage that accesses wait for, the access whose turn it is:
+    /// It wakes, for each slot the grant covered that accesses wait for, the access whose turn it is:
     /// the first one to that slot whose wait the return has ended (`AuthorityTables::turns`;
     /// ADR-019 I.2; ADR-018 B.6 as amended). They are found under the same lock — the lock a
     /// waiting access holds while it checks the grants and queues, so no wake is lost — and woken
@@ -2310,42 +2316,21 @@ impl Interpreter {
             // executions excluded only by it, attempts at their retry point — are taken under the
             // lock that removes it, under which each registered while it lived: no wake is lost.
             let local = tables.take_local_waiters(lease);
-            let (storage, turns, retrying) = match tables.remove_grant(lease) {
-                Some(grant) => match grant.coverage {
-                    Coverage::SharedCells { storage } => {
-                        // The marks go in the step that removes the grant: no access is admitted
-                        // between the two (see the documentation above). A transaction-local
-                        // exclusive grant wrote nothing in place: its mark clears without a
-                        // version change (ADR-020 I.3). An exclusive grant lent on from another
-                        // exclusive one gives the cells back to that one's holder alone
-                        // (§4.15.4, §4.16.1): the outer grant's marks come back, or, for a
-                        // transaction-local one, which changed none, stay.
-                        let outer = tables.outer_storage_grant(&grant).map(|g| g.lease.slot);
-                        match (grant.kind, grant.class, outer) {
-                            (LeaseKind::Exclusive, GrantClass::Ordinary, Some(outer)) => {
-                                cells::return_to_outer_exclusive(&self.shared_heap, storage, outer);
-                            }
-                            (LeaseKind::Exclusive, GrantClass::Ordinary, None) => {
-                                cells::return_exclusive(
-                                    &self.shared_heap,
-                                    storage,
-                                    grant.saved_version,
-                                );
-                            }
-                            (LeaseKind::Exclusive, GrantClass::TransactionLocal(_), Some(_)) => {}
-                            (LeaseKind::Exclusive, GrantClass::TransactionLocal(_), None) => {
-                                cells::return_exclusive_local(&self.shared_heap, storage);
-                            }
-                            _ => cells::return_read_only(&self.shared_heap, storage),
-                        }
-                        (
-                            Some(storage),
-                            Some(tables.turns(storage)),
-                            tables.take_retry_waiters(storage),
-                        )
-                    }
-                    _ => (None, None, RetryWaiters::default()),
-                },
+            let removed = tables.remove_grant(lease);
+            let lent = removed.and_then(|g| Some((g.coverage.storage()?, g)));
+            let (storage, turns, retrying) = match lent {
+                Some((storage, grant)) => {
+                    // The marks go in the step that removes the grant: no access is admitted
+                    // between the two (see the documentation above). What is left of them the
+                    // grants still live say: a part lent on from an exclusive grant goes back to
+                    // that one's holder alone (§4.15.4, §4.16.1).
+                    tables.unmark_cells(&self.shared_heap, &grant);
+                    (
+                        Some(storage),
+                        Some(tables.turns(&grant.coverage)),
+                        tables.take_retry_waiters(storage),
+                    )
+                }
                 None => (None, None, RetryWaiters::default()),
             };
             (storage, turns, retrying, local)
@@ -2674,9 +2659,13 @@ impl Interpreter {
                 return Err(BorrowRefusal::InvalidCapture(BORROWED_BINDING));
             }
             let grant = |descriptor: Oop, pid: Pid| -> Result<GrantRequest, BorrowRefusal> {
-                let resolved = self.footprint_coverage(heap, descriptor).ok_or_else(|| {
-                    BorrowRefusal::InvalidFootprint(self.not_lent(heap, descriptor))
-                })?;
+                let resolved = self.footprint_coverage(heap, descriptor).ok_or(
+                    BorrowRefusal::InvalidFootprint("a borrow lends a FootprintDescriptor"),
+                )?;
+                // The marks and the waits of a transaction-local loan of a part are not built yet.
+                if class != GrantClass::Ordinary && resolved.coverage.has_part_of_storage() {
+                    return Err(BorrowRefusal::InvalidFootprint(PART_IN_TRANSACTION));
+                }
                 Ok(GrantRequest {
                     kind,
                     class,
@@ -3569,7 +3558,8 @@ fn register_storage_ranges(
     let StorageControl {
         storage, manager, ..
     } = control;
-    let size = rt_int(heap, storage, so::SIZE)?;
+    // The tables count cells in 32 bits, and the last number is the length of a whole storage.
+    let size = rt_int(heap, storage, so::SIZE)?.min(i64::from(u32::MAX - 1));
     let inside = |&(first, len): &(i64, i64)| first >= 1 && len >= 0 && first - 1 + len <= size;
     if !control.registers || !ranges.iter().all(inside) {
         return Ok(Err(PrimResult::Fail));
@@ -3578,10 +3568,11 @@ fn register_storage_ranges(
         .iter()
         .map(|&(first, len)| ((first - 1) as u32, len as u32))
         .collect();
+    let hash = heap.ident_hash(storage);
     let lent = {
         let tables = interp.authority.read();
         (cells.iter())
-            .map(|&range| tables.cells_lent_by(storage, range, &process.authority))
+            .map(|&range| tables.cells_lent_by((storage, hash), range, &process.authority))
             .max_by_key(|lent| match lent {
                 mt_authority::Lent::No => 0,
                 mt_authority::Lent::Family(_) => 1,
@@ -3598,7 +3589,6 @@ fn register_storage_ranges(
     let class = interp
         .descriptor_class
         .ok_or(VmError::MissingClass("FootprintDescriptor"))?;
-    let hash = heap.ident_hash(storage);
     let receiver = call.receiver(process);
     let overlaps = {
         let mut sorted: Vec<(u32, u32)> = cells.iter().copied().filter(|&(_, l)| l > 0).collect();
@@ -3815,6 +3805,7 @@ fn coverage_name(interp: &Interpreter, coverage: Option<&Coverage>) -> &'static 
         Some(Coverage::Range { .. }) => b"range",
         Some(Coverage::Union(_)) => b"union",
         Some(Coverage::Fresh(_)) => b"fresh",
+        Some(Coverage::SharedCells { cells, .. }) if !cells.whole => b"range",
         Some(Coverage::SharedCells { .. }) => b"sharedStorage",
         None => b"none",
     }
@@ -3826,16 +3817,16 @@ fn coverage_name(interp: &Interpreter, coverage: Option<&Coverage>) -> &'static 
 /// `#readOnly` or `#allocation`; `class` `#ordinary` or `#transactionLocal` (ADR-020 I.8; slice
 /// WS-A10.2: a grant of a plan admitted inside a transaction, or the grant API's); `state`
 /// `#active`, `#returning` or `#returned` (a sequential lending's record between grants); `depth`
-/// the lease's distance from the root of its lease tree; `coverage` `#subtree`, `#range`,
-/// `#union`, `#fresh`, `#sharedStorage`, or `#none` without a live grant; `transaction` the age of
-/// a transaction-local lease's transaction — the id of its outermost attempt's first attempt
-/// (ADR-020 A.1) —, `nil` for an ordinary one; `regionKind` and `regionId` (ADR-021 D.7, slice
-/// A11.1) the lease's region — the footprint's for a borrow, the destination's for an allocation
-/// lease — as its domain's kind (`#process`, `#actor`, `#shared`, `#image` for region 0,
-/// `#escrow`, `#discarded`, `#runtime`, or `#retired` when the region is gone) and its
-/// diagnostic id, the number `RegionDescriptor >> regionId` answers and `lifecycle.regions` shows
-/// as `id`, both `nil` for a borrow of shared storage, which has no region. Counts, pids and ids
-/// only, never contents, addresses or another process's storage.
+/// the lease's distance from the root of its lease tree; `coverage` `#subtree`, `#range` (of an
+/// object or of a shared storage's slots), `#union`, `#fresh`, `#sharedStorage`, or `#none` without
+/// a live grant; `transaction` the age of a transaction-local lease's transaction — the id of its
+/// outermost attempt's first attempt (ADR-020 A.1) —, `nil` for an ordinary one; `regionKind` and
+/// `regionId` (ADR-021 D.7, slice A11.1) the lease's region — the footprint's for a borrow, the
+/// destination's for an allocation lease — as its domain's kind (`#process`, `#actor`, `#shared`,
+/// `#image` for region 0, `#escrow`, `#discarded`, `#runtime`, or `#retired` when the region is
+/// gone) and its diagnostic id, the number `RegionDescriptor >> regionId` answers and
+/// `lifecycle.regions` shows as `id`, both `nil` for a borrow of shared storage, which has no
+/// region. Counts, pids and ids only, never contents, addresses or another process's storage.
 pub fn leases_snapshot(
     interp: &mut Interpreter,
     heap: &mut Heap,
@@ -4333,7 +4324,11 @@ mod tests {
                     },
                     footprint,
                     region: None,
-                    coverage: Coverage::SharedCells { storage },
+                    coverage: Coverage::SharedCells {
+                        storage,
+                        hash: heap.ident_hash(storage),
+                        cells: CellRange::whole(2),
+                    },
                     holder: Pid(holder(i)),
                     parent: None,
                     manager: !nested || i == 0,
@@ -4347,7 +4342,7 @@ mod tests {
                 tables
                     .install_grants(&issuer, &mut request, &[lease])
                     .expect("the grant is installed");
-                set_storage_marks(&mut tables, &heap, &request[0], lease);
+                tables.mark_cells(&heap, lease);
             }
             footprint
         };
@@ -4400,9 +4395,7 @@ mod tests {
             // Read without allocating: the hook runs inside the return's NoAllocZone.
             let tables = interp.authority.read();
             let granted = (0..holders).any(|i| {
-                tables.grants_held_by(holder(i)).any(
-                    |g| matches!(g.coverage, Coverage::SharedCells { storage: s } if s == storage),
-                )
+                (tables.grants_held_by(holder(i))).any(|g| g.coverage.storage() == Some(storage))
             });
             let orec = |i| Orec::from_oop(heap.slot_seqcst(storage, so::orec_slot(i)));
             seen = Some(Released {

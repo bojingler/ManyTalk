@@ -1075,7 +1075,8 @@ fn validate(
             if symbol_class == Some(h0.class_index()) && h0.completed() {
                 crate::symbols::validate_symbol(words, i, &shape, hash_salt, &mut name)?;
             }
-            // ADR-019 D.6: a save finds no cell held, and nobody could release one that is.
+            // ADR-019 D.6: a save finds no cell held, and nobody could release one that is. Nor does
+            // it find one lent (ADR-005, contents 3), and nobody could return the grant.
             if storage_class == Some(h0.class_index())
                 && shape.format.holds_oops()
                 && words[i + shape.body_offset..i + shape.total_words()]
@@ -1085,11 +1086,13 @@ fn validate(
                     .any(|&w| {
                         Oop::from_raw(w).small_integer_value().is_some_and(|orec| {
                             orec & shared_storage_object::OREC_STATE_MASK
-                                == shared_storage_object::OREC_TX_LOCKED
+                                != shared_storage_object::OREC_UNLOCKED
                         })
                     })
             {
-                return Err(ImageError::Corrupt("a held cell of a shared storage"));
+                return Err(ImageError::Corrupt(
+                    "a held or lent cell of a shared storage",
+                ));
             }
             i += shape.total_words();
         }

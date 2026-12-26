@@ -1,6 +1,6 @@
 "The registration of ranges of a shared storage's slots (spec §4.14.1, under the rules of §4.13.3
 and §4.13.5): its management capability takes the place of a region's, the storage that of the
-indexed object. The rows of §34.3 on ranges that are lent wait for the slice that lends them; what
+indexed object. The rows of §34.3 on ranges that are lent are in ConformanceSharedStorageLoansTest; what
 holds beside a loan of the whole storage is in SharedStorageRangeTest."
 Class {
 	#name : #ConformanceSharedStorageRangesTest,

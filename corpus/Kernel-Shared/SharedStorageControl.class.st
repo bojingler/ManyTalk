@@ -16,11 +16,19 @@ an indexed object in a region (§4.14.1, §4.13.3, §4.13.5):
 	control unregister: halves first.
 	halves first isValid.
 
-answers 2 and then false.
+answers 2 and then false. A storage never changes its size, so nothing but unregister: ends a
+registration.
 
-A storage never changes its size, so nothing but unregister: ends a registration. A range of a storage
-cannot be lent yet: a BorrowRequest over one is InvalidFootprint, and my footprint lends the whole
-storage.
+What I lend is the whole storage by my footprint, or a registered range, or a union of ranges. Each
+invocation here has a slot of its own, and none reaches the other's (AccessSuspended):
+
+	storage := control readWrite.
+	slots := control registerDisjointRanges: #( #(1 1) #(2 1) ).
+	#(1 2) parallelDo: [ :i | storage at: i put: i ] under: (BorrowRequest exclusiveEach: slots).
+
+A slot that nobody has lent stays reachable for every holder of a reference meanwhile. Inside a
+transaction only the whole storage can be lent so far: a BorrowRequest over a range is InvalidFootprint
+there.
 
 Copying (slice WS-K72, D178): copy is refused (shouldNotImplement) — one control manages its
 storage for one principal —, and deepCopy answers me (D174 (3))."

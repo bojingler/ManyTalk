@@ -1560,9 +1560,10 @@ pub mod cancellation_description {
 /// [`shared_storage_object::OREC_STATE_BITS`] bits are the
 /// state and whose remaining bits are the version, attempt or lease id (ADR-006).
 pub mod shared_storage_object {
-    /// SmallInteger: `readonly_count` in the low [`READONLY_COUNT_BITS`] bits,
-    /// [`EXCLUSIVE_ACTIVE`] and [`PENDING_EXTERNAL`] above (§4.16.6; ADR-006 anti-starvation), and
-    /// since slice WS-K89 [`WATCHED`] above them.
+    /// SmallInteger: the count of the read-only loans of the whole storage in the low
+    /// [`READONLY_COUNT_BITS`] bits, then [`PARTS_LENT`], [`EXCLUSIVE_ACTIVE`] and
+    /// [`PENDING_EXTERNAL`] (§4.16.6; ADR-006 anti-starvation), and since slice WS-K89 [`WATCHED`]
+    /// above them.
     pub const STATE: usize = 0;
     /// SmallInteger: the managing principal (the holder of the control), as the control's
     /// [`super::shared_storage_control::PRINCIPAL`] names it, or `nil`.
@@ -1573,20 +1574,25 @@ pub mod shared_storage_object {
     pub const NAMED_SLOTS: usize = 3;
     /// Words per cell: the value and its orec.
     pub const CELL_STRIDE: usize = 2;
-    /// Bits of [`STATE`] holding the read-only grant count.
-    pub const READONLY_COUNT_BITS: u32 = 30;
+    /// Bits of [`STATE`] holding the count of the read-only grants over the whole storage.
+    pub const READONLY_COUNT_BITS: u32 = 29;
     /// Mask of the read-only grant count in [`STATE`].
     pub const READONLY_COUNT_MASK: i64 = (1 << READONLY_COUNT_BITS) - 1;
-    /// [`STATE`] bit: an exclusive grant is active (M4 borrows).
-    pub const EXCLUSIVE_ACTIVE: i64 = 1 << READONLY_COUNT_BITS;
+    /// [`STATE`] bit: a grant over a part of the storage lives (§4.14.1; ADR-018, layout version
+    /// 16). Which cells it covers their orecs say: [`OREC_LENT`] or [`OREC_GRANTED`].
+    pub const PARTS_LENT: i64 = 1 << READONLY_COUNT_BITS;
+    /// [`STATE`] bit: an exclusive grant over the whole storage is active (M4 borrows).
+    pub const EXCLUSIVE_ACTIVE: i64 = 1 << (READONLY_COUNT_BITS + 1);
+    /// The bits of [`STATE`] that a grant sets, over the whole storage or a part of it.
+    pub const GRANTS_MASK: i64 = READONLY_COUNT_MASK | PARTS_LENT | EXCLUSIVE_ACTIVE;
     /// [`STATE`] bit: an external writer waits for the grant to end, so a re-grant must not
     /// starve it.
-    pub const PENDING_EXTERNAL: i64 = 1 << (READONLY_COUNT_BITS + 1);
+    pub const PENDING_EXTERNAL: i64 = 1 << (READONLY_COUNT_BITS + 2);
     /// [`STATE`] bit (slice WS-K89; ADR-019's note of the slice): a process may watch a cell of
     /// the storage (`mt_authority::watch`), so a store's announcement takes the registry's lock;
     /// clear, it costs the one load of this word. Set and cleared under the registry's lock; no
     /// grant reads it (every grant's test masks its own bits).
-    pub const WATCHED: i64 = 1 << (READONLY_COUNT_BITS + 2);
+    pub const WATCHED: i64 = 1 << (READONLY_COUNT_BITS + 3);
     /// Low bits of an orec word holding its state.
     pub const OREC_STATE_BITS: u32 = 2;
     /// Mask of the orec state.
@@ -1595,8 +1601,11 @@ pub mod shared_storage_object {
     pub const OREC_UNLOCKED: i64 = 0b00;
     /// Orec state `TxLocked(attempt)` (never observed before M5).
     pub const OREC_TX_LOCKED: i64 = 0b01;
-    /// Orec state `Granted(lease)` (M4).
+    /// Orec state `Granted(lease)` (M4): an ordinary exclusive grant covers the cell.
     pub const OREC_GRANTED: i64 = 0b10;
+    /// Orec state `Lent(version)` (layout version 16): a grant over a part of the storage covers the
+    /// cell and leaves it its version, a read-only one or a transaction-local one.
+    pub const OREC_LENT: i64 = 0b11;
 
     /// The slot of the value of cell `i` (0-based; the corpus index is `i + 1`).
     pub const fn value_slot(i: usize) -> usize {
@@ -2140,22 +2149,19 @@ mod tests {
         assert_eq!(orec_slot(5), NAMED_SLOTS + 11);
         assert_eq!(slot_count(0), NAMED_SLOTS);
         assert_eq!(slot_count(4), NAMED_SLOTS + 8);
-        assert_eq!(EXCLUSIVE_ACTIVE & READONLY_COUNT_MASK, 0);
-        assert_eq!(
-            PENDING_EXTERNAL & (READONLY_COUNT_MASK | EXCLUSIVE_ACTIVE),
-            0
-        );
-        assert_eq!(
-            WATCHED & (READONLY_COUNT_MASK | EXCLUSIVE_ACTIVE | PENDING_EXTERNAL),
-            0
-        );
-        let mut states = vec![OREC_UNLOCKED, OREC_TX_LOCKED, OREC_GRANTED];
+        // The count, then one bit each, and what a grant sets lies together.
+        assert_eq!(PARTS_LENT, READONLY_COUNT_MASK + 1);
+        assert_eq!(EXCLUSIVE_ACTIVE, PARTS_LENT << 1);
+        assert_eq!(GRANTS_MASK, (EXCLUSIVE_ACTIVE << 1) - 1);
+        assert_eq!(PENDING_EXTERNAL, GRANTS_MASK + 1);
+        assert_eq!(WATCHED, PENDING_EXTERNAL << 1);
+        let mut states = vec![OREC_UNLOCKED, OREC_TX_LOCKED, OREC_GRANTED, OREC_LENT];
         for state in &states {
             assert_eq!(state & !OREC_STATE_MASK, 0);
         }
         states.sort_unstable();
         states.dedup();
-        assert_eq!(states.len(), 3, "orec states are distinct");
+        assert_eq!(states.len(), 4, "orec states are distinct");
     }
 
     #[test]

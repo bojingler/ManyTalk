@@ -246,6 +246,7 @@ grants its next member the footprint (ADR-020's amendment on whom a regrant wait
 CopyRangeTest copies ranges at the edges of every kind of sequence and far beyond them.
 SharedStorageRangeTest registers ranges of a shared storage's slots (§4.14.1), with
 SharedStorageManagerFixture, an actor that manages a storage from turn to turn (§4.14.4).
+SharedStorageLoanTest lends them: which loans go together and who then reaches which slot.
 LargeCommitTest has a
 small transaction beside a large commit (ADR-019 B.9), apart from ConformanceRetryTest because of its
 many allocations. Kernel packages never require SUnit; this

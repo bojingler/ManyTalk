@@ -220,7 +220,9 @@
 //! ordinary grant (C.2): its reads are plain, with no read-set entry, and its writes go in place
 //! under the undo log (`mt-facilities`' `sharedAtPut`), never through [`Tx::write`]. A stripe and a
 //! binding's orec have no `Granted` state: shared regions' grants are decided per access
-//! (WS-A9.4, J.6), and region 0 is never lent.
+//! (WS-A9.4, J.6), and region 0 is never lent. A `Lent(v)` cell, which a grant over a part of its
+//! storage covers, is read and validated as `Unlocked(v)`, since nobody writes it meanwhile, and
+//! fails the commit that would write it.
 //!
 //! Every type here is plain data the collector reaches through its holder: an entry that names a
 //! heap object holds its oop, traced with the attempt (ADR-019 M), and an entry of a stripe holds
@@ -534,9 +536,10 @@ impl ReadEntry {
     }
 
     /// Whether the entry still holds (D.3 step 4, D.5 step 3): its orec `Unlocked` at the
-    /// recorded version. A held, `Granted` or newer orec fails it.
+    /// recorded version, or a cell's `Lent` at it, whose grant lets nobody write the cell. A held,
+    /// `Granted` or newer orec fails it.
     fn holds(self, tables: &SharedTables, heap: &SharedHeap) -> bool {
-        self.current(tables, heap) == Some(Orec::Unlocked(self.version()))
+        self.current(tables, heap).and_then(Orec::version) == Some(self.version())
     }
 }
 
@@ -1562,8 +1565,8 @@ pub enum Conflict {
     /// The commit's validation failed (D.5 step 3): a read-set entry no longer carries its
     /// version.
     ValidationFailed,
-    /// Authority changed under the attempt (D.5 step 1; §4.15.6): a `Granted` orec, or a live
-    /// grant that now suspends a write.
+    /// Authority changed under the attempt (D.5 step 1; §4.15.6): a `Granted` or `Lent` orec, or a
+    /// live grant that now suspends a write.
     AuthorityChanged,
     /// The code-modification epoch changed (B.10): the attempt reruns under the new code.
     CodeChanged,
@@ -1856,8 +1859,8 @@ impl<'a> Tx<'a> {
     /// 2. otherwise the location's orec is loaded — a cell's inline, a binding's `OREC`, a slot's
     ///    stripe (D.1): `TxLocked` waits (D.6: spin, then yield; a single-worker heap never meets a
     ///    hold, which debug builds assert); `Granted` is the exclusive holder's owner-only cell,
-    ///    read plainly and not recorded; `Unlocked(v)` loads the value and reloads the orec,
-    ///    repeating on a change;
+    ///    read plainly and not recorded; `Unlocked(v)`, or a cell's `Lent(v)`, loads the value and
+    ///    reloads the orec, repeating on a change;
     /// 3. `v ≤ rv` records `(orec, v)` — for a stripe its index, no oop — and answers the value;
     /// 4. `v > rv` extends, in this order: samples `s := max(GVC.fetch_max(v), v)` (the lazy
     ///    clock), revalidates the whole read set, rechecks that the location still carries `v`,
@@ -2231,16 +2234,16 @@ impl<'a> Tx<'a> {
     /// ([`Committed::ReadOnly`]), under either clock. Otherwise, in one step that neither
     /// allocates nor reaches a safepoint (D.6):
     ///
-    /// 1. **lock**: each distinct orec of the redo buffer — a cell's, a binding's `OREC`, a
-    ///    stripe (D.1) — from `Unlocked(v)` to `TxLocked(age)`, remembering `v`; a stripe two
-    ///    entries share is locked once, the second entry finding it held by this commit. A
-    ///    storage whose `STATE` records a grant fails the commit, and so does a cell's `Granted`
-    ///    orec — authority changed under the attempt (§4.15.6). An orec another holder has is
-    ///    settled by age (B.9): an ordinary writer (`TxLocked(0)`) and a younger commit are waited
-    ///    for, an older commit wins and this one gives way, and then waits with no location in its
-    ///    hands until that hold has ended (`Tx::outwait`);
+    /// 1. **lock**: each distinct orec of the redo buffer — a cell's, a binding's `OREC`, a stripe
+    ///    (D.1) — from `Unlocked(v)` to `TxLocked(age)`, remembering `v`; a stripe two entries
+    ///    share is locked once, the second entry finding it held by this commit. A storage whose
+    ///    `STATE` records a grant over the whole of it fails the commit, and so does a cell's
+    ///    `Granted` or `Lent` orec — authority changed under the attempt (§4.15.6). An orec another
+    ///    holder has is settled by age (B.9): an ordinary writer (`TxLocked(0)`) and a younger
+    ///    commit are waited for, an older commit wins and this one gives way, and then waits with
+    ///    no location in its hands until that hold has ended (`Tx::outwait`);
     /// 2. **clock**: under [`Tick`] `wv := GVC.fetch_add(1) + 1`; under [`NoTick`] nothing;
-    /// 3. **validate**: every read-set entry's orec still `Unlocked` at its version, or
+    /// 3. **validate**: every read-set entry's orec still `Unlocked` or `Lent` at its version, or
     ///    `TxLocked(age)` by this commit with the version its lock remembered;
     /// 4. **write back** every value, and every unit of a byte or word object whole (SeqCst);
     ///    under [`NoTick`] then `wv := GVC + 1`, the clock read after the last store;
@@ -2514,12 +2517,16 @@ impl<'a> Tx<'a> {
                 }
                 // An ordinary writer's hold or a younger commit's: both end within their step.
                 Some(Orec::TxLocked(_)) => {}
-                // A cell's exclusive grant accepted since the write was buffered. A binding's orec
-                // and a stripe have no `Granted` state (D.3): a corrupt word.
-                Some(Orec::Granted(_)) if matches!(location, Location::Cell { .. }) => {
+                // A grant over the cell accepted since the write was buffered. A binding's orec
+                // and a stripe have neither state (D.3): a corrupt word.
+                Some(Orec::Granted(_) | Orec::Lent(_))
+                    if matches!(location, Location::Cell { .. }) =>
+                {
                     return Err(ModeFault::Conflict(Conflict::AuthorityChanged));
                 }
-                Some(Orec::Granted(_)) | None => return Err(ModeFault::Cell(CellError::Corrupt)),
+                Some(Orec::Granted(_) | Orec::Lent(_)) | None => {
+                    return Err(ModeFault::Cell(CellError::Corrupt));
+                }
             }
             shared::wait_for_hold(heap, &mut waits, || orec.load()).map_err(ModeFault::Cell)?;
         }
@@ -2533,7 +2540,7 @@ impl<'a> Tx<'a> {
             .entries
             .iter()
             .all(|&entry| match entry.current(tables, heap) {
-                Some(Orec::Unlocked(v)) => v == entry.version(),
+                Some(Orec::Unlocked(v) | Orec::Lent(v)) => v == entry.version(),
                 Some(orec) if orec == me => {
                     self.redo.locked_version(heap, entry) == Some(entry.version())
                 }
@@ -2559,10 +2566,10 @@ impl Tx<'_> {
     ///
     /// 1. **lock** each distinct orec of the range's redo entries once, in buffering order, as
     ///    `TxLocked(age)` with the chain's age — a stripe several entries share once —, as a
-    ///    commit's step 1 locks (a storage whose state records a grant and a `Granted` cell orec
-    ///    fail it, authority having changed, §4.15.6; an older holder makes it give way, B.9;
+    ///    commit's step 1 locks (a grant over the storage or over the cell fails it, authority
+    ///    having changed, §4.15.6; an older holder makes it give way, B.9;
     ///    an ordinary writer or a younger commit is waited for, D.6);
-    /// 2. **validate** every entry of `reads`: its orec `Unlocked` at its version, or held by
+    /// 2. **validate** every entry of `reads`: its orec `Unlocked` or `Lent` at its version, or held by
     ///    this release at the version its lock remembered — also when the range wrote nothing:
     ///    the reads follow, in program order, writes an earlier release published after `rv`
     ///    (§23.7.2), so they must be current now; no empty-buffer shortcut;
@@ -2711,7 +2718,7 @@ impl Tx<'_> {
         self.reads.entries[reads]
             .iter()
             .all(|&entry| match entry.current(tables, heap) {
-                Some(Orec::Unlocked(v)) => v == entry.version(),
+                Some(Orec::Unlocked(v) | Orec::Lent(v)) => v == entry.version(),
                 Some(orec) if orec == me => locked(entry) == Some(entry.version()),
                 _ => false,
             })
@@ -4941,6 +4948,83 @@ mod tests {
         );
         // And the same commit succeeds once nothing spoils it.
         assert!(matches!(attempt(12, &heap), Ok(Committed::Written { .. })));
+    }
+
+    #[test]
+    fn a_lent_cell_is_read_and_validated_as_a_free_one_and_fails_the_commit_that_writes_it() {
+        // §4.14.1, §4.15.5; ADR-018's amendment on parts: a grant over a part leaves the cell its
+        // version. So the grant's coming and going costs an attempt that has only read the cell
+        // nothing, wherever a read is judged: at the commit, at the extension of its view, at the
+        // release of a Level 0 segment. The attempt that wrote it meets the grant at its lock, and
+        // one that writes another cell of the storage doesn't.
+        let _clock = shared::clock_lock();
+        let mut heap = heap_with(1);
+        let mut roots = RootSet::new();
+        let tables = SharedTables::new();
+        let s = storage(&mut heap, &mut roots, 4);
+        let other = storage(&mut heap, &mut roots, 1);
+        shared::write_cell(&heap, s, 0, int(7)).unwrap();
+        let version = orec(&heap, s, 0).version().unwrap();
+        let free = |_: u32| false;
+        let (part, lent) = (shared::CellRange::part(0, 2), Orec::Lent(version));
+        for lent_first in [false, true] {
+            let mut a = Record::new(1);
+            let mut tx = a.tx();
+            if lent_first {
+                shared::lend_cells(&heap, s, part);
+                shared::set_parts_lent(&heap, s, true);
+            }
+            assert_eq!(tx.read(&tables, &heap, cell(s, 0)), Ok(int(7)));
+            if !lent_first {
+                shared::lend_cells(&heap, s, part);
+                shared::set_parts_lent(&heap, s, true);
+            }
+            assert_eq!(orec(&heap, s, 0), lent);
+            // The clock runs ahead, and a read past it extends the view over the lent cell.
+            GVC.fetch_add(3, Ordering::SeqCst);
+            shared::write_cell(&heap, other, 0, int(8)).unwrap();
+            assert_eq!(tx.read(&tables, &heap, cell(other, 0)), Ok(int(8)));
+            // A Level 0 release that validates the reads and writes a cell beside the part.
+            let reads = tx.reads.len();
+            tx.write(&heap, cell(s, 3), int(9)).unwrap();
+            assert_eq!(tx.release_level0(&tables, &heap, 0..1, 0..reads), Ok(1));
+            tx.discard();
+            // The commit of a reader that writes a cell beside the part.
+            assert_eq!(tx.read(&tables, &heap, cell(s, 0)), Ok(int(7)));
+            tx.write(&heap, cell(s, 2), int(1)).unwrap();
+            let committed = tx.commit(&tables, &heap);
+            assert!(
+                matches!(committed, Ok(Committed::Written { .. })),
+                "{committed:?}"
+            );
+            // And of one that writes the lent cell itself, which stays as it is.
+            tx.write(&heap, cell(s, 0), int(2)).unwrap();
+            assert_eq!(
+                tx.commit(&tables, &heap),
+                Err(ModeFault::Conflict(Conflict::AuthorityChanged))
+            );
+            assert_eq!((value(&heap, s, 0), orec(&heap, s, 0)), (int(7), lent));
+            shared::free_lent_cells(&heap, s, part, free);
+            shared::set_parts_lent(&heap, s, false);
+            assert_eq!(orec(&heap, s, 0), Orec::Unlocked(version));
+        }
+        // An exclusive one: whoever read the cell before it finds another version after it.
+        let mut a = Record::new(2);
+        let mut tx = a.tx();
+        assert_eq!(tx.read(&tables, &heap, cell(s, 0)), Ok(int(7)));
+        tx.write(&heap, cell(s, 3), int(5)).unwrap();
+        let saved = shared::grant_cells(&heap, s, part, 3);
+        assert_eq!((saved, orec(&heap, s, 1)), (version, Orec::Granted(3)));
+        assert_eq!(
+            orec(&heap, s, 2).version().map(|v| v > 0),
+            Some(true),
+            "beside it"
+        );
+        shared::release_cells(&heap, s, part, saved);
+        assert_eq!(
+            tx.commit(&tables, &heap),
+            Err(ModeFault::Conflict(Conflict::ValidationFailed))
+        );
     }
 
     /// A heap of `1 + others` workers: the caller's handle and one attached handle for each of
@@ -10142,6 +10226,7 @@ mod tests {
                 Orec::Unlocked(_) => assert!(!granted, "{path}"),
                 Orec::Granted(_) => assert!(granted, "{path}: a grant's cell stays granted"),
                 Orec::TxLocked(_) => panic!("{path}: signalled before the release"),
+                Orec::Lent(_) => panic!("{path}: nothing lent is written so"),
             }
             assert_eq!(
                 crate::watch::unannounced(),

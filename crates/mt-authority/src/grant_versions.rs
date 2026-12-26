@@ -59,9 +59,7 @@ use crate::fresh::AllocationGrantRequest;
 use crate::grants::{Coverage, GrantRefusal, GrantRequest, SlotProbe, Verdict, for_each_part};
 use crate::orecs::StripeTable;
 use crate::precedence::Mark;
-use crate::shared::{
-    CellError, GVC, Orec, OrecAt, cell_count, holding_for_all, stripe_at, wait_for_hold,
-};
+use crate::shared::{CellError, GVC, Orec, OrecAt, holding_for_all, stripe_at, wait_for_hold};
 use crate::shared_tables::SharedTables;
 use crate::tables::{AuthorityTables, SubdivisionId};
 use crate::tm::{Conflict, Decided, Decider, Location, ReadEntry};
@@ -126,7 +124,7 @@ pub fn current(
         match orec.load() {
             Some(Orec::Unlocked(version)) => return Ok(ReadEntry::Stripe { stripe, version }),
             Some(Orec::TxLocked(_)) => wait_for_hold(heap, &mut waits, || orec.load())?,
-            Some(Orec::Granted(_)) | None => return Err(CellError::Corrupt),
+            Some(Orec::Granted(_) | Orec::Lent(_)) | None => return Err(CellError::Corrupt),
         }
     }
 }
@@ -379,22 +377,15 @@ impl AuthorityTables {
     }
 
     /// The establishment or the return of an ordinary grant over shared storage (§3.4.1, §4.14.2):
-    /// over the cells of the storage with the identity hash `storage`, or over subdivisions of a
-    /// shared region of ordinary objects. `writes_only` for a read-only grant, which suspends no
-    /// read. Nothing for a grant over owner-only storage, whose return `record_return` makes an
-    /// event and whose establishment needs none: it takes authority from its issuer alone, which
-    /// has no attempt open while it lends. Allocates nothing.
-    pub(crate) fn shared_grant_changes(
-        &mut self,
-        coverage: &Coverage,
-        storage: Option<u32>,
-        writes_only: bool,
-    ) {
+    /// over cells of a storage, whose grants have one state together whatever their cells, or over
+    /// subdivisions of a shared region of ordinary objects. `writes_only` for a read-only grant,
+    /// which suspends no read. Nothing for a grant over owner-only storage, whose return
+    /// `record_return` makes an event and whose establishment needs none: it takes authority from
+    /// its issuer alone, which has no attempt open while it lends. Allocates nothing.
+    pub(crate) fn shared_grant_changes(&mut self, coverage: &Coverage, writes_only: bool) {
         for_each_part(coverage, &mut |part| match *part {
-            Coverage::SharedCells { .. } => {
-                if let Some(hash) = storage {
-                    self.grants_change(GrantSubject::Storage(hash), writes_only);
-                }
+            Coverage::SharedCells { hash, .. } => {
+                self.grants_change(GrantSubject::Storage(hash), writes_only);
             }
             Coverage::Subtree(sub) if self.shared_region_of_tag(sub.tag()).is_some() => {
                 self.grants_change_beneath(sub, writes_only);
@@ -429,12 +420,9 @@ impl AuthorityTables {
             ground.add(stripes, heap, GrantSubject::Growth(root), op);
         }
         for_each_part(&request.coverage, &mut |part| match *part {
-            Coverage::SharedCells { storage } => ground.add(
-                stripes,
-                heap,
-                GrantSubject::Storage(heap.ident_hash(storage)),
-                op,
-            ),
+            Coverage::SharedCells { hash, .. } => {
+                ground.add(stripes, heap, GrantSubject::Storage(hash), op);
+            }
             Coverage::Subtree(sub) | Coverage::Fresh(sub) => {
                 self.add_around(ground, stripes, heap, sub.tag(), op);
                 self.add_beneath(ground, stripes, heap, sub, op);
@@ -632,10 +620,14 @@ impl SharedTables {
             };
             let mut cells = Vec::new();
             for_each_part(&request.coverage, &mut |part| match *part {
-                Coverage::SharedCells { storage } => {
-                    subject(GrantSubject::Storage(heap.ident_hash(storage)));
+                Coverage::SharedCells {
+                    storage,
+                    hash,
+                    cells: covered,
+                } => {
+                    subject(GrantSubject::Storage(hash));
                     if !writes_only {
-                        cells.push(storage);
+                        cells.push((storage, covered));
                     }
                 }
                 Coverage::Subtree(sub) if tables.shared_region_of_tag(sub.tag()).is_some() => {
@@ -652,8 +644,8 @@ impl SharedTables {
                 }
                 _ => {}
             });
-            for storage in cells {
-                for index in 0..cell_count(heap, storage).unwrap_or(0) {
+            for (storage, covered) in cells {
+                for index in covered.cells(heap, storage) {
                     ask(Mark::of_location(
                         self,
                         heap,

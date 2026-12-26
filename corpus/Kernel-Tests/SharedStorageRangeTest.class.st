@@ -1,7 +1,8 @@
 "What a shared storage's control does with ranges of the slots (§4.14.1; ADR-018's amendment on the
 ranges of a shared storage), beyond the rows of §34.3 (ConformanceSharedStorageRangesTest): the
 descriptor and what it does not show, the end of a registration, what a loan of the whole storage
-forbids, a transaction, the manager that is an actor (§4.14.4), and the refusal to lend a range."
+forbids, a transaction, and the manager that is an actor (§4.14.4). The loans of a range are in
+SharedStorageLoanTest."
 Class {
 	#name : #SharedStorageRangeTest,
 	#superclass : #TestCase,
@@ -241,24 +242,6 @@ SharedStorageRangeTest >> testARangeOfAnObjectIsRegisteredBesideALentOne [
 	self assert: { #BorrowConflict. #BorrowConflict. 1. #ok. #ok. 4 } equals: answers.
 	self assert: lent isValid.
 	self assert: #lent equals: (array at: 1)
-]
-
-{ #category : #tests }
-SharedStorageRangeTest >> testARangeIsNotLentYet [
-	"A borrow lends the whole storage by control footprint. A range is refused as a footprint before
-	any child exists, alone and as a part of a union, and stays registered."
-	| control range |
-	control := SharedStorage managedSize: 2 initial: 0.
-	range := control registerRangeFrom: 1 length: 1.
-	#(exclusive: readOnly:) do: [ :mode |
-		| message |
-		message := TaskScope run: [ :scope |
-			[ scope fork: [ 1 ] under: (BorrowRequest perform: mode with: range). 'admitted' ]
-				on: InvalidFootprint do: [ :e | e return: e messageText ] ].
-		self assert: (message includesSubstring: 'lent as a whole') ].
-	self should: [ FootprintDescriptor unionOf: { range } ] raise: InvalidFootprint.
-	self assert: range isValid.
-	self assert: 1 equals: control registeredFootprints size
 ]
 
 { #category : #tests }

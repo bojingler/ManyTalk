@@ -127,7 +127,6 @@ StagedConformance class >> initialize [
 			#'protected runtime objects'
 			#'validation of the whole transfer unit'
 			#'direct shared allocation by children'
-			#'lending a part of a shared storage'
 			#'waiting-access selection'
 			#'transfer arguments'
 			#'actor creation by transfer'

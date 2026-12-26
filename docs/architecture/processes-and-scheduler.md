@@ -606,7 +606,7 @@ never is, and has its stored reference validated against the target's domain.
   `BorrowConflict` (ADR-018 C.8).
 - **Shared storage.** A grant over a shared storage is accepted inside a world stop, which marks the
   storage's `STATE` and orecs (B.5); the shared primitives consult the grant table only while
-  `STATE` records a grant.
+  these say that a grant may cover the cell.
 - **Resolution.** A plan's borrow requests are resolved for the operation that carries them
   (`Interpreter::resolve_borrows`, B.7's assignments) and validated whole. A sequential lending
   reuses one ledger record. A borrowing entry that names a lexical cell is `InvalidCapture` (B.9).
