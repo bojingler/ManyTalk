@@ -30,7 +30,7 @@ execute:on:) and RuntimeTablesTest (the symbol table and run-time value-class de
 by several processes at once: symbol identity, subclasses and the class table). ADR-016 §2–3
 added ReferenceFreeValueTest (reference-free values across futures, shared cells and the
 encoder) and ExportProjectionTest (export projections and ProjectedDescriptions) with their
-fixtures. PrimitiveBarrierTest, with its keeper actor PrimitiveBarrierTestKeeper, checks that
+fixtures; ProjectionAtFurtherBoundariesTest takes such a description out of one transaction in another. PrimitiveBarrierTest, with its keeper actor PrimitiveBarrierTestKeeper, checks that
 primitives receiving application storage meet the access barrier: a retained alias into a unit
 an actor now owns is refused with OwnershipError before any effect (ADR-002, WS-K1).
 ImitatedProtocolObjectTest checks that a protocol object a program made with basicNew crosses no

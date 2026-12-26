@@ -520,6 +520,38 @@ given.
   `OrderedCollection`, a set or a dictionary has its elements in an `Array` or an array literal. With
   anything else there the layout is one that the encoder does not recognise, and it lists no fields.
 
+## Amendment (a description that leaves a second abort boundary, 2026-12-26)
+
+A `ProjectedDescription` was to cross every further boundary as the value it is. It does, but for one place.
+Its fields lie in two read-only Arrays (departure 1), which are identity objects, and what a closed child's
+boundary makes is allocated in the transaction around it. When the failure leaves that too, the Arrays belong
+to the discarded scope (§19.5), and the encoder found an object of a class without a projection: the handler
+got a `ProjectedDescription` that described a `ProjectedDescription`, `#noProjection`, and the report was lost.
+So it was after `atomicNested:` in a transaction, and for an invocation of a collection in a transaction.
+
+**The encoder describes the same object again** (`Encoder::described_again`), as the module `children` does with a
+failure description: the projection, the class name, the marks and the reason of a truncation as they are, and
+every field encoded again.
+
+- *By its kind.* The projection names the kinds of its fields, and the kernel projections have fixed fields. A
+  value is carried, a description below is described again, a sequence element by element.
+- *A reference is judged for this recipient.* §19.4: "A parent allocation may survive a child abort but not a
+  later parent abort". One that does not survive is described now, through its own class's projection, as it is
+  in the attempt that fails. Its owner's authority is asked for, as for every object.
+- *The limits of the payload* count the new description as they counted the first: the same nodes and the same
+  bytes, so that what was within a limit still is. The projection's own `#limits` are not applied again. They
+  have cut what they cut, and the description says so. Several descriptions of one export share the payload.
+- *One that is too large as a whole* is described field by field too, `#truncated`, under the class name of
+  the object. It had marks alone, and its own class name.
+- *What a program has put into an object of the class* is not taken for a description: only read-only Arrays of
+  one length, an established projection and a Symbol are.
+- *A shortage* ends in the minimal failure, as at the first boundary (§27.6.4).
+
+The text of the specification does not ask for this: projections are ManyTalk's (§19.11.4 lists the minimum), and
+the loss was marked (§19.11.7). The purpose of section 3 does. No layout changes.
+
+Tests: `ProjectionAtFurtherBoundariesTest`.
+
 ## Open questions
 
 - ~~The exact set of kernel projections (which streams, which views) is decided with the

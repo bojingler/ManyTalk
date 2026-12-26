@@ -671,7 +671,8 @@ encoder never runs application code.
 - **Export projections.** A class may declare an export projection, which the encoder turns into a
   fresh `ProjectedDescription`: a bounded description with explicit truncation, cycle and
   unreadable marks that never preserves identity or aliasing, so that identity graphs such as parse
-  trees and reports can cross as data.
+  trees and reports can cross as data. One that a closed child's boundary has made lies in the transaction
+  around it, and is described again where the failure leaves that too (`Encoder::described_again`).
 - **Describers.** Application describers are an optional, off-by-default extension outside
   conformance that runs in the failing execution, contained, before the encoder.
 
