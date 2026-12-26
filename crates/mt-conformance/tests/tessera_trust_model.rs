@@ -2,9 +2,9 @@
 //! decision T27; slice 7o for the tenth draft, slice 7r for the eleventh and the twelfth): the
 //! credential floor, enrollment and key rotation of §6.5.3, with the opening and the ending of a
 //! secure channel of §6.5.4, as far as they have interleavings. §7.8 leaves machine trust out of
-//! its model on purpose (L2813: "Machine trust is assumed, and said to be"), and §7.10 tests the
+//! its model on purpose (L2817: "Machine trust is assumed, and said to be"), and §7.10 tests the
 //! layer; this model is the port's own addition to both. Written from the specification (v1.6's
-//! twelfth draft, with Appendix A.1 of edition 17) alone, never from the implementation; line
+//! twelfth draft, with Appendix A.1 of edition 18) alone, never from the implementation; line
 //! numbers are the specification's, and "R9.3" to "R9.6" are the appendix's.
 //!
 //! # What is modelled
@@ -12,28 +12,28 @@
 //! **Cryptography is abstract.** A key pair is a name, and who holds its private half is a fact of
 //! the state; a request names only keys that its sender holds; a code verifies where its sender
 //! holds the secret of the number that it names. A credential is its epoch, its machine and its key
-//! (L1880), a floor statement its sequence, its epoch, the credentials that it revokes and whether
+//! (L1883), a floor statement its sequence, its epoch, the credentials that it revokes and whether
 //! the old suite is retired. A binding is the connection that a request was made for.
 //!
 //! **The issuer** keeps the newest epoch, its floor statement, whether the epoch was advanced early
-//! for that floor (L1847), an enrollment record for each machine (number, enabled, certified key,
-//! contested mark; L1861), two rotation orders (L1924), the digest of every key that it certified
-//! and what it issued. It judges an enrollment (L1872–L1878), a rotation (L1927–L1934) and a
-//! renewal (L1913, L1918). An operator revokes one credential, which disables its record (L1889),
+//! for that floor (L1850), an enrollment record for each machine (number, enabled, certified key,
+//! contested mark; L1864), two rotation orders (L1927), the digest of every key that it certified
+//! and what it issued. It judges an enrollment (L1875–L1881), a rotation (L1930–L1937) and a
+//! renewal (L1916, L1921). An operator revokes one credential, which disables its record (L1892),
 //! disables a record, provisions again once no credential of the machine stands, places and
 //! withdraws an order, retires the old suite, and gives a new secret where the master secret was
-//! lost, saying whether the record holds a certified key (L1863). The issuer advances the epoch,
-//! raises the floor, and is forced to raise it by a full list (L1843–L1847). The revocation or the
+//! lost, saying whether the record holds a certified key (L1866). The issuer advances the epoch,
+//! raises the floor, and is forced to raise it by a full list (L1846–L1850). The revocation or the
 //! key rotation that forces it waits until each machine in reach has a credential of the newest
 //! epoch, or has not asked for one by the opening deadline, which runs from the revocation or from
-//! the first request of the rotation (L1845).
+//! the first request of the rotation (L1848).
 //!
 //! **A machine** keeps its key pair, the new pair and the order of a rotation that it asks for, its
 //! credential and its floor. What it asks for next is what the text has it ask: the same rotation
-//! again while it has no answer (L1867, L1936), a renewal while its floor accepts its credential,
+//! again while it has no answer (L1870, L1939), a renewal while its floor accepts its credential,
 //! and else an enrollment, over the key of its last credential. While its rotation has no answer it
-//! should renew over its old key, on a channel of its own (L1926). A machine with an old floor,
-//! whose opening the issuer refuses without a word, enrolls too (L1865). It may lose its key pair,
+//! should renew over its old key, on a channel of its own (L1929). A machine with an old floor,
+//! whose opening the issuer refuses without a word, enrolls too (L1868). It may lose its key pair,
 //! be out of the issuer's reach, and crash between any two steps.
 //!
 //! **The network** loses a request or an answer at any time, replays a recorded request on another
@@ -54,62 +54,62 @@
 //!
 //! In every reachable state:
 //!
-//! - **(1)** one certified key for an identity, and every credential that stands is over it (L1878,
-//!   L1917, L1942);
+//! - **(1)** one certified key for an identity, and every credential that stands is over it (L1881,
+//!   L1920, L1945);
 //! - **(2)** a key that a rotation replaced is never certified again; **(2b)** nor, once its machine
 //!   was provisioned again, a key of an earlier number; **(2c)** and no key is certified for two
-//!   machines (L1877, L1917, L3109);
-//! - **(3)** no machine's floor lowers its epoch or drops a revocation at or above it (L1843);
+//!   machines (L1880, L1920, L3114);
+//! - **(3)** no machine's floor lowers its epoch or drops a revocation at or above it (L1846);
 //!   **(3c)** a machine holds, whole, the statement of highest sequence that it met, so that two
-//!   that met the same ones hold the same (L3163–L3167, L3176); **(3s)** none accepts a retired
-//!   suite under a later statement than the one that retired it (L2030);
-//! - **(4)** the issuer holds, after a crash too, what it gave out (L1880, L1934);
+//!   that met the same ones hold the same (L3168–L3172, L3181); **(3s)** none accepts a retired
+//!   suite under a later statement than the one that retired it (L2033);
+//! - **(4)** the issuer holds, after a crash too, what it gave out (L1883, L1937);
 //! - **(5)** one transition for an order, which must be unused, not withdrawn and of that machine;
-//!   its repeat is answered with a credential over the new key (L1928, L1936). That a repeated
+//!   its repeat is answered with a credential over the new key (L1931, L1939). That a repeated
 //!   request gets the *same* credential at one epoch holds by the form of a credential here;
-//! - **(6)** after the first enrollment a secret alone yields nothing (L1877, L1893); **(6k)** a
-//!   private key without the secret takes no enrollment and no rotation (L1952);
+//! - **(6)** after the first enrollment a secret alone yields nothing (L1880, L1896); **(6k)** a
+//!   private key without the secret takes no enrollment and no rotation (L1955);
 //! - **(7)** no machine is locked out: from every state its own rules, run against an issuer that
 //!   answers, bring it a credential that stands, where its record is enabled under its number, it
 //!   has not lost its key pair, and no second party took the identity or had the machine's own key
-//!   certified for another; **(7r)** a machine provisioned again is let in when it asks (L3108);
+//!   certified for another; **(7r)** a machine provisioned again is let in when it asks (L3113);
 //! - **(8)** no channel stays open, and nothing that arrived is acted on, where the floor of the
-//!   machine at that end refuses either credential (L1973, L3175);
+//!   machine at that end refuses either credential (L1976, L3180);
 //! - **(9a)** each request of a holder of the secret that is refused for its key marks the record,
-//!   for good (L1907, L1909); **(9b)** no request of an honest machine that has lost nothing does,
-//!   but one that the network held back until a rotation had replaced its key (L1907);
-//! - **(10)** an excluded machine is issued nothing until it is provisioned again (L1889);
-//! - **(11)** a rotation's transition is held whole or not at all, by the four halves of L3133;
-//! - **(12)** no statement lists more than the bound (L1845);
+//!   for good (L1910, L1912); **(9b)** no request of an honest machine that has lost nothing does,
+//!   but one that the network held back until a rotation had replaced its key (L1910);
+//! - **(10)** an excluded machine is issued nothing until it is provisioned again (L1892);
+//! - **(11)** a rotation's transition is held whole or not at all, by the four halves of L3138;
+//! - **(12)** no statement lists more than the bound (L1848);
 //! - **(13)** no rise of the floor refuses a machine that is in reach and asked in time: within the
-//!   rotation period (L1843), or the opening deadline of a forced rise (L1845, L3083), so that it
-//!   need not enroll (L3088). One that asks for a rotation without its new secret, and does not
-//!   renew meanwhile, has not asked (L1863, L3084);
-//! - **(14)** nothing is issued that the floor refuses, or renewed under such (L1880, L1884);
-//! - **(15)** at most three credentials of a machine stand at once (L1590);
+//!   rotation period (L1846), or the opening deadline of a forced rise (L1848, L3088), so that it
+//!   need not enroll (L3093). One that asks for a rotation without its new secret, and does not
+//!   renew meanwhile, has not asked (L1866, L3089);
+//! - **(14)** nothing is issued that the floor refuses, or renewed under such (L1883, L1887);
+//! - **(15)** at most three credentials of a machine stand at once (L1593);
 //! - **(16)** two machines open a channel at once where the newer of their floors accepts both
-//!   credentials, at a first contact and after a renewal (L1968, L3043);
+//!   credentials, at a first contact and after a renewal (L1971, L3047);
 //! - **(17)** the revocation that forces the floor up, or the key rotation, is held up for an
-//!   opening deadline at most (L1845, L3084).
+//!   opening deadline at most (L1848, L3089).
 //!
 //! [`Epochs`] is a small model of its own, of the epochs and the floor in time: at most three epochs
-//! stand, and no credential serves past two rotation periods (L1843, L3168).
+//! stand, and no credential serves past two rotation periods (L1846, L3173).
 //!
 //! **What a SHOULD means here.** It binds no machine, so a property that rests on one says so. The
 //! machines' own rules turn on two:
 //!
-//! - A machine renews while its rotation waits (L1926, L1863). Where a run is `meanwhile`, whether
+//! - A machine renews while its rotation waits (L1929, L1866). Where a run is `meanwhile`, whether
 //!   it does is open in each state, so that what holds there holds for the machine that renews and
 //!   for the one that does not. The other runs have only the one that does not. Where a run is
-//!   `steady`, each renews within the opening deadline of a forced rise: §7.10's case L3085, and
-//!   the machine without its new secret that stays in service (L1863). In these runs one that does
+//!   `steady`, each renews within the opening deadline of a forced rise: §7.10's case L3090, and
+//!   the machine without its new secret that stays in service (L1866). In these runs one that does
 //!   not renew breaks (13) alone: `a_machine_that_does_not_renew_meanwhile_is_refused`.
-//! - A machine that cannot open a channel to the issuer enrolls (L1865). In every run it does, and
+//! - A machine that cannot open a channel to the issuer enrolls (L1868). In every run it does, and
 //!   (7) rests on it: `fault_a_machine_that_waits_where_the_issuer_refuses_it`.
 //!
 //! # What is assumed
 //!
-//! Provisioning is a trusted step (L1859), here one event at the issuer and at the machine, or two
+//! Provisioning is a trusted step (L1862), here one event at the issuer and at the machine, or two
 //! where a run has the machine take it in later (`posted`); what is brought to a machine replaces
 //! what it has not taken in. A rotation period is long enough for a machine in reach: the floor
 //! rises to an epoch only when each of them that the issuer would renew holds a credential of it.
@@ -119,8 +119,8 @@
 //! one whose rotation waits for the same rise; and, as often as a run says, one that did not ask
 //! (`QUIET`). The wait of a key rotation outlives the connection of its first request. One forced
 //! rise is waited for at a time. A machine may renew from the moment that it learned of an order, a
-//! little before L1926 has it. A regular advance of the epoch waits for the floor to have
-//! risen to the newest one, as L1843 has it in time. A request that its machine has given up is
+//! little before L1929 has it. A regular advance of the epoch waits for the floor to have
+//! risen to the newest one, as L1846 has it in time. A request that its machine has given up is
 //! judged no more, unless the run has it held back. Storage keeps what it acknowledged. A second
 //! party's request is one step, of which it loses no answer. The issuer's own machine always holds
 //! a credential that stands.
@@ -133,26 +133,26 @@
 //!
 //! | Line | Test |
 //! |---|---|
-//! | L3216, an initiator's proof that names the responder's credential | `fault_an_initiator_that_names_the_responder` |
-//! | L3217, a sender that waits for a peer that does not read | none: nobody waits for bytes to be taken here. The port's `TesseraConnectionsTest` has it (`testAPeerThatDoesNotReadHoldsNobodyUp`) |
-//! | L3218, a first enrollment over a key certified before | `fault_a_first_enrollment_over_a_key_certified_before` |
-//! | L3219, a first enrollment decided by the provisioning number | `fault_a_first_enrollment_by_the_number` |
-//! | L3220, a machine provisioned again while a credential of it stands | `fault_provisioned_again_beside_a_credential` |
-//! | L3221, a new key pair stored without its order | `fault_a_key_pair_stored_without_its_order` |
-//! | L3222, a machine that refuses a higher epoch for an omitted revocation | `fault_a_machine_that_refuses_every_omission` |
-//! | L3223, a floor statement that drops a retired suite | `fault_a_retired_suite_dropped` |
-//! | L3224, a floor that rises only at the next advance | `fault_a_floor_that_rises_at_an_advance_alone` |
-//! | L3225, a rotation period counted from a regular advance alone | `fault_a_period_from_a_regular_advance_alone` |
+//! | L3222, an initiator's proof that names the responder's credential | `fault_an_initiator_that_names_the_responder` |
+//! | L3223, a sender that waits for a peer that does not read | none: nobody waits for bytes to be taken here. The port's `TesseraConnectionsTest` has it (`testAPeerThatDoesNotReadHoldsNobodyUp`) |
+//! | L3224, a first enrollment over a key certified before | `fault_a_first_enrollment_over_a_key_certified_before` |
+//! | L3225, a first enrollment decided by the provisioning number | `fault_a_first_enrollment_by_the_number` |
+//! | L3226, a machine provisioned again while a credential of it stands | `fault_provisioned_again_beside_a_credential` |
+//! | L3227, a new key pair stored without its order | `fault_a_key_pair_stored_without_its_order` |
+//! | L3228, a machine that refuses a higher epoch for an omitted revocation | `fault_a_machine_that_refuses_every_omission` |
+//! | L3229, a floor statement that drops a retired suite | `fault_a_retired_suite_dropped` |
+//! | L3230, a floor that rises only at the next advance | `fault_a_floor_that_rises_at_an_advance_alone` |
+//! | L3231, a rotation period counted from a regular advance alone | `fault_a_period_from_a_regular_advance_alone` |
 //!
 //! The rules that the eleventh and the twelfth draft added have no variant in that list. Here they
 //! have:
 //!
 //! | Rule | Test, and what it breaks |
 //! |---|---|
-//! | L1845, a forced rise waits an opening deadline at most | `fault_a_forced_rise_that_waits_without_end`: (17) |
-//! | L1926, a renewal tells nothing of the rotation | `fault_a_renewal_that_ends_a_rotation`: (7), (9b) |
-//! | L1863, a new secret says whether the record holds a certified key | `fault_a_new_secret_that_does_not_say`: (7), (9b) |
-//! | L1926, a machine renews while its rotation waits (a SHOULD) | `a_machine_that_does_not_renew_meanwhile_is_refused`: (13) |
+//! | L1848, a forced rise waits an opening deadline at most | `fault_a_forced_rise_that_waits_without_end`: (17) |
+//! | L1929, a renewal tells nothing of the rotation | `fault_a_renewal_that_ends_a_rotation`: (7), (9b) |
+//! | L1866, a new secret says whether the record holds a certified key | `fault_a_new_secret_that_does_not_say`: (7), (9b) |
+//! | L1929, a machine renews while its rotation waits (a SHOULD) | `a_machine_that_does_not_renew_meanwhile_is_refused`: (13) |
 //!
 //! # Open in the text
 //!
@@ -163,16 +163,16 @@
 //! # Not modelled, and why
 //!
 //! Signatures, codes, the order in which they are checked, and the answers' own proofs: abstract
-//! here (L2813), and §7.10's to test. The issuer's machine in an answer, and the machine that is
+//! here (L2817), and §7.10's to test. The issuer's machine in an answer, and the machine that is
 //! its own issuer. Roles, which are fixed, so that a change of roles between two issues is not
 //! seen. The bounds on pending connections, the pools, the deadlines but for that of a forced rise,
-//! the unsent bound and the rekey of a channel (§6.5.4 L1972, L1975–L1980): they decide no trust;
+//! the unsent bound and the rekey of a channel (§6.5.4 L1975, L1978–L1983): they decide no trust;
 //! that a rekey keeps no channel follows here from channels being bound to the credentials that
 //! opened them. Credential records, statements that a machine signs, and staged evidence (§6.5.5).
 //! The change of the suite itself (§6.5.6) beyond the retired suite that a statement carries. A
 //! second recovery lineage, its trust root and its provisioning (§6.4.3). An operator's requests as
 //! keyed requests with outcomes of their own (§6.3): each is one event. The mark cleared by an
-//! operator (L1909), and the notice that a deployment gives. Progress under a fairness assumption:
+//! operator (L1912), and the notice that a deployment gives. Progress under a fairness assumption:
 //! (7) and (16) are runs of the machines' own rules from each state, and not a claim about every
 //! fair behaviour.
 
@@ -355,7 +355,7 @@ impl fmt::Debug for Key {
     }
 }
 
-/// A machine credential. Its identity is its epoch, its machine and its key (§6.5.3 L1880; the
+/// A machine credential. Its identity is its epoch, its machine and its key (§6.5.3 L1883; the
 /// roles do not change in this model).
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
 struct Cred(u8);
@@ -465,7 +465,7 @@ impl fmt::Debug for Creds {
     }
 }
 
-/// A floor statement (§6.5.3 L1843; R9.3 `FLOOR`).
+/// A floor statement (§6.5.3 L1846; R9.3 `FLOOR`).
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 struct Floor {
     seq: u8,
@@ -582,7 +582,7 @@ enum Fault {
     },
 }
 
-/// How a machine renews while its rotation waits (L1926): whether it does is open in each state.
+/// How a machine renews while its rotation waits (L1929): whether it does is open in each state.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum Meanwhile {
     Never,
@@ -600,7 +600,7 @@ struct Config {
     /// The last sequence and the last epoch of a run: an event that would pass one is not taken.
     seqs: u8,
     epochs: u8,
-    /// The profile's bound on the revocations of a floor statement (L1845).
+    /// The profile's bound on the revocations of a floor statement (L1848).
     bound: u8,
     left: [u8; BUDGETS],
     /// The machines stay out of the issuer's reach: they meet statements, and ask for nothing.
@@ -614,14 +614,14 @@ struct Config {
     /// The second party may take a machine's secret before its first enrollment.
     window: bool,
     /// A machine may enroll while its floor and the issuer's accept its credential, because it
-    /// cannot open a channel to the issuer for another reason (L1865).
+    /// cannot open a channel to the issuer for another reason (L1868).
     may: bool,
     /// A rotation period may end before a machine that asks for a rotation, and does not renew
-    /// meanwhile, has its new secret (L1863).
+    /// meanwhile, has its new secret (L1866).
     late_secret: bool,
-    /// Whether a machine can renew over its old key while its rotation has no answer (L1926).
+    /// Whether a machine can renew over its old key while its rotation has no answer (L1929).
     beside: Meanwhile,
-    /// Each machine that gets no answer to its rotation does renew meanwhile, as it should (L1926),
+    /// Each machine that gets no answer to its rotation does renew meanwhile, as it should (L1929),
     /// within the deadline of a forced rise.
     steady: bool,
     /// What an operator brings to a machine, when it is provisioned again, reaches it later.
@@ -730,7 +730,7 @@ impl Config {
 
 // ----- the state ---------------------------------------------------------------------------------
 
-/// The enrollment record of a machine identity (L1861).
+/// The enrollment record of a machine identity (L1864).
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 struct Record {
     /// The provisioning number; 0 is an identity with no record.
@@ -760,7 +760,7 @@ impl Hash for Record {
     }
 }
 
-/// A rotation order (L1924).
+/// A rotation order (L1927).
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, Default)]
 struct Order {
     names: Option<u8>,
@@ -769,7 +769,7 @@ struct Order {
     used: Option<(Key, Key)>,
 }
 
-/// What waits for the floor to be forced up (L1845): the issuer first issues at the newest epoch to
+/// What waits for the floor to be forced up (L1848): the issuer first issues at the newest epoch to
 /// every machine in reach, for an opening deadline at most.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 enum Held {
@@ -779,7 +779,7 @@ enum Held {
     Rotation(u8),
 }
 
-/// What an operator brings to a machine, out of band (L1853, L1863).
+/// What an operator brings to a machine, out of band (L1856, L1866).
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 enum Given {
     Provisioning,
@@ -795,11 +795,11 @@ struct Issuer {
     /// The newest epoch: the one it issues at.
     epoch: u8,
     floor: Floor,
-    /// The epoch was advanced early for this floor (L1847).
+    /// The epoch was advanced early for this floor (L1850).
     early: bool,
     rec: [Record; MACHINES],
     orders: [Order; 2],
-    /// Every key that it has certified, for any record, as its digest (L1861, L1591).
+    /// Every key that it has certified, for any record, as its digest (L1864, L1594).
     certified: u32,
     issued: Creds,
 }
@@ -839,7 +839,7 @@ enum Conn {
 }
 
 /// A renewal that a machine asks for on a channel under its credential, while the request of its
-/// rotation has a connection of its own (L1926).
+/// rotation has a connection of its own (L1929).
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 struct Beside {
     under: Cred,
@@ -950,7 +950,7 @@ struct State {
     dropped: u32,
     excluded: [bool; MACHINES],
     /// The second party holds the identity: it enrolled first, or rotated first. Or it had the
-    /// machine's own key certified for another, so that this one may not enroll over it (L1877).
+    /// machine's own key certified for another, so that this one may not enroll over it (L1880).
     taken: [bool; MACHINES],
     to_mark: [bool; MACHINES],
     /// The transition made on each order, and the orders that are spent, by use or withdrawal.
@@ -975,7 +975,7 @@ enum Action {
     GiveUp(u8),
     HeldBack(u8),
     JudgeLate(u8),
-    /// A machine renews over its old key while its rotation has no answer (L1926).
+    /// A machine renews over its old key while its rotation has no answer (L1929).
     AskBeside(u8),
     JudgeBeside(u8),
     ReceiveBeside(u8),
@@ -987,11 +987,11 @@ enum Action {
     Advance,
     Rise(u8),
     Revoke(Cred),
-    /// The wait for a forced rise ends (L1845), each machine in reach having asked but this one.
+    /// The wait for a forced rise ends (L1848), each machine in reach having asked but this one.
     WaitEnds(Option<u8>),
     Disable(u8),
     Provision(u8),
-    /// A new secret (L1863): the record's number is raised. And what the machine is given, then or
+    /// A new secret (L1866): the record's number is raised. And what the machine is given, then or
     /// when it was provisioned again, reaches it.
     NewNumber(u8),
     SecretArrives(u8),
@@ -1025,11 +1025,11 @@ enum Action {
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum Verdict {
     Granted(Answer, How),
-    /// Refused for its key: the refusal that sets the mark (L1907).
+    /// Refused for its key: the refusal that sets the mark (L1910).
     Refused,
     /// The connection is closed, nothing is sent and nothing written.
     Silent,
-    /// The issuer issues at the newest epoch first (L1845), and has not reached every machine that
+    /// The issuer issues at the newest epoch first (L1848), and has not reached every machine that
     /// it waits for.
     Waits,
     /// Past the bounds of the run.
@@ -1318,7 +1318,7 @@ impl Trust {
     }
 
     /// Whether the issuer has certified the key before, for this machine or another, by the
-    /// digests that it keeps (L1861, L1877, L1929).
+    /// digests that it keeps (L1864, L1880, L1932).
     fn certified_before(&self, i: &Issuer, key: Key) -> bool {
         let kept = i.certified & key.bit() != 0;
         kept || matches!(self.cfg.fault, Fault::KeysForgotten { .. })
@@ -1326,7 +1326,7 @@ impl Trust {
                 || i.issued.over(key).iter().any(|c| !i.floor.refuses(c)))
     }
 
-    /// The record's certified key becomes this one, and the issuer keeps its digest (L1917).
+    /// The record's certified key becomes this one, and the issuer keeps its digest (L1920).
     fn certify(&self, i: &mut Issuer, m: usize, key: Key) {
         if !matches!(self.cfg.fault, Fault::KeysForgotten { .. }) {
             i.certified |= key.bit();
@@ -1335,7 +1335,7 @@ impl Trust {
     }
 
     /// Issues, at the newest epoch, a credential over the key, or gives the same one again
-    /// (L1880, L1931), and checks what no issue may do.
+    /// (L1883, L1934), and checks what no issue may do.
     fn issue(&self, s: &mut State, m: usize, key: Key) -> Cred {
         let c = Cred::new(s.issuer.epoch, m, key);
         if s.replaced & key.bit() != 0 {
@@ -1361,7 +1361,7 @@ impl Trust {
     }
 
     /// Signs the statement of the next sequence, and advances the epoch early where that lists
-    /// half of the bound (L1843, L1845, L1847). False where it would pass the bounds of the run.
+    /// half of the bound (L1846, L1848, L1850). False where it would pass the bounds of the run.
     fn sign(&self, s: &mut State, epoch: u8, add: Creds, retire: bool, probe: bool) -> bool {
         let old = s.issuer.floor;
         let mut revoked = old.revoked.and(add).at_or_above(epoch);
@@ -1411,7 +1411,7 @@ impl Trust {
 
     /// The machines in reach, but these, that hold a credential that stands and none of `epoch` or
     /// later, where the issuer would renew it. A rotation period gives each of them the time for it
-    /// (L1843), and a forced rise waits for them, for an opening deadline (L1845).
+    /// (L1846), and a forced rise waits for them, for an opening deadline (L1848).
     fn unreached<'a>(
         &'a self,
         s: &'a State,
@@ -1429,7 +1429,7 @@ impl Trust {
         })
     }
 
-    /// The machine asks for a key rotation with a secret that the issuer takes no more (L1863).
+    /// The machine asks for a key rotation with a secret that the issuer takes no more (L1866).
     fn waits_for_a_secret(s: &State, m: usize) -> bool {
         s.machines[m].next.is_some() && s.machines[m].number != s.issuer.rec[m].number
     }
@@ -1444,7 +1444,7 @@ impl Trust {
         verdict == Verdict::Waits
     }
 
-    /// Whether the issuer grants a renewal over the key of this credential (L1889, L1913, L1918).
+    /// Whether the issuer grants a renewal over the key of this credential (L1892, L1916, L1921).
     fn renews(&self, i: &Issuer, m: usize, under: Cred) -> bool {
         i.rec[m].enabled
             && !(self.cfg.is(Fault::MarkRefuses) && i.rec[m].contested)
@@ -1453,8 +1453,8 @@ impl Trust {
     }
 
     /// (13): each machine in reach whose credential stood and that the new floor refuses, but one
-    /// that a forced rise passes because it did not ask in time (L1845, L3084), and one whose new
-    /// secret took longer than a period (L1863).
+    /// that a forced rise passes because it did not ask in time (L1848, L3089), and one whose new
+    /// secret took longer than a period (L1866).
     fn check_rise(&self, s: &mut State, epoch: u8, but: [Option<usize>; 2], forced: bool) {
         for m in (0..self.cfg.machines).filter(|m| !but.contains(&Some(*m))) {
             let mach = &s.machines[m];
@@ -1490,7 +1490,7 @@ impl Trust {
     }
 
     /// The rise that a statement with these revocations needs: none, or the forced one to the
-    /// newest epoch (L1845). `None` where the issuer has first to issue at that epoch.
+    /// newest epoch (L1848). `None` where the issuer has first to issue at that epoch.
     fn rise_for(&self, s: &mut State, add: Creds, but: usize, probe: bool) -> Option<u8> {
         let floor = s.issuer.floor;
         if floor.revoked.and(add).len() <= u32::from(self.cfg.bound) {
@@ -1533,7 +1533,7 @@ impl Trust {
         (quiet.is_none_or(|m| silent >> m & 1 != 0)).then_some(silent)
     }
 
-    /// The operator's revocation of a credential, with the exclusion of its machine (L1889): signed
+    /// The operator's revocation of a credential, with the exclusion of its machine (L1892): signed
     /// (or, `false`, past the bounds of the run), or `None` where it waits for a forced rise.
     fn revoke(&self, s: &mut State, c: Cred) -> Option<bool> {
         let m = c.machine();
@@ -1555,7 +1555,7 @@ impl Trust {
     }
 
     /// The refusal of a request that names this key as the one the record should hold. It marks
-    /// the record, by one of the three causes of L1907.
+    /// the record, by one of the three causes of L1910.
     fn refuse(&self, s: &mut State, m: usize, by: By, key: Key) -> Verdict {
         s.to_mark[m] = true;
         if !self.cfg.is(Fault::NoMark) {
@@ -1572,8 +1572,8 @@ impl Trust {
         Verdict::Refused
     }
 
-    /// The issuer's judgement of a request that arrived on its own connection (L1872–L1878,
-    /// L1913, L1927–L1934; R9.5, R9.6). `code`: its code verifies under the secret of the number
+    /// The issuer's judgement of a request that arrived on its own connection (L1875–L1881,
+    /// L1916, L1930–L1937; R9.5, R9.6). `code`: its code verifies under the secret of the number
     /// that it names. Its signatures verify: only a holder of the private keys makes one. `probe`:
     /// a judgement asked for by a check, which waits for nothing and has no bounds.
     fn judge(
@@ -1703,7 +1703,7 @@ impl Trust {
         }
     }
 
-    /// The one transition of a key rotation (L1934).
+    /// The one transition of a key rotation (L1937).
     fn rotate(
         &self,
         s: &mut State,
@@ -1753,7 +1753,7 @@ impl Trust {
             return Verdict::Beyond;
         }
         if let Fault::TornTransition(part) = self.cfg.fault {
-            // What is on the disk when the issuer stops within the transition: L3133's four.
+            // What is on the disk when the issuer stops within the transition: L3138's four.
             let whole = s.issuer;
             let mut half = before;
             match part {
@@ -1911,7 +1911,7 @@ impl Trust {
         }
     }
 
-    /// A floor statement reaches a machine (L1843): installed whole, ignored, or (false) refused.
+    /// A floor statement reaches a machine (L1846): installed whole, ignored, or (false) refused.
     fn install(&self, s: &mut State, m: usize, new: Floor, probe: bool) -> bool {
         let cfg = &self.cfg;
         let mach = &mut s.machines[m];
@@ -1945,7 +1945,7 @@ impl Trust {
                 self.saw(W_LEFT_OUT);
             }
         }
-        // Whether or not this machine met the statement that retired it (L2030).
+        // Whether or not this machine met the statement that retired it (L2033).
         if !new.retired && s.signed.iter().any(|f| f.retired && f.seq < new.seq) {
             s.broke |= P3S;
         }
@@ -1961,7 +1961,7 @@ impl Trust {
             mach.torn = put != new;
         }
         mach.floor = Some(put);
-        // The channel of a renewal under way closes as any other does (L1973).
+        // The channel of a renewal under way closes as any other does (L1976).
         if mach.beside.is_some_and(|b| put.refuses(b.under)) {
             mach.beside = None;
         }
@@ -1973,7 +1973,7 @@ impl Trust {
     fn ask(&self, s: &mut State, m: usize, probe: bool) -> bool {
         let cfg = &self.cfg;
         if let Some((next, order)) = s.machines[m].next {
-            // A machine that asked for a rotation asks for it again, and does not enroll (L1867).
+            // A machine that asked for a rotation asks for it again, and does not enroll (L1870).
             let mach = s.machines[m];
             if cfg.is(Fault::RefusalAsProof) && mach.cred.is_some() && !Self::accepted(&mach) {
                 s.machines[m].conn = Conn::Asked(Request::Enroll {
@@ -2025,8 +2025,8 @@ impl Trust {
                 }
                 return true;
             }
-            // The issuer refuses it and sends nothing (L1968): the machine keeps its old floor,
-            // and learns from the enrollment that its credential has fallen (L1865).
+            // The issuer refuses it and sends nothing (L1971): the machine keeps its old floor,
+            // and learns from the enrollment that its credential has fallen (L1868).
             if cfg.is(Fault::WaitsWhereRefused) {
                 return false;
             }
@@ -2049,7 +2049,7 @@ impl Trust {
     }
 
     /// The issuer's answer reaches the machine: the floor, then the credential, and after a
-    /// rotation the end of one of the two key pairs (L1870, L1935; R9.5, R9.6).
+    /// rotation the end of one of the two key pairs (L1873, L1938; R9.5, R9.6).
     fn receive(&self, s: &mut State, m: usize, answer: Answer, probe: bool) {
         s.machines[m].conn = Conn::None;
         if !self.install(s, m, answer.floor, probe) {
@@ -2077,7 +2077,7 @@ impl Trust {
     }
 
     /// The machine opens a channel to the issuer under its credential, and asks for a renewal over
-    /// its old key on it, while its rotation has no answer (L1926). A refusal of the opening tells
+    /// its old key on it, while its rotation has no answer (L1929). A refusal of the opening tells
     /// it nothing.
     fn ask_beside(&self, s: &mut State, m: usize) -> bool {
         let Some(under) = s.machines[m].cred else {
@@ -2117,7 +2117,7 @@ impl Trust {
         };
     }
 
-    /// The answer to it: the machine keeps both key pairs and the order (L1926).
+    /// The answer to it: the machine keeps both key pairs and the order (L1929).
     fn receive_beside(&self, s: &mut State, m: usize) {
         let answer = s.machines[m].beside.take().and_then(|b| b.answer);
         let floor = answer.and_then(|(_, seq)| s.signed.iter().find(|f| f.seq == seq).copied());
@@ -2158,7 +2158,7 @@ impl Trust {
 
     /// What an operator brings reaches the machine. With a provisioning, and with a new secret for
     /// a record that holds no certified key, it discards any key pair that it holds, and its next
-    /// enrollment is its first (L1859, L1863).
+    /// enrollment is its first (L1862, L1866).
     fn take_in(&self, s: &mut State, m: usize) -> bool {
         let Some(given) = s.given[m].take() else {
             return false;
@@ -2195,7 +2195,7 @@ impl Trust {
     // ----- channels ------------------------------------------------------------------------------
 
     /// After an installation, the machine checks both credentials of each channel that it has
-    /// open, and closes those of which its floor refuses either (L1973).
+    /// open, and closes those of which its floor refuses either (L1976).
     fn end_channels(&self, s: &mut State, m: usize, probe: bool) {
         let mach = s.machines[m];
         let Some(floor) = mach.floor else {
@@ -2228,7 +2228,7 @@ impl Trust {
         }
     }
 
-    /// The end `side` of a channel judges the other's opening message (L1968; R9.4): the floor
+    /// The end `side` of a channel judges the other's opening message (L1971; R9.4): the floor
     /// that came with it first, and then the credential, under the floor it then holds.
     fn judge_opening(&self, s: &mut State, at: usize, side: usize, floor: Floor) -> bool {
         let ch = s.channels[at].expect("a channel");
@@ -2357,7 +2357,7 @@ impl Trust {
     }
 
     /// (16): whether each machine can open a channel to each other whose credential, like its own,
-    /// the newer of their two floors accepts: at once, whatever it knows of the other (L1968).
+    /// the newer of their two floors accepts: at once, whatever it knows of the other (L1971).
     fn all_open(&self, s: &State) -> bool {
         let pairs =
             (0..self.cfg.machines).flat_map(|a| (0..self.cfg.machines).map(move |b| (a, b)));
@@ -2394,7 +2394,7 @@ impl Trust {
             .is_none_or(|f| ch.creds.iter().any(|c| c.is_some_and(|c| f.refuses(c))))
     }
 
-    /// (11), of L3133: a revocation without the new key, a new key without the revocation, a
+    /// (11), of L3138: a revocation without the new key, a new key without the revocation, a
     /// credential over the new key with the order unused, or an order used with no new key.
     fn torn_transition(&self, i: &Issuer, dropped: u32) -> bool {
         let used = i.orders.iter().filter_map(|o| Some((o.names?, o.used?)));
@@ -2747,8 +2747,8 @@ impl Trust {
     }
 
     /// Provisioned again after an exclusion, once no credential of the machine stands: a higher
-    /// number, a new secret, and the machine discards its key pairs (L1859, L1889). Its orders stay
-    /// (L1924).
+    /// number, a new secret, and the machine discards its key pairs (L1862, L1892). Its orders stay
+    /// (L1927).
     fn provision(&self, s: &mut State, m: usize) -> bool {
         let beside = matches!(
             self.cfg.fault,
@@ -3119,7 +3119,7 @@ impl Model for Trust {
             }
         }
         // A rotation period after the last advance the floor has risen to the newest epoch, before
-        // the next one (L1843).
+        // the next one (L1846).
         let risen = i.epoch == i.floor.epoch || cfg.is(Fault::AdvanceBeforeTheRise);
         if i.epoch < cfg.epochs && risen {
             out.push(Action::Advance);
@@ -3457,7 +3457,7 @@ fn fails(name: &str, cfg: &Config, bits: u32) {
 
 /// One machine and its issuer: the first enrollment, renewals, lapses, and an enrollment beside a
 /// credential that stands. Each request and each answer may be lost, each request replayed, and
-/// the issuer and the machine may crash between any two steps (§7.10 L3076–L3080, L3093, L3109).
+/// the issuer and the machine may crash between any two steps (§7.10 L3081–L3085, L3098, L3114).
 #[test]
 fn enrollment_and_renewal() {
     let mut cfg = Config::new(1, false)
@@ -3483,7 +3483,7 @@ fn enrollment_and_renewal() {
 
 /// Two orders for one machine, one of which may be withdrawn, with every request and answer lost
 /// at any time, the floor risen past the old credential before the machine asks again, and any
-/// statement met from a peer first (§7.10 L3117–L3121, L3125, L3127–L3132).
+/// statement met from a peer first (§7.10 L3122–L3126, L3130, L3132–L3137).
 #[test]
 fn key_rotation() {
     let cfg = Config::new(1, true)
@@ -3522,7 +3522,7 @@ fn key_rotation_of_two_machines() {
     );
 }
 
-/// L1893, §7.10 L3091, L3097–L3099, L3124: a copy of the secret, taken after the first enrollment,
+/// L1896, §7.10 L3096, L3102–L3104, L3129: a copy of the secret, taken after the first enrollment,
 /// is refused beside a credential that stands and at a lapse, over any key and before and after a
 /// rotation; an old secret is refused once the machine is provisioned again.
 #[test]
@@ -3541,7 +3541,7 @@ fn a_secret_taken_after_the_first_enrollment() {
     );
 }
 
-/// L1894, §7.10 L3100–L3105: taken before the first enrollment, it may yield the identity, which
+/// L1897, §7.10 L3105–L3110: taken before the first enrollment, it may yield the identity, which
 /// the text states as its residual risk. The machine is then refused, with the mark, and comes
 /// back once it is excluded with every credential revoked, and provisioned again.
 #[test]
@@ -3559,7 +3559,7 @@ fn a_secret_taken_before_the_first_enrollment() {
     );
 }
 
-/// L1952, §7.10 L3134–L3138: a copy of the private key alone renews while its credential stands,
+/// L1955, §7.10 L3139–L3143: a copy of the private key alone renews while its credential stands,
 /// and takes no enrollment and no rotation; after the rotation it renews nothing.
 #[test]
 fn a_key_taken_without_the_secret() {
@@ -3577,7 +3577,7 @@ fn a_key_taken_without_the_secret() {
     );
 }
 
-/// L1903, L1953, §7.10 L3139–L3144: a holder of both may rotate first, outside the fault model;
+/// L1906, L1956, §7.10 L3144–L3149: a holder of both may rotate first, outside the fault model;
 /// whichever asks second is refused, and marks the record.
 #[test]
 fn a_key_and_its_secret_together() {
@@ -3595,7 +3595,7 @@ fn a_key_and_its_secret_together() {
     );
 }
 
-/// L1887, L1954, §7.10 L3106–L3108.
+/// L1890, L1957, §7.10 L3111–L3113.
 #[test]
 fn a_lost_key_pair() {
     let cfg = Config::new(1, true)
@@ -3608,7 +3608,7 @@ fn a_lost_key_pair() {
     holds("a lost key pair", &cfg, W_LOST_PAIR | W_AGAIN);
 }
 
-/// L1851, L1889, §7.10 L3089, L3095: a departure in good order and an exclusion by revocation, and
+/// L1854, L1892, §7.10 L3094, L3100: a departure in good order and an exclusion by revocation, and
 /// the machine provisioned again once none of its credentials stands.
 #[test]
 fn exclusion_and_departure() {
@@ -3627,7 +3627,7 @@ fn exclusion_and_departure() {
     );
 }
 
-/// L1843, §7.10 L3163–L3166: three machines meet the statements of two revocations and two rises
+/// L1846, §7.10 L3168–L3171: three machines meet the statements of two revocations and two rises
 /// in every order, each of them again and again, and restart between any two.
 #[test]
 fn floors_in_any_order() {
@@ -3639,7 +3639,7 @@ fn floors_in_any_order() {
     holds("floors in any order", &cfg, 0);
 }
 
-/// L1845–L1849, L1946, §7.10 L3081–L3090: revocations and a key rotation that pass a bound of 1
+/// L1848–L1852, L1949, §7.10 L3086–L3095: revocations and a key rotation that pass a bound of 1
 /// and of 2, with one machine out of the issuer's reach.
 #[test]
 fn the_bound_and_the_forced_rise() {
@@ -3659,7 +3659,7 @@ fn the_bound_and_the_forced_rise() {
     }
 }
 
-/// L1956, L1968, L1973, §7.10 L3113, L3119, L3175: a channel between two machines through a
+/// L1959, L1971, L1976, §7.10 L3118, L3124, L3180: a channel between two machines through a
 /// revocation, a rotation, a renewal and a rise, with a record in flight each way.
 #[test]
 fn channels_between_two_machines() {
@@ -3680,7 +3680,7 @@ fn channels_between_two_machines() {
     );
 }
 
-/// L1942, L1956, §7.10 L3134–L3136: a holder of a copied key opens a channel to a peer whose floor
+/// L1945, L1959, §7.10 L3139–L3141: a holder of a copied key opens a channel to a peer whose floor
 /// is old; the peer closes it when the machine's own opening brings the newer floor.
 #[test]
 fn a_channel_of_a_holder_of_the_key() {
@@ -3762,7 +3762,7 @@ fn every_event_with_a_second_party() {
 
 // ----- the rules that the tenth draft added ------------------------------------------------------
 
-/// L1907, the third cause of the mark: the network holds a request of an honest machine back past
+/// L1910, the third cause of the mark: the network holds a request of an honest machine back past
 /// the end of its connection at the machine, and it reaches the issuer once a rotation has
 /// replaced its key. (9b) holds with that cause set apart: no other request of an honest machine
 /// marks a record.
@@ -3784,7 +3784,7 @@ fn a_late_request_sets_the_mark() {
     );
 }
 
-/// L1877, L1917, L1929, §7.10 L3109: no key is certified twice, for the same machine or another,
+/// L1880, L1920, L1932, §7.10 L3114: no key is certified twice, for the same machine or another,
 /// by a first enrollment or by a rotation, whoever holds it. The price: a party that has the
 /// private key of a machine that has not enrolled yet, and the secret of another, has that key
 /// certified there, and the machine is refused. That takes a disclosed private key (§6.5.1).
@@ -3824,7 +3824,7 @@ fn a_key_is_certified_once() {
     holds("a rotation to a key certified before", &rotated, W_AGAIN);
 }
 
-/// L1590, L1843, L1847: three credentials of a machine stand where an early advance is made with
+/// L1593, L1846, L1850: three credentials of a machine stand where an early advance is made with
 /// the newest epoch ahead of the floor already, and never a fourth.
 #[test]
 fn three_credentials_stand_at_most() {
@@ -3835,7 +3835,7 @@ fn three_credentials_stand_at_most() {
         .with(REVOKE, 2)
         .with(ORDER, 1);
     holds("credentials that stand", &cfg, W_EARLY | W_THREE);
-    // A key rotation then lists the three of them (L1946).
+    // A key rotation then lists the three of them (L1949).
     let cfg = Config::new(2, true)
         .swift()
         .bound(6)
@@ -3848,7 +3848,7 @@ fn three_credentials_stand_at_most() {
     );
 }
 
-/// L1843, L2030, §7.10 L3167: a statement carries on each revocation at or above its epoch and
+/// L1846, L2033, §7.10 L3172: a statement carries on each revocation at or above its epoch and
 /// each retired suite. One that raises the epoch lists the revocations below it no more, and is
 /// installed. Two machines hold the same floors, whatever they met and in whatever order.
 #[test]
@@ -3871,7 +3871,7 @@ fn carrying() -> Config {
         .meeting()
 }
 
-/// L1863, §7.10 L3111: the master secret is lost, and not disclosed. An enabled record gets a
+/// L1866, §7.10 L3116: the master secret is lost, and not disclosed. An enabled record gets a
 /// higher number and nothing else of it changes; the machine is given the new secret some time
 /// after. Where the record holds a certified key, it keeps its key pair and a rotation under way:
 /// no first enrollment follows. Where it holds none, it makes a new pair for that enrollment. Every
@@ -3957,7 +3957,7 @@ fn a_new_secret_and_an_exclusion() {
 }
 
 /// A request held back past the end of its connection: under the old number it is refused without
-/// the mark, and under the new one it marks by the third cause of L1907 alone.
+/// the mark, and under the new one it marks by the third cause of L1910 alone.
 #[test]
 fn a_new_secret_and_a_late_request() {
     let cfg = new_secret(1, false)
@@ -4028,7 +4028,7 @@ fn a_new_secret_and_a_forced_rise() {
     );
 }
 
-/// L1863, "Past that": a machine that asks for a rotation is not answered before it has its new
+/// L1866, "Past that": a machine that asks for a rotation is not answered before it has its new
 /// secret. Where it renews meanwhile it stays in service. Where it does not, and a rotation period
 /// ends in between, the rise refuses it, and (13) sets it apart; it then rotates and comes back by
 /// itself, by (7).
@@ -4049,7 +4049,7 @@ fn a_new_secret_later_than_a_period() {
 
 // ----- the rules that the eleventh draft added ---------------------------------------------------
 
-/// L1845, L1863, §7.10 L3083, L3084: a forced rise waits for a machine in reach that does not ask,
+/// L1848, L1866, §7.10 L3088, L3089: a forced rise waits for a machine in reach that does not ask,
 /// and the revocation with it, for an opening deadline and no longer. One such machine has no new
 /// secret for its rotation yet, and does not renew meanwhile; it comes back by its rotation, once
 /// it has the secret (7). Another is silent; it enrolls again by itself. One without its new secret
@@ -4088,7 +4088,7 @@ fn waiting() -> Config {
         .meanwhile()
 }
 
-/// L1926: a machine renews over its old key while its rotation has no answer, or does not, with the
+/// L1929: a machine renews over its old key while its rotation has no answer, or does not, with the
 /// request and the answer of each lost, held back and overtaken by the other's. A rotation that is
 /// made later revokes what was renewed with the rest, and the machine asks for it again.
 #[test]
@@ -4131,7 +4131,7 @@ fn a_renewal_beside_every_event_of_a_rotation() {
     );
 }
 
-/// L1863, §7.10 L3111: excluded and provisioned again, a machine is given a new secret before it
+/// L1866, §7.10 L3116: excluded and provisioned again, a machine is given a new secret before it
 /// took that provisioning in. It learns with the secret that its record holds no certified key,
 /// discards its old pair and enrolls over a new one. The window that the provisioning opened stays
 /// open, for a second party with the new secret too.
@@ -4152,7 +4152,7 @@ fn a_new_secret_for_a_record_without_a_certified_key() {
     );
 }
 
-/// L1924: an order that no rotation used stays through an exclusion and a provisioning again, and
+/// L1927: an order that no rotation used stays through an exclusion and a provisioning again, and
 /// the machine rotates the key of its new first enrollment once more.
 #[test]
 fn an_order_outlives_a_provisioning() {
@@ -4182,7 +4182,7 @@ fn two_rotations() -> Config {
     ])
 }
 
-/// L1926, §7.10 L3085: two machines ask for a key rotation while the list is full, and each
+/// L1929, §7.10 L3090: two machines ask for a key rotation while the list is full, and each
 /// rotation needs the rise. Each machine renews over its old key while its rotation waits, both
 /// rotations are made, and no rise refuses either.
 #[test]
@@ -4196,7 +4196,7 @@ fn two_rotations_while_the_list_is_full() {
     );
 }
 
-/// The same without that renewal, which the SHOULD of L1926 allows. Each rise waits for the other
+/// The same without that renewal, which the SHOULD of L1929 allows. Each rise waits for the other
 /// machine's credential at the newest epoch, and at the deadline one machine is refused though it
 /// asked in time: (13). Nothing else breaks, and both rotations are made.
 #[test]
@@ -4211,7 +4211,7 @@ fn a_machine_that_does_not_renew_meanwhile_is_refused() {
 
 // ----- the epochs in time ------------------------------------------------------------------------
 
-/// The rules of L1843 for when the floor rises and the epoch advances, and what each is for.
+/// The rules of L1846 for when the floor rises and the epoch advances, and what each is for.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 struct Pace {
     /// The rotation period runs from the last advance, early or not; else from the last regular
@@ -4253,7 +4253,7 @@ struct Standing {
 }
 
 impl Standing {
-    /// Whether the issuer may raise the floor past the lowest epoch (L1843).
+    /// Whether the issuer may raise the floor past the lowest epoch (L1846).
     fn due(&self, period: u8) -> bool {
         self.ages.get(1).is_some_and(|age| *age >= period)
     }
@@ -4268,13 +4268,13 @@ impl Standing {
 enum Tick {
     /// A unit of time passes.
     Unit,
-    /// The regular advance, at the rotation period (L1843).
+    /// The regular advance, at the rotation period (L1846).
     Regular,
-    /// Revocations bring the list to half of its bound (L1847).
+    /// Revocations bring the list to half of its bound (L1850).
     Early,
-    /// The floor rises by one epoch, a period after the next one began (L1843).
+    /// The floor rises by one epoch, a period after the next one began (L1846).
     Rise,
-    /// A forced rise, to the newest epoch (L1845).
+    /// A forced rise, to the newest epoch (L1848).
     Forced,
 }
 
@@ -4423,7 +4423,7 @@ fn paced(name: &str, pace: Pace, period: u8) -> (bool, bool) {
     (most > 3, past)
 }
 
-/// L1843, L1590, §7.10 L3168 and Appendix A's 60 days: with the period counted from the last
+/// L1846, L1593, §7.10 L3173 and Appendix A's 60 days: with the period counted from the last
 /// advance, early or not, and the floor raised once that is due and before the next advance, at
 /// most three epochs stand and no credential serves past two rotation periods. Both bounds are
 /// reached.
@@ -4433,7 +4433,7 @@ fn three_epochs_and_two_periods() {
         from_any: true,
         rise: RiseWhen::Due,
     };
-    assert_eq!(breaks_at("the rules of L1843", pace), (false, false));
+    assert_eq!(breaks_at("the rules of L1846", pace), (false, false));
 }
 
 // ----- the faults --------------------------------------------------------------------------------
@@ -4442,7 +4442,7 @@ fn one() -> Config {
     Config::new(1, true)
 }
 
-/// L1880, L1934, §6.4.1 L1574: the issuer answers before it stores, and crashes between the two.
+/// L1883, L1937, §6.4.1 L1577: the issuer answers before it stores, and crashes between the two.
 /// It forgets a credential that it gave out, and certifies a second key.
 #[test]
 fn fault_an_answer_before_it_is_durable() {
@@ -4453,7 +4453,7 @@ fn fault_an_answer_before_it_is_durable() {
     fails("an answer before it is durable", &cfg, P1 | P4 | P6 | P9A);
 }
 
-/// §7.10 L3133: a transition stored in two parts, each of the four halves that the case names.
+/// §7.10 L3138: a transition stored in two parts, each of the four halves that the case names.
 #[test]
 fn fault_a_torn_transition() {
     for (part, what) in [
@@ -4473,7 +4473,7 @@ fn fault_a_torn_transition() {
     }
 }
 
-/// L1843: a floor compared by its epoch first. A second statement of one epoch is ignored, or an
+/// L1846: a floor compared by its epoch first. A second statement of one epoch is ignored, or an
 /// older one replaces it.
 #[test]
 fn fault_a_floor_compared_by_its_epoch_first() {
@@ -4492,7 +4492,7 @@ fn fault_a_floor_compared_by_its_epoch_first() {
     }
 }
 
-/// L1843, §7.10 L3176: a crash between the sequence and the revocations.
+/// L1846, §7.10 L3181: a crash between the sequence and the revocations.
 #[test]
 fn fault_a_floor_installed_in_two_steps() {
     let cfg = Config::new(2, true)
@@ -4505,14 +4505,14 @@ fn fault_a_floor_installed_in_two_steps() {
     fails("a floor in two steps", &cfg, P3C);
 }
 
-/// L1918, §7.10 L3109.
+/// L1921, §7.10 L3114.
 #[test]
 fn fault_a_renewal_over_another_key() {
     let cfg = one().with(OTHER, 1).faulty(Fault::RenewalOverAnotherKey);
     fails("a renewal over another key", &cfg, P1);
 }
 
-/// L1884, L1913, §7.10 L3079: a renewal under a credential that has fallen below the floor.
+/// L1887, L1916, §7.10 L3084: a renewal under a credential that has fallen below the floor.
 #[test]
 fn fault_a_renewal_under_a_refused_credential() {
     let cfg = one()
@@ -4522,9 +4522,9 @@ fn fault_a_renewal_under_a_refused_credential() {
     fails("a renewal under a refused credential", &cfg, P14);
 }
 
-/// L1878, §7.10 L3199: with the rule of the certified key alone, a machine provisioned again beside
+/// L1881, §7.10 L3204: with the rule of the certified key alone, a machine provisioned again beside
 /// its old credential is one identity with two keys. Where the issuer provisions it only once none
-/// stands (L1889), the rule of one holder follows from the other rules, and its absence shows in
+/// stands (L1892), the rule of one holder follows from the other rules, and its absence shows in
 /// no state: it guards a record that breaks one of them.
 #[test]
 fn fault_an_enrollment_without_the_rule_of_one_holder() {
@@ -4537,10 +4537,10 @@ fn fault_an_enrollment_without_the_rule_of_one_holder() {
             .faulty(Fault::SkipOneHolder { beside })
     };
     fails("no rule of one holder", &cfg(true), P1);
-    holds("no rule of one holder but L1889's", &cfg(false), W_AGAIN);
+    holds("no rule of one holder but L1892's", &cfg(false), W_AGAIN);
 }
 
-/// L1889, §7.10 L3089, L3220: a machine provisioned again while a credential of it stands, its
+/// L1892, §7.10 L3094, L3226: a machine provisioned again while a credential of it stands, its
 /// record disabled or one credential revoked of two. Its first enrollment is refused, and the
 /// record of an honest machine is marked.
 #[test]
@@ -4560,7 +4560,7 @@ fn fault_provisioned_again_beside_a_credential() {
     }
 }
 
-/// L1877, §7.10 L3097: with the rule of one holder alone, a secret takes the identity at a lapse.
+/// L1880, §7.10 L3102: with the rule of one holder alone, a secret takes the identity at a lapse.
 #[test]
 fn fault_an_enrollment_without_the_rule_of_the_certified_key() {
     let cfg = one()
@@ -4570,14 +4570,14 @@ fn fault_an_enrollment_without_the_rule_of_the_certified_key() {
     fails("no rule of the certified key", &cfg, P6);
 }
 
-/// L1934: a credential of the epoch before stays, over the replaced key.
+/// L1937: a credential of the epoch before stays, over the replaced key.
 #[test]
 fn fault_a_rotation_that_revokes_the_current_epoch_only() {
     let cfg = one().with(ORDER, 1).faulty(Fault::RevokeCurrentOnly);
     fails("only the current epoch revoked", &cfg, P1 | P11);
 }
 
-/// L1924, L1929, §7.10 L3125: an order that a rotation has used rotates again; one that was
+/// L1927, L1932, §7.10 L3130: an order that a rotation has used rotates again; one that was
 /// withdrawn, or that names another machine, rotates.
 #[test]
 fn fault_an_order_that_does_not_serve() {
@@ -4598,7 +4598,7 @@ fn fault_an_order_that_does_not_serve() {
     fails("an order of another machine", &cfg, P5);
 }
 
-/// L1928: a repeated rotation is refused and not answered, because its old key is certified no
+/// L1931: a repeated rotation is refused and not answered, because its old key is certified no
 /// more; or because the issuer drops a used order when the floor passes its rotation.
 #[test]
 fn fault_a_repeated_rotation_refused() {
@@ -4619,7 +4619,7 @@ fn keyed(machines: usize, enrolled: bool) -> Config {
         .with(SECRET, 1)
 }
 
-/// L1877, §7.10 L3109, L3218: a first enrollment over a key that the issuer has certified before. A
+/// L1880, §7.10 L3114, L3224: a first enrollment over a key that the issuer has certified before. A
 /// replaced key is certified for another machine, and an excluded machine's old key again under
 /// its new number.
 #[test]
@@ -4636,7 +4636,7 @@ fn fault_a_first_enrollment_over_a_key_certified_before() {
     fails("an excluded machine's old key certified again", &cfg, P2B);
 }
 
-/// L1929, §7.10 L3210: a rotation to a key that was certified before: the replaced one.
+/// L1932, §7.10 L3215: a rotation to a key that was certified before: the replaced one.
 #[test]
 fn fault_a_rotation_to_a_key_certified_before() {
     let cfg = one()
@@ -4649,7 +4649,7 @@ fn fault_a_rotation_to_a_key_certified_before() {
     fails("a rotation to a replaced key", &cfg, P2);
 }
 
-/// L1861, L1591: an issuer that keeps no digest once a key's credentials have fallen, and one that
+/// L1864, L1594: an issuer that keeps no digest once a key's credentials have fallen, and one that
 /// keeps those of the replaced keys alone, which are not every key that it certified.
 #[test]
 fn fault_certified_keys_forgotten() {
@@ -4663,7 +4663,7 @@ fn fault_certified_keys_forgotten() {
     fails("the replaced keys' digests alone", &cfg, P2B);
 }
 
-/// L1926, L1936, §7.10 L3126: a machine that draws a third key for the repeat of a request whose
+/// L1929, L1939, §7.10 L3131: a machine that draws a third key for the repeat of a request whose
 /// answer was lost.
 #[test]
 fn fault_a_third_key_for_a_repeat() {
@@ -4671,14 +4671,14 @@ fn fault_a_third_key_for_a_repeat() {
     fails("a third key for a repeat", &cfg, P7 | P9B);
 }
 
-/// L1935: a machine that destroys its old key before the answer cannot sign the repeat.
+/// L1938: a machine that destroys its old key before the answer cannot sign the repeat.
 #[test]
 fn fault_the_old_key_destroyed_before_the_answer() {
     let cfg = one().with(ORDER, 1).faulty(Fault::OldKeyDestroyed);
     fails("the old key destroyed", &cfg, P7);
 }
 
-/// L1867: a first key pair that is not durable before the machine asks.
+/// L1870: a first key pair that is not durable before the machine asks.
 #[test]
 fn fault_a_first_key_not_stored() {
     let cfg = Config::new(1, false)
@@ -4687,7 +4687,7 @@ fn fault_a_first_key_not_stored() {
     fails("a first key not stored", &cfg, P7 | P9B);
 }
 
-/// L1926, L1936, §7.10 L3221: a key rotation whose new key pair is stored without its order. After
+/// L1929, L1939, §7.10 L3227: a key rotation whose new key pair is stored without its order. After
 /// a crash between the request and the answer the machine holds both key pairs and cannot ask
 /// again. Where its rotation committed, all that it may ask for is over its old key: it is locked
 /// out, and marks its record.
@@ -4700,7 +4700,7 @@ fn fault_a_key_pair_stored_without_its_order() {
     fails("a key pair stored without its order", &cfg, P7 | P9B);
 }
 
-/// L1926: a machine that takes the answer of a renewal for that of its rotation, and drops the new
+/// L1929: a machine that takes the answer of a renewal for that of its rotation, and drops the new
 /// key pair and the order. Where the rotation is made, it is locked out, and marks its record.
 #[test]
 fn fault_a_renewal_that_ends_a_rotation() {
@@ -4709,7 +4709,7 @@ fn fault_a_renewal_that_ends_a_rotation() {
     fails("a renewal that ends a rotation", &cfg, P7 | P9B);
 }
 
-/// L1865, §7.10 L3079: a machine with an old floor, by which its credential stands, whose opening
+/// L1868, §7.10 L3084: a machine with an old floor, by which its credential stands, whose opening
 /// the issuer refuses. A refusal sends nothing, so one that waits for a newer floor is locked out.
 #[test]
 fn fault_a_machine_that_waits_where_the_issuer_refuses_it() {
@@ -4717,7 +4717,7 @@ fn fault_a_machine_that_waits_where_the_issuer_refuses_it() {
     fails("a machine that waits where it is refused", &cfg, P7);
 }
 
-/// L1936, §7.10 L3132: a machine that takes the refusal of its old credential as proof that its
+/// L1939, §7.10 L3137: a machine that takes the refusal of its old credential as proof that its
 /// rotation was made.
 #[test]
 fn fault_a_refusal_taken_as_proof() {
@@ -4729,7 +4729,7 @@ fn fault_a_refusal_taken_as_proof() {
     fails("a refusal taken as proof", &cfg, P7 | P9B);
 }
 
-/// L1859: provisioned again, a machine discards the key pair of a rotation under way too.
+/// L1862: provisioned again, a machine discards the key pair of a rotation under way too.
 #[test]
 fn fault_a_rotation_kept_over_a_provisioning() {
     let cfg = one()
@@ -4740,14 +4740,14 @@ fn fault_a_rotation_kept_over_a_provisioning() {
     fails("a rotation kept over a provisioning", &cfg, P7 | P9B);
 }
 
-/// L1889, §7.10 L3095.
+/// L1892, §7.10 L3100.
 #[test]
 fn fault_an_exclusion_that_leaves_the_record_enabled() {
     let cfg = one().with(REVOKE, 1).faulty(Fault::ExclusionLeavesEnabled);
     fails("an exclusion that leaves the record enabled", &cfg, P10);
 }
 
-/// L1843, §7.10 L3167, L3222: a machine that refuses a statement of a higher epoch because it lists
+/// L1846, §7.10 L3172, L3228: a machine that refuses a statement of a higher epoch because it lists
 /// a revocation of an earlier one no more. A correct issuer's rise locks it out.
 #[test]
 fn fault_a_machine_that_refuses_every_omission() {
@@ -4755,7 +4755,7 @@ fn fault_a_machine_that_refuses_every_omission() {
     holds_but("every omission refused", &cfg, P3C | P7, 0);
 }
 
-/// L1843, §7.10 L3167: an issuer that withdraws a revocation. Where the epoch stands a machine
+/// L1846, §7.10 L3172: an issuer that withdraws a revocation. Where the epoch stands a machine
 /// refuses the statement, and one that does not judge takes the revoked credential back. Where the
 /// epoch rises no machine can tell: a withdrawal of that step is taken in, and so is an earlier one
 /// that was refused. The duty is the issuer's alone.
@@ -4778,7 +4778,7 @@ fn fault_a_revocation_withdrawn() {
     }
 }
 
-/// L1843, L2030, §7.10 L3167, L3223: a floor statement that drops a retired suite. A machine that
+/// L1846, L2033, §7.10 L3172, L3229: a floor statement that drops a retired suite. A machine that
 /// met the statement which retired it refuses this one, and stays behind; one that did not meet it
 /// accepts the suite again, as every machine does that does not judge.
 #[test]
@@ -4794,14 +4794,14 @@ fn fault_a_retired_suite_dropped() {
     }
 }
 
-/// L1843: a regular advance before the floor has risen, in the machines' own model.
+/// L1846: a regular advance before the floor has risen, in the machines' own model.
 #[test]
 fn fault_an_advance_before_the_rise() {
     let cfg = one().epochs(4).faulty(Fault::AdvanceBeforeTheRise);
     fails("an advance before the rise", &cfg, P15);
 }
 
-/// §7.10 L3224: a floor that rises only when the issuer next advances the epoch. After an early
+/// §7.10 L3230: a floor that rises only when the issuer next advances the epoch. After an early
 /// advance a credential serves past two rotation periods; three epochs stay the most.
 #[test]
 fn fault_a_floor_that_rises_at_an_advance_alone() {
@@ -4813,7 +4813,7 @@ fn fault_a_floor_that_rises_at_an_advance_alone() {
     assert_eq!(broken, (false, true));
 }
 
-/// §7.10 L3225: a rotation period counted from a regular advance alone. After an early advance more
+/// §7.10 L3231: a rotation period counted from a regular advance alone. After an early advance more
 /// than three epochs stand, two more than the units of time in a period, so that nothing bounds
 /// them but how soon one early advance may follow another; no credential serves past two periods.
 #[test]
@@ -4826,7 +4826,7 @@ fn fault_a_period_from_a_regular_advance_alone() {
     assert_eq!(broken, (true, false));
 }
 
-/// L1843's third rule, that a due rise goes before the next advance, is needed for the count too.
+/// L1846's third rule, that a due rise goes before the next advance, is needed for the count too.
 #[test]
 fn fault_a_due_rise_after_an_advance() {
     let pace = Pace {
@@ -4837,7 +4837,7 @@ fn fault_a_due_rise_after_an_advance() {
     assert_eq!(broken, (true, false));
 }
 
-/// L1843: the floor raised before a rotation period has passed.
+/// L1846: the floor raised before a rotation period has passed.
 #[test]
 fn fault_a_rise_before_a_period() {
     fails(
@@ -4847,7 +4847,7 @@ fn fault_a_rise_before_a_period() {
     );
 }
 
-/// L1845, §7.10 L3083, L3090: a forced rise, by a revocation and by a key rotation, without the
+/// L1848, §7.10 L3088, L3095: a forced rise, by a revocation and by a key rotation, without the
 /// issue at the newest epoch to the machines in reach.
 #[test]
 fn fault_a_forced_rise_without_the_issue() {
@@ -4862,7 +4862,7 @@ fn fault_a_forced_rise_without_the_issue() {
     }
 }
 
-/// L1845, §7.10 L3084: an issuer that waits without end for a machine in reach that does not ask.
+/// L1848, §7.10 L3089: an issuer that waits without end for a machine in reach that does not ask.
 /// The revocation that needs the rise is never signed, nor the key rotation that needs it made.
 #[test]
 fn fault_a_forced_rise_that_waits_without_end() {
@@ -4874,7 +4874,7 @@ fn fault_a_forced_rise_that_waits_without_end() {
     holds_but("a rotation that waits without end", &cfg, P17, W_WAITED);
 }
 
-/// L1847: the issuer leaves the early advance out where the newest epoch is ahead of the floor.
+/// L1850: the issuer leaves the early advance out where the newest epoch is ahead of the floor.
 /// Revocations at that epoch then fill the list, and the forced rise to it drops none of them.
 #[test]
 fn fault_no_early_advance_ahead_of_the_floor() {
@@ -4886,14 +4886,14 @@ fn fault_no_early_advance_ahead_of_the_floor() {
     fails("no early advance ahead of the floor", &cfg, P12);
 }
 
-/// L1868, L1927, §7.10 L3124: the issuer judges a rotation by its two signatures alone.
+/// L1871, L1930, §7.10 L3129: the issuer judges a rotation by its two signatures alone.
 #[test]
 fn fault_a_rotation_on_the_keys_alone() {
     let cfg = one().with(KEY, 1).with(ORDER, 1).faulty(Fault::NoCode);
     fails("a rotation on the keys alone", &cfg, P6K);
 }
 
-/// L1875, §7.10 L3092: the issuer takes the secret of the number that a request names.
+/// L1878, §7.10 L3097: the issuer takes the secret of the number that a request names.
 #[test]
 fn fault_the_secret_of_an_earlier_number() {
     let cfg = one()
@@ -4910,7 +4910,7 @@ fn fault_the_secret_of_an_earlier_number() {
     fails("the old secret taken after a new one", &cfg, P6K);
 }
 
-/// L1877, §7.10 L3111, L3219: a first enrollment decided by the provisioning number of the request,
+/// L1880, §7.10 L3116, L3225: a first enrollment decided by the provisioning number of the request,
 /// and not by whether the record holds a certified key. After a new secret, a copy of it takes the
 /// identity at a lapse.
 #[test]
@@ -4922,7 +4922,7 @@ fn fault_a_first_enrollment_by_the_number() {
     fails("a first enrollment by the number", &cfg, P6 | P7 | P9B);
 }
 
-/// L1863, L1913, §7.10 L3111: a new secret that clears the certified key, as provisioning again
+/// L1866, L1916, §7.10 L3116: a new secret that clears the certified key, as provisioning again
 /// does. The machine cannot renew, for the record holds no key; it falls below the floor, and its
 /// enrollment names a key that was certified before.
 #[test]
@@ -4937,7 +4937,7 @@ fn fault_a_new_secret_that_clears_the_certified_key() {
     );
 }
 
-/// L1863: a machine that is not told with its new secret whether its record holds a certified key.
+/// L1866: a machine that is not told with its new secret whether its record holds a certified key.
 /// If it always keeps its key pair, one that was provisioned again and had not learned it asks over
 /// its old key, and if it always discards it, one that is enrolled asks over a new one. Either is
 /// refused for good, and an honest machine's record is marked.
@@ -4953,7 +4953,7 @@ fn fault_a_new_secret_that_does_not_say() {
     fails("a certified key pair discarded", &cfg, P7 | P9B);
 }
 
-/// L1874, §7.10 L3093: a recorded request of an honest machine is judged on another connection.
+/// L1877, §7.10 L3098: a recorded request of an honest machine is judged on another connection.
 #[test]
 fn fault_a_request_of_another_connection() {
     let cfg = one()
@@ -4964,7 +4964,7 @@ fn fault_a_request_of_another_connection() {
     fails("a request of another connection", &cfg, P9B);
 }
 
-/// L1907–L1909: a mark not set, one that does not survive a restart, and one that changes what the
+/// L1910–L1912: a mark not set, one that does not survive a restart, and one that changes what the
 /// issuer grants, by which a secret alone locks the machine out.
 #[test]
 fn fault_the_contested_mark() {
@@ -4982,7 +4982,7 @@ fn fault_the_contested_mark() {
     fails("a mark that refuses", &cfg, P7);
 }
 
-/// L1968, L1972, L1973, §7.10 L3175: a channel kept because only the peer's credential is checked;
+/// L1971, L1975, L1976, §7.10 L3180: a channel kept because only the peer's credential is checked;
 /// one kept because the machine checks its newest credential and not the one that opened it; a
 /// record acted on that had arrived before its channel was closed; and an opening judged under the
 /// floor held before it.
@@ -5007,7 +5007,7 @@ fn fault_a_channel_kept() {
     fails("judged before the floor is installed", &third, P8);
 }
 
-/// L1968, §7.10 L3043, L3216; R9.4: an initiator whose proof names the responder's credential. It
+/// L1971, §7.10 L3047, L3222; R9.4: an initiator whose proof names the responder's credential. It
 /// sends that proof first. Knowing nothing of the peer it can open no first channel; and where it
 /// names the credential that it knew, it can open none once the peer has renewed.
 #[test]

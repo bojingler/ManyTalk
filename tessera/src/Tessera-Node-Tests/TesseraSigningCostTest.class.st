@@ -61,7 +61,7 @@ TesseraSigningCostTest >> signaturesOf: aBlock [
 
 { #category : #tests }
 TesseraSigningCostTest >> testARunIsCertifiedOnce [
-	"§1.5 L829; T65: 'answer with the existing signed certification of the run that holds the session instead of signing one per request, so that no caller can make the authority produce composite signatures on demand'."
+	"§1.5 L832; T65: 'answer with the existing signed certification of the run that holds the session instead of signing one per request, so that no caller can make the authority produce composite signatures on demand'."
 	| ids var first |
 	ids := self sessions: 6.
 	self assert: (self signaturesOf: [ self closed: { ids first. ids at: 2 } ]) equals: 2.
@@ -112,7 +112,7 @@ TesseraSigningCostTest >> testARunIsCertifiedAnewUnderAnotherCredential [
 
 { #category : #tests }
 TesseraSigningCostTest >> testWhatExpiresIsSignedForNobody [
-	"§1.5 L819: the authority closes a session whose lifetime ended whether or not anybody asks. Its certification is signed when somebody does."
+	"§1.5 L822: the authority closes a session whose lifetime ended whether or not anybody asks. Its certification is signed when somebody does."
 	| ids |
 	authority closeExpiredAt: loop reading.
 	ids := self sessions: 4.
@@ -142,7 +142,7 @@ TesseraSigningCostTest >> testAnIssuanceIsStatedAnewOnce [
 
 { #category : #tests }
 TesseraSigningCostTest >> testAGrantIsSignedOnce [
-	"§6.4.3 L1714: a repeat of a request already granted gets the recorded grant's statement, the same bytes, until Δ_guard has passed; then it is refused, and the statement forgotten with the next grant."
+	"§6.4.3 L1717: a repeat of a request already granted gets the recorded grant's statement, the same bytes, until Δ_guard has passed; then it is refused, and the statement forgotten with the next grant."
 	| ask var first later |
 	ask := [ :id :at | authority requestLease: { 'node-1' utf8Encoded. 1. (ByteArray new: 15) , (ByteArray with: id) } at: at ].
 	self assert: (ask value: 1 value: 1000000) equals: #waiting.
@@ -252,7 +252,7 @@ TesseraSigningCostTest >> homeUnder: aSuite [
 
 { #category : #tests }
 TesseraSigningCostTest >> testAHomeVerifiesACertificationOnce [
-	"§1.5 L879: a home asks for the runs above a pin at every interval, and gets again those that it has closed; and anyone may present a certification at a home as often as they like. Its signature is verified once under a floor."
+	"§1.5 L882: a home asks for the runs above a pin at every interval, and gets again those that it has closed; and anyone may present a certification at a home as often as they like. Its signature is verified once under a floor."
 	| ids home homes page var close first verified |
 	ids := self sessions: 6.
 	self closed: { ids at: 2. ids at: 3. ids at: 5 }.
@@ -294,7 +294,7 @@ TesseraSigningCostTest >> forged: aStatement naming: aSession [
 
 { #category : #tests }
 TesseraSigningCostTest >> testARequestPastTheSessionRateCostsNoSignature [
-	"§1.5 L821, §7.3 L2552 (TM7's slice 7o), over true channels: the deployment's rate is one session a minute here. A caller's second request is answered with LimitExceeded(sessionRate), signs nothing and records nothing, however often it is made; another caller has its session meanwhile; a minute later the first caller has one again."
+	"§1.5 L824, §7.3 L2556 (TM7's slice 7o), over true channels: the deployment's rate is one session a minute here. A caller's second request is answered with LimitExceeded(sessionRate), signs nothing and records nothing, however often it is made; another caller has its session meanwhile; a minute later the first caller has one again."
 	| shop other request refused size |
 	authority sessionRate: 1.
 	shop := self channelOf: (self enrolled: 'shop' roles: { TesseraTrustRecords caller: 'shop' utf8Encoded }).

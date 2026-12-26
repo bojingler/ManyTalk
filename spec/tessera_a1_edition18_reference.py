@@ -1,13 +1,13 @@
 #!/usr/bin/env python3
-"""TESSERA reproducibility part (Appendix A.1), edition 17, published with profile P0-default-23.
+"""TESSERA reproducibility part (Appendix A.1), edition 18, published with profile P0-default-24.
 
 Reference encoder, decoder, assembler, interpreter and vector generator.
-It is the executable form of the rules in TESSERA-A1-edition-17.txt and
+It is the executable form of the rules in TESSERA-A1-edition-18.txt and
 exists so that every vector in that document can be regenerated and checked.
 
-    python3 tessera_a1_edition17_reference.py selftest
-    python3 tessera_a1_edition17_reference.py json  > vectors.json
-    python3 tessera_a1_edition17_reference.py md    > vectors.md
+    python3 tessera_a1_edition18_reference.py selftest
+    python3 tessera_a1_edition18_reference.py json  > vectors.json
+    python3 tessera_a1_edition18_reference.py md    > vectors.md
 
 Only the Python standard library is used.
 """
@@ -18,8 +18,8 @@ import sys
 
 # The profile version this edition is published with. It is the profile field of
 # the channel context (R9.4), so the TS-CHCTX-01 vector is the live context.
-EDITION = 17
-PROFILE = "P0-default-23"
+EDITION = 18
+PROFILE = "P0-default-24"
 
 # Values of that profile's sizing part which the transition charge of R5.5 uses.
 DEPENDENCY_CHARGE = 32
@@ -28,6 +28,12 @@ EFFECT_CHARGE = 128
 # The opening bound of that profile's sizing part: the longest opening message of
 # a secure channel (R9.4), in bytes, not counting its four-byte length.
 OPENING_BOUND = 128 * 1024
+
+# R1. No array or map stands deeper than NEST_BOUND, counting the outermost as 1, and a bignum's byte
+# string holds at most BIGNUM_BYTES, which is every integer of R2. Python recurses once for each level, in Python and not in C.
+NEST_BOUND = 4096
+BIGNUM_BYTES = 512
+sys.setrecursionlimit(max(sys.getrecursionlimit(), 4 * NEST_BOUND + 1000))
 
 # --------------------------------------------------------------------------
 # R1. TCE-1: a deterministic subset of CBOR (RFC 8949)
@@ -43,8 +49,8 @@ def _head(major, n):
     raise ValueError("length or integer too large for a CBOR head")
 
 
-def enc(x):
-    """Canonical TCE-1 bytes of x."""
+def enc(x, _depth=0):
+    """Canonical TCE-1 bytes of x. Refuses a value that R1 bounds out."""
     if x is None:
         return b"\xf6"
     if x is False:
@@ -58,20 +64,24 @@ def enc(x):
             return _head(1, -1 - x)
         tag, m = (2, x) if x > 0 else (3, -1 - x)
         b = m.to_bytes((m.bit_length() + 7) // 8, "big")
+        if len(b) > BIGNUM_BYTES:
+            raise ValueError("bignum longer than R1 allows")
         return _head(6, tag) + _head(2, len(b)) + b
     if isinstance(x, (bytes, bytearray)):
         return _head(2, len(x)) + bytes(x)
+    if isinstance(x, (list, tuple, dict)) and _depth + 1 > NEST_BOUND:
+        raise ValueError("nested deeper than R1 allows")
     if isinstance(x, (list, tuple)):
-        return _head(4, len(x)) + b"".join(enc(e) for e in x)
+        return _head(4, len(x)) + b"".join([enc(e, _depth + 1) for e in x])
     if isinstance(x, dict):
         keys = sorted(x)
         if not all(isinstance(k, int) and not isinstance(k, bool) and k >= 0 for k in keys):
             raise TypeError("map keys must be unsigned integers")
-        return _head(5, len(keys)) + b"".join(enc(k) + enc(x[k]) for k in keys)
+        return _head(5, len(keys)) + b"".join([enc(k, _depth + 1) + enc(x[k], _depth + 1) for k in keys])
     raise TypeError(f"not a TCE-1 value: {type(x).__name__}")
 
 
-def _dec(b, i):
+def _dec(b, i, depth=0):
     if i >= len(b):
         raise ValueError("truncated")
     major, ai = b[i] >> 5, b[i] & 31
@@ -100,17 +110,19 @@ def _dec(b, i):
         return bytes(b[i:i + n]), i + n
     if major == 3:
         raise ValueError("text string not allowed")
+    if major in (4, 5) and depth + 1 > NEST_BOUND:
+        raise ValueError("nested deeper than R1 allows")
     if major == 4:
         out = []
         for _ in range(n):
-            v, i = _dec(b, i)
+            v, i = _dec(b, i, depth + 1)
             out.append(v)
         return out, i
     if major == 5:
         d = {}
         for _ in range(n):
-            k, i = _dec(b, i)
-            v, i = _dec(b, i)
+            k, i = _dec(b, i, depth + 1)
+            v, i = _dec(b, i, depth + 1)
             if isinstance(k, bool) or not isinstance(k, int) or k < 0 or k in d:
                 raise ValueError("bad or repeated map key")
             d[k] = v
@@ -120,6 +132,8 @@ def _dec(b, i):
     v, i = _dec(b, i)
     if not isinstance(v, bytes):
         raise ValueError("bignum content must be a byte string")
+    if len(v) > BIGNUM_BYTES:
+        raise ValueError("bignum longer than R1 allows")
     m = int.from_bytes(v, "big")
     return (m if n == 2 else -1 - m), i
 
@@ -511,18 +525,30 @@ def build():
             ((1 << 64) - 1, "largest head integer"), (1 << 64, "smallest positive bignum"),
             (-(1 << 64), "most negative head integer"), (-(1 << 64) - 1, "first negative bignum"),
             (None, "nil"), (False, "false"), (True, "true"), (b"", "empty byte string"),
-            ([1, [2, 3]], "nested array"), ({3: 4, 1: 2}, "map, keys given out of order")], 1):
+            ([1, [2, 3]], "nested array"), ({3: 4, 1: 2}, "map, keys given out of order"),
+            ((1 << 4096) - 1, "largest bignum: 2^4096 - 1, 512 bytes")], 1):
         vec(f"TCE-{i:02d}", t, x)
+    deep = b"\x81" * (NEST_BOUND - 1) + b"\x80"
+    VECTORS.append({"id": "TCE-16", "title": "arrays nested 4,096 deep, the deepest that a decoder accepts",
+                    "unit": "81", "count": NEST_BOUND - 1, "last": "80", "length": len(deep), "sha384": H(deep).hex()})
     for i, (h, why) in enumerate([
             ("1817", "integer 23 in a one-byte head"), ("a203040102", "map keys out of order"),
             ("6161", "text string"), ("f93c00", "float"), ("9f01ff", "indefinite-length array"),
             ("c24101", "bignum that fits a head"), ("c2420001", "bignum with a leading zero"),
-            ("a201020103", "repeated map key"), ("c101", "tag other than 2 or 3"), ("0000", "trailing bytes")], 1):
+            ("a201020103", "repeated map key"), ("c101", "tag other than 2 or 3"), ("0000", "trailing bytes"),
+            ("c2590201" + "01" + "00" * BIGNUM_BYTES, "bignum of 513 bytes: 2^4096, one past the largest integer")], 1):
         try:
             dec(bytes.fromhex(h))
             raise SystemExit(f"decoder accepted non-canonical input {h}")
         except ValueError:
             VECTORS.append({"id": f"TCE-BAD-{i:02d}", "title": why, "hex": h, "must": "reject"})
+    too_deep = b"\x81" * NEST_BOUND + b"\x80"
+    try:
+        dec(too_deep)
+        raise SystemExit("decoder accepted input nested past the bound")
+    except ValueError:
+        VECTORS.append({"id": "TCE-BAD-12", "title": "arrays nested 4,097 deep, one past the bound",
+                        "unit": "81", "count": NEST_BOUND, "last": "80", "length": len(too_deep), "must": "reject"})
 
     # ---- values
     o1, o2, ocls = oid(0x0A0000000000000000000000000001), oid(0x0A0000000000000000000000000002), oid(0x0C01)
@@ -852,6 +878,27 @@ def selftest():
     assert fl2[4] > fl1[4] and fl2[5] >= fl1[5] and set(fl1[6]) < set(fl2[6]) and fl2[6] == sorted(fl2[6])
     assert bytes.fromhex(by["TS-MCRED-05"]["credential_id"]) in fl2[6] and bytes.fromhex(by["TS-MCRED-06"]["credential_id"]) not in fl2[6]
     assert rr["ctx"] == "TESSERA-TS1:rotate" and len({v.get("ctx") for v in vs if v["id"] in ("TS-ROTATE-01", "TS-ENROLL-01")}) == 2
+    # R1: the nesting bound and the bignum bound, in reading and in writing
+    deep = bytes.fromhex(by["TCE-16"]["unit"]) * by["TCE-16"]["count"] + bytes.fromhex(by["TCE-16"]["last"])
+    assert len(deep) == by["TCE-16"]["length"] == NEST_BOUND and H(deep).hex() == by["TCE-16"]["sha384"]
+    assert enc(dec(deep)) == deep
+    bad = bytes.fromhex(by["TCE-BAD-12"]["unit"]) * by["TCE-BAD-12"]["count"] + bytes.fromhex(by["TCE-BAD-12"]["last"])
+    for b in (bad, bytes.fromhex(by["TCE-BAD-11"]["hex"])):
+        try:
+            dec(b)
+            raise AssertionError("accepted")
+        except ValueError:
+            pass
+    nest = []
+    for _ in range(NEST_BOUND):
+        nest = [nest]
+    for v in (nest, 1 << 4096, -(1 << 4096) - 1):
+        try:
+            enc(v)
+            raise AssertionError("encoded")
+        except ValueError:
+            pass
+    assert dec(bytes.fromhex(by["TCE-15"]["hex"])) == (1 << 4096) - 1 and len(by["TCE-15"]["hex"]) // 2 == 4 + BIGNUM_BYTES
     # R9.4: the initiator's proof names its own credential and no other; the responder's names both
     pi, pr = (dec(bytes.fromhex(by[i]["hex"])) for i in ("TS-CHPROOF-01", "TS-CHPROOF-02"))
     assert pi[1] == 0 and pi[4] is None and pi[3].hex() == by["TS-MCRED-01"]["credential_id"]

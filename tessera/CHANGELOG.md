@@ -162,8 +162,8 @@ A review asked which of ManyTalk 0.10.0's new features TESSERA should use (few: 
   credential where it must not or names none where it must, and floors that a faulty issuer signs:
   the epoch lowered, a revocation withdrawn, a retired suite accepted again.
 - **The model of machine trust follows the tenth draft** (slice 7o; §6.5.3, §6.5.4, §7.10). What it
-  had left open is a rule now, with a variant that breaks it: all but one of the variants of L3216
-  to L3225, that one being a test of the port's. New are the opening of a channel at a first contact
+  had left open is a rule now, with a variant that breaks it: all but one of the variants of L3222
+  to L3231, that one being a test of the port's. New are the opening of a channel at a first contact
   and after a renewal, and that no credential serves past two rotation periods
   ([docs/checker.md](docs/checker.md)).
 - **A new secret says whether the machine keeps its key pair** (slice 7r; §6.5.3). `<machine>.prov` says
@@ -484,7 +484,7 @@ A review asked which of ManyTalk 0.10.0's new features TESSERA should use (few: 
 ## After TM6 — the history format's version 12 (slice 6o)
 
 - **A call to the recipient is written with the attempt it was sent under and the time it was
-  sent**, so that the checker judges a deposed leader's packet that arrives late (§6.4.2 L1646) by
+  sent**, so that the checker judges a deposed leader's packet that arrives late (§6.4.2 L1649) by
   its own attempt. A home's request carries the attempt beside it (`TesseraHome
   ask:of:with:ids:attempt:`), and the simulated world notes both (`TesseraWorldDispatch`).
 - **The shop's `enqueueMany:` and `keepItems:`, and `countOf:` as a request, are operations of the
@@ -494,43 +494,43 @@ A review asked which of ManyTalk 0.10.0's new features TESSERA should use (few: 
   the two cases left out until now are exported (`outrunsTheHistoryFormat` is gone).
 - **TESSERA v1.6's seventh draft** (2026-12-23): the administrator's revision answers the two
   questions of this slice. A leader never sends an attempt it holds unsent once its item is
-  `UnresolvedDelivery`, and reports it (§6.4.2, §6.4.1 L1628); a resolution that no order was
+  `UnresolvedDelivery`, and reports it (§6.4.2, §6.4.1 L1631); a resolution that no order was
   made needs the finding that no attempt can still arrive (§6.4.2); §7.8 asks a model to break both
-  (L2872, L2873). Committed unedited. The home needed no change:
+  (L2876, L2877). Committed unedited. The home needed no change:
   it sends an attempt in the turn that receives its authorization, so it never holds one unsent.
   The test as the operator now resolves an item as not ordered only on that finding, and notes
   what stood against it otherwise (`TesseraDispatchCase notResolvedOf:`); a resolution on an order
   it finds needs none. The history says which of the two a resolution is (`finding`).
 - **The outbox model and the oracle learn the seventh draft** (T27). The model gains a resolution
   that no order was made and two properties, that none is made after it and that a leader sends
-  nothing for an item its home holds `UnresolvedDelivery`; L2872's and L2873's variants each yield
+  nothing for an item its home holds `UnresolvedDelivery`; L2876's and L2877's variants each yield
   their counterexamples (44 tests in about 25 s, the sweep 419 combinations). The oracle rejects
   both at a recipient without idempotency, the first send where the history shows who knew of the
   item's state, and a resolution on an order where none was made (401 tests); it accepts all 260
   histories.
 
 - **TESSERA v1.6's eighth draft** (2026-12-23, 12:07): the administrator's revision answers the
-  three findings against the seventh. §6.4.2 L1648, a paragraph of its own, holds both rules at
+  three findings against the seventh. §6.4.2 L1651, a paragraph of its own, holds both rules at
   either kind of recipient, and a leader gives up what it holds unsent for good; a resolution that
-  an earlier reconciliation made stands after a loss (§6.4.1 L1628); §7.8 gains L2874. 2,618 line
-  references move with it, by two from L1649 on and by three from L2872 on. Committed unedited.
+  an earlier reconciliation made stands after a loss (§6.4.1 L1631); §7.8 gains L2878. 2,618 line
+  references move with it, by two from L1652 on and by three from L2876 on. Committed unedited.
   The port conforms as it is; one case more shows the operator's finding at an idempotent
   recipient (`TesseraForgettingJournalTest`).
 - **The outbox model and the oracle learn the eighth draft** (T27). The model runs both rules at
   either kind of recipient and gives the operator a record of its own decisions, from which a
-  resolution is recorded again after a loss; L2872's to L2874's variants each yield their
+  resolution is recorded again after a loss; L2876's to L2878's variants each yield their
   counterexamples at both recipients (47 tests in about 30 s, the sweep 429 combinations). The
   oracle rejects at an idempotent recipient too what it had noted there, and an attempt allowed or
   authorized after a resolution (412 tests); it accepts all 261 histories.
 - **TESSERA v1.6's ninth draft** (2026-12-23, 12:42): the administrator's revision answers the two
   findings against the eighth. After a loss reconciliation makes the new registration also to record
-  an earlier resolution again (§6.4.1 L1630), and an attempt let stand on the recipient's
-  idempotency alone is not answered: a later finding covers it (L1628). §7.8 asks a model to break
-  both (L2875, L2876), so 343 line references after them move by two. Committed unedited; the port
+  an earlier resolution again (§6.4.1 L1633), and an attempt let stand on the recipient's
+  idempotency alone is not answered: a later finding covers it (L1631). §7.8 asks a model to break
+  both (L2879, L2880), so 343 line references after them move by two. Committed unedited; the port
   is unaffected, since its test journal reconciles nothing after a loss (the profile's difference
   30).
 - **The outbox model and the oracle learn the ninth draft** (T27). In the model an attempt is
-  answered once a finding covered it, and L2875's and L2876's variants are faults of its own (47
+  answered once a finding covered it, and L2879's and L2880's variants are faults of its own (47
   tests in about 33 s, the sweep 429 combinations). The oracle's rules of version 12 judged the
   case already; in versions 9 to 11 it no longer rejects a late packet at an idempotent recipient
   after a further attempt was allowed (415 tests, no other verdict changed, all 261 histories
@@ -549,10 +549,10 @@ A review asked which of ManyTalk 0.10.0's new features TESSERA should use (few: 
   copy is behind cut a checkpoint within a tick interval (`askForRoom`, `roomWake`). Before, a home
   filled by its reads, one that had just retired what it held, and a busy home beside a quiet one
   could stay full with checkpoint storage at hand, against §7.3's fourth point.
-- **`OutboxControl` takes the reclamation reserve** (L1021), so that a full home can resolve and
+- **`OutboxControl` takes the reclamation reserve** (L1024), so that a full home can resolve and
   compact the outbox items it holds.
-- **§7.3's general exhaustion test with concurrent homes and entries of the largest size** (L2510 to
-  L2517): `TesseraGeneralExhaustionTest`, eight homes with Q scaled to 32 MiB; the quota's own cases
+- **§7.3's general exhaustion test with concurrent homes and entries of the largest size** (L2514 to
+  L2521): `TesseraGeneralExhaustionTest`, eight homes with Q scaled to 32 MiB; the quota's own cases
   are `TesseraHomeQuotaTest`'s. ADR-T01's note of slice 6i2 has the reasons and the measurements.
 - **The simulated store checks a checkpoint copy once while it stays the same**, as it does an
   entry (`TesseraMemoryStore`): a run with several large homes no longer spends most of its steps
@@ -564,7 +564,7 @@ A review asked which of ManyTalk 0.10.0's new features TESSERA should use (few: 
 
 ## After TM6 — the runs T66 named (slice 6n)
 
-- **L2533's late commit across a change of leader** (§7.3 'A delayed anchor'; §1.5 'A commit';
+- **L2537's late commit across a change of leader** (§7.3 'A delayed anchor'; §1.5 'A commit';
   2026-12-17): the simulated Raft node holds its log's eligibility back from one entry on while its
   term and vote are validated as ever (`TesseraRaftNode holdEligibilityFrom:`, the world's hold
   `#eligibility`), so that both followers hold a compaction durably and not eligible while one of
@@ -575,39 +575,39 @@ A review asked which of ManyTalk 0.10.0's new features TESSERA should use (few: 
   ticks at its start, as §1.5 allows (`#ticksAtItsStart`), and the broken ledger that takes the new
   leader's first tick for the anchor (`#anchorsAtTheNewLeadersFirstTick`) drops the record within
   seconds of the commit, the counterexample.
-- **The outbox model learns a lost registration** (§6.4.1 L1628; §7.8; T27): the journal that
+- **The outbox model learns a lost registration** (§6.4.1 L1631; §7.8; T27): the journal that
   loses a key's whole registration, the home that never registers it again on its own and takes
   its items to `UnresolvedDelivery`, and the operator's reconciliation; a new property (R) and four
   faults that each yield a counterexample (`tessera_outbox_model.rs`, 32 tests in about 18 s). Four
-  findings against L1628's text go to the administrator (ADR-T01).
+  findings against L1631's text go to the administrator (ADR-T01).
 - **TESSERA v1.6's fourth draft** (2026-12-18): the administrator's revision answers slice 6n's
   five findings (no attempt authorized before the home commits `Registered`, a change batched with
   none that follows an authorization; after a lost registration the leader sends no attempt under
   an authorization of it and reports those it holds, and reconciliation's new registration at a
-  recipient without idempotency needs its proof that none can still be dispatched; L2533's new
+  recipient without idempotency needs its proof that none can still be dispatched; L2537's new
   leader ticks first, and a leader that commits another entry first runs the case again with one
-  made to tick first; two broken variants more in §7.8, L2871 and L2877), and changes nothing else.
+  made to tick first; two broken variants more in §7.8, L2875 and L2881), and changes nothing else.
   The port needed no change. Committed unedited; the port's 323 references to the specification's
-  lines from L2871 on, in 42 files, now cite it.
-- **The outbox model learns the fourth draft** (§6.4.1 L1624, L1628; §7.8 L2871, L2877; T27): a
+  lines from L2875 on, in 42 files, now cite it.
+- **The outbox model learns the fourth draft** (§6.4.1 L1627, L1631; §7.8 L2875, L2881; T27): a
   property (P), no attempt authorized before the home commits `Registered`; after a lost
   registration the leader withholds and reports what it holds unsent, and the operator registers
   anew at a recipient without idempotency only on its proof that nothing under the lost
-  registration was dispatched; L2877's attempt authorized while `Pending` and a send after the loss
+  registration was dispatched; L2881's attempt authorized while `Pending` and a send after the loss
   was found yield their counterexamples (35 tests in about 25 s). Three findings against the text
   go to the administrator (ADR-T01).
-- **§7.3's steps 1 to 12 under leaders that do not stay** (L2521 to L2526 with L2537 to L2548;
+- **§7.3's steps 1 to 12 under leaders that do not stay** (L2525 to L2530 with L2541 to L2552;
   2026-12-18): `TesseraChurnStepsTest` runs the retirement and session test as one sequence while
   the leader is changed at intervals shorter than `T_retire` throughout, in both regimes of terms,
   a gate run apart from the suites (T64), and both pass: 224 changes of leader and 82 waiting tails
   with terms of 15 to 25 s, 1,461 changes and 595 tails with terms of 1 to 4 s, every retirement and
   compaction no sooner than `T_retire` of real time after its inclusion (conformance-0c.md). The
   run found two faults of the port, each now with a case of its own in the suites:
-  - **a checkpoint carried each voter's own allocation cursors** (§5.1; L2521), so that once every
+  - **a checkpoint carried each voter's own allocation cursors** (§5.1; L2525), so that once every
     voter had led a term with no transition after its block no cut qualified and nothing was
     retired or compacted; it now carries the first serial and effect ID that no committed block
     has taken (`TesseraHome checkpointContent`; `testACutQualifiesOnceEveryVoterHasLed`);
-  - **a new leader asked for certification only once ready** (§1.5 L879), and an idle one under
+  - **a new leader asked for certification only once ready** (§1.5 L882), and an idle one under
     churn never was, so a session whose `T_session` ended at the authority was never closed at
     the home; the leader now asks at its election, ready or not, and becomes ready only to commit
     what is certified (`askForCertificationAtElection`, `TesseraCertificationAsker` version 2; the
@@ -615,31 +615,31 @@ A review asked which of ManyTalk 0.10.0's new features TESSERA should use (few: 
 
   A leader that stops ticking because nothing waits now tells its port (`TesseraHome endWaiting`;
   the simulated world's line `#waitingEnded`), and the churn cases measure a waiting tail from the
-  tick at which the term's last waiting began, as §1.5 defines it. A finding against L879's text
+  tick at which the term's last waiting began, as §1.5 defines it. A finding against L882's text
   goes to the administrator. The project's tests: 695 (655 passed and 40 skipped under the
   reference executor, 694 and 1 under the parallel one); the oracle accepts all 249 histories.
-- **The outbox model and the oracle learn the sixth draft** (§6.4.1 L1624, L1630; T27): the leader
+- **The outbox model and the oracle learn the sixth draft** (§6.4.1 L1627, L1633; T27): the leader
   learns reconciliation's decisions by lookup at the journal, after a loss the new registration
   comes with the first decision that resolves or opens an item of the key, and a `Resolved` item
   the journal had not acknowledged is compacted once the journal acknowledges it there; the
   compaction on reconciliation's evidence that the fifth draft allowed is now a fault breaking
-  (C) (39 tests in about 30 s). The oracle quotes L1630; no verdict changes.
+  (C) (39 tests in about 30 s). The oracle quotes L1633; no verdict changes.
 - **TESSERA v1.6's sixth draft** (2026-12-18, 13:19): the administrator's revision answers findings
   10 to 12 in five lines changed in place, so no line number moves: the deployment's statement of
   how reconciliation establishes that nothing can still arrive covers the ordinary case too
-  (§6.4.2 L1646); reconciliation records its decisions at the journal and the home learns them by
-  lookup (§6.4.1 L1624), after a loss in a new registration made once it resolves or opens an item,
-  a `Resolved` item compacted once the journal acknowledges it there (L1630); a later
-  reconciliation may take a quarantined item further (L1624). Committed unedited.
+  (§6.4.2 L1649); reconciliation records its decisions at the journal and the home learns them by
+  lookup (§6.4.1 L1627), after a loss in a new registration made once it resolves or opens an item,
+  a `Resolved` item compacted once the journal acknowledges it there (L1633); a later
+  reconciliation may take a quarantined item further (L1627). Committed unedited.
 - **TESSERA v1.6's fifth draft** (2026-12-18, noon): the administrator's revision answers findings
-  6 to 9 (one rule for a further attempt at a recipient without idempotency, §6.4.2 L1646, which
-  §6.4.1 L1628 follows after a loss; what a new registration carries, L1630; a deposed leader's
+  6 to 9 (one rule for a further attempt at a recipient without idempotency, §6.4.2 L1649, which
+  §6.4.1 L1631 follows after a loss; what a new registration carries, L1633; a deposed leader's
   worker under the deployment's statement; a new leader asks for certification once its term
-  begins, ready or not, L879, as the port does, so that the profile's difference 31 is one no
-  longer; §7.3's 'Leaders that do not stay' asserts it, L2521), and changes no value or encoding.
-  Committed unedited; the port's 2,706 references to the specification's lines from L1630 on, in
+  begins, ready or not, L882, as the port does, so that the profile's difference 31 is one no
+  longer; §7.3's 'Leaders that do not stay' asserts it, L2525), and changes no value or encoding.
+  Committed unedited; the port's 2,706 references to the specification's lines from L1633 on, in
   122 files, now cite it.
-- **The fifth draft in the port** (§6.4.2 L1646; §7.3 L2521): the simulated world's test as the
+- **The fifth draft in the port** (§6.4.2 L1649; §7.3 L2525): the simulated world's test as the
   operator authorizes a further attempt only on its finding that no attempt made an order and
   none can still arrive, none held unsent and none in flight (`TesseraWorldDispatch
   findingAgainstAnotherAttemptOf:`, `TesseraDispatchCase notAuthorizedOf:`); the case that showed
@@ -648,7 +648,7 @@ A review asked which of ManyTalk 0.10.0's new features TESSERA should use (few: 
   world notes each request for certification with its voter's term, and the runs under churn
   assert that every new leader asked once its term began
   (`TesseraChurnCase assertEveryLeaderAskedForCertificationSince:`).
-- **The outbox model and the oracle learn the fifth draft** (§6.4.2 L1646; §6.4.1 L1628, L1630;
+- **The outbox model and the oracle learn the fifth draft** (§6.4.2 L1649; §6.4.1 L1631, L1633;
   T27): one finding decides a further attempt before a loss and after one, a worker of a deposed
   leader among what can still send; a new registration carries each item resolved, quarantined
   or open, and the journal authorizes nothing for the first two, a property (A); a lost dispatch
@@ -671,7 +671,7 @@ A review asked which of ManyTalk 0.10.0's new features TESSERA should use (few: 
 
 ## TM6 — Phase 0c, reclamation at scale and the outbox (2026-12-17)
 
-Reclamation at scale and the outbox (TESSERA v1.6 §7.1, L2056), in the slices of TM6's design (the
+Reclamation at scale and the outbox (TESSERA v1.6 §7.1, L2059), in the slices of TM6's design (the
 administrator's decisions T61 to T66; ROADMAP.md).
 
 - **Phase 0c's step is claimed** (slice 6z; T61) under the profile MT-P0-1, version 5
@@ -683,14 +683,14 @@ administrator's decisions T61 to T66; ROADMAP.md).
   identity authority (`openSessionsAtTheAuthoritysCount`), 10,000 at a home, the certification
   count of 1,024 (`gateRunAtTheProfilesCount`), and the drain test's repeat over three `T_retire`.
   Not yet run (T66): §7.3's steps 1 to 12 under leaders that do not stay, in both regimes of
-  terms, and L2533's late commit across a change of leader, which needs eligibility held per entry
+  terms, and L2537's late commit across a change of leader, which needs eligibility held per entry
   (slice 6n below runs the second). The oracle written apart accepts all 245
   simulated histories in the format's version 11. The pages say how to close a session at the
   identity authority and what its keys answer in a retired range (`answers.md`, `guide.md`), what
   an effect promises (`modelling.md`), and how to test the outbox (`testing.md`); edition.md's
   section 5 names the journal's records and wire; the plugin's skills follow.
 
-- **Runs and certified coverage** (slice 6a; §1.5, L829): sets of session IDs kept as runs
+- **Runs and certified coverage** (slice 6a; §1.5, L832): sets of session IDs kept as runs
   (`TesseraIdRuns`, checked against single IDs on seeded rounds); a certification closes a range —
   one of type 3 names it, one of type 2 is the range of its one session — as RSC [78, …], which
   closes the range's sessions that are not closed yet, those the home never saw among them, as one
@@ -698,21 +698,21 @@ administrator's decisions T61 to T66; ROADMAP.md).
   digest; the same certification again changes nothing, and a session closed before keeps its
   closure. The identity authority certifies a range of closed sessions and refuses one that holds an
   open session or an ID not issued. This builds the coverage of one session that v1.6 puts in 0a.
-- **The identity authority certifies ranges** (slice 6b; §1.5, L819, L820): it keeps its closed
+- **The identity authority certifies ranges** (slice 6b; §1.5, L822, L823): it keeps its closed
   sessions as runs, closes every session whose lifetime has ended before it answers any act, issues
   no session while 100,000 are open (`LimitExceeded(openSessions)`, a count the suites scale),
   certifies a range only of closed sessions, and answers the runs closed at or above an ID, each its
   own type-3 statement; its wire carries a close at the authority and a request for those runs. A
   close of a session already closed is answered with its certification, whoever asks (the
   administrator's T65); a close of an ID never issued is refused and records nothing.
-- **A home asks for certification** (slice 6c; §1.5, L879): its leader asks the identity authority
+- **A home asks for certification** (slice 6c; §1.5, L882): its leader asks the identity authority
   for the runs of sessions closed there once when it becomes ready, at least every 6 hours, and at
   once when more than 1,024 sessions have been closed at the home outside its coverage since it last
   asked; each certified range it does not hold yet is closed as a certification a caller presents
   is. A session closed at the home and open at the authority makes it ask once, not again. The
   request travels in the simulated world and between processes; the history format's version 7
   writes each range closure as `closeRange`.
-- **Retired ranges, the horizon and pins** (slice 6d; §1.5, L854 to L879): a leader compacts each
+- **Retired ranges, the horizon and pins** (slice 6d; §1.5, L857 to L882): a leader compacts each
   maximal run of closed sessions within its certified coverage whose delay has passed to one
   retired range, SRR [92, …], those the home never saw among them. An open session, one inside its
   delay or one not covered pins, and the runs on either side join once it is retired. A range
@@ -723,7 +723,7 @@ administrator's decisions T61 to T66; ROADMAP.md).
   outside coverage still compacts to its own marker. While sessions keep closing round after
   round, the retired range's upper end advances and the session-retirement records stay bounded.
   The history format's version 8 writes each range as `compactRange`.
-- **Open sessions at a home** (slice 6e; §1.4, L624): while a home holds as many sessions recorded
+- **Open sessions at a home** (slice 6e; §1.4, L627): while a home holds as many sessions recorded
   and open there as its configuration allows (10,000, Appendix A; a run scales it), the first use
   of another session is refused `LimitExceeded(openSessions)` before it is evaluated and records
   nothing. A recorded session is never refused for it, a caller's close is still admitted, and the
@@ -747,7 +747,7 @@ administrator's decisions T61 to T66; ROADMAP.md).
   recipient across the homes' crashes and injects their faults. §7.3's drain test runs items 1
   to 4. Histories are written in the format's version 9; `stock-1` gains
   `replenish:reorderingBelow:`.
-- **Unresolved deliveries** (slice 6h2; §6.4.2 L1646, §6.4.5 L1793, §7.3 L2497, L2507): with a
+- **Unresolved deliveries** (slice 6h2; §6.4.2 L1649, §6.4.5 L1796, §7.3 L2501, L2511): with a
   recipient without idempotency an attempt of unknown outcome — a lost reply, or one a crashed
   leader recorded and never made — leaves its item `UnresolvedDelivery`; the leader makes no
   further attempt and looks the item up every 5 s until the test, as the operator, resolves it or
@@ -757,7 +757,7 @@ administrator's decisions T61 to T66; ROADMAP.md).
   result changes. While the journal is unavailable, a failed lookup of an unresolved item no
   longer shortens its 5 s poll (it had polled every 50 ms), and a leader decodes only the
   pending items that are due.
-- **The outbox quota across a group's homes** (slice 6i; §2.4 L1028 to L1030, L1104): the group's
+- **The outbox quota across a group's homes** (slice 6i; §2.4 L1031 to L1033, L1107): the group's
   leader keeps an account of every home's applied outbox backlog, which each replica reports to its
   voter as it applies, and reserves an effectful transition's charge from the group's quota before
   the transition is proposed. Where the group's quota cannot hold it, the attempt is
@@ -766,7 +766,7 @@ administrator's decisions T61 to T66; ROADMAP.md).
   edge are admitted one at a time. A stalled outbox holds back its neighbour's effects until its
   items are compacted. A new leader holds the same account. The home's configuration carries the
   group's quota, and the profile reports the ratio, 1/8 (`TesseraGroupOutboxQuotaTest`).
-- **§7.6's outbox lifecycle cases** (slice 6j; L2667 to L2671): a failure at the home's commit,
+- **§7.6's outbox lifecycle cases** (slice 6j; L2671 to L2675): a failure at the home's commit,
   the registration, the authorization, the dispatch and the order's creation, each ending with one
   order per effect; four keys dispatched side by side, and one effect dispatched by a deposed
   leader whose packet arrives after its successor's; a recipient that marks "seen" before it
@@ -774,12 +774,12 @@ administrator's decisions T61 to T66; ROADMAP.md).
   across a change of leader; two effects in one request registered whole after retirement,
   compaction and failover; another binding or effect set for a journaled key quarantined. The
   history format's version 10 adds `stock-1`'s `sellOneFor:andOneFor:`.
-- **Sessions across processes** (slice 6k1; §1.5 L831, L854 to L879): a caller closes its session
+- **Sessions across processes** (slice 6k1; §1.5 L834, L857 to L882): a caller closes its session
   at the identity authority's process, and the homes, which ask it for the certification of
   closed runs at a scaled interval, close the certified range and compact it once `T_retire` has
   passed. The retirement run across processes shows it, and its caller writes the history in the
   format's version 10. The profile's difference 21 ends.
-- **The journal's process** (slice 6k2; §6.4.5 L1786, §6.4.1 L1602, §7.3 L2498 to L2506): the
+- **The journal's process** (slice 6k2; §6.4.5 L1789, §6.4.1 L1605, §7.3 L2502 to L2510): the
   test journal and recipient run in a process of their own (`TesseraJournalMain runJournal:
   recipient:`), recording every call before they answer it and replaying their records at a
   restart; nodes started with `journalPort:outboxQuota:` dispatch their homes' outbox to it, a
@@ -791,12 +791,12 @@ administrator's decisions T61 to T66; ROADMAP.md).
 - **The models of Phase 0c, apart** (slice 6l; T27): two executable models of §7.8 on
   `stateright`, written from the specification alone. The reclamation model checks retirement,
   closure at the authority and certified ranges, compaction to markers, retired ranges and the
-  horizon, a pin without a time bound, retirement under churn and late inclusion (L2801, L2842,
-  L2844, L2846), and finds every reclamation fault one home can show; the outbox model checks an
+  horizon, a pin without a time bound, retirement under churn and late inclusion (L2805, L2846,
+  L2848, L2850), and finds every reclamation fault one home can show; the outbox model checks an
   item's lifecycle against the test journal and recipient with their faults, reconciliation, the
-  quotas with the drain test, and scoped progress (L2806, L2811, L2815), and finds the outbox's
-  faults (L2869 among them).
-- **A journal that does not know an item** (slice 6m; v1.6's third draft, §6.4.1 L1628, L1624):
+  quotas with the drain test, and scoped progress (L2810, L2815, L2819), and finds the outbox's
+  faults (L2873 among them).
+- **A journal that does not know an item** (slice 6m; v1.6's third draft, §6.4.1 L1631, L1627):
   where the leader's lookup finds no record at the journal of an item its home holds `Registered`
   or `Dispatching` n, the journal has failed its assumption (§6.3); the home commits the item
   `UnresolvedDelivery` under its last attempt — from `Registered` directly, attempt 0 — and never
@@ -810,15 +810,15 @@ administrator's decisions T61 to T66; ROADMAP.md).
 
 What follows TM5's close-out, toward the slices that ROADMAP.md lists under 'Left open by TM5'.
 
-- **Checkpoints withheld: the records come back within the bound** (slice 6d2a; §7.3 L2556 to
-  L2559): with checkpoint storage withheld on two voters, sessions closed at the authority and the
+- **Checkpoints withheld: the records come back within the bound** (slice 6d2a; §7.3 L2560 to
+  L2563): with checkpoint storage withheld on two voters, sessions closed at the authority and the
   home for longer than the inclusion lag bound and `T_retire` together are not compacted, no prefix
   is dropped, and the session-retirement records grow; once the storage is back the next checkpoint
   qualifies within the bound, each closure waits its whole delay from that inclusion, and one
   retired range is all that is left (`TesseraRetirementRecordsTest`). The cases of retired ranges
   and of the records take Raft timing × 10: under the default the heartbeats were most of their
   events, and the expanding run had come within a thousandth of a test's step budget.
-- **Leaders that do not stay, a first part** (slice 6d2b; §7.3 L2521 to L2524; §1.5): a
+- **Leaders that do not stay, a first part** (slice 6d2b; §7.3 L2525 to L2528; §1.5): a
   completion and a closed session under a leader changed every 15 to 25 s, and every 1 to 4 s,
   with no leader for part of each change and the voters' timers far apart, one fast and one slow
   by the rate bound (`TesseraLeadersThatDoNotStayTest`, on `TesseraChurnCase`): both are retired
@@ -829,7 +829,7 @@ What follows TM5's close-out, toward the slices that ROADMAP.md lists under 'Lef
   begins late in a term ticks from where it began, and three broken ledgers — doubling from the
   term's start, crediting across leaders, ticking once an interval — are each caught
   (`TesseraLedgerVariantTest`; a configuration's `ledgerVariant`, which only a test sets).
-- **A delayed anchor, a first part** (slice 6d2b; §7.3 L2528 to L2531): a session's compaction
+- **A delayed anchor, a first part** (slice 6d2b; §7.3 L2532 to L2535): a session's compaction
   whose commit, or whose news to the leader, is held back 65 s under a disposition period of 60 s
   (the world's `#holdOnProposal`): the record is kept for the period after the commit, and its
   baseline is the first tick the leader proposes once it knows; a ledger that anchors as the
@@ -858,22 +858,22 @@ What follows TM5's close-out, toward the slices that ROADMAP.md lists under 'Lef
   `publishLeaves:`, `publishHolderOf:`), and the oracle, written apart, their rules with fixtures.
   The oracle now accepts every one of the 159 simulated cases' histories
   (`export_histories.py --every`), where it decided 87 of 151 at TM5's close-out.
-- **v1.6's further waits** (slice 5k, its first part; §7.2 L2308, L2309): 'Not held by another
+- **v1.6's further waits** (slice 5k, its first part; §7.2 L2312, L2313): 'Not held by another
   home' now asserts that once the answer shows the leaf published, the leaf's fetches name the
   answer's revision (the lagging replica declines the first, another supplier answers the next),
   and slice 5g's case is v1.6's 'A second wait in the same pass'. v1.6 describes these cases with
   a lagging replica, which the port's ran already, and moves those with a collected member to
-  §7.5, not run. L2312's repeat, with an OID whose range the stager does not know, comes with
+  §7.5, not run. L2316's repeat, with an OID whose range the stager does not know, comes with
   slice 5m's routing by range reservation records.
-- **An observation follows an observation** (slice 5l; §2.3 L963, §7.2 L2301, L2302): where a home
+- **An observation follows an observation** (slice 5l; §2.3 L966, §7.2 L2305, L2306): where a home
   holds a request, its last state-dependent entry was an observation and no other work waits (a
   ready attempt, or work a tick made due), the next entry is the observation that answers it; the
   NoOp the port committed between them at an idle home, as the fourteenth draft of v1.5 required
   (finding 9), is gone, and with it the publication report's count of them. A new case,
-  `TesseraPublicationTest>>testARequestJustAfterAnObservationBeganIsAnsweredByTheNext` (L2302),
-  shows the second request answered by the very next entry; the thousand-key case (L2301) keeps
+  `TesseraPublicationTest>>testARequestJustAfterAnObservationBeganIsAnsweredByTheNext` (L2306),
+  shows the second request answered by the very next entry; the thousand-key case (L2305) keeps
   its bound with B's queue full. The history format says so; the oracle's rule follows apart (T27).
-- **Routing by range reservation records** (slice 5m; §1.2 rule 5, L452 to L455; ADR-T01 finding
+- **Routing by range reservation records** (slice 5m; §1.2 rule 5, L453 to L456; ADR-T01 finding
   10): a leader learns a declared OID's home from the ranges its home's state holds, the
   deployment's records of every home's first reservation (the static directory keeps them with each
   home's group; a node's loop holds them from the deployment's facts), and the ranges its lookups'
@@ -881,53 +881,53 @@ What follows TM5's close-out, toward the slices that ROADMAP.md lists under 'Lef
   that none holds, whatever its key says. A lookup's answer, on the authority's wire too, carries
   the record `{ home. low. high }`. An OID of a placed home's key outside that home's reservations
   is now `Rejected(NotYetPublished)` naming the turn's own home, not the home its key names, and
-  that rejection names the revision of the state the evaluation read (L455, L2283), not the revision
+  that rejection names the revision of the state the evaluation read (L456, L2287), not the revision
   the turn is recorded at. A fetch made while a lookup is out leaves the looked-up OID a share of
-  the staged-byte bound, so that the OID is fetched at once when the lookup names its home (L2289's
+  the staged-byte bound, so that the OID is fetched at once when the lookup names its home (L2293's
   repeat). New cases in `TesseraLookupTest`: an OID of a range reserved later, looked up and its
-  range cached, and an OID of a placed home's key outside its reservations. L2312's repeat, left
+  range cached, and an OID of a placed home's key outside its reservations. L2316's repeat, left
   from slice 5k, runs in `TesseraLookedUpRangeTest`: with ranges of 24 OIDs, B spends its first
   reservation and publishes the chain in a further range; the key at A awaits the authority once and
   B once, and commits. A leader caches the records its port answers too, so that the port is asked
   once a range. A rise of the floor that refuses the credential of a lookup's answer takes the range
-  cached from it (L464): every attempt that fetches, awaits or holds an observation's answer for an
+  cached from it (L465): every attempt that fetches, awaits or holds an observation's answer for an
   OID of that range looks it up again, giving up its place for the wait, and an observation's answer
-  kept for the OID serves only once the new lookup names the home that gave it (L2290's third
-  repeat). Early shedding and probes look only at objects whose range the leader holds (L492): an
+  kept for the OID serves only once the new lookup names the home that gave it (L2294's third
+  repeat). Early shedding and probes look only at objects whose range the leader holds (L493): an
   attempt that declares an object of no known range is not shed on its account (`TesseraProbeTest`).
-  L2286: a key sent once B has published in a range reserved after A's leader cached B's first is
+  L2290: a key sent once B has published in a range reserved after A's leader cached B's first is
   looked up and commits.
-- **Fit on what staging counted, fact charges included** (slice 5n; §1.2 rule 6, L469; ADR-T01
+- **Fit on what staging counted, fact charges included** (slice 5n; §1.2 rule 6, L470; ADR-T01
   finding 11): a staging whose count passes the staged-byte bound, a fact's charge as much as an
   object's size, ends `NotAdmitted(LimitExceeded(stagedBytes))` before it fetches more, so that the
   order in which sizes and facts arrive does not decide it. Before, a closure that filled the bound
   to within less than a fact charge, beside a declared OID under which nothing is published, was
   admitted once the observation's answer came after the closure. A new case,
-  `TesseraFetchWindowTest>>testAFactChargePastTheBoundIsRefusedLimitExceededInEitherOrder` (L2225),
+  `TesseraFetchWindowTest>>testAFactChargePastTheBoundIsRefusedLimitExceededInEitherOrder` (L2229),
   reads a link of B that holds an object of a third home, so that B's answer arrives once before the
   closure is staged and once after it; both attempts are refused.
-- **A status observation names its answer alone; `PublicationObservation`** (slice 5o; §2.1 L915,
-  L920, §2.4 L1037, §7.2 L2139): a logged status observation of a retired request records edition
+- **A status observation names its answer alone; `PublicationObservation`** (slice 5o; §2.1 L918,
+  L923, §2.4 L1040, §7.2 L2142): a logged status observation of a retired request records edition
   16's answer 4, `RetiredRequest`, its disposition being the key's retirement evidence, which a
   checker reads from the log; the port's answers 8 and 9 (decision T40) are withdrawn, and
   histories carry 4 since. An observation of publication is logged with type
   `publicationObservation`, appended to the log's types so that earlier codes stand; the history
   format's versions 3 and 4 still write it as `strictObservation`. A strict read refused for a full
-  store is `Unavailable(ResourceExhausted)`, as L999 spells it. New
-  `TesseraFailingHomeTest`: L2293 (a queue full of attempts that wait) and L2296 (a session that
+  store is `Unavailable(ResourceExhausted)`, as L1002 spells it. New
+  `TesseraFailingHomeTest`: L2297 (a queue full of attempts that wait) and L2300 (a session that
   closes during a wait) in one group, B's observations held back while its suppliers answer, as
-  L2139 makes a home that cannot make an entry.
-- **What a rebuilt voter keeps of its vote** (slice 5p; §2.1 L901, §7.3 L2495): a rebuild restores
+  L2142 makes a home that cannot make an entry.
+- **What a rebuilt voter keeps of its vote** (slice 5p; §2.1 L904, §7.3 L2499): a rebuild restores
   a voter's log and state alone, and keeps its term and vote where their record verifies. Where it
   does not, the voter may have cast a vote it no longer knows of, so it votes no more under its
   membership and rejoins only as a new voter: the memory store now refuses that rebuild
   (`TesseraStoreRefused`), as the file store did with neither copy of the record intact, where it
-  used to abstain in that term alone. `TesseraRaftNodeTest` gains L2495's two cases, run over
+  used to abstain in that term alone. `TesseraRaftNodeTest` gains L2499's two cases, run over
   both stores: a voter that votes and then has its log corrupted keeps its vote and grants no
   second in its term; one whose record of its term and vote is corrupted is not rebuilt, and the
   other two elect and commit without it.
-- **The dependency set** (slice 5q; §1.3 L579, L580, §2.1 L920, L922, Appendix A L3326, §7.2
-  L2201): a turn records its dependency set, each published object of its own home that it read,
+- **The dependency set** (slice 5q; §1.3 L582, L583, §2.1 L923, L925, Appendix A L3332, §7.2
+  L2205): a turn records its dependency set, each published object of its own home that it read,
   tested or stored into, once, in the order of their OIDs, with the version it read
   (`C(TCE(OBJ))`), as its transition's expected versions; a rejection records its set as a commit
   does. The home takes the turn's reads from the kernel (`Transaction recordReads` before the
@@ -992,7 +992,7 @@ What follows TM5's close-out, toward the slices that ROADMAP.md lists under 'Lef
   `insideTransaction`), `TesseraCopyTest` (15 tests), SNAP-01; the guide says how an application
   copies mutable objects of several homes consistently itself.
 - **The history format's version 6, and every history decided** (slice tessera-checker-gaps,
-  2026-12-15; §1.2 rule 5 L452, §7.2 L2289; §1.1.3 L323–L324, §7.2 L2235): the format carries the
+  2026-12-15; §1.2 rule 5 L453, §7.2 L2293; §1.1.3 L324–L325, §7.2 L2239): the format carries the
   identity authority's further reservations as `reservation` events, so that an OID of a range the
   home's log does not hold resolves to the home it was reserved to, and `shop-2` names the request
   `republish:`. The simulated world notes each further range the authority reserves
@@ -1107,7 +1107,7 @@ What follows TM5's close-out, toward the slices that ROADMAP.md lists under 'Lef
   its first poll past them, at most one straight-line run late, where the interpreter ends exactly
   at the limit (ADR-019 B.12 as amended; ADR-T01's notes of H3). A test with the JIT on and under
   its exit stress shows the interpreter's answers.
-- **The read set of an attempt** (H14; slice tessera-hood-readset; TESSERA v1.6 §1.3 L579, the
+- **The read set of an attempt** (H14; slice tessera-hood-readset; TESSERA v1.6 §1.3 L582, the
   administrator's decision of 2026-12-05): `Transaction recordReads` makes the running attempt
   record, until it ends, the distinct objects whose contents its code reads in the process's own
   storage — slots, bytes and words, by bytecode and by primitives —, and `Transaction
@@ -1129,7 +1129,7 @@ world (decisions T49 to T52; ADR-T01's notes of TM5).
 
 ### Several homes in one group (slice 5a)
 
-- **A checkpoint per home** (slice 5a1; §5.1, L1012): a voter's store keeps the latest verified
+- **A checkpoint per home** (slice 5a1; §5.1, L1015): a voter's store keeps the latest verified
   copy of each home of its group — in memory by home, on a node's disk as a file per home under
   `raft/checkpoints/` — and compacts its log only through a cut that every home's copy covers,
   so that the log keeps what one home still needs. A snapshot carries every copy through the
@@ -1148,7 +1148,7 @@ world (decisions T49 to T52; ADR-T01's notes of TM5).
   home opened first, so TM2 to TM4's cases run unchanged. `TesseraSeveralHomesTest` runs two
   homes: each commits its own, a crash and a restart, compaction, and a follower that installs
   both homes' copies.
-- **A home's inclusion record compacts what every home's copy covers** (slice 5a2; L1012): the
+- **A home's inclusion record compacts what every home's copy covers** (slice 5a2; L1015): the
   voter drops its log's prefix through the least of the record's cut and the other homes'
   copies, where its copy of that home covers the cut (`compactThrough:home:by:`). Before, two
   homes that checkpointed at different times kept the log from ever being compacted again.
@@ -1251,8 +1251,8 @@ world (decisions T49 to T52; ADR-T01's notes of TM5).
 
 ### Time in staging (slice 5d1)
 
-- **Slow and silent suppliers, measured** (slice 5d1; §1.2 rules 6 and 8; §7.2 L2244–L2249,
-  L2259–L2264, L2270, L2273, L2274): the simulated world's suppliers can be slowed on large answers
+- **Slow and silent suppliers, measured** (slice 5d1; §1.2 rules 6 and 8; §7.2 L2248–L2253,
+  L2263–L2268, L2274, L2277, L2278): the simulated world's suppliers can be slowed on large answers
   (`#slowSupplier`) and made to sign one member to a reply (`#signEach`), so that a chain arrives
   one member after another; a stager's leader keeps the record of each staging place it gave up, on
   its monotonic timer, and counts the replies it discarded unread. `TesseraStagingTimeTest` shows
@@ -1264,8 +1264,8 @@ world (decisions T49 to T52; ADR-T01's notes of TM5).
 
 ### Probes and early shedding (slice 5d2)
 
-- **Probes, and attempts shed early** (slice 5d2; §1.2 rule 8; §7.2 L2262–L2264, L2266–L2268,
-  L2270, L2271): a stager's leader probes each home a staging fetches from, a fetch of limit zero
+- **Probes, and attempts shed early** (slice 5d2; §1.2 rule 8; §7.2 L2266–L2268, L2270–L2272,
+  L2274, L2275): a stager's leader probes each home a staging fetches from, a fetch of limit zero
   answered by a reply that verifies within one staging deadline — a statement that nothing is
   published counts, by lineage and timeline alone — and failed at its end. Where its own last probe
   of such a home failed in its current term no longer than a deadline ago, with none answered since,
@@ -1280,7 +1280,7 @@ world (decisions T49 to T52; ADR-T01's notes of TM5).
 ### Observations of publication at the object's home (slice 5e1)
 
 - **The observation, at the home that would publish** (slice 5e1; §2.3 'Observations of
-  publication'; §7.2 L2276 and L2277 at the object's home, L2278): a request of another home's
+  publication'; §7.2 L2280 and L2281 at the object's home, L2282): a request of another home's
   leader (`TesseraObservationRequest`) takes no queue position and is never `QueueFull`; the leader
   keeps the latest of each requester, and a follower, or a replica that loses the lead, redirects
   it. When the leader holds a request, its next state-dependent entry is an observation unless the
@@ -1297,7 +1297,7 @@ world (decisions T49 to T52; ADR-T01's notes of TM5).
 ### Awaiting publication, and the decision (slices 5e2, 5e2b)
 
 - **An attempt that awaits an observation** (slice 5e2; §1.2 rule 5, 'An object under whose OID
-  nothing is published'; §2.3; §7.2 L2233–L2236, L2276, L2281): a supplier's reply that nothing is
+  nothing is published'; §2.3; §7.2 L2237–L2240, L2280, L2285): a supplier's reply that nothing is
   published under a declared OID no longer ends the attempt `UnstagedDependency`. Once nothing is
   left that the attempt knows to fetch from that home, it awaits the home, and its staging is not
   complete while it does. The stager's leader sends the home's leader a request for observations
@@ -1319,7 +1319,7 @@ world (decisions T49 to T52; ADR-T01's notes of TM5).
   its channel when that leader's voter crashes or the delivery is lost (`observationLog`).
   `TesseraAwaitingTest` and a case of `TesseraSeveralGroupsTest` run it.
 - **A fetch that a lagging supplier declines goes to another supplier** (slice 5e2b; §1.2 rule 5,
-  'After an answer shows an OID published'; §7.2 L2277–L2281): once an answer showed an OID
+  'After an answer shows an OID published'; §7.2 L2281–L2285): once an answer showed an OID
   published, every fetch from its home names the answer's revision as its least, and a supplier
   whose applied state lags it declines. The staging counts these declines for each OID
   (`TesseraStaging declined:kind:`, `supplierTurnOf:`) and makes the fetch again of the next
@@ -1328,16 +1328,16 @@ world (decisions T49 to T52; ADR-T01's notes of TM5).
   (`TesseraWorld fetch:home:token:supplier:replica:incarnation:`). The attempt does not await the
   home again for that OID. TM1's local port and a node's port answer `#unsupported`, as for every
   fetch. `testAFetchALaggingSupplierDeclinesGoesToAnotherSupplier` of `TesseraSeveralGroupsTest`
-  runs L2280: the voter on the stager's machine is cut off while the catalogue commits, finds
+  runs L2284: the voter on the stager's machine is cut off while the catalogue commits, finds
   nothing published, then declines the fetch made again, and the next supplier answers; the key
   commits, one observation asked. `testAGroupThatDoesNotAnswerLeavesTheStagingUnstaged` now has
   the retry after the group's restart await the first home and commit, where it ended
-  `UnstagedDependency` (L2280: none while the home's leader answers). `TesseraAwaitingTest` adds
-  two runs to one prefix, one with an evaluation that takes `X` and is not admitted (L2277), a
-  request delivered with the evaluation that gives the OID out (L2278), the OID given out after
-  the rejection, which a fresh attempt of the first key still answers (L2279), and a binding of
-  one unpublished OID under a bound of one fact charge (L2281). Not yet: L2277's repeat at the
-  own home and its logs given to the checker; L2280's repeat with the answer just before the
+  `UnstagedDependency` (L2284: none while the home's leader answers). `TesseraAwaitingTest` adds
+  two runs to one prefix, one with an evaluation that takes `X` and is not admitted (L2281), a
+  request delivered with the evaluation that gives the OID out (L2282), the OID given out after
+  the rejection, which a fresh attempt of the first key still answers (L2283), and a binding of
+  one unpublished OID under a bound of one fact charge (L2285). Not yet: L2281's repeat at the
+  own home and its logs given to the checker; L2284's repeat with the answer just before the
   deadline, and an attempt that gives up its place at the deadline and awaits publication at its
   position (slice 5e3).
 - **The checker judges rejections that name another home** (slice tessera-checker-5e2, written
@@ -1354,7 +1354,7 @@ world (decisions T49 to T52; ADR-T01's notes of TM5).
 ### Awaiting past the deadline (slices 5e3a, 5e3b, 5e3c)
 
 - **An attempt that awaits publication gives up its place at its deadline** (slice 5e3a; §1.2
-  rule 5, 'Not a fetch, and not bounded by the deadline'; rule 8; §7.2 L2265, L2280, L2314): at
+  rule 5, 'Not a fetch, and not bounded by the deadline'; rule 8; §7.2 L2269, L2284, L2318): at
   the staging deadline an attempt is no longer refused `UnstagedDependency` where nothing is left
   to fetch and an OID still awaits an observation, or where every fetch still out was made after
   the last answer that served it. It gives up its place and what it staged, keeps its position,
@@ -1366,16 +1366,16 @@ world (decisions T49 to T52; ADR-T01's notes of TM5).
   acknowledgment a voter sends, so that a group's entries are slower than the deadline while its
   suppliers answer at once (`TesseraWorld` version 8). `TesseraSeveralGroupsTest`: a key behind
   one that awaits slow entries commits meanwhile, and the first is recorded once the answer comes
-  (L2314); back from awaiting, the earliest attempt takes the first place that frees, within one
-  deadline, the run reporting the wait (L2265); an answer just before the deadline is kept and the
-  attempt is staged again and commits (L2280's repeat).
-- **A full queue gives way** (slice 5e3b; §6.2, 'A full queue'; §7.2 L2293–L2294): a delivery
+  (L2318); back from awaiting, the earliest attempt takes the first place that frees, within one
+  deadline, the run reporting the wait (L2269); an answer just before the deadline is kept and the
+  attempt is staged again and commits (L2284's repeat).
+- **A full queue gives way** (slice 5e3b; §6.2, 'A full queue'; §7.2 L2297–L2298): a delivery
   that finds the attempt queue full ends, unevaluated, the attempt with the latest position that
   awaits publication holding no place (`TesseraAttemptQueue latestAwaiting`,
   `TesseraHome giveWay`), its group answered `NotAdmitted(QueueFull)`, and takes its position.
   It is refused `QueueFull` itself only where no attempt so waits.
 - **A session closed during the wait** (slice 5e3c; §6.2, 'When a session closes'; §7.2
-  L2296–L2297): once the leader has committed a `SessionClose`, every queued attempt of a key
+  L2300–L2301): once the leader has committed a `SessionClose`, every queued attempt of a key
   under the session ends unevaluated, giving up its place and what it staged
   (`TesseraStaging closedAt:`), and its group becomes the key's group of lookups, answered
   `ClosedSession` by that group's observation (`TesseraHome endAttemptsUnder:`,
@@ -1385,7 +1385,7 @@ world (decisions T49 to T52; ADR-T01's notes of TM5).
 ### Lookups at the identity authority (slice 5e4a)
 
 - **An OID that no home holds is looked up at the authority** (§1.2 rule 5, 'An OID that no home
-  holds'; §7.2 L2283, L2288, L2289, L2291, L2295, L2298): an OID's key names its only possible home
+  holds'; §7.2 L2287, L2292, L2293, L2295, L2299, L2302): an OID's key names its only possible home
   (ADR-T01 B.4), so the leader's cache of range reservation records is its port's directory, and
   an OID whose key names neither a home the directory places nor its own home is looked up as soon
   as the attempt knows of it — when its staging begins, and when a bundle names such a member —,
@@ -1406,31 +1406,31 @@ world (decisions T49 to T52; ADR-T01's notes of TM5).
   (`TesseraWorldLeases` version 2, `lookUp:token:replica:incarnation:`), and its faults
   `{ #withholdLookups. aBoolean }` and `{ #lookupAnsweredBy. node }` make the authority
   unreachable, or have another machine answer. `TesseraLookupTest`: the rejection and its retry,
-  the flag test, the key that does not send (L2283); the wait while the authority cannot be
-  reached (L2283); a range reserved afterwards leaves the first key decided, and a new key follows
-  §1.1.4 (L2283); a lookup answered late is kept and staged again with no second lookup (L2288);
-  the lookup is sent when staging begins, not behind a held-back fetch (L2289); only the authority
-  answers (L2291); the repeats of L2294 and L2297 with lookups. Not yet (5e4b): the floor during a
-  wait (L2290), the report of the records of answers (L2292), and L2287, which the key's naming
+  the flag test, the key that does not send (L2287); the wait while the authority cannot be
+  reached (L2287); a range reserved afterwards leaves the first key decided, and a new key follows
+  §1.1.4 (L2287); a lookup answered late is kept and staged again with no second lookup (L2292);
+  the lookup is sent when staging begins, not behind a held-back fetch (L2293); only the authority
+  answers (L2295); the repeats of L2298 and L2301 with lookups. Not yet (5e4b): the floor during a
+  wait (L2294), the report of the records of answers (L2296), and L2291, which the key's naming
   of its home turns into the own home's case.
 
 ### A rise of the floor and the records of answers (slice 5e4b)
 
 - **A rise of the floor drops what it refuses** (§1.2 rule 5, 'Verification records', 'Records
-  of answers', 'When the floor refuses one'; §6.5.3; §7.2 L2287, L2290, L2292, L2320): every
+  of answers', 'When the floor refuses one'; §6.5.3; §7.2 L2291, L2294, L2296, L2324): every
   answer of an observation or a lookup is kept with the record of what answered — the credential
   identity and epoch of the home's leader's machine or of the authority's, and the lineage,
   timeline and revision an observation gave; a lookup gives none in Phase 0
   (`TesseraStaging answerRecords`, `TesseraHome recordOfAnswer:lineage:timeline:position:`) —,
-  and the leader's records of its answers report them (`TesseraHome answerRecords`, L2292). A
+  and the leader's records of its answers report them (`TesseraHome answerRecords`, L2296). A
   floor that supersedes the leader's (`TesseraHome raiseFloor:`, `TesseraFloor refusesRecord:`)
   ends an attempt not yet evaluated that staged a member or a fact under a supplier's credential
   it refuses, `NotAdmitted(UnstagedDependency)`, though it had completed, and its retry stages
-  again (L2320, as a rise of the floor); otherwise it drops every kept answer whose credential it
+  again (L2324, as a rise of the floor); otherwise it drops every kept answer whose credential it
   refuses and asks for it again, the attempt keeping its position and its other answers, giving
   up a place it held at once (its hold recorded `#answerDropped`), and neither ending nor
-  evaluated on the dropped answer (L2290, in a place and parked). Lookups are counted apart from
-  requests for observations (`TesseraHome lookupReport`). L2287 ("the home's own state first")
+  evaluated on the dropped answer (L2294, in a place and parked). Lookups are counted apart from
+  requests for observations (`TesseraHome lookupReport`). L2291 ("the home's own state first")
   runs as the own home's case: an OID of the home's key is never looked up, and the home's state
   at the slot decides it, before and after the turn that publishes it. New: `TesseraStaging`
   version 7 (`answerRecords`), `TesseraObservationRequester` version 2, `TesseraWorldLeases`
@@ -1446,8 +1446,8 @@ world (decisions T49 to T52; ADR-T01's notes of TM5).
 
 ### Observations under load, and ticks while an entry waits (slice 5e5a)
 
-- **Observations under load** (§2.3, 'No queue', 'Within two entries', 'Coalesced'; §7.2 L2300,
-  L2301; `TesseraObservationLoadTest`): the home B's attempt queue is kept full of its own
+- **Observations under load** (§2.3, 'No queue', 'Within two entries', 'Coalesced'; §7.2 L2304,
+  L2305; `TesseraObservationLoadTest`): the home B's attempt queue is kept full of its own
   callers' ready attempts, a restock delivered every four ticks, more often than B commits (the
   `QueueFull` refusals are the evidence), for longer than ten staging deadlines, while keys at A,
   and at a further home C of the second group, declare OIDs of B under which nothing is
@@ -1463,7 +1463,7 @@ world (decisions T49 to T52; ADR-T01's notes of TM5).
   run's (`docs/profile.md`).
 - **A tick while an entry waits** (§1.2: a tick takes no part in the slot and may be proposed
   while an entry of the home is unresolved; §1.5: at least once in every tick interval while
-  anything waits). L2300's run with B's commits slowed found that a home whose queue stays full
+  anything waits). L2304's run with B's commits slowed found that a home whose queue stays full
   appended no tick at all: its turn waits for its entry, the simulated world put off every event
   of a replica whose proposal waits, and a turn that ends with work left was served again before
   the wake it had put off. A wake of the ledger's schedule that falls due while the turn waits
@@ -1498,7 +1498,7 @@ world (decisions T49 to T52; ADR-T01's notes of TM5).
   `deferred`): an event for a replica whose turn waits for its proposal — a notice to apply, a
   wake other than the ledger's, an opening, an armed crash point, a test's probe or checkpoint —
   was scheduled again a tick later, and again, so that every tick a slow commit waited cost the
-  run an event for each one put off: the slowed L2300 case took 15,164 events and ran past
+  run an event for each one put off: the slowed L2304 case took 15,164 events and ran past
   the reference executor's step budget. Such events are now kept in the order they came
   (`putOff:for:`) and scheduled a tick after the proposal is answered or the voter crashes
   (`releasePutOff:`), the tick at which trying again first found the proposal gone: the same
@@ -1507,7 +1507,7 @@ world (decisions T49 to T52; ADR-T01's notes of TM5).
 ### More than one request, and its rounds (slice 5e5b)
 
 - **More than one request holds** (§2.3, 'What a request names', 'The first request, and the next
-  at once', 'Rounds are bounded', 'Who waits'; §1.2 rule 8; §7.2 L2303–L2306;
+  at once', 'Rounds are bounded', 'Who waits'; §1.2 rule 8; §7.2 L2307–L2310;
   `TesseraObservationRoundsTest`): at A, 23 attempts each declare an OID of B under which nothing
   is published and a 24th declares `k` of them, so that A's queue, scaled to 24 positions with `k`
   of 6, holds its positions. In every run each key is decided `Rejected(NotYetPublished)`, places
@@ -1571,7 +1571,7 @@ world (decisions T49 to T52; ADR-T01's notes of TM5).
   fetched twice and the request commits; of two blobs of 9 KiB one is staged and the attempt is
   refused `NotAdmitted(LimitExceeded(stagedBytes))`.
 - **Neither awaits B while a fetch of B is out** (§1.2 rule 5, 'When an attempt comes to wait'; §7.2
-  L2307): a key declares X1 and X2 of B, under which nothing is published, with X2's fetch held
+  L2311): a key declares X1 and X2 of B, under which nothing is published, with X2's fetch held
   back, and a large binding declares 40 such OIDs, more than the window holds, at a stager whose `k`
   is 40. The large binding is named whole, in a request of its own, once its last fetch is answered;
   the key is named whole once X2 is answered, 301 ms after X1; both are decided
@@ -1583,7 +1583,7 @@ world (decisions T49 to T52; ADR-T01's notes of TM5).
 - `TesseraHome stage:fetch:limit:in:` replaces `stage:fetch:in:` and `TesseraStaging
   sent:token:limit:` replaces `sent:token:`; `TesseraShopFixture publishBlob:` publishes one large
   object; `unpublishedOfB:` and `assertNotYetPublished:oid:` move up to `TesseraGroupCase`.
-- **More than a request holds** (§7.2 L2313; §2.3, 'What a request names', 'The first request, and
+- **More than a request holds** (§7.2 L2317; §2.3, 'What a request names', 'The first request, and
   the next at once', 'Rounds are bounded'; `TesseraMoreThanARequestTest`): at the gate staging
   scale, with A's `k` scaled from the profile's 478 to 40 and the profile's staging deadline of
   10 s, B publishes 60 small deeply immutable objects behind a root while its replica on the
@@ -1608,7 +1608,7 @@ world (decisions T49 to T52; ADR-T01's notes of TM5).
   a further wait once nothing is left to fetch from its home.
 - **A staging's turn after a reply costs as many steps as its homes, not its OIDs** (TM5's slice
   5e5c): with hundreds of OIDs in one staging, the questions the home asks after every reply had
-  each scanned all of them, and the key of L2313 at the profile's `k` staged for minutes in the live
+  each scanned all of them, and the key of L2317 at the profile's `k` staged for minutes in the live
   image. `TesseraStaging` version 4 keeps the homes of its unpublished OIDs (`unpublishedHomes`)
   and the homes whose waits have begun (`begun`), so that `awaitedHomes` no longer collects the
   awaited OIDs of every home, nor `beginWaitsFrom:` looks for work of a home again until an OID of
@@ -1621,7 +1621,7 @@ world (decisions T49 to T52; ADR-T01's notes of TM5).
 
 ### Further waits, and a chain behind a lagging replica (slice 5e6)
 
-- **Not held by another home** (§7.2 L2308; §1.2 rule 5, 'When an attempt comes to wait'; §2.3,
+- **Not held by another home** (§7.2 L2312; §1.2 rule 5, 'When an attempt comes to wait'; §2.3,
   'The first request, and the next at once'; `TesseraFurtherWaitTest`): a key at A declares X, an
   OID of B under which nothing is published, and an object of a third home C that holds a leaf of
   B, which B's replica on the stager's machine lags, and C's object's fetches are held back. The key
@@ -1629,18 +1629,18 @@ world (decisions T49 to T52; ADR-T01's notes of TM5).
   once C's object arrives and the leaf's fetch finds nothing published, the key begins a further
   wait, and the next request names it with the leaf alone. The leaf is fetched first and again from
   the lagging replica, which declines the second, then from another, and the key commits. The
-  lagging replica stands in for L2308's collected member: deletion is disabled at the gate.
-- **An attempt ahead that begins to wait later is named first** (§7.2 L2310; §2.3, 'What a request
+  lagging replica stands in for L2312's collected member: deletion is disabled at the gate.
+- **An attempt ahead that begins to wait later is named first** (§7.2 L2314; §2.3, 'What a request
   names', 'Rounds are bounded'): of three attempts that each await one unpublished OID of B, the
   one ahead whose fetch is answered last, after the one behind it began to wait, is named before
   it in the next request, and the one behind is named in its first round against a bound of 2.
   All three are decided `Rejected(NotYetPublished)`.
-- **An answer from before the commit decides no later key** (§7.2 L2315; §1.2 rule 5, 'One request
+- **An answer from before the commit decides no later key** (§7.2 L2319; §1.2 rule 5, 'One request
   may serve every attempt that began staging before it was sent'): a first key is recorded
   `Rejected(NotYetPublished)` for X; B then commits a catalogue under X, and a further key whose
   fetch of X goes to the replica that lags the commit awaits B again, in a second request, and
   commits, its fetch made again declined by the lagging replica and answered by another.
-- **A chain behind a lagging replica** (§7.2 L2312; §1.2 rule 5, 'After an answer shows an OID
+- **A chain behind a lagging replica** (§7.2 L2316; §1.2 rule 5, 'After an answer shows an OID
   published', 'Not a fetch, and not bounded by the deadline';
   `TesseraChainBehindALaggingReplicaTest`): B and C publish a deeply immutable chain M_1 → C_1 → … →
   M_8 that B's lagging replica lags, and B's entries are slower than A's deadline of 1 s. A key at A
@@ -1666,7 +1666,7 @@ world (decisions T49 to T52; ADR-T01's notes of TM5).
   `parkedMemoryAtA` and the helpers of `TesseraMoreThanARequestTest`, which stands on it);
   `TesseraShopFixture publishLink:holding:` publishes a link of a chain that alternates between two
   homes.
-- L2309 is not run here: its first part needs a member collected after a supplier applied the
+- L2313 is not run here: its first part needs a member collected after a supplier applied the
   answer's revision, which a lagging replica cannot stand in for, and its repeat is a rise of the
   floor, slice 5g's (ADR-T01, finding 8).
 
@@ -1689,7 +1689,7 @@ world (decisions T49 to T52; ADR-T01's notes of TM5).
   as before, so that `LimitExceeded(stagedBytes)` still rests on a live supplier's statement of a
   size and a silent supplier still gives `UnstagedDependency`. The bytes counted are the same
   either way. The cache is asked per item taken, so that a staging's turn after a reply still
-  costs as many steps as its homes (L2313).
+  costs as many steps as its homes (L2317).
 - **Early shedding spares what the cache holds** (§1.2 rule 8, 'Early shedding': 'Not from a
   cache'; `TesseraHome mayStageFromCache:home:`): an attempt waiting for a place is not shed for a
   home whose declared objects the cache holds within what the bound has left. Probes are sent as
@@ -1697,45 +1697,45 @@ world (decisions T49 to T52; ADR-T01's notes of TM5).
 - **Floor drops and leadership** (§1.2 rule 5, 'Verification records'; rule 8): a rise of the
   floor drops every entry whose record it refuses, and a replica forgets its cache when it stops
   leading or leads in a new term.
-- **A cache changes nothing** (§7.2 L2324; `TesseraCacheTest`): a key that sums the labels along
+- **A cache changes nothing** (§7.2 L2328; `TesseraCacheTest`): a key that sums the labels along
   a chain of three shelves runs with no cache, with a cold cache, with the cache it warmed, and
   with one evicted every ten ticks while it stages: each commits with the same result, the same
   three members and the same count toward the bound, and the warm run fetches nothing for reading.
   A closure that does not fit is refused `LimitExceeded(stagedBytes)` cold and warm, and ends
-  `UnstagedDependency` with the supplier silent and the cache warm (L2222, L2223). With a home
+  `UnstagedDependency` with the supplier silent and the cache warm (L2226, L2227). With a home
   silent, the four keys waiting for a place are shed while a key whose declaration the cache holds
-  takes a place, is staged from it and commits (L2269). A slow chain's retry stages its first two
-  members from the cache, fetches the third and commits; the run reports it (L2248). A rise of the
+  takes a place, is staged from it and commits (L2273). A slow chain's retry stages its first two
+  members from the cache, fetches the third and commits; the run reports it (L2252). A rise of the
   floor drops what the cache keeps, and the next key fetches again under the renewed credential.
   `TesseraStagingCacheTest` covers the cache alone.
 - **The count toward the bound** is in each hold's record: `TesseraStaging holdReleasedAt:`
   answers `{ pass. queued. taken. ended. released. outcome. members. bytes }` and a home's
   `placeHolds` `{ … outcome. members. key. bytes }`. A home answers `cacheReport`, `{ entries.
   bytes. hits. kept. evicted. dropped }`, and evicts every entry on `evictCache`.
-- L2286's cache of ranges is not built: each attempt looks up afresh an OID that no home holds
+- L2290's cache of ranges is not built: each attempt looks up afresh an OID that no home holds
   (5e4a), so that no answer kept from before a reservation can decide a key, as
   `TesseraLookupTest`'s new key after the reservation shows.
 
 ### A rise of the floor (slice 5g)
 
-- **An answer the floor drops is asked for again by name** (§7.2 L2309, its repeat; §1.2 rule 5,
+- **An answer the floor drops is asked for again by name** (§7.2 L2313, its repeat; §1.2 rule 5,
   'When the floor refuses one'; `TesseraFurtherWaitTest`): a key awaits B for an OID X that a
   lagging replica found unpublished; the answer shows X published, and before the fetch that
   follows is answered, the floor rises past the credential the answer came under. The answer is
   dropped, the attempt gives up its place (`#answerDropped`), the next request names X again
-  although the first named it, and the key commits on the new answer. L2309's first part needs a
+  although the first named it, and the key commits on the new answer. L2313's first part needs a
   member collected after the answer and is not run: deletion is disabled at the gate (ADR-T01,
   finding 8).
 - With it the rise of the floor is complete for 0b's staging: what was staged under a refused
-  credential ends the attempt before its evaluation and its retry stages again (5e4b, L2320 to
-  L2323), a kept answer of an observation or a lookup is dropped and asked for again, in a place
-  or parked (5e4b, L2290), and the cache drops its refused entries (5f). §7.8's case of a rise
-  (L2823) is the staging model's.
+  credential ends the attempt before its evaluation and its retry stages again (5e4b, L2324 to
+  L2327), a kept answer of an observation or a lookup is dropped and asked for again, in a place
+  or parked (5e4b, L2294), and the cache drops its refused entries (5f). §7.8's case of a rise
+  (L2827) is the staging model's.
 
 ### Strict queries with declared dependencies (slice 5h1)
 
 - **A strict query declares its cross-home dependencies as a request does, and they are staged
-  in the same way** (§2.3, 'Queries that read across homes'; §1.1.4; §7.2 L2325–L2329;
+  in the same way** (§2.3, 'Queries that read across homes'; §1.1.4; §7.2 L2329–L2333;
   `TesseraDeclaredQueryTest`). A home accepts QUERY's `declared` with BIND's checks, gives the
   query key's attempt a staging at its position, and evaluates the query on what was staged, in a
   turn of its own: a declared read reads the staged copy, a flag test is answered from the fact.
@@ -1754,7 +1754,7 @@ world (decisions T49 to T52; ADR-T01's notes of TM5).
 
 - **An evaluation of a query key serves a member only where every fact it relied on that could
   have changed was requested after the member arrived** (§6.2, 'What an evaluation of a query
-  serves', 'What remains of a group'; §7.2 L2342–L2354; `TesseraJoinedQueryTest`). Each member of
+  serves', 'What remains of a group'; §7.2 L2346–L2358; `TesseraJoinedQueryTest`). Each member of
   a query key's group keeps a token of its arrival, and each staged fact that nothing is yet
   published under an OID — an observation's `#unpublished`, a lookup's `#noRange` — the token of
   the request that obtained it. The attempt relies on such a fact where its evaluation used it
@@ -1771,7 +1771,7 @@ world (decisions T49 to T52; ADR-T01's notes of TM5).
 
 ### The remaining query and staging cases of §7.2 (slice 5h3)
 
-- **§7.2's last query and staging cases run, on what 5b to 5h2 built** (L2330–L2336, L2357).
+- **§7.2's last query and staging cases run, on what 5b to 5h2 built** (L2334–L2340, L2361).
   A deposed leader, cut off while a new leader commits, answers `Unavailable` once its `NoOp`
   cannot commit, where its own state would give `NotYetPublished` (a query to an object the new
   leader published), `UndeclaredRead` or `MutationRequiresRequest` (through a field the new leader
@@ -1781,7 +1781,7 @@ world (decisions T49 to T52; ADR-T01's notes of TM5).
   own while the attempt still stages (`TesseraStagingLeaderTest`). A supplier whose answers
   state another recovery lineage or timeline, signed as its machine signs every answer, is
   refused: the attempt ends `NotAdmitted(UnstagedDependency)` (`TesseraMisstatedSupplierTest`,
-  on `TesseraMisstatingWorld`). L2336's position beyond a checkout cut does not arise in Phase 0,
+  on `TesseraMisstatingWorld`). L2340's position beyond a checkout cut does not arise in Phase 0,
   which has no checkouts.
 
 ### Several homes of one group on a node (slice 5i1)
@@ -1858,7 +1858,7 @@ world (decisions T49 to T52; ADR-T01's notes of TM5).
 
 ### §7.8's staging model
 
-- **The executable model of §7.8's staging progress** (L2817–L2838; decision T27;
+- **The executable model of §7.8's staging progress** (L2821–L2842; decision T27;
   `crates/mt-conformance/tests/tessera_staging_model.rs`, on `stateright`), written from the
   specification alone beside the 0a model: a staging home with its attempt queue, places and slot,
   two supplier homes with a lagging follower, observations of publication and lookups, and the
@@ -1868,7 +1868,7 @@ world (decisions T49 to T52; ADR-T01's notes of TM5).
   Nineteen tests run in about 15 s (`cargo test -p mt-conformance --test tessera_staging_model`);
   [docs/checker.md](docs/checker.md) describes it. Queries with declared dependencies come with
   slice 5h. Five questions on the text for the administrator are ADR-T01's findings 11 to 15.
-- **The executable model of §7.8's queries with declared dependencies** (L2835, L2836; T27;
+- **The executable model of §7.8's queries with declared dependencies** (L2839, L2840; T27;
   `crates/mt-conformance/tests/tessera_query_model.rs`), the cases the staging model left to
   slice 5h, written from the specification alone: one staging home serving one query key, two or
   three deliveries arriving at any point, a query that declares an object of another home or of
@@ -1876,9 +1876,9 @@ world (decisions T49 to T52; ADR-T01's notes of TM5).
   publication, the evaluation and the entry it proposes (a result's observation, a failure's
   `NoOp`), the next attempt staged afresh, a publication, the caller's learning of it and a
   deposed leader. Eleven properties hold in every reachable state and progress holds under weak
-  fairness; a sweep checks all 208 configurations (823,846 states), and the faults of L2909's
-  query half, L2910, L2911, §7.2 L2334, L2868, L2893, L2894 and L2922, two seeded defects of
-  L2836 and a failing dependency each yield a counterexample. Ten tests run in about 15 s. Four
+  fairness; a sweep checks all 208 configurations (823,846 states), and the faults of L2913's
+  query half, L2914, L2915, §7.2 L2338, L2872, L2897, L2898 and L2926, two seeded defects of
+  L2840 and a failing dependency each yield a counterexample. Ten tests run in about 15 s. Four
   questions on the text are ADR-T01's findings 16 to 19.
 
 ### Under the hood
@@ -1936,8 +1936,8 @@ in the conformance report [docs/conformance-0a.md](docs/conformance-0a.md).
   starts again from it. A compacted voter whose copy fails its checksum stops until rebuilt. The
   file store's checkpoint file is now a whole record, its checksum covering the home and the cut.
   `TesseraCheckpointTest` covers compaction, a follower that catches up by snapshot, each voter
-  removed in turn (§7.3 L2495), a damaged copy after compaction, and storage withheld then given
-  back (L2555, L2558); the Raft, file store and wire tests cover the parts.
+  removed in turn (§7.3 L2499), a damaged copy after compaction, and storage withheld then given
+  back (L2559, L2562); the Raft, file store and wire tests cover the parts.
 - **Retirement** (TM4's slice 4c; §1.5, §1.4 rule 2): a completion's record is retired once a
   qualifying checkpoint includes it and `T_retire` has been credited on the ledger since that
   inclusion's anchor: the leader commits the retirement transition `RET`, and the key keeps only
@@ -1948,7 +1948,7 @@ in the conformance report [docs/conformance-0a.md](docs/conformance-0a.md).
   checkpoint within half the inclusion lag bound of a completion, and the simulated world
   measures the lag. The configuration carries `T_retire` and the bound
   (`withRetirementAfter:inclusionLag:`). `TesseraRetirementTest` covers retirement and its
-  answers, rejections, withheld storage, lookups across the retirement (L2153–2154, L2186), a
+  answers, rejections, withheld storage, lookups across the retirement (L2156–2157, L2189), a
   change of leader and a restart from a copy.
 - **Closing a session** (TM4's slice 4d, first part; §1.5, §1.4 rule 4): a request to close a
   session (`TesseraSessionClose`; `Tessera closeSession:at:` for a caller) commits `SessionClose`
@@ -1960,7 +1960,7 @@ in the conformance report [docs/conformance-0a.md](docs/conformance-0a.md).
   `TesseraSessionClosed`) to a lookup and an attempt, and never runs; completed keys keep their
   results. The authority issues sessions with `T_session` on its own clock (`sessionLifetime:`,
   `closeExpiredAt:`) and certifies each closure (`certificationOf:`); the home runs no timer of
-  its own. `TesseraSessionCloseTest` covers the cases of L2408–2412, `TesseraSessionLifetimeTest`
+  its own. `TesseraSessionCloseTest` covers the cases of L2412–2416, `TesseraSessionLifetimeTest`
   expiry, §7.3 step 2, a change of leader and a restart from a copy.
 - **Compacting a closed session** (TM4's slice 4d, second part; §1.5, §1.4 rule 1): a closure
   is included like a completion, and once `T_retire` has been credited since its inclusion and
@@ -2033,20 +2033,20 @@ in the conformance report [docs/conformance-0a.md](docs/conformance-0a.md).
   new question of every log port, `blocksOf:after:`. `TesseraGroupAllocationTest` forces that
   order on a simulated group.
 - **An identity authority that stops and starts again** (TM4's slice 4f3, first step; §7.2
-  L2398, §7.6 L2722): the authority can be stopped in place and restarted on its journal, as the
+  L2402, §7.6 L2726): the authority can be stopped in place and restarted on its journal, as the
   simulated group's outages of the authority will need. While it is down, every act is refused
   with `TesseraAuthorityUnavailable` and nothing is recorded; after its restart it knows every act
   it recorded, has forgotten the requests that waited and a transition that was proposed but not
   committed, and never reuses a transition's token. `leaseFacts` answers the group, the serving
   epoch, the voters, the lease and Δ_guard. `TesseraAuthorityTest` covers the refusals, the
   replay, the tokens and the actor's restart.
-- **A voter's validations, told and stalled** (TM4's slice 4f3, second step; §6.4.3 L1692–L1694,
-  L2706–L2708): a voter tells its lease holder of every validation and what it made eligible,
+- **A voter's validations, told and stalled** (TM4's slice 4f3, second step; §6.4.3 L1695–L1697,
+  L2710–L2712): a voter tells its lease holder of every validation and what it made eligible,
   for the simulated group's oracle; a world can stall a voter's validation, which then writes
   on but reports nothing beyond what was eligible before; a truncation lowers what is eligible.
   A lease holder replaces a request unanswered for a whole lease and says when it next needs to
   be woken. `TesseraLeasedRaftNodeTest` and `TesseraLeaseHolderTest` cover them.
-- **The simulated group holds leases** (TM4's slice 4f3, third step; §6.4.3, Appendix A L3360):
+- **The simulated group holds leases** (TM4's slice 4f3, third step; §6.4.3, Appendix A L3366):
   a simulated world can hold its voters' leases from an identity authority, each voter fenced by
   its own lease holder from its boot, the authority's requests, transitions and grants carried
   as events of the world, and a run's oracle checking that every validation falls under a
@@ -2054,19 +2054,19 @@ in the conformance report [docs/conformance-0a.md](docs/conformance-0a.md).
   profile's 60-minute leases and Raft timing × 100: every voter is leased before it writes, one
   transition grants all three at boot, and leases are renewed at the margin with no voter ever
   unleased; a simulated hour costs about 5,000 events.
-- **Every simulated group case runs under leases** (TM4's slice 4f3, fourth step; L2562): the
+- **Every simulated group case runs under leases** (TM4's slice 4f3, fourth step; L2566): the
   tests of a home on the simulated group run under fencing mechanism 3 from the first entry,
   with the authority answering at once, so that their schedules are the ones they had; all of
   them pass unchanged.
-- **The run's oracle under leases** (TM4's slice 4f3, fifth step; §7.6 L2722, L2726, §7.3
-  L2535): every simulated group case now ends by asserting that the oracle found no fence
+- **The run's oracle under leases** (TM4's slice 4f3, fifth step; §7.6 L2726, L2730, §7.3
+  L2539): every simulated group case now ends by asserting that the oracle found no fence
   violation — no validation outside a committed grant's guard or under a lease of an earlier
   incarnation, no grant added to a transition after its proposal, no report beyond what the
   voter validated — and the run records when a majority first holds an index eligible beside
   the leader's commit. `TesseraLeaseTest` shows the oracle catching an authority that adds a
   late request to an outstanding transition, and the correct authority making it wait.
-- **Outages of the identity authority** (TM4's slice 4f3, sixth step; §7.2 L2396–L2398, §7.6
-  L2718–L2722, L2725): a simulated group's authority can be stopped and started again, its
+- **Outages of the identity authority** (TM4's slice 4f3, sixth step; §7.2 L2400–L2402, §7.6
+  L2722–L2726, L2729): a simulated group's authority can be stopped and started again, its
   clock run fast, and one voter's grants withheld. With 60-minute leases, an outage shorter
   than the margin stops nothing; a longer one stops every voter at its lease's end and the group
   commits again soon after the authority returns; a leader replaced while it is away is followed
@@ -2074,7 +2074,7 @@ in the conformance report [docs/conformance-0a.md](docs/conformance-0a.md).
   sessions and ranges are refused meanwhile; a stop in the middle of a transition gives nothing
   out of it; and a voter whose grants are withheld stops while the others go on.
 - **Suspended machines, stalled validations and broken lease holders** (TM4's slice 4f3, seventh
-  step; §7.6 L2719, L2724, L2726, §7.2 L2397): a simulated voter's machine can be suspended
+  step; §7.6 L2723, L2728, L2730, §7.2 L2401): a simulated voter's machine can be suspended
   (its timer counting on), its validation stalled, and its lease holder made to refuse the
   authority's key; two broken holders — one keeping its lease across a restart, one measuring a
   lease from its request's last sending — are caught by the run's oracle, while the holder as it
@@ -2092,14 +2092,14 @@ in the conformance report [docs/conformance-0a.md](docs/conformance-0a.md).
   the holder reading its timer afresh), and relays its callers' sessions, refused as unavailable
   while the authority is down. In one image three leased node loops elect, commit and tick; an
   outage shorter than the margin stops no commit, and a longer one stops commits until grants
-  resume (§7.2 L2394, L2398). TM3's gate runs under the authority's 20-second leases, and a
+  resume (§7.2 L2398, L2402). TM3's gate runs under the authority's 20-second leases, and a
   third harness case takes the authority away across processes: for 5 s no commit stops, for
   30 s commits stop once every lease has ended and resume soon after its return, and a group
   whose nodes all start again while it is away commits once it is back. A node's elections now
   wait 2 to 4 s: under leases each durable write is followed by a synced record of eligibility,
   and a group starting again at once spent passes of more than a second catching up.
 - **Further ranges of a home's reservations** (TM4's slice 4f5; §1.1.1, Appendix A, Identity
-  reservations; §7.2 L2423–L2433): a leader whose unused OIDs or effect IDs fall below four
+  reservations; §7.2 L2427–L2437): a leader whose unused OIDs or effect IDs fall below four
   blocks asks the identity authority for the kind's next range by its number, outside the slot,
   and commits the answer as an RSV entry; the home's blocks then come from every range it holds.
   The authority answers each number with one range, recorded, so a lost answer or a second
@@ -2161,11 +2161,11 @@ in the conformance report [docs/conformance-0a.md](docs/conformance-0a.md).
   histories judged, and `export_histories.py --every` writes the history of each of the 77
   simulated group cases, each in a process of its own, all of which the checker accepts.
 - **Fixed: a status lookup refused for storage is `OutcomeUnknown`** (found by the checker
-  written apart; §1.4 rule 5, L770): past the normal share a lookup was answered
+  written apart; §1.4 rule 5, L773): past the normal share a lookup was answered
   `Unavailable(resourceExhausted)`, as a query is; a lookup belongs to an identified request,
   and the home that cannot give its authoritative status answers `OutcomeUnknown`. So does a
   mutating retry of a recorded key, which a lookup's observation answers; the storage-class test
-  asserts it too. A query keeps `Unavailable(resourceExhausted)` (§2.4, L1033). The administrator
+  asserts it too. A query keeps `Unavailable(resourceExhausted)` (§2.4, L1036). The administrator
   confirmed the reading on 2026-12-04 (ADR-T01's notes of TM4).
 - **Fixed: the retirement run across processes lost log entries on a loaded machine**: its caller
   fetched the committed log only at its retries, every 2 s, and the nodes once compacted the
@@ -2293,7 +2293,7 @@ in the conformance report [docs/conformance-0a.md](docs/conformance-0a.md).
   `scripts/check.sh`: its manifests, its references as renderings of the pages, every class it
   names a class of the project, and every example it marks evaluated in the project's image.
 - **Decided:** T28 (`run`'s two options), T29 (main's areas stay on `TESSERA` until the merge), T30
-  (a Rust harness), T31 (§7.2 L2196's interpreter written apart dismissed), T32 (`netConnect`
+  (a Rust harness), T31 (§7.2 L2200's interpreter written apart dismissed), T32 (`netConnect`
   needs a grant), T33 (the first push), T34 to T36 (the pages and the plugin).
 
 ### Under the hood
@@ -2366,7 +2366,7 @@ in the conformance report [docs/conformance-0a.md](docs/conformance-0a.md).
   and what it publishes, and the object table keeps its OIDs in order: in a home of about 2,000
   objects a small turn takes about 3.5 ms where it took about 0.5 s.
 - **Moved or dismissed, by name:** §7.2's allocation cases with the authority away go to TM4 with
-  fencing (T26); §7.2 L2196's run against an interpreter written apart is dismissed (T31).
+  fencing (T26); §7.2 L2200's run against an interpreter written apart is dismissed (T31).
 
 ### Under the hood
 

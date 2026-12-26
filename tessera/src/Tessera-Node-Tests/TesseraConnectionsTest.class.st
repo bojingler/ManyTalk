@@ -519,7 +519,7 @@ TesseraConnectionsTest >> testAnAcceptedChannelIdleForLongEnds [
 
 { #category : #tests }
 TesseraConnectionsTest >> testTheSideThatMadeAChannelHearsNoneThatDoesNotRead [
-	"§6.5.4, 'A peer that does not read' (L1980), names no side: while node-1 holds more for node-2 than the unsent bound, it does not read what node-2 writes on the channel that node-1 made, and rests all the same; once node-2 has taken it, both hear each other."
+	"§6.5.4, 'A peer that does not read' (L1983), names no side: while node-1 holds more for node-2 than the unsent bound, it does not read what node-2 writes on the channel that node-1 made, and rests all the same; once node-2 has taken it, both hear each other."
 	| one two link got began |
 	one := self voters: 'node-1'.
 	two := self voters: 'node-2'.

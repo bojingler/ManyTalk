@@ -1,8 +1,8 @@
-# TESSERA — Reproducibility part (Appendix A.1), edition 17
+# TESSERA — Reproducibility part (Appendix A.1), edition 18
 
-**Status:** this is the reproducibility part that §1.3 and Appendix A.1 of version 1.6 of the TESSERA specification require of an execution profile. It fixes the instruction set `TIS-1`, the canonical encoding `TCE-1`, the encodings of objects, code, bindings, results, and compared records, the encodings that trust suite `TS-1` adds to its standards, and test vectors for all of them. Every vector was produced by the reference program `tessera_a1_edition17_reference.py`, which accompanies this document, and is reproduced by that program's self-test. Nothing here has been run by a virtual machine or checked by a second implementation. Where this document and the specification disagree, the specification governs and the disagreement is a defect of this edition.
+**Status:** this is the reproducibility part that §1.3 and Appendix A.1 of version 1.6 of the TESSERA specification require of an execution profile. It fixes the instruction set `TIS-1`, the canonical encoding `TCE-1`, the encodings of objects, code, bindings, results, and compared records, the encodings that trust suite `TS-1` adds to its standards, and test vectors for all of them. Every vector was produced by the reference program `tessera_a1_edition18_reference.py`, which accompanies this document, and is reproduced by that program's self-test. Nothing here has been run by a virtual machine or checked by a second implementation. Where this document and the specification disagree, the specification governs and the disagreement is a defect of this edition.
 
-**Edition.** This is edition 17. It is published with profile `P0-default-23`, whose sizing part is Appendix A of version 1.6 of the specification. It supersedes edition 16, which `P0-default-22` carried, and the fifteen editions before that. It was produced as a new edition, from a copy of the sources of edition 16, and the earlier editions are unchanged. The initiator's channel proof names no credential of the responder, which the initiator has not yet seen when it sends it (R9.4). A first enrollment is refused over a key that the issuer has certified before, for any machine (R9.5). A floor statement carries on every suite that an earlier one retired (R9.3), and a machine stores the order of a key rotation with its new key pair (R9.6). R12 lists the differences. The file names of this edition name no profile, so that they do not go stale when the sizing part changes.
+**Edition.** This is edition 18. It is published with profile `P0-default-24`, whose sizing part is Appendix A of version 1.6 of the specification. It supersedes edition 17, which `P0-default-23` carried, and the sixteen editions before that. It was produced as a new edition, from a copy of the sources of edition 17, and the earlier editions are unchanged. It bounds how deeply arrays and maps nest and how long a bignum is, so that no decoder follows its input without bound, whoever sent it (R1). It lists the responder's check of the initiator's channel proof (R9.4). R12 lists the differences. The file names of this edition name no profile, so that they do not go stale when the sizing part changes.
 
 **Change rule.** The profile identifies this document, the reference program, and the vector file by content hash (specification, Appendix A.1). Changing a byte of any of them is a new edition and a new profile version.
 
@@ -27,6 +27,8 @@
 - **Shortest heads.** Every length and integer uses the shortest head that holds it.
 - **Integers.** An integer from −2^64 to 2^64 − 1 is encoded in major type 0 or 1. Any other integer is a bignum whose byte string has no leading zero byte.
 - **Maps.** Keys are unsigned integers, each at most once, in ascending order.
+- **Bignums.** The byte string of a bignum is at most 512 bytes, which holds every integer of R2. A decoder MUST reject a longer one, and no encoder produces one.
+- **Nesting.** An array or a map at the top of an input stands at depth 1, and one inside it at one more than the array or map that holds it. No input holds an array or a map deeper than 4,096. A decoder MUST reject input that would pass that depth, without following it further, and MUST accept input up to it. No encoder produces deeper input. The bound holds for every input, an opening message from a party that has proved nothing among them (R9.4). A value whose encoding would pass it is not a value of R2, and §1.3 of the specification says what an evaluation that would produce one does.
 - **Decoding.** A decoder MUST reject input that breaks any rule above, and input followed by further bytes. Decoding and encoding again MUST give the input back.
 
 Record type codes:
@@ -388,11 +390,11 @@ CHCTX   = [45, suite, profile, deployment, lineage, [initiatorId, [role, scope]]
 CHPROOF = [46, side, binding, ownCredential, peerCredential]
 ```
 
-- `profile` is the profile version in force, as ASCII bytes. The initiator is the TLS client. The vector `TS-CHCTX-01` is computed for `P0-default-23`, the profile this edition is published with, so it is also the context of a live channel under that profile between the two machines it names. Under any other profile version the vector does not apply, and the specification requires an edition that names that version (Appendix A.1).
+- `profile` is the profile version in force, as ASCII bytes. The initiator is the TLS client. The vector `TS-CHCTX-01` is computed for `P0-default-24`, the profile this edition is published with, so it is also the context of a live channel under that profile between the two machines it names. Under any other profile version the vector does not apply, and the specification requires an edition that names that version (Appendix A.1).
 - **Binding.** The binding is the TLS exporter of 48 bytes with label `EXPORTER-TESSERA-TS1-channel` and context `H(TCE(CHCTX))`.
 - **Opening message.** The first bytes each side sends on the connection, initiator first, are the TCE array `[signedMCRED, signedISSUER, chctx, signedCHPROOF, signedFLOOR]`, preceded by its length as a four-byte big-endian integer. `signedFLOOR` is the floor statement of highest sequence that the sender holds. `chctx` is the byte string `TCE(CHCTX)`, and both sides MUST send the same bytes. The responder MUST find itself named in it, in a role it holds.
-- **Opening bound.** The length that precedes an opening message counts the bytes of the TCE array and not its own four. A side MUST NOT send an opening message longer than the profile's opening bound, which is 131,072 bytes (128 KiB) under `P0-default-23`. A side that reads a length above the bound closes the connection and reads nothing further from it. A length at the bound is read. The vectors `TS-OPENLEN-01` and `TS-OPENLEN-02` give the four bytes at the bound and one byte over it. How many connections a side accepts before both proofs, and how long it waits for them, are rules of the specification (§6.5.4) and fix no bytes.
-- **Proof.** `side` is 0 for the initiator and 1 for the responder. `ownCredential` is the identity of the side's own credential. `peerCredential` is the identity of the initiator's credential in the responder's proof, and `null` in the initiator's: the initiator sends its opening first, before it has seen the responder's credential, which changes with every renewal. The binding covers the key agreement, both machine identities, and both roles, so the initiator's proof serves no other connection and no other peer, and the initiator judges the responder's credential itself before it accepts anything. Each side checks that the peer's proof names the peer's credential as `ownCredential`, and the initiator checks that the responder's names its own as `peerCredential`. The vectors `TS-CHPROOF-01` and `TS-CHPROOF-02` are the two proofs of one channel. The role a side claims in `CHCTX` MUST be among the roles of its credential. The one exception is an enrollment (R9.5): the initiator claims role 8 and presents no credential, and the responder's proof carries `null` as `peerCredential`.
+- **Opening bound.** The length that precedes an opening message counts the bytes of the TCE array and not its own four. A side MUST NOT send an opening message longer than the profile's opening bound, which is 131,072 bytes (128 KiB) under `P0-default-24`. A side that reads a length above the bound closes the connection and reads nothing further from it. A length at the bound is read. The vectors `TS-OPENLEN-01` and `TS-OPENLEN-02` give the four bytes at the bound and one byte over it. How many connections a side accepts before both proofs, and how long it waits for them, are rules of the specification (§6.5.4) and fix no bytes.
+- **Proof.** `side` is 0 for the initiator and 1 for the responder. `ownCredential` is the identity of the side's own credential. `peerCredential` is the identity of the initiator's credential in the responder's proof, and `null` in the initiator's: the initiator sends its opening first, before it has seen the responder's credential, which changes with every renewal. The binding covers the key agreement, both machine identities, and both roles, so the initiator's proof serves no other connection and no other peer, and the initiator judges the responder's credential itself before it accepts anything. Each side checks that the peer's proof names the peer's credential as `ownCredential`, and the initiator checks that the responder's names its own as `peerCredential`. The responder checks that the initiator's carries `null` there, and refuses one that names a credential. The vectors `TS-CHPROOF-01` and `TS-CHPROOF-02` are the two proofs of one channel. The role a side claims in `CHCTX` MUST be among the roles of its credential. The one exception is an enrollment (R9.5): the initiator claims role 8 and presents no credential, and the responder's proof carries `null` as `peerCredential`.
 - **Order of checks.** A side that receives a floor statement of higher sequence than the one it holds verifies it and installs it whole before it judges the peer's credential. A side accepts no other message until it has verified the peer's opening message against the trust root and the floor it then holds. That is the point from which Tessera traffic is accepted, and there is no earlier one.
 - **An open channel and a new floor.** `KeyUpdate` changes traffic keys and verifies nothing. When a side installs a floor statement, from any source, it checks both credentials of every channel it has open: the peer's, and its own that opened the channel. It closes at once each channel of which the floor refuses either, and accepts nothing received on that channel afterwards (§6.5.4).
 
@@ -469,13 +471,14 @@ ROTATE = [49, suite, deployment, lineage, machineId, provisioning, oldPublicKey,
 
 ## R10. Test vectors
 
-The vectors below are the output of `tessera_a1_edition17_reference.py md`. The same vectors are in `TESSERA-A1-edition-17-vectors.json`. In each, `hex` is the canonical encoding and `sha384` is `H` of it.
+The vectors below are the output of `tessera_a1_edition18_reference.py md`. The same vectors are in `TESSERA-A1-edition-18-vectors.json`. In each, `hex` is the canonical encoding and `sha384` is `H` of it.
 
 - `TCE-BAD` vectors are inputs that a decoder MUST reject.
+- `TCE-15` and `TCE-BAD-11` are a bignum at the bound of R1 and one byte over it. `TCE-16` and `TCE-BAD-12` are nesting at the bound and one level past it. They are too long to print: their bytes are `unit` repeated `count` times and then `last`, `length` bytes in all. `TCE-16` gives the `sha384` of those bytes.
 - `EXE` vectors run a method of the `CODE` vector named by `code` on a receiver whose fields are given, and state the answer or rejection, the fields afterwards, and the work counted under R5.5.
 - Public keys in the `TS` vectors are 32 placeholder bytes. Real keys are longer and are encoded in the same way.
 - `TS-STMT-03` also gives `items`: the canonical encoding of the items that its body counts and digests (R9.3).
-- `CHG` vectors state the transition charge of R5.5 for a small transition built from other vectors. `parts` gives the lengths that were summed, and the dependency charge and effect charge are those of `P0-default-23`, unchanged since `P0-default-10`. `CHG-01` and `CHG-02` are those of edition 7. `CHG-03`, new with edition 16, is a transition recorded as rejected: its binding, its dependency, and its reason, and nothing else.
+- `CHG` vectors state the transition charge of R5.5 for a small transition built from other vectors. `parts` gives the lengths that were summed, and the dependency charge and effect charge are those of `P0-default-24`, unchanged since `P0-default-10`. `CHG-01` and `CHG-02` are those of edition 7. `CHG-03`, new with edition 16, is a transition recorded as rejected: its binding, its dependency, and its reason, and nothing else.
 - `BIND-10` is a binding that a home MUST refuse as malformed. Its `hex` is well-formed `TCE-1`, and its `must` says why it is refused.
 - `TS-OPENLEN` vectors give the length that precedes an opening message (R9.4). `prefix` is its four bytes, `length` the number they state, and `must` what a side does on reading them: `read` the message, or `close` the connection. They have no `hex` and no `sha384`, because they encode no TCE value.
 - `TS-ESEC` vectors give the derivation of an enrollment secret (R9.5). `hex` is `TCE(ESEC)`, which is the `info` of the HKDF. `salt` is its salt, as ASCII. `master` is a test master secret, which no deployment may use. `secret` is the enrollment secret that results.
@@ -580,6 +583,33 @@ a201020304
 sha384: 27d51883651b4f9305a56a4f9b173b510a9eed73de082fd9c562263d87005fe03f410d7fccc4aa5e9752ed749c1fae97
 ```
 
+**TCE-15** — largest bignum: 2^4096 - 1, 512 bytes
+
+```text
+c2590200ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff
+ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff
+ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff
+ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff
+ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff
+ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff
+ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff
+ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff
+ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff
+ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff
+ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff
+sha384: 52557564affdfaee934e839e02b6647016174c892e6037f9f84f5b07ee8bb2f0a50e2ee50977322cc7daa55d22db953b
+```
+
+**TCE-16** — arrays nested 4,096 deep, the deepest that a decoder accepts
+
+```text
+unit: 81
+count: 4095
+last: 80
+length: 4096
+sha384: 28c1d88dd90124436523d1b9ce6210b7be68e3af5eb28930594b76896b25079cce45f6d2549c23ade37c772251773a7e
+```
+
 **TCE-BAD-01** — integer 23 in a one-byte head
 
 ```text
@@ -647,6 +677,33 @@ must: reject
 
 ```text
 0000
+must: reject
+```
+
+**TCE-BAD-11** — bignum of 513 bytes: 2^4096, one past the largest integer
+
+```text
+c25902010100000000000000000000000000000000000000000000000000000000000000000000000000000000000000
+000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000
+000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000
+000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000
+000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000
+000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000
+000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000
+000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000
+000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000
+000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000
+00000000000000000000000000000000000000000000000000000000000000000000000000
+must: reject
+```
+
+**TCE-BAD-12** — arrays nested 4,097 deep, one past the bound
+
+```text
+unit: 81
+count: 4096
+last: 80
+length: 4097
 must: reject
 ```
 
@@ -1265,9 +1322,9 @@ ctx: TESSERA-TS1:statement
 **TS-CHCTX-01** — channel context; its SHA-384 is the exporter context
 
 ```text
-87182d014d50302d64656661756c742d32334c6465706c6f796d656e742d310182466e6f64652d3182010382466e6f64
+87182d014d50302d64656661756c742d32344c6465706c6f796d656e742d310182466e6f64652d3182010382466e6f64
 652d32820103
-sha384: ba1541789fe55088b735e500007642306b41027045bca4dd3ed3567301300afb98ace6b670b37be95cbe2cdca074395d
+sha384: 935e4f40ae73a511e32e20dd386393f08cb732fc0c5e30b77bf434b1c14455b9946220fe3cbb8b9d5d248c5c61529b3c
 exporter_label: EXPORTER-TESSERA-TS1-channel
 exporter_length: 48
 ```
@@ -1296,9 +1353,9 @@ ctx: TESSERA-TS1:channel
 **TS-CHCTX-02** — context of an enrollment connection: the initiator is an enrollee, role 8
 
 ```text
-87182d014d50302d64656661756c742d32334c6465706c6f796d656e742d310182466e6f64652d338208f6824b617574
+87182d014d50302d64656661756c742d32344c6465706c6f796d656e742d310182466e6f64652d338208f6824b617574
 686f726974792d318202f6
-sha384: 218bd97f18b3d1ff86e03f10046fd37990683ff3d82846e98b803ed8a634726a38115f39561475a6fd57dfd72d4e8abe
+sha384: 1d981f8a1ff5e0d217a289485e82ea896fd31bc571f378e8908c81184132f8668529f22ec303f53fdb2635dcf2924595
 exporter_label: EXPORTER-TESSERA-TS1-channel
 exporter_length: 48
 ```
@@ -1416,16 +1473,24 @@ must: close
 
 ## R12. Differences from earlier editions
 
+From edition 17 to edition 18, for version 1.6 of the specification:
+
+- R1 bounds the nesting of arrays and maps at 4,096, and the byte string of a bignum at 512 bytes, which holds every integer of R2. A decoder rejects input past either bound and accepts input up to it, and no encoder produces it. Edition 17 bounded neither. An input bounded only by its length, such as an opening message of 128 KiB from a party that has proved nothing, could then nest more than a hundred thousand levels deep, and a decoder that follows nesting by recursion would exhaust its stack. The vectors `TCE-15`, `TCE-16`, `TCE-BAD-11`, and `TCE-BAD-12` are new with them.
+- R9.4 lists the responder's check that the initiator's proof carries `null` as `peerCredential`. Edition 17 listed the checks of the names in a proof without it, and the specification stated it (§6.5.4).
+- `TS-CHCTX-01` and `TS-CHCTX-02` are computed for `P0-default-24`. They are the only vectors of edition 17 whose bytes changed.
+- No opcode, primitive, type code, context string, charge term, or other encoding changed. An encoder that reproduces edition 17 reproduces the other 105 of its vectors, once it puts the profile in force in the channel context.
+- The file names, the title, and the name of the reference program say edition 18.
+
 From edition 16 to edition 17, for version 1.6 of the specification:
 
-- R9.4 has the initiator's proof carry `null` as `peerCredential`. Edition 16 had it name the responder's credential, which reaches the initiator only in the responder's opening, after its own, and which changes with every renewal. At a first contact, and after each renewal of the responder, no initiator could build its opening. The responder's proof still names both credentials, and each side checks the credentials that the other's proof names. `TS-CHPROOF-01` changes with it.
-- R9.5's check 6 refuses a first enrollment over a key that the issuer has certified before, for this machine or another, as R9.6 already refused such a key for a rotation. Edition 16 refused one only while the floor revoked the credential that would be issued, and once the epoch had moved on an excluded machine's old key, or a key that a rotation had replaced, could be certified again. Check 6 and the description of `publicKey` speak of the first enrollment of a record, which holds no certified key, and no longer of the first under a provisioning number: a new secret raises the number and keeps the key (§6.5.3).
-- R9.3 says that a floor statement carries on every suite that an earlier one retired, as it carries on its revocations.
-- R9.6 has the machine store the order's identifier with the new key pair, in one step. A machine that stopped between the request and the answer could otherwise not ask again.
-- `TS-CHCTX-01` and `TS-CHCTX-02` are computed for `P0-default-23`. With `TS-CHPROOF-01` they are the only vectors of edition 16 whose bytes changed.
+- R9.4 came to have the initiator's proof carry `null` as `peerCredential`. Edition 16 had it name the responder's credential, which reaches the initiator only in the responder's opening, after its own, and which changes with every renewal. At a first contact, and after each renewal of the responder, no initiator could build its opening. The responder's proof still named both credentials, and each side checked the credentials that the other's proof names. `TS-CHPROOF-01` changed with it.
+- R9.5's check 6 came to refuse a first enrollment over a key that the issuer has certified before, for this machine or another, as R9.6 already refused such a key for a rotation. Edition 16 refused one only while the floor revoked the credential that would be issued, and once the epoch had moved on an excluded machine's old key, or a key that a rotation had replaced, could be certified again. Check 6 and the description of `publicKey` came to speak of the first enrollment of a record, which holds no certified key, and no longer of the first under a provisioning number: a new secret raises the number and keeps the key (§6.5.3).
+- R9.3 came to say that a floor statement carries on every suite that an earlier one retired, as it carries on its revocations.
+- R9.6 came to have the machine store the order's identifier with the new key pair, in one step. A machine that stopped between the request and the answer could otherwise not ask again.
+- `TS-CHCTX-01` and `TS-CHCTX-02` were computed for `P0-default-23`. With `TS-CHPROOF-01` they were the only vectors of edition 16 whose bytes changed.
 - No opcode, primitive, type code, context string, charge term, or other encoding changed. An encoder that reproduces edition 16 reproduces the other 104 of its vectors, once it puts the profile in force in the channel context.
-- The Status names version 1.6 of the specification.
-- The file names, the title, and the name of the reference program say edition 17.
+- The Status came to name version 1.6 of the specification.
+- The file names, the title, and the name of the reference program said edition 17.
 
 From edition 15 to edition 16, for the twenty-second draft of version 1.4 of the specification:
 

@@ -76,7 +76,7 @@ browser tools.
 | A result is a value or a live reference to a remote object; anything else is recorded as a rejection (`#resultNotAValue`) | Only values and remote objects cross (T16) |
 | A precondition (`atomicOn:requestId:provided:do:`) that does not answer `true` records a rejection | §1.2, REJ reason 2 |
 | `publishDeeplyImmutable`, `deeplyImmutableCopy`, `isDeeplyImmutable` | Deep immutability (§1.1.3, T23) |
-| A turn's code runs under a work bound of 1,000,000 steps; past it the request is `NotAdmitted(LimitExceeded(turnWork))` (a query `Unavailable`), recorded nowhere, and no handler or `ensure:` block inside outlives it | Edition 17 §1.3, R5.5: the home's own work for the three primitives above and for `enqueue:` is charged one step per object frozen or copied, or an instruction's encoded bytes / 64 (T47) |
+| A turn's code runs under a work bound of 1,000,000 steps; past it the request is `NotAdmitted(LimitExceeded(turnWork))` (a query `Unavailable`), recorded nowhere, and no handler or `ensure:` block inside outlives it | Edition 18 §1.3, R5.5: the home's own work for the three primitives above and for `enqueue:` is charged one step per object frozen or copied, or an instruction's encoded bytes / 64 (T47) |
 | `Transaction atomicNested:` in a turn: around the home's own objects only. No `enqueue:`, none of the three primitives above and no message to another home's object inside it | The turn answers these, and the nested transaction lies between: `enqueue:` fails, `isDeeplyImmutable` answers `false`, and a read that the request declared counts as undeclared. The request is recorded as rejected, for good, or commits without it where a handler of yours takes the error. A limit of this version ([ROADMAP.md](../ROADMAP.md)) |
 | A class's own `=` and `hash` must end, have no effect, and answer in every state of the object | The home sends them to a key of a `Set` or a `Dictionary` when it applies an entry, where no work bound counts ([modelling.md](modelling.md), "The kernel's collections, and the hashed order") |
 | A remote object's class (and its superclasses below `TesseraObject`) may not define `identityHash`, `==`, `isRemote`, `instVarAt:`, `instVarAt:put:`, or `basicNew` on its class side: a home with such a class does not open | The home sends them to a turn's objects with the work bound paused, where no method of yours may run (T47) |
@@ -180,10 +180,10 @@ Bound the retries where the homes are busy; each round costs two snapshots and t
 
 ## Limits
 
-The profile P0-default-23's bounds hold (`TesseraProfile`), and a turn that passes one is
+The profile P0-default-24's bounds hold (`TesseraProfile`), and a turn that passes one is
 `NotAdmitted` and records nothing: at most sixteen effects or 64 KiB of encoded instructions, a
 result of 64 KiB, a transition charged 960 KiB (R5.5), an entry of 1 MiB, 1,000,000 steps of
-work (`LimitExceeded(turnWork)`; the port's steps, not edition 17's bytecodes, so the numbers are
+work (`LimitExceeded(turnWork)`; the port's steps, not edition 18's bytecodes, so the numbers are
 not identical under both executors). A turn with effects is also refused,
 `NotAdmitted(OutboxBacklogExceeded)`, when its outbox items do not fit what is left of the home's
 outbox quota (32 MiB of pending items, §2.4); a turn without effects is not. The group's storage
