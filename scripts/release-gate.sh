@@ -953,8 +953,10 @@ lane_gc() {
             "$verify_release" test --image "$image" --workers "$gc_cores_less_one" --gc-threads "$gc_cores_less_one" \
             --gc-compact always --gc-frozen-code "$frozen"
     done
-    # The oversubscription soak: more copy threads than the machine has logical processors.
-    run_step 1d gc-oversubscribed $((1800 + 12 * gc_soak_seeds)) env MANYTALK_GC_STRESS=2000 MANYTALK_GC_EAGER=1 \
+    # The oversubscription soak: more copy threads than the machine has logical processors. Its limit
+    # is a minute a seed since 0.10.0's rehearsal on Windows: at 256 copy threads the selection's
+    # 1 902 tests (1 175 in 0.9.3) passed the 3 000 s of before with a fifth of them still to run.
+    run_step 1d gc-oversubscribed $((1800 + 60 * gc_soak_seeds)) env MANYTALK_GC_STRESS=2000 MANYTALK_GC_EAGER=1 \
         "$release" test --image "$image" --parallel --gc-threads "$gc_oversubscribed" --seeds "1..$gc_soak_seeds" \
         --test-budget 100 "${gc_soak_filters[@]}"
 }

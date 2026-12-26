@@ -448,7 +448,7 @@ class ReleaseGateScriptTests(unittest.TestCase):
                 self.assertEqual(command_of(steps, "1d", name), (1200, stress + rest))
         self.assertLess(text.index("run_step 0 build-verify"), text.index("run_step 0 image"))
         limit, command = command_of(steps, "1d", "gc-oversubscribed")
-        self.assertEqual(limit, 1800 + 12 * 7)
+        self.assertEqual(limit, 1800 + 60 * 7)
         self.assertTrue(command.startswith(f"env MANYTALK_GC_STRESS=2000 MANYTALK_GC_EAGER=1 {release} test --image "
                                            f"{image} --parallel --gc-threads {counts.oversubscribed} --seeds 1..7 "
                                            f"--test-budget 100 --filter Conformance- "), command)
