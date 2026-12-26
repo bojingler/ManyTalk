@@ -7455,7 +7455,7 @@ text = "a failure summary including a region descriptor, a footprint descriptor,
 source = "spec/foundation_specification.md:15328"
 class = "B"
 stage = 1
-tests = ["Conformance-Schemas.ConformanceRestartOfferTest>>testASummaryKeepsDescriptorsAndClasses"]
+tests = ["Conformance-Schemas.ConformanceRestartOfferTest>>testASummaryKeepsDescriptorsAndClasses", "Conformance-Schemas.ConformanceRestartOfferTest>>testASummaryKeepsTheDescriptorsOfWhatIsRegistered"]
 status = "planned"
 
 [[requirement]]

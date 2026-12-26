@@ -472,6 +472,10 @@ B.3 and B.6 say. `boundary` gains (with M4.0's interim verdicts, A.7):
 
 #### B.5 Shared-storage borrows (§4.14.1, §4.15.2)
 
+*Since:* a storage is lent in parts as well (the amendments on its ranges and on the loans of a part), a
+transaction lends parts too, and what the descriptor tells is in the amendment on what a footprint's
+descriptor holds. What follows is the loan of the whole.
+
 `SharedStorageControl >> footprint` (corpus choice) answers a `FootprintDescriptor` of kind
 `#sharedStorage` covering every cell; only the manager may issue a borrow over it (§4.15.2). A
 read-only lease increments `STATE`'s `readonly_count`: every write through any `SharedReference`

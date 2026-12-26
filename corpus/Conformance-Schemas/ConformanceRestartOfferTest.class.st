@@ -674,9 +674,11 @@ ConformanceRestartOfferTest >> testASummaryKeepsDescriptorsAndClasses [
 
 { #category : #'tests - the summary' }
 ConformanceRestartOfferTest >> testASummaryKeepsTheDescriptorsOfWhatIsRegistered [
+	<conforms: 'F-34.3-706'>
 	"§19.12.3: a transfer unit's descriptor, that of a range and that of a shared storage's footprint
 	identify storage and grant nothing. The summary has each, == to the original, and nothing in it
-	is the object whose elements the range covers."
+	is the object whose elements the range covers. Whoever else holds a footprint's descriptor is told
+	nothing that leads to the storage."
 	| region held range unit storage |
 	region := OwnedRegion create.
 	held := region allocateDuring: [ Array with: #secret with: #other ].
@@ -693,7 +695,11 @@ ConformanceRestartOfferTest >> testASummaryKeepsTheDescriptorsOfWhatIsRegistered
 		self assert: (offer summary fieldAt: #footprint ifAbsent: [ nil ]) == descriptor.
 		self deny: offer summary isFallback.
 		self assert: (self class has: offer with: [ :each | each == descriptor ]).
-		self deny: (self class has: offer with: [ :each | each == held ]) ].
+		self deny: (self class has: offer with: [ :each | each == held ]).
+		descriptor == unit ifFalse: [
+			self
+				assert: (descriptor kind == #union ifTrue: [ nil ] ifFalse: [ #refused ])
+				equals: [ [ descriptor target ] on: OwnershipError do: [ :e | e return: #refused ] ] future value ] ].
 	unit unseal
 ]
 
