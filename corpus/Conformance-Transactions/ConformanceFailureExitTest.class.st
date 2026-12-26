@@ -392,6 +392,70 @@ ConformanceFailureExitTest class >> leaveBy: aWay past: aCase failing: aBoolean 
 ]
 
 { #category : #fixtures }
+ConformanceFailureExitTest class >> handle: aClass around: aBlock times: anInteger scopes: aBoolean do: aHandlerBlock [
+	"So many handlers around aBlock, one in the other, and each in a task scope of its own if aBoolean. aHandlerBlock
+	gets the exception and the number of the handler, 1 for the innermost."
+	| handled |
+	anInteger = 0 ifTrue: [ ^ aBlock value ].
+	handled := [
+		[ self handle: aClass around: aBlock times: anInteger - 1 scopes: aBoolean do: aHandlerBlock ]
+			on: aClass
+			do: [ :e | aHandlerBlock value: e value: anInteger ] ].
+	^ aBoolean ifTrue: [ TaskScope run: [ :own | handled value ] ] ifFalse: [ handled value ]
+]
+
+{ #category : #fixtures }
+ConformanceFailureExitTest class >> evaluate: aBlock past: aCase late: late [
+	"A handler evaluates aBlock, which leaves it. aCase tells where a cleanup block of the handler lies that the
+	transfer unwinds, and who tries the ^ of late: the block itself, a handler within it or one around it."
+	aCase == #own ifTrue: [ aBlock ensure: late ].
+	aCase == #ownInAScope ifTrue: [ TaskScope run: [ :own | aBlock ensure: late ] ].
+	aCase == #byOneWithin ifTrue: [
+		aBlock ensure: [ [ KeyNotFound signal ] on: KeyNotFound do: [ :own | late value ] ] ].
+	aCase == #byOneAroundAnother ifTrue: [
+		aBlock ensure: [ [ [ 1 ] ensure: [ KeyNotFound signal ] ] on: KeyNotFound do: [ :own | late value ] ] ].
+	aCase == #byOneAround ifTrue: [
+		[ aBlock ensure: [ KeyNotFound signal ] ] on: KeyNotFound do: [ :own | late value ] ].
+	aCase == #byOneAroundAScope ifTrue: [
+		[ TaskScope run: [ :own | aBlock ensure: [ Warning signal ] ] ] on: Warning do: [ :other | late value ] ].
+	aBlock value
+]
+
+{ #category : #fixtures }
+ConformanceFailureExitTest class >> leaveBy: aWay after: anInteger by: anOperation past: aCase in: aNumber nest: aNest [
+	"A cleanup block of a failing scope signals. So many handlers outside hand that on with anOperation, one to the
+	next, and the one around them leaves with #first: by ^, return:, retry or a restart. With #nobody it hands the
+	signal on too, and the body fails with that. aCase (evaluate:past:late:) is for the handler with aNumber. aNest:
+	#between puts a scope around each handler, #inner has the cleanup block signal in a scope of its own, and with
+	#noFailure the body has not failed."
+	| signal runs |
+	signal := aWay == #nobody ifTrue: [ TestFailure ] ifFalse: [ ConformanceResumableSignal ].
+	runs := OrderedCollection new.
+	^ [ self
+		handle: signal
+		around: [
+			runs add: #run.
+			runs size > 1 ifTrue: [ #first ] ifFalse: [ TaskScope run: [ :scope |
+				[ aNest == #noFailure ifFalse: [ ZeroDivide signal ] ] ensure: [
+					aNest == #inner ifTrue: [ TaskScope run: [ :own | signal new signal ] ].
+					signal new signal ] ] ] ]
+		times: anInteger + 1
+		scopes: aNest == #between
+		do: [ :e :number |
+			self
+				evaluate: [
+					(number <= anInteger or: [ aWay == #nobody ]) ifTrue: [
+						anOperation == #pass ifTrue: [ e pass ] ifFalse: [ e outer ] ].
+					aWay == #return ifTrue: [ e return: #first ].
+					aWay == #retry ifTrue: [ e retry ].
+					aWay == #restart ifTrue: [ [ Error signal ] on: Error do: [ :own | own invokeRestart: #outside ] ].
+					^ #first ]
+				past: (number = aNumber ifTrue: [ aCase ])
+				late: [ self note: #tried. ^ #late ] ] ]
+					withRestart: #outside do: [ #first ]
+]
+
+{ #category : #fixtures }
 ConformanceFailureExitTest class >> noteTransfersOfAHandlerOutside [
 	#(#hat #return #restart) do: [ :way |
 		#(#directly #inAScope #ofTheHandler) do: [ :each |
@@ -959,6 +1023,52 @@ ConformanceFailureExitTest >> testNoReturnReplacesATransferThatLeavesAFailingBod
 	self assert: 39 equals: (self arrivalsAt: #tried).
 	self assert: 3 equals: (self arrivalsAt: #two).
 	self assert: 3 equals: (self arrivalsAt: #around)
+]
+
+{ #category : #'tests - a task scope' }
+ConformanceFailureExitTest >> testTheSameForHandlersThatPassTheSignalOn [
+	"§10.8: 'It holds for the cleanup blocks of the handler whose transfer it is and of a handler that has passed the
+	exception on to it with pass or outer.' And the return of a handler which one of these has established in its own
+	block around the cleanup block replaces the transfer, unless it leaves another cleanup block that this unwinds. So
+	it is for two handlers and for three, whichever has the cleanup block, and with scopes between them."
+	| cases |
+	cases := {
+		#own -> #first.
+		#ownInAScope -> #first.
+		#byOneWithin -> #first.
+		#byOneAroundAnother -> #first.
+		#byOneAround -> #late.
+		#byOneAroundAScope -> #late }.
+	{ #plain -> #(#hat #return #retry #restart). #between -> #(#hat #return). #inner -> #(#retry #restart) } do: [ :nest |
+		nest value do: [ :way |
+			#((1 1) (1 2) (2 1) (2 2) (2 3)) do: [ :numbers |
+				#(#pass #outer) do: [ :operation |
+					self
+						assert: cases asArray
+						equals: (cases collect: [ :each | each key -> (self class
+							leaveBy: way
+							after: numbers first
+							by: operation
+							past: each key
+							in: numbers last
+							nest: nest key) ]) asArray ] ] ] ]
+]
+
+{ #category : #'tests - a task scope' }
+ConformanceFailureExitTest >> testHandlersThatPassTheSignalOnWithoutSuchATransfer [
+	"Where no body is failing, the later ^ replaces the earlier exit, that of a handler that has passed the signal on
+	as well. And where nobody takes the signal, the body fails with it: that is no transfer, and a ^ in the cleanup
+	block of such a handler does not bring the owner back."
+	#(#pass #outer) do: [ :operation |
+		#(1 2) do: [ :number |
+			#(#own #byOneWithin #byOneAround) do: [ :each |
+				self assert: #late equals: (self class
+					leaveBy: #return after: 1 by: operation past: each in: number nest: #noFailure) ].
+			{ #own -> #TestFailure. #byOneWithin -> #TestFailure. #byOneAround -> #KeyNotFound } do: [ :each |
+				self assert: each value equals: ([ self class
+					leaveBy: #nobody after: 1 by: operation past: each key in: number nest: #plain ]
+						on: ScopeFailure
+						do: [ :e | e return: e cause class name asSymbol ]) ] ] ]
 ]
 
 { #category : #'tests - a task scope' }

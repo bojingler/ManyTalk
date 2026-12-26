@@ -815,7 +815,9 @@ cancellation (§8.3) and in an abortive exit (§18.4).
   A handler or a restart has decided how the body is left, by `^`, a completion or a restart. A cleanup block
   that this transfer unwinds within the scope ends with its `^`, and the transfer goes on: in the body, where
   the mark above has always said so, in a further task scope that a cleanup of the body has opened and that is
-  not failing, and in the handler's own block. `Process::return_stops_at` sees it at the frame that continues the
+  not failing, and in the handler's own block. The block of a handler that has passed the exception on, with `pass`
+  or `outer`, lies between the signal and that of the one that takes it, so the transfer unwinds it like the
+  handler's own, and the same holds for its cleanup blocks. `Process::return_stops_at` sees it at the frame that continues the
   cleanup: its transfer goes to a frame below a `ScopeBoundary` which has the frame of a failure's cleanup above
   it. Who performs the `^` is asked as above: a handler that was set up within the cleanup block belongs to it;
   one that lies around it, or outside the scope, and has taken a signal of it leaves as it will. If its `^` is

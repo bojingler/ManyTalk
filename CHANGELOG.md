@@ -237,7 +237,8 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
   ```
 
   In a cleanup block of the handler itself: this answered `#second` in 0.10.0 and answers `#first` now. If the
-  other value is meant, put it into the handler's own `^`. And in a cleanup block within a further
+  other value is meant, put it into the handler's own `^`. So it is in a cleanup block of a handler that has
+  passed the signal on to that one with `pass` or `outer`. And in a cleanup block within a further
   `TaskScope run:` that the cleanup block of the body has opened: there the handler's transfer was lost, and
   the `ScopeFailure` came. Unchanged: where no body is failing, and once the scope has been left, the later `^`
   replaces the earlier exit; a `^` that stays in a method which the cleanup block calls is performed; and so is
