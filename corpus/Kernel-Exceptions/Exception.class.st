@@ -6,7 +6,9 @@ transfer: return: (unwind to the on:do: and answer a value there), retry / retry
 and evaluate the protected block, or another block, again), resume: (answer a value from the
 signal send, resumable exceptions only), pass / outer (hand the exception to the next enclosing
 handler), or invokeRestart: (choose a recovery that code around the signal has established with
-withRestart:do:). Falling off the end of a handler block is return: of its value. Unwinding runs
+withRestart:do:). Falling off the end of a handler block is return: of its value. A signal of a handler
+block asks the handlers that the block sets up and then those that enclose the on:do: of its handler; those
+between that on:do: and the first signal point have been passed over and are not asked (§5.5.5). Unwinding runs
 ensure: and ifCurtailed: blocks (§8.3). A language exception never undoes preceding ordinary
 mutations (§5.1).
 

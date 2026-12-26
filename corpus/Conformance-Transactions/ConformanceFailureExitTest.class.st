@@ -271,7 +271,7 @@ ConformanceFailureExitTest class >> forward: aClass by: aWay leaving: aNest with
 	that signal and not the handler, and forwards the exception in a cleanup block of its own: there as it is,
 	in a transaction, or in an atomicNested: in one; or as it is, to a handler further out that forwards it from
 	a transaction. #outerBefore does so with outer before the body fails again as well, and then with pass. With
-	aBoolean the handler takes a CannotReturn around that."
+	aBoolean the handler takes a CannotReturn around that, but not one that the handler further out gets."
 	| run |
 	run := [ [ [ TaskScope run: [ :scope |
 		[ [ ZeroDivide signal ] ensure: [ aClass new signal ] ] ensure: [ self note: #first ] ] ]
@@ -766,7 +766,7 @@ ConformanceFailureExitTest >> testAHandlerOutsideForwardsAfterItsSignalHasEnded 
 					assert: #CannotReturn
 					equals: ([ run value: false ] on: ScopeFailure do: [ :e | e return: e cause class name asSymbol ]).
 				self
-					assert: #KeyNotFound
+					assert: (nest == #further ifTrue: [ #CannotReturn ] ifFalse: [ #KeyNotFound ])
 					equals: ([ run value: true ] on: ScopeFailure do: [ :e | e return: e cause class name asSymbol ]).
 				self
 					assert: ((nest == #nothing or: [ nest == #further ]) ifTrue: [ #tentative ] ifFalse: [ #before ])
@@ -775,7 +775,7 @@ ConformanceFailureExitTest >> testAHandlerOutsideForwardsAfterItsSignalHasEnded 
 	self assert: 72 equals: (self arrivalsAt: #first).
 	self assert: 72 equals: (self arrivalsAt: #second).
 	self assert: 24 equals: (self arrivalsAt: #cameBack).
-	self assert: 24 equals: (self arrivalsAt: #caught).
+	self assert: 18 equals: (self arrivalsAt: #caught).
 	self assert: 0 equals: (self arrivalsAt: #wentOn)
 ]
 

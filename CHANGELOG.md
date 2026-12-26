@@ -187,6 +187,17 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
 
 ### Changed
 
+- **What a handler block signals no longer asks the handlers that were passed over** (§5.5.5; ADR-040 C). In
+  `[ [ KeyNotFound signal ] on: ZeroDivide do: [ :e | 0 ] ] on: KeyNotFound do: [ :e | 1 / 0 ]` the inner handler
+  took the error of the outer one, and the expression answered 0. A signal of a handler block now asks the
+  handlers that the block sets up and then those around its own `on:do:`, as in standard Smalltalk, so this
+  error goes further out. To handle it, write the handler into the block,
+  `do: [ :e | [ 1 / 0 ] on: ZeroDivide do: [ :other | 0 ] ]`, or around the whole expression. The same holds for
+  an exception that a handler signals again with `signal`, and `isNested` answers accordingly. What the default
+  action of a passed exception signals asks the handlers from the first signal on, as if nobody had passed it:
+  the one that did so is asked as well, and one around the `pass` is not. Unchanged: a cleanup block that runs as the handler leaves asks the
+  handlers around itself; restarts are seen from the signal point; and where the handler lies outside a task
+  scope whose body has signalled, an error of its block still fails that scope.
 - **0.9.3 accepted** (D218) and released; the roadmap moves to 0.10.0.
 - **The exponent of an Integer literal is 10,000 at most** (§1.11). `1e2147483647` names a number of two
   billion digits, and whoever read it, a compiler or `asNumber` on a text from outside, was busy

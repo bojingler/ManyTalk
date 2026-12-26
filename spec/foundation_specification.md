@@ -4767,6 +4767,12 @@ For example:
 
 The `outer` expression has the value 42, the inner handler continues, and `log` receives `#innerContinued`. The signal expression does not return: the inner handler completes, and its `on:do:` expression has the value of the handler block. With `e invokeRestart: #resume with: 42` in the outer handler the outcome is the same. With `e pass` in place of `e outer`, the signal expression returns 42, and `log` receives nothing.
 
+While a handler block runs, the search for a signal that it raises covers the handlers established within the block and then those that enclose its `on:do:` expression. The handlers between that expression and the signal point are not asked.
+
+Where the boundary of a task-scope body or of a transaction lies between the signal point and a handler, that boundary applies before the handler is asked (§§10.8, 18.2). An `Error` that a handler outside a scope raises while it handles a signal of the body therefore makes the body fail. The scope failure is a signal of its own, raised where the scope was run. Every handler around the scope may take it, the one that raised the `Error` included, because its block has then been unwound.
+
+What a default action signals is searched from the signal whose default action it is: after `outer` for a resumable exception from the `outer` expression, and after `pass` from the original signal point, as if no handler had accepted the signal. This is an exception to the rule for a running handler block: after `pass`, even the handler that passed may be asked. After a crossing, the search begins at the expression of the outermost transaction crossed (§18.2).
+
 #### 5.5.6 Process binding
 
 A restart belongs to the logical process that established it.
@@ -14814,6 +14820,7 @@ Full baseline conformance includes §6.8, §11.9, and the corpus helper of §33.
 - **B** a cleanup block of a failing scope body signaling again, or returning non-locally: no handler of the body asked, the return not performed, and the scope failure signaled outside after the children have settled;
 - **B** a handler outside a scope offered a `Warning` of the body as signaled, and offered an `Error` of the body only as the scope failure;
 - **B** a handler outside a failing scope that accepts a `Warning` of a cleanup block of the body: its `return:`, its restart and its non-local return each performed after the settlement, in place of the scope failure; and a non-local return of a handler established inside the cleanup block not performed;
+- **B** a handler for `Exception` outside a scope that signals an `Error` while it handles a `Warning` of the body: its block running exactly twice, the second time with the scope failure that contains that error;
 - **B** a failing scope body whose cleanup block joins, with an unfinished child, and with a child cancelled before the failure: the join returning, the scope recording Cancelled by its owner, and the scope failure signaled outside;
 - **B** the failure of a scope body replaced by a `return:`, a restart and a non-local return of a handler outside: where all children have succeeded, and where the failure has cancelled one, the owner continuing with the value after the settlement; and where a child fails during its cleanup, the scope failure in its place;
 - **B** unauthorized scope operations by a child failing before observation or effect;

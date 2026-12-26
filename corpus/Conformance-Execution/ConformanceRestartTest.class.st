@@ -385,18 +385,16 @@ ConformanceRestartTest >> testTheFirstSignalStaysResumableWhileTheSecondIsHandle
 
 { #category : #'tests - two signals' }
 ConformanceRestartTest >> testWhichHandlersASignalOfAHandlerBlockReaches [
-	"What this version does, and no rule of the text (the open question 7 of ADR-040): the search of a
-	signal that a handler block raises also asks the handlers between the first signal point and the
-	running handler, which the first search has passed. ANSI evaluates the block in the environment of
-	its on:do:, where the Warning would find nobody. A change of this answer is no defect; it is to be
-	made on purpose."
+	"§5.5.5, question 7 of ADR-040: a handler between the first signal point and the running handler is not
+	asked; the first search has passed it. The Warning finds nobody, as in the environment of the on:do:.
+	Up to 0.10.0 it was asked. ConformanceHandlerSearchTest has the other cases."
 	| log result |
 	log := OrderedCollection new.
 	result := [ [ Error signal: 'first' ] on: Warning do: [ :w | log add: #between. w return: 1 ] ]
 		on: Error
 		do: [ :e | Warning signal: 'second'. log add: #went. e return: 2 ].
-	self assert: 1 equals: result.
-	self assert: #(#between) asArray equals: log asArray
+	self assert: 2 equals: result.
+	self assert: #(#went) asArray equals: log asArray
 ]
 
 { #category : #'tests - the default action' }

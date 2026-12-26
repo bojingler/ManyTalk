@@ -19,6 +19,8 @@ read and did not deliver. 0.10.0 adds restarts (§5.5, ADR-040): ConformanceRest
 sees and chooses them in one process (F-34.3-628 to F-34.3-640, F-34.3-642), with
 ConformanceChosenException, whose resumability and default action a test gives; ConformanceResumabilityTest
 when isResumable is asked and how long the answer holds (§5.5.5), with ConformanceAskedException and
-ConformanceChangedException; and ConformanceRestartDeclarationTest what one declares that may be offered outside (§19.12.2, F-34.3-697);
+ConformanceChangedException; ConformanceHandlerSearchTest whom a signal of a handler block asks (§5.5.5), with
+ConformanceSignallingException;
+and ConformanceRestartDeclarationTest what one declares that may be offered outside (§19.12.2, F-34.3-697);
 Conformance-Transactions has those that meet another process, a cancellation or a transaction."
 Package { #name : #'Conformance-Execution', #requires : [ #SUnit ] }

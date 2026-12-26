@@ -784,23 +784,22 @@ impl Interpreter {
                 let forwarder = Some(Forwarder { handler, pass });
                 return self.abort_boundary_crossing(heap, process, exception, forwarder);
             }
-            // The innermost handler that has not ended (§8.3, §18.4), unless a boundary lies
-            // nearer, or the answer plan of a block without one, which no exit ends (§19.12.6).
-            let stops = |i: &usize| {
-                process.frames[*i].marker == Marker::Handler { active: false }
-                    || boundary(*i)
-                    || forwarded(*i).is_some()
-            };
+            // The innermost handler that has not ended (§8.3, §18.4) and is asked (§5.5.5), unless a
+            // boundary lies nearer, or the answer plan of a block without one, which no exit ends
+            // (§19.12.6).
+            let stops =
+                |&(i, asked): &(usize, bool)| asked || boundary(i) || forwarded(i).is_some();
             let plan = |i: usize| governs_in_place(process, i);
             let mut found = process
-                .live_frames_below(cursor)
-                .find(|i| *i < from && (stops(i) || plan(*i)));
+                .search_frames_below(cursor)
+                .find(|at| at.0 < from && (stops(at) || plan(at.0)))
+                .map(|at| at.0);
             // Below the cleanup of a cancellation there is no handler, but the boundaries there are
             // the failure's to cross as they were the cancellation's.
             if process.cancel.mask_depth != 0 && found.is_none_or(plan) {
                 let crossed = || (0..from).rev().find(|&i| boundary(i));
-                let mut live = process.live_frames_below(cursor);
-                let stop = live.find(|i| *i < from && stops(i));
+                let mut live = process.search_frames_below(cursor);
+                let stop = live.find(|at| at.0 < from && stops(at)).map(|at| at.0);
                 found = found.max(stop.or_else(crossed));
             }
             let Some(i) = found else {

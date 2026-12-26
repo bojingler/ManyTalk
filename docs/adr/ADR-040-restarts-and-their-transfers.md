@@ -183,6 +183,39 @@ The handler search, `enclosingHandlerSelectors`, `signal_of`, the lookup of the 
 the restart walk all use it. The handler floor brings the walk (§8.3, §18.4; ADR-003 amended there);
 this decision only adds readers. An ended signal has no live frame.
 
+*Whom a signal of a handler block asks (0.11.0; §5.5.5; the administrator, 2026-12-26).* The handlers that the
+block has set up, then those that enclose the `on:do:` of its handler. The block runs at the signal point, so
+on the stack the handlers between lie below it, and up to 0.10.0 they were asked: a handler that had been
+passed over took the errors of the one that was chosen. `Process::search_frames_below` is the walk of live
+frames with one mark more. At a `HandlerRun` frame, which names its handler, it goes on from the `on:do:`, and
+what it comes to before that is passed over. The search leaves out the handlers there, and
+`enclosingHandlerSelectors` with it. It leaves out nothing else:
+
+- *A boundary* applies before a handler outside it is asked. An `Error` of a handler outside a task scope, whose
+  block runs on top of the body, makes the body fail (§10.8), and what leaves a transaction crosses it (§18.2).
+  The scope failure is a signal of its own, and since the block has been unwound by then, the handler that
+  raised the `Error` may take it.
+- *An answer plan* of a block between is asked. The signal arises in the governed block, as that of an `outer`
+  does (§19.12.4).
+- *Restarts* are seen from the signal point (§5.5.3); `restarts_below` keeps its own walk.
+
+The frame decides, not who has sent the message. So a cleanup block within the handler block belongs to it,
+and a cleanup that runs as the handler leaves does not: the frame has gone. The frame of a handler that has
+outlived its signal counts, though it has ended (below).
+
+*What a default action signals* is searched from the signal whose default action it is. After `outer` of a
+resumable exception that is the `outer` expression, in the handler block. `pass` signals nothing, and a handler
+that only passes on changes nothing: at the frame of a default action that says so (`RunsFor::PassedSignal`)
+the walk goes on from the signal that was passed, as if no handler had accepted it. Even a handler that has
+passed it is asked (the administrator, 2026-12-26), one or several in a row, though its
+`on:do:` is marked as active: the walk finds each of its blocks on the stack below the frame of a default
+action for the signal that the block has passed (`Process::has_only_passed`). The frame alone says so, and no mark
+has to be taken back where a restart leaves the action for that very block. A handler can so run a second block
+above its first, each with a frame and an activation of its own; `Process::prune_handlers` leaves the `on:do:`
+active until the last has gone. A handler
+whose block raised the exception in the first place has not passed it and still runs. After a crossing
+the signal is the reconstruction, at the entry of the transaction.
+
 *A handler that outlives its signal (0.10.0; §5.5.5, §10.8).* A handler from outside a task scope takes a
 signal of a failing body's cleanup, and the body fails again in the handler: the signal ends, the handler goes
 on. If the same exception has an earlier signal outside the scope, that one is live, but it is another handler's.
@@ -458,7 +491,7 @@ Built: A to E, without step 3 of E. What the sections above leave open:
   what still uses its storage (§4.21.9; `allocation_lease_in_use`), no longer by the primitive of its
   method.
 - **Question 7's test** is `ConformanceRestartTest >>
-  testWhichHandlersASignalOfAHandlerBlockReaches`.
+  testWhichHandlersASignalOfAHandlerBlockReaches`, turned round for 0.11.0.
 
 ## Implementation notes (stage R3a, for restarts)
 
@@ -541,7 +574,8 @@ The readings below are what is built. The administrator approved the wording for
    the exception environment of its `on:do:`. From the code, not yet from a run, the search also
    asks the handlers between the first signal point and that `on:do:`, which the first search has
    passed. The text does not decide it. *Settled for 0.10.0:* unchanged. R2 pins today's behaviour
-   with a test whose comment says that it is no rule of the text.
+   with a test whose comment says that it is no rule of the text. *Settled for 0.11.0* by the
+   administrator (2026-12-26): the ANSI rule, §5.5.5; section C has it.
 8. **§18.5, the receiver of a carried block that is itself a block of the scope.** The table has the
    receiver "extracted as an argument is", and the second rule below it counts a receiver that is a
    block with what can be exported; the last rule names only "the blocks that its bindings hold".
