@@ -546,6 +546,80 @@ RemoteStandInTest >> testAnotherExtensionsDeferredReferentsAreItsOwn [
 	self assert: (copies deferred collect: [ :each | each at: 4 ]) asArray equals: { 1. 3 }
 ]
 
+{ #category : #support }
+RemoteStandInTest >> keysFoundIn: aDictionary [
+	"Whether each key of aDictionary, an Array that may hold such a Dictionary, is found by an equal one, in
+	the Dictionaries that its keys hold too."
+	^ aDictionary keys asArray allSatisfy: [ :key |
+		(aDictionary includesKey: key copy) and: [ (key first isKindOf: Dictionary) not or: [ self keysFoundIn: key first ] ] ]
+]
+
+{ #category : #tests }
+RemoteStandInTest >> testADeepCopyPlacesAKeyAfterWhatTheKeyHolds [
+	"D.11: a key that holds a stand-in hashes by the copy that takes its place, and that copy by what it
+	holds in turn, a Dictionary here whose own key waits for the copy of a third object. Each is placed after
+	what it holds, in whatever order the walk meets the objects, and is found."
+	| numbers |
+	numbers := #(#(1 2 3) #(3 2 1) #(2 1 3) #(1) #(4) #(4 2) #(2 4) #(4 3 2 1)).
+	numbers do: [ :each | | copy |
+		copy := (each asArray collect: [ :number | RemoteStagedFixture number: number ]) deepCopy.
+		copy do: [ :dictionary |
+			self assert: dictionary size equals: 1.
+			self assert: (self keysFoundIn: dictionary) description: each printString ] ].
+	numbers do: [ :each | | original copy |
+		original := Dictionary new.
+		each do: [ :number | original at: { RemoteStagedFixture number: number } put: number ].
+		copy := original deepCopy.
+		self assert: copy size equals: each size.
+		self assert: (self keysFoundIn: copy) description: 'as keys, ' , each printString ]
+]
+
+{ #category : #tests }
+RemoteStandInTest >> testADeepCopyFindsAKeyWhoseClassCopiesItself [
+	"D.11: a class's own deepCopyInto: may send deepCopyIn: to what it holds and store the copy itself. The walk
+	is not asked for the slot then, and knows by what it has deferred since that the key holds a stand-in; a
+	part that was walked before is found too."
+	| part var copy var key |
+	part := { RemoteStagedFixture number: 1 }.
+	{ { DeepCopyWrapperFixture on: part. nil }. { DeepCopyWrapperFixture on: { DeepCopyWrapperFixture on: part }. part }. { { DeepCopyWrapperFixture on: part }. nil } } do: [ :each |
+		copy := { each at: 2. Dictionary new at: (each at: 1) put: 'found'; yourself } deepCopy.
+		key := (copy at: 2) keys asArray first.
+		self assert: ((copy at: 2) at: key ifAbsent: [ #lost ]) equals: 'found'.
+		self assert: (copy at: 2) size equals: 1 ].
+	copy := (Dictionary new at: (DeepCopyWrapperFixture on: part) put: 1; yourself) deepCopy.
+	key := copy keys asArray first part first.
+	self assert: (self keysFoundIn: key).
+	self assert: (copy includesKey: (DeepCopyWrapperFixture on: { key }))
+]
+
+{ #category : #tests }
+RemoteStandInTest >> testADeepCopyFindsAKeyThatNamesItsOwner [
+	"D.11: a key may hash by an object that is walked still when the key is stored, the owner of the Dictionary
+	here, by a slot that has its copy later. It is found all the same, a stand-in in that slot or none."
+	{ RemoteStagedFixture number: 3. { RemoteStagedFixture number: 2 }. { 'a' } } do: [ :account | | copy key |
+		copy := (DeepCopyOwnerFixture new account: account; yourself) deepCopy.
+		key := copy table keys asArray first.
+		self assert: key first == copy.
+		self assert: (copy table at: key ifAbsent: [ #lost ]) equals: 'first'.
+		self assert: copy table size equals: 1 ]
+]
+
+{ #category : #tests }
+RemoteStandInTest >> testADeepCopyStoresAKeyWithoutRemoteObjectsAsItself [
+	"D.11: only a key that holds a stand-in waits for its place, behind a placeholder. A Dictionary of a
+	class with a rule for its keys gets each of its keys' copies during the walk, as on a walk that knows
+	nothing of stand-ins: beside a remote object, and where a deep copy walks with RemoteDeepCopies from the
+	start, under allocateDuring: of a shared region (LocalDeepCopies)."
+	| checked var copy region shared |
+	checked := DeepCopyCheckedDictionary new at: { 1. 2 } put: 3; yourself.
+	copy := { self standIn. checked } deepCopy.
+	self assert: ((copy at: 2) at: { 1. 2 }) equals: 3.
+	region := SharedRegion create.
+	shared := region allocateDuring: [ { DeepCopyCheckedDictionary new at: { 1. 2 } put: 3; yourself } ].
+	copy := region allocateDuring: [ shared deepCopy ].
+	self assert: ((copy at: 1) at: { 1. 2 }) equals: 3
+]
+
 { #category : #tests }
 RemoteStandInTest >> testInlinedControlRefusesAStandIn [
 	"The virtual machine sends mustBeBoolean where a conditional's receiver is no Boolean: the

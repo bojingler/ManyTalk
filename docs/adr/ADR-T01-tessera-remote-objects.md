@@ -477,7 +477,11 @@ transition and never run the method again (§1.3, §2.1). TESSERA defines its ow
      `Bag` and as a dictionary's key, so that the rebuild sends the stand-in neither `hash` nor
      `=`, which it would forward. `afterWalk`, run once the walk is complete — after the walk's
      own transaction has returned, or inside the caller's —, asks each deferred stand-in's route
-     once and puts its copy in every place the walk kept the stand-in or its placeholder. So the
+     once and puts its copy in every place the walk kept the stand-in or its placeholder. A member
+     or a key that holds a stand-in, itself or in its parts, may hash by it, so its copy waits for its
+     place too, behind a placeholder of its own (amended 2026-12-26): the walk notes which copies are
+     `unfinished`. Slots and values are filled first; then the members and keys of a collection are
+     placed after those of every collection that they hold (`finish:`). So the
      deep copy of a shared graph resolves and refuses its stand-ins as any local graph does: a
      deeply immutable object copied in outside any transaction, a mutable one refused
      (`mutableRemoteInLocalGraph`), the staged copy inside a turn, `insideTransaction` inside an
@@ -7217,6 +7221,18 @@ The review found faults, two of them new with the changed rules, and the repair 
   alternative, to refuse a class of a home that defines `=` or `hash` as one that defines `==` (T47), was not
   taken: D.3 sends `=` to the home because a class may define it, and it would not help a key that holds itself.
   A class's own `hash` that never ends holds the application up still.
+- **A deep copy places a key once the stand-ins in it have their copies** (D.11; `RemoteDeepCopies`). An Array that
+  holds a stand-in was placed by the stand-in's hash during the walk; then the copied object took the stand-in's place,
+  and the key was in the collection and not found. Where a stand-in was the value beside such a key, its copy was
+  mostly stored in a second entry, and the first kept the stand-in. It is so since D.11 was built (T57). Now a key
+  that holds a stand-in waits, and is placed after whatever it holds. Every other key is stored during the walk as
+  before, since a collection of a class with its own rule for its keys may send them a message, which a placeholder
+  does not understand; such a class still meets one where a key of it holds a remote object. A key whose class
+  copies itself with `deepCopyIn:` waits where its walk has deferred something. A key may hash by an object that is
+  walked still when the key is stored, the owner of the `Dictionary` that the key names: so each collection that has
+  stored an object at once is rehashed at the end, where the walk met a stand-in. A member that holds a stand-in and
+  occurs n times in a `Bag` costs n steps, as a stand-in does. In a turn a staged copy holds what was staged with it as
+  itself, and no stand-in: the case arises there with the stand-ins that the turn puts into keys of its own.
 - **Not repaired here: a closed child of the turn** (C.8, C.9, D.9). The home answers `enqueue:`, §1.1.3's primitives and
   the reads of other homes in a handler around the turn, and no signal but a failure leaves a nested
   transaction (ADR-019 L.1). `guide.md` names the limit.

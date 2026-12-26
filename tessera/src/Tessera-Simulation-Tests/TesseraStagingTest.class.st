@@ -8,7 +8,7 @@ Class {
 
 { #category : #running }
 TesseraStagingTest >> classNames [
-	^ #(#TesseraShopFixture #TesseraItemFixture #TesseraShelfFixture)
+	^ #(#TesseraShopFixture #TesseraItemFixture #TesseraShelfFixture #TesseraCrateFixture)
 ]
 
 { #category : #helpers }
@@ -300,6 +300,19 @@ TesseraStagingTest >> testATurnReadsWhatWasStaged [
 	self assert: (entry result isKindOf: TesseraQualifiedReference) description: 'not a live reference: ' , entry result printString.
 	self assert: entry result timeline equals: 1.
 	self assert: entry result oid ~= catalogue oid description: 'the catalogue answered for its entry'
+]
+
+{ #category : #tests }
+TesseraStagingTest >> testADeepCopyInATurnFindsItsKeys [
+	"ADR-T01 D.11 inside a turn: a turn at the second home puts a stand-in, the first home's crate that is its argument, into a key of a Dictionary, and copies that with the crate and with a second crate that the first one names in a key. The staged copy of the first crate has the second itself, not a stand-in, since both were staged. Each crate hashes by its contents, a Dictionary with a key of its own. Every key is found in the copy, in whatever order the walk meets the crates."
+	| crate oid |
+	oid := self publish: #publishCrates with: #() token: 'crates'.
+	self runFor: 1000.
+	crate := RemoteStandIn for: (Smalltalk at: #TesseraCrateFixture) oid: oid timeline: 1.
+	#(false true) do: [ :innerFirst | | found |
+		found := self submitToSecond: (self atSecond: #keysOfTheCopyOf:innerFirst: with: { crate. innerFirst } reading: { crate } testing: #() token: 'c' , innerFirst printString).
+		self assert: (found notNil and: [ found isCommitted ]) description: 'not committed: ' , found printString.
+		self assert: found result asArray equals: { true. false. false. 3. 2. 4 } ]
 ]
 
 { #category : #tests }
