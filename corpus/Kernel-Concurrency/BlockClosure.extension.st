@@ -5,7 +5,8 @@ BlockClosure >> future [
 	"Run the receiver as an independent child (spec §6.1, §9; ADR-011 C.4) and answer the
 	Future observing it. Every capture must be admissible at the boundary: immutable bindings
 	are validated and copied, a mutable cell needs a snapshot entry in the plan of futureUnder:;
-	a process-owned object fails with BoundaryViolation. The result the child returns is
+	a process-owned object fails with BoundaryViolation. The receiver takes no argument: any
+	other is InvalidArgument, and there is no child. The result the child returns is
 	validated for repeated sharing at settlement (§9.4): a process-owned result fails the
 	future. The runtime-internal checkpoint #childAccepted follows the acceptance (ADR-011 A.1),
 	reached here so that a hold there can never re-execute the creation."
@@ -85,9 +86,9 @@ BlockClosure >> privateSpawnUnder: aCapturePlan transferTo: aReceiverOrNil on: a
 	child (one producer per endpoint, §4.18.1). The primitive signals BoundaryViolation,
 	InvalidCapture, ResourceExhausted, TransactionEffectError, OwnershipError (a receiver of
 	another process) and TransferStateError (a receiver already bound or terminal) itself, and
-	InvalidArgument for a pool designator other than #default and #secondary or for a secondary
-	pool the VM did not configure (§27.4). aPoolOrNil nil keeps the creator's pool (§6.2); the
-	child inherits the creator's base priority."
+	InvalidArgument for a receiver that takes arguments, for a pool designator other than #default
+	and #secondary or for a secondary pool the VM did not configure (§27.4). aPoolOrNil nil keeps
+	the creator's pool (§6.2); the child inherits the creator's base priority."
 	<primitive: #childCreate>
 	^ InvalidCapture signal: 'the block cannot be spawned with this receiver or pool'
 ]

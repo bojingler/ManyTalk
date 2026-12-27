@@ -40,7 +40,8 @@ Task class >> new [
 
 { #category : #'instance creation' }
 Task class >> execute: aBlock [
-	"Run aBlock as an independent child controlled by the current process; answers the Task.
+	"Run aBlock, which takes no argument (InvalidArgument otherwise, and there is no child), as an
+	independent child controlled by the current process; answers the Task.
 	Every capture must be an admissible immutable binding (a mutable cell needs a snapshot
 	entry in the plan of execute:under:). The runtime-internal checkpoint #childAccepted follows
 	the acceptance (ADR-011 A.1)."

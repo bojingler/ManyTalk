@@ -488,6 +488,13 @@ with one of these names is refused when its image is built: give it another name
   created it ended, the main process with the whole program, and the child was never settled: it kept its
   place in the ledger for the rest of the session. Now the child fails, `value` signals `ResourceExhausted`,
   and its creator goes on. A fork and a parallel operation did so already. In 0.9.3 and before too.
+- **A future or a task refuses a block that takes arguments** (§6.1, §4.11.4; ADR-011's amendment to C.4).
+  `[ :x | x ] future`, `futureSupervised`, `Task execute:` and their other forms signal `InvalidArgument` in the
+  process that sends them, before there is a child: "a future or a task takes a block of no argument". In 0.10.0
+  and before this ended that process, the main process with the whole program, and no handler and no `ensure:`
+  block ran. `parallelSort:` refuses a block that does not take two arguments in the same way, however many
+  elements there are. It failed with a `CollectionFailure`, or not at all where there was nothing to compare.
+  Forks, scopes, transactions and the other parallel operations asked already.
 
 ### Known limits
 

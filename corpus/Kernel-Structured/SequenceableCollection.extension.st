@@ -13,7 +13,8 @@ SequenceableCollection >> parallelSort: aSortBlock [
 	its second, as for sorted: —, sorted by structured children (ADR-018 F.7; spec §6.9, §11).
 	The kernel's first use of the parallel collections. The sort block is converted with
 	asSafeCallable, so every callback and the merge invoke one immutable template (§6.9): a
-	block that assigns a captured cell is InvalidCapture before anything runs. My elements are
+	block that assigns a captured cell is InvalidCapture before anything runs, and one that does
+	not take two arguments InvalidArgument, however many elements I have. My elements are
 	cut into at most 64 slices of at least 64 elements, each a read-only copy (Array >>
 	asReadOnlyCopy); the slices are sorted by parallelCollect:, one callback per slice answering
 	its slice sorted (the stable merge sort of sorted:) as a read-only copy, and the sorted
@@ -29,6 +30,8 @@ SequenceableCollection >> parallelSort: aSortBlock [
 	usual, without a partial result."
 	<boundaryBlock: 1 kind: #independent>
 	| comparator elements sliceSize slices sorted |
+	aSortBlock numArgs = 2
+		ifFalse: [ ^ InvalidArgument signal: 'parallelSort: takes a block of two arguments' ].
 	comparator := aSortBlock asSafeCallable.
 	elements := self asArray.
 	sliceSize := elements size + 63 // 64 max: 64.

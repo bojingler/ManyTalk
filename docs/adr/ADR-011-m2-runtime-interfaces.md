@@ -5066,3 +5066,32 @@ which cannot fail, and a driver settles the invocation that it cannot start (ADR
 turn of a future, a task, a fork and a parallel operation. On 0.9.3 the first two leave a child behind.
 In `jit.rs`, `a_comparisons_working_storage_that_cannot_be_had_is_the_existing_out_of_memory` meets such a
 future among its cases. An injected failure is not a full heap, so both observe an `IndependentFailure`.
+
+## Amendment (C.4: the arguments of a child's block, 2026-12-27)
+
+A child evaluates its block with no argument, and `childCreate` did not ask whether the block takes any. The
+difference showed when the accepted child was started, as a fault of the runtime: in 0.10.0 it ended the
+creator, the main process with the program, and since the amendment on a child that cannot start it was a
+`vmFault` of the child. It is an error in the program that calls `future`, so it is told there.
+
+**Rule.** An operation that takes a block for another process asks how many arguments the block takes before
+it accepts anything, and signals `InvalidArgument` for a number that it cannot give: a receiver or an argument
+that the protocol does not admit (§4.11.4), and a failure before acceptance, which creates no child (§6.1).
+
+- **`childCreate`** takes a block of no argument. It asks after the transaction, whose
+  `TransactionEffectError` comes first as with `scopeFork`, and before it reads the plan, the transfer receiver
+  or the pool. So `future` and its forms and `Task execute:` and its forms refuse alike.
+- **`scopeFork`** (none, or the `ChildAuthority`), **`collectionRun`** (one, or two with the authority),
+  **`reductionRun`** (two or three) and **`Generator on:`** (one) asked already.
+- **`parallelSort:`** takes a block of two. It asks before it cuts its slices (ADR-018 F.7). Before, a wrong
+  block was a `CollectionFailure` of the callbacks, and nothing at all where there was nothing to compare; an
+  argument that is rejected for some input is rejected for an empty one (§11.2).
+- **`asSafeCallable`** makes a callable of any block: whoever evaluates it gives the arguments, and
+  `numArgsError:` answers a wrong number there.
+
+An operation that takes a block for another process declares it, `<boundaryBlock: position kind: #kind>`
+(ADR-013). The test goes by that declaration, so an operation added later is tried as well: it fails the test
+when it does not ask, and until the test has been told how many arguments its block may take.
+
+Test: `BlockForAnotherProcessTest`, which tries each of them with blocks of 0 to 4 arguments, and also the
+operations that keep their block in the calling process.

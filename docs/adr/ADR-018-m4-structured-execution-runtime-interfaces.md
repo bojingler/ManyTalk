@@ -1068,8 +1068,9 @@ and passes `validate_result` as a collection's result does (F.4).
 
 **F.7 Kernel uses** (ManyTalk-native corpus, roadmap M4 row):
 
-- `SequenceableCollection >> parallelSort: aSortBlock` (corpus choice): the comparator converted
-  with `asSafeCallable` (§6.9; ADR-011 H.6); the elements cut into slices, each a read-only copy
+- `SequenceableCollection >> parallelSort: aSortBlock` (corpus choice): the comparator, a block of
+  two arguments (`InvalidArgument` otherwise, before anything runs; ADR-011's amendment on the
+  arguments of a child's block), converted with `asSafeCallable` (§6.9; ADR-011 H.6); the elements cut into slices, each a read-only copy
   (`Array >> asReadOnlyCopy`, a new primitive that answers a fresh read-only identity Array, tag 1,
   which crosses boundaries with its elements validated one by one); the
   slices sorted by `parallelCollect:`, each callback answering its sorted slice as a read-only copy;

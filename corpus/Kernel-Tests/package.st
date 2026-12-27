@@ -268,6 +268,9 @@ SharedStorageLocalLoanTest lends them within a transaction, and has the stranger
 FootprintDescriptorTest asks what a descriptor tells to whom, and what it holds.
 LargeCommitTest has a
 small transaction beside a large commit (ADR-019 B.9), apart from ConformanceRetryTest because of its
-many allocations. Kernel packages never require SUnit; this
+many allocations.
+BlockForAnotherProcessTest tries every operation that takes a block for another process with blocks of
+0 to 4 arguments (ADR-011's amendment on the arguments of a child's block).
+Kernel packages never require SUnit; this
 package does, so it loads after the kernel and the system."
 Package { #name : #'Kernel-Tests', #requires : [ #SUnit, #'Kernel-Text' ] }

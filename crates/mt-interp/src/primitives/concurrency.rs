@@ -1115,6 +1115,17 @@ pub fn child_create(
             "independent creation inside a transaction",
         );
     }
+    // The child activates the block with no argument. Asked before anything is read or admitted
+    // (§6.1, §4.11.4), as `scopeFork` and `collectionRun` ask theirs.
+    if interp.block_arity(heap, closure) != Some(0) {
+        return interp.signal_from_primitive(
+            heap,
+            process,
+            call,
+            global_names::INVALID_ARGUMENT,
+            "a future or a task takes a block of no argument",
+        );
+    }
     if let Err(out) = plans::own_plan(interp, heap, process, call, 0) {
         return out;
     }
