@@ -29,6 +29,12 @@ use crate::tables::AuthorityTables;
 use mt_core::{LeaseIdx, Oop};
 use mt_ledger::GrantClass;
 
+#[cfg(test)]
+thread_local! {
+    /// How often it was asked whether another grant lies over cells.
+    pub(super) static ASKED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
 /// Calls `f` for the cells of each part of `coverage` that covers cells of a shared storage: the
 /// storage, its identity hash and the cells.
 fn for_each_cells(coverage: &Coverage, f: &mut dyn FnMut(Oop, u32, CellRange)) {
@@ -98,13 +104,18 @@ impl AuthorityTables {
                 _ => self.free_lent_cells(heap, storage, hash, cells),
             },
         );
-        // Only when every part's cells are restored: the word speaks for all of them.
+        // Only when every part's cells are restored: the word speaks for all of them. So the parts that a
+        // union names ask once for all, of their one storage, whether others are lent.
+        let mut asked = None;
         for_each_cells(&grant.coverage, &mut |storage, hash, cells| {
             let lives = |of: &dyn Fn(&Grant, CellRange) -> bool| {
                 self.any_grant_over_cells(storage, hash, CellRange::EVERY, of)
             };
             if !cells.whole {
-                if cells.len > 0 && !lives(&|_, other| !other.whole) {
+                if cells.len > 0
+                    && asked.replace(storage) != Some(storage)
+                    && !lives(&|_, other| !other.whole)
+                {
                     shared::set_parts_lent(heap, storage, false);
                 }
             } else if grant.kind == LeaseKind::ReadOnly {
@@ -136,6 +147,8 @@ impl AuthorityTables {
         cells: CellRange,
         pred: &dyn Fn(&Grant, CellRange) -> bool,
     ) -> bool {
+        #[cfg(test)]
+        ASKED.set(ASKED.get() + 1);
         let probe = SlotProbe {
             target: storage,
             hash,

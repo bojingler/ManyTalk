@@ -13,6 +13,7 @@ use mt_core::{AttemptId, ClassIndex, Format, LeaseIdx, NoAllocZone, Oop, Pid, Ta
 use mt_heap::{AllocRequest, Heap, HeapConfig, RootSet};
 use mt_ledger::{GrantClass, LeaseKind};
 
+use super::cell_marks::ASKED;
 use super::waiting_order::Draw;
 use super::{Coverage, Delegation, GrantRequest, SharedCell};
 use crate::context::{Access, AuthorityContext};
@@ -392,6 +393,24 @@ fn random_loans_of_parts_admit_and_mark_as_the_model_says() {
     let [accepted, refused] = answers;
     assert!(accepted > 5_000 && refused > 2_000, "{accepted} {refused}");
     assert!(nested > 5_000 && deep > 500, "{nested} {deep}");
+}
+
+#[test]
+fn a_returned_union_asks_once_whether_parts_are_lent() {
+    // Every answer of the index is looked for in all the parts of the other loan, under the tables' lock.
+    let _clock = shared::clock_lock();
+    let mut run = Run::new();
+    let mut d = Draw(1);
+    for slots in [&[0, 2, 4][..], &[1, 3]] {
+        let cells = slots.iter().map(|&slot| CellRange::part(slot, 1));
+        run.lend(&mut d, MANAGER, cells.collect(), true);
+    }
+    for left in [1, 0] {
+        ASKED.set(0);
+        run.give_back(0);
+        assert_eq!((run.loans.len(), ASKED.get()), (left, 1));
+        run.check();
+    }
 }
 
 #[test]
