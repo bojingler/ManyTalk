@@ -81,6 +81,7 @@ pub use layout::BYTECODE_VERSION;
 pub use model::{
     CaptureEntry, CaptureKind, CaptureManifest, CompiledBlock, CompiledMethod, EffectCategory,
     HomeDescriptor, Literal, PragmaDecl, PrimitiveDecl, SourceSpan, TempDecl, TempKind,
+    selector_arity,
 };
 pub use opcode::{DecodeError, Instruction, Opcode, OperandLayout, SpecialSelector};
 pub use verifier::{

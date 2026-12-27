@@ -491,12 +491,15 @@ String >> writeStream [
 
 { #category : #accessing }
 String >> numArgs [
-	"The number of arguments of the selector the receiver spells, or -1 if it is not a selector."
-	| colons |
+	"The number of arguments of the selector the receiver spells, or -1 if it is empty: as many as it
+	has colons when it begins with a letter or _, 1 otherwise. A character outside ASCII counts as a
+	letter but for the operators ± · × ÷ (mt_bytecode::selector_arity, the runtime's rule)."
+	| first |
 	self isEmpty ifTrue: [ ^ -1 ].
-	self first isLetter ifFalse: [ ^ 1 ].
-	colons := self count: [ :each | each = $: ].
-	^ colons
+	first := self first.
+	(first isLetter or: [ first = $_ or: [ first codePoint > 127 and: [ (#(177 183 215 247) includes: first codePoint) not ] ] ])
+		ifFalse: [ ^ 1 ].
+	^ self count: [ :each | each = $: ]
 ]
 
 { #category : #printing }

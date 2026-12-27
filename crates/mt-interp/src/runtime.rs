@@ -1149,18 +1149,10 @@ impl Interpreter {
         Ok(copy)
     }
 
-    /// The arity a selector Symbol implies: keyword selectors count their colons, binary
-    /// selectors take one argument, unary selectors none.
+    /// The arity a selector Symbol implies ([`mt_bytecode::selector_arity`]): keyword selectors
+    /// count their colons, binary selectors take one argument, unary selectors none.
     pub fn selector_arity(&self, heap: &Heap, selector: Oop) -> Result<usize, VmError> {
-        let bytes = rt_bytes(heap, selector)?;
-        let Some(&first) = bytes.first() else {
-            return Ok(0);
-        };
-        if first.is_ascii_alphabetic() || first == b'_' {
-            Ok(bytes.iter().filter(|&&b| b == b':').count())
-        } else {
-            Ok(1)
-        }
+        Ok(mt_bytecode::selector_arity(rt_bytes(heap, selector)?))
     }
 }
 

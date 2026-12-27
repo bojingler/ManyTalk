@@ -1391,7 +1391,7 @@ customElements.define(''mt-workspace'', MtWorkspace);
 
 { #category : #assets }
 WebAssets class >> mtBrowserJs [
-	"web/mt-browser.js, 235359 bytes, in 29 literals of at most 8192 bytes."
+	"web/mt-browser.js, 235362 bytes, in 29 literals of at most 8192 bytes."
 	^ (self join: {
 		'// <mt-browser>: the system browser over the image''s logical reflection (§28.1) and, since M7, its
 // editing half (ADR-021 D.1, D.2, D.4; §28.3, §28.6): four lists (packages, classes, protocols
@@ -1671,15 +1671,15 @@ function protocolOf(text) {
 /** The selector a method''s source declares — unary, binary or keyword —, or null when its pattern does not read. */
 export function selectorOfSource(source) {
   const text = String(source ?? '''').replace(/^\s+/, '''');
-  const binary = /^([-+*\/\\~<>=@%|&?!,]+)\s*[A-Za-z_]/.exec(text);
+  const binary = /^([-+*\/\\~<>=@%|&?!,±·×÷]+)\s*[\p{L}_]/u.exec(text);
   if (binary) {
     return binary[1];
   }
-  const keyword = /^(?:[A-Za-z_][A-Za-z0-9_]*:\s*[A-Za-z_][A-Za-z0-9_]*\s*)+/.exec(text);
+  const keyword = /^(?:[\p{L}_][\p{L}0-9_]*:\s*[\p{L}_][\p{L}0-9_]*\s*)+/u.exec(text);
   if (keyword) {
-    return [...keyword[0].matchAll(/([A-Za-z_][A-Za-z0-9_]*:)/g)].map((match) => match[1]).join('''');
+    return [...keyword[0].matchAll(/([\p{L}_][\p{L}0-9_]*:)/gu)].map((match) => match[1]).join('''');
   }
-  const unary = /^[A-Za-z_][A-Za-z0-9_]*/.exec(text);
+  const unary = /^[\p{L}_][\p{L}0-9_]*/u.exec(text);
   return unary ? unary[0] : null;
 }
 

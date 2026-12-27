@@ -34,6 +34,10 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
   `ValueConstructionError`, as `complete` does, in the process that asks. A failure that holds a
   `StringBuilder` with such bytes had the same end when it left a transaction. It is delivered now, and its
   description of the builder lists no fields. In 0.10.0 and 0.9.3.
+- **A method's name may begin with any letter**, `änder` or `ändere:zu:` (ADR-021). Until now such a method
+  could not be installed: `manytalk build` stopped with "cannot install #'änder' in Konto", and so did a save
+  in the browser. `perform:` and requests to actors refused these names too. Names of one keyword such as
+  `ändere:`, and names with other letters further on, such as `größe`, always worked. In 0.10.0 and before.
 
 ## [0.10.0] - 2026-12-27
 

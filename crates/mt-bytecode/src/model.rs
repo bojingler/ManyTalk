@@ -257,6 +257,29 @@ impl Literal {
     }
 }
 
+/// The number of arguments a selector takes, by its characters alone: as many as it has
+/// colons when it begins with a letter or `_`, one when it begins with anything else, none for the
+/// empty Symbol. The one rule of the runtime — `perform:`, the installation, a request to an actor —
+/// and of the verifiers; the image's is `String >> numArgs`.
+///
+/// Every Symbol has a count, so a `#'a b'` that no source can send is counted too. A character
+/// outside ASCII counts as a letter but for the four operators ± · × ÷: the in-image `Scanner`
+/// begins a name with each of them, `mt_syntax::lexer` with those `char::is_alphabetic` names, so
+/// every selector either compiler makes has here the count its source gives it.
+pub fn selector_arity(selector: &[u8]) -> usize {
+    match selector {
+        [] => 0,
+        [b'a'..=b'z' | b'A'..=b'Z' | b'_', ..] => colons(selector),
+        // ± and ·, × and ÷ in UTF-8.
+        [0xC2, 0xB1 | 0xB7, ..] | [0xC3, 0x97 | 0xB7, ..] | [..0x80, ..] => 1,
+        _ => colons(selector),
+    }
+}
+
+fn colons(selector: &[u8]) -> usize {
+    selector.iter().filter(|&&b| b == b':').count()
+}
+
 /// Whether a symbol prints without quotes: an identifier, a keyword sequence or a binary
 /// selector.
 fn symbol_is_plain(text: &str) -> bool {
@@ -529,6 +552,38 @@ fn collect_blocks<'a>(literals: &'a [Literal], out: &mut Vec<&'a CompiledBlock>)
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_selectors_arity_is_its_characters() {
+        for (selector, arity) in [
+            ("änder", 0),
+            ("ändere:", 1),
+            ("ändere:zu:", 2),
+            ("größe", 0),
+            ("数える", 0),
+            ("数える:から:", 2),
+            ("_x", 0),
+            ("_x:", 1),
+            ("size", 0),
+            ("at:put:", 2),
+            ("+", 1),
+            ("->", 1),
+            ("±", 1),
+            ("·", 1),
+            ("×", 1),
+            ("÷", 1),
+            // No source can send these; each has one count all the same.
+            ("", 0),
+            ("a b", 0),
+            ("1x", 1),
+            ("::", 1),
+        ] {
+            assert_eq!(selector_arity(selector.as_bytes()), arity, "{selector:?}");
+        }
+        // A Symbol may hold bytes that are no UTF-8.
+        assert_eq!(selector_arity(&[0xC2]), 0);
+        assert_eq!(selector_arity(&[0xFF, b':']), 1);
+    }
 
     #[test]
     fn literal_display_is_smalltalk_like() {

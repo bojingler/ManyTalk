@@ -9650,3 +9650,34 @@ in an Integer)`, before any power is computed. So a method and a doit get their 
 
 Tests: `an_integer_literals_exponent_has_a_limit` in `mt-syntax`, `ScannerTest >>
 testAnIntegersExponentHasALimit`.
+
+## Amendment (a selector may begin with any letter, 2026-12-27)
+
+Both lexers begin a name with any letter, and so do the compilers: `änder` is a unary selector to them.
+The runtime had a rule of its own for the number of a selector's arguments, in
+`Interpreter::selector_arity`, and that rule knew only ASCII letters. It took every other selector for a
+binary one, with one argument. So the install primitive refused a method `änder` or `ändere:zu:`, in the
+image and in `manytalk build`'s load step ("cannot install #'änder' in Konto"), and `perform:` and a
+request to an actor refused such a selector with the arguments it has. `ändere:` had one argument by either
+rule, and `erhöhe:` begins with an ASCII letter: both worked.
+
+- **One rule**, `mt_bytecode::selector_arity`: a selector that begins with a letter or `_` has as many
+  arguments as colons, any other has one, the empty Symbol none. The runtime asks it for `perform:`, for
+  the installation and for the requests to actors. In the image `String >> numArgs` counts the same way;
+  it answered 1 for `#_x` and `#änder` before, and the Tonel files that the browser writes split a method's
+  source by it. The browser's page, which reads a selector off a source for the compare view
+  (`selectorOfSource` in `web/mt-browser.js`), takes any letter too.
+- **A letter** is every character outside ASCII but the four operators ± · × ÷. That is what the in-image
+  `Scanner` takes for one, and more than `char::is_alphabetic`, which `mt_syntax` asks. So no selector that
+  either compiler makes is counted otherwise than its source reads.
+- **What was installable before.** A method of one argument could be put under a unary name such as
+  `#änder`, by a program that called `addSelector:withMethod:` with a method of another name; no source and
+  no tool made one. It is refused now, as it always was under an ASCII name.
+- **No name is normalized**, which this amendment leaves as it was. `ä` written as `a` and a combining mark
+  (U+0308) is not `ä`. `mt_syntax` refuses the mark in a name; the in-image `Scanner` takes it for a letter
+  and makes another selector.
+
+Tests: `a_selectors_arity_is_its_characters` in `mt-bytecode`, `a_selectors_arity_is_its_patterns` in
+`mt-compiler`, `SelectorNameTest`, `ToolSessionTest >>
+testSavesAndWritesAMethodWhoseNameBeginsWithAnyLetter`, and `a_methods_name_may_begin_with_any_letter` in
+`manytalk`'s `tests/project.rs`.
