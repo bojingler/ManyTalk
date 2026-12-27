@@ -10,7 +10,8 @@
 //! Compiled-code slots are defined by `mt_bytecode::layout` (ADR-005).
 //!
 //! Every constant is a slot index into a pointer object unless stated otherwise. Changing an
-//! index is an image-format change: bump [`RUNTIME_LAYOUT_VERSION`] and amend ADR-005.
+//! index is an image-format change: bump [`RUNTIME_LAYOUT_VERSION`], write the same number into
+//! `corpus/Kernel-Objects/runtime-layout.st` and amend ADR-005.
 
 use crate::Format;
 

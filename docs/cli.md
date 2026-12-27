@@ -82,6 +82,14 @@ G.1, slice WS-H1.1):
    checkout's corpus a project's kernel is found in ([below](#a-checkouts-binary)) is not looked
    for here.
 
+**A `corpus/` of another version is refused, not built.** The kernel's sources name the runtime
+layout they are written for (`corpus/Kernel-Objects/runtime-layout.st`; ADR-005's note on layout
+16), and sources that name none are older. When it is not this binary's, `build`, `verify` and every
+command that would build an image itself, also under `--project`, stop with exit 1 and write
+nothing. The search does not go on to the next place. The message names the folder, both layouts and
+the way out: the `corpus/` that came with this binary, given to `manytalk build` or, with
+`--project`, to `--kernel`. `lint`, `convert` and `inspect` read such sources as before.
+
 #### A checkout's binary
 
 A binary that Cargo built in a ManyTalk checkout, `<checkout>/target/<profile>/manytalk`
@@ -138,9 +146,10 @@ know, are kept. `examples/shapes` is one: two packages, one extending the kernel
 `build`, `verify`, `run`, `test`, `serve` and `lint` take `--project <dir>`, and with it
 `--kernel <dir>`: the **kernel's corpus** the image is built over, by default the corpus `run`
 finds — `corpus/` in the working directory, else next to the executable, else the cargo checkout's
-that built the executable ([above](#a-checkouts-binary)). Without `--project`, `--kernel` is a
-usage error, and under it so are `--image` (`run`, `test`, `serve`), `--sources-dir` (`serve`) and
-a root or a corpus directory given beside it (`build`, `lint`).
+that built the executable ([above](#a-checkouts-binary)). A kernel of another runtime layout is
+refused ([above](#where-the-image-comes-from)), but not by `lint`. Without `--project`, `--kernel`
+is a usage error, and under it so are `--image` (`run`, `test`, `serve`), `--sources-dir` (`serve`)
+and a root or a corpus directory given beside it (`build`, `lint`).
 
 - **The roots** (B.3). The image is built from two roots, the kernel's corpus and the project's
   sources root, their packages ordered together by their requirements, the kernel's packages first
@@ -895,7 +904,8 @@ bytecode version and the runtime layout version with the image's header: exit 1 
 (`mismatch: runtime layout version`). An image of another image format is refused before that, by
 every command that reads one, with the remedy — `unsupported image format version 3: this ManyTalk
 reads format 4; rebuild it with …` —; before 1.0 no older format is read
-(ADR-039 G). `manytalk verify <corpus-dir> <root>… <image>` and `manytalk
+(ADR-039 G). Kernel sources of another runtime layout are refused too
+([above](#where-the-image-comes-from)). `manytalk verify <corpus-dir> <root>… <image>` and `manytalk
 verify --project <dir> [<image>]` compare an application's image with the hash over both roots
 ([application projects](#application-projects)), the project's image by default.
 

@@ -1859,7 +1859,8 @@ pub fn run(command: Command) -> ExitCode {
 
 /// The roots, the image and the application's packages a build or a verification works on:
 /// `--project`'s (ADR-035 B.2, B.3), or the roots given, every root after the first an
-/// application's. `Err` after printing why.
+/// application's. `Err` after printing why, a kernel of another runtime layout included
+/// ([`crate::session::check_kernel_layout`]).
 struct Roots {
     roots: Vec<PathBuf>,
     image: Option<PathBuf>,
@@ -1878,7 +1879,11 @@ impl Roots {
             errln!("manytalk {command}: {message}");
             ExitCode::from(1)
         };
-        match crate::project::resolve(project).map_err(fail)? {
+        let resolved = crate::project::resolve(project).map_err(fail)?;
+        for root in resolved.iter().map(|p| &p.kernel).chain(roots) {
+            crate::session::check_kernel_layout(root).map_err(fail)?;
+        }
+        match resolved {
             Some(resolved) => Ok(Roots {
                 roots: resolved.roots().to_vec(),
                 image: Some(image.map_or_else(|| resolved.image(), Path::to_path_buf)),

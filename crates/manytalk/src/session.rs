@@ -54,13 +54,14 @@ use mt_boot::{
     compile_doit_into_image, doit_warnings_in_image, image_flags, plan_corpus,
 };
 use mt_bytecode::EffectCategory;
-use mt_core::layout::special_objects;
+use mt_core::layout::{RUNTIME_LAYOUT_VERSION, special_objects};
 use mt_core::{Format, Oop, Pid, WorkerId};
 use mt_heap::{Heap, Roots, SharedHeap};
 use mt_interp::{Interpreter, PrimitiveRegistry, Run, Step, VmError};
 use mt_ledger::{Capacities, Ledger};
 use mt_process::Process;
 use mt_sched::{Clock, DEFAULT_QUANTUM, DEFAULT_WEIGHTS, Mode, Scheduler};
+use mt_syntax::tonel::{KERNEL_ROOT_PACKAGE, read_runtime_layout};
 use mt_values::Values;
 
 use crate::host::{CliHost, HostSettings, NetPool, ReportSink};
@@ -1464,6 +1465,57 @@ impl From<Run> for Outcome {
     }
 }
 
+/// Refuses to build the kernel's sources under `root` unless they name this binary's runtime layout
+/// (`corpus/Kernel-Objects/runtime-layout.st`; ADR-005's note on runtime layout 16). A kernel of
+/// another layout compiles without an error, and its image then reads slots that have another
+/// meaning: an old `corpus/` in the working directory and a new binary are enough. A root without the
+/// kernel's root package is no kernel, and is not refused. Every command that builds a kernel, and
+/// `verify`, asks here before it plans; `lint`, `convert` and `inspect` only read sources and don't.
+///
+/// The message names the folder and leads to the right one, since "rebuild it with `manytalk
+/// build`", which an old image is refused with, may be how its reader came here.
+pub fn check_kernel_layout(root: &Path) -> Result<(), String> {
+    if !root.join(KERNEL_ROOT_PACKAGE).join("package.st").is_file() {
+        return Ok(());
+    }
+    let layout = read_runtime_layout(root).map_err(|error| error.to_string())?;
+    if layout == Some(RUNTIME_LAYOUT_VERSION) {
+        return Ok(());
+    }
+    let own = executable_dir()
+        .and_then(|dir| find_corpus_from(Path::new(""), Some(&dir)))
+        .map(|(corpus, _)| corpus)
+        .filter(|corpus| {
+            matches!(read_runtime_layout(corpus), Ok(Some(l)) if l == RUNTIME_LAYOUT_VERSION)
+        });
+    Err(wrong_kernel_layout(root, layout, own.as_deref()))
+}
+
+/// The refusal of [`check_kernel_layout`]: `layout` is what the sources under `root` name, and `own`
+/// the corpus that belongs to this binary, when there is one beside it.
+fn wrong_kernel_layout(root: &Path, layout: Option<u16>, own: Option<&Path>) -> String {
+    let theirs = match layout {
+        Some(layout) => format!("are written for runtime layout {layout}"),
+        None => "name no runtime layout, so they are older than layout 16".to_string(),
+    };
+    let (place, corpus) = match own {
+        Some(own) => (
+            format!("this binary's own are in {}", own.display()),
+            own.display().to_string(),
+        ),
+        None => (
+            "take the corpus/ that came with this binary".to_string(),
+            "<corpus>".to_string(),
+        ),
+    };
+    format!(
+        "the kernel's sources in {} belong to another version of ManyTalk: they {theirs}, and this binary has runtime layout {RUNTIME_LAYOUT_VERSION}; {place}: `manytalk build {corpus} -o <image>`, or `--kernel {corpus}` with `--project`",
+        std::path::absolute(root)
+            .unwrap_or_else(|_| root.to_path_buf())
+            .display()
+    )
+}
+
 /// Resolves the image path in the order ADR-021 G.1 fixes (slice H1.1): `--image` (which must
 /// exist), then `$MANYTALK_IMAGE` (which must exist), then [`DEFAULT_IMAGE`] in the working
 /// directory, then [`BUNDLED_IMAGE`] next to the executable — the archive's layout. When none is
@@ -1473,7 +1525,8 @@ impl From<Run> for Outcome {
 /// checkout's binary, which has no `kernel.mtimage` beside it, would then write
 /// `build/kernel.mtimage` into any directory it runs in, where a release binary takes the image
 /// beside it and writes nothing; it fails here instead, naming the places it looked. A default
-/// image of another image format is refused with the remedy ([`default_image_readable`]).
+/// image of another image format is refused with the remedy ([`default_image_readable`]), and so is
+/// a corpus of another runtime layout ([`check_kernel_layout`]).
 pub fn ensure_image(image: Option<&Path>, command: &str) -> Result<PathBuf, String> {
     if let Some(path) = image {
         return if path.is_file() {
@@ -1512,6 +1565,7 @@ pub fn ensure_image(image: Option<&Path>, command: &str) -> Result<PathBuf, Stri
                 IMAGE_ENV, DEFAULT_IMAGE, BUNDLED_IMAGE, DEFAULT_CORPUS
             )
         })?;
+    check_kernel_layout(&corpus)?;
     errln!(
         "manytalk {command}: {} does not exist; building it from {}/",
         path.display(),
@@ -2470,6 +2524,46 @@ use mt_interp::Executor;
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// ADR-005's note on runtime layout 16: the kernel's sources of this checkout name the layout of
+    /// this checkout's binary, so that no binary of another layout builds them without a word.
+    #[test]
+    fn the_kernels_sources_name_the_runtime_layout() {
+        let corpus = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../corpus");
+        assert_eq!(
+            read_runtime_layout(&corpus).unwrap(),
+            Some(RUNTIME_LAYOUT_VERSION),
+            "corpus/Kernel-Objects/runtime-layout.st must have the number of \
+             mt_core::layout::RUNTIME_LAYOUT_VERSION. Whoever changes the runtime layout writes the \
+             new number there in the same commit (ADR-005's note on runtime layout 16); a merge of \
+             two layouts gives both places the number of the merged one"
+        );
+        assert_eq!(check_kernel_layout(&corpus), Ok(()));
+    }
+
+    /// The refusal leads on: the folder, both numbers, and where the right sources are.
+    #[test]
+    fn a_kernel_of_another_layout_is_refused_with_the_way_out() {
+        let old = std::env::temp_dir().join("old/corpus");
+        let err = wrong_kernel_layout(&old, None, None);
+        for part in [
+            &*old.display().to_string(),
+            "name no runtime layout, so they are older than layout 16",
+            &format!("this binary has runtime layout {RUNTIME_LAYOUT_VERSION}"),
+            "take the corpus/ that came with this binary: `manytalk build <corpus> -o <image>`",
+            "or `--kernel <corpus>` with `--project`",
+        ] {
+            assert!(err.contains(part), "{part}: {err}");
+        }
+        let err = wrong_kernel_layout(&old, Some(14), Some(Path::new("/opt/m/corpus")));
+        for part in [
+            "are written for runtime layout 14",
+            "this binary's own are in /opt/m/corpus: `manytalk build /opt/m/corpus -o <image>`",
+            "or `--kernel /opt/m/corpus` with `--project`",
+        ] {
+            assert!(err.contains(part), "{part}: {err}");
+        }
+    }
 
     /// Slice WS-J1c (the re-review of ae6551b6): `MANYTALK_GC_STRESS` takes a whole number, and
     /// what is none — `10k`, `1e4`, a sign, nothing — is refused, so that the session reports it

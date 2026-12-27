@@ -907,5 +907,30 @@ an image of format 3 with the remedy, `manytalk build`, as every format before. 
 refuses format 4 by the same field, so an image of this layout does not open under a runtime that would
 leave `COVERED` empty. No code is left that reads what an image of layout 14 has.
 
+**The kernel's sources name their layout too**, in `corpus/Kernel-Objects/runtime-layout.st`:
+`RuntimeLayout { #version : 16 }`. The format protects images, and an image is built from sources
+that were not compared with anything: this binary compiled the kernel of layout 14 without an error
+and wrote an image of format 4 and layout 16, whose `target` answered `nil` again. An old `corpus/`
+in the working directory is enough for that, since the search takes it first (ADR-021 G.1), and
+"rebuild it with `manytalk build`" sends the owner of an old image there.
+
+- **It is a number, and no comparison of the classes' slots.** `target` is a plain read of a slot
+  whose meaning has changed, which no list of slots shows. The builder does compare those of
+  `ExportProjection` and, since this note, of `StructuredFailure`, which the runtime writes by
+  position; that finds a missing slot and nothing else.
+- **Who compares:** `session::check_kernel_layout`, wherever a kernel is built (`build`, with and
+  without `--project`; `run`, `test`, `serve` and `mcp` when they build an image themselves) and in
+  `verify`. Sources without the file are older. A root without `Kernel-Objects` is no kernel and is
+  not refused. The planner compares nothing, so the small corpora of the crates' tests need no
+  number. `lint`, `convert` and `inspect` only read.
+- **It is a file and no key of `package.st`,** because of the other direction: a binary of layout 14
+  passes over a key that it does not know, and over primitives that it does not have, and builds
+  these sources without a word. It refuses a `.st` file that is neither `package.st` nor a class's
+  or an extension's. The browser's write-back, which writes a `package.st` anew from the package's
+  record, does not touch the file either.
+- **A change of the layout writes the number there in the same commit.** A test compares it with
+  `RUNTIME_LAYOUT_VERSION`. The corpus hash leaves the file out, since the image's header has the
+  layout.
+
 Header, format kinds, well-known classes and bytecode (2) are unchanged. `manytalk version` prints
 `(image format 4, bytecode 2, runtime layout 16)`.

@@ -556,6 +556,41 @@ fn a_build_whose_boot_phase_leaves_a_shared_region_writes_no_image() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// The runtime writes the slots of a `StructuredFailure` by position (`structured_failure` in
+/// `mt_core::layout`): a kernel that has them in another order compiles, and is refused by the build
+/// instead of by the first scope that fails.
+#[test]
+fn a_kernel_whose_structured_failure_has_other_slots_is_not_built() {
+    let corpus = corpus_dir();
+    if !corpus.is_dir() {
+        println!("skipped: no corpus directory");
+        return;
+    }
+    let dir = temp_dir("structured-failure");
+    let edited = dir.join("corpus");
+    copy_dir(&corpus, &edited);
+    let class = edited.join("Kernel-Structured/StructuredFailure.class.st");
+    let text = std::fs::read_to_string(&class).unwrap();
+    let swapped = text.replace("'omitted', 'truncated'", "'truncated', 'omitted'");
+    assert_ne!(text, swapped);
+    std::fs::write(&class, swapped).unwrap();
+    let image = dir.join("kernel.mtimage");
+    let built = manytalk(&[
+        "build",
+        edited.to_str().unwrap(),
+        "-o",
+        image.to_str().unwrap(),
+    ]);
+    assert_eq!(built.status.code(), Some(1), "{}", stdout(&built));
+    let err = stderr(&built);
+    assert!(
+        err.contains("StructuredFailure has no instance variable omitted at position 8"),
+        "{err}"
+    );
+    assert!(!image.exists());
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 /// Slice WS-M2 (ADR-039 I, D201 (5)): `--method-cache-sets N` fixes the sets of the session's
 /// method caches, `MANYTALK_METHOD_CACHE_SETS` stands for it, the option winning; an unusable
 /// variable is reported on standard error and ignored, an unusable option a usage error. Without

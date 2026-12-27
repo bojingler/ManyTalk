@@ -2289,8 +2289,59 @@ fn read_text(path: &Path) -> Result<String> {
         .map_err(|error| TonelError::file(path, format!("cannot read file: {error}")))
 }
 
+/// The kernel's root package, which every other one of the kernel requires.
+pub const KERNEL_ROOT_PACKAGE: &str = "Kernel-Objects";
+
+/// The file in [`KERNEL_ROOT_PACKAGE`]'s directory that names the runtime layout the kernel's
+/// sources are written for ([`read_runtime_layout`]; ADR-005's note on runtime layout 16). It is a
+/// `.st` file of its own and no key of `package.st`, because a reader from before it refuses an
+/// unknown file and ignores an unknown key: so an older binary does not build these sources either.
+pub const RUNTIME_LAYOUT_FILE: &str = "runtime-layout.st";
+
+/// The runtime layout the kernel's sources under `root` are written for: `None` when they name none,
+/// as those from before layout 16. Whoever builds a kernel compares it with
+/// `mt_core::layout::RUNTIME_LAYOUT_VERSION`; reading, checking and converting sources does not.
+pub fn read_runtime_layout(root: &Path) -> Result<Option<u16>> {
+    let path = root.join(KERNEL_ROOT_PACKAGE).join(RUNTIME_LAYOUT_FILE);
+    if !path.is_file() {
+        return Ok(None);
+    }
+    parse_runtime_layout(&path, &read_text(&path)?).map(Some)
+}
+
+/// Parses the text of a [`RUNTIME_LAYOUT_FILE`]: comments, then `RuntimeLayout { #version : 16 }`.
+pub fn parse_runtime_layout(path: &Path, text: &str) -> Result<u16> {
+    let mut scanner = Scanner::new(path, text);
+    scanner.skip_whitespace_and_comments()?;
+    let keyword_pos = scanner.pos;
+    let keyword = scanner.identifier("'RuntimeLayout'")?;
+    if keyword != "RuntimeLayout" {
+        return scanner.error_at(
+            keyword_pos,
+            format!("'RuntimeLayout' expected, found {keyword:?}"),
+        );
+    }
+    scanner.skip_whitespace();
+    let header_pos = scanner.pos;
+    let header = scanner.ston_dictionary_spanned(None)?;
+    let header = Header::new(path, text, header_pos, header)?;
+    header.reject_unknown(&["version"])?;
+    let version = match header.get("version") {
+        Some(StonValue::Integer(version)) => u16::try_from(*version).ok(),
+        _ => None,
+    };
+    let Some(version) = version else {
+        return header.error("#version must be the number of a runtime layout");
+    };
+    scanner.skip_whitespace_and_comments()?;
+    if !scanner.at_eof() {
+        return scanner.error_at(scanner.pos, "unexpected text after the runtime layout");
+    }
+    Ok(version)
+}
+
 /// Reads one package directory: `package.st` plus every `*.class.st` and `*.extension.st`
-/// file in file-name order.
+/// file in file-name order. The kernel's [`RUNTIME_LAYOUT_FILE`] is no part of the package.
 pub fn read_package(dir: &Path) -> Result<TonelPackage> {
     let manifest = dir.join("package.st");
     if !manifest.is_file() {
@@ -2315,6 +2366,9 @@ pub fn read_package(dir: &Path) -> Result<TonelPackage> {
             continue;
         };
         if file_name == "package.st" || !file_name.ends_with(".st") {
+            continue;
+        }
+        if file_name == RUNTIME_LAYOUT_FILE && header.name == KERNEL_ROOT_PACKAGE {
             continue;
         }
         let text = read_text(&path)?;
@@ -4334,6 +4388,15 @@ Registry >> count [ ^ count ]
         let error = read_package(&dir.0.join("Kernel-Values")).unwrap_err();
         assert!(error.message.contains("unsupported Tonel file"));
         std::fs::remove_file(dir.0.join("Kernel-Values/Odd.st")).unwrap();
+
+        // The runtime layout is the kernel's root package's alone to name.
+        dir.write(
+            "Kernel-Values/runtime-layout.st",
+            "RuntimeLayout { #version : 16 }",
+        );
+        let error = read_package(&dir.0.join("Kernel-Values")).unwrap_err();
+        assert!(error.message.contains("unsupported Tonel file"));
+        std::fs::remove_file(dir.0.join("Kernel-Values/runtime-layout.st")).unwrap();
 
         dir.write(
             "Kernel-Values/Point.extension.st",

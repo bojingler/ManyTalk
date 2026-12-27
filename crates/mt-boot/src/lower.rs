@@ -251,7 +251,7 @@ use mt_bytecode::{
 };
 use mt_core::layout::{
     IMAGE_SHARED_TAG, class_object, global_binding, globals_table, method_dictionary,
-    special_objects, symbol_table, well_known_classes,
+    special_objects, structured_failure, symbol_table, well_known_classes,
 };
 use mt_core::{Branch, ClassIndex, Format, Oop, Tag};
 use mt_syntax::tonel::{ClassKind, EscapeSchema, ExportProjectionDecl, InstanceShape, StonValue};
@@ -271,6 +271,23 @@ pub const SHARED: Tag = Tag(IMAGE_SHARED_TAG);
 /// exact value in lowest terms and the scale, which `mt-values` reads by position (§1.8.4 as the
 /// administrator's decision D175 revised it).
 pub const SCALED_DECIMAL_SLOTS: [&str; 3] = ["numerator", "denominator", "scale"];
+
+/// The instance variables of the corpus class `StructuredFailure`, the inherited ones first, in the
+/// order of `mt_core::layout::structured_failure`: the runtime writes each by position when it
+/// delivers a failure (§27.6.4), so a kernel without one of them would fail only then.
+pub const STRUCTURED_FAILURE_SLOTS: [&str; structured_failure::SLOT_COUNT] = [
+    "messageText",
+    "signalContext",
+    "cause",
+    "lapsedOffer",
+    "kind",
+    "failures",
+    "positions",
+    "operationFailures",
+    "omitted",
+    "truncated",
+    "cancellation",
+];
 
 /// The exact value and the scale of a scaled-decimal literal (the administrator's decisions D175
 /// and D176): the decimal mantissa's value as `numerator / denominator` in lowest terms
@@ -463,7 +480,8 @@ pub enum LowerError<E> {
         /// The literal text.
         literal: String,
     },
-    /// The corpus class `CaptureManifest` lacks an instance variable the manifest needs.
+    /// A corpus class lacks an instance variable that the lowering or the runtime fills by position:
+    /// `CaptureManifest`, `ExportProjection`, [`STRUCTURED_FAILURE_SLOTS`] and others.
     MissingSlot {
         /// The class.
         class: String,
@@ -856,8 +874,16 @@ impl Core {
                 found: class.layout.instance.join(" "),
             });
         }
-        if let Some(class) = plan.class("ExportProjection") {
-            let expected = crate::projection::EXPORT_PROJECTION_SLOTS;
+        for (name, expected) in [
+            (
+                "ExportProjection",
+                &crate::projection::EXPORT_PROJECTION_SLOTS[..],
+            ),
+            ("StructuredFailure", &STRUCTURED_FAILURE_SLOTS),
+        ] {
+            let Some(class) = plan.class(name) else {
+                continue;
+            };
             if let Some(k) = (0..expected.len())
                 .find(|&k| class.layout.instance.get(k).map(String::as_str) != Some(expected[k]))
             {

@@ -56,7 +56,7 @@ from matrixlib import (
 
 IDENT = r"[A-Za-z_][A-Za-z0-9_]*"
 BINARY = r"[-+*/\\<>=~@%&?!,|·×÷±]+"
-HEADER_RE = re.compile(r"(?:Class|Extension|Trait|Package)\s*\{")
+HEADER_RE = re.compile(r"(?:Class|Extension|Trait|Package|RuntimeLayout)\s*\{")
 METHOD_RE = re.compile(rf"({IDENT})(\s+class)?\s*>>\s*([^\[\]\n]*?)\s*\[")
 UNARY_RE = re.compile(IDENT)
 BINARY_RE = re.compile(rf"({BINARY})\s*{IDENT}")

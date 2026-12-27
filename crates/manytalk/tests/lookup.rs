@@ -279,6 +279,11 @@ fn the_corpus_next_to_the_executable_builds_the_default_image_into_the_working_d
         "Package { #name : #'Kernel-Objects' }\n",
     )
     .unwrap();
+    std::fs::copy(
+        corpus.join("Kernel-Objects/runtime-layout.st"),
+        bad.join("corpus/Kernel-Objects/runtime-layout.st"),
+    )
+    .unwrap();
     std::fs::write(
         bad.join("corpus/Kernel-Objects/Object.class.st"),
         "Class {\n\t#name : #Object,\n\t#superclass : #nil,\n\t#category : 'Kernel-Objects'\n}\n\nObject >> broken [ ^ zork ]\n",
@@ -304,5 +309,100 @@ fn the_corpus_next_to_the_executable_builds_the_default_image_into_the_working_d
     assert!(err.contains("MANYTALK_IMAGE"), "{err}");
     assert!(err.contains("next to the executable"), "{err}");
     assert!(err.contains("--image"), "{err}");
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+/// ADR-005's note on runtime layout 16: a `corpus/` of another version in the working directory is
+/// what every command that builds a kernel takes first, and what `verify` compares with. Each refuses
+/// it with the folder, both numbers and the way out, and writes no image: without the check it
+/// compiles, and the image reads slots that have another meaning now. An application project over
+/// such a kernel is refused as the kernel is. The commands that only read sources go on.
+#[test]
+fn a_corpus_of_another_runtime_layout_is_built_by_no_command() {
+    let corpus = corpus_dir();
+    if !corpus.is_dir() {
+        println!("skipped: no corpus directory");
+        return;
+    }
+    let root = scratch("layout");
+    // A binary alone, with no corpus beside it to name.
+    let exe = install_binary(&root.join("bin"));
+    for (name, number, says) in [
+        (
+            "none",
+            None,
+            "name no runtime layout, so they are older than layout 16",
+        ),
+        ("fourteen", Some(14), "are written for runtime layout 14"),
+    ] {
+        // As a user of 0.10 has it: its corpus/ and a small project of their own side by side.
+        let cwd = root.join(name);
+        copy_dir(&corpus, &cwd.join("corpus"));
+        copy_dir(&corpus.join("../examples/shapes/src"), &cwd.join("app/src"));
+        std::fs::write(cwd.join("app/project.st"), "Project { #name : 'App' }\n").unwrap();
+        let layout = cwd.join("corpus/Kernel-Objects/runtime-layout.st");
+        match number {
+            None => std::fs::remove_file(&layout).unwrap(),
+            Some(n) => {
+                std::fs::write(&layout, format!("RuntimeLayout {{ #version : {n} }}\n")).unwrap();
+            }
+        }
+        let folder = cwd.canonicalize().unwrap().join("corpus");
+        for args in [
+            &["build", "corpus", "-o", "new.mtimage"][..],
+            &["build", "corpus", "app/src", "-o", "new.mtimage"],
+            &["verify", "corpus", "any.mtimage"],
+            &["run", "--eval", "3 + 4"],
+            &["test", "--filter", "Example07ValueVersions"],
+            &["serve", "--port", "0"],
+            &["mcp", "--list-tools"],
+            &["build", "--project", "app"],
+            &["build", "--project", "app", "--kernel", "corpus"],
+            &["verify", "--project", "app"],
+            &["run", "--project", "app", "--eval", "3 + 4"],
+            &["test", "--project", "app"],
+            &["serve", "--project", "app", "--port", "0"],
+            &["mcp", "--project", "app", "--list-tools"],
+        ] {
+            std::fs::write(cwd.join("any.mtimage"), b"not read").unwrap();
+            let output = run_in(&exe, &cwd, None, args);
+            let err = stderr(&output);
+            assert_eq!(output.status.code(), Some(1), "{name}, {args:?}: {err}");
+            for part in [
+                &*format!("manytalk {}: the kernel's sources in ", args[0]),
+                &*folder.display().to_string(),
+                "belong to another version of ManyTalk",
+                says,
+                &*format!(
+                    "this binary has runtime layout {}",
+                    mt_core::layout::RUNTIME_LAYOUT_VERSION
+                ),
+                "take the corpus/ that came with this binary",
+                "`--kernel <corpus>` with `--project`",
+            ] {
+                assert!(err.contains(part), "{name}, {args:?}: {part}: {err}");
+            }
+            for image in [
+                "new.mtimage",
+                "build/kernel.mtimage",
+                "app/build/App.mtimage",
+            ] {
+                assert!(!cwd.join(image).exists(), "{name}, {args:?}: {image}");
+            }
+        }
+        for args in [
+            &["inspect", "corpus"][..],
+            &["convert", "corpus"],
+            &["lint", "--project", "app"],
+        ] {
+            let output = run_in(&exe, &cwd, None, args);
+            assert!(
+                output.status.success(),
+                "{name}, {args:?}: {}{}",
+                stdout(&output),
+                stderr(&output)
+            );
+        }
+    }
     let _ = std::fs::remove_dir_all(&root);
 }

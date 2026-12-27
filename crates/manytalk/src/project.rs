@@ -35,7 +35,9 @@ use std::path::{Path, PathBuf};
 use mt_boot::{BootOptions, BootPlan, plan_roots};
 use mt_syntax::tonel::{Project, package_names, read_project};
 
-use crate::session::{CorpusFound, DEFAULT_CORPUS, find_corpus, primitive_effects};
+use crate::session::{
+    CorpusFound, DEFAULT_CORPUS, check_kernel_layout, find_corpus, primitive_effects,
+};
 
 /// `--project <dir>` and `--kernel <dir>` as a command parsed them.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -226,12 +228,14 @@ pub fn remove_gone_readonly_images(build: &Path, is_gone: impl Fn(u32) -> bool) 
     removed
 }
 
-/// [`build_for`] into the image at `image` (a read-only process's own, [`readonly_image`]).
+/// [`build_for`] into the image at `image` (a read-only process's own, [`readonly_image`]). A kernel
+/// of another runtime layout is refused ([`check_kernel_layout`]).
 pub fn build_for_at(
     resolved: &ResolvedProject,
     command: &str,
     image: &Path,
 ) -> Result<PathBuf, String> {
+    check_kernel_layout(&resolved.kernel)?;
     let options = BootOptions {
         primitive_effects: primitive_effects(),
         ..BootOptions::default()

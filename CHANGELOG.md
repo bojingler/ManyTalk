@@ -277,6 +277,12 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
   application's. 0.10 refuses an image of this version by the same number. An image brings its own
   kernel, and that of 0.10 reads the object of a footprint from a slot that is empty now: `target` would
   answer nil, without an error, where there is an object.
+
+  Build from the `corpus/` that came with this version. If one of 0.10 or older lies in the working
+  directory, where the commands look first, they refuse it now, also under `--project`, and name the
+  folder and the way out; they would have built a wrong image from it. The kernel's sources name
+  their runtime layout for this, in `corpus/Kernel-Objects/runtime-layout.st`, and 0.10 refuses
+  these sources because it does not know that file.
 - **0.9.3 accepted** (D218) and released; the roadmap moves to 0.10.0.
 - **The exponent of an Integer literal is 10,000 at most** (§1.11). `1e2147483647` names a number of two
   billion digits, and whoever read it, a compiler or `asNumber` on a text from outside, was busy
