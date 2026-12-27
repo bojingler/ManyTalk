@@ -125,6 +125,7 @@ use std::fmt;
 use std::path::{Path, PathBuf};
 
 use crate::ast::MethodNode;
+use crate::nesting::MOST_HEADER_LEVELS;
 use crate::{LineCursor, ParseError, Span, parse_method};
 
 // ----- data model -----------------------------------------------------------------------
@@ -604,9 +605,9 @@ fn scan_declarations(text: &str) -> std::result::Result<Vec<ParsedDeclaration>, 
             };
             let span = Span::new(start.span.start, tokens[end].span.end);
             let source = span.slice(text);
-            match crate::parse_expressions(source) {
-                Ok(statements) if statements.len() == 1 => {
-                    if let crate::ast::Statement::Return { span: at, .. } = statements[0] {
+            match crate::parse_doit(source) {
+                Ok(doit) if doit.statements.len() == 1 => {
+                    if let crate::ast::Statement::Return { span: at, .. } = doit.statements[0] {
                         return fail(
                             span.start + at.start,
                             format!("the rule of {name} cannot be a return"),
@@ -1107,6 +1108,8 @@ struct Scanner<'a> {
     text: &'a str,
     bytes: &'a [u8],
     pos: usize,
+    /// The arrays and dictionaries around `pos` that are open.
+    open: u32,
 }
 
 type Result<T> = std::result::Result<T, TonelError>;
@@ -1118,6 +1121,7 @@ impl<'a> Scanner<'a> {
             text,
             bytes: text.as_bytes(),
             pos: 0,
+            open: 0,
         }
     }
 
@@ -1280,6 +1284,10 @@ impl<'a> Scanner<'a> {
                 ))
             }
             Some(b'\'') => self.quoted_string().map(StonValue::String),
+            Some(b'[' | b'{') if self.open == MOST_HEADER_LEVELS => self.error_at(
+                start,
+                format!("nested too deep: more than {MOST_HEADER_LEVELS} levels in a header"),
+            ),
             Some(b'[') => self.ston_array(None),
             Some(b'{') => self.ston_dictionary(),
             Some(b'-' | b'0'..=b'9') => {
@@ -1320,11 +1328,13 @@ impl<'a> Scanner<'a> {
     fn ston_array(&mut self, mut spans: Option<&mut Vec<Span>>) -> Result<StonValue> {
         self.skip_whitespace();
         self.expect(b'[', "'['")?;
+        self.open += 1;
         let mut items = Vec::new();
         loop {
             self.skip_whitespace();
             if self.byte(self.pos) == Some(b']') {
                 self.pos += 1;
+                self.open -= 1;
                 return Ok(StonValue::Array(items));
             }
             if !items.is_empty() {
@@ -1352,11 +1362,13 @@ impl<'a> Scanner<'a> {
     ) -> Result<StonValue> {
         self.skip_whitespace();
         self.expect(b'{', "'{'")?;
+        self.open += 1;
         let mut pairs = Vec::new();
         loop {
             self.skip_whitespace();
             if self.byte(self.pos) == Some(b'}') {
                 self.pos += 1;
+                self.open -= 1;
                 return Ok(StonValue::Dictionary(pairs));
             }
             if !pairs.is_empty() {
@@ -4671,5 +4683,50 @@ Registry >> count [ ^ count ]
         for package in &packages {
             println!("  {} requires {:?}", package.name, package.requires);
         }
+    }
+
+    /// Arrays and dictionaries of a header nest to a bound of their own, on any stack.
+    #[test]
+    fn a_header_nests_to_its_bound() {
+        let class = |levels: usize| {
+            // The header itself is the first level.
+            let value = format!("{}{}", "[".repeat(levels - 1), "]".repeat(levels - 1));
+            format!(
+                "Class {{ #name : #Foo, #superclass : #Object, #category : 'T', #x : {value} }}"
+            )
+        };
+        let most = MOST_HEADER_LEVELS as usize;
+        let small = std::thread::Builder::new().stack_size(512 << 10);
+        let done = small.spawn(move || {
+            let path = Path::new("Foo.class.st");
+            assert_eq!(super::parse_class(path, &class(most)).unwrap().name, "Foo");
+            for levels in [most + 1, 100_000] {
+                let error = super::parse_class(path, &class(levels)).unwrap_err();
+                assert_eq!(
+                    error.message,
+                    "nested too deep: more than 256 levels in a header"
+                );
+            }
+        });
+        done.unwrap().join().unwrap();
+    }
+
+    /// A deep method and a deep rule in a file are read on any stack, and dropped on it.
+    #[test]
+    fn a_file_with_deep_sources_is_read_on_any_stack() {
+        let nested = |levels: usize| format!("{}1{}", "(".repeat(levels), " + 1)".repeat(levels));
+        let small = std::thread::Builder::new().stack_size(512 << 10);
+        let done = small.spawn(move || {
+            let text = format!(
+                "Class {{ #name : #Foo, #superclass : #Object, #category : 'T', #classVars : [ 'dynamic Deep := {}' ] }}\n\n{{ #category : #a }}\nFoo >> deep [\n\t^ {}\n]\n",
+                nested(10_000),
+                nested(20_000)
+            );
+            let class = super::parse_class(Path::new("Foo.class.st"), &text).unwrap();
+            assert_eq!(class.methods[0].node.levels, 20_001);
+            let text = text.replacen("+ 1)", "+ )", 1);
+            assert!(super::parse_class(Path::new("Foo.class.st"), &text).is_err());
+        });
+        done.unwrap().join().unwrap();
     }
 }

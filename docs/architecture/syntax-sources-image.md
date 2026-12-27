@@ -39,6 +39,24 @@ nil, true and false are the one instance of their class each, which take no subc
 and in both JIT templates, answers the nil test of every immediate and reference without a send;
 two different references, neither nil, ask `Interpreter::identical`.
 
+## How deep a source nests
+
+The parser and every walk over its tree descend once for each level, and a chain of messages is as high
+as it is long. `mt_syntax::nesting` bounds the levels at 32,768, blocks in blocks at 4,096, and gives the
+walks a stack for them (ADR-004's amendment on nesting):
+
+- The parser counts. Up to 64 levels stay on the caller's stack. A higher source is read again on a
+  thread with a stack of its own (`on_own_stack`), one source at a time.
+- `MethodNode` and `DoItNode` keep their height in `levels`. Every public function of `mt-compiler` that
+  takes a node goes by it (`for_levels`), and a high tree is taken apart in a loop when it is dropped.
+- That thread touches no heap. `Unit::compile` looks the names in the tree up in the caller's scope
+  before.
+- Compiled code nests by its blocks and literal arrays alone. The walks over it, some of which need the
+  heap, are loops: the verifier, the disassembler, the lowering, `compiled_code`, the drop.
+
+A new walk over a tree takes its place behind `for_levels`, and gets a line in
+`crates/mt-compiler/tests/nesting.rs`; a new walk over compiled code is a loop.
+
 ## Protected selectors: equality and hashes
 
 `==`, `~~`, `~=` and `identityHash` are operations of the runtime for every object, and so are `=` and

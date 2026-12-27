@@ -179,7 +179,7 @@ impl TempDecl {
 /// pushed like any other plain literal; `Block` is the nested `CompiledBlock` instantiated by
 /// `createBlock`; `Global` and `ClassVariable` are binding references accessed through the
 /// global instructions.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Debug, PartialEq)]
 pub enum Literal {
     /// An integer kept as text with its value when it fits in `i64`.
     Integer {
@@ -262,6 +262,82 @@ impl Literal {
         match self {
             Literal::Block(block) => Some(block),
             _ => None,
+        }
+    }
+}
+
+/// What nests is copied in a loop, as it is dropped.
+impl Clone for Literal {
+    fn clone(&self) -> Self {
+        // Each literal in which literals nest, those left to copy and the copies.
+        let mut open: Vec<(&Literal, std::slice::Iter<'_, Literal>, Vec<Literal>)> = Vec::new();
+        let mut next = self;
+        loop {
+            let mut copy = match next {
+                Literal::Array(items) => {
+                    open.push((next, items.iter(), Vec::with_capacity(items.len())));
+                    None
+                }
+                Literal::Block(block) => {
+                    let literals = &block.literals;
+                    open.push((next, literals.iter(), Vec::with_capacity(literals.len())));
+                    None
+                }
+                Literal::Integer { text, value } => Some(Literal::Integer {
+                    text: text.clone(),
+                    value: *value,
+                }),
+                Literal::Float { text, value } => Some(Literal::Float {
+                    text: text.clone(),
+                    value: *value,
+                }),
+                Literal::ScaledDecimal { text, scale } => Some(Literal::ScaledDecimal {
+                    text: text.clone(),
+                    scale: *scale,
+                }),
+                Literal::String(text) => Some(Literal::String(text.clone())),
+                Literal::Symbol(name) => Some(Literal::Symbol(name.clone())),
+                Literal::Character(c) => Some(Literal::Character(*c)),
+                Literal::CapturePlan(names) => Some(Literal::CapturePlan(names.clone())),
+                Literal::ByteArray(bytes) => Some(Literal::ByteArray(bytes.clone())),
+                Literal::Nil => Some(Literal::Nil),
+                Literal::True => Some(Literal::True),
+                Literal::False => Some(Literal::False),
+                Literal::Global(name) => Some(Literal::Global(name.clone())),
+                Literal::ClassVariable { class_name, name } => Some(Literal::ClassVariable {
+                    class_name: class_name.clone(),
+                    name: name.clone(),
+                }),
+            };
+            next = loop {
+                let Some((of, left, copies)) = open.last_mut() else {
+                    match copy {
+                        Some(copy) => return copy,
+                        None => unreachable!("a literal closes with its copy"),
+                    }
+                };
+                copies.extend(copy.take());
+                if let Some(literal) = left.next() {
+                    break literal;
+                }
+                let literals = std::mem::take(copies);
+                copy = Some(match of {
+                    Literal::Block(block) => Literal::Block(Box::new(CompiledBlock {
+                        num_args: block.num_args,
+                        num_temps: block.num_temps,
+                        max_stack: block.max_stack,
+                        temps: block.temps.clone(),
+                        literals,
+                        bytecodes: block.bytecodes.clone(),
+                        manifest: block.manifest.clone(),
+                        contains_lexical_nlr: block.contains_lexical_nlr,
+                        home_depth: block.home_depth,
+                        source_span: block.source_span,
+                    })),
+                    _ => Literal::Array(literals),
+                });
+                open.pop();
+            };
         }
     }
 }
@@ -791,6 +867,7 @@ mod tests {
             source_span: SourceSpan::default(),
         };
         assert_eq!(method.reference(), "Foo class>>foo");
+        assert_eq!(method.clone(), method);
         let blocks = method.blocks();
         assert_eq!(blocks.len(), 2);
         assert_eq!(blocks[0].home_depth, 1);
@@ -798,7 +875,8 @@ mod tests {
         assert_eq!(method.literals[0].as_block().unwrap().home_depth, 1);
     }
 
-    /// Printing and dropping what nests costs no native stack, whether arrays nest or blocks.
+    /// Printing, copying and dropping what nests costs no native stack, whether arrays nest or
+    /// blocks.
     #[test]
     fn a_million_nested_literals_need_no_native_stack() {
         const LEVELS: usize = 1_000_000;
@@ -826,6 +904,7 @@ mod tests {
             assert!(text.starts_with("#(true #(true #("), "{}", &text[..40]);
             assert!(text.ends_with(" false) false) false)"));
             assert_eq!(text.len(), "#(true  false)".len() * LEVELS + "nil".len());
+            assert_eq!(array.clone().to_string(), text);
             let pragma = PragmaDecl {
                 selector: "p:".into(),
                 arguments: vec![array],
@@ -845,6 +924,7 @@ mod tests {
                 source_span: SourceSpan::default(),
             };
             assert_eq!(method.blocks().len(), LEVELS);
+            assert_eq!(method.clone().blocks().len(), LEVELS);
             drop(method);
         });
         done.unwrap().join().unwrap();

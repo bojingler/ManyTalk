@@ -47,6 +47,7 @@ use mt_bytecode::{
 use mt_syntax::Span;
 use mt_syntax::TemporariesPolicy;
 use mt_syntax::ast::{BlockNode, Expression, MethodNode, Statement, Temporary, TemporaryForm};
+use mt_syntax::nesting::for_levels;
 
 use crate::bindings::{BindingAnalysis, DeclarationForm, Verdict, analyse_method};
 use crate::error::PolicyRule;
@@ -140,6 +141,10 @@ impl MethodConversion {
 
 /// Converts one parsed method; `source` is the text `node` was parsed from.
 pub fn convert_method(node: &MethodNode, source: &str, mode: ConvertMode) -> MethodConversion {
+    for_levels(node.levels, || conversion_of(node, source, mode)).unwrap_or_default()
+}
+
+fn conversion_of(node: &MethodNode, source: &str, mode: ConvertMode) -> MethodConversion {
     let mut conversion = MethodConversion::default();
     match mode {
         ConvertMode::ToImmutable { initialised } => {

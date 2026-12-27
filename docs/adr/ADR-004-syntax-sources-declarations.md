@@ -759,3 +759,61 @@ own-header tests meet too; `ClassDefinitionTest >> testAValueClassInheritsRepres
 `testTheConstraintsOfAnAbstractValueClassAreKept`; `ToolSessionTest >>
 testDescribesAValueClassThatInheritsFields`; `ClassDefinitionReaderTest >>
 testAnEqualityKeyMayNameInheritedFields`; `mt-boot`'s `plan.rs`; `manytalk`'s `tests/export.rs`.
+
+## Amendment (how deep source text may nest, 2026-12-27)
+
+The parser descends once for each level that a source nests, and every walk over a tree once for each
+level of the tree: the analysis, the code generator, the warnings, `lint`, `convert`, and the drop of
+the tree. A chain of messages is as high as it is long, for `a , b , c` is a send to a send. So the
+length of a stack decided what compiled, and a stack that was full ended the whole system by a signal,
+not the process that had asked. The released 0.10.0 on macOS compiled a chain of 2,400 messages on a
+worker and one of 9,900 on the main thread, 810 and 3,300 operands in parentheses, 640 and 2,700 blocks in
+blocks, and a few more were the end of it. Programs that generate code write such sources, and an
+evaluation from a page or over MCP reaches the same compiler.
+
+**The bound.** A source nests at most 32,768 levels, and at most 4,096 blocks one in another
+(`mt_syntax::nesting`). Beyond it the parser's error is "nested too deep: more than 32768 levels", with
+its position: a `CompilationError` at run time, a compile error of `manytalk build`. Both bounds are
+above everything that the stacks of 0.10.0 held; the most was 16,500 levels, literal arrays on the main
+thread. Blocks have a bound of their own because a block's manifest names what the blocks in it
+use of the scopes around it (§6.8.3), so that all manifests together grow with the square of the depth.
+
+**The stack.** The parser counts the height of what it builds. Up to 64 levels are read, compiled and
+dropped on the stack the caller has, which is every method that a person writes. A higher source is read
+again from its start on a thread with a stack of its own, and what walks its tree afterwards does so
+there too: the entries of `mt-compiler` go by the height that `MethodNode` and `DoItNode` keep. The
+stack is 256 MiB of reserved address space (1 GiB in a build with debug assertions), of which a source
+takes as much as it nests. The tests hold every walk to half of it at the bound
+(`crates/mt-compiler/tests/nesting.rs`). One compilation at a time has such a stack.
+
+**What that thread knows.** The source, the class's variables and the names that it was given. A global
+scope may be a view of the heap, and the heap keeps state for each of the threads that work on it. So
+the names in the tree are looked up before, on the caller's thread, and the compiler's thread touches no
+heap. If the system gives no such thread, the source is refused as one that nests too deep.
+
+**While it compiles** the worker that asked waits in its primitive, as in every compilation, so a
+collection that another worker calls waits for it. That is some tens of milliseconds for a source at the
+bound, a few times what a flat source of the same length takes. Blocks of loops in blocks of loops are
+the exception, half a second for 4,096 of them, since the compiler looks through the body of each for
+captures. With several such sources at once the last waits for the others. A cancellation is taken when
+the primitive has ended. On Windows the stack is a reservation too: pages are committed as they are
+touched, and all of it is given back when the thread ends.
+
+**Compiled code.** After code generation only blocks and literal arrays nest. What reads, lowers,
+verifies, prints and drops them runs on threads of the heap, and does it in loops, in the order it had:
+`mt_boot::lower`, `mt_interp::compiled_code`, `mt_bytecode`. That holds for a `MethodModel` too, which a
+program can make without any source, and which is bound by the numbers of the format alone.
+
+**The in-image compiler** has no such bound: its activations are objects. A method that nests deeper than
+the bound can therefore be saved in a running image, and `manytalk build` refuses the file.
+
+The header of a Tonel file nests at most 256 arrays and dictionaries; the keys that mean something take
+four at most.
+
+*Rejected:* a check of the stack that is left, in every walk. Many of them have no way to answer an
+error, and a drop has none at all; a walk without the check would be found by a crash. *Rejected too:* a
+small fixed bound, which refuses sources that compiled.
+
+Tests: `crates/mt-compiler/tests/nesting.rs` (every way to nest, at the bound and beyond it, each walk);
+the tests with small stacks in `mt-bytecode`; `DeepSourceTest` in `Kernel-Compiler-Tests` under every
+executor.

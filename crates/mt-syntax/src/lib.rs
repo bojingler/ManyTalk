@@ -91,6 +91,7 @@
 //!
 //! # Invariants
 //!
+//! - A source nests as deep as [`nesting`] allows, whatever stack the calling thread has.
 //! - Every node carries a byte-offset [`Span`] into the source it was parsed from.
 //! - Parsing never panics on any input (tested with random byte strings).
 //! - Tokens borrow the source; the AST owns its strings so it may outlive the source text.
@@ -98,6 +99,7 @@
 pub mod ast;
 pub mod chunk;
 pub mod lexer;
+pub mod nesting;
 pub mod parser;
 pub mod tonel;
 
@@ -270,6 +272,8 @@ pub struct ParseError {
     pub message: String,
     /// Where it went wrong; empty spans point at a position (for instance end of input).
     pub span: Span,
+    /// Whether the source nests deeper than the parsing thread's stack is for ([`nesting`]).
+    pub(crate) too_deep: bool,
 }
 
 impl ParseError {
@@ -278,6 +282,15 @@ impl ParseError {
         Self {
             message: message.into(),
             span,
+            too_deep: false,
+        }
+    }
+
+    /// The error of a source that nests more than `most` levels or blocks.
+    pub(crate) fn too_deep(most: u32, what: &str, span: Span) -> Self {
+        Self {
+            too_deep: true,
+            ..Self::new(format!("nested too deep: more than {most} {what}"), span)
         }
     }
 

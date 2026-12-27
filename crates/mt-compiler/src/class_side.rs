@@ -41,6 +41,7 @@ use std::path::{Path, PathBuf};
 
 use mt_syntax::Span;
 use mt_syntax::ast::{Expression, MethodNode, Statement, Temporary, Variable};
+use mt_syntax::nesting::for_levels;
 use mt_syntax::tonel::{ClassDef, ClassSideDeclaration, ClassSideList, MethodDef, TonelPackage};
 
 use crate::convert::{ConvertMode, TextEdit};
@@ -89,6 +90,10 @@ impl ClassSideConversion {
 /// temporary, not a block argument or temporary of a block around the assignment — in source
 /// order: the assignments to instance, class-side and global variables.
 pub fn free_assignments(method: &MethodNode) -> Vec<&Variable> {
+    for_levels(method.levels, || assignments_of(method)).unwrap_or_default()
+}
+
+fn assignments_of(method: &MethodNode) -> Vec<&Variable> {
     let mut scopes: Vec<Vec<&str>> = vec![
         method
             .arguments

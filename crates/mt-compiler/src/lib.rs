@@ -119,6 +119,9 @@
 //!
 //! - Compilation never panics on any parseable input (property-tested against the Pharo 12
 //!   sources, see `tests/pharo_sources.rs`).
+//! - A tree is walked on a stack that is for its height ([`mt_syntax::nesting`]): every public
+//!   function here that takes a node sees to it. An analysis for which the system gives no such stack
+//!   finds nothing; the compilation reports it.
 //! - Every compiled method verifies; the verifier runs on every result.
 //! - A store into an argument, binding or reserved word is a compile error, never code.
 //! - Under `#immutable`, every temporary the compiler accepts satisfies ADR-012 §2; under
@@ -149,7 +152,8 @@ pub use mt_bytecode::{CompiledBlock, CompiledMethod, disassemble_method};
 use std::collections::BTreeSet;
 
 use mt_syntax::Span;
-use mt_syntax::ast::{DoItNode, Expression, MethodNode, Statement};
+use mt_syntax::ast::{self, DoItNode, Expression, MethodNode, Pragma, Statement, Temporary};
+use mt_syntax::nesting::{NoStack, levels_here, on_own_stack};
 
 use codegen::Compiler;
 
@@ -183,7 +187,10 @@ pub fn compile_method_with(
     globals: &dyn GlobalScope,
     options: CompileOptions,
 ) -> Result<CompiledMethod, CompileError> {
-    Compiler::new(class, globals, &node.selector, options.temporaries).compile_method(node)
+    let unit = Unit::of_method(node);
+    unit.compile(globals, |globals| {
+        Compiler::new(class, globals, &node.selector, options.temporaries).compile_method(node)
+    })
 }
 
 /// Compiles a doit into a `DoIt` method without arguments that answers the value of its
@@ -203,7 +210,76 @@ pub fn compile_doit_with(
     globals: &dyn GlobalScope,
     options: CompileOptions,
 ) -> Result<CompiledMethod, CompileError> {
-    Compiler::new(class, globals, "DoIt", options.temporaries).compile_doit(node)
+    let unit = Unit {
+        temporaries: &node.temporaries,
+        statements: &node.statements,
+        pragmas: &[],
+        span: node.span,
+        levels: node.levels,
+    };
+    unit.compile(globals, |globals| {
+        Compiler::new(class, globals, "DoIt", options.temporaries).compile_doit(node)
+    })
+}
+
+/// What a method and a doit have in common for a compilation: the tree, and how high it is.
+struct Unit<'n> {
+    temporaries: &'n [Temporary],
+    statements: &'n [Statement],
+    pragmas: &'n [Pragma],
+    span: Span,
+    levels: u32,
+}
+
+impl<'n> Unit<'n> {
+    fn of_method(node: &'n MethodNode) -> Self {
+        Self {
+            temporaries: &node.temporaries,
+            statements: &node.statements,
+            pragmas: &node.pragmas,
+            span: node.span,
+            levels: node.levels,
+        }
+    }
+
+    /// Runs `compile` on a stack that is for the tree. `globals` may be a scope that only this
+    /// thread can ask, an image's globals table, so what a compilation on another thread will ask
+    /// it, the names in the tree, is asked here before.
+    fn compile<T: Send>(
+        &self,
+        globals: &dyn GlobalScope,
+        compile: impl FnOnce(&dyn GlobalScope) -> Result<T, CompileError> + Send,
+    ) -> Result<T, CompileError> {
+        if self.levels <= levels_here() {
+            return compile(globals);
+        }
+        let no_stack = |_: NoStack| {
+            let levels = self.levels;
+            let message =
+                format!("nested {levels} levels deep, and the system gives no stack for them");
+            CompileError::new(CompileErrorKind::Limit, message, self.span)
+        };
+        let names = on_own_stack(|| self.names()).map_err(no_stack)?;
+        let mut known = GlobalNames::new(names.into_iter().filter(|name| globals.is_global(name)));
+        for argument in self.pragmas.iter().flat_map(|pragma| &pragma.arguments) {
+            if let ast::Literal::Symbol(name) | ast::Literal::String(name) = argument
+                && let Some(effect) = globals.primitive_effect(name)
+            {
+                known.declare_primitive(name.clone(), effect);
+            }
+        }
+        on_own_stack(|| compile(&known)).map_err(no_stack)?
+    }
+
+    /// Every variable name used in the tree.
+    fn names(&self) -> BTreeSet<String> {
+        let mut names = BTreeSet::new();
+        for initialiser in self.temporaries.iter().filter_map(Temporary::initialiser) {
+            collect_names(initialiser, &mut names);
+        }
+        collect_names_of(self.statements, &mut names);
+        names
+    }
 }
 
 fn syntax_error(error: mt_syntax::ParseError) -> CompileError {
@@ -262,29 +338,31 @@ pub fn compile_doit_source_with(
 /// context is needed; a method that does not compile under `#classic` for another reason
 /// returns that error.
 pub fn loop_shared_temporaries(node: &MethodNode) -> Result<Vec<Span>, CompileError> {
-    let mut names = BTreeSet::new();
-    collect_free_names(&node.statements, &mut names);
-    for temporary in &node.temporaries {
-        if let Some(initialiser) = temporary.initialiser() {
-            collect_names(initialiser, &mut names);
-        }
-    }
-    let names: Vec<&str> = names.iter().map(String::as_str).collect();
-    let class = ClassContext::new("Converted", &names, &[], false);
-    let mut compiler = Compiler::new(
-        &class,
-        &PermissiveGlobals,
-        &node.selector,
-        TemporariesPolicy::Classic,
-    );
-    compiler.record_findings = true;
-    compiler.compile_method(node)?;
-    Ok(compiler.findings.loop_shared)
+    let unit = Unit::of_method(node);
+    unit.compile(&PermissiveGlobals, |_| {
+        // Declared or not: a declared name shadows the instance variable of the same name, so
+        // declared ones do no harm.
+        let names = unit.names();
+        let variable = |name: &&str| {
+            let lower = name.chars().next().is_some_and(|c| !c.is_uppercase());
+            lower && !mt_syntax::lexer::is_reserved_word(name)
+        };
+        let names: Vec<&str> = names.iter().map(String::as_str).filter(variable).collect();
+        let class = ClassContext::new("Converted", &names, &[], false);
+        let mut compiler = Compiler::new(
+            &class,
+            &PermissiveGlobals,
+            &node.selector,
+            TemporariesPolicy::Classic,
+        );
+        compiler.record_findings = true;
+        compiler.compile_method(node)?;
+        Ok(compiler.findings.loop_shared)
+    })
 }
 
-/// Every lower-case variable name used in `statements` (declared or not; a declared name
-/// shadows the instance variable of the same name, so declared ones do no harm).
-fn collect_free_names(statements: &[Statement], names: &mut BTreeSet<String>) {
+/// Every variable name used in `statements`.
+fn collect_names_of(statements: &[Statement], names: &mut BTreeSet<String>) {
     for statement in statements {
         match statement {
             Statement::Expression(value) | Statement::Return { value, .. } => {
@@ -296,8 +374,7 @@ fn collect_free_names(statements: &[Statement], names: &mut BTreeSet<String>) {
 
 fn collect_names(expression: &Expression, names: &mut BTreeSet<String>) {
     let mut add = |name: &str| {
-        let lower = name.chars().next().is_some_and(|c| !c.is_uppercase());
-        if lower && !mt_syntax::lexer::is_reserved_word(name) {
+        if !names.contains(name) {
             names.insert(name.to_string());
         }
     };
@@ -333,8 +410,8 @@ fn collect_names(expression: &Expression, names: &mut BTreeSet<String>) {
                     collect_names(initialiser, names);
                 }
             }
-            collect_free_names(&block.statements, names);
+            collect_names_of(&block.statements, names);
         }
-        Expression::BraceArray { elements, .. } => collect_free_names(elements, names),
+        Expression::BraceArray { elements, .. } => collect_names_of(elements, names),
     }
 }

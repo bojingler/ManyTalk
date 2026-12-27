@@ -58,6 +58,7 @@ use mt_syntax::Span;
 use mt_syntax::ast::{
     BlockNode, DoItNode, Expression, Literal, MethodNode, Pragma, Statement, Temporary,
 };
+use mt_syntax::nesting::for_levels;
 
 use crate::plans::{literal_names, under_index};
 
@@ -242,15 +243,10 @@ pub fn method_warnings(
     if context.table.is_empty() || node.pragmas.iter().any(|p| p.selector == SILENCING_PRAGMA) {
         return Vec::new();
     }
-    let mut declared: BTreeSet<&str> = node.arguments.iter().map(|a| a.name.as_str()).collect();
-    collect_declared(&node.temporaries, &node.statements, &mut declared);
-    check(
-        &node.temporaries,
-        &node.statements,
-        method,
-        context,
-        &declared,
-    )
+    let declared = node.arguments.iter().map(|a| a.name.as_str()).collect();
+    let (temporaries, statements) = (&node.temporaries, &node.statements);
+    let check = || check(temporaries, statements, method, context, declared);
+    for_levels(node.levels, check).unwrap_or_default()
 }
 
 /// The warnings of a compiled doit.
@@ -262,30 +258,26 @@ pub fn doit_warnings(
     if context.table.is_empty() {
         return Vec::new();
     }
-    let mut declared = BTreeSet::new();
-    collect_declared(&node.temporaries, &node.statements, &mut declared);
-    check(
-        &node.temporaries,
-        &node.statements,
-        method,
-        context,
-        &declared,
-    )
+    let (temporaries, statements) = (&node.temporaries, &node.statements);
+    let check = || check(temporaries, statements, method, context, BTreeSet::new());
+    for_levels(node.levels, check).unwrap_or_default()
 }
 
-fn check(
-    temporaries: &[Temporary],
-    statements: &[Statement],
+/// The warnings of a unit whose arguments are `declared`.
+fn check<'n>(
+    temporaries: &'n [Temporary],
+    statements: &'n [Statement],
     method: &CompiledMethod,
     context: &BoundaryContext<'_>,
-    declared: &BTreeSet<&str>,
+    mut declared: BTreeSet<&'n str>,
 ) -> Vec<BoundaryWarning> {
+    collect_declared(temporaries, statements, &mut declared);
     let mut blocks = BTreeMap::new();
     collect_blocks(&method.literals, &mut blocks);
     let mut checker = Checker {
         context,
         blocks,
-        declared,
+        declared: &declared,
         warnings: Vec::new(),
     };
     for temporary in temporaries {

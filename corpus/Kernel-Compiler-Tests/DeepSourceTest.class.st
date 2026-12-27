@@ -1,0 +1,153 @@
+"Source text that nests deeply, as a program that generates code makes it: thousands of strings joined
+with a comma in one expression, parentheses in parentheses, blocks in blocks, literal arrays in literal
+arrays (ADR-004's amendment on nesting; §28.3). The Rust compiler behind Compiler evaluate:,
+warningsFor: and primCompile:in:classified: compiles it whatever stack the worker has that asks: every
+test compiles in its own process and in several children at once, which run on the workers of the
+parallel executor. Beyond the bound of 32768 levels, or 4096 blocks one in another, the answer is a
+CompilationError like any other, and the process goes on. The in-image compiler, which needs no such
+bound since its own activations are objects, hands what it made to compiledMethodAssemble, and the
+disassembler reads it back: both read what nests level by level."
+Class {
+	#name : #DeepSourceTest,
+	#superclass : #TestCase,
+	#category : 'Kernel-Compiler-Tests'
+}
+
+{ #category : #fixture }
+DeepSourceTest class >> open: anOpening around: aString close: aClosing times: anInteger [
+	"aString with anInteger openings before it and as many closings after it."
+	| stream |
+	stream := WriteStream on: String new.
+	anInteger timesRepeat: [ stream nextPutAll: anOpening ].
+	stream nextPutAll: aString.
+	anInteger timesRepeat: [ stream nextPutAll: aClosing ].
+	^ stream contents
+]
+
+{ #category : #fixture }
+DeepSourceTest class >> levelsOf: anArray [
+	"How many arrays lie one in another in anArray, each the only element of the one around it."
+	| var inner var levels |
+	inner := anArray.
+	levels := 0.
+	[ inner isArray ] whileTrue: [
+		levels := levels + 1.
+		inner := inner at: 1 ].
+	^ levels
+]
+
+{ #category : #fixture }
+DeepSourceTest class >> errorTextOf: aBlock [
+	^ aBlock on: CompilationError do: [ :error | error return: error messageText ]
+]
+
+{ #category : #fixture }
+DeepSourceTest class >> answersAt: anInteger [
+	"What anInteger levels of every kind of nesting evaluate to, by name; a value. A fourth of them for
+	the strings, whose concatenation copies them again and again."
+	| evaluate |
+	evaluate := [ :opening :core :closing |
+		Compiler evaluate: (self open: opening around: core close: closing times: anInteger) ].
+	^ {
+		#parentheses. evaluate value: '(' value: '7' value: ')'.
+		#operands. evaluate value: '1 + (' value: '0' value: ')'.
+		#sends. evaluate value: '' value: '0' value: ' + 1'.
+		#strings. (Compiler evaluate: (self open: '' around: '''''' close: ' , ''a''' times: anInteger // 4)) size.
+		#arguments. evaluate value: '1 max: (' value: '7' value: ')'.
+		#cascades. evaluate value: '(' value: '7' value: ' abs; yourself)'.
+		#braces. self levelsOf: (evaluate value: '{ ' value: '7' value: ' }').
+		#literals. self levelsOf: (evaluate value: '#(' value: '7' value: ')') } asLiteralArray
+]
+
+{ #category : #fixture }
+DeepSourceTest class >> expectedAt: anInteger [
+	^ {
+		#parentheses. 7.
+		#operands. anInteger.
+		#sends. anInteger.
+		#strings. anInteger // 4.
+		#arguments. 7.
+		#cascades. 7.
+		#braces. anInteger.
+		#literals. anInteger } asLiteralArray
+]
+
+{ #category : #tests }
+DeepSourceTest >> testEvaluatesWhatNestsDeeply [
+	"A worker's stack was full at 640 to 4100 levels, the main thread's at 2700 to 16500, and a stack
+	that is full ended the whole system."
+	| children |
+	self assert: (self class expectedAt: 16000) equals: (self class answersAt: 16000).
+	children := (1 to: 6) collect: [ :i | [ DeepSourceTest answersAt: 5000 + i ] future ].
+	1 to: 6 do: [ :i |
+		self assert: (self class expectedAt: 5000 + i) equals: (children at: i) value ]
+]
+
+{ #category : #tests }
+DeepSourceTest >> testEvaluatesBlocksInBlocks [
+	"Each block is evaluated by the one around it; the innermost reads a variable of the outermost scope."
+	| closures inlined children |
+	closures := '| var a | a := 6. ' , (self class open: '[ ' around: 'a := a + 1' close: ' ] yourself value' times: 3000).
+	inlined := '| var a | a := 6. ' , (self class open: '(1 < 2 ifTrue: [ ' around: 'a := a + 1' close: ' ])' times: 3000).
+	children := (1 to: 6) collect: [ :i |
+		[ Compiler evaluate: (i even ifTrue: [ closures ] ifFalse: [ inlined ]) ] future ].
+	self assert: 7 equals: (Compiler evaluate: closures).
+	self assert: 7 equals: (Compiler evaluate: inlined).
+	children do: [ :each | self assert: 7 equals: each value ]
+]
+
+{ #category : #fixture }
+DeepSourceTest class >> refusalOf: aCase [
+	"aCase is an opening, the core, a closing and how many of each."
+	^ self errorTextOf: [
+		Compiler evaluate: (self open: (aCase at: 1) around: (aCase at: 2) close: (aCase at: 3) times: (aCase at: 4)) ]
+]
+
+{ #category : #tests }
+DeepSourceTest >> testRefusesWhatNestsBeyondTheBound [
+	"A CompilationError with the place and the bound, in this process and in children, which go on."
+	#(('(' '1' ')' 32769 '32768 levels')
+		('' '1' ' + 1' 32769 '32768 levels')
+		('#(' '1' ')' 32769 '32768 levels')
+		('((' '1' ')' 100000 '32768 levels')
+		('[ ' '1' ' ]' 4097 '4096 blocks')) do: [ :case | | text |
+		text := self class refusalOf: case.
+		self assert: (text includesSubstring: 'nested too deep: more than ' , (case at: 5)).
+		self assert: (text beginsWith: '1:').
+		self assert: text equals: [ DeepSourceTest refusalOf: case ] future value ].
+	self assert: 3 equals: (Compiler evaluate: '1 + 2')
+]
+
+{ #category : #tests }
+DeepSourceTest >> testNamesAndErrorsInADeepSourceAreThoseOfAnyOther [
+	"Globals, a class's variables and an undeclared name are found from any depth."
+	| deep |
+	deep := [ :core | self class open: '(' around: core close: ' yourself)' times: 5000 ].
+	self assert: (Compiler evaluate: (deep value: 'Transcript')) == Transcript.
+	self assert: (Compiler evaluate: (deep value: 'self') for: self) == self.
+	self
+		assert: '1:5001: undeclared variable Nowhere'
+		equals: (self class errorTextOf: [ Compiler evaluate: (deep value: 'Nowhere') ])
+]
+
+{ #category : #tests }
+DeepSourceTest >> testWarnsOfADeepSource [
+	| warnings source |
+	source := '| var a | a := 1. ' , (self class open: '[ ' around: '[ a ] future' close: ' ]' times: 3000).
+	warnings := Compiler warningsFor: source.
+	self assert: 1 equals: warnings size.
+	self assert: (warnings first beginsWith: 'line 1:6019:')
+]
+
+{ #category : #tests }
+DeepSourceTest >> testBothCompilersMakeTheSameDeepMethod [
+	"compiledMethodAssemble reads the model, the lowering and the disassembler read the method."
+	| literal blocks chain |
+	literal := 'deep ^ #' , (self class open: '(' around: '7' close: ')' times: 5000).
+	blocks := 'deep ^ ' , (self class open: '[ ' around: 'self' close: ' ]' times: 500).
+	chain := 'deep ^ ' , (self class open: '' around: '''''' close: ' , ''a''' times: 1000).
+	{ literal. blocks. chain } do: [ :source | | inImage inRust |
+		inImage := Compiler compile: source in: DeepSourceTest classified: nil.
+		inRust := Compiler primCompile: source in: DeepSourceTest classified: nil.
+		self assert: inRust disassembly equals: inImage disassembly ]
+]

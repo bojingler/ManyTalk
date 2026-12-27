@@ -10,22 +10,39 @@ use crate::ast::{
     Temporary, TemporaryForm, Variable,
 };
 use crate::lexer::{Lexer, NumberKind, NumberParts, Token, TokenKind, is_reserved_word};
+use crate::nesting::{self, MOST_BLOCKS, MOST_LEVELS};
 use crate::{ParseError, Span};
 
 /// Parses a method definition: pattern, pragmas, temporaries and statements.
 pub fn parse_method(source: &str) -> Result<MethodNode, ParseError> {
-    Parser::new(source)?.method()
+    parse(source, Parser::method)
 }
 
 /// Parses a doit: optional temporaries followed by statements (including `^` returns).
 pub fn parse_doit(source: &str) -> Result<DoItNode, ParseError> {
-    Parser::new(source)?.doit()
+    parse(source, Parser::doit)
 }
 
 /// Parses a doit and returns only its statements; use [`parse_doit`] to keep the
-/// temporaries declaration.
+/// temporaries declaration. Bare statements know no height and are walked and dropped where the
+/// caller is, so they nest no deeper than that stack is for ([`nesting::levels_here`]).
 pub fn parse_expressions(source: &str) -> Result<Vec<Statement>, ParseError> {
-    parse_doit(source).map(|doit| doit.statements)
+    let mut doit = Parser::new(source)?.doit()?;
+    Ok(std::mem::take(&mut doit.statements))
+}
+
+/// Parses `source` here, and on a stack of its own if it nests too deep for this one.
+fn parse<'s, T: Send>(
+    source: &'s str,
+    unit: fn(&mut Parser<'s>) -> Result<T, ParseError>,
+) -> Result<T, ParseError> {
+    let parse = || Parser::new(source).and_then(|mut parser| unit(&mut parser));
+    match parse() {
+        Err(error) if error.too_deep && nesting::levels_here() < MOST_LEVELS => {
+            nesting::on_own_stack(parse).unwrap_or(Err(error))
+        }
+        parsed => parsed,
+    }
 }
 
 fn is_literal_word(name: &str) -> bool {
@@ -49,6 +66,16 @@ struct Parser<'a> {
     last_end: usize,
     /// Start offset of the selector of the most recently built message send.
     selector_start: usize,
+    /// The most levels the thread's stack is for ([`nesting`]).
+    most_levels: u32,
+    /// The expressions, initialisers and literal arrays around the current token that are not
+    /// complete yet.
+    open: u32,
+    /// The blocks among them.
+    open_blocks: u32,
+    /// The height of what was parsed last: an expression, a literal, or the greatest of several
+    /// statements, arguments, declarations or pragmas.
+    levels: u32,
 }
 
 impl<'a> Parser<'a> {
@@ -63,7 +90,40 @@ impl<'a> Parser<'a> {
             peek,
             last_end: 0,
             selector_start: 0,
+            most_levels: nesting::levels_here(),
+            open: 0,
+            open_blocks: 0,
+            levels: 0,
         })
+    }
+
+    // ----- nesting --------------------------------------------------------------------
+
+    fn too_deep<T>(&self) -> Result<T, ParseError> {
+        Err(ParseError::too_deep(
+            self.most_levels,
+            "levels",
+            self.tok.span,
+        ))
+    }
+
+    /// Notes that an expression, an initialiser or a literal array begins. The parser descends
+    /// through one of the three for every level; `self.open` counts back when it is complete.
+    fn descend(&mut self) -> Result<(), ParseError> {
+        self.open += 1;
+        if self.open > self.most_levels {
+            return self.too_deep();
+        }
+        Ok(())
+    }
+
+    /// Notes a node over parts whose greatest height is `parts`.
+    fn node_over(&mut self, parts: u32) -> Result<(), ParseError> {
+        self.levels = parts + 1;
+        if self.levels > self.most_levels {
+            return self.too_deep();
+        }
+        Ok(())
     }
 
     // ----- token access ---------------------------------------------------------------
@@ -140,9 +200,13 @@ impl<'a> Parser<'a> {
         let start = self.tok.span.start;
         let (selector, arguments) = self.pattern()?;
         let mut pragmas = self.pragmas()?;
+        let mut levels = self.levels;
         let temporaries = self.temporaries()?;
+        levels = levels.max(self.levels);
         pragmas.extend(self.pragmas()?);
+        levels = levels.max(self.levels);
         let statements = self.statements(TokenKind::Eof)?;
+        levels = levels.max(self.levels);
         Ok(MethodNode {
             selector,
             arguments,
@@ -151,18 +215,22 @@ impl<'a> Parser<'a> {
             statements,
             comments: self.lexer.take_comments(),
             span: Span::new(start, self.last_end),
+            levels,
         })
     }
 
     fn doit(&mut self) -> Result<DoItNode, ParseError> {
         let start = self.tok.span.start;
         let temporaries = self.temporaries()?;
+        let mut levels = self.levels;
         let statements = self.statements(TokenKind::Eof)?;
+        levels = levels.max(self.levels);
         Ok(DoItNode {
             temporaries,
             statements,
             comments: self.lexer.take_comments(),
             span: Span::new(start, self.last_end),
+            levels,
         })
     }
 
@@ -220,13 +288,16 @@ impl<'a> Parser<'a> {
 
     fn pragmas(&mut self) -> Result<Vec<Pragma>, ParseError> {
         let mut pragmas = Vec::new();
+        let mut levels = 0;
         while self.at_binary("<") {
-            pragmas.push(self.pragma()?);
+            pragmas.push(self.pragma(&mut levels)?);
         }
+        self.levels = levels;
         Ok(pragmas)
     }
 
-    fn pragma(&mut self) -> Result<Pragma, ParseError> {
+    /// Parses one pragma; `levels` grows to the height of its arguments.
+    fn pragma(&mut self, levels: &mut u32) -> Result<Pragma, ParseError> {
         let open = self.advance()?;
         let mut arguments = Vec::new();
         let selector = match self.tok.kind {
@@ -241,12 +312,14 @@ impl<'a> Parser<'a> {
                     let token = self.advance()?;
                     selector.push_str(self.text(token));
                     arguments.push(self.pragma_argument(primitive)?);
+                    *levels = self.levels.max(*levels);
                 }
                 selector
             }
             TokenKind::Binary if !self.at_binary(">") => {
                 let token = self.advance()?;
                 arguments.push(self.pragma_argument(false)?);
+                *levels = self.levels.max(*levels);
                 self.text(token).to_string()
             }
             _ => {
@@ -281,10 +354,12 @@ impl<'a> Parser<'a> {
             && !is_literal_word(self.text(self.tok))
         {
             let token = self.advance()?;
+            self.levels = 1;
             return Ok(Literal::Symbol(self.text(token).to_string()));
         }
         match self.literal() {
             Ok((literal, _)) => Ok(literal),
+            Err(error) if error.too_deep => Err(error),
             Err(_) => self.err(
                 format!(
                     "literal expected as pragma argument, found {}",
@@ -297,6 +372,7 @@ impl<'a> Parser<'a> {
 
     /// Parses `| a b |` (or `||`) if present.
     fn temporaries(&mut self) -> Result<Vec<Temporary>, ParseError> {
+        self.levels = 0;
         if self.at_binary("||") {
             self.advance()?;
             return Ok(Vec::new());
@@ -313,9 +389,13 @@ impl<'a> Parser<'a> {
     /// it, so `| var |` still declares a temporary named `var`) and `x := primary`.
     fn temporaries_after_bar(&mut self) -> Result<Vec<Temporary>, ParseError> {
         let mut temporaries = Vec::new();
+        let mut levels = 0;
         while self.at(TokenKind::Identifier) {
             let declaration = self.temporary()?;
             let initialised = matches!(declaration.form, TemporaryForm::Initialised { .. });
+            if initialised {
+                levels = self.levels.max(levels);
+            }
             temporaries.push(declaration);
             if initialised && !self.at(TokenKind::Identifier) && !self.at_binary("|") {
                 return self.err(
@@ -337,6 +417,7 @@ impl<'a> Parser<'a> {
             );
         }
         self.advance()?;
+        self.levels = levels;
         Ok(temporaries)
     }
 
@@ -367,7 +448,9 @@ impl<'a> Parser<'a> {
             return Ok(Temporary::plain(variable));
         }
         self.advance()?;
+        self.descend()?;
         let initialiser = self.primary()?;
+        self.open -= 1;
         let span = start.to(initialiser.span());
         Ok(Temporary {
             variable,
@@ -381,9 +464,11 @@ impl<'a> Parser<'a> {
     /// Parses statements up to `closer` (which is not consumed) or end of input.
     fn statements(&mut self, closer: TokenKind) -> Result<Vec<Statement>, ParseError> {
         let mut statements = Vec::new();
+        let mut levels = 0;
         self.skip_periods()?;
         while !self.at(closer) && !self.at(TokenKind::Eof) {
             let statement = self.statement()?;
+            levels = self.levels.max(levels);
             let span = statement.span();
             statements.push(statement);
             if self.at(TokenKind::Period) {
@@ -392,6 +477,7 @@ impl<'a> Parser<'a> {
                 return self.unexpected_after_statement(closer, span);
             }
         }
+        self.levels = levels;
         Ok(statements)
     }
 
@@ -444,6 +530,13 @@ impl<'a> Parser<'a> {
 
     /// Assignment level: `identifier := expression` or a cascade.
     fn expression(&mut self) -> Result<Expression, ParseError> {
+        self.descend()?;
+        let expression = self.assignment()?;
+        self.open -= 1;
+        Ok(expression)
+    }
+
+    fn assignment(&mut self) -> Result<Expression, ParseError> {
         if self.at(TokenKind::Identifier) && self.peek_kind() == Some(TokenKind::Assign) {
             let name = self.text(self.tok);
             if is_reserved_word(name) {
@@ -455,6 +548,7 @@ impl<'a> Parser<'a> {
             let target = self.advance()?;
             self.advance()?;
             let value = self.expression()?;
+            self.node_over(self.levels)?;
             let target = Variable {
                 name: name.to_string(),
                 span: target.span,
@@ -507,10 +601,13 @@ impl<'a> Parser<'a> {
                 return self.err("cascade receiver must be a message send", other.span());
             }
         };
+        let mut levels = self.levels;
         while self.at(TokenKind::Semicolon) {
             self.advance()?;
             messages.push(self.cascade_message()?);
+            levels = levels.max(self.levels);
         }
+        self.node_over(levels)?;
         let span = messages
             .iter()
             .fold(receiver.span(), |acc, m| acc.to(m.span));
@@ -526,6 +623,7 @@ impl<'a> Parser<'a> {
         match self.tok.kind {
             TokenKind::Identifier if self.at_cascade_selector() => {
                 let token = self.advance()?;
+                self.levels = 0;
                 Ok(Message {
                     selector: self.text(token).to_string(),
                     arguments: Vec::new(),
@@ -568,11 +666,14 @@ impl<'a> Parser<'a> {
     fn keyword_parts(&mut self) -> Result<(String, Vec<Expression>), ParseError> {
         let mut selector = String::new();
         let mut arguments = Vec::new();
+        let mut levels = 0;
         while self.at(TokenKind::Keyword) {
             let token = self.advance()?;
             selector.push_str(self.text(token));
             arguments.push(self.binary_message()?);
+            levels = self.levels.max(levels);
         }
+        self.levels = levels;
         Ok((selector, arguments))
     }
 
@@ -582,7 +683,9 @@ impl<'a> Parser<'a> {
             return Ok(receiver);
         }
         let selector_start = self.tok.span.start;
+        let receiver_levels = self.levels;
         let (selector, arguments) = self.keyword_parts()?;
+        self.node_over(receiver_levels.max(self.levels))?;
         let span = Span::new(receiver.span().start, self.last_end);
         self.selector_start = selector_start;
         Ok(Expression::Send {
@@ -598,7 +701,9 @@ impl<'a> Parser<'a> {
         let mut left = self.unary_message()?;
         while self.at(TokenKind::Binary) {
             let operator = self.advance()?;
+            let left_levels = self.levels;
             let right = self.unary_message()?;
+            self.node_over(left_levels.max(self.levels))?;
             let span = left.span().to(right.span());
             self.selector_start = operator.span.start;
             left = Expression::Send {
@@ -616,6 +721,7 @@ impl<'a> Parser<'a> {
         let mut receiver = self.primary()?;
         while self.at(TokenKind::Identifier) {
             let token = self.advance()?;
+            self.node_over(self.levels)?;
             let span = receiver.span().to(token.span);
             self.selector_start = token.span.start;
             receiver = Expression::Send {
@@ -633,6 +739,7 @@ impl<'a> Parser<'a> {
         match self.tok.kind {
             TokenKind::Identifier if !is_literal_word(self.text(self.tok)) => {
                 let token = self.advance()?;
+                self.levels = 1;
                 Ok(Expression::Variable(Variable {
                     name: self.text(token).to_string(),
                     span: token.span,
@@ -690,6 +797,11 @@ impl<'a> Parser<'a> {
 
     fn block(&mut self) -> Result<BlockNode, ParseError> {
         let open = self.advance()?;
+        self.open_blocks += 1;
+        if self.open_blocks > MOST_BLOCKS {
+            return Err(ParseError::too_deep(MOST_BLOCKS, "blocks", open.span));
+        }
+        self.levels = 0;
         let mut arguments = Vec::new();
         while self.at(TokenKind::Colon) {
             self.advance()?;
@@ -714,7 +826,10 @@ impl<'a> Parser<'a> {
                 self.tok.span,
             );
         };
+        let declared = self.levels;
         let statements = self.statements(TokenKind::RBracket)?;
+        self.node_over(declared.max(self.levels))?;
+        self.open_blocks -= 1;
         if !self.at(TokenKind::RBracket) {
             return self.err(
                 format!(
@@ -737,6 +852,7 @@ impl<'a> Parser<'a> {
     fn brace_array(&mut self) -> Result<Expression, ParseError> {
         let open = self.advance()?;
         let statements = self.statements(TokenKind::RBrace)?;
+        self.node_over(self.levels)?;
         if !self.at(TokenKind::RBrace) {
             return self.err(
                 format!(
@@ -758,6 +874,7 @@ impl<'a> Parser<'a> {
 
     /// Parses one literal (a literal token, a negative number, or a literal array).
     fn literal(&mut self) -> Result<(Literal, Span), ParseError> {
+        self.levels = 1;
         match self.tok.kind {
             TokenKind::Integer | TokenKind::Float | TokenKind::ScaledDecimal => {
                 let token = self.advance()?;
@@ -829,11 +946,15 @@ impl<'a> Parser<'a> {
     /// Parses `#( ... )` or a nested `( ... )`; the opening token is current.
     fn literal_array(&mut self) -> Result<(Literal, Span), ParseError> {
         let open = self.advance()?;
+        self.descend()?;
         let mut elements = Vec::new();
+        let mut levels = 0;
         loop {
             match self.tok.kind {
                 TokenKind::RParen => {
                     let close = self.advance()?;
+                    self.node_over(levels)?;
+                    self.open -= 1;
                     return Ok((Literal::Array(elements), open.span.to(close.span)));
                 }
                 TokenKind::Eof => {
@@ -845,7 +966,10 @@ impl<'a> Parser<'a> {
                         self.tok.span,
                     );
                 }
-                TokenKind::LParen => elements.push(self.literal_array()?.0),
+                TokenKind::LParen => {
+                    elements.push(self.literal_array()?.0);
+                    levels = self.levels.max(levels);
+                }
                 TokenKind::Identifier if !is_literal_word(self.text(self.tok)) => {
                     let token = self.advance()?;
                     elements.push(Literal::Symbol(self.text(token).to_string()));
@@ -886,7 +1010,10 @@ impl<'a> Parser<'a> {
                     let token = self.advance()?;
                     elements.push(Literal::Symbol(self.text(token).to_string()));
                 }
-                _ => elements.push(self.literal()?.0),
+                _ => {
+                    elements.push(self.literal()?.0);
+                    levels = self.levels.max(levels);
+                }
             }
         }
     }

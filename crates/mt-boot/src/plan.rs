@@ -1742,16 +1742,18 @@ fn method_position(def: &MethodDef, span: Span) -> (usize, usize) {
     (def.line + line - 1, column)
 }
 
+/// The Symbols in `literals` and in what nests in them.
 fn collect_symbols(literals: &[Literal], symbols: &mut BTreeSet<String>) {
-    for literal in literals {
+    let mut left: Vec<&Literal> = literals.iter().collect();
+    while let Some(literal) = left.pop() {
         match literal {
             Literal::Symbol(name) => {
                 symbols.insert(name.clone());
             }
-            Literal::Array(items) => collect_symbols(items, symbols),
+            Literal::Array(items) => left.extend(items),
             // A capture-plan literal's names are Symbols of its snapshot Array (ADR-022 J row 3).
             Literal::CapturePlan(names) => symbols.extend(names.iter().cloned()),
-            Literal::Block(block) => collect_symbols(&block.literals, symbols),
+            Literal::Block(block) => left.extend(&block.literals),
             Literal::Global(name) => {
                 symbols.insert(name.clone());
             }

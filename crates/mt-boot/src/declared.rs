@@ -52,6 +52,7 @@ use mt_core::layout::{safe_callable, shared_reference, shared_storage_object, sp
 use mt_core::{ClassIndex, Format, Oop, Tag};
 use mt_heap::{Heap, Roots};
 use mt_syntax::ast::{self, Expression, Statement};
+use mt_syntax::nesting::for_levels;
 use mt_syntax::tonel::parse_class_side_entry;
 use mt_syntax::{ClassSideForm, DeclaredRule, TemporariesPolicy};
 use mt_values::Values;
@@ -293,13 +294,12 @@ pub(crate) fn generate(
                     ast::Literal::True => RuleValue::True,
                     ast::Literal::False => RuleValue::False,
                     literal => {
-                        let wanted = literal_of(literal);
-                        let index = method
-                            .literals
-                            .iter()
-                            .position(|l| *l == wanted)
-                            .ok_or_else(shape)?;
-                        RuleValue::Literal(index)
+                        // Converting and comparing descend into a literal array for each level.
+                        let index = for_levels(node.levels, || {
+                            let wanted = literal_of(literal);
+                            method.literals.iter().position(|l| *l == wanted)
+                        });
+                        RuleValue::Literal(index.ok().flatten().ok_or_else(shape)?)
                     }
                 },
                 _ => {

@@ -373,6 +373,15 @@ with one of these names is refused when its image is built: give it another name
 
 ### Fixed
 
+- **Source text that nests deeply no longer ends the whole system** (§28.3; ADR-004's amendment). Some thousand
+  strings joined with `,` in one expression, or as many parentheses, blocks or literal arrays one in another,
+  overflowed the stack of the thread that compiled them, and with it every process and every open workspace was
+  gone: from about 550 levels on a worker, and from about 2,200 on the main thread, a chain of messages from 2,400
+  and 10,000. It took one `Compiler evaluate:`, from a page or over MCP too. Now such a source compiles and runs. More
+  than 32,768 levels, or 4,096 blocks one in another, is a `CompilationError` with its position, "nested too deep",
+  and a compile error of `manytalk build`; both are more than any stack held before. The same holds for a
+  `MethodModel` whose literals nest, and for the text of `disassembly`. A header in a source file nests at most 256
+  arrays and dictionaries.
 - **The answer plan of a block is asked for a passed exception also when its signal has ended** (§19.12.4; ADR-041).
   A cleanup block in the failing body of a task scope signals, a handler outside takes that, and the body fails
   again in the handler, which ends the signal. If the handler then passes the exception out of a transaction, the

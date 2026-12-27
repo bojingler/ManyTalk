@@ -100,6 +100,7 @@ use std::collections::BTreeMap;
 use mt_bytecode::{CaptureKind, CompiledBlock, CompiledMethod, Literal as CodeLiteral};
 use mt_syntax::Span;
 use mt_syntax::ast::{BlockNode, Expression, Literal, MessageKind, MethodNode, Statement};
+use mt_syntax::nesting::for_levels;
 
 use crate::convert::{TextEdit, skip_trivia};
 
@@ -179,6 +180,10 @@ impl PlanFinding {
 /// Every message of `method` (compiled from `node`, whose source is `source`) that fails one
 /// of the checks.
 pub fn plan_findings(node: &MethodNode, source: &str, method: &CompiledMethod) -> Vec<PlanFinding> {
+    for_levels(node.levels, || findings(node, source, method)).unwrap_or_default()
+}
+
+fn findings(node: &MethodNode, source: &str, method: &CompiledMethod) -> Vec<PlanFinding> {
     let mut blocks = BTreeMap::new();
     collect_blocks(&method.literals, &mut blocks);
     let mut finder = Finder {

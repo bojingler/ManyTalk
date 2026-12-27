@@ -48,6 +48,7 @@ use mt_syntax::ast::{
     BlockNode, DoItNode, Expression, Literal, MethodNode, Pragma, Statement, Temporary,
     TemporaryForm, Variable,
 };
+use mt_syntax::nesting::for_levels;
 use mt_syntax::{Span, TemporariesPolicy};
 
 use crate::error::PolicyRule;
@@ -163,22 +164,28 @@ impl BindingAnalysis {
 
 /// Analyses a method's temporaries under `policy`.
 pub fn analyse_method(node: &MethodNode, policy: TemporariesPolicy) -> BindingAnalysis {
-    let mut walker = Walker::new(policy);
-    let exempt = primitive_error_variable(&node.pragmas);
-    walker.scope(
-        &node.arguments,
-        &node.temporaries,
-        &node.statements,
-        exempt.as_deref(),
-    );
-    walker.finish()
+    let analyse = || {
+        let mut walker = Walker::new(policy);
+        let exempt = primitive_error_variable(&node.pragmas);
+        walker.scope(
+            &node.arguments,
+            &node.temporaries,
+            &node.statements,
+            exempt.as_deref(),
+        );
+        walker.finish()
+    };
+    for_levels(node.levels, analyse).unwrap_or_default()
 }
 
 /// Analyses a doit's temporaries under `policy` (doits compile under `#immutable`).
 pub fn analyse_doit(node: &DoItNode, policy: TemporariesPolicy) -> BindingAnalysis {
-    let mut walker = Walker::new(policy);
-    walker.scope(&[], &node.temporaries, &node.statements, None);
-    walker.finish()
+    let analyse = || {
+        let mut walker = Walker::new(policy);
+        walker.scope(&[], &node.temporaries, &node.statements, None);
+        walker.finish()
+    };
+    for_levels(node.levels, analyse).unwrap_or_default()
 }
 
 /// The variable named by the `error:` keyword of a `primitive:` pragma.

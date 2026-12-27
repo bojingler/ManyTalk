@@ -1,5 +1,8 @@
 //! The abstract syntax tree produced by [`crate::parser`].
 //!
+//! A tree is as high as its source nests; whoever walks one takes a stack for its `levels`
+//! ([`crate::nesting`]).
+//!
 //! The tree is owned (names are `String`s) so it may outlive the source text; every node
 //! records the byte [`Span`] it was parsed from. Notes for the compiler:
 //!
@@ -28,9 +31,10 @@
 //!   what they mean is the compiler's scope analysis.
 
 use crate::Span;
+use crate::nesting::{ORDINARY_LEVELS, for_levels};
 
 /// A method definition: pattern, declarations and body.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Debug, PartialEq)]
 pub struct MethodNode {
     /// The selector (`foo`, `+`, `at:put:`).
     pub selector: String,
@@ -46,10 +50,43 @@ pub struct MethodNode {
     pub comments: Vec<Span>,
     /// From the first token of the pattern to the last token of the body.
     pub span: Span,
+    /// The height of the tree, by which a walk takes a stack ([`crate::nesting`]).
+    pub levels: u32,
+}
+
+/// A copy descends into the tree, so it is made on a stack that is for it.
+impl Clone for MethodNode {
+    fn clone(&self) -> Self {
+        let copy = || Self {
+            selector: self.selector.clone(),
+            arguments: self.arguments.clone(),
+            temporaries: self.temporaries.clone(),
+            pragmas: self.pragmas.clone(),
+            statements: self.statements.clone(),
+            comments: self.comments.clone(),
+            span: self.span,
+            levels: self.levels,
+        };
+        for_levels(self.levels, copy).expect("a stack for a copy of the tree")
+    }
+}
+
+impl Drop for MethodNode {
+    fn drop(&mut self) {
+        if self.levels > ORDINARY_LEVELS {
+            let mut parts = Parts::default();
+            parts.statements(&mut self.statements);
+            parts.temporaries(&mut self.temporaries);
+            for pragma in &mut self.pragmas {
+                parts.literals.append(&mut pragma.arguments);
+            }
+            parts.dismantle();
+        }
+    }
 }
 
 /// An expression sequence evaluated on its own (a doit); see [`crate::parse_doit`].
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Debug, PartialEq)]
 pub struct DoItNode {
     /// The declared temporaries.
     pub temporaries: Vec<Temporary>,
@@ -59,6 +96,94 @@ pub struct DoItNode {
     pub comments: Vec<Span>,
     /// From the first to the last token.
     pub span: Span,
+    /// The height of the tree, by which a walk takes a stack ([`crate::nesting`]).
+    pub levels: u32,
+}
+
+/// A copy descends into the tree, so it is made on a stack that is for it.
+impl Clone for DoItNode {
+    fn clone(&self) -> Self {
+        let copy = || Self {
+            temporaries: self.temporaries.clone(),
+            statements: self.statements.clone(),
+            comments: self.comments.clone(),
+            span: self.span,
+            levels: self.levels,
+        };
+        for_levels(self.levels, copy).expect("a stack for a copy of the tree")
+    }
+}
+
+impl Drop for DoItNode {
+    fn drop(&mut self) {
+        if self.levels > ORDINARY_LEVELS {
+            let mut parts = Parts::default();
+            parts.statements(&mut self.statements);
+            parts.temporaries(&mut self.temporaries);
+            parts.dismantle();
+        }
+    }
+}
+
+/// The parts of a high tree that is dropped: each is taken apart before it goes, so that a level
+/// costs a turn of a loop and no native frame.
+#[derive(Default)]
+struct Parts {
+    expressions: Vec<Expression>,
+    literals: Vec<Literal>,
+}
+
+impl Parts {
+    fn statements(&mut self, statements: &mut Vec<Statement>) {
+        let values = statements.drain(..).map(|statement| match statement {
+            Statement::Expression(value) | Statement::Return { value, .. } => value,
+        });
+        self.expressions.extend(values);
+    }
+
+    fn temporaries(&mut self, temporaries: &mut Vec<Temporary>) {
+        for temporary in temporaries.drain(..) {
+            if let TemporaryForm::Initialised { initialiser } = temporary.form {
+                self.expressions.push(initialiser);
+            }
+        }
+    }
+
+    fn dismantle(mut self) {
+        while let Some(expression) = self.expressions.pop() {
+            match expression {
+                Expression::Literal { value, .. } => self.literals.push(value),
+                Expression::Variable(_) => {}
+                Expression::Assignment { value, .. } => self.expressions.push(*value),
+                Expression::Send {
+                    receiver,
+                    arguments,
+                    ..
+                } => {
+                    self.expressions.push(*receiver);
+                    self.expressions.extend(arguments);
+                }
+                Expression::Cascade {
+                    receiver, messages, ..
+                } => {
+                    self.expressions.push(*receiver);
+                    for message in messages {
+                        self.expressions.extend(message.arguments);
+                    }
+                }
+                Expression::Block(mut block) => {
+                    self.statements(&mut block.statements);
+                    self.temporaries(&mut block.temporaries);
+                }
+                Expression::BraceArray { mut elements, .. } => self.statements(&mut elements),
+            }
+        }
+        while let Some(literal) = self.literals.pop() {
+            if let Literal::Array(items) = literal {
+                self.literals.extend(items);
+            }
+        }
+    }
 }
 
 /// A block closure literal.

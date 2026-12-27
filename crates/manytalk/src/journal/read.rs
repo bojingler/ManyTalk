@@ -1000,7 +1000,9 @@ fn package_of(change: &Value) -> Option<String> {
 
 /// The selector a method's source defines, read by the compiler's parser.
 pub fn selector_of(source: &str) -> Option<String> {
-    mt_syntax::parse_method(source).ok().map(|m| m.selector)
+    mt_syntax::parse_method(source)
+        .ok()
+        .map(|m| m.selector.clone())
 }
 
 fn key_of(change: &Value) -> Option<MethodKey> {

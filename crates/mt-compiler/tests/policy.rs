@@ -220,6 +220,7 @@ fn stores_into_reserved_words_from_hand_built_asts() {
             })],
             comments: vec![],
             span: Span::new(0, 13),
+            levels: 2,
         };
         let error = compile_method(&node, &class(), &PermissiveGlobals).unwrap_err();
         assert_eq!(
@@ -241,6 +242,7 @@ fn stores_into_reserved_words_from_hand_built_asts() {
         statements: vec![],
         comments: vec![],
         span: Span::new(0, 9),
+        levels: 0,
     };
     let error = compile_method(&node, &class(), &PermissiveGlobals).unwrap_err();
     assert_eq!(
