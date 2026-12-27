@@ -855,9 +855,10 @@ impl Interpreter {
                 break i;
             };
             // The reconstruction is a signal in the blocks between as well: after `outer` in each of
-            // them, after `pass` in those in which the signal was raised that the handler forwards.
+            // them, after `pass` in those in which the signal was raised that the handler forwards, also
+            // where that has ended meanwhile (§19.12.4).
             let raised = if passed {
-                process.signal_passed_by(process.frame_ref(handler), i)
+                (process.signal_passed_by(process.frame_ref(handler), i)).map(|(raised, _)| raised)
             } else {
                 Some(i)
             };
@@ -938,13 +939,13 @@ impl Interpreter {
             return step;
         }
         // A signal that `pass` forwards from beyond the boundary has no offer point in the scope,
-        // whether or not it has left a child there first (§18.5, §19.12.4).
+        // whether or not it has left a child there first (§18.5, §19.12.4). Nor has one that has ended.
         let beyond = |signal: usize| {
             (process.frames[signal..].iter()).any(|f| f.marker == Marker::AbortBoundary)
         };
         let from_beyond = forwarder.as_ref().is_some_and(|by| {
             let signal = process.signal_passed_by(by.handler, process.frames.len());
-            by.pass && signal.is_none_or(beyond)
+            by.pass && signal.is_none_or(|(signal, live)| !live || beyond(signal))
         });
         let failed = if from_beyond {
             exception.into()

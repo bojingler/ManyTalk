@@ -834,6 +834,39 @@ ConformanceAnsweredTransactionTest >> testAWarningThatItsDefaultActionPassesOutO
 	self assert: #none equals: (leave value: #pass value: (self planSkipping: ConformancePassingWarning))
 ]
 
+{ #category : #'tests - the boundary' }
+ConformanceAnsweredTransactionTest >> testAPassedSignalThatHasEndedWasRaisedInTheBlock [
+	"§19.12.4, 'Out of a child in the block': after pass the block has the offer point 'only if the signal that is
+	forwarded was raised in the block'. That asks where, and not whether it lasts. A cleanup block of the body of a
+	failing scope signals. The handler outside passes that out of a transaction with a restart around it: at once, or
+	in a cleanup block, when the body has failed again and the signal has ended (§10.8). The plan of the scope answers
+	both, as it answers a new signal there. It is not asked for a signal that was raised outside the scope."
+	| run passing offering |
+	run := [ :aBlock |
+		[ TaskScope run: [ :scope | aBlock value ] answering: (self planSkipping: ConformanceSignallingException) ]
+			on: ScopeFailure
+			do: [ :e | e return: #failed ] ].
+	offering := [ :aBlock |
+		aBlock withRestart: #skip offering: #() do: [ self class note: #skipped. #skipped ] ].
+	passing := [ :e | offering value: [ Transaction atomic: [ e pass ] ] ].
+	{ (Array with: #skipped with: 1 with: [ run value: [
+		[ KeyNotFound signal ] ensure: [ ConformanceSignallingException new signal ] ] ] with: passing).
+	(Array with: #failed with: 1 with: [ run value: [
+		[ KeyNotFound signal ] ensure: [ ConformanceSignallingException new signal ] ] ]
+		with: [ :e | [ ZeroDivide signal ] ensure: [ passing value: e ] ]).
+	(Array with: #failed with: 1 with: [ run value: [
+		[ KeyNotFound signal ] ensure: [ offering value: [ ConformanceSignallingException new signal ] ] ] ] with: passing).
+	(Array with: #outside with: 0 with: [ ConformanceSignallingException new signal ]
+		with: [ :e | run value: [ [ ZeroDivide signal ] ensure: [ passing value: e ] ] ]) } do: [ :row | | start |
+			start := self markTraceStart.
+			self
+				assert: (row at: 1)
+				equals: ([ (row at: 3) on: ConformanceSignallingException do: (row at: 4) ]
+					on: ConformanceSignallingException
+					do: [ :e | e return: #outside ]).
+			self assert: (row at: 2) equals: (self arrivalsAt: #skipped since: start) ]
+]
+
 { #category : #'tests - re-execution' }
 ConformanceAnsweredTransactionTest >> testATransactionExecutedAgainUnderADerivedPlan [
 	"§19.12.11, 'Answered re-execution': the handler of the failure derives a plan from the lapsed offer and

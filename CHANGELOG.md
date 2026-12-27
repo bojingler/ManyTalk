@@ -597,6 +597,11 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
 
 ### Fixed
 
+- **The answer plan of a block is asked for a passed exception also when its signal has ended** (§19.12.4; ADR-041).
+  A cleanup block in the failing body of a task scope signals, a handler outside takes that, and the body fails
+  again in the handler, which ends the signal. If the handler then passes the exception out of a transaction, the
+  plan of the scope is asked for it, with the restarts around that transaction. It was asked only while the signal
+  lasted; the specification asks where it was raised.
 - **A transaction no longer commits when a cleanup block sends `return:` to the exception whose handler has
   entered it, while an error leaves it** (§18.4; ADR-003's amendment of slice NF1). `[ Error signal ] on:
   Error do: [ :e | Transaction atomic: [ cell at: 1 put: #tentative. [ ZeroDivide signal ] ensure: [ e

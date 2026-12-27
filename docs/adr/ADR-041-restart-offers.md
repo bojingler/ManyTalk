@@ -228,7 +228,10 @@ process's default allocation domain.
   point after `pass` either: it asks no plan, and the failure carries no offer, whether `pass` left it
   straight or out of a child in it. It has one for a signal that was raised in it all the same: the
   handler signals a `Warning` again there, nobody in the child takes it, and its default action sends
-  `pass`. `Process::signal_passed_by` finds the frame of the signal in both places. Where the exception
+  `pass`. `Process::signal_passed_by` finds the frame of the signal in both places. It also finds one that
+  has ended while its handler goes on (§10.8). Out of a child the plan is asked for that one too: the text
+  asks where the signal was raised, and the restarts are those of the reconstruction (*0.11.0; before, the plan
+  was not asked*). A signal that leaves the block itself is asked for only while it lasts. Where the exception
   is itself the reconstruction of one that another handler passed out of a transaction, it is the signal
   forwarded there: two handlers that pass raise as little as one.
 - **The body of a task scope** (`TaskScope run:answering:`, decided on 2026-12-25). `governed:by:` wraps the

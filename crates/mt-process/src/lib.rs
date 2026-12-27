@@ -1776,15 +1776,23 @@ impl Process {
     /// The frame of the signal that the running handler of the `on:do:` frame `handler` forwards with
     /// `pass`, which raises none itself (§5.5.5, §19.12.4): the one that a `pass` concerns while the frame
     /// `below` is on top. Where its exception is the reconstruction of one that another handler took out
-    /// of a transaction with `pass`, it is the signal forwarded there.
-    pub fn signal_passed_by(&self, mut handler: FrameRef, mut below: usize) -> Option<usize> {
+    /// of a transaction with `pass`, it is the signal forwarded there. With it, whether it is live: the
+    /// frame of one that has ended still says where it was raised.
+    pub fn signal_passed_by(
+        &self,
+        mut handler: FrameRef,
+        mut below: usize,
+    ) -> Option<(usize, bool)> {
+        let mut lasts = true;
         loop {
             let exception = (self.handlers.iter().rev())
                 .find(|h| h.handler == handler)?
                 .exception;
-            let signal = self.live_signal_from(below, exception, true)?;
-            let delivery = self
-                .live_frames_below(signal)
+            let (signal, live) = self.signal_from(below, exception, true)?;
+            lasts &= live;
+            // The frame that delivers it lies below it with no other signal of the exception between.
+            let delivery = (0..signal)
+                .rev()
                 .take_while(|&index| self.signal_frame(index, exception).is_none())
                 .find_map(|index| match self.frames[index].kind {
                     FrameKind::Native(NativeKind::Forwarded {
@@ -1792,11 +1800,15 @@ impl Process {
                         handler,
                         pass: true,
                         ..
-                    }) if crossed == exception => Some((handler, index)),
+                    }) if crossed == exception
+                        && (!live || self.is_live_seen_from(signal, index)) =>
+                    {
+                        Some((handler, index))
+                    }
                     _ => None,
                 });
             let Some(forwarded) = delivery else {
-                return Some(signal);
+                return Some((signal, lasts));
             };
             (handler, below) = forwarded;
         }
@@ -2605,14 +2617,14 @@ mod tests {
             let top = p.frames.len();
             assert_eq!(
                 p.signal_passed_by(other_handler, top),
-                expected.or(Some(delivered))
+                expected.or(Some(delivered)).map(|signal| (signal, true))
             );
-            assert_eq!(p.signal_passed_by(handler, height), Some(first));
+            assert_eq!(p.signal_passed_by(handler, height), Some((first, true)));
             let again = search(&mut p, int(7), SearchBy::Signal);
             assert_eq!(p.signal_of(int(7)), Some(again));
             assert_eq!(
                 p.signal_passed_by(other_handler, again + 1),
-                expected.or(Some(delivered)),
+                expected.or(Some(delivered)).map(|signal| (signal, true)),
                 "a second signal, which the handler does not handle"
             );
             p.drop_frames_above(height - 1);
@@ -2823,7 +2835,8 @@ mod tests {
                 assert_eq!(p.signal_of(e), Some(if passes { first } else { next }));
                 assert_eq!(p.goes_on_with(delivery, next, e), passes);
                 assert_eq!(p.delivers(next, e), passes);
-                assert_eq!(p.signal_passed_by(first_handler, next + 1), Some(first));
+                let passed = p.signal_passed_by(first_handler, next + 1);
+                assert_eq!(passed, Some((first, true)));
                 p.drop_frames_above(height - 1);
             }
             // Its default action, or the handler that gets it and what that one passes on.
