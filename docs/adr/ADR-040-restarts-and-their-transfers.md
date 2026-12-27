@@ -225,6 +225,16 @@ active until the last has gone. A handler
 whose block raised the exception in the first place has not passed it and still runs. After a crossing
 the signal is the reconstruction, at the entry of the transaction.
 
+*In the body of a task scope* that the handler has entered (§5.5.5, §10.8; the administrator, 2026-12-27;
+F-34.3-886), the passed signal lies outside. The walk passes over the handlers in the body, and the boundary applies
+before one outside is asked: an `Error` of the default action makes the body fail, unless the action has set up a
+handler of its own. A `Notification` goes on to the handlers from the signal point. Where the exception has crossed a
+transaction in the body, the walk begins at that transaction's entry, in the body, and asks a handler there. The
+passed exception itself (F-34.3-887) goes on at the `on:do:` of the handler that passes it, so a body that this handler
+has entered does not hold it, an `Error` neither, nor one that has become a `TransactionFailure` on its way. Where no
+handler from there on accepts it, the innermost such body fails with it, before an outer body or the process does.
+No code changed for this: the specification says now what the runtime does.
+
 > **Known cost.** A search is linear in the frames below the signal, however many handler blocks run or
 > handlers stand there. It is not where n handlers have passed an exception and its default action signals
 > another one. Frames that this second signal looks at where nobody takes it (counted on 2026-12-27):

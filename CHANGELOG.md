@@ -258,8 +258,10 @@ with one of these names is refused when its image is built: give it another name
   an exception that a handler signals again with `signal`, and `isNested` answers accordingly. What the default
   action of a passed exception signals asks the handlers from the first signal on, as if nobody had passed it:
   the one that did so is asked as well, and one around the `pass` is not. Where the handler has entered a task
-  scope and passes the exception in its body, an `Error` that the default action signals fails that body, and
-  an `on: ScopeFailure do:` around the scope gets the failure, as before. Unchanged: a cleanup block that runs
+  scope and passes the exception in its body, an `Error` that the default action signals and does not handle itself
+  fails that body, and an `on: ScopeFailure do:` around the scope gets the failure, as before (F-34.3-886). Only
+  where the exception has left a transaction in the body first, a handler in the body around that transaction takes
+  the `Error`. Unchanged: a cleanup block that runs
   as the handler leaves asks the handlers around itself; restarts are seen from the signal point; and where the
   handler lies outside a task scope whose body has signalled, an error of its block still fails that scope.
 - **A transaction that is lost no longer passes for one that has answered nil** (§18.1, §18.2; ADR-019 L.1,

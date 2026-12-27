@@ -231,6 +231,109 @@ ConformanceHandlerSearchTest >> testWhomTheSignalOfADefaultActionAsks [
 		do: [ :e | [ e pass ] on: Notification do: [ :own | own return: #aroundIt ] ])
 ]
 
+{ #category : #fixtures }
+ConformanceHandlerSearchTest class >> signal: aText passedInAScope: aBlock [
+	"A ConformanceSignallingException with aText. Its handler runs a task scope with aBlock as the body, which gets the
+	exception. A handler for what the default action signals lies between."
+	^ [ [ ConformanceSignallingException signal: aText ]
+		on: KeyNotFound , Notification
+		do: [ :e | e return: #between ] ]
+			on: ConformanceSignallingException
+			do: [ :e |
+				[ TaskScope run: [ :scope | aBlock value: e ] ]
+					on: ScopeFailure
+					do: [ :failure | failure return: { #scopeFailed. failure cause class name asSymbol. failure cause messageText } ] ]
+]
+
+{ #category : #tests }
+ConformanceHandlerSearchTest >> testWhomADefaultActionAsksThatRunsInTheBodyOfAScope [
+	<conforms: 'F-34.3-886'>
+	"§5.5.5, §10.8: the handler has entered the scope and passes the exception there. An Error of the default action
+	makes the body fail and asks no handler but the action's own. A Notification asks from the signal point on. Out of
+	a transaction in the body, the search begins at the transaction's expression, in the body."
+	| failed answering pass passOut |
+	failed := { #scopeFailed. #KeyNotFound. 'the default action' }.
+	answering := [ :answer :body |
+		[ :e | [ body value: e ] on: KeyNotFound , Notification do: [ :own | own return: answer ] ] ].
+	pass := [ :e | e pass ].
+	passOut := [ :e | Transaction atomic: [ e pass ] ].
+	self assert: failed equals: (self class signal: 'error' passedInAScope: (answering value: #within value: pass)).
+	self assert: #between equals: (self class signal: 'notification' passedInAScope: (answering value: #within value: pass)).
+	self assert: #own equals: (self class signal: 'handled' passedInAScope: (answering value: #within value: pass)).
+	self assert: #around equals: (self class signal: 'error' passedInAScope: (answering value: #around value: passOut)).
+	"A handler within the transaction is none that the search meets."
+	self assert: failed equals: (self class signal: 'error' passedInAScope: [ :e |
+		Transaction atomic: [ (answering value: #within value: pass) value: e ] ])
+]
+
+{ #category : #fixtures }
+ConformanceHandlerSearchTest class >> transactionOfAHandlerOutsideAScope: aBlock [
+	"In the body of the scope an exception is signaled that is no Error and has no schema. The handler gets it in
+	aBlock, within a transaction."
+	^ [ TaskScope run: [ :scope | (ConformanceChosenException resumable: true defaultAction: [ #nobody ]) signal ] ]
+		on: ConformanceChosenException
+		do: [ :e | Transaction atomic: [ aBlock value: e ] ]
+]
+
+{ #category : #tests }
+ConformanceHandlerSearchTest >> testAPassedExceptionThatHasBecomeAnError [
+	<conforms: 'F-34.3-887'>
+	"§5.5.5, §10.8, §18.5: without a schema it leaves the transaction as a TransactionFailure. It is still what the
+	handler has passed, so the handlers around that one are asked, and the body of the scope fails where there is
+	none. This is seen in a process of its own: the runner has a handler for Errors. An Error that the handler signals
+	itself makes the body fail at once."
+	self assert: #TransactionFailure equals: ([ self class transactionOfAHandlerOutsideAScope: [ :e | e pass ] ]
+		on: Error
+		do: [ :e | e return: e class name asSymbol ]).
+	self assert: #TransactionFailure equals: [
+		[ ConformanceHandlerSearchTest transactionOfAHandlerOutsideAScope: [ :e | e pass ] ]
+			on: ScopeFailure
+			do: [ :e | e return: e cause class name asSymbol ] ] future value.
+	self assert: { #ScopeFailure. #ZeroDivide } equals: ([
+		self class transactionOfAHandlerOutsideAScope: [ :e | ZeroDivide signal ] ]
+			on: Error
+			do: [ :e | e return: { e class name asSymbol. e cause class name asSymbol } ])
+]
+
+{ #category : #fixtures }
+ConformanceHandlerSearchTest class >> errorHandledBy: aBlock [
+	^ [ KeyNotFound signal: 'k' ] on: KeyNotFound do: [ :e | aBlock value: e ]
+]
+
+{ #category : #fixtures }
+ConformanceHandlerSearchTest class >> passInAScope: anException [
+	"A handler for it lies within the body."
+	^ TaskScope run: [ :scope | [ anException pass ] on: KeyNotFound do: [ :own | own return: #within ] ]
+]
+
+{ #category : #fixtures }
+ConformanceHandlerSearchTest class >> scopeThatFailsFirst: aBlock [
+	"aBlock runs in the body of a scope and runs another one. #inner: a handler in the outer body has received the
+	failure of that one, and the outer scope has not failed."
+	^ [ TaskScope run: [ :scope | aBlock on: ScopeFailure do: [ :failure | failure return: #inner ] ] ]
+		on: ScopeFailure
+		do: [ :failure | failure return: #outer ]
+]
+
+{ #category : #tests }
+ConformanceHandlerSearchTest >> testAnErrorPassedInAScopeThatTheHandlerHasEntered [
+	<conforms: 'F-34.3-887'>
+	"§5.5.5, §10.8: the body does not hold it, and a handler within the body is not asked. Where no handler around the
+	passing one accepts it, the innermost body fails, with that exception: of two scopes that the handler has
+	entered, and where the handler itself stands in the body of the outer one."
+	self assert: #enclosing equals: ([ self class errorHandledBy: [ :e | self class passInAScope: e ] ]
+		on: KeyNotFound
+		do: [ :e | e return: #enclosing ]).
+	self assert: #thatVeryOne equals: [ ConformanceHandlerSearchTest errorHandledBy: [ :e |
+		[ ConformanceHandlerSearchTest passInAScope: e ]
+			on: ScopeFailure
+			do: [ :failure | failure return: (failure cause == e ifTrue: [ #thatVeryOne ] ifFalse: [ #another ]) ] ] ] future value.
+	self assert: #inner equals: [ ConformanceHandlerSearchTest errorHandledBy: [ :e |
+		ConformanceHandlerSearchTest scopeThatFailsFirst: [ ConformanceHandlerSearchTest passInAScope: e ] ] ] future value.
+	self assert: #inner equals: [ ConformanceHandlerSearchTest scopeThatFailsFirst: [
+		ConformanceHandlerSearchTest errorHandledBy: [ :e | ConformanceHandlerSearchTest passInAScope: e ] ] ] future value
+]
+
 { #category : #tests }
 ConformanceHandlerSearchTest >> testTheHandlerThatPassedIsAsked [
 	"By what the default action signals, as if it had not accepted the signal. Its block runs then above its first
