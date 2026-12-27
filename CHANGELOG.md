@@ -385,6 +385,8 @@ with one of these names is refused when its image is built: give it another name
   `disassembly` shows it; one that shares its parts so often that they would fill the memory written out is refused. A
   header in a source file nests at most 256 arrays and dictionaries.
   A save in the running image is held to the same bounds, with the same error, so that the project still builds.
+- **Find references sees blocks of any depth.** A class or a global that is read more than 64 blocks deep in a method
+  was not found there, and nothing said so.
 - **Loops one in another compile in time.** The compiler, and the one in the image, looked through the body of an
   inlined loop two or three times, and at each level again: 20 loops with a temporary each took 12 seconds, two more
   took a minute and a half, and collections waited as long. Now 1,000 take a tenth of a second.

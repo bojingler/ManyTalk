@@ -164,6 +164,21 @@ DeepSourceTest >> testTheImageCountsTheLevelsAsTheRustParserDoes [
 ]
 
 { #category : #fixture }
+DeepSourceTest class >> seventyBlocks [
+	"The class is read seventy blocks deep."
+	^ [[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[CodeGeneratorCounter]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]
+]
+
+{ #category : #tests }
+DeepSourceTest >> testReferencesAreFoundInBlocksInBlocks [
+	"The search went 64 blocks deep."
+	| found |
+	found := Behavior methodsHoldingBindingsNamed: #CodeGeneratorCounter.
+	self assert: ((1 to: found size by: 3) anySatisfy: [ :i |
+		(found at: i) == DeepSourceTest class and: [ (found at: i + 1) == #seventyBlocks ] ])
+]
+
+{ #category : #fixture }
 DeepSourceTest class >> assemble: anArray [
 	"The method foo, which answers the literal array, assembled from a model."
 	| model |

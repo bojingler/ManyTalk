@@ -2408,7 +2408,7 @@ pub fn methods_holding_bindings_named(
             };
             let mut linked = None;
             for (selector, method) in dictionary.entries(heap) {
-                if let Some(binding) = binding_named_in(interp, heap, method, key, 0)? {
+                if let Some(binding) = binding_named_in(interp, heap, method, key)? {
                     // Asked once a method matched: a behavior no path of the image reaches is
                     // never answered (the re-check of slice WS-K43, n5).
                     let reached = match linked {
@@ -2466,27 +2466,31 @@ fn is_linked_class(interp: &Interpreter, heap: &Heap, behavior: Oop) -> Result<b
 
 /// The global binding of the key `key` the literal frame of `code` — a `CompiledMethod` or a
 /// `CompiledBlock` the runtime made —, or a nested block's, holds; `None` when it holds none
-/// ([`methods_holding_bindings_named`]). Nested blocks at most 64 deep.
+/// ([`methods_holding_bindings_named`]). Blocks nest as deep as a source does, so it takes no
+/// native stack for a level.
 fn binding_named_in(
     interp: &Interpreter,
     heap: &Heap,
     code: Oop,
     key: Oop,
-    depth: usize,
 ) -> Result<Option<Oop>, VmError> {
-    if depth > 64 || compiled_code_kind(interp, heap, code).is_none() {
+    if compiled_code_kind(interp, heap, code).is_none() {
         return Ok(None);
     }
-    let count = heap.len(code).saturating_sub(method::LITERALS_START);
-    for i in 0..count {
-        let literal = rt_slot(heap, code, method::LITERALS_START + i)?;
+    // The code being looked through, each with its next slot, the innermost last.
+    let mut open = vec![(code, method::LITERALS_START)];
+    while let Some((code, next)) = open.last_mut() {
+        if *next >= heap.len(*code) {
+            open.pop();
+            continue;
+        }
+        let literal = rt_slot(heap, *code, *next)?;
+        *next += 1;
         if !literal.is_reference() || literal == interp.nil {
             continue;
         }
         if compiled_code_kind(interp, heap, literal) == Some(false) {
-            if let Some(binding) = binding_named_in(interp, heap, literal, key, depth + 1)? {
-                return Ok(Some(binding));
-            }
+            open.push((literal, method::LITERALS_START));
         } else if heap.tag(literal) == Tag::IMMUTABLE
             && interp.is_instance_of_well_known(heap, literal, well_known_classes::ARRAY)
             && heap.len(literal) == global_binding::SLOT_COUNT
