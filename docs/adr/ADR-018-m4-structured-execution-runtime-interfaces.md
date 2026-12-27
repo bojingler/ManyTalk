@@ -6267,8 +6267,9 @@ Considered and left out:
 **The record (E.2).** `ScopeRecord::settled` is a queue of `ScopedResult`s, `None` without the declaration:
 the forks that have settled and have not been answered, in the order of settlement. It is the order and
 also the holder (§4.12.4); its entries are ledger roots. The operation takes the first entry, and from then
-on the scope holds nothing of that child but what its recorded outcome contains, the description of a
-failure. A join releases none; the record goes with the exit.
+on the scope holds no handle and no result of that child, only what its recorded outcome contains, the
+description of a failure. The fork's pid and state stay in the record until the exit, 9 bytes, as in every
+scope. A join releases no entry; the record goes with the exit.
 
 The room is secured before a fork's acceptance (D.2; `Ledger::secure_forks`): for every fork that is
 unfinished or unanswered. A denial is row 1's `ResourceExhausted`, with nothing accepted. The settlement

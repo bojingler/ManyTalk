@@ -293,6 +293,57 @@ ConformanceNextSettledTest >> testAChildIsAnsweredWhenItsLoanHasReturned [
 			scope join ] ]
 ]
 
+{ #category : #fixtures }
+ConformanceNextSettledTest class >> lend: aRange of: anArray at: anInteger ending: aSymbol [
+	"The body of a child that holds aRange, slot anInteger of anArray, and lends it to a child of its own.
+	It returns, fails with that child unfinished, or ends by the cancellation of its scope."
+	TaskScope run: [ :scope |
+		scope
+			fork: [
+				[ anArray at: anInteger put: anInteger.
+				  aSymbol == #cancelled ifTrue: [ ConformanceStructuredCase spinUntilCancelled ] ]
+					ensure: [ anArray at: anInteger put: anInteger + 100 ] ]
+			under: (BorrowRequest exclusive: aRange).
+		aSymbol == #failed ifTrue: [ Error signal: 'the failing child' ].
+		scope join ].
+	^ anInteger
+]
+
+{ #category : #'tests - ended waits' }
+ConformanceNextSettledTest >> testEachLoanIsBackWhenItsChildIsAnswered [
+	<conforms: 'F-34.3-876'>
+	"Five children with a slot each, which each lends on, end at about the same time. The owner writes to
+	a slot as soon as the child that had it is answered. In every other round the last child fails, which
+	cancels the others; one or two of them end by that alone."
+	| region buffer ranges |
+	region := OwnedRegion create.
+	buffer := region allocateDuring: [ Array new: 5 withAll: 0 ].
+	ranges := (1 to: 5) collect: [ :i | region registerRangeOf: buffer from: i length: 1 ].
+	1 to: 60 do: [ :round |
+		| fails var answered ending |
+		fails := round odd.
+		answered := 0.
+		ending := [ TaskScope run: [ :scope |
+			| children var child |
+			scope keepSettled.
+			children := (1 to: 5) collect: [ :i |
+				| range how |
+				range := ranges at: i.
+				how := (fails and: [ i = 5 ])
+					ifTrue: [ #failed ]
+					ifFalse: [ (fails and: [ (round + i) \\ 3 = 0 ]) ifTrue: [ #cancelled ] ifFalse: [ #returned ] ].
+				scope
+					fork: [ ConformanceNextSettledTest lend: range of: buffer at: i ending: how ]
+					under: (BorrowRequest exclusive: range delegation: #partition) ].
+			[ (child := scope nextSettled) notNil ] whileTrue: [
+				buffer at: (children indexOf: child) put: 0.
+				answered := answered + 1 ].
+			self assert: (buffer allSatisfy: [ :each | each = 0 ]).
+			#returned ] ] on: ScopeFailure do: [ :e | e return: e failures size ].
+		self assert: 5 equals: answered.
+		self assert: (fails ifTrue: [ 1 ] ifFalse: [ #returned ]) equals: ending ]
+]
+
 { #category : #'tests - refusals' }
 ConformanceNextSettledTest >> testATransactionRefusesBothBeforeEffect [
 	<conforms: 'F-34.3-877'>

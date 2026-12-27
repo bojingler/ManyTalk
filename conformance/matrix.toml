@@ -3463,7 +3463,7 @@ text = "in such a scope, a child to which the owner has lent storage: when the o
 source = "spec/foundation_specification.md:15095"
 class = "B"
 stage = 1
-tests = ["Conformance-Structured.ConformanceNextSettledTest>>testAChildIsAnsweredWhenItsLoanHasReturned"]
+tests = ["Conformance-Structured.ConformanceNextSettledTest>>testAChildIsAnsweredWhenItsLoanHasReturned", "Conformance-Structured.ConformanceNextSettledTest>>testEachLoanIsBackWhenItsChildIsAnswered"]
 status = "planned"
 
 [[requirement]]

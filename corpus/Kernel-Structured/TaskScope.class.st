@@ -79,7 +79,13 @@ keepSettled comes before the first fork: I keep the handle and the outcome of ev
 or not my owner holds the handle, until nextSettled has answered it or I have exited. A join releases
 none. So I grow if my owner stops asking. An owner that forks without end asks once for every fork beyond
 the number that it wants unfinished. Without keepSettled I keep nothing, and nextSettled is a
-ScopeStateError.
+ScopeStateError. With or without it, about 9 bytes of my record stay for each fork until I have exited,
+its process and its state, also when nextSettled has answered every child.
+
+A cancellation request that arrives when nextSettled has answered already is delivered at my owner's
+next send (§8.2), and that child has been answered then: nextSettled does not answer it again in a
+cleanup block. Whoever must not lose it keeps the handle before anything else: child := scope
+nextSettled.
 
 The first to settle need not be a successful one. If it failed, value signals NoResult, and the other
 children have been requested to cancel. An owner that wants the first success handles the error inside
