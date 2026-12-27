@@ -879,10 +879,10 @@ lowered, as the others are (`mt_boot::escape_schema_problems`): the resumption k
 `exception_escape_schema::ANSWER_KINDS`, and `#summary` gives declared fields one of
 `SUMMARY_ALTERNATIVES`.
 
-## Note (runtime layout version 16: the ranges of a shared storage, 2026-12-26)
+## Note (runtime layout version 16 and image format 4: the ranges of a shared storage, and what a footprint's descriptor covers; 2026-12-27)
 
-ADR-018's amendment on the ranges of a shared storage (§4.14.1). `RUNTIME_LAYOUT_VERSION` is 16; 15 is
-another branch's. Slots are appended, and none moves:
+ADR-018's amendments on the ranges of a shared storage (§4.14.1) and on what a footprint's descriptor holds
+(§4.11.2). `RUNTIME_LAYOUT_VERSION` is 16; 15 is another branch's. Slots are appended, and none moves:
 
 | Object | New slots |
 |---|---|
@@ -895,8 +895,17 @@ part): `STATE` counts the read-only loans of the whole storage in 29 bits, one f
 `PARTS_LENT`; an orec's fourth state, `0b11`, is `Lent(version)`. A saved storage has nothing lent, so every
 image reads as before. The loader refuses one with a cell that is held or lent.
 
-`PRINCIPAL` of a control and `MANAGER` of a storage may be negative, which names an actor. An image of
-layout 14 is still read, with what it has: a control without room for registrations, marks without the
-number of footprints, descriptors of eight slots, which are invalid. `manytalk verify` refuses it for its
-layout and `manytalk build` rebuilds it. Header, formats, well-known classes, image format (3) and
-bytecode (2) are unchanged. `manytalk version` prints `(image format 3, bytecode 2, runtime layout 16)`.
+`PRINCIPAL` of a control and `MANAGER` of a storage may be negative, which names an actor.
+
+**`mt_heap::FORMAT_VERSION` is 4.** The file's structure is format 3's, but two slots mean something else. An
+image brings its own kernel, and the one of layout 14 answers `FootprintDescriptor >> target` and `parts`
+by reading `TARGET` and `PARTS`. This runtime leaves them `nil` for the footprint of a range and of a subregion, and
+has the object in `COVERED`, which such a kernel does not know. So the image opened without a word, since
+`run`, `test`, `serve` and `mcp` compare the format and not the layout (ADR-023 G.8), and `target` answered `nil` for
+an object that was there. A wrong answer without an error is what the format is for: the loader refuses
+an image of format 3 with the remedy, `manytalk build`, as every format before. A binary that reads format 3
+refuses format 4 by the same field, so an image of this layout does not open under a runtime that would
+leave `COVERED` empty. No code is left that reads what an image of layout 14 has.
+
+Header, format kinds, well-known classes and bytecode (2) are unchanged. `manytalk version` prints
+`(image format 4, bytecode 2, runtime layout 16)`.

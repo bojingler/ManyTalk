@@ -777,8 +777,7 @@ fn descriptor_footprint(
     oop: Oop,
     descriptor_class: ClassIndex,
 ) -> Option<FootprintId> {
-    // A shorter one comes from an image of an earlier layout, whose footprints ended with the
-    // session that saved it: its id may be another footprint's now.
+    // A shorter one is not the runtime's but a program's, by `basicNew`.
     if !oop.is_reference()
         || heap.class_index_of(oop) != Some(descriptor_class)
         || heap.len(oop) < fd::PLACEHOLDER_SLOT_COUNT
@@ -818,9 +817,10 @@ fn release_covered(heap: &SharedHeap, descriptor: Oop) {
     heap.set_slot(descriptor, fd::PLACEHOLDER_COVERED, heap.nil());
 }
 
-/// The same for a descriptor of an opened image. One of an earlier layout has no such slot.
+/// The same for an instance of the class in an opened image. One that a program has made by `basicNew` is
+/// left alone (`Tag::VALUE`): it is shorter and has no such slot.
 pub(crate) fn release_saved(heap: &SharedHeap, descriptor: Oop) {
-    if heap.len(descriptor) >= fd::PLACEHOLDER_SLOT_COUNT {
+    if heap.tag(descriptor) == Tag::VALUE && heap.len(descriptor) >= fd::PLACEHOLDER_SLOT_COUNT {
         release_covered(heap, descriptor);
     }
 }
@@ -1591,12 +1591,6 @@ pub fn footprint_is_valid(
     let receiver = call.receiver(process);
     let valid = match footprint_of(interp, heap, receiver) {
         Some(id) => interp.authority.footprint_is_valid(id),
-        // One that an image of an earlier layout has: its registration ended with that session.
-        None if heap.tag(receiver) == Tag::VALUE
-            && heap.len(receiver) < fd::PLACEHOLDER_SLOT_COUNT =>
-        {
-            false
-        }
         None => return Ok(PrimResult::Fail),
     };
     Ok(PrimResult::Return(interp.boolean(valid)))
@@ -3562,9 +3556,6 @@ pub struct StorageControl {
     pub storage: Oop,
     /// The process or the actor that manages the storage (§4.14.4).
     pub manager: Domain,
-    /// Whether the control has room for a list of registrations: false for one that an image of an
-    /// earlier layout has.
-    pub registers: bool,
 }
 
 impl StorageControl {
@@ -3585,7 +3576,7 @@ impl Interpreter {
             heap,
             control,
             well_known_classes::SHARED_STORAGE_CONTROL,
-        ) || heap.len(control) <= sc::PRINCIPAL
+        ) || heap.len(control) < sc::SLOT_COUNT
             || heap.tag(control) != Tag::RUNTIME
         {
             return None;
@@ -3593,7 +3584,6 @@ impl Interpreter {
         Some(StorageControl {
             storage: rt_slot(heap, control, sc::STORAGE).ok()?,
             manager: Domain::from_manager_payload(rt_int(heap, control, sc::PRINCIPAL).ok()?)?,
-            registers: heap.len(control) >= sc::SLOT_COUNT,
         })
     }
 }
@@ -3766,7 +3756,7 @@ fn register_storage_ranges(
     // The tables count cells in 32 bits, and the last number is the length of a whole storage.
     let size = rt_int(heap, storage, so::SIZE)?.min(i64::from(u32::MAX - 1));
     let inside = |&(first, len): &(i64, i64)| first >= 1 && len >= 0 && first - 1 + len <= size;
-    if !control.registers || !ranges.iter().all(inside) {
+    if !ranges.iter().all(inside) {
         return Ok(Err(PrimResult::Fail));
     }
     let cells: Vec<(u32, u32)> = ranges
@@ -3973,11 +3963,6 @@ pub fn shared_storage_registered_footprints(
 ) -> Out {
     match interp.storage_control(heap, call.receiver(process)) {
         Some(control) if control.managed_by(&process.authority) => {
-            if !control.registers {
-                return Ok(PrimResult::Return(
-                    interp.new_runtime_array(heap, process, 0)?,
-                ));
-            }
             valid_registrations(interp, heap, process, call)
         }
         _ => Ok(PrimResult::Fail),

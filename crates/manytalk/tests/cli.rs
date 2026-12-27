@@ -91,13 +91,14 @@ fn build_inspect_verify_the_corpus() {
     // version 12 (ADR-038 B, slice WS-S1): the symbol table hashed, its tombstones counted;
     // version 14, with image format 3 (ADR-042 B): LiteralArray, the class of array literals, and
     // the three classes of the restart offers (ADR-041 M);
-    // version 16 (§4.14.1): slots for the registered ranges of a shared storage.
+    // version 16, with image format 4 (§4.14.1, §4.11.2): slots for the registered ranges of a shared
+    // storage, and another one for what a footprint's descriptor covers.
     assert!(
         out.contains("well-known classes: 80 of 80 present"),
         "{out}"
     );
     assert!(out.contains("layout version:   16"), "{out}");
-    assert!(out.contains("format version:   3"), "{out}");
+    assert!(out.contains("format version:   4"), "{out}");
     assert!(out.contains("of the ASCII kind (ADR-021 E.4 b)"), "{out}");
     assert!(out.contains("segment 2 (heap)"), "{out}");
     assert!(out.contains("descriptors:      "), "{out}");
@@ -141,41 +142,45 @@ fn build_inspect_verify_the_corpus() {
     assert!(stdout(&verified).contains("ok:"), "{}", stdout(&verified));
 
     // ADR-039 G, D201 (1) (slice WS-S1): an image of another image format is refused by every
-    // command that reads one, the message naming the image and the remedy.
-    let format1 = dir.join("format1.mtimage");
+    // command that reads one, the message naming the image and the remedy: one of format 3, 0.10's,
+    // whose kernel reads the slots of a footprint's descriptor as the runtime filled them then
+    // (ADR-005's note on layout 16), and one of the first format.
+    let other = dir.join("other.mtimage");
     let mut bytes = std::fs::read(&image).unwrap();
     assert_eq!(
         bytes[8..16],
-        3u64.to_le_bytes(),
-        "the image records format 3"
+        4u64.to_le_bytes(),
+        "the image records format 4"
     );
-    bytes[8..16].copy_from_slice(&1u64.to_le_bytes());
-    std::fs::write(&format1, &bytes).unwrap();
-    let format1_text = format1.to_str().unwrap();
-    for args in [
-        &["verify", corpus_text, format1_text][..],
-        &["inspect", format1_text],
-        &["run", "--image", format1_text, "--eval", "3 + 4"],
-        &["test", "--image", format1_text, "--filter", "RuntimeTables"],
-        &["serve", "--image", format1_text, "--port", "0"],
-        &["mcp", "--image", format1_text, "--list-tools"],
-    ] {
-        let refused = manytalk(args);
-        assert!(!refused.status.success(), "{args:?}");
-        let err = stderr(&refused);
-        assert!(
-            err.contains(&format!(
-                "{format1_text}: unsupported image format version 1: this ManyTalk reads format 3; \
-                 rebuild it with `manytalk build` (or `build --project`)"
-            )),
-            "{args:?}: {err}"
-        );
-        assert!(!err.contains("panicked"), "{err}");
+    let other_text = other.to_str().unwrap();
+    for format in [3u64, 1] {
+        bytes[8..16].copy_from_slice(&format.to_le_bytes());
+        std::fs::write(&other, &bytes).unwrap();
+        for args in [
+            &["verify", corpus_text, other_text][..],
+            &["inspect", other_text],
+            &["run", "--image", other_text, "--eval", "3 + 4"],
+            &["test", "--image", other_text, "--filter", "RuntimeTables"],
+            &["serve", "--image", other_text, "--port", "0"],
+            &["mcp", "--image", other_text, "--list-tools"],
+        ] {
+            let refused = manytalk(args);
+            assert!(!refused.status.success(), "{args:?}");
+            let err = stderr(&refused);
+            assert!(
+                err.contains(&format!(
+                    "{other_text}: unsupported image format version {format}: this ManyTalk reads \
+                     format 4; rebuild it with `manytalk build` (or `build --project`)"
+                )),
+                "{args:?}: {err}"
+            );
+            assert!(!err.contains("panicked"), "{err}");
+        }
     }
     // `mcp` as a client starts it, its input held open: the request is answered that the image did
     // not start, and standard error says why.
     let mut server = common::manytalk_command()
-        .args(["mcp", "--image", format1_text])
+        .args(["mcp", "--image", other_text])
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
@@ -194,12 +199,10 @@ fn build_inspect_verify_the_corpus() {
     assert!(!refused.status.success());
     let err = stderr(&refused);
     assert!(
-        err.contains(&format!(
-            "{format1_text}: unsupported image format version 1"
-        )),
+        err.contains(&format!("{other_text}: unsupported image format version 1")),
         "{err}"
     );
-    std::fs::remove_file(&format1).unwrap();
+    std::fs::remove_file(&other).unwrap();
 
     // ADR-023 D.2, G.8 (slice WS-W2.1): an image of another runtime layout than this build's — 11,
     // the same image with the flags' low sixteen bits saying 11 — is refused by `verify` with the
@@ -329,7 +332,7 @@ fn usage_and_unimplemented_commands() {
     assert!(version.status.success());
     assert_eq!(
         stdout(&version),
-        "manytalk 0.9.3 (image format 3, bytecode 2, runtime layout 16)\n"
+        "manytalk 0.9.3 (image format 4, bytecode 2, runtime layout 16)\n"
     );
     let flag = manytalk(&["--version"]);
     assert!(flag.status.success());

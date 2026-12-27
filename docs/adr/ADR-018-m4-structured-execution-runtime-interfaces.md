@@ -5641,13 +5641,13 @@ one, so a storage whose ranges come and go does not grow.
 
 **In an image** no registration lives on (ADR-017 H). The session marks carry the number of footprints
 issued, and the restore issues none below it. They are saved by a session that had an actor or had
-issued a footprint. A descriptor of an earlier layout is known by its size and is invalid.
+issued a footprint. An image of an earlier layout has another format and is refused (ADR-005's note on
+layout 16).
 
 **Tests.** `ConformanceSharedStorageRangesTest` (F-34.3-853), `SharedStorageRangeTest`,
 `ConformanceExhaustionTest >> testAdmissionFailureBeforeARangeIsRegisteredEstablishesNothing`; in
 mt-authority the tests of `tables.rs`, `shared_tables.rs`, `grants.rs` and `boundary.rs`; in mt-interp's `executor.rs`
-`the_footprints_of_a_storage_retire_with_its_manager`, `registrations_end_with_the_image` and
-`what_an_image_of_layout_14_holds_is_read`.
+`the_footprints_of_a_storage_retire_with_its_manager` and `registrations_end_with_the_image`.
 
 ## Amendment: the loans of a part of a shared storage (2026-12-26)
 
@@ -5744,7 +5744,8 @@ object of a range, an Array of the runtime's own with the members of a subregion
 Reflection does not show the slot, and the boundary walk leaves it out, so every kind crosses and comes
 back as the same object. The named slot `TARGET` is nil but for a temporary footprint, which keeps its object
 there and so crosses no boundary, being bound to its lease (§4.23.6). `PARTS` is a union's alone, a read-only
-Array of descriptors. No named slot has moved: the accessors in an image of an earlier layout read theirs.
+Array of descriptors. No named slot has moved, but the accessors in the kernel of an earlier layout read
+`TARGET` and `PARTS` and would answer nil: such an image is refused by its format (ADR-005's note on layout 16).
 
 **Whom it tells.** `target` and `parts` are primitives now (`footprintTarget`, `footprintMembers`):
 

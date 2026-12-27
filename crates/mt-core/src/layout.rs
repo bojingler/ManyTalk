@@ -136,16 +136,15 @@ use crate::Format;
 /// fields of the value class `CapturePlan`.
 ///
 /// 16 since the slots of a shared storage are registered in ranges (Foundation §4.14.1; ADR-005's
-/// note "runtime layout version 16"); 15 is not used on this line of versions. A
-/// [`footprint_descriptor_object`] has a third hidden slot, the storage, which reflection does not
-/// show; a [`shared_storage_control`] has the list of its registrations and their number, and its
-/// `PRINCIPAL`, like the storage's `MANAGER`, may name an actor; [`session_marks`] have the number
-/// of the footprints issued. An image of layout 14 is still read. Its descriptors are invalid, as
-/// they were made to be. A control in it would register nothing, and it names its manager by a pid,
-/// which another process of the new session may have. No image has one: `manytalk build` alone
-/// writes an image, and the storage that goes into it takes no control, since a control crosses no
-/// boundary. No header bit, format kind or well-known class is new; the image format stays 3 and
-/// the bytecode version 2.
+/// note "runtime layout version 16"), with **image format 4**; 15 is not used on this line of versions. A
+/// [`footprint_descriptor_object`] has a third hidden slot, [`footprint_descriptor_object::COVERED`]:
+/// what the footprint covers as long as it is registered, which reflection does not show. Its `TARGET`
+/// is a temporary footprint's alone since then, and its `PARTS` a union's. A [`shared_storage_control`] has
+/// the list of its registrations and their number, and its `PRINCIPAL`, like the storage's `MANAGER`,
+/// may name an actor; [`session_marks`] have the number of the footprints issued. The kernel in an
+/// image of layout 14 reads `TARGET` and `PARTS` itself, and would answer `nil` for an object that is
+/// there. The loader compares the format, so that such an image, whose format is 3, is refused with
+/// the remedy. No header bit, format kind or well-known class is new; the bytecode version stays 2.
 pub const RUNTIME_LAYOUT_VERSION: u16 = 16;
 
 /// Ownership tags (H1 LEAF_SUBDIVISION, ADR-002) of the objects an image contains. `0` is
@@ -1865,8 +1864,6 @@ pub mod session_marks {
     pub const FOOTPRINT_COUNT: usize = 3;
     /// Number of slots.
     pub const SLOT_COUNT: usize = 4;
-    /// The slots of the marks before layout version 16, without [`FOOTPRINT_COUNT`].
-    pub const EARLIER_SLOT_COUNT: usize = 3;
 }
 
 /// The format of the special-objects array and the other plain pointer objects of this module.
@@ -2415,12 +2412,8 @@ mod tests {
             ]
         );
         assert_eq!(
-            [
-                session_marks::FOOTPRINT_COUNT,
-                session_marks::EARLIER_SLOT_COUNT,
-                session_marks::SLOT_COUNT
-            ],
-            [3, 3, 4]
+            [session_marks::FOOTPRINT_COUNT, session_marks::SLOT_COUNT],
+            [3, 4]
         );
         assert_eq!(well_known_classes::COUNT, 80);
     }

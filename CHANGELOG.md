@@ -230,10 +230,11 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
 ### Changed
 
 - **The descriptor of a footprint grants nothing, and crosses every boundary** (§4.11.2, §7.5, §19.12.3;
-  ADR-018's amendment on what a descriptor holds). The descriptors of ranges, subregions and unions can be
-  captured by a child, answered by a future and stored in shared storage; they were a `BoundaryViolation`.
-  A child lends on the union that it was lent as it is. `target` and `parts` answer the owner, the manager,
-  and whoever has a live loan of the footprint. For everybody else they are an `OwnershipError`. **Two kinds of
+  ADR-018's amendment on what a descriptor holds). The descriptors of ranges, subregions and unions can
+  be captured by a child, answered by a future and stored in shared storage; they were a
+  `BoundaryViolation`. A child lends on the union that it was lent as it is. `target` and `parts` answer
+  the owner, the manager, and whoever has a live loan of the footprint. For everybody else they are an
+  `OwnershipError`, but for the `parts` of a union, which are descriptors themselves. **Two kinds of
   programs change:**
 
   - Whoever had the footprint of a whole `SharedStorage` could read the storage by its `target`. Pass a
@@ -271,7 +272,11 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
       on: InvalidFootprint, BorrowConflict      "until now: on: InvalidFootprint"
       do: [ :e | e return: nil ]
   ```
-- **Images are rebuilt: runtime layout 16.** The image format stays 3.
+- **Rebuild your images: image format 4, runtime layout 16** (ADR-005's note on it). Every command refuses an
+  image of 0.10 or older and names the remedy, `manytalk build`, or `manytalk build --project <dir>` for an
+  application's. 0.10 refuses an image of this version by the same number. An image brings its own
+  kernel, and that of 0.10 reads the object of a footprint from a slot that is empty now: `target` would
+  answer nil, without an error, where there is an object.
 - **0.9.3 accepted** (D218) and released; the roadmap moves to 0.10.0.
 - **The exponent of an Integer literal is 10,000 at most** (§1.11). `1e2147483647` names a number of two
   billion digits, and whoever read it, a compiler or `asNumber` on a text from outside, was busy

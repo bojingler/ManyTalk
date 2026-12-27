@@ -265,7 +265,7 @@ impl Interpreter {
         }
         if !table.is_reference()
             || !marks.is_reference()
-            || heap.len(marks) < session_marks::EARLIER_SLOT_COUNT
+            || heap.len(marks) < session_marks::SLOT_COUNT
         {
             return Err(bad("roots 1 and 2"));
         }
@@ -279,14 +279,8 @@ impl Interpreter {
         if !slots.is_reference() {
             return Err(bad("the actor slots"));
         }
-        // An image of an earlier layout has no such mark, and its descriptors are known by their
-        // size.
-        let footprints = if heap.len(marks) < session_marks::SLOT_COUNT {
-            0
-        } else {
-            u32::try_from(int(marks, session_marks::FOOTPRINT_COUNT)?)
-                .map_err(|_| bad("the footprint count"))?
-        };
+        let footprints = u32::try_from(int(marks, session_marks::FOOTPRINT_COUNT)?)
+            .map_err(|_| bad("the footprint count"))?;
         let mut slot_marks = Vec::with_capacity(heap.len(slots));
         for k in 0..heap.len(slots) {
             let mark = rt_slot(heap, slots, k).map_err(|_| bad("an actor slot"))?;

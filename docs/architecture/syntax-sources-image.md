@@ -289,6 +289,10 @@ The image format carries:
 - the heap, the symbol table among its objects: special object 5, `{ SYMBOLS. SIZE. TOMBSTONES }`,
   hashed ([part 4](processes-and-scheduler.md#hand-overs-shared-state-and-code-modification)).
 
+**Image format 4**, with runtime layout 16 (ADR-005's note on it), is format 3 with another use of two
+slots: the object of a range's footprint and the members of a subregion's lie in a slot that the kernel
+of an older image does not read, so that image is refused.
+
 **Image format 3**, with runtime layout 14 (ADR-042 B), is format 2 with other literals: an array
 literal, a capture plan's names and an array literal among a pragma's arguments are completed
 `LiteralArray`s (§1.11), where format 2 has read-only Arrays. The same layout has the slots and the
