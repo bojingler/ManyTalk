@@ -18,6 +18,7 @@ use mt_core::layout::RUNTIME_LAYOUT_VERSION;
 use mt_interp::{Level0Form, PrimitiveRegistry};
 
 use crate::fixpoint::FixpointArgs;
+use crate::paste::{Word, command_line};
 use crate::project::{ProjectArgs, ResolvedProject};
 use crate::run::RunArgs;
 use crate::serve::ServeArgs;
@@ -1997,13 +1998,12 @@ impl Roots {
         }
         for (at, root) in roots.iter().enumerate() {
             // The command as it was given, with the right corpus in this root's place.
-            let line = |corpus: &str| {
-                let mut words = vec![format!("manytalk {command}")];
-                words.extend(roots.iter().map(|root| crate::session::quoted(root)));
-                words[at + 1] = corpus.to_string();
-                words.extend((command == "build").then(|| "-o".to_string()));
-                words.extend(image.map(crate::session::quoted));
-                words.join(" ")
+            let line = |corpus: Word| {
+                let mut words: Vec<Word> = roots.iter().map(|root| Word::Path(root)).collect();
+                words[at] = corpus;
+                words.extend((command == "build").then_some(Word::Option("-o")));
+                words.extend(image.map(Word::Path));
+                command_line(&format!("manytalk {command}"), &words)
             };
             crate::session::check_kernel_layout(root, None, Some(&line)).map_err(fail)?;
         }

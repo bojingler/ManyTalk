@@ -58,6 +58,7 @@ mod journal;
 mod lint;
 mod mcp;
 mod packages;
+mod paste;
 #[cfg(feature = "placement")]
 mod placement;
 mod project;

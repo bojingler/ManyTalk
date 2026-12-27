@@ -65,6 +65,7 @@ use mt_syntax::tonel::{kernel_root_package, read_project, read_runtime_layout};
 use mt_values::Values;
 
 use crate::host::{CliHost, HostSettings, NetPool, ReportSink};
+use crate::paste::{Word, command_line};
 use crate::services::{BigIntegerAdapter, ValuesAdapter};
 
 /// The image `run`, `test` and `serve` use when none is given and the environment names none:
@@ -1477,13 +1478,13 @@ impl From<Run> for Outcome {
 /// build`", which an old image is refused with, may be how its reader came here. `next` is the
 /// corpus that a search which found `root` comes to when `root` is gone, `None` for a folder that
 /// the command line names: only where `next` is this binary's own does moving `root` away help.
-/// `line` makes the command to run instead from the right corpus, in its quotes: the refused
-/// command's own, so that the image it was to write or to compare is the same. `None` stands for a
-/// command with `--project`, which takes `--kernel`.
+/// `line` makes the command to run instead from the right corpus, as [`command_line`] writes it: the
+/// refused command's own, so that the image it was to write or to compare is the same. `None` stands
+/// for a command with `--project`, which takes `--kernel`.
 pub fn check_kernel_layout(
     root: &Path,
     next: Option<PathBuf>,
-    line: Option<&dyn Fn(&str) -> String>,
+    line: Option<&dyn Fn(Word) -> String>,
 ) -> Result<(), String> {
     let Some(package) = kernel_root_package(root) else {
         return Ok(());
@@ -1513,16 +1514,6 @@ fn own_kernel() -> Option<PathBuf> {
     })
 }
 
-/// `path` for a command that can be pasted into a shell: in double quotes, which `sh`, PowerShell and
-/// `cmd` know, and the default image as it is.
-pub fn quoted(path: &Path) -> String {
-    if path == Path::new(DEFAULT_IMAGE) {
-        DEFAULT_IMAGE.to_string()
-    } else {
-        format!("\"{}\"", path.display())
-    }
-}
-
 /// The corpus that came with this binary: the one next to the executable, or its cargo checkout's.
 /// It is also where [`find_corpus`] goes on to when the working directory has none.
 pub fn own_corpus() -> Option<PathBuf> {
@@ -1537,25 +1528,24 @@ fn wrong_kernel_layout(
     layout: Option<u16>,
     own: Option<&Path>,
     moving_helps: bool,
-    line: Option<&dyn Fn(&str) -> String>,
+    line: Option<&dyn Fn(Word) -> String>,
 ) -> String {
     let theirs = match layout {
         Some(layout) => format!("are written for runtime layout {layout}"),
         None => "name no runtime layout, so they are older than layout 16".to_string(),
     };
     let (place, corpus) = match own {
-        Some(own) => ("take this binary's own", quoted(own)),
+        Some(own) => ("take this binary's own", own),
         None => (
             "take the corpus/ that came with this binary, with its path for path/to/corpus",
-            quoted(Path::new("path/to/corpus")),
+            Path::new("path/to/corpus"),
         ),
     };
+    let corpus = Word::Path(corpus);
+    let kernel = command_line("--kernel", &[corpus]);
     let instead = match line {
-        Some(line) => format!(
-            "`{}`, or with `--project` add `--kernel {corpus}`",
-            line(&corpus)
-        ),
-        None => format!("add `--kernel {corpus}`"),
+        Some(line) => format!("{}, or with `--project` add {kernel}", line(corpus)),
+        None => format!("add {kernel}"),
     };
     let root = std::path::absolute(root).unwrap_or_else(|_| root.to_path_buf());
     let root = root.display();
@@ -1621,7 +1611,10 @@ pub fn ensure_image(image: Option<&Path>, command: &str) -> Result<PathBuf, Stri
     check_kernel_layout(
         &corpus,
         executable_dir().map(|dir| dir.join(DEFAULT_CORPUS)),
-        Some(&|corpus| format!("manytalk build {corpus} -o {DEFAULT_IMAGE}")),
+        Some(&|corpus| {
+            let image = Word::Path(Path::new(DEFAULT_IMAGE));
+            command_line("manytalk build", &[corpus, Word::Option("-o"), image])
+        }),
     )?;
     errln!(
         "manytalk {command}: {} does not exist; building it from {}/",
@@ -1736,7 +1729,8 @@ fn rebuild_line(path: &Path, own: Option<&Path>) -> String {
         (project.image_path() == path).then(|| dir.to_path_buf())
     });
     if let Some(dir) = project {
-        return format!("; here: `manytalk build --project {}`", quoted(&dir));
+        let words = [Word::Option("--project"), Word::Path(&dir)];
+        return format!("; here: {}", command_line("manytalk build", &words));
     }
     let (with, corpus) = match own {
         Some(own) => ("", own),
@@ -1745,10 +1739,10 @@ fn rebuild_line(path: &Path, own: Option<&Path>) -> String {
             Path::new("path/to/corpus"),
         ),
     };
+    let words = [Word::Path(corpus), Word::Option("-o"), Word::Path(path)];
     format!(
-        "; for the kernel alone{with}: `manytalk build {} -o {}`",
-        quoted(corpus),
-        quoted(path)
+        "; for the kernel alone{with}: {}",
+        command_line("manytalk build", &words)
     )
 }
 
@@ -2688,27 +2682,36 @@ mod tests {
     fn a_kernel_of_another_layout_is_refused_with_the_way_out() {
         let old = std::env::temp_dir().join("old/corpus");
         let own = Path::new("/opt/many talk/corpus");
-        let line = |corpus: &str| format!("manytalk build {corpus} -o build/kernel.mtimage");
+        let line = |corpus: Word| {
+            let image = Word::Path(Path::new(DEFAULT_IMAGE));
+            command_line("manytalk build", &[corpus, Word::Option("-o"), image])
+        };
+        // A path with a space, in the quotes of this system's shells.
+        let own_word = if cfg!(windows) {
+            "\"/opt/many talk/corpus\""
+        } else {
+            "'/opt/many talk/corpus'"
+        };
         let alone = wrong_kernel_layout(&old, None, None, false, Some(&line));
         let named = wrong_kernel_layout(&old, Some(14), Some(own), false, Some(&line));
         let found = wrong_kernel_layout(&old, Some(14), Some(own), true, Some(&line));
         let project = wrong_kernel_layout(&old, Some(14), Some(own), false, None);
-        assert!(project.contains("add `--kernel \"/opt/many talk/corpus\"`"));
+        assert!(project.contains(&format!("add `--kernel {own_word}`")));
         assert!(!project.contains("manytalk build"), "{project}");
         for part in [
             &*format!("the kernel's sources in {} belong to", old.display()),
             "name no runtime layout, so they are older than layout 16",
             &format!("this binary has runtime layout {RUNTIME_LAYOUT_VERSION}"),
             "take the corpus/ that came with this binary",
-            "`manytalk build \"path/to/corpus\" -o build/kernel.mtimage`",
-            "`--kernel \"path/to/corpus\"`",
+            "`manytalk build path/to/corpus -o build/kernel.mtimage`",
+            "`--kernel path/to/corpus`",
         ] {
             assert!(alone.contains(part), "{part}: {alone}");
         }
         for part in [
             "are written for runtime layout 14",
-            "`manytalk build \"/opt/many talk/corpus\" -o build/kernel.mtimage`",
-            "`--kernel \"/opt/many talk/corpus\"`",
+            &*format!("`manytalk build {own_word} -o build/kernel.mtimage`"),
+            &*format!("`--kernel {own_word}`"),
         ] {
             assert!(named.contains(part), "{part}: {named}");
             assert!(found.contains(part), "{part}: {found}");
@@ -2730,12 +2733,16 @@ mod tests {
         let own = Path::new("/opt/many talk/corpus");
         assert_eq!(
             rebuild_line(Path::new("my images/a.mtimage"), Some(own)),
-            "; for the kernel alone: `manytalk build \"/opt/many talk/corpus\" -o \"my images/a.mtimage\"`"
+            if cfg!(windows) {
+                "; for the kernel alone: `manytalk build \"/opt/many talk/corpus\" -o \"my images/a.mtimage\"`"
+            } else {
+                "; for the kernel alone: `manytalk build '/opt/many talk/corpus' -o 'my images/a.mtimage'`"
+            }
         );
         assert_eq!(
             rebuild_line(Path::new(DEFAULT_IMAGE), None),
             "; for the kernel alone, with the path of the corpus/ that came with this binary for \
-             path/to/corpus: `manytalk build \"path/to/corpus\" -o build/kernel.mtimage`"
+             path/to/corpus: `manytalk build path/to/corpus -o build/kernel.mtimage`"
         );
         let app = std::env::temp_dir().join(format!("manytalk-rebuild-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&app);
@@ -2743,7 +2750,13 @@ mod tests {
         std::fs::write(app.join("project.st"), "Project { #name : 'App' }").unwrap();
         assert_eq!(
             rebuild_line(&app.join("build/App.mtimage"), Some(own)),
-            format!("; here: `manytalk build --project \"{}\"`", app.display())
+            format!(
+                "; here: {}",
+                command_line(
+                    "manytalk build",
+                    &[Word::Option("--project"), Word::Path(&app)]
+                )
+            )
         );
         let other = rebuild_line(&app.join("build/other.mtimage"), Some(own));
         assert!(other.contains("for the kernel alone"), "{other}");

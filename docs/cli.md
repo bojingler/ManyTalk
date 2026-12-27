@@ -89,9 +89,13 @@ command that would build an image itself, also under `--project`, stop with exit
 nothing. The search does not go on to the next place. The message names the folder, both layouts and
 the way out, in commands that can be pasted: the refused `build` or `verify` itself with the
 `corpus/` that came with this binary in the old one's place, `manytalk build` for a command that
-wanted to build its image, and with `--project` the `--kernel` to add. Where the command found the
-folder by its search, and the search would go on to the binary's own, moving the folder away helps
-too, and the message says so. `lint`, `convert` and `inspect` read such sources as before.
+wanted to build its image, and with `--project` the `--kernel` to add. A path stands in them with
+the quotes it needs, for `sh` on macOS and on Windows for both `cmd` and PowerShell. Some paths have
+no form that arrives unchanged: one with a control character, and on Windows one with a `%`, a `$`,
+a backquote or a typographic double quote. For such a path the message names the words of the
+command and says that they are not one to paste. Where the command found the folder by its search,
+and the search would go on to the binary's own, moving the folder away helps too, and the message
+says so. `lint`, `convert` and `inspect` read such sources as before.
 
 #### A checkout's binary
 
@@ -122,8 +126,9 @@ image format, with the remedy: format 4 is read, and 0.10 wrote format 3. Within
 `test`, `serve` and `mcp` refuse an image of another runtime layout or bytecode version in the same
 way, older or newer (`unsupported runtime layout version 15: this ManyTalk has runtime layout 16;
 rebuild it with …`). Their refusal says when `$MANYTALK_IMAGE` named the image, and has the whole
-command that rebuilds it where it lies: `manytalk build --project` for a project's image, and for
-any other the build of the kernel alone. So a server's binary is swapped only with a fresh image
+command that rebuilds it where it lies, with its paths quoted as
+[above](#where-the-image-comes-from): `manytalk build --project` for a project's image, and for any
+other the build of the kernel alone. So a server's binary is swapped only with a fresh image
 (ADR-023 G.8); `verify` reports the mismatch, and `inspect` reads the image and notes it. Under
 `--project` none of this applies: the command builds the project's image afresh and loads it
 ([below](#application-projects)).

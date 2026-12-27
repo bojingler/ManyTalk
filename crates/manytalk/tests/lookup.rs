@@ -388,7 +388,7 @@ fn a_corpus_of_another_runtime_layout_is_built_by_no_command() {
                     mt_core::layout::RUNTIME_LAYOUT_VERSION
                 ),
                 "take the corpus/ that came with this binary",
-                "`--kernel \"path/to/corpus\"`",
+                "`--kernel path/to/corpus`",
             ] {
                 assert!(err.contains(part), "{name}, {args:?}: {part}: {err}");
             }
@@ -406,15 +406,15 @@ fn a_corpus_of_another_runtime_layout_is_built_by_no_command() {
         for (args, line) in [
             (
                 &["build", "corpus", "app/src", "-o", "new.mtimage"][..],
-                "`manytalk build \"path/to/corpus\" \"app/src\" -o \"new.mtimage\"`",
+                "`manytalk build path/to/corpus app/src -o new.mtimage`",
             ),
             (
                 &["verify", "corpus", "any.mtimage"],
-                "`manytalk verify \"path/to/corpus\" \"any.mtimage\"`",
+                "`manytalk verify path/to/corpus any.mtimage`",
             ),
             (
                 &["run", "--eval", "3 + 4"],
-                "`manytalk build \"path/to/corpus\" -o build/kernel.mtimage`",
+                "`manytalk build path/to/corpus -o build/kernel.mtimage`",
             ),
         ] {
             let err = stderr(&run_in(&exe, &cwd, None, args));
@@ -517,13 +517,13 @@ fn the_way_out_of_an_old_corpus_works_as_the_message_has_it() {
         mine.display()
     );
     let err = refused_for(&cwd, Some(&mine), run, &why);
-    paste(&cwd, &quoted(&err, "manytalk build \""));
+    paste(&cwd, &quoted(&err, "manytalk build '"));
     assert_eq!(stdout(&run_in(&exe, &cwd, Some(&mine), run)), "7\n");
     // The same by --image, and by the way over the old corpus/, whose refusal repeats the -o.
     std::fs::write(&mine, &old_image).unwrap();
     let named = &["run", "--image", "mine.mtimage", "--eval", "3 + 4"][..];
     let err = refused_for(&cwd, None, named, "run: mine.mtimage: unsupported runtime");
-    assert!(quoted(&err, "manytalk build \"").ends_with(" -o \"mine.mtimage\""));
+    assert!(quoted(&err, "manytalk build '").ends_with(" -o mine.mtimage"));
     let err = refused(&cwd, &["build", "corpus", "-o", "mine.mtimage"]);
     paste(&cwd, &quoted(&err, "manytalk build "));
     assert_eq!(stdout(&run_in(&exe, &cwd, None, named)), "7\n");
@@ -533,10 +533,10 @@ fn the_way_out_of_an_old_corpus_works_as_the_message_has_it() {
     std::fs::write(&archives, &old_image).unwrap();
     let unsupported = "kernel.mtimage: unsupported runtime layout version 15";
     let err = refused_for(&cwd, None, run, unsupported);
-    let line = quoted(&err, "manytalk build \"");
+    let line = quoted(&err, "manytalk build '");
     assert!(line.ends_with(" -o build/kernel.mtimage"), "{line}");
     let err = refused_for(&cwd, Some(&archives), run, unsupported);
-    assert!(!err.contains("manytalk build \""), "{err}");
+    assert!(!err.contains(" -o "), "{err}");
     std::fs::remove_file(&archives).unwrap();
 
     // A project, with the option added to the command that was refused; then without it.
@@ -572,5 +572,115 @@ fn the_way_out_of_an_old_corpus_works_as_the_message_has_it() {
         let output = run_in(&exe, &cwd, None, args);
         assert_eq!(stdout(&output), "7\n", "{args:?}: {}", stderr(&output));
     }
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+/// The commands in a refusal name the paths that are meant: `sh` gets them as they are printed and
+/// finds a stand-in for `manytalk`, which answers its arguments, and these are compared byte for byte.
+#[cfg(unix)]
+#[test]
+fn the_paths_in_a_refusals_commands_arrive_as_they_are() {
+    use std::os::unix::ffi::OsStrExt;
+    use std::os::unix::fs::PermissionsExt;
+    let layout = corpus_dir().join("Kernel-Objects/runtime-layout.st");
+    if !layout.is_file() {
+        println!("skipped: no corpus directory");
+        return;
+    }
+    let root = scratch("arguments");
+    let kernel = |dir: &Path| {
+        let package = dir.join("corpus/Kernel-Objects");
+        std::fs::create_dir_all(&package).unwrap();
+        std::fs::write(
+            package.join("package.st"),
+            "Package { #name : #'Kernel-Objects' }\n",
+        )
+        .unwrap();
+        std::fs::write(package.join("Object.class.st"), "").unwrap();
+        package
+    };
+    // This binary's own corpus, as far as the refusal reads it, and an old one in the working
+    // directory beside a project.
+    let bundle = root.join(r#"it's $5 "a\b" `c` -d"#);
+    let exe = install_binary(&bundle);
+    std::fs::copy(&layout, kernel(&bundle).join("runtime-layout.st")).unwrap();
+    let own = bundle.canonicalize().unwrap().join("corpus");
+    let cwd = root.join("work");
+    kernel(&cwd);
+    std::fs::create_dir_all(cwd.join("app/src")).unwrap();
+    std::fs::write(cwd.join("app/project.st"), "Project { #name : 'App' }\n").unwrap();
+    let bin = root.join("bin");
+    std::fs::create_dir_all(&bin).unwrap();
+    let stand_in = bin.join("manytalk");
+    std::fs::write(&stand_in, "#!/bin/sh\nprintf '%s\\0' \"$@\"\n").unwrap();
+    std::fs::set_permissions(&stand_in, std::fs::Permissions::from_mode(0o755)).unwrap();
+
+    let refusal = |args: &[&str]| {
+        let output = run_in(&exe, &cwd, None, args);
+        let err = stderr(&output);
+        assert_eq!(output.status.code(), Some(1), "{args:?}: {err}");
+        err
+    };
+    // The text of `err` after `before` and up to the last `after`.
+    let between = |err: &str, before: &str, after: &str| {
+        let start = err
+            .find(before)
+            .unwrap_or_else(|| panic!("{before}: {err}"))
+            + before.len();
+        let end = err.rfind(after).unwrap_or_else(|| panic!("{after}: {err}"));
+        err[start..end].to_string()
+    };
+    let arrives = |line: &str, arguments: &[&[u8]]| {
+        let output = common::command_at("/bin/sh")
+            .args(["-c", line])
+            .current_dir(&cwd)
+            .env("PATH", format!("{}:/usr/bin:/bin", bin.display()))
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{line}: {}", stderr(&output));
+        let mut expected = arguments.join(&0);
+        expected.push(0);
+        assert_eq!(
+            output.stdout.escape_ascii().to_string(),
+            expected.escape_ascii().to_string(),
+            "{line}"
+        );
+    };
+    let own = own.as_os_str().as_bytes();
+    for name in [
+        "plain.mtimage",
+        "my image",
+        "price $5/a.mtimage",
+        "back`quote`",
+        "say \"x\"",
+        "it's",
+        r"back\slash",
+        r"at the end\",
+        "-leading",
+        "~",
+        "a;b&c|d>e",
+        "*?[a-z]",
+    ] {
+        let err = refusal(&["build", "corpus", "-o", name]);
+        let line = between(&err, "own: `", "`, or with `--project`");
+        // A path that begins like an option is named from the working directory.
+        let named = if name.starts_with('-') {
+            format!("./{name}")
+        } else {
+            name.to_string()
+        };
+        arrives(&line, &[b"build", own, b"-o", named.as_bytes()]);
+    }
+    let err = refusal(&["build", "--project", "app"]);
+    let kernel = between(&err, "own: add `", "`; or move ");
+    let line = format!("manytalk build --project app {kernel}");
+    arrives(&line, &[b"build", b"--project", b"app", b"--kernel", own]);
+
+    // No command where a path has a character that the terminal takes for itself.
+    let err = refusal(&["build", "corpus", "-o", "a\tb"]);
+    assert!(
+        err.contains("own: manytalk build with ") && err.contains("not a command to paste"),
+        "{err}"
+    );
     let _ = std::fs::remove_dir_all(&root);
 }
