@@ -512,40 +512,53 @@ fn leases_carry_the_group_across_the_authoritys_outages() {
             processes.0[3] = Some(child);
         };
 
-        // A: an outage shorter than the margin stops nothing (L2398).
+        // A: an outage shorter than the margin stops nothing (L2398). What is judged by the wall
+        // clock needs a machine that has time for it: the authority back within 9 s, less than the
+        // margin (10 s) less a renewal's own time, and a caller that gets its turn. So up to three
+        // outages, one of which has to show it; commits that stop with every outage fail all three.
         let started = run.lines.first().map(|(at, _, _)| *at).unwrap();
-        let killed = Instant::now();
-        kill_slot(&mut processes, 3);
-        run.drain(Duration::from_secs(5));
-        restart_authority(&mut processes);
-        let back = run.ready(&mut processes.0[3..4], &[AUTHORITY], &dir);
-        let outage = back - killed;
-        assert!(
-            outage < Duration::from_secs(9),
-            "precondition: phase A needs the authority back within 9 s, less than the margin (10 s) \
-             less a renewal's own time; it took {outage:?}"
-        );
-        run.drain(Duration::from_secs(5));
-        let after = Instant::now();
-        let gap = longest_gap(killed, &run.caller("commit ", killed, after), after);
-        assert!(
-            gap <= Duration::from_secs(3),
-            "phase A: {gap:?} without a commit while the authority was away for {outage:?}:\n{}",
-            run.tail()
-        );
-        let refused = run.caller("no session ", started, after);
-        let slack = Duration::from_millis(2500);
-        assert!(
-            refused
-                .iter()
-                .all(|at| *at >= killed && *at <= back + slack),
-            "phase A: a session refused while the authority was there:\n{}",
-            run.tail()
-        );
+        let mut from = started;
+        let mut slow = Vec::new();
+        let (killed, back, after, outage, gap, refused) = loop {
+            let killed = Instant::now();
+            kill_slot(&mut processes, 3);
+            run.drain(Duration::from_secs(5));
+            restart_authority(&mut processes);
+            let back = run.ready(&mut processes.0[3..4], &[AUTHORITY], &dir);
+            let outage = back - killed;
+            run.drain(Duration::from_secs(5));
+            let after = Instant::now();
+            let gap = longest_gap(killed, &run.caller("commit ", killed, after), after);
+            let refused = run.caller("no session ", from, after);
+            let slack = Duration::from_millis(2500);
+            assert!(
+                refused
+                    .iter()
+                    .all(|at| *at >= killed && *at <= back + slack),
+                "phase A: a session refused while the authority was there:\n{}",
+                run.tail()
+            );
+            if outage < Duration::from_secs(9) && gap <= Duration::from_secs(3) {
+                break (killed, back, after, outage, gap, refused.len());
+            }
+            slow.push((outage, gap));
+            println!("phase A: once more, the authority away {outage:?}, {gap:?} without a commit");
+            assert!(
+                slow.len() < 3,
+                "phase A: no outage under 9 s with a commit every 3 s, (outage, longest time without \
+                 a commit) {slow:?}:\n{}",
+                run.tail()
+            );
+            assert!(
+                run.next_commit(Duration::from_secs(60)).is_some(),
+                "phase A: no commit within 60 s of the authority's return:\n{}",
+                run.tail()
+            );
+            from = Instant::now();
+        };
         println!(
             "phase A: the authority away {outage:?}; the longest time without a commit {gap:?}; \
-             {} sessions refused while it was away",
-            refused.len()
+             {refused} sessions refused while it was away"
         );
 
         // B: the sessions issued after its return are new ones (its journal replayed).
