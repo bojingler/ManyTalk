@@ -638,7 +638,8 @@ of the weak shape.
   refuses it all the same ("layout version:   image 9, this build 10", "mismatch: runtime layout
   version", exit 1) and `manytalk build` rebuilds it, as at every layout change. `run`, `test` and
   `serve` load an image without comparing the layout, so a server's binary is swapped only with a
-  fresh image (ADR-023 G.8).
+  fresh image (ADR-023 G.8). *Amended on 2026-12-27:* they compare it since layout 16, and refuse
+  such an image.
 - **The load** relocates through the collector's copy, which takes a policy of its own since this
   slice (D.6, `mt_heap::LoadPolicy`): every weak object strong but the runtime's tables (tag 0) —
   the save collected first under the session's policy, and no attempt or lend exists yet —, so a
@@ -901,11 +902,20 @@ image reads as before. The loader refuses one with a cell that is held or lent.
 image brings its own kernel, and the one of layout 14 answers `FootprintDescriptor >> target` and `parts`
 by reading `TARGET` and `PARTS`. This runtime leaves them `nil` for the footprint of a range and of a subregion, and
 has the object in `COVERED`, which such a kernel does not know. So the image opened without a word, since
-`run`, `test`, `serve` and `mcp` compare the format and not the layout (ADR-023 G.8), and `target` answered `nil` for
+`run`, `test`, `serve` and `mcp` compared the format and not the layout, and `target` answered `nil` for
 an object that was there. A wrong answer without an error is what the format is for: the loader refuses
 an image of format 3 with the remedy, `manytalk build`, as every format before. A binary that reads format 3
 refuses format 4 by the same field, so an image of this layout does not open under a runtime that would
 leave `COVERED` empty. No code is left that reads what an image of layout 14 has.
+
+**An image of another layout does not run** (ADR-023 G.8 as amended). Format 4 alone does not tell
+layout 16 from layout 15, which an image of another branch has with the same format, and that kernel
+reads `TARGET` too. So `mt_boot::open_image_bytes_with`, where every session of `manytalk` opens its
+image, compares the layout as well and refuses an older and a newer one with the remedy:
+"unsupported runtime layout version 15: this ManyTalk has runtime layout 16; rebuild it with
+`manytalk build` (or `build --project`)". From here on a changed layout keeps an image from being
+misread even where nobody thought of moving the format. `inspect` reads the image and notes the
+difference.
 
 **The kernel's sources name their layout too**, in `corpus/Kernel-Objects/runtime-layout.st`:
 `RuntimeLayout { #version : 16 }`. The format protects images, and an image is built from sources

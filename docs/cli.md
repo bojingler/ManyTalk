@@ -118,10 +118,11 @@ binary there takes the `kernel.mtimage` beside it and writes nothing.
 
 `inspect` and `verify` take their image as an argument. Every command refuses an image of another
 image format, with the remedy: format 4 is read, and 0.10 wrote format 3. Within a format, `run`,
-`test`, `serve` and `mcp` load an image without comparing its runtime layout, so an image an older
-layout's binary built is rebuilt with `manytalk build`, and a server's binary is swapped only with a fresh
-image (ADR-023 G.8); `verify` reports the mismatch. Under `--project` none of this applies: the command builds the
-project's image afresh and loads it ([below](#application-projects)).
+`test`, `serve` and `mcp` refuse an image of another runtime layout in the same way, older or newer
+(`unsupported runtime layout version 15: this ManyTalk has runtime layout 16; rebuild it with …`),
+so a server's binary is swapped only with a fresh image (ADR-023 G.8); `verify` reports the
+mismatch, and `inspect` reads the image and notes it. Under `--project` none of this applies: the
+command builds the project's image afresh and loads it ([below](#application-projects)).
 
 ### Application projects
 

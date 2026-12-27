@@ -1622,24 +1622,29 @@ pub fn ensure_image(image: Option<&Path>, command: &str) -> Result<PathBuf, Stri
     Ok(path)
 }
 
-/// Whether the working directory's default image at `path` is of the image format this binary
-/// reads (ADR-039 G; slice WS-S1): an older one is refused by every loader (the administrator's
-/// decision D201 (1)), and here with the reason it was chosen — it takes precedence over the image
-/// next to the executable, so that a release unpacked into an old checkout meets the checkout's.
-/// It is never rebuilt behind the user's back. Any other fault of the file is the load's to
-/// report.
+/// Whether the working directory's default image at `path` is of the image format and the runtime
+/// layout this binary reads (ADR-039 G, slice WS-S1; ADR-023 G.8): another one is refused by every
+/// loader (the administrator's decision D201 (1)), and here with the reason it was chosen — it
+/// takes precedence over the image next to the executable, so that a release unpacked into an old
+/// checkout meets the checkout's. It is never rebuilt behind the user's back. Any other fault of the
+/// file is the load's to report.
 fn default_image_readable(path: &Path) -> Result<(), String> {
     use std::io::Read;
     let mut head = Vec::new();
-    let read = std::fs::File::open(path).and_then(|file| file.take(16).read_to_end(&mut head));
-    if read.is_err() || head.len() < 16 || head[..8] != mt_heap::MAGIC {
+    // The header up to its flags (`mt_boot::read_header`).
+    let read = std::fs::File::open(path).and_then(|file| file.take(72).read_to_end(&mut head));
+    if read.is_err() || head.len() < 72 || head[..8] != mt_heap::MAGIC {
         return Ok(());
     }
-    let version = u64::from_le_bytes(head[8..].try_into().expect("eight bytes"));
-    if version == mt_heap::FORMAT_VERSION {
+    let word = |at: usize| u64::from_le_bytes(head[at..at + 8].try_into().expect("eight bytes"));
+    let layout = image_flags::layout_version(word(64));
+    let error = if word(8) != mt_heap::FORMAT_VERSION {
+        InspectError::Image(mt_heap::ImageError::UnsupportedVersion(word(8)))
+    } else if layout != RUNTIME_LAYOUT_VERSION {
+        InspectError::RuntimeLayout(layout)
+    } else {
         return Ok(());
-    }
-    let error = mt_heap::ImageError::UnsupportedVersion(version);
+    };
     let bundled = executable_dir()
         .map(|dir| dir.join(BUNDLED_IMAGE))
         .filter(|bundled| bundled.is_file())

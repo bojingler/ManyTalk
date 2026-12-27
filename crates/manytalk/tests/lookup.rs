@@ -141,36 +141,45 @@ fn the_image_is_found_by_flag_then_environment_then_working_directory_then_next_
         stderr(&output)
     );
 
-    //    A stale image there — of image format 3, an older checkout's — is refused with the
-    //    remedy, the message naming it and the executable's image it was taken over; nothing is
-    //    rebuilt (ADR-039 G; slice WS-S1).
+    //    A stale image there — of image format 3, an older checkout's, or of this format with
+    //    runtime layout 15, another branch's — is refused with the remedy, the message naming it
+    //    and the executable's image it was taken over; nothing is rebuilt (ADR-039 G, slice WS-S1;
+    //    ADR-023 G.8).
     let stale = root.join("stale");
     std::fs::create_dir_all(stale.join("build")).unwrap();
-    let mut bytes = std::fs::read(&image).unwrap();
-    bytes[8..16].copy_from_slice(&3u64.to_le_bytes());
-    std::fs::write(stale.join("build/kernel.mtimage"), &bytes).unwrap();
-    for args in [
-        &["run", "--eval", "3 + 4"][..],
-        &["test", "--filter", "Example07ValueVersions"],
-        &["serve", "--port", "0"],
+    let fresh = std::fs::read(&image).unwrap();
+    // The format's word, and the low sixteen bits of the flags.
+    for (at, number, says) in [
+        (8, 3, "unsupported image format version 3"),
+        (64, 15, "unsupported runtime layout version 15"),
     ] {
-        let output = run_in(&exe, &stale, None, args);
-        assert_eq!(output.status.code(), Some(1), "{args:?}");
-        let err = stderr(&output);
-        for part in [
-            "build/kernel.mtimage: unsupported image format version 3",
-            "rebuild it with `manytalk build` (or `build --project`)",
-            "the working directory's image takes precedence over ",
-            "kernel.mtimage: rebuild or remove it",
+        let mut bytes = fresh.clone();
+        bytes[at..at + 2].copy_from_slice(&u16::to_le_bytes(number));
+        std::fs::write(stale.join("build/kernel.mtimage"), &bytes).unwrap();
+        for args in [
+            &["run", "--eval", "3 + 4"][..],
+            &["test", "--filter", "Example07ValueVersions"],
+            &["serve", "--port", "0"],
+            &["mcp", "--list-tools"],
         ] {
-            assert!(err.contains(part), "{args:?}: {part}: {err}");
+            let output = run_in(&exe, &stale, None, args);
+            assert_eq!(output.status.code(), Some(1), "{args:?}");
+            let err = stderr(&output);
+            for part in [
+                &*format!("build/kernel.mtimage: {says}"),
+                "rebuild it with `manytalk build` (or `build --project`)",
+                "the working directory's image takes precedence over ",
+                "kernel.mtimage: rebuild or remove it",
+            ] {
+                assert!(err.contains(part), "{args:?}: {part}: {err}");
+            }
         }
+        assert_eq!(
+            std::fs::read(stale.join("build/kernel.mtimage")).unwrap(),
+            bytes,
+            "never rebuilt behind the user's back"
+        );
     }
-    assert_eq!(
-        std::fs::read(stale.join("build/kernel.mtimage")).unwrap(),
-        bytes,
-        "never rebuilt behind the user's back"
-    );
 
     // 2. `$MANYTALK_IMAGE` comes before the working directory: a binary alone in its directory,
     //    the working directory's `build/kernel.mtimage` garbage, the variable naming the real

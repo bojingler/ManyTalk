@@ -13,8 +13,8 @@ use mt_bytecode::{
     SourceSpan, summary,
 };
 use mt_core::layout::{
-    actor_table_entry, class_object, global_binding, globals_table, method_dictionary,
-    special_objects, well_known_classes,
+    RUNTIME_LAYOUT_VERSION, actor_table_entry, class_object, global_binding, globals_table,
+    method_dictionary, special_objects, well_known_classes,
 };
 use mt_core::{ClassIndex, Format, Oop, Tag};
 use mt_heap::method_dictionary::{MethodDictionary, lookup};
@@ -91,6 +91,9 @@ impl ImageHeader {
 pub enum InspectError {
     /// The heap refused the image.
     Image(ImageError),
+    /// The image is of this runtime layout version and not of this build's, and was to run
+    /// (ADR-023 G.8 as amended; [`inspect_image`] reads it).
+    RuntimeLayout(u16),
     /// The heap loaded but does not follow the boot layouts; the text names the first
     /// expectation that failed.
     Layout(String),
@@ -109,6 +112,11 @@ impl fmt::Display for InspectError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             InspectError::Image(e) => write!(f, "{e}"),
+            InspectError::RuntimeLayout(version) => write!(
+                f,
+                "unsupported runtime layout version {version}: this ManyTalk has runtime layout \
+                 {RUNTIME_LAYOUT_VERSION}; rebuild it with `manytalk build` (or `build --project`)"
+            ),
             InspectError::Layout(what) => write!(f, "unexpected image layout: {what}"),
             InspectError::State(e) => write!(f, "value-domain state: {e}"),
             InspectError::Io { path, message } => {
@@ -891,9 +899,22 @@ impl OpenedImage {
     }
 }
 
-/// Loads an image from bytes at `base` and restores its values state.
-pub fn open_image_bytes(bytes: &[u8], base: u64) -> Result<OpenedImage, InspectError> {
+/// [`read_header`] of an image that is to run. One of another runtime layout is refused, as one of
+/// another format is (ADR-023 G.8 as amended; ADR-005's note on runtime layout 16): its kernel reads
+/// slots that the runtime of this build fills in another way, and would answer wrongly without an
+/// error.
+fn runnable_header(bytes: &[u8]) -> Result<ImageHeader, InspectError> {
     let header = read_header(bytes)?;
+    match header.layout_version() {
+        RUNTIME_LAYOUT_VERSION => Ok(header),
+        other => Err(InspectError::RuntimeLayout(other)),
+    }
+}
+
+/// Loads an image from bytes at `base` and restores its values state. An image of another runtime
+/// layout is refused.
+pub fn open_image_bytes(bytes: &[u8], base: u64) -> Result<OpenedImage, InspectError> {
+    let header = runnable_header(bytes)?;
     let LoadedImage { heap, roots, meta } = Heap::load(bytes, base)?;
     let values = restore_values(&heap, &roots)?;
     Ok(OpenedImage {
@@ -917,12 +938,13 @@ pub fn open_image(path: &Path) -> Result<OpenedImage, InspectError> {
 /// Loads an image from bytes into a heap made as `config` says — its base, reservation and heap
 /// limit (ADR-031 J.2) and on Windows its semispaces' kind (`HeapConfig::zeroed_semispaces`;
 /// ADR-027 B.2, the owner's decision D62), `Heap::load_configured` — and restores its values
-/// state, as [`open_image_bytes`] does at a base.
+/// state, as [`open_image_bytes`] does at a base. Every session of `manytalk` opens its image here,
+/// so that `run`, `test`, `serve` and `mcp` refuse another runtime layout in one place.
 pub fn open_image_bytes_with(
     bytes: &[u8],
     config: HeapConfig,
 ) -> Result<OpenedImage, InspectError> {
-    let header = read_header(bytes)?;
+    let header = runnable_header(bytes)?;
     let LoadedImage { heap, roots, meta } = Heap::load_configured(bytes, config)?;
     let values = restore_values(&heap, &roots)?;
     Ok(OpenedImage {
@@ -1366,6 +1388,16 @@ mod tests {
             "unknown"
         );
         assert_eq!(header.layout_version(), 0);
+        // Read, and not opened to run.
+        let refused = open_image_bytes(&bytes, INSPECT_BASE).err();
+        assert_eq!(refused, Some(InspectError::RuntimeLayout(0)));
+        assert_eq!(
+            refused.unwrap().to_string(),
+            format!(
+                "unsupported runtime layout version 0: this ManyTalk has runtime layout \
+                 {RUNTIME_LAYOUT_VERSION}; rebuild it with `manytalk build` (or `build --project`)"
+            )
+        );
         assert!(!header.has_sources());
         assert_eq!(header.corpus_hash_hex(), "0".repeat(64));
         assert_eq!(

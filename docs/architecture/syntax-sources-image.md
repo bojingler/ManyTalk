@@ -291,9 +291,11 @@ The image format carries:
 
 **Image format 4**, with runtime layout 16 (ADR-005's note on it), is format 3 with another use of
 two slots: the object of a range's footprint and the members of a subregion's lie in a slot that the
-kernel of an older image does not read, so that image is refused. The kernel's sources name their
-runtime layout too, in `corpus/Kernel-Objects/runtime-layout.st`, and a binary of another layout
-does not build them (`session::check_kernel_layout`): they would compile, and read the wrong slots.
+kernel of an older image does not read, so that image is refused. So is an image of this format with
+another runtime layout, by every command that would run it (`mt_boot::open_image_bytes_with`). The
+kernel's sources name their runtime layout too, in `corpus/Kernel-Objects/runtime-layout.st`, and a
+binary of another layout does not build them (`session::check_kernel_layout`): they would compile,
+and read the wrong slots.
 
 **Image format 3**, with runtime layout 14 (ADR-042 B), is format 2 with other literals: an array
 literal, a capture plan's names and an array literal among a pragma's arguments are completed

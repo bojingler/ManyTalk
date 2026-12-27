@@ -276,7 +276,9 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
   image of 0.10 or older and names the remedy, `manytalk build`, or `manytalk build --project <dir>` for an
   application's. 0.10 refuses an image of this version by the same number. An image brings its own
   kernel, and that of 0.10 reads the object of a footprint from a slot that is empty now: `target` would
-  answer nil, without an error, where there is an object.
+  answer nil, without an error, where there is an object. `run`, `test`, `serve` and `mcp` also
+  refuse an image of this format that has another runtime layout; until now they opened it without
+  comparing.
 
   Build from the `corpus/` that came with this version. If one of 0.10 or older lies in the working
   directory, where the commands look first, they refuse it now, also under `--project`, and name the

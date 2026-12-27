@@ -204,34 +204,60 @@ fn build_inspect_verify_the_corpus() {
     );
     std::fs::remove_file(&other).unwrap();
 
-    // ADR-023 D.2, G.8 (slice WS-W2.1): an image of another runtime layout than this build's — 11,
-    // the same image with the flags' low sixteen bits saying 11 — is refused by `verify` with the
-    // mismatch, which names both versions, while `inspect` still reads it and notes the version
-    // this build expects.
-    let old = dir.join("layout11.mtimage");
+    // ADR-023 D.2, G.8 (slice WS-W2.1, and as amended): an image of another runtime layout than
+    // this build's — an older one, 15, and a newer one, 17: the same image with the flags' low
+    // sixteen bits saying so — is refused by every command that would run it, with the remedy, as
+    // one of another format is; by `verify` with the mismatch, which names both versions; and
+    // `inspect` still reads it and notes the version this build expects.
+    let old = dir.join("layout.mtimage");
+    let old_text = old.to_str().unwrap();
     let mut bytes = std::fs::read(&image).unwrap();
     let flags_at = 8 + 8 + 8 + 8 + 32;
     let flags = u64::from_le_bytes(bytes[flags_at..flags_at + 8].try_into().unwrap());
     assert_eq!(flags & 0xFFFF, 16, "the image records runtime layout 16");
-    bytes[flags_at..flags_at + 8].copy_from_slice(&((flags & !0xFFFF) | 11).to_le_bytes());
-    std::fs::write(&old, &bytes).unwrap();
-    let verified = manytalk(&["verify", corpus_text, old.to_str().unwrap()]);
-    assert_eq!(verified.status.code(), Some(1));
-    let out = stdout(&verified);
-    assert!(
-        out.contains("layout version:   image 11, this build 16"),
-        "{out}"
-    );
-    assert!(out.contains("mismatch: runtime layout version"), "{out}");
-    assert!(out.contains("verify failed"), "{out}");
-    let inspected = manytalk(&["inspect", old.to_str().unwrap()]);
-    assert!(inspected.status.success(), "{}", stderr(&inspected));
-    let out = stdout(&inspected);
-    assert!(out.contains("layout version:   11"), "{out}");
-    assert!(
-        out.contains("note: this build expects bytecode version 2 and layout version 16"),
-        "{out}"
-    );
+    for layout in [15u64, 17] {
+        let other = (flags & !0xFFFF) | layout;
+        bytes[flags_at..flags_at + 8].copy_from_slice(&other.to_le_bytes());
+        std::fs::write(&old, &bytes).unwrap();
+        for args in [
+            &["run", "--image", old_text, "--eval", "3 + 4"][..],
+            &["test", "--image", old_text, "--filter", "RuntimeTables"],
+            &["serve", "--image", old_text, "--port", "0"],
+            &["mcp", "--image", old_text, "--list-tools"],
+        ] {
+            let refused = manytalk(args);
+            let err = stderr(&refused);
+            assert!(!refused.status.success(), "{layout}, {args:?}: {err}");
+            assert!(
+                err.contains(&format!(
+                    "{old_text}: unsupported runtime layout version {layout}: this ManyTalk has \
+                     runtime layout 16; rebuild it with `manytalk build` (or `build --project`)"
+                )),
+                "{layout}, {args:?}: {err}"
+            );
+            assert!(!err.contains("panicked"), "{err}");
+        }
+        let verified = manytalk(&["verify", corpus_text, old_text]);
+        assert_eq!(verified.status.code(), Some(1));
+        let out = stdout(&verified);
+        assert!(
+            out.contains(&format!("layout version:   image {layout}, this build 16")),
+            "{out}"
+        );
+        assert!(out.contains("mismatch: runtime layout version"), "{out}");
+        assert!(out.contains("verify failed"), "{out}");
+        let inspected = manytalk(&["inspect", old_text]);
+        assert!(inspected.status.success(), "{}", stderr(&inspected));
+        let out = stdout(&inspected);
+        assert!(
+            out.contains(&format!("layout version:   {layout}")),
+            "{out}"
+        );
+        assert!(
+            out.contains("note: this build expects bytecode version 2 and layout version 16"),
+            "{out}"
+        );
+    }
     std::fs::remove_file(&old).unwrap();
 
     // Without sources the image is smaller and says so.
