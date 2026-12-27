@@ -170,14 +170,16 @@ reference_fi_filters=(
     --filter 'ActorTest>>testEnvelopesAreAllOrNone'
 )
 # The fault-injection build's soak: the rows' injection tests and every runtime suite that injects
-# (stage 5's selection, with M6's NestedTransactionTest, whose reservation legs inject, and
-# ChildFailureExportTest, whose reservation leg injects), and TransactionalCollectionTest, which
+# (stage 5's selection, with M6's NestedTransactionTest, whose reservation legs inject,
+# ChildFailureExportTest, whose reservation leg injects, and ProjectionAtFurtherBoundariesTest,
+# whose report meets a shortage at a second boundary), and TransactionalCollectionTest, which
 # R.6 adds although it injects nothing: its members run with the build's governor hooks.
 fi_soak_filters=(
     --filter Conformance-Exhaustion --filter ExportProjectionTest --filter ActorTest
     --filter Example29 --filter TransactionFailureTest --filter TaskScopeTest
     --filter ParallelCollectionTest --filter StructuredPlanTest --filter NestedTransactionTest
     --filter ChildFailureExportTest --filter TransactionalCollectionTest
+    --filter ProjectionAtFurtherBoundariesTest
 )
 # The interleaving rows of stages 5 and 6 over reference seeds 1..300: their packages and the
 # examples whose rows are interleavings (E-33.6-24 and E-33.6-25, M6b).

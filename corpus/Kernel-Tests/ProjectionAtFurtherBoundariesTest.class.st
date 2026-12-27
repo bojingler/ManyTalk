@@ -265,10 +265,22 @@ ProjectionAtFurtherBoundariesTest >> testWhatAProgramHasPutIntoADescriptionStays
 		self assert: #(#Own #name 5) asArray equals: { made className. made fieldNames. made fieldValues } ]
 ]
 
+{ #category : #fixtures }
+ProjectionAtFurtherBoundariesTest class >> hasRoomForAPayloadAtItsLimit [
+	"Whether the heap may grow to 128 MiB. A payload may have sixteen megabytes, and a test at that limit holds the
+	originals, the copies of a boundary and those of the next one. Under a ceiling of 48 MiB, at which
+	scripts/check.sh runs the whole suite (ADR-032 E.11.8), there is no room for it."
+	| heap |
+	heap := RuntimeDiagnostics heap.
+	"The ceiling in words, or the fixed heap."
+	^ ((heap at: 1) ifNil: [ heap at: 2 ]) * 8 >= (128 * 1024 * 1024)
+]
+
 { #category : #tests }
 ProjectionAtFurtherBoundariesTest >> testAPayloadAtItsLimitIsNotCutAgain [
 	"The 65,536 nodes and the sixteen megabytes of the whole payload count a description that is made again as they
 	counted the first. A collection near the end and the third block have been cut."
+	ProjectionAtFurtherBoundariesTest hasRoomForAPayloadAtItsLimit ifFalse: [ ^ self skip: 'needs a heap of 128 MiB' ].
 	{ [ ((1 to: 80) collect: [ :each | (1 to: 1024) asOrderedCollection ]) asOrderedCollection ].
 		[ { ByteBuffer new: 6000000. ByteBuffer new: 6000001. ByteBuffer new: 6000002. 7 } ] } do: [ :make | | sizes first |
 			sizes := [ :boundaries | | report |
@@ -288,6 +300,7 @@ ProjectionAtFurtherBoundariesTest >> testTheReportsOfTwoInvocationsShareOnePaylo
 	"§19.8, §1.4: the descriptions made again are one payload of sixteen megabytes. Equal contents in two of them count once;
 	of two that differ and do not fit together the second is cut, marked, and still names its class."
 	| leave |
+	ProjectionAtFurtherBoundariesTest hasRoomForAPayloadAtItsLimit ifFalse: [ ^ self skip: 'needs a heap of 128 MiB' ].
 	leave := [ :sizes |
 		[ Transaction atomic: [
 			(ChildFailureExportTest
