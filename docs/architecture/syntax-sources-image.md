@@ -49,6 +49,8 @@ walks a stack for them (ADR-004's amendment on nesting):
   thread with a stack of its own (`on_own_stack`), one source at a time.
 - `MethodNode` and `DoItNode` keep their height in `levels`. Every public function of `mt-compiler` that
   takes a node goes by it (`for_levels`), and a high tree is taken apart in a loop when it is dropped.
+- The parser in the image counts the same and refuses the same, though it needs no stack: what it lets a
+  save keep, the next build must read.
 - The entries of a method's manifests are bounded together, at 1,048,576 (`MAX_CAPTURES`): blocks one in
   another multiply them.
 - That thread touches no heap. `Unit::compile` looks the names in the tree up in the caller's scope

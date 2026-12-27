@@ -826,8 +826,11 @@ code. Thirty Arrays, each holding the next one twice, would be a method of gigab
 refuses one that takes more than 32 MiB beyond its own size with a `CompilationError`. An element counts 64
 bytes there, and text of more than 64 bytes its length. What the compilers make shares nothing but Symbols.
 
-**The in-image compiler** has no such bound: its activations are objects. A method that nests deeper than
-the bound can therefore be saved in a running image, and `manytalk build` refuses the file.
+**The in-image compiler** compiles what is saved in a running image. Its own activations are objects and
+need no bound. But the file is read again, by `manytalk build` and by the tools, which refused it, and the
+project had no image any more. So its parser counts what the Rust parser counts and refuses the same
+sources, with the same words at the same place (`Parser class >> mostLevels`, `mostBlocks`): in a save, and
+in the methods of a class definition before the class is defined.
 
 The header of a Tonel file nests at most 256 arrays and dictionaries; the keys that mean something take
 four at most.

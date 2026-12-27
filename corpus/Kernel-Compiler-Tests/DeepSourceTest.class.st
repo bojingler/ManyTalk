@@ -4,9 +4,11 @@ arrays (ADR-004's amendment on nesting; §28.3). The Rust compiler behind Compil
 warningsFor: and primCompile:in:classified: compiles it whatever stack the worker has that asks: every
 test compiles in its own process and in several children at once, which run on the workers of the
 parallel executor. Beyond the bound of 32768 levels, or 4096 blocks one in another, the answer is a
-CompilationError like any other, and the process goes on. The in-image compiler, which needs no such
-bound since its own activations are objects, hands what it made to compiledMethodAssemble, and the
-disassembler reads it back: both read what nests level by level."
+CompilationError like any other, and the process goes on. The in-image compiler, which compiles what is
+saved, needs no such bound for itself, since its own activations are objects; it refuses what the Rust
+compiler refuses, with the same words at the same place, or the next build would refuse what was saved.
+It hands what it made to compiledMethodAssemble, and the disassembler reads it back: both read what nests
+level by level."
 Class {
 	#name : #DeepSourceTest,
 	#superclass : #TestCase,
@@ -116,6 +118,49 @@ DeepSourceTest >> testRefusesWhatNestsBeyondTheBound [
 		self assert: (text beginsWith: '1:').
 		self assert: text equals: [ DeepSourceTest refusalOf: case ] future value ].
 	self assert: 3 equals: (Compiler evaluate: '1 + 2')
+]
+
+{ #category : #tests }
+DeepSourceTest >> testAMethodBeyondTheBoundIsNotSaved [
+	"What is saved is compiled in the image first, and that compiler counts the levels as the build does:
+	the same error at the same place, and no method to install."
+	#(('' '1' ' + 1' 32768)
+		('[ ' '1' ' ]' 4097)) do: [ :case | | source refusal |
+		source := 'tooDeep ^ ' , (self class open: (case at: 1) around: (case at: 2) close: (case at: 3) times: (case at: 4)).
+		refusal := self class errorTextOf: [ Compiler primCompile: source in: DeepSourceTest classified: nil ].
+		self assert: (refusal includesSubstring: 'nested too deep: more than ').
+		self assert: refusal equals: (self class errorTextOf: [ Compiler compile: source in: DeepSourceTest classified: nil ]) ]
+]
+
+{ #category : #tests }
+DeepSourceTest >> testTheImageCountsTheLevelsAsTheRustParserDoes [
+	"What nests, how often it does so within 64 levels, and the column where one more is refused:
+	mt-syntax's tests hold the Rust parser to the same numbers (WITHIN_64_LEVELS). A pragma's literal
+	array counts too."
+	#(('(' '1' ')' 63 65)
+		('' '1' ' abs' 63 258)
+		('' '1' ' + 1' 63 258)
+		('1 + (' '1' ')' 63 321)
+		('1 max: (' '1' ')' 63 513)
+		('(' '1' ' max: 1)' 63 65)
+		('(' '1' ' abs; abs)' 31 353)
+		('(1 abs; max: (' '1' '); abs)' 31 449)
+		('a := ' '1' '' 63 321)
+		('{ ' '1' ' }' 63 129)
+		('#(' '1' ')' 63 129)
+		('[ ' '1' ' ]' 63 129)
+		('[ :x | ' '1' ' ] value: 1' 31 578)
+		('[ | x := ' '1' ' | x ]' 63 577)) do: [ :case | | source |
+		source := [ :times | self class open: (case at: 1) around: (case at: 2) close: (case at: 3) times: times ].
+		ShallowParser parseDoIt: (source value: (case at: 4)).
+		self
+			assert: ([ ShallowParser parseDoIt: (source value: (case at: 4) + 1) ] on: ParseError do: [ :error | error return: error messageText ])
+			equals: '1:' , (case at: 5) printString , ': nested too deep: more than 64 levels' ].
+	self
+		assert: '1:77: nested too deep: more than 64 levels'
+		equals: ([ ShallowParser parseMethod: 'foo <bar: #(' , (self class open: '(' around: '' close: ')' times: 64) , ')>' ] on: ParseError do: [ :error | error return: error messageText ]).
+	self assert: Parser mostLevels equals: 32768.
+	self assert: Parser mostBlocks equals: 4096
 ]
 
 { #category : #fixture }

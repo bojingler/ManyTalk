@@ -40,11 +40,16 @@ lexical error in the lookahead is signalled when the parser reaches that token, 
 holds it. A string's or a symbol's value is decoded from the scanner's bytes, never unquoted from
 the token's decoded text by index, so that a literal costs time linear in its length whatever its
 characters (slice WS-B8.2). Every error is a ParseError with the Rust parser's message and span,
-and never a panic: an unexpected token names what was expected and what was found."
+and never a panic: an unexpected token names what was expected and what was found.
+
+A source nests at most mostLevels levels, and mostBlocks blocks one in another (ADR-004's amendment on
+nesting). I count them as the Rust parser does and refuse what it refuses, at the same place, although my
+own activations need no such bound: a method that I accepted and the build refused would be saved and
+never read again."
 Class {
 	#name : #Parser,
 	#superclass : #IdentityObject,
-	#instVars : [ 'scanner', 'source', 'kind', 'start', 'end', 'peekKind', 'peekStart', 'peekEnd', 'peekProblem', 'lastStart', 'lastEnd', 'selectorStart' ],
+	#instVars : [ 'scanner', 'source', 'kind', 'start', 'end', 'peekKind', 'peekStart', 'peekEnd', 'peekProblem', 'lastStart', 'lastEnd', 'selectorStart', 'open', 'openBlocks', 'levels', 'tooDeep' ],
 	#category : 'Kernel-Compiler'
 }
 
@@ -75,6 +80,18 @@ Parser class >> on: aString [
 	^ self new setSource: aString
 ]
 
+{ #category : #constants }
+Parser class >> mostLevels [
+	"The most levels that a source nests (mt_syntax::nesting's MOST_LEVELS)."
+	^ 32768
+]
+
+{ #category : #constants }
+Parser class >> mostBlocks [
+	"The most blocks that nest one in another (mt_syntax::nesting's MOST_BLOCKS)."
+	^ 4096
+]
+
 { #category : #initialization }
 Parser >> setSource: aString [
 	source := aString.
@@ -82,6 +99,10 @@ Parser >> setSource: aString [
 	lastStart := 0.
 	lastEnd := 0.
 	selectorStart := 0.
+	open := 0.
+	openBlocks := 0.
+	levels := 0.
+	tooDeep := false.
 	kind := scanner next.
 	start := scanner tokenStart.
 	end := scanner tokenEnd.
@@ -163,6 +184,33 @@ Parser >> parseError: aString from: aStart to: anEnd [
 Parser >> parseError: aString [
 	"Signal a ParseError at the current token."
 	^ self parseError: aString from: start to: end
+]
+
+{ #category : #nesting }
+Parser >> refuseNesting: aString from: aStart to: anEnd [
+	tooDeep := true.
+	^ self parseError: 'nested too deep: more than ' , aString from: aStart to: anEnd
+]
+
+{ #category : #nesting }
+Parser >> refuseLevels [
+	^ self refuseNesting: self class mostLevels printString , ' levels' from: start to: end
+]
+
+{ #category : #nesting }
+Parser >> descend [
+	"An expression, an initialiser or a literal array begins; open counts back when it is complete
+	(Parser::descend)."
+	open := open + 1.
+	open > self class mostLevels ifTrue: [ ^ self refuseLevels ]
+]
+
+{ #category : #nesting }
+Parser >> nodeOver: anInteger [
+	"A node over parts whose greatest height is anInteger: levels is the height of what was parsed
+	last (Parser::node_over)."
+	levels := anInteger + 1.
+	levels > self class mostLevels ifTrue: [ ^ self refuseLevels ]
 ]
 
 { #category : #errors }
@@ -326,7 +374,9 @@ Parser >> pragmaArgumentAllowingIdentifier: aBoolean [
 		node := LiteralNode kind: #symbol value: self text asSymbol start: start end: end.
 		self advance.
 		^ node ].
-	literal := [ self literal ] on: ParseError do: [ :error | error return: nil ].
+	literal := [ self literal ] on: ParseError do: [ :error |
+		tooDeep ifTrue: [ error pass ].
+		error return: nil ].
 	literal isNil ifTrue: [ ^ self parseError: 'literal expected as pragma argument, found ' , self describe ].
 	^ literal
 ]
@@ -334,6 +384,7 @@ Parser >> pragmaArgumentAllowingIdentifier: aBoolean [
 { #category : #declarations }
 Parser >> temporaries [
 	"| a b | (or ||) if present, as an Array of TemporaryNodes."
+	levels := 0.
 	(self atBinary: '||') ifTrue: [
 		self advance.
 		^ #() ].
@@ -346,16 +397,19 @@ Parser >> temporaries [
 Parser >> temporariesAfterBar [
 	"The declarations and closing bar of a temporaries list whose opening bar is consumed
 	(ADR-012 §1): x, var x and x := primary."
-	| temporaries |
+	| temporaries var height |
 	temporaries := OrderedCollection new.
+	height := 0.
 	[ kind == #identifier ] whileTrue: [
 		| declaration |
 		declaration := self temporary.
+		declaration isInitialised ifTrue: [ height := height max: levels ].
 		temporaries add: declaration.
 		(declaration isInitialised and: [ kind ~~ #identifier and: [ (self atBinary: '|') not ] ]) ifTrue: [
 			^ self parseError: '''|'' or a declaration expected after the initialiser, found ' , self describe , ': an initialiser is a literal, a variable, a block or a parenthesised expression (write `| x := (a foo: b) |`)' ] ].
 	(self atBinary: '|') ifFalse: [ ^ self parseError: '''|'' expected to close temporaries, found ' , self describe ].
 	self advance.
+	levels := height.
 	^ temporaries asArray
 ]
 
@@ -375,25 +429,30 @@ Parser >> temporary [
 	[ :variable |
 		kind == #assign ifFalse: [ ^ TemporaryNode plain: variable ].
 		self advance.
+		self descend.
 		[ :initialiser |
+			open := open - 1.
 			^ TemporaryNode variable: variable form: #initialised initialiser: initialiser start: declarationStart end: initialiser end ] value: self primary ] value: (self variableName: 'temporary name')
 ]
 
 { #category : #statements }
 Parser >> statementsUntil: aCloser [
 	"Statements up to the closing token kind (not consumed) or the end of input, an Array."
-	| statements |
+	| statements var height |
 	statements := OrderedCollection new.
+	height := 0.
 	self skipPeriods.
 	[ kind ~~ aCloser and: [ kind ~~ #eof ] ] whileTrue: [
 		| statement |
 		statement := self statement.
+		height := height max: levels.
 		statements add: statement.
 		kind == #period
 			ifTrue: [ self skipPeriods ]
 			ifFalse: [
 				(kind ~~ aCloser and: [ kind ~~ #eof ]) ifTrue: [
 					^ self unexpectedAfterStatement: statement closer: aCloser ] ] ].
+	levels := height.
 	^ statements asArray
 ]
 
@@ -430,6 +489,15 @@ Parser >> statement [
 
 { #category : #expressions }
 Parser >> expression [
+	| expression |
+	self descend.
+	expression := self assignment.
+	open := open - 1.
+	^ expression
+]
+
+{ #category : #expressions }
+Parser >> assignment [
 	"Assignment level: identifier := expression, or a cascade."
 	| expression |
 	(kind == #identifier and: [ peekKind == #assign ]) ifTrue: [
@@ -441,6 +509,7 @@ Parser >> expression [
 		self advance.
 		self advance.
 		value := self expression.
+		self nodeOver: levels.
 		^ AssignmentNode
 			variable: (VariableNode name: name start: targetStart end: targetEnd)
 			value: value
@@ -456,7 +525,7 @@ Parser >> expression [
 { #category : #expressions }
 Parser >> cascade [
 	"A keyword expression, continued by ; messages into a CascadeNode."
-	| first messages var cascadeEnd |
+	| first messages var cascadeEnd var height |
 	first := self keywordMessage.
 	kind == #semicolon ifFalse: [ ^ first ].
 	first isSendNode ifFalse: [
@@ -464,12 +533,15 @@ Parser >> cascade [
 	messages := OrderedCollection new.
 	messages add: (SendNode receiver: nil selector: first selector arguments: first arguments kind: first kind start: selectorStart end: first end).
 	cascadeEnd := first end.
+	height := levels.
 	[ kind == #semicolon ] whileTrue: [
 		| message |
 		self advance.
 		message := self cascadeMessage.
 		messages add: message.
+		height := height max: levels.
 		cascadeEnd := cascadeEnd max: message end ].
+	self nodeOver: height.
 	^ CascadeNode receiver: first receiver messages: messages asArray start: first receiver start end: cascadeEnd
 ]
 
@@ -482,6 +554,7 @@ Parser >> cascadeMessage [
 		| selector |
 		selector := self text asSymbol.
 		self advance.
+		levels := 0.
 		^ SendNode receiver: nil selector: selector arguments: #() kind: #unary start: messageStart end: lastEnd ].
 	kind == #binary ifTrue: [
 		| selector argument |
@@ -499,23 +572,28 @@ Parser >> cascadeMessage [
 { #category : #expressions }
 Parser >> keywordParts [
 	"kw: arg kw: arg ... (at least one part) as { selector. arguments }."
-	| selector arguments |
+	| selector arguments var height |
 	selector := StringBuilder new.
 	arguments := OrderedCollection new.
+	height := 0.
 	[ kind == #keyword ] whileTrue: [
 		selector nextPutAll: self text.
 		self advance.
-		arguments add: self binaryMessage ].
+		arguments add: self binaryMessage.
+		height := height max: levels ].
+	levels := height.
 	^ Array with: selector contents asSymbol with: arguments asArray
 ]
 
 { #category : #expressions }
 Parser >> keywordMessage [
-	| receiver keywordStart parts |
+	| receiver receiverLevels keywordStart parts |
 	receiver := self binaryMessage.
 	kind == #keyword ifFalse: [ ^ receiver ].
+	receiverLevels := levels.
 	keywordStart := start.
 	parts := self keywordParts.
+	self nodeOver: (receiverLevels max: levels).
 	selectorStart := keywordStart.
 	^ SendNode receiver: receiver selector: (parts at: 1) arguments: (parts at: 2) kind: #keyword start: receiver start end: lastEnd
 ]
@@ -525,11 +603,13 @@ Parser >> binaryMessage [
 	| var left |
 	left := self unaryMessage.
 	[ kind == #binary ] whileTrue: [
-		| operatorStart selector right |
+		| operatorStart selector leftLevels right |
 		operatorStart := start.
 		selector := self text asSymbol.
 		self advance.
+		leftLevels := levels.
 		right := self unaryMessage.
+		self nodeOver: (leftLevels max: levels).
 		selectorStart := operatorStart.
 		left := SendNode receiver: left selector: selector arguments: (Array with: right) kind: #binary start: left start end: right end ].
 	^ left
@@ -544,6 +624,7 @@ Parser >> unaryMessage [
 		unaryStart := start.
 		selector := self text asSymbol.
 		self advance.
+		self nodeOver: levels.
 		selectorStart := unaryStart.
 		receiver := SendNode receiver: receiver selector: selector arguments: #() kind: #unary start: receiver start end: lastEnd ].
 	^ receiver
@@ -557,7 +638,7 @@ Parser >> primary [
 		| name |
 		name := self text asSymbol.
 		(Scanner isLiteralWord: name) ifTrue: [ ^ self literal ].
-		[ :node | self advance. ^ node ] value: (VariableNode name: name start: start end: end) ].
+		[ :node | self advance. levels := 1. ^ node ] value: (VariableNode name: name start: start end: end) ].
 	(kind == #integer or: [ kind == #float or: [ kind == #scaledDecimal or: [ kind == #string or: [
 		kind == #symbol or: [ kind == #character or: [ kind == #literalArrayOpen or: [ kind == #byteArrayOpen ] ] ] ] ] ] ])
 		ifTrue: [ ^ self literal ].
@@ -582,9 +663,13 @@ Parser >> primary [
 { #category : #expressions }
 Parser >> block [
 	"[ :a :b | | t | statements ]; || after the parameters opens the temporaries."
-	| openStart arguments temporaries statements |
+	| openStart arguments temporaries declared statements |
 	openStart := start.
 	self advance.
+	openBlocks := openBlocks + 1.
+	openBlocks > self class mostBlocks ifTrue: [
+		^ self refuseNesting: self class mostBlocks printString , ' blocks' from: lastStart to: lastEnd ].
+	levels := 0.
 	arguments := OrderedCollection new.
 	[ kind == #colon ] whileTrue: [
 		self advance.
@@ -601,7 +686,10 @@ Parser >> block [
 							kind == #rightBracket
 								ifTrue: [ #() ]
 								ifFalse: [ self parseError: '''|'' expected after block parameters, found ' , self describe ] ] ] ].
+	declared := levels.
 	statements := self statementsUntil: #rightBracket.
+	self nodeOver: (declared max: levels).
+	openBlocks := openBlocks - 1.
 	kind == #rightBracket ifFalse: [
 		^ self parseError: ''']'' expected to close block opened at ' , (self positionOf: openStart) , ', found ' , self describe ].
 	self advance.
@@ -615,6 +703,7 @@ Parser >> braceArray [
 	openStart := start.
 	self advance.
 	statements := self statementsUntil: #rightBrace.
+	self nodeOver: levels.
 	kind == #rightBrace ifFalse: [
 		^ self parseError: '''}'' expected to close brace array opened at ' , (self positionOf: openStart) , ', found ' , self describe ].
 	self advance.
@@ -627,6 +716,7 @@ Parser >> literal [
 	symbol, a character, a literal array, a byte array, or nil, true and false. A string's and a
 	symbol's value is the Scanner's, built from the source's bytes in time linear in the literal's
 	length (Scanner unquotedFrom:to:, symbolBodyFrom:to:; slice WS-B8.2)."
+	levels := 1.
 	(kind == #integer or: [ kind == #float or: [ kind == #scaledDecimal ] ]) ifTrue: [
 		| text literalStart literalEnd |
 		text := self text.
@@ -686,18 +776,22 @@ Parser >> numberLiteral: aString start: aStart end: anEnd [
 { #category : #literals }
 Parser >> literalArray [
 	"#( ... ) or a nested ( ... ); the opening token is current (Parser::literal_array)."
-	| openStart elements |
+	| openStart elements var height |
 	openStart := start.
 	self advance.
+	self descend.
 	elements := OrderedCollection new.
+	height := 0.
 	[ true ] whileTrue: [
 		kind == #rightParen ifTrue: [
 			self advance.
+			self nodeOver: height.
+			open := open - 1.
 			^ LiteralArrayNode elements: elements asArray start: openStart end: lastEnd ].
 		kind == #eof ifTrue: [
 			^ self parseError: ''')'' expected to close literal array opened at ' , (self positionOf: openStart) ].
 		kind == #leftParen
-			ifTrue: [ elements add: self literalArray ]
+			ifTrue: [ elements add: self literalArray. height := height max: levels ]
 			ifFalse: [
 				(kind == #identifier and: [ (Scanner isLiteralWord: self text) not ])
 					ifTrue: [ elements add: self symbolElement ]
@@ -710,7 +804,7 @@ Parser >> literalArray [
 									ifFalse: [
 										(self isPunctuationKind: kind)
 											ifTrue: [ elements add: self symbolElement ]
-											ifFalse: [ elements add: self literal ] ] ] ] ] ]
+											ifFalse: [ elements add: self literal. height := height max: levels ] ] ] ] ] ]
 ]
 
 { #category : #literals }

@@ -1086,6 +1086,43 @@ fn set_span(expression: &mut Expression, new_span: Span) {
 mod tests {
     use super::*;
 
+    /// What nests, how often it does so within 64 levels, and the column where one more is refused.
+    /// The parser in the image is held to the same numbers (`DeepSourceTest >>
+    /// testTheImageCountsTheLevelsAsTheRustParserDoes`).
+    const WITHIN_64_LEVELS: [(&str, &str, &str, usize, usize); 14] = [
+        ("(", "1", ")", 63, 65),
+        ("", "1", " abs", 63, 258),
+        ("", "1", " + 1", 63, 258),
+        ("1 + (", "1", ")", 63, 321),
+        ("1 max: (", "1", ")", 63, 513),
+        ("(", "1", " max: 1)", 63, 65),
+        ("(", "1", " abs; abs)", 31, 353),
+        ("(1 abs; max: (", "1", "); abs)", 31, 449),
+        ("a := ", "1", "", 63, 321),
+        ("{ ", "1", " }", 63, 129),
+        ("#(", "1", ")", 63, 129),
+        ("[ ", "1", " ]", 63, 129),
+        ("[ :x | ", "1", " ] value: 1", 31, 578),
+        ("[ | x := ", "1", " | x ]", 63, 577),
+    ];
+
+    #[test]
+    fn levels_are_counted_the_same_everywhere() {
+        for (open, core, close, most, column) in WITHIN_64_LEVELS {
+            let source = |times| format!("{}{core}{}", open.repeat(times), close.repeat(times));
+            assert!(
+                parse_expressions(&source(most)).is_ok(),
+                "{open}{core}{close}"
+            );
+            let error = parse_expressions(&source(most + 1)).unwrap_err();
+            assert_eq!(
+                (error.message.as_str(), error.span.start + 1),
+                ("nested too deep: more than 64 levels", column),
+                "{open}{core}{close}"
+            );
+        }
+    }
+
     fn method(src: &str) -> MethodNode {
         parse_method(src).unwrap_or_else(|e| panic!("{src:?}: {}", e.describe(src)))
     }
