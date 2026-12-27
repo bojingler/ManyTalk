@@ -113,8 +113,8 @@ The [README](../README.md) gives the status in short, a line per release.
 Each round starts on the administrator's word. Since D167 the JIT's slices run in D164's order.
 
 **0.10.0**, the changes to the Foundation (D221), which main holds whole (D230 to D240): the version is cut
-(D241), and what is left is the full §34.4 baseline (D207), a night of a quiet machine, and both release
-gates.
+(D241), the full §34.4 baseline (D207) is measured, and its three checks hold. What is left are both release
+gates on the release's commit, and the administrator's word.
 
 **Soon after 0.10.0**, in a small release or with 0.11, repairs for known limits of 0.10.0:
 - the registration of a range asks whether a living child still holds the object under its default allocation lease,
@@ -154,7 +154,13 @@ gates.
   - signals sent on through 100 nested handlers and more, up to twice at 1,000: `pass` looks for a signal
     that it doesn't use, `outer` walks the frames again;
   - a cleanup that a return runs, which looks for a boundary down to the bottom of the stack;
-  - `awaitOutcome` of a failure and an allocation in a region's `allocateDuring:` with the JIT, a quarter more.
+  - `awaitOutcome` of a failure and an allocation in a region's `allocateDuring:` with the JIT, a quarter more;
+- what the baseline found beside those: an interpreted loop on two workers or more takes up to 1.6 times 0.9.3's
+  cycles for the same instructions, where its data lie badly in memory, which data is open; a capture plan made
+  without a child, 1.47 times; commits of many threads on disjoint cells, 14 % fewer a second;
+- two rows of the benches that cannot run whole on 0.10.0: `tx_costs --only retry` steps a process by hand and
+  meets the wait for the token (§16.8.2), and `sched_costs --only horizon` runs each test three times in a session,
+  which two tests of `ConformanceWaitingAttemptTest` cannot do, their checkpoints staying passed.
 
 **After 0.10.0** (D211), the readings and the optimizations that wait:
 - **A timed night on the administrator's Windows machine**: ADR-039 H's rows, a park and a wake, a

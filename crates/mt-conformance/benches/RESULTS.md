@@ -57407,6 +57407,16 @@ leaves to the interpreter may pay it too; that was not measured. In the chain on
 did not show it (the scaling bench at L0, 10 µs bodies on 8 workers, outside a transaction: 6.5 µs a
 body instead of 10), which is not explained.
 
+**Where the time goes** (the integrator's look at the same loop right after it, 12-27 03:53 to 04:02, the machine
+quiet, no lock and no floor taken; L0, the JIT off). From two workers on the first build with the new Foundation
+(811aee640) reads 565 ms, 0d3acfa2f 505, the candidate 502, and 0.9.3 316 (medians of 4). The work is the same: for
+13.6 million iterations 0.10.0 retires 44.9 billion instructions on one worker and on two, 0.9.3 45.9, but on two
+workers it takes 8.65 billion cycles instead of 5.63, 0.9.3 5.47 instead of 5.48. And it does not always happen:
+after one other future in the same session the loop takes 2.97 billion cycles instead of 4.49 (half as many
+iterations; 8 of 9 runs with one, three or nine futures before it were fast), and one of three runs of
+`placement-2` was fast by itself. So the loop waits where its data lie badly in memory, and does nothing more than
+before; which data, was not traced (D75). That fits the two speeds of D38's row and the one fast reading above.
+
 ### The slice's own programs: what no bench reads
 
 Small loops for the changes of 0.10.0 that the categories have no row for. Each is one Smalltalk

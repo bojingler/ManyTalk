@@ -70,6 +70,26 @@ yours that defines `~=`. Each has its entry under "Changed", with what to write 
   stop the rest.
 - **A failure tells what could have been done**: `lapsedOffer`.
 
+### Performance
+
+With the JIT on, as it ships, 0.10.0 holds its three performance checks on the release machine. On 15 workers,
+parallel pieces of work of 10 µs run 9.55 times as fast as on one (at least 8 is required), pieces of 100 µs
+inside one transaction 8.57 times (7), and pieces of 10 µs inside one 3.70 times (2.5). Most programs run within
+5 % of 0.9.3. Slower than in 0.9.3 are:
+
+- **Errors.** Signalling and handling a plain `Error` takes 1.11 times as long, and awaiting a future or running a
+  transaction that fails 1.16 to 1.38 times, with 64 elements of data in the error 1.61 times. Where 100
+  handlers are nested, `outer` and a new error in a handler take 1.2 to 1.3 times as long; where 1,000 handlers
+  or cleanups are, 1.4 to 2 times.
+- **`isResumable`**, 175 ns instead of 20: it answers for the signal that is running, where it always said yes.
+- **An interpreted loop on two or more workers**, `--jit off`: up to 1.6 times as long, depending on where its
+  data lie in memory. With the JIT on the loop is as fast as before. 0.11 looks for the cause.
+- **Allocation into a region**, `Array new: 4` for example, 1.26 times; and programs that allocate much on many
+  workers, 3 to 11 %.
+
+Faster are a warning that is resumed in many processes at once (a fifth of the time) and the forks of a task scope
+(0.87 times). All readings are in `crates/mt-conformance/benches/RESULTS.md`.
+
 ### Added
 
 - **The owner of a task scope cancels it and goes on: `TaskScope >> cancel`** (§10.5, §10.7, §10.8;

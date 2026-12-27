@@ -18,7 +18,8 @@ coverage in a conformance matrix.
 **ManyTalk 0.10.0** (2026-12-27) is the current release, for macOS on Apple Silicon and Windows 11
 on x86_64. Coming from 0.9, read [what to change in a program](CHANGELOG.md), since some rules give
 another result without an error, and rebuild your images with `manytalk build`: the image format is 3,
-and an older image is refused, not converted ([below](#the-release-archive)).
+and an older image is refused, not converted ([below](#the-release-archive)). Most programs run within
+5 % of 0.9.3's speed; the CHANGELOG names what is slower, errors above all.
 
 ManyTalk implements the reference language, stages 1 to 6 of the specification, under both
 executors, and compiles to machine code under the parallel executor (`--parallel`, `--workers N`),
