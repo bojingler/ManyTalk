@@ -788,7 +788,8 @@ For TESSERA, ADR-T01's item H1 (B.1, D.1–D.4; the administrator's decision T10
 Foundation (2026-12-25). It was the branch's own 13 from the merge of main's 0.9.0 (2026-12-22) and
 its own 11 before that; main gave 11 to the resized objects (D205), 12 to the hashed symbol table and
 method dictionaries, and 14 to the array literals and the restart offers, and used no 13. The
-bytecode version stays 2 and the image format is main's 3.
+bytecode version stays 2 and the image format was main's 3. *Amended 2026-12-27 (D256): the **image
+format is 4** since TESSERA was merged, below.*
 
 - **Why the version moves.** H0 bit 6 is `REMOTE` (ADR-001's amendment of the slice): a stand-in
   of a remote object, an identity object of a `RemoteObject` subclass's class whose body is not its
@@ -800,6 +801,15 @@ bytecode version stays 2 and the image format is main's 3.
   present"), appended, so no other position moves. An image of layout 14 holds no stand-in and is
   read correctly; `manytalk verify` refuses it (layout mismatch) and `manytalk build` rebuilds
   it, as at every layout change.
+- **Why the format moves with the merge** (2026-12-27, D256). `run`, `test`, `serve` and `mcp` compare
+  the format and not the layout. So the binary of 0.10.0, which reads format 3, opened an image of
+  layout 15 without a word and misread every stand-in in it (tried with 0.10.0's packaged binary:
+  `RemoteStandInTest >> testAStandInTravelsInTheImage` failed). `mt_heap::FORMAT_VERSION` is **4**: the
+  file's structure is format 3's, and that binary refuses the image with the remedy. An image of format 3
+  is refused here by the same field; it would have been read rightly (0.10.0's image passed its own 1,800
+  tests under this runtime but for one that expects the text "two direct subclasses"). Nothing was
+  released with layout 15 and format 3. `manytalk version` prints `(image format 4, bytecode 2, runtime
+  layout 15)`.
 - **The loader** (`mt_heap`'s image validation) refuses `REMOTE` on any other shape — an object
   not of the identity branch, completed, resized (D205), not `Bytes` of 24, or not of tag 1 —
   (`ImageError::Corrupt("REMOTE on an object that is not a stand-in")`), as it refuses a

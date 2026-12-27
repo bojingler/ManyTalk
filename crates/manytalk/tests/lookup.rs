@@ -141,13 +141,13 @@ fn the_image_is_found_by_flag_then_environment_then_working_directory_then_next_
         stderr(&output)
     );
 
-    //    A stale image there — of image format 1, an older checkout's — is refused with the
+    //    A stale image there — of image format 3, an older checkout's — is refused with the
     //    remedy, the message naming it and the executable's image it was taken over; nothing is
     //    rebuilt (ADR-039 G; slice WS-S1).
     let stale = root.join("stale");
     std::fs::create_dir_all(stale.join("build")).unwrap();
     let mut bytes = std::fs::read(&image).unwrap();
-    bytes[8..16].copy_from_slice(&1u64.to_le_bytes());
+    bytes[8..16].copy_from_slice(&3u64.to_le_bytes());
     std::fs::write(stale.join("build/kernel.mtimage"), &bytes).unwrap();
     for args in [
         &["run", "--eval", "3 + 4"][..],
@@ -158,7 +158,7 @@ fn the_image_is_found_by_flag_then_environment_then_working_directory_then_next_
         assert_eq!(output.status.code(), Some(1), "{args:?}");
         let err = stderr(&output);
         for part in [
-            "build/kernel.mtimage: unsupported image format version 1",
+            "build/kernel.mtimage: unsupported image format version 3",
             "rebuild it with `manytalk build` (or `build --project`)",
             "the working directory's image takes precedence over ",
             "kernel.mtimage: rebuild or remove it",

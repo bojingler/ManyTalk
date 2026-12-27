@@ -106,10 +106,11 @@ no image as [above](#where-the-image-comes-from) — no `--image`, no `$MANYTALK
 places it looked, rather than writing a kernel image into whatever directory it runs in. A release
 binary there takes the `kernel.mtimage` beside it and writes nothing.
 
-`inspect` and `verify` take their image as an argument. `run`, `test` and `serve` load an image
-without comparing its runtime layout, so an image an older layout's binary built is rebuilt with
-`manytalk build`, and a server's binary is swapped only with a fresh image (ADR-023 G.8);
-`verify` reports the mismatch. Under `--project` none of this applies: the command builds the
+`inspect` and `verify` take their image as an argument. Every command refuses an image of another
+image format, with the remedy: format 4 is read, and 0.10 wrote format 3. Within a format, `run`,
+`test`, `serve` and `mcp` load an image without comparing its runtime layout, so an image an older
+layout's binary built is rebuilt with `manytalk build`, and a server's binary is swapped only with a
+fresh image (ADR-023 G.8); `verify` reports the mismatch. Under `--project` none of this applies: the command builds the
 project's image afresh and loads it ([below](#application-projects)).
 
 ### Application projects
@@ -894,8 +895,8 @@ kernel's.
 `manytalk verify <corpus-dir> <image>` recompiles the corpus and compares its content hash, the
 bytecode version and the runtime layout version with the image's header: exit 1 on any mismatch
 (`mismatch: runtime layout version`). An image of another image format is refused before that, by
-every command that reads one, with the remedy — `unsupported image format version 1: this ManyTalk
-reads format 2; rebuild it with …` —; before 1.0 no older format is read
+every command that reads one, with the remedy — `unsupported image format version 3: this ManyTalk
+reads format 4; rebuild it with …` —; before 1.0 no older format is read
 (ADR-039 G). `manytalk verify <corpus-dir> <root>… <image>` and `manytalk
 verify --project <dir> [<image>]` compare an application's image with the hash over both roots
 ([application projects](#application-projects)), the project's image by default.

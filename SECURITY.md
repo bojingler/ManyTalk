@@ -736,7 +736,8 @@ Only the current series is supported (the administrator's decision D45, 2026-10-
 
 | Version | Supported |
 |---|---|
-| 0.10.x — `main`, from which ManyTalk 0.10 is cut (version `0.10.0`, the changes to the Foundation, as the administrator's decisions D221 and D241 took it) | yes: security fixes land on `main` and ship in the next 0.10.x archive |
+| `main`, from which ManyTalk 0.11 will be cut | not a release: security fixes land here first |
+| 0.10.x — ManyTalk 0.10, the tag `v0.10.0` (the changes to the Foundation, as the administrator's decisions D221 and D241 took it) | yes: security fixes are taken over from `main` into a branch at the tag, and ship in the next 0.10.x archive |
 | 0.9.x — ManyTalk 0.9, the tags `v0.9.0` to `v0.9.3` | no: its support ended with the cut of 0.10.0; upgrade to 0.10.x and rebuild your images (`manytalk build`) |
 | 0.8.x — ManyTalk 0.8, the tags `v0.8.0`, `v0.8.1` and `v0.8.2` | no: its support ended with the cut of 0.9.0; upgrade to 0.9.x and rebuild your images (`manytalk build`) |
 | 0.7.x — ManyTalk 0.7, the tag `v0.7.0` | no: its support ended with the cut of 0.8.0; upgrade to 0.8.x |

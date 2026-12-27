@@ -7,6 +7,9 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
 
 ## [Unreleased]
 
+**Rebuild your images.** The image format is 4 and the runtime layout 15. An image of 0.10 is refused with the
+command to run, `manytalk build`; and 0.10 refuses an image of this version.
+
 ### TESSERA: remote objects
 
 - **Persistent objects that live in one place and are used from many: TESSERA**
@@ -32,8 +35,7 @@ What it needed under the hood is part of ManyTalk (the design record
   instances are identity objects of their home. Anywhere else a remote object is a *stand-in*: a small
   immutable object of the same class that knows the object's identity and goes to any process, as an
   `ActorReference` does. A stand-in answers a few messages itself (`class`, `isNil`, `printString`, `hash`,
-  `==` and their kin), and every other one goes to its class as `remoteForward:arguments:to:`. Runtime
-  layout 15; images have to be built anew.
+  `==` and their kin), and every other one goes to its class as `remoteForward:arguments:to:`.
 - **`deepCopy` where remote objects are reached** (T53 to T57; D174, D180). A stand-in's `deepCopy` and
   `level1Copy` go to its class. A local deep copy that meets a stand-in copies a deeply immutable remote
   object in and refuses another with `DeepCopyRefused`, which says why and whether to try again;

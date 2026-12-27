@@ -27,8 +27,11 @@ pub const MAGIC: [u8; 8] = *b"MTIMAGE\0";
 /// artefact its sources rebuild (§33, decision D2). 2 since 0.9.0's first batch: the symbol table
 /// hashed (ADR-038 B; slice WS-S1) and every method dictionary (ADR-039 B; slice WS-M1). 3 since
 /// array literals are values (ADR-042 B; spec §1.11): the file's structure is format 2's, but the
-/// literal frames of an image of format 2 hold read-only `Array`s, whose meaning has gone.
-pub const FORMAT_VERSION: u64 = 3;
+/// literal frames of an image of format 2 hold read-only `Array`s, whose meaning has gone. 4 since
+/// TESSERA was merged (runtime layout 15; ADR-005's note on it): the structure is format 3's, but a
+/// binary that reads format 3 knows nothing of the header bit of a stand-in, and would take one for
+/// an ordinary object of its class.
+pub const FORMAT_VERSION: u64 = 4;
 const SEGMENT_METADATA: u64 = 1;
 const SEGMENT_HEAP: u64 = 2;
 const SEGMENT_SYMBOLS: u64 = 3;

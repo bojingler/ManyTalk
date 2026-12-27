@@ -135,7 +135,7 @@ use crate::Format;
 /// [`failure_description::ORIGIN`], two after [`exception_escape_schema::CAUSAL_LIMIT`], and two
 /// fields of the value class `CapturePlan`.
 ///
-/// 15 since TESSERA was merged: the stand-in of a remote object
+/// 15 since TESSERA was merged, with **image format 4**: the stand-in of a remote object
 /// (slice tessera-hood-standin; ADR-T01 B.1, D.1–D.4, F row H1; the decision T10; ADR-001's and
 /// ADR-005's notes "runtime layout version 15"; versions 11 and 13 of TESSERA's own before that,
 /// the first a number that is the resized objects' here, the second not used): H0 bit 6
@@ -143,10 +143,9 @@ use crate::Format;
 /// identity branch, `Bytes` of the [`stand_in`] layout, tag 1 —, which a binary of layout 14 would
 /// read as a reserved bit set and send to as an ordinary object of that class, reading a byte body
 /// as the class's slots; and the well-known classes 80–81 are `RemoteObject` and `RemoteStandIn`
-/// (appended, so no other moves). An image of layout 14 holds no stand-in and is read correctly,
-/// but `manytalk verify` refuses it (layout mismatch) and `manytalk build` rebuilds it, as for every
-/// layout change. No slot index or object size changed; the image format (3) and bytecode (2)
-/// versions are unchanged.
+/// (appended, so no other moves). The loader compares the format, so that a binary of layout 14
+/// refuses such an image; and an image of format 3 is refused with the remedy, though it holds no
+/// stand-in. No slot index or object size changed, and the bytecode version stays 2.
 pub const RUNTIME_LAYOUT_VERSION: u16 = 15;
 
 /// Ownership tags (H1 LEAF_SUBDIVISION, ADR-002) of the objects an image contains. `0` is

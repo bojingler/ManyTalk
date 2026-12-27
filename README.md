@@ -168,7 +168,8 @@ remedy; none converts it, since the sources can always rebuild it (the administr
 D201). Rebuild an image you keep with `manytalk build`, or `manytalk build --project <dir>` for an
 application's. A checkout's `build/kernel.mtimage` counts too: in that directory it takes precedence
 over the archive's image, so rebuild it or remove it. The commands with `--project` build the
-project's image afresh at every start and need nothing.
+project's image afresh at every start and need nothing. A build of `main` reads image format 4 and
+refuses an image of 0.10 in the same way.
 
 ```sh
 shasum -a 256 -c manytalk-0.10.0-macos-arm64.tar.gz.sha256   # "manytalk-0.10.0-macos-arm64.tar.gz: OK"

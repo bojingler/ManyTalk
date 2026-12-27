@@ -62,7 +62,7 @@ hashed (image format 2, ADR-038, ADR-039), and a heap that runs low says so befo
 - **Stricter rules** for leases, lent and sealed regions, write-once bindings and empty footprints
   (§§4.9, 4.12 to 4.21).
 
-Main has runtime layout 14 and image format 3, so images are rebuilt; the bytecode format stays 2. Of
+Main has runtime layout 15 and image format 4 (0.10.0: 14 and 3), so images are rebuilt; the bytecode format stays 2. Of
 the matrix's 959 rows 717 have tests, 11 are withdrawn, 121 wait as known deviations (stage 10) and 110
 belong to optional facilities that are left out (stage 9). No row planned for 0.10.0 is open.
 
@@ -117,6 +117,9 @@ soon after the release went in after the measurement (D254): registrations and u
 actor gets of its specification, the causes in a failure's description, a `pass` beside a second signal, and
 Level 0's count of live attempts. What is left are both release gates on the release's commit, and the
 administrator's word.
+
+What is released from `main` from now on is **0.11**: `main` holds TESSERA and writes image format 4 (D256).
+A repair of the 0.10 series is cut from a branch at the tag `v0.10.0`.
 
 **0.11** takes up what 0.10.0 leaves:
 - a part of a shared storage that can be lent, first of all (§4.14.1, D247), with the waiting order for each slot
