@@ -42,7 +42,9 @@
 //! around it (§19.5). There the encoder makes another description of the same object
 //! (`Encoder::described_again`): the projection, the class name and the marks as they were, every field
 //! encoded again by its kind. It counts and is limited as a first description of the same graph is, one
-//! with marks alone as the one node that it was (`Encoder::bare_again`).
+//! with marks alone as the one node that it was (`Encoder::bare_again`). A program can fill an object of
+//! the class by reflection. What the encoder could not have put there makes it an object like any other
+//! (`Draft::again`).
 //!
 //! # Bounds
 //!
@@ -193,6 +195,47 @@ impl KernelKind {
             _ => return None,
         })
     }
+
+    /// The fields that a description through this projection lists, in their order
+    /// (`Encoder::kernel_fields`), with what each holds.
+    fn listed(self) -> &'static [(&'static str, FieldKind)] {
+        const SIZE: (&str, FieldKind) = ("size", FieldKind::Size);
+        match self {
+            KernelKind::Indexed | KernelKind::Ordered | KernelKind::Set => {
+                const {
+                    &[
+                        SIZE,
+                        (
+                            "elements",
+                            FieldKind::Elements {
+                                associations: false,
+                            },
+                        ),
+                    ]
+                }
+            }
+            KernelKind::Dictionary => {
+                const {
+                    &[
+                        SIZE,
+                        ("associations", FieldKind::Elements { associations: true }),
+                    ]
+                }
+            }
+            KernelKind::Text | KernelKind::Bytes => {
+                const { &[SIZE, ("contents", FieldKind::Contents)] }
+            }
+            KernelKind::Stream => {
+                const {
+                    &[
+                        ("position", FieldKind::Bound),
+                        ("readLimit", FieldKind::Bound),
+                        ("collection", FieldKind::Object),
+                    ]
+                }
+            }
+        }
+    }
 }
 
 /// What a field of a description holds, for a further description of the same object.
@@ -212,33 +255,83 @@ enum FieldKind {
     Size,
 }
 
-/// The field `name`, a Symbol, of a kernel projection's description (`Encoder::kernel_fields`).
-fn kernel_field(heap: &Heap, name: Oop) -> FieldKind {
-    let is = |wanted: &[u8]| symbol_is(heap, name, wanted);
-    let associations = is(b"associations");
-    if associations || is(b"elements") {
-        FieldKind::Elements { associations }
-    } else if is(b"contents") {
-        FieldKind::Contents
-    } else if is(b"collection") {
-        FieldKind::Object
-    } else if is(b"position") || is(b"readLimit") {
-        FieldKind::Bound
-    } else {
-        FieldKind::Size
-    }
+/// A field that a description lists.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct Listed {
+    name: FieldName,
+    kind: FieldKind,
 }
 
-/// The kind that `projection` declares for the field `name`.
-fn declared_kind(heap: &Heap, projection: Oop, name: Oop) -> Result<Kind, VmError> {
-    let fields = rt_slot(heap, projection, ep::FIELDS)?;
-    for i in 0..heap.len(fields) {
-        let pair = rt_slot(heap, fields, i)?;
-        if rt_slot(heap, pair, 0)? == name {
-            return Ok(Kind::parse(heap, rt_slot(heap, pair, 1)?).unwrap_or(Kind::Projection));
-        }
+/// Where the name of a field comes from: never from the description, which a program may have filled.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum FieldName {
+    /// The first of the projection's pair at this index.
+    Declared(usize),
+    /// One of the kernel's (`KernelKind::listed`).
+    Kernel(&'static str),
+}
+
+/// Every mark that a description can have.
+const MARKS: i64 = pd::MARK_TRUNCATED
+    | pd::MARK_CYCLE
+    | pd::MARK_UNREADABLE
+    | pd::MARK_NO_PROJECTION
+    | pd::MARK_INHERITED;
+
+/// Whether `value` is a completed Symbol spelled `name`. Nobody can tell a program's own from the interned
+/// one (§1.1), so both are.
+fn is_symbol(interp: &Interpreter, heap: &Heap, value: Oop, name: &[u8]) -> bool {
+    is_well_known(interp, heap, value, w::SYMBOL)
+        && heap.is_completed(value)
+        && symbol_is(heap, value, name)
+}
+
+/// The fields that the Array `names` of a description through `projection` lists: some of those that the
+/// projection has, in its order and each once, as the encoder lists them. `None` for any other names.
+fn listed_fields(
+    interp: &Interpreter,
+    heap: &Heap,
+    projection: Oop,
+    names: Oop,
+) -> Result<Option<Vec<Listed>>, VmError> {
+    let kernel = KernelKind::of(heap, rt_slot(heap, projection, ep::KERNEL)?);
+    let declared = rt_slot(heap, projection, ep::FIELDS)?;
+    let count = kernel.map_or_else(|| heap.len(declared), |kernel| kernel.listed().len());
+    if heap.len(names) > count {
+        return Ok(None);
     }
-    Ok(Kind::Projection)
+    let mut listed = Vec::with_capacity(heap.len(names));
+    let mut next = 0;
+    for index in 0..heap.len(names) {
+        let name = rt_slot(heap, names, index)?;
+        let field = loop {
+            if next == count {
+                return Ok(None);
+            }
+            let at = next;
+            next += 1;
+            if let Some(kernel) = kernel {
+                let (known, kind) = kernel.listed()[at];
+                if is_symbol(interp, heap, name, known.as_bytes()) {
+                    let name = FieldName::Kernel(known);
+                    break Listed { name, kind };
+                }
+                continue;
+            }
+            let pair = rt_slot(heap, declared, at)?;
+            if let Some(kind) = Kind::parse(heap, rt_slot(heap, pair, 1)?)
+                && is_symbol(interp, heap, name, heap.bytes(rt_slot(heap, pair, 0)?))
+            {
+                let name = FieldName::Declared(at);
+                break Listed {
+                    name,
+                    kind: FieldKind::Declared(kind),
+                };
+            }
+        };
+        listed.push(field);
+    }
+    Ok(Some(listed))
 }
 
 /// A description under construction: every oop a pin handle of the frame that builds it.
@@ -268,40 +361,57 @@ impl Draft {
         }
     }
 
-    /// The draft of another description like `object`, if that is one the encoder has made: its class
-    /// name and marks, and its projection where it has fields. `None` for anything else, a
-    /// `ProjectedDescription` that a program has filled with something else included.
+    /// The draft of another description like the one behind `object`, if that is one as the encoder makes
+    /// them: its class name and marks, and its projection where it has fields. `None` for anything else, a
+    /// `ProjectedDescription` that a program has filled with something else included: that says nothing
+    /// which the encoder has ever said of an object, and a part of it would pass for the whole (§19.11.6,
+    /// §19.11.7). So it is described like any other object.
+    ///
+    /// Nothing is taken over from it as it stands. The projection is the runtime's, since only that makes
+    /// an identity object of the class read-only; the names of the fields are the projection's or the
+    /// kernel's ([`listed_fields`]); the marks are a small number and the reason one of four words; the
+    /// class name is [`class_name_again`](Encoder::class_name_again)'s, and the fields are encoded.
     fn again(
         interp: &mut Interpreter,
-        heap: &Heap,
+        heap: &mut Heap,
+        process: &mut Process,
         pins: &Pins,
-        object: Oop,
-    ) -> Result<Option<Draft>, VmError> {
-        if !is_well_known(interp, heap, object, w::PROJECTED_DESCRIPTION)
-            || !heap.is_completed(object)
+        encoder: &mut Encoder<'_>,
+        object: usize,
+    ) -> Attempt<Option<Draft>> {
+        let held = pins.get(interp, object);
+        if !is_well_known(interp, heap, held, w::PROJECTED_DESCRIPTION) || !heap.is_completed(held)
         {
-            return Ok(None);
+            return Ok(Ok(None));
         }
-        let (projection, class_name) = (
-            rt_slot(heap, object, pd::PROJECTION)?,
-            rt_slot(heap, object, pd::CLASS_NAME)?,
-        );
-        let marks = rt_slot(heap, object, pd::MARKS)?.small_integer_value();
-        let lists_fields = is_well_known(interp, heap, projection, w::EXPORT_PROJECTION)
-            && heap.tag(projection) == Tag::VALUE;
-        let (Some(marks), true) = (
-            marks,
-            is_well_known(interp, heap, class_name, w::SYMBOL)
-                && (lists_fields && described_fields(interp, heap, object)?.is_some()
-                    || is_bare(interp, heap, object)?),
-        ) else {
-            return Ok(None);
+        let projection = rt_slot(heap, held, pd::PROJECTION)?;
+        let marks = rt_slot(heap, held, pd::MARKS)?.small_integer_value();
+        let Some(marks) = marks.filter(|marks| marks & !MARKS == 0) else {
+            return Ok(Ok(None));
         };
-        let reason = rt_slot(heap, object, pd::TRUNCATION)?;
+        let reason = rt_slot(heap, held, pd::TRUNCATION)?;
         let earlier = (["depth", "nodes", "bytes", "sequenceLength"].into_iter())
-            .find(|name| symbol_is(heap, reason, name.as_bytes()));
-        Ok(Some(Draft {
-            projection: lists_fields.then(|| pins.hold(interp, projection)),
+            .find(|name| is_symbol(interp, heap, reason, name.as_bytes()));
+        if earlier.is_none() && !is_nil(interp, reason) {
+            return Ok(Ok(None));
+        }
+        let has_projection = is_well_known(interp, heap, projection, w::EXPORT_PROJECTION)
+            && heap.tag(projection) == Tag::VALUE;
+        let lists_fields = has_projection
+            && match described_fields(interp, heap, held)? {
+                Some((names, _)) => listed_fields(interp, heap, projection, names)?.is_some(),
+                None => false,
+            };
+        if !lists_fields && !is_bare(interp, heap, held)? {
+            return Ok(Ok(None));
+        }
+        let projection = lists_fields.then(|| pins.hold(interp, projection));
+        let class_name = encoder.class_name_again(interp, heap, process, pins, object);
+        let Some(class_name) = attempt!(class_name) else {
+            return Ok(Ok(None));
+        };
+        Ok(Ok(Some(Draft {
+            projection,
             class_name: pins.hold(interp, class_name),
             fields: Vec::new(),
             marks: match earlier {
@@ -310,7 +420,7 @@ impl Draft {
             },
             truncation: None,
             earlier,
-        }))
+        })))
     }
 
     /// The place where the description that is made again was cut for `reason` has come, if that was why.
@@ -650,16 +760,18 @@ impl Encoder<'_> {
         path: &mut Vec<usize>,
     ) -> Attempt<Oop> {
         let room = interp.exported_mut().carried.position();
-        let again = Draft::again(interp, heap, pins, object)?;
+        let object_h = pins.hold(interp, object);
+        let again = Draft::again(interp, heap, process, pins, self, object_h);
+        let again = attempt!(again);
+        let object = pins.get(interp, object_h);
         let is_description = again.is_some();
         let mut draft = again.unwrap_or_else(|| Draft::of(interp, heap, pins, object));
         if let Some(excess) = excess {
             draft.truncate(excess.reason());
         }
         if is_description {
-            let object = pins.hold(interp, object);
             return self.described_again(
-                interp, heap, process, pins, draft, object, room, caps, depth, path,
+                interp, heap, process, pins, draft, object_h, room, caps, depth, path,
             );
         }
         // From here on what lies below is the program's.
@@ -669,6 +781,33 @@ impl Encoder<'_> {
         );
         self.remaking = outer;
         made
+    }
+
+    /// The class name of the description behind `source`, for another one like it: always the interned
+    /// Symbol. The encoder has put that there itself, and it counted under no limit. A Symbol that no table
+    /// has is the program's own and counts like every other text of a program, before it is interned.
+    /// `None` for one that does not fit, and for anything but a completed Symbol.
+    fn class_name_again(
+        &mut self,
+        interp: &mut Interpreter,
+        heap: &mut Heap,
+        process: &mut Process,
+        pins: &Pins,
+        source: usize,
+    ) -> Attempt<Option<Oop>> {
+        let name = rt_slot(heap, pins.get(interp, source), pd::CLASS_NAME)?;
+        if !is_well_known(interp, heap, name, w::SYMBOL) || !heap.is_completed(name) {
+            return Ok(Ok(None));
+        }
+        let known = (std::str::from_utf8(heap.bytes(name)).ok())
+            .and_then(|spelled| interp.symbol_named(heap, spelled));
+        if known.is_some() {
+            return Ok(Ok(known));
+        }
+        let Ok(name) = attempt!(self.carry(interp, heap, process, name)) else {
+            return Ok(Ok(None));
+        };
+        reporting(interp.interned_symbol(heap, process, name))
     }
 
     /// The description of `object`, no description itself, whose `draft` the caller has begun.
@@ -851,22 +990,23 @@ impl Encoder<'_> {
         depth: usize,
         path: &mut Vec<usize>,
     ) -> Attempt<()> {
-        let kernel = rt_slot(heap, pins.get(interp, projection), ep::KERNEL)?;
-        let kernel = KernelKind::of(heap, kernel).is_some();
         let fields = |interp: &Interpreter, heap: &Heap| {
             described_fields(interp, heap, pins.get(interp, source))?
                 .ok_or(VmError::Layout("the fields of a ProjectedDescription"))
         };
-        for i in 0..heap.len(fields(interp, heap)?.0) {
-            let (names, values) = fields(interp, heap)?;
-            let (name, value) = (rt_slot(heap, names, i)?, rt_slot(heap, values, i)?);
-            let kind = if kernel {
-                kernel_field(heap, name)
-            } else {
-                let projection = pins.get(interp, projection);
-                FieldKind::Declared(declared_kind(heap, projection, name)?)
+        let names = fields(interp, heap)?.0;
+        let listed = listed_fields(interp, heap, pins.get(interp, projection), names)?
+            .ok_or(VmError::Layout("the field names of a ProjectedDescription"))?;
+        for (i, Listed { name, kind }) in listed.into_iter().enumerate() {
+            let name = match name {
+                FieldName::Declared(at) => {
+                    let declared = rt_slot(heap, pins.get(interp, projection), ep::FIELDS)?;
+                    let name = rt_slot(heap, rt_slot(heap, declared, at)?, 0)?;
+                    pins.hold(interp, name)
+                }
+                FieldName::Kernel(name) => hold_symbol(interp, heap, process, pins, name)?,
             };
-            let name = pins.hold(interp, name);
+            let value = rt_slot(heap, fields(interp, heap)?.1, i)?;
             let length = (self.is_sequence(interp, heap, value)).then(|| heap.len(value));
             // The fields of a kernel projection count by what they hold.
             if matches!(kind, FieldKind::Declared(_) | FieldKind::Object)

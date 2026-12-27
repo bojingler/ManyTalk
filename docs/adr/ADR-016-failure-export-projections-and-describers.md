@@ -563,14 +563,22 @@ every field encoded again.
   made; the report can only show more for it.
 - *One that is too large as a whole* is described field by field too, `#truncated`, under the class name of
   the object. It had marks alone, and its own class name.
-- *What a program has put into an object of the class* is not taken for a description: only read-only Arrays of
-  one length, an established projection and a Symbol are.
+- *What a program has put into an object of the class* (2026-12-27) is described again only where the encoder
+  could have put it there. The projection is an established one. The names are fields of that projection, or the
+  kernel's for its kind, in their order and each once, in a read-only Array as long as that of the values. The
+  marks and the reason of a truncation are among those that exist, and the class name is a completed Symbol.
+  Anything else makes it an object like any other, of a class without a projection. It is refused as a whole,
+  and no field is left out alone: the rest would pass for a faithful report (§19.11.7), and the encoder has made
+  no part of it.
+- *Nothing is taken over as it stands.* The names come from the projection or the kernel, so there are never more
+  than it has fields. The class name is the interned Symbol. One that no table has is the program's own, and it
+  counts in the payload before it is interned (§19.8). The fields are encoded.
 - *A shortage* ends in the minimal failure, as at the first boundary (§27.6.4).
 
 The text of the specification does not ask for this: projections are ManyTalk's (§19.11.4 lists the minimum), and
 the loss was marked (§19.11.7). The purpose of section 3 does. No layout changes.
 
-Tests: `ProjectionAtFurtherBoundariesTest`; `ProjectedReportGraphTest` compares random graphs with their first
+Tests: `ProjectionAtFurtherBoundariesTest`; `ProjectionFilledByAProgramTest`; `ProjectedReportGraphTest` compares random graphs with their first
 description.
 
 ## Open questions
