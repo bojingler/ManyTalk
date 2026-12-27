@@ -142,16 +142,17 @@ fn the_image_is_found_by_flag_then_environment_then_working_directory_then_next_
     );
 
     //    A stale image there — of image format 3, an older checkout's, or of this format with
-    //    runtime layout 15, another branch's — is refused with the remedy, the message naming it
+    //    runtime layout 15, another branch's, or with another bytecode version — is refused with the remedy, the message naming it
     //    and the executable's image it was taken over; nothing is rebuilt (ADR-039 G, slice WS-S1;
     //    ADR-023 G.8).
     let stale = root.join("stale");
     std::fs::create_dir_all(stale.join("build")).unwrap();
     let fresh = std::fs::read(&image).unwrap();
-    // The format's word, and the low sixteen bits of the flags.
+    // The words of the format and of the bytecode version, and the low sixteen bits of the flags.
     for (at, number, says) in [
         (8, 3, "unsupported image format version 3"),
         (64, 15, "unsupported runtime layout version 15"),
+        (16, 3, "unsupported bytecode version 3"),
     ] {
         let mut bytes = fresh.clone();
         bytes[at..at + 2].copy_from_slice(&u16::to_le_bytes(number));
@@ -400,6 +401,25 @@ fn a_corpus_of_another_runtime_layout_is_built_by_no_command() {
                 assert!(!cwd.join(image).exists(), "{name}, {args:?}: {image}");
             }
         }
+        // The command to run instead is the refused one with the right corpus in the old one's
+        // place: the same image, and the other roots with it.
+        for (args, line) in [
+            (
+                &["build", "corpus", "app/src", "-o", "new.mtimage"][..],
+                "`manytalk build \"path/to/corpus\" \"app/src\" -o \"new.mtimage\"`",
+            ),
+            (
+                &["verify", "corpus", "any.mtimage"],
+                "`manytalk verify \"path/to/corpus\" \"any.mtimage\"`",
+            ),
+            (
+                &["run", "--eval", "3 + 4"],
+                "`manytalk build \"path/to/corpus\" -o build/kernel.mtimage`",
+            ),
+        ] {
+            let err = stderr(&run_in(&exe, &cwd, None, args));
+            assert!(err.contains(line), "{args:?}: {line}: {err}");
+        }
         for args in [
             &["inspect", "corpus"][..],
             &["convert", "corpus"],
@@ -443,13 +463,15 @@ fn the_way_out_of_an_old_corpus_works_as_the_message_has_it() {
         )
         .unwrap();
     };
-    let refused = |cwd: &Path, args: &[&str]| {
-        let output = run_in(&exe, cwd, None, args);
+    let refused_for = |cwd: &Path, image: Option<&Path>, args: &[&str], why: &str| {
+        let output = run_in(&exe, cwd, image, args);
         let err = stderr(&output);
         assert_eq!(output.status.code(), Some(1), "{args:?}: {err}");
-        assert!(err.contains("belong to another version"), "{args:?}: {err}");
+        assert!(err.contains(why), "{args:?}: {why}: {err}");
         err
     };
+    let refused =
+        |cwd: &Path, args: &[&str]| refused_for(cwd, None, args, "belong to another version");
     // What stands between two backquotes and begins with `start`.
     let quoted = |err: &str, start: &str| {
         err.split('`')
@@ -479,6 +501,41 @@ fn the_way_out_of_an_old_corpus_works_as_the_message_has_it() {
     assert!(line.contains(&*own.display().to_string()), "{line}");
     paste(&cwd, &line);
     assert_eq!(stdout(&run_in(&exe, &cwd, None, run)), "7\n");
+    let mut old_image = std::fs::read(cwd.join("build/kernel.mtimage")).unwrap();
+    old_image[64] = 15; // the runtime layout, in the flags' low bits
+
+    // An old image that $MANYTALK_IMAGE names, beside an old corpus/: the refusal says where the
+    // name comes from, and its command writes there, so that the same command runs afterwards.
+    let cwd = root.join("my image");
+    old_corpus(&cwd);
+    let mine = cwd.join("mine.mtimage");
+    std::fs::write(&mine, &old_image).unwrap();
+    let why = format!(
+        "$MANYTALK_IMAGE names {}: unsupported runtime layout version 15",
+        mine.display()
+    );
+    let err = refused_for(&cwd, Some(&mine), run, &why);
+    paste(&cwd, &quoted(&err, "manytalk build \""));
+    assert_eq!(stdout(&run_in(&exe, &cwd, Some(&mine), run)), "7\n");
+    // The same by --image, and by the way over the old corpus/, whose refusal repeats the -o.
+    std::fs::write(&mine, &old_image).unwrap();
+    let named = &["run", "--image", "mine.mtimage", "--eval", "3 + 4"][..];
+    let err = refused_for(&cwd, None, named, "run: mine.mtimage: unsupported runtime");
+    assert!(quoted(&err, "manytalk build \"").ends_with(" -o \"mine.mtimage\""));
+    let err = refused(&cwd, &["build", "corpus", "-o", "mine.mtimage"]);
+    paste(&cwd, &quoted(&err, "manytalk build "));
+    assert_eq!(stdout(&run_in(&exe, &cwd, None, named)), "7\n");
+    // The archive's own image is not written to: the command builds the working directory's, which
+    // comes first where the image was searched, and there is none where it was named.
+    let archives = bundle.join("kernel.mtimage");
+    std::fs::write(&archives, &old_image).unwrap();
+    let unsupported = "kernel.mtimage: unsupported runtime layout version 15";
+    let err = refused_for(&cwd, None, run, unsupported);
+    let line = quoted(&err, "manytalk build \"");
+    assert!(line.ends_with(" -o build/kernel.mtimage"), "{line}");
+    let err = refused_for(&cwd, Some(&archives), run, unsupported);
+    assert!(!err.contains("manytalk build \""), "{err}");
+    std::fs::remove_file(&archives).unwrap();
 
     // A project, with the option added to the command that was refused; then without it.
     let cwd = root.join("project");

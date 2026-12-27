@@ -114,7 +114,8 @@ impl ResolvedProject {
     /// Refuses a kernel of another runtime layout ([`check_kernel_layout`]). Without `--kernel` the
     /// search goes on to the binary's own corpus when the working directory's is gone.
     pub fn check_kernel(&self) -> Result<(), String> {
-        check_kernel_layout(&self.kernel, self.kernel_found.and_then(|_| own_corpus()))
+        let next = self.kernel_found.and_then(|_| own_corpus());
+        check_kernel_layout(&self.kernel, next, None)
     }
 
     /// Plans both roots as `build` plans them, with this binary's primitive table.

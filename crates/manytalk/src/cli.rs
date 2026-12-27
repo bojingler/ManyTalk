@@ -1883,8 +1883,17 @@ impl Roots {
         if let Some(project) = &resolved {
             project.check_kernel().map_err(fail)?;
         }
-        for root in roots {
-            crate::session::check_kernel_layout(root, None).map_err(fail)?;
+        for (at, root) in roots.iter().enumerate() {
+            // The command as it was given, with the right corpus in this root's place.
+            let line = |corpus: &str| {
+                let mut words = vec![format!("manytalk {command}")];
+                words.extend(roots.iter().map(|root| crate::session::quoted(root)));
+                words[at + 1] = corpus.to_string();
+                words.extend((command == "build").then(|| "-o".to_string()));
+                words.extend(image.map(crate::session::quoted));
+                words.join(" ")
+            };
+            crate::session::check_kernel_layout(root, None, Some(&line)).map_err(fail)?;
         }
         match resolved {
             Some(resolved) => Ok(Roots {

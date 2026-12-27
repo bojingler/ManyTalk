@@ -911,11 +911,12 @@ leave `COVERED` empty. No code is left that reads what an image of layout 14 has
 **An image of another layout does not run** (ADR-023 G.8 as amended). Format 4 alone does not tell
 layout 16 from layout 15, which an image of another branch has with the same format, and that kernel
 reads `TARGET` too. So `mt_boot::open_image_bytes_with`, where every session of `manytalk` opens its
-image, compares the layout as well and refuses an older and a newer one with the remedy:
-"unsupported runtime layout version 15: this ManyTalk has runtime layout 16; rebuild it with
+image, compares the layout as well (`check_runnable`) and refuses an older and a newer one with the
+remedy: "unsupported runtime layout version 15: this ManyTalk has runtime layout 16; rebuild it with
 `manytalk build` (or `build --project`)". From here on a changed layout keeps an image from being
-misread even where nobody thought of moving the format. `inspect` reads the image and notes the
-difference.
+misread even where nobody thought of moving the format. The bytecode version is compared in the same
+place: it was as unprotected, and an image marked with another one ran. `inspect` reads the image
+and notes the difference.
 
 **The kernel's sources name their layout too**, in `corpus/Kernel-Objects/runtime-layout.st`:
 `RuntimeLayout { #version : 16 }`. The format protects images, and an image is built from sources

@@ -206,18 +206,50 @@ fn build_inspect_verify_the_corpus() {
 
     // ADR-023 D.2, G.8 (slice WS-W2.1, and as amended): an image of another runtime layout than
     // this build's — an older one, 15, and a newer one, 17: the same image with the flags' low
-    // sixteen bits saying so — is refused by every command that would run it, with the remedy, as
-    // one of another format is; by `verify` with the mismatch, which names both versions; and
-    // `inspect` still reads it and notes the version this build expects.
-    let old = dir.join("layout.mtimage");
+    // sixteen bits saying so — or of another bytecode version is refused by every command that
+    // would run it, with the remedy, as one of another format is; by `verify` with the mismatch,
+    // which names both versions; and `inspect` still reads it and notes the versions this build
+    // expects.
+    let old = dir.join("versions.mtimage");
     let old_text = old.to_str().unwrap();
-    let mut bytes = std::fs::read(&image).unwrap();
-    let flags_at = 8 + 8 + 8 + 8 + 32;
-    let flags = u64::from_le_bytes(bytes[flags_at..flags_at + 8].try_into().unwrap());
-    assert_eq!(flags & 0xFFFF, 16, "the image records runtime layout 16");
-    for layout in [15u64, 17] {
-        let other = (flags & !0xFFFF) | layout;
-        bytes[flags_at..flags_at + 8].copy_from_slice(&other.to_le_bytes());
+    let fresh = std::fs::read(&image).unwrap();
+    let (bytecode_at, flags_at) = (8 + 8, 8 + 8 + 8 + 8 + 32);
+    assert_eq!(
+        (
+            fresh[bytecode_at..][..2].to_vec(),
+            fresh[flags_at..][..2].to_vec()
+        ),
+        (vec![2, 0], vec![16, 0]),
+        "the image records bytecode version 2 and runtime layout 16"
+    );
+    for (at, number, refusal, reads, compares, mismatch) in [
+        (
+            flags_at,
+            15u8,
+            "unsupported runtime layout version 15: this ManyTalk has runtime layout 16",
+            "layout version:   15",
+            "layout version:   image 15, this build 16",
+            "mismatch: runtime layout version",
+        ),
+        (
+            flags_at,
+            17,
+            "unsupported runtime layout version 17: this ManyTalk has runtime layout 16",
+            "layout version:   17",
+            "layout version:   image 17, this build 16",
+            "mismatch: runtime layout version",
+        ),
+        (
+            bytecode_at,
+            3,
+            "unsupported bytecode version 3: this ManyTalk has bytecode version 2",
+            "bytecode version: 3",
+            "bytecode version: image 3, this build 2",
+            "mismatch: bytecode version",
+        ),
+    ] {
+        let mut bytes = fresh.clone();
+        bytes[at] = number;
         std::fs::write(&old, &bytes).unwrap();
         for args in [
             &["run", "--image", old_text, "--eval", "3 + 4"][..],
@@ -227,32 +259,25 @@ fn build_inspect_verify_the_corpus() {
         ] {
             let refused = manytalk(args);
             let err = stderr(&refused);
-            assert!(!refused.status.success(), "{layout}, {args:?}: {err}");
+            assert!(!refused.status.success(), "{refusal}, {args:?}: {err}");
             assert!(
                 err.contains(&format!(
-                    "{old_text}: unsupported runtime layout version {layout}: this ManyTalk has \
-                     runtime layout 16; rebuild it with `manytalk build` (or `build --project`)"
+                    "{old_text}: {refusal}; rebuild it with `manytalk build` (or `build --project`)"
                 )),
-                "{layout}, {args:?}: {err}"
+                "{args:?}: {err}"
             );
             assert!(!err.contains("panicked"), "{err}");
         }
         let verified = manytalk(&["verify", corpus_text, old_text]);
         assert_eq!(verified.status.code(), Some(1));
         let out = stdout(&verified);
-        assert!(
-            out.contains(&format!("layout version:   image {layout}, this build 16")),
-            "{out}"
-        );
-        assert!(out.contains("mismatch: runtime layout version"), "{out}");
+        assert!(out.contains(compares), "{out}");
+        assert!(out.contains(mismatch), "{out}");
         assert!(out.contains("verify failed"), "{out}");
         let inspected = manytalk(&["inspect", old_text]);
         assert!(inspected.status.success(), "{}", stderr(&inspected));
         let out = stdout(&inspected);
-        assert!(
-            out.contains(&format!("layout version:   {layout}")),
-            "{out}"
-        );
+        assert!(out.contains(reads), "{out}");
         assert!(
             out.contains("note: this build expects bytecode version 2 and layout version 16"),
             "{out}"

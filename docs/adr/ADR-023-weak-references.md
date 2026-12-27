@@ -763,15 +763,15 @@ binary of layout 10 needs a fresh image: swapping a long-running server's binary
 image again, and an older binary must not be given a newer image.
 
 *Amended on 2026-12-27 (ADR-005's note on runtime layout 16):* `run`, `test`, `serve` and `mcp`
-compare the layout version now and refuse an image of another one, older or newer, with the remedy,
-as they refuse another image format (D201 (1)). That they did not was a statement of what the loader
-did, here, in the Context and in D.2, and left the care to whoever swaps a binary. It was not
-enough: the format moves only when somebody sees that an image would be misread, and two lines of
-development had format 4 at the same time with layouts 15 and 16, and a binary of the second would
-have opened an image of the first and answered `nil` from it. The layout version is the finer number
-and was in the image all along. A server's binary still needs a fresh image; without one it does not
-start. `inspect` reads an image of another layout and notes the difference, and `verify` reports the
-mismatch, as before.
+compare the layout version now, and the bytecode version with it, and refuse an image of another
+one, older or newer, with the remedy, as they refuse another image format (D201 (1)). That they did
+not was a statement of what the loader did, here, in the Context and in D.2, and left the care to
+whoever swaps a binary. It was not enough: the format moves only when somebody sees that an image
+would be misread, and two lines of development had format 4 at the same time with layouts 15 and 16,
+and a binary of the second would have opened an image of the first and answered `nil` from it. The
+layout version is the finer number and was in the image all along. A server's binary still needs a
+fresh image; without one it does not start. `inspect` reads an image of another layout and notes the
+difference, and `verify` reports the mismatch, as before.
 
 ## Consequences
 

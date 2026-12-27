@@ -87,10 +87,11 @@ layout they are written for (`corpus/Kernel-Objects/runtime-layout.st`; ADR-005'
 16), and sources that name none are older. When it is not this binary's, `build`, `verify` and every
 command that would build an image itself, also under `--project`, stop with exit 1 and write
 nothing. The search does not go on to the next place. The message names the folder, both layouts and
-the way out, in commands that can be pasted: `manytalk build` with the `corpus/` that came with this
-binary, or with `--project` the `--kernel` to add. Where the command found the folder by its search,
-and the search would go on to the binary's own, moving the folder away helps too, and the message
-says so. `lint`, `convert` and `inspect` read such sources as before.
+the way out, in commands that can be pasted: the refused `build` or `verify` itself with the
+`corpus/` that came with this binary in the old one's place, `manytalk build` for a command that
+wanted to build its image, and with `--project` the `--kernel` to add. Where the command found the
+folder by its search, and the search would go on to the binary's own, moving the folder away helps
+too, and the message says so. `lint`, `convert` and `inspect` read such sources as before.
 
 #### A checkout's binary
 
@@ -118,11 +119,14 @@ binary there takes the `kernel.mtimage` beside it and writes nothing.
 
 `inspect` and `verify` take their image as an argument. Every command refuses an image of another
 image format, with the remedy: format 4 is read, and 0.10 wrote format 3. Within a format, `run`,
-`test`, `serve` and `mcp` refuse an image of another runtime layout in the same way, older or newer
-(`unsupported runtime layout version 15: this ManyTalk has runtime layout 16; rebuild it with …`),
-so a server's binary is swapped only with a fresh image (ADR-023 G.8); `verify` reports the
-mismatch, and `inspect` reads the image and notes it. Under `--project` none of this applies: the
-command builds the project's image afresh and loads it ([below](#application-projects)).
+`test`, `serve` and `mcp` refuse an image of another runtime layout or bytecode version in the same
+way, older or newer (`unsupported runtime layout version 15: this ManyTalk has runtime layout 16;
+rebuild it with …`). Their refusal says when `$MANYTALK_IMAGE` named the image, and has the whole
+command that rebuilds it where it lies: `manytalk build --project` for a project's image, and for
+any other the build of the kernel alone. So a server's binary is swapped only with a fresh image
+(ADR-023 G.8); `verify` reports the mismatch, and `inspect` reads the image and notes it. Under
+`--project` none of this applies: the command builds the project's image afresh and loads it
+([below](#application-projects)).
 
 ### Application projects
 

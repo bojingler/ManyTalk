@@ -22,7 +22,7 @@ use mt_heap::{Heap, HeapConfig, ImageError, ImageMeta, LoadedImage, MAGIC};
 use mt_syntax::TemporariesPolicy;
 use mt_values::{KnownClasses, StateError, Values, ValuesState};
 
-use crate::image::image_flags;
+use crate::image::{image_flags, meta_is_compatible};
 use crate::sha256::hex;
 
 /// The virtual base `inspect_image` loads at.
@@ -94,6 +94,8 @@ pub enum InspectError {
     /// The image is of this runtime layout version and not of this build's, and was to run
     /// (ADR-023 G.8 as amended; [`inspect_image`] reads it).
     RuntimeLayout(u16),
+    /// The same for the bytecode version.
+    BytecodeVersion(u64),
     /// The heap loaded but does not follow the boot layouts; the text names the first
     /// expectation that failed.
     Layout(String),
@@ -116,6 +118,12 @@ impl fmt::Display for InspectError {
                 f,
                 "unsupported runtime layout version {version}: this ManyTalk has runtime layout \
                  {RUNTIME_LAYOUT_VERSION}; rebuild it with `manytalk build` (or `build --project`)"
+            ),
+            InspectError::BytecodeVersion(version) => write!(
+                f,
+                "unsupported bytecode version {version}: this ManyTalk has bytecode version {}; \
+                 rebuild it with `manytalk build` (or `build --project`)",
+                mt_bytecode::BYTECODE_VERSION
             ),
             InspectError::Layout(what) => write!(f, "unexpected image layout: {what}"),
             InspectError::State(e) => write!(f, "value-domain state: {e}"),
@@ -147,8 +155,11 @@ fn u64_at(bytes: &[u8], at: usize) -> Result<u64, ImageError> {
         .ok_or(ImageError::Truncated)
 }
 
-/// Reads the header and table of contents of an image file.
-pub fn read_header(bytes: &[u8]) -> Result<ImageHeader, ImageError> {
+/// How many bytes of an image [`check_runnable`] reads: the header up to its flags.
+pub const VERSIONS_BYTES: usize = 72;
+
+/// The builder's metadata in the first [`VERSIONS_BYTES`] of an image of this format.
+fn read_meta(bytes: &[u8]) -> Result<ImageMeta, ImageError> {
     if bytes.get(..8).ok_or(ImageError::Truncated)? != MAGIC {
         return Err(ImageError::BadMagic);
     }
@@ -156,14 +167,37 @@ pub fn read_header(bytes: &[u8]) -> Result<ImageHeader, ImageError> {
     if format_version != mt_heap::FORMAT_VERSION {
         return Err(ImageError::UnsupportedVersion(format_version));
     }
-    let bytecode_version = u64_at(bytes, 16)?;
+    Ok(ImageMeta {
+        bytecode_version: u64_at(bytes, 16)?,
+        corpus_content_hash: bytes
+            .get(32..64)
+            .ok_or(ImageError::Truncated)?
+            .try_into()
+            .expect("32 bytes"),
+        flags: u64_at(bytes, 64)?,
+    })
+}
+
+/// Whether an image that begins with `bytes`, at least [`VERSIONS_BYTES`] of it, runs on this
+/// build. One of another runtime layout or bytecode version is refused, as one of another format is
+/// (ADR-023 G.8 as amended; ADR-005's note on runtime layout 16): its kernel reads slots that the
+/// runtime of this build fills in another way, or its methods hold instructions of another
+/// meaning, and it would answer wrongly without an error. The error names the first that differs.
+pub fn check_runnable(bytes: &[u8]) -> Result<(), InspectError> {
+    let meta = read_meta(bytes)?;
+    if meta_is_compatible(&meta) {
+        return Ok(());
+    }
+    Err(match image_flags::layout_version(meta.flags) {
+        RUNTIME_LAYOUT_VERSION => InspectError::BytecodeVersion(meta.bytecode_version),
+        layout => InspectError::RuntimeLayout(layout),
+    })
+}
+
+/// Reads the header and table of contents of an image file.
+pub fn read_header(bytes: &[u8]) -> Result<ImageHeader, ImageError> {
+    let meta = read_meta(bytes)?;
     let hash_salt = u64_at(bytes, 24)?;
-    let corpus_content_hash: [u8; 32] = bytes
-        .get(32..64)
-        .ok_or(ImageError::Truncated)?
-        .try_into()
-        .expect("32 bytes");
-    let flags = u64_at(bytes, 64)?;
     let count = u64_at(bytes, 72)?;
     if count > 64 {
         return Err(ImageError::Corrupt("segment count"));
@@ -178,12 +212,8 @@ pub fn read_header(bytes: &[u8]) -> Result<ImageHeader, ImageError> {
         });
     }
     Ok(ImageHeader {
-        format_version,
-        meta: ImageMeta {
-            bytecode_version,
-            corpus_content_hash,
-            flags,
-        },
+        format_version: mt_heap::FORMAT_VERSION,
+        meta,
         hash_salt,
         segments,
     })
@@ -899,22 +929,11 @@ impl OpenedImage {
     }
 }
 
-/// [`read_header`] of an image that is to run. One of another runtime layout is refused, as one of
-/// another format is (ADR-023 G.8 as amended; ADR-005's note on runtime layout 16): its kernel reads
-/// slots that the runtime of this build fills in another way, and would answer wrongly without an
-/// error.
-fn runnable_header(bytes: &[u8]) -> Result<ImageHeader, InspectError> {
-    let header = read_header(bytes)?;
-    match header.layout_version() {
-        RUNTIME_LAYOUT_VERSION => Ok(header),
-        other => Err(InspectError::RuntimeLayout(other)),
-    }
-}
-
-/// Loads an image from bytes at `base` and restores its values state. An image of another runtime
-/// layout is refused.
+/// Loads an image from bytes at `base` and restores its values state. An image that does not run on
+/// this build is refused ([`check_runnable`]).
 pub fn open_image_bytes(bytes: &[u8], base: u64) -> Result<OpenedImage, InspectError> {
-    let header = runnable_header(bytes)?;
+    check_runnable(bytes)?;
+    let header = read_header(bytes)?;
     let LoadedImage { heap, roots, meta } = Heap::load(bytes, base)?;
     let values = restore_values(&heap, &roots)?;
     Ok(OpenedImage {
@@ -939,12 +958,13 @@ pub fn open_image(path: &Path) -> Result<OpenedImage, InspectError> {
 /// limit (ADR-031 J.2) and on Windows its semispaces' kind (`HeapConfig::zeroed_semispaces`;
 /// ADR-027 B.2, the owner's decision D62), `Heap::load_configured` — and restores its values
 /// state, as [`open_image_bytes`] does at a base. Every session of `manytalk` opens its image here,
-/// so that `run`, `test`, `serve` and `mcp` refuse another runtime layout in one place.
+/// so that `run`, `test`, `serve` and `mcp` refuse what [`check_runnable`] refuses in one place.
 pub fn open_image_bytes_with(
     bytes: &[u8],
     config: HeapConfig,
 ) -> Result<OpenedImage, InspectError> {
-    let header = runnable_header(bytes)?;
+    check_runnable(bytes)?;
+    let header = read_header(bytes)?;
     let LoadedImage { heap, roots, meta } = Heap::load_configured(bytes, config)?;
     let values = restore_values(&heap, &roots)?;
     Ok(OpenedImage {
