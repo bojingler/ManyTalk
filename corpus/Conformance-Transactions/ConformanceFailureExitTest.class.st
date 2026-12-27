@@ -1107,6 +1107,70 @@ ConformanceFailureExitTest >> testAReturnBetweenTwoFailingBodiesWithoutARestartO
 			equals: (self class endOfTwoBodies: case signalling: Warning) ]
 ]
 
+{ #category : #fixtures }
+ConformanceFailureExitTest class >> returnFromACleanup: aCase noting: aLog [
+	"A cleanup block with a nested one in it, which signals a Warning. A handler around the nested one returns 8 with ^,
+	out of both; the last line of the outer one is still to come. Whose cleanup block it is: in the case #ofTheHandler
+	that of a handler outside a failing scope, run by this handler's ^ #first; in the case #begunWithin the same, but
+	the ^ #first begins in it; in the case #onlyFailing that of the failing body; in the case #left too, while the
+	handler outside leaves the scope with return: #outside."
+	| cleaning |
+	cleaning := [ :aBlock |
+		[ aBlock ensure: [ aLog add: #signals. Warning signal. aLog add: #afterTheSignal ] ]
+			on: Warning
+			do: [ :e | aLog add: #handler. ^ 8 ].
+		aLog add: #restOfTheCleanup ].
+	^ [ TaskScope run: [ :scope |
+		[ [ ZeroDivide signal ] ensure: [
+			aLog add: #body.
+			aCase == #onlyFailing ifFalse: [ ConformanceResumableSignal new signal ] ] ]
+				ensure: [
+					(aCase == #onlyFailing or: [ aCase == #left ]) ifTrue: [
+						cleaning value: [ aLog add: #step ] ] ] ] ]
+		on: ConformanceResumableSignal
+		do: [ :e |
+			aCase == #left ifTrue: [ e return: #outside ].
+			aCase == #ofTheHandler ifTrue: [
+				[ [ ^ #first ] ensure: [ cleaning value: [ aLog add: #step ] ] ] ensure: [ aLog add: #further ] ].
+			[ [ aLog add: #own ] ensure: [ cleaning value: [ ^ #first ] ] ] ensure: [ aLog add: #further ] ]
+]
+
+{ #category : #fixtures }
+ConformanceFailureExitTest class >> endOfACleanup: aCase [
+	"As endOfTwoBodies:signalling:."
+	| log answer |
+	log := OrderedCollection new.
+	answer := [ self returnFromACleanup: aCase noting: log ]
+		on: ScopeFailure
+		do: [ :e | e return: e cause class name asSymbol ].
+	^ { answer. log asArray }
+]
+
+{ #category : #'tests - a task scope' }
+ConformanceFailureExitTest >> testAReturnOutOfTheCleanupBlockOfAHandlerThatLeaves [
+	<conforms: 'F-34.3-885'>
+	"§10.8: the handler has decided to leave with #first. A return out of its cleanup block, by a handler within that,
+	is not performed. The cleanup block ends as a whole, and a further one runs."
+	self
+		assert: { #first. #(#body #step #signals #handler #further) asArray }
+		equals: (self class endOfACleanup: #ofTheHandler)
+]
+
+{ #category : #'tests - a task scope' }
+ConformanceFailureExitTest >> testAReturnOutOfOtherCleanupBlocks [
+	"The limits of the last test. A transfer that begins in the cleanup block doesn't run it, so the return replaces it.
+	The cleanup block of the failing body ends as a whole too, whether the body only fails or is being left."
+	self
+		assert: { 8. #(#body #own #signals #handler #further) asArray }
+		equals: (self class endOfACleanup: #begunWithin).
+	self
+		assert: { #ZeroDivide. #(#body #step #signals #handler) asArray }
+		equals: (self class endOfACleanup: #onlyFailing).
+	self
+		assert: { #outside. #(#body #step #signals #handler) asArray }
+		equals: (self class endOfACleanup: #left)
+]
+
 { #category : #'tests - a task scope' }
 ConformanceFailureExitTest >> testTheSameForHandlersThatPassTheSignalOn [
 	"§10.8: 'It holds for the cleanup blocks of the handler whose transfer it is and of a handler that has passed the

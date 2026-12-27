@@ -822,7 +822,8 @@ cancellation (§8.3) and in an abortive exit (§18.4).
   it. Who performs the `^` is asked as above: a handler that was set up within the cleanup block belongs to it;
   one that lies around it, or outside the scope, and has taken a signal of it leaves as it will. If its `^` is
   held further out all the same, by the cleanup in which it was set up, the transfer stays as well, since a
-  return that is not performed changes nothing (F-34.3-870). Once the scope has been left the question does not arise.
+  return that is not performed changes nothing (F-34.3-870): the cleanup block that raised the signal ends. Where the
+  `^` leaves a cleanup block of the handler whose transfer it is, that block ends as a whole (F-34.3-885). Once the scope has been left the question does not arise.
 - **What leaves a cleanup block** takes the failure's place, as before, and ends what that block had set up:
   the cleanups on its way carry the mark too. The host has reported the first failure of a process
   (`Host::report_unhandled`). A cleanup block of a scope's body can choose a restart outside the scope, or

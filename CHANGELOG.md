@@ -236,7 +236,8 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
       do: [ :e | [ ^ #first ] ensure: [ ^ #second ] ]
   ```
 
-  In a cleanup block of the handler itself: this answered `#second` in 0.10.0 and answers `#first` now. If the
+  In a cleanup block of the handler itself: this answered `#second` in 0.10.0 and answers `#first` now, also where
+  a further handler, set up within that cleanup block, has the `^` (F-34.3-885). If the
   other value is meant, put it into the handler's own `^`. So it is in a cleanup block of a handler that has
   passed the signal on to that one with `pass` or `outer`. And in a cleanup block within a further
   `TaskScope run:` that the cleanup block of the body has opened: there the handler's transfer was lost, and
