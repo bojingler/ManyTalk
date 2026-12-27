@@ -20,6 +20,8 @@ that morning, its third from 2026-12-17, its second from 2026-12-15; v1.5's four
 the twelfth draft, edition 16 before), R1 to R9; the Foundation
 §1, §2.1, §3.4.1, §4.1, §13 to §15, §16.6, §18, §19.11, §28.3, §30. ADR-001, -002, -006, -007,
 -008, -011, -014, -016, -017, -019, -021, -023, -035. TESSERA's decisions T1 to T9.
+**A bare § in this record is the TESSERA specification's**, L with a number a line of it. A section of
+ManyTalk's Foundation Specification is written "Foundation §".
 
 ## Context
 
@@ -62,15 +64,15 @@ transition and never run the method again (§1.3, §2.1). TESSERA defines its ow
 - Objects belong to exactly one of two branches; `Object` has two direct subclasses, enforced by
   the Foundation §1, the boot planner, `Behavior primDefine:` and row R-1-01. A class's branch and
   kind come from its header's `#kind`, not from its ancestry (`mt_syntax::tonel`, `mt_boot`).
-- Authority follows the process, never the reference (§4.1; ADR-002): a send to another process's
+- Authority follows the process, never the reference (Foundation §4.1; ADR-002): a send to another process's
   object runs in the sender and fails at the first slot it touches. Routing to a home therefore
   has to happen before the send reaches a slot, at the reference.
-- An actor has one turn at a time, a bounded mailbox and a region of its own (§13 to §15;
+- An actor has one turn at a time, a bounded mailbox and a region of its own (Foundation §13 to §15;
   ADR-017); a turn that waits keeps the actor's exclusion.
-- `Transaction atomic:` covers actor-owned storage for rollback (§3.4.1; ADR-019 C.2), refuses
+- `Transaction atomic:` covers actor-owned storage for rollback (Foundation §3.4.1; ADR-019 C.2), refuses
   every effect before effect — clocks, entropy, files, sockets, sleeps, spawns, actor sends
-  (§16.6) — and hands an exception that crosses its boundary to the outside as a typed
-  reconstruction of the fields its escape schema declares (§18.2, §19.11; ADR-016).
+  (Foundation §16.6) — and hands an exception that crosses its boundary to the outside as a typed
+  reconstruction of the fields its escape schema declares (Foundation §18.2, §19.11; ADR-016).
 - Values cross every boundary; a value whose fields are immediates or reference-free values is
   admitted without a walk (ADR-016). A value class may define `doesNotUnderstand:`.
 - Shared state crosses as a `SharedReference`, each side building its own facade over it
@@ -101,7 +103,7 @@ transition and never run the method again (§1.3, §2.1). TESSERA defines its ow
 
 1. **`RemoteObject` is a kernel class, a third direct subclass of `Object`**, abstract, and not a
    subclass of `IdentityObject` (T10). `IdentityObject` implements `objectId` (the image's 64-bit
-   ID, §2.1, which differs on every replica, where a remote object's identity is its OID), `copy`
+   ID, Foundation §2.1, which differs on every replica, where a remote object's identity is its OID), `copy`
    (`shallowCopy postCopy`, wrong for the form outside the home, whose copy only its home can
    make) and `isValue`; both compilers classify a receiver below it as owned (the boundary-capture
    warning; `ScopeAnalyser`, `mt_compiler::boundaries`); and kernel code to come will be written
@@ -493,7 +495,7 @@ transition and never run the method again (§1.3, §2.1). TESSERA defines its ow
      so the copier's entry under `copies` is kept in them too. The copies, the map and the copier
      are allocated where the caller allocates (D180): while `allocateDuring:` selects a shared
      region, all three are the region's, and an object of a shared region may hold no ordinary
-     block (§4.14.5, `BoundaryViolation`). So the copier holds none: its decoders, one per
+     block (Foundation §4.14.5, `BoundaryViolation`). So the copier holds none: its decoders, one per
      timeline, hold the copier and the timeline and ask it by message for an object of another
      home they do not hold (`outsideObjectOf:timeline:`; amended 2026-12-15, when the decoders'
      block was found to refuse every copy under a shared region's allocation). The walker's cost
@@ -669,7 +671,7 @@ The work bound's key (G item 3; ADR-019 B.12 as amended again for H3, T47) is th
 close too: a turn runs in its home's process, so reflection — `thisContext` and its senders'
 receivers and temporaries, an exception's `signalContext`, `instVarAt:` on an object it reaches —
 can find the key of the home's limit and pause or charge it. Closing it needs a rule of reflection
-across a limited block (§28.1), recorded until then.
+across a limited block (Foundation §28.1), recorded until then.
 
 ### I. The order of the work
 
@@ -742,11 +744,11 @@ D-numbers at the merge):
   record proposes, for the administrator's revision: "`Object` is abstract. Its only direct
   subclasses are `ValueObject`, `IdentityObject` and `RemoteObject`. Every application-visible
   object belongs to exactly one of the three. An instance of a subclass of `RemoteObject` has
-  identity, as an identity object has (§1.1, §2), whose object ID is its home's (TESSERA §1.1.1)
-  rather than the image's; outside its home it is represented by a stand-in." §1.1's rules
+  identity, as an identity object has (Foundation §1.1, §2), whose object ID is its home's (TESSERA §1.1.1)
+  rather than the image's; outside its home it is represented by a stand-in." Foundation §1.1's rules
   unchanged, a remote object counting as an identity object for them. The administrator revised
-  §1 so on 2026-11-25, keeping "Ordinary subclass creation and reflective modification must
-  preserve this division."; since then code and §1 agree.
+  the Foundation's §1 so on 2026-11-25, keeping "Ordinary subclass creation and reflective modification must
+  preserve this division."; since then code and the Foundation's §1 agree.
 - **T11, the write set:** `Transaction class >> writtenObjects` in TM1 (H2).
 - **T12, the float type:** CBOR's binary64 item (E.2).
 - **T18, blocks (2026-11-25):** "Hood item now, in TM1": H10 (F), the block form D.10.
@@ -770,8 +772,8 @@ buffering order — shared writes: a region-0 object's slots, a shared region's 
 once whatever its count of writes, the first entry naming it deciding its place. Left out:
 
 - every runtime-protected object (tag 0): an older frame's `Context`, so that a store into an outer
-  temporary is no object write (ADR-019 C.3; §17.2); a `SharedStorage`'s storage object, which has
-  no application-visible backing reference (§4.14.1) — **a shared cell's write is therefore never
+  temporary is no object write (ADR-019 C.3; Foundation §17.2); a `SharedStorage`'s storage object, which has
+  no application-visible backing reference (Foundation §4.14.1) — **a shared cell's write is therefore never
   listed**, buffered (redo) or in place under an exclusive grant (undo) —; a class object whose
   class-side `var` slot was written;
 - a `var` binding (`Location::Binding`), a runtime table no primitive answers;
@@ -793,7 +795,7 @@ established predecessors' in the family's delta, neither simply reachable from t
 process, so they are not listed. The Array is made in the process's home region whatever
 allocation domain is selected (`new_runtime_array`), so an `allocateDuring:` shared region never
 receives references to owned objects, and tentatively, with the attempt; the objects are rooted in
-the interpreter's scratch holder across its allocation. Process state (§30.1), transactional, a
+the interpreter's scratch holder across its allocation. Process state (Foundation §30.1), transactional, a
 guard inside a speculative attempt. No barrier, mode or hot path changed; ADR-019 has a note.
 
 Tests: `mt-process`'s `the_written_objects_are_the_logs_targets_each_once_without_runtime_storage`
@@ -811,7 +813,7 @@ in `mt_interp::primitives::numbers` over `mt_values::float_ieee_bytes` and
 `mt_values::float_from_ieee_bytes`: the binary64 most significant byte first — sign, exponent,
 fraction, as CBOR's binary64 item (major type 7, additional information 27) carries it —, a fresh
 completed `ByteArray` one way and a completed `Float` the other. The corpus's rule that every NaN is
-the one canonical NaN (Float's class comment, §1.8.4) holds both ways: a Float holds the canonical
+the one canonical NaN (Float's class comment, Foundation §1.8.4) holds both ways: a Float holds the canonical
 NaN, so a NaN's bytes are `7ff8000000000000`, which is T12's NaN, and the bytes of every NaN —
 either sign, quiet or signalling, any payload — build it; every other bit pattern builds its own
 datum, `-0.0` apart from `0.0`, so `(Float fromIeeeBytes: f ieeeBytes) == f` for every Float `f`.
@@ -894,7 +896,7 @@ the stand-in's runtime layout version record the header and the layout.
   without the bit would be looked up under the protocol's key; a subclass's `basicNew` makes an
   ordinary resident); `Behavior primDefine:`'s refusal of a class under `Object` names the three
   roots; R-1-01's test asserts them (`testObjectHasExactlyTheThreeRoots`). The texts that now
-  differ from the Foundation's §1 as it stands are listed in the slice's hand-back; §1 is the
+  differ from the Foundation's §1 as it stands are listed in the slice's hand-back; Foundation §1 is the
   administrator's to revise ("Decided", T10).
 - **The corpus**: `RemoteObject` (no `#kind`, `isValue`, `copy`, the class side's
   `remoteForward:arguments:to:` signalling `RemoteRouteMissing`) and `RemoteStandIn` in
@@ -3084,7 +3086,7 @@ home's use of it is the session's, not the slice's.
   tag `#StepLimitExceeded` — a Symbol only, named by `TransactionFailure class >> stepLimitTag` so
   that the delivery finds it interned and allocates nothing — and the origin `#error`; its reason is
   `#stepLimit`, a new minimal-failure code, `mt_ledger::Reason::StepLimit = 7` (main's answer 2;
-  §27.6.4 lists its codes as a minimum). The delivery is shared with `abort_exhausted`
+  Foundation §27.6.4 lists its codes as a minimum). The delivery is shared with `abort_exhausted`
   (`deliver_reserved_minimal`), and the cancellation test with the retry (`cancelling_above`).
 - **The choices the layers left** (main accepted all four): outside a transaction the message
   signals `TransactionEffectError` — no transaction-only row refused outside an attempt before, and
@@ -3140,7 +3142,7 @@ ADR-019 text before the build had gone far (its four points, then three more), a
   carries does nothing, so the owner needs no test outside a metered region. Reflection stays a
   known limit (main accepted the wording): the turn runs in the home's process, and `thisContext`,
   `signalContext` and `instVarAt:` can reach the key; closing it needs a rule of reflection
-  (§28.1), recorded in G item 3 and H.
+  (Foundation §28.1), recorded in G item 3 and H.
 - **The pause's end** is the method body's: `privatePauseSteps:` (row `transactionStepPause`)
   pauses the live meters carrying the key and answers a token, and `aBlock ensure: [ self
   privateResumeSteps: token ]` (row `transactionStepResume`) ends it on every exit, so the pause
@@ -7119,9 +7121,10 @@ rule with a case of its own now (L3090), and the test that had found it shows wh
 Main's 811aee640 holds the revision of the Foundation that 0.10.0 brings. What it asked of the branch:
 
 - **Numbers.** Main came first with runtime layout 14 and the well-known classes 76 to 79, so the
-  stand-in's layout is 15 and its classes are 80 and 81 (ADR-005's notes). The image format is 3.
-- **Equality** (§1.7.4): D.3 as amended above.
-- **Array literals are values** (§1.11; ADR-042). `#(1 2)` is a `LiteralArray` and equals no `Array`.
+  stand-in's layout is 15 and its classes are 80 and 81 (ADR-005's notes). The image format is 3 (4 since
+  the merge into `main`, D256).
+- **Equality** (Foundation §1.7.4): D.3 as amended above.
+- **Array literals are values** (Foundation §1.11; ADR-042). `#(1 2)` is a `LiteralArray` and equals no `Array`.
   Before, a literal in a home's field was an object of the home, an `Array` with an OID; now it is a
   value. R2 knows the tuple alone, which comes back as a read-only `Array`, so a field would not have held
   what was stored into it. By the rule of T6 the port's edition has a kind of its own for it, 64 (**T74**;
@@ -7129,14 +7132,14 @@ Main's 811aee640 holds the revision of the Foundation that 0.10.0 brings. What i
   instruction cross in the same way: a literal arrives as the literal, an `Array` as a tuple. The vectors
   of edition 17 are tuples, so the tests write them with braces. No code of the extension stored into a
   literal or asked for its class.
-- **The search for a handler** (§18.4, §18.5; ADR-040, ADR-041) goes over more kinds of frame now. It ends
+- **The search for a handler** (Foundation §18.4, §18.5; ADR-040, ADR-041) goes over more kinds of frame now. It ends
   a step meter's pause (H3, T47) where it did before: when it asks a handler, crosses a boundary or
   reaches the bottom. An answer plan that is asked runs nothing of the program's, and ends none.
 - **A cancellation that began in an attempt** is on the attempt's record (ADR-020 E.5). The abort at a
-  step limit reads it there, and gives back the precedence that the transaction may hold (§16.8.2), as the
+  step limit reads it there, and gives back the precedence that the transaction may hold (Foundation §16.8.2), as the
   abort at an exhaustion does. An error that escapes the cleanup of a cancelled process asks no handler
-  outside it (§8.3, D219), so the case in which a transaction handled one and then met its limit is gone.
-- **A failure summary holds no stand-in** (§19.12.3): it tells and gives no access, and what is sent to a
+  outside it (Foundation §8.3, D219), so the case in which a transaction handled one and then met its limit is gone.
+- **A failure summary holds no stand-in** (Foundation §19.12.3): it tells and gives no access, and what is sent to a
   stand-in reaches its home. An `ActorReference` is refused there for the same reason.
 - **Compiled code inside a transaction** forwards a stand-in's message in the transaction's mode, as the
   interpreter does; it had used the plain one.
@@ -7223,13 +7226,13 @@ work inside a turn as they do elsewhere, under its work bound.
 The review found faults, two of them new with the changed rules, and the repair of one led to a sixth:
 
 - **A refusal ends the application's blocks before it leaves the turn** (C.7; R5.7). It left the transaction through
-  them, and since a failure in a cleanup block takes the place of the one that is leaving (§18.4) and asks no
+  them, and since a failure in a cleanup block takes the place of the one that is leaving (Foundation §18.4) and asks no
   handler outside, the caller got the cleanup's error. `TesseraHome >> evaluate:answering:` notes the
   refusal, returns, so that the blocks end inside the transaction, and signals it then. The same method
   takes every exception and not only an `Error`: one that nobody handles is the application's failure (R5.3),
   and a `Warning` or a `Notification` goes on with its default action's value, a handed on one too. Left to the
-  transaction's boundary, a handed on one discarded the turn, and `atomic:` answered `nil` (§18.1). The action
-  runs while the signal lasts (§5.5.5), and what it signals finds the application's handlers first and then a
+  transaction's boundary, a handed on one discarded the turn, and `atomic:` answered `nil` (Foundation §18.1). The action
+  runs while the signal lasts (Foundation §5.5.5), and what it signals finds the application's handlers first and then a
   second one around the first (ADR-040's open question 7 decides which handlers a signal in a handler block
   reaches; `TesseraHomeTest >> testWhatADefaultActionSignalsIsTheTurns` guards it). Other than outside a turn, an exception of a class directly below `Exception` is a failure even if its
   class has a default action that goes on.

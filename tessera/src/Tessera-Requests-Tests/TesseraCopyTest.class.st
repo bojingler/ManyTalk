@@ -317,7 +317,7 @@ TesseraCopyTest >> testInsideATurnAGraphsStandInIsAskedAfterTheWalk [
 
 { #category : #tests }
 TesseraCopyTest >> testUnderASharedRegionsAllocationTheCopiesAreTheRegions [
-	"D180 (the copies are allocated where the caller allocates) with ADR-T01 D.11: while allocateDuring: selects a shared region, the deep copy of a shared graph holding a stand-in, a stand-in's deepCopy, a resident's snapshot copy and its level1Copy are made, and are the region's objects; the copier, its decoders and the deep copy's map are the region's too, so none of them may hold an ordinary block (§4.14.5, BoundaryViolation). A refusal is the same as anywhere."
+	"D180 (the copies are allocated where the caller allocates) with ADR-T01 D.11: while allocateDuring: selects a shared region, the deep copy of a shared graph holding a stand-in, a stand-in's deepCopy, a resident's snapshot copy and its level1Copy are made, and are the region's objects; the copier, its decoders and the deep copy's map are the region's too, so none of them may hold an ordinary block (Foundation §4.14.5, BoundaryViolation). A refusal is the same as anywhere."
 	| other item region shared copy own snapshot level1 refusal |
 	other := self openShop.
 	item := self on: other request: 'o1' send: #publishNew:count: with: { 'catalog'. 3 }.

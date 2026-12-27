@@ -2,7 +2,7 @@
 //! TESSERA's decisions T43 and T46; ADR-007's note of slice tessera-hood-clock): the reading
 //! a lease holder's timer takes, so that the time its machine spent suspended counts against the
 //! lease (TESSERA's Appendix A: "on a timer that keeps counting while its machine is suspended";
-//! §6.4.3).
+//! TESSERA §6.4.3).
 //!
 //! Rust's `Instant` does not count it on macOS (`clock_gettime(CLOCK_UPTIME_RAW)`) nor on Linux
 //! (`CLOCK_MONOTONIC`), and its zero point is no fixed instant; so [`continuous_micros`] asks the

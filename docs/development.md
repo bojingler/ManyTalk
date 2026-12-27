@@ -23,6 +23,28 @@
   alias, so the scripts call the interpreter by its own path (ADR-024's notes of slices N1.2 and
   N2.1).
 - No Node.js toolchain: the web tools are plain HTML, CSS and ES modules served by the image.
+- For the last phase of `scripts/check.sh`, on macOS and Linux, a Python whose `ssl` module is linked to
+  **OpenSSL 3.5 or later**: TESSERA's two-peer run (`tessera/tools/two_peer_run.py`) signs and opens channels
+  with its ML-DSA, SLH-DSA and ML-KEM, and ends with status 2, naming what is missing, where they are not
+  there. `python3 -c "import ssl; print(ssl.OPENSSL_VERSION)"` tells the version. On Windows the run is left
+  out, since Python there gives no access to its OpenSSL.
+- The first build fetches the crates of the trust suite from crates.io (`crates/mt-trust`, ADR-007); after that
+  `CARGO_NET_OFFLINE=true` works.
+- `TESSERA_NETWORK_ADDRESS`, not set by any gate: an address of this machine on a network. Where it is set,
+  the cases M1-04 to M1-08 of `crates/manytalk/tests` (`run`, `tessera_nodes`, `tessera_relay`) run on it too.
+  Without it they pass and print `skipped: …`. They open listeners that the network can reach, so set it only
+  where that is agreed (`tessera/docs/testing.md`).
+
+## Which specification a § means
+
+The repository holds two specifications with sections of the same numbers:
+
+- **TESSERA's** (`spec/TESSERA_foundation_specification.md`) in everything below `tessera/`, in
+  `crates/mt-trust`, in the tests `tessera_*` and their support and fixtures, and in
+  [ADR-T01](adr/ADR-T01-tessera-remote-objects.md). `L` with a number is a line of it, `R` with a number a rule
+  of its edition 18. A section of the Foundation is written "Foundation §" there.
+- **The Foundation's** (`spec/foundation_specification.md`) everywhere else. A section of TESSERA's is written
+  "TESSERA §" there.
 
 ## Commands
 

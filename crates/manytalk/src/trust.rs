@@ -3,7 +3,7 @@
 //!
 //! The image names a key and never sees one. `manytalk run --keys-dir <dir>` grants it a directory
 //! of key pairs and `--secrets-dir <dir>` one of enrollment secrets — two options, so that a
-//! deployment may keep them where one disclosure does not reach both (§6.5.3 "A key and its secret
+//! deployment may keep them where one disclosure does not reach both (TESSERA §6.5.3 "A key and its secret
 //! together") —, and `manytalk test` a scratch pair of the run's own
 //! ([`crate::host::ScratchData`]). No other command grants either. A primitive whose directory is
 //! not granted fails with [`KEYS_NOT_GRANTED`] or [`SECRETS_NOT_GRANTED`] before any work.

@@ -21,7 +21,7 @@
 //! before the image sees the connection, and makes room by closing the oldest. Here the image does
 //! the opening, over several exchanges the pool knows nothing of, and says when it is done; and no
 //! connection is closed before its deadline to make room, since a peer that opens honestly has the
-//! whole of it (§6.5.4). What serves both is the accept loop and its gate (`pool`); the rules stay
+//! whole of it (TESSERA §6.5.4). What serves both is the accept loop and its gate (`pool`); the rules stay
 //! apart, and a listener is held to one of them.
 
 use std::collections::{HashSet, VecDeque};
