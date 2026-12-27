@@ -1997,6 +1997,12 @@ one's entry finds no reservation held and allocates its own. The frame gives it 
 leaves the stack, whatever ends it, unless the process has another by then; so an exception that a handler
 takes costs the next entry no allocation, as before.
 
+What has crossed can be the reservation itself, delivered in a shortage. "The default action of `TransactionFailure`
+does not return" (§18.2), so no second failure is due, unless a program has changed that method (§28.3). If memory is
+short again when it returns, the same object is signalled once more at the expression, as it was armed: the reason
+is that of the first delivery, and no cause is there, which its minimal record says (detail omitted; §27.6.4).
+Nobody has taken it, so the two deliveries are not concurrent (§27.6.5).
+
 **L.7 Exhaustion and the reserved failure pool** (ADR-011's open item; decision queue 5;
 X-27.6.10-03, F-34.3-184).
 

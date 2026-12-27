@@ -499,7 +499,10 @@ fn descriptive(
 /// action of `crossed`, a reconstruction that nobody took, has returned. A fresh `TransactionFailure` in the
 /// process's current allocation frame, with that exception as its cause, its tag and origin, and the reason
 /// `#defaultActionReturned`; it has no description, since the cause is there. Under a shortage
-/// `reserved`, armed as [`reconstruct`] arms it, with the cause; the caller forgets it then.
+/// `reserved`, armed as [`reconstruct`] arms it, with the cause; the caller forgets it then. `reserved` is
+/// `Oop::NULL` where `crossed` is itself the reservation, delivered in an earlier shortage. Its default
+/// action does not return (§18.2) but in a program that has changed the method (§28.3). Nobody has taken it,
+/// so it is free for a second delivery (§27.6.5), as it was armed for the first.
 pub fn value_lost(
     interp: &mut Interpreter,
     heap: &mut Heap,
@@ -527,6 +530,11 @@ pub fn value_lost(
             None
         };
         let Some(fresh) = allocated else {
+            let [reserved, crossed] = [0, 3].map(|i| interp.pinned_roots()[mark + i]);
+            let class = well_known_classes::TRANSACTION_FAILURE;
+            if reserved.is_null() && interp.is_instance_of_well_known(heap, crossed, class) {
+                return Ok(crossed);
+            }
             let minimal = failure::minimal_failure(Reason::ReconstructionExhaustion, process.pid);
             let failure = deliver_reserved(interp, heap, mark, minimal)?;
             heap.set_slot(failure, tf::CAUSE, interp.pinned_roots()[mark + 3]);

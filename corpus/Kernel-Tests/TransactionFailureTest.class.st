@@ -441,10 +441,42 @@ TransactionFailureTest >> testTheReservationIsThatOfTheCrossing [
 				e pass ] ]
 					on: TransactionFailure
 					do: [ :e | e return: e ].
-		state at: 1 put: #over.
-		[ (state at: 3) isNil ] whileTrue: [ Processor yield ].
-		self assert: #(true true) asArray equals: { state at: 2. state at: 3 }.
+		self assert: #(true true) asArray equals: { state at: 2. TransactionShortageFixture end: state }.
 		self assertReserved: failure reason: #reconstructionExhaustion tag: #TransactionShortageFixture origin: #nonError.
 		self assert: who equals: failure cause messageText ].
+	self assert: #committed equals: (Transaction atomic: [ #committed ])
+]
+
+{ #category : #tests }
+TransactionFailureTest >> testTheReservedFailureItselfIsLost [
+	"§18.2, §27.6.4, §27.6.5; L.7: in a shortage the reservation of the transaction is what crosses. The program has
+	changed TransactionFailure so that its default action returns (§28.3), which it does not of itself, and memory is
+	short then too. No other reservation is left. Nobody has taken this one, so it is signalled once more, at the
+	transaction's expression, and can be handled. In the second case a handler outside hands the exception on from inside
+	the transaction. Needs the fault-injection build."
+	(TransactionShortageFixture short: [ ]) == #notAvailable ifTrue: [ ^ self skip: 'needs feature fault-injection' ].
+	TransactionFailure
+		addSelector: #defaultAction
+		withMethod: (Compiler compile: 'defaultAction ^ #late' in: TransactionFailure classified: #testing).
+	[ {
+		{ [ Transaction atomic: [ Error signal: 'lost' ] ]. #Error. #error }.
+		{ [ [ Warning signal: 'lost' ] on: Warning do: [ :w | Transaction atomic: [ w pass ] ] ]. #Warning. #nonError } } do: [ :case |
+			| first second seen last |
+			first := SharedStorage size: 3 initial: nil.
+			second := SharedStorage size: 3 initial: nil.
+			seen := OrderedCollection new.
+			TransactionShortageFixture begin: first.
+			last := (case at: 1) on: TransactionFailure do: [ :e |
+				seen add: e.
+				seen size = 1 ifTrue: [
+					self assert: (TransactionShortageFixture end: first).
+					TransactionShortageFixture begin: second.
+					e pass ].
+				e return: e ].
+			self assert: (TransactionShortageFixture end: second).
+			self assert: 2 equals: seen size.
+			self assertReserved: last reason: #reconstructionExhaustion tag: (case at: 2) origin: (case at: 3).
+			self assert: last cause isNil ] ]
+		ensure: [ TransactionFailure removeSelector: #defaultAction ].
 	self assert: #committed equals: (Transaction atomic: [ #committed ])
 ]

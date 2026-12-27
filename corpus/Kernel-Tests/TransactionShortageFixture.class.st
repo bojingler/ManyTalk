@@ -40,12 +40,26 @@ TransactionShortageFixture >> exhaust [
 	shared := state.
 	shared at: 2 put: (TransactionShortageFixture short: [
 		[ Transaction atomic: [ Error signal: 'another' ] ] on: TransactionFailure do: [ :e | e return: nil ] ]).
+	TransactionShortageFixture begin: shared
+]
+
+{ #category : #injecting }
+TransactionShortageFixture class >> begin: aStorage [
+	"A shortage begins that lasts until end: is sent."
 	Task execute: [ | fired |
 		fired := TransactionShortageFixture short: [
-			shared at: 1 put: #short.
-			[ (shared at: 1) == #over ] whileFalse: [ Processor yield ] ].
-		shared at: 3 put: fired ].
-	[ (shared at: 1) == #short ] whileFalse: [ Processor yield ]
+			aStorage at: 1 put: #short.
+			[ (aStorage at: 1) == #over ] whileFalse: [ Processor yield ] ].
+		aStorage at: 3 put: fired ].
+	[ (aStorage at: 1) == #short ] whileFalse: [ Processor yield ]
+]
+
+{ #category : #injecting }
+TransactionShortageFixture class >> end: aStorage [
+	"The shortage is over. Answer whether it has struck."
+	aStorage at: 1 put: #over.
+	[ (aStorage at: 3) isNil ] whileTrue: [ Processor yield ].
+	^ aStorage at: 3
 ]
 
 { #category : #'handler control' }
