@@ -3351,7 +3351,8 @@ choice, the smallest choice the specification allows was taken:
   reference mode); at readiness — its creator is the settled invocation of that very operation —
   one, which is G.1's "re-enqueues a driver if none is queued". Its signature is F3.3's, so the
   admission in `collectionRun` and the readiness after settlement in `settle_from` call it
-  unchanged.
+  unchanged. (Since 2026-12-27 it takes the creator and the scope alone and answers nothing: a
+  request for drivers cannot fail.)
 - **Retiring without losing a readiness.** A step that claims nothing retires its driver through
   `Scheduler::retire_driver`, which asks for one more position under the driver table's lock —
   the lock `request_drivers` takes — and keeps the driver if one became ready meanwhile; a

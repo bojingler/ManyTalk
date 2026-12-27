@@ -2965,24 +2965,23 @@ fn admit_operation(
     }
     let block = call.arg(process, 0);
     let operands = if kind.is_reduction() { 2 } else { 1 };
-    let takes_authority = match interp.block_arity(heap, block) {
-        Some(n) if n == operands => false,
-        Some(n) if n == operands + 1 => true,
-        _ => {
-            let message = if kind.is_reduction() {
-                "a reduction's block takes two arguments, and optionally its ChildAuthority"
-            } else {
-                "a collection's block takes one argument, and optionally its ChildAuthority"
-            };
-            return interp.signal_from_primitive(
-                heap,
-                process,
-                call,
-                global_names::INVALID_ARGUMENT,
-                message,
-            );
-        }
-    };
+    if !interp
+        .block_arity(heap, block)
+        .is_some_and(|n| n == operands || n == operands + 1)
+    {
+        let message = if kind.is_reduction() {
+            "a reduction's block takes two arguments, and optionally its ChildAuthority"
+        } else {
+            "a collection's block takes one argument, and optionally its ChildAuthority"
+        };
+        return interp.signal_from_primitive(
+            heap,
+            process,
+            call,
+            global_names::INVALID_ARGUMENT,
+            message,
+        );
+    }
     // The positions: the receiver's elements in order, read through the barrier (§11.2) — an
     // Array's, or an Interval's of small integers, which this snapshot enumerates as its do:
     // does (G.5) —; any other Interval fails into the method body, which converts it.
@@ -3048,7 +3047,6 @@ fn admit_operation(
         topology,
         mark,
         leaves,
-        takes_authority,
         plan_arg,
         transactional,
     );
@@ -3289,7 +3287,6 @@ fn admit_positions(
     topology: Topology,
     mark: usize,
     leaves: usize,
-    takes_authority: bool,
     plan_arg: usize,
     transactional: bool,
 ) -> Out {
@@ -3656,10 +3653,7 @@ fn admit_positions(
     drop(reservation);
     // The join frame over the receiver and arguments; the invocations start beneath it.
     push_join(interp, process, call, scope);
-    if let Err(error) = interp.materialise_ready(heap, process, scope, takes_authority) {
-        // The operation has failed and its positions are settled; the join delivers that.
-        interp.reason_not_to_start("an invocation of a structured operation", &error);
-    }
+    interp.materialise_ready(process, scope);
     Ok(PrimResult::Pushed)
 }
 
@@ -3733,21 +3727,14 @@ impl Interpreter {
     /// `creator` the settled member — re-enqueues one if none is live. The drivers, entries of
     /// the scheduler's bands that are not processes, claim and materialise the positions when
     /// they are picked (`Executor`'s driver dispatch, [`Interpreter::materialise_claimed`]);
-    /// nothing is materialised here, and `heap` and `takes_authority`, which the interim
-    /// materialisation took, are read by the driver.
-    pub(crate) fn materialise_ready(
-        &mut self,
-        heap: &mut Heap,
-        creator: &mut Process,
-        scope: ScopeIdx,
-        takes_authority: bool,
-    ) -> Result<(), VmError> {
-        let _ = (heap, takes_authority);
+    /// nothing is materialised here, so nothing can fail here: an invocation that cannot start is
+    /// its driver's to settle.
+    pub(crate) fn materialise_ready(&self, creator: &Process, scope: ScopeIdx) {
         let Some((band, pool, transactional)) = self
             .ledger
             .with_scope(scope, |r| (r.band, r.pool, r.transactional))
         else {
-            return Ok(());
+            return;
         };
         let readiness = creator.invocation.is_some_and(|(s, _)| s == scope);
         // ADR-020 J.2, K.4 (slices WS-F4.1, WS-F4.2): a family's ready positions are its
@@ -3756,7 +3743,7 @@ impl Interpreter {
         if transactional && !readiness {
             let window = self.ledger.with_scope(scope, |r| r.window).unwrap_or(0);
             self.request_family_drivers(scope, window.saturating_add(1));
-            return Ok(());
+            return;
         }
         let want = if readiness || transactional {
             1
@@ -3764,7 +3751,6 @@ impl Interpreter {
             self.sched.pool_workers(pool)
         };
         self.sched.request_drivers(scope, want, band, pool);
-        Ok(())
     }
 
     /// Materialises the positions of `scope` a driver claimed (ADR-018 G.1, F.3): each in turn
