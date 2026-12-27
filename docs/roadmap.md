@@ -10,19 +10,15 @@ repository's history (`git show v0.4.0:docs/roadmap.md`).
 
 ## Where things stand
 
-**ManyTalk 0.9.3** (2026-12-25), the 0.9 series' third patch release (D217), is the current release:
-both release gates passed but for the full baseline D207 leaves to 0.10.0 and one test's time budget
-on a loaded machine, which passed when its stage was repeated, and the administrator accepted it
-(D218). It fixes what the comparison of the specification with the code went on to find: a `^` in a
-nested block of a child signals `CannotReturn`, storage lent on returns to its lender alone, waits
-for borrowed storage end, and very large transactions no longer make others fail. 0.9.2 made regions
-refuse allocation once sealed or handed over, 0.9.1 made cleanups and cancellations whole.
-0.9.0 opened the series, whose theme is size: the symbol table and the method dictionaries are
-hashed (image format 2, ADR-038, ADR-039), and a heap that runs low says so before it is full
-(D200). The 0.9 series is the one supported series (D45).
-- **Platforms and formats:** macOS on Apple Silicon and Windows 11 on x86_64; image format 2,
-  bytecode 2, runtime layout 12. An image of format 1 is refused (D201): rebuild it with
-  `manytalk build`.
+**ManyTalk 0.10.0** (2026-12-27), the first release on the Foundation Specification of 2026-12-24 (D221,
+D241), is the current release: both release gates passed but for one item, since eleven repairs followed the
+full baseline (D254) and what they can reach was measured again, and the administrator accepted it (D255). Code
+around an error offers ways to go on, and stricter rules hold for transactions, cleanups and cancellations. The
+0.10 series is the one supported series (D45); it is repaired from a branch at its tag, since `main` goes on to
+0.11 (D256).
+- **Platforms and formats:** macOS on Apple Silicon and Windows 11 on x86_64; image format 3, bytecode 2,
+  runtime layout 14. An image of an earlier format is refused (D201): rebuild it with `manytalk build`.
+  `main` has image format 4 and runtime layout 15.
 - **The JIT** ([ADR-036](adr/ADR-036-jit.md)): on by default wherever the parallel executor runs
   (`--parallel`, `--workers N`), `--jit off` the opt-out; every command's default executor, the
   reference executor, stays the interpreter. The §34.4 scaling checks bind with the JIT on from
@@ -38,8 +34,11 @@ hashed (image format 2, ADR-038, ADR-039), and a heap that runs low says so befo
 - **MCP:** `manytalk mcp`, `serve --mcp`, application projects and the Claude Code plugin
   `manytalk` with its guide ([ADR-035](adr/ADR-035-claude-code-mcp.md)).
 
-**On main since 0.9.3** (the CHANGELOG's `[0.10.0]` has each): the Foundation and the Companion of
-2026-12-24, as drafts (D227), and what 0.10.0, which is cut from it (D241), takes from them (D221):
+**On main since 0.10.0:** TESSERA, the extension with remote objects, and what it needs in the kernel, the
+runtime and the command line (D256; the CHANGELOG's `[Unreleased]`, ADR-T01).
+
+**Released in 0.10.0** (the CHANGELOG's `[0.10.0]` has each): the Foundation and the Companion of
+2026-12-24, as drafts (D227), and what 0.10.0 takes from them (D221):
 - **Restarts** (§5.5, §18.5; [ADR-040](adr/ADR-040-restarts-and-their-transfers.md)): code around a
   signal offers recoveries, and a handler chooses one, also out of a transaction, which is then
   abandoned.
@@ -62,27 +61,13 @@ hashed (image format 2, ADR-038, ADR-039), and a heap that runs low says so befo
 - **Stricter rules** for leases, lent and sealed regions, write-once bindings and empty footprints
   (§§4.9, 4.12 to 4.21).
 
-Main has runtime layout 15 and image format 4 (0.10.0: 14 and 3), so images are rebuilt; the bytecode format stays 2. Of
-the matrix's 959 rows 717 have tests, 11 are withdrawn, 121 wait as known deviations (stage 10) and 110
-belong to optional facilities that are left out (stage 9). No row planned for 0.10.0 is open.
+Of the matrix's 959 rows 717 have tests, 11 are withdrawn, 121 wait as known deviations (stage 10) and 110
+belong to optional facilities that are left out (stage 9).
 
-**Released in 0.9.3** (the CHANGELOG's `[0.9.3]` has each), without an optimization (D211), each
-slice reviewed:
-- **A `^` in a nested block of a child signals `CannotReturn`** (ADR-011's amendment on the home of
-  a child's body): it ended the child as succeeded.
-- **Shared storage lent on returns to its lender alone** (ADR-018's amendment on sub-leases of a
-  storage), and a transaction notices the return.
-- **Waits for borrowed storage** (ADR-019, ADR-020): woken when the grants they wait for are gone,
-  passed by only while a grant keeps them waiting, their place kept when they are woken early,
-  nothing left behind when they are cancelled.
-- **A selection and a binding end with their call**, a copy of a range checks it before it
-  allocates, a `#boundedSequence` takes an Array alone, a forwarded `Warning` aborts the enclosing
-  transaction, a cancelled test run loses no test, and output that nobody reads doesn't hold up a
-  collection.
-- **Very large transactions** (ADR-019's amendments on a commit's stripes and on the indexes of a
-  large attempt): their commits are linear in what they write, and two large objects in one
-  transaction no longer meet in its index.
-- **A number's exponent costs no more than Float's range needs**, and the nearest Float is read.
+**Released in 0.9.3:** a `^` in a nested block of a child that signals, shared storage lent on that returns to
+its lender alone, waits for borrowed storage that end and keep their turn, very large transactions that no longer
+make others fail, and numbers with huge exponents. The CHANGELOG has it in short, and `git show
+v0.10.0:docs/roadmap.md` the slices one by one.
 
 **Released in 0.9.2:** allocation refused in a region sealed or handed over, forged capabilities
 refused, a transaction's view kept when authority comes back to it, and comparisons linear in the
@@ -111,13 +96,6 @@ The [README](../README.md) gives the status in short, a line per release.
 
 Each round starts on the administrator's word. Since D167 the JIT's slices run in D164's order.
 
-**0.10.0**, the changes to the Foundation (D221), which main holds whole (D230 to D240): the version is cut
-(D241), and the full §34.4 baseline (D207) is measured, its three checks held. Repairs that were to follow
-soon after the release went in after the measurement (D254): registrations and unions of footprints, what an
-actor gets of its specification, the causes in a failure's description, a `pass` beside a second signal, and
-Level 0's count of live attempts. What is left are both release gates on the release's commit, and the
-administrator's word.
-
 What is released from `main` from now on is **0.11**: `main` holds TESSERA and writes image format 4 (D256).
 A repair of the 0.10 series is cut from a branch at the tag `v0.10.0`.
 
@@ -137,6 +115,13 @@ A repair of the 0.10 series is cut from a branch at the tag `v0.10.0`.
 - a failed assertion in a child counted as a failure of the test, a real error beside it as an error (D245), and results
   that name the child and its error;
 - the consolidation of the specification into its nine layers, with its one renumbering (D227, D253);
+- **extensions such as TESSERA**, in this order (D257): a project that names other projects it builds on, where today
+  it knows the kernel alone; a skill of the plugin `manytalk` by which Claude proposes TESSERA where it fits, and
+  sets it up once the user has said yes; a dialog of the browser tools that adds an extension;
+- **before the next archive:** the paths of the machine that builds it go from the binary, which the trust layer's
+  crates bring in (`--remap-path-prefix`), and `scripts/package.sh` refuses one that has any; a timed reading of what
+  a program without TESSERA pays, about 1 % more instructions by count, the sends and the comparison of two objects
+  first; and the loader compares the runtime layout too, where `verify` alone does today;
 - a `^` in a cleanup of a scope that is failing, which never overrides the handler or the restart that is leaving it
   (§10.8, D251): the runtime drops it in one of the two cases, and the other is repaired;
 - a faster multiplication of large Integers, quadratic today, which also shortens the time in which one
@@ -570,3 +555,5 @@ age, in full in the release's tag) and `git show v0.4.0:docs/roadmap.md`.
 | Round PF's second round (C1 to C3) | 0.9.0 | 2026-12-23 | ADR-006, ADR-011 A.2 (D205) | trusted reads in one locate, resized objects with their logical size, stopped workers that sleep |
 | Hashed symbols and method dictionaries | 0.9.0 | 2026-12-23 | ADR-038, ADR-039 (D201) | image format 2: loading a class, making a Symbol and finding a method cost the same at every size; a method cache of the image's size |
 | What 0.9.0 left (WS-EN, WS-CX, WS-LIM, WS-WK, WS-MT) | 0.9.1 | 2026-12-23 | ADR-003, ADR-011, ADR-035 (D209, D211 to D213) | cleanups run whole and an accepted cancellation goes on; limits answer beside a cleanup that never ends; six stale references rooted, five of them in every release since 0.1.0 |
+
+| The changes to the Foundation | 0.10.0 | 2026-12-27 | ADR-040 to ADR-042; ADR-018, ADR-019 (D221 to D255) | restarts and restart offers, answer plans, supervised children, a task scope that its owner cancels, array literals as values, stricter rules for transactions, cleanups and cancellations; image format 3, a full §34.4 baseline |

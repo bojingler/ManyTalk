@@ -176,6 +176,12 @@ Foundation, image format 3 and a full baseline of its own):
    should any of them differ the change is not Windows-only: the leak is removed, or the release
    machine's rows are measured. A measured build contains the measuring kit, since each build's
    benches are its own commit's. A timing taken outside these rules is data, never a measurement.
+   **Advisories** (ADR-007, "The rule for a change and for advisories"). Before the gate somebody asks for the known
+   security holes of every third-party package in `Cargo.lock`: `cargo deny check advisories`, or GitHub's advisory
+   list with each package and its version (`gh api /advisories`, `ecosystem=rust`, `affects=NAME@VERSION,…`), beside
+   a version that is known to be affected, so that an empty answer means something. The date and the result go into
+   the release's entry in `docs/decisions.md`. A package that is affected is updated first. Read on 2026-12-27 for
+   `main` with TESSERA: 116 packages, none affected.
 2. **The documents.** `CHANGELOG.md` cuts `## [x.y.z] - <date>` from `[Unreleased]` — Added,
    Changed, Removed, Fixed, since 0.6.0 Security, Specification, a *Known limits* subsection, and
    an empty `[Unreleased]` above it (ADR-021 G.6) —, `SECURITY.md`'s "Supported versions" names the
