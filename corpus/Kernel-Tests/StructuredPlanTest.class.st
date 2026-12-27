@@ -175,6 +175,30 @@ StructuredPlanTest >> testAnEmptyOperationTakesWhatItsPlanWouldCover [
 ]
 
 { #category : #tests }
+StructuredPlanTest >> testAPlanLendsOneFootprintToAllAndOneToEach [
+	"§6.8.7, §7.1; ADR-018 B.4, B.7: every invocation captures the table that the plan lends to all of
+	them, and takes the cell that it lends to this one. A cell that the plan lends to another
+	invocation is refused."
+	<expectsBoundaryRejection>
+	| region table cells shared own plan |
+	region := OwnedRegion create.
+	table := region allocateDuring: [ Array with: 10 ].
+	cells := region allocateDuring: [ (1 to: 3) asArray collect: [ :i | Array with: i ] ].
+	shared := region registerRangeOf: table from: 1 length: 1.
+	own := cells collect: [ :cell | region registerRangeOf: cell from: 1 length: 1 ].
+	plan := [ :each | CapturePlan build: [ :builder | builder readOnly: shared; exclusiveEach: each ] ].
+	cells parallelDo: [ :cell | cell at: 1 put: (cell at: 1) + (table at: 1) ] under: (plan value: own).
+	self assert: #(11 12 13) asArray equals: (cells collect: [ :cell | cell at: 1 ]).
+	self
+		should: [
+			cells
+				parallelDo: [ :cell | cell at: 1 put: 0 ]
+				under: (plan value: { own at: 2. own at: 1. own at: 3 }) ]
+		raise: BoundaryViolation.
+	self assert: 11 equals: ((cells at: 1) at: 1)
+]
+
+{ #category : #tests }
 StructuredPlanTest >> testAnEmptyOperationIsRefusedWhereNoChildWouldBeAccepted [
 	"§11.2 'Empty input' ('The place of the operation'), §4.21.2: children allocate by default in
 	the domain their invoker selected, so where that domain takes no lease every operation is
