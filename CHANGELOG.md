@@ -59,6 +59,12 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
   uses the same slot again and again, or up to sixteen in turn for futures and tasks. After 2,147,483,648 uses, 25
   days at a thousand a second, the next one ended its process with a fatal error such as "scope index does not
   pack". In 0.10.0 and before. A slot is replaced now long before that.
+- **`manytalk serve` comes up with a large project whose sources take long to store** (ADR-035 J.6). The first
+  start of a project stores a copy of every source file, and until that is done the image takes no connection.
+  With some thousand files, or fewer on a busy disk, that took longer than 30 s. If a page or a client connected
+  meanwhile, `serve` took the image for hung (`it accepted no connection for 30 s while one waited`), started it
+  again from the beginning, and gave up after three restarts. Now the time of such work does not count, up to
+  120 s. In 0.8 to 0.10.0 start such a project once with `MANYTALK_SUPERVISOR_LIMITS=accept=120`.
 
 ## [0.10.0] - 2026-12-27
 

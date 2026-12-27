@@ -94,7 +94,9 @@
 //! child's port receives a request; the parent stops routing to a child before it kills or stops
 //! it. Then it copies the bytes both ways, a half-close passed on, so that a closed stream still
 //! cancels its request. A connection waits for its greeting as long as its child is the route, and
-//! a connection that waited [`Limits::accept`] while the child accepted none is a hang. A `POST
+//! a connection that waited [`Limits::accept`] while the child accepted none is a hang
+//! ([`Watch::refusal`]), the time of a collection or of the host's own work not counted, up to
+//! [`Limits::round`]: the image accepts nothing meanwhile. A `POST
 //! /mcp` the endpoint would take (its `Host`, `Origin` and MCP token checked as D.3 has it) is
 //! tracked for its deadline and, when its child died before its answer was whole, answered by the
 //! parent once the next child serves, or the restarting stopped: a JSON response, or the last event
@@ -164,7 +166,8 @@ pub(crate) struct Limits {
     /// browsing call's).
     pub probe: Duration,
     /// How long a connection waits for the image to accept it, while no other connection is
-    /// accepted either, before the server is hung (30 s).
+    /// accepted either, before the server is hung (30 s). A collection or the host's own work inside
+    /// a slice does not count, up to `round`: the start's snapshot of a large project takes longer.
     pub accept: Duration,
     /// After the end of the client's input (or its gone output), how long an idle child — serving,
     /// every line of the client's it was sent answered, no host work or collection under way — may
@@ -268,6 +271,27 @@ impl Limits {
 /// slice spent hashing a large sources root is not taken for a stuck host loop ([`host_work`]).
 static HOST_WORK: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
 
+/// A debug build's test knob (never read by a shipped binary): it names a file, and while the file
+/// is there the host's work goes on, two minutes at most, which standard error says once. So a test
+/// holds a slice up for as long as it needs, whatever the machine's load.
+#[cfg(debug_assertions)]
+pub(crate) const HOST_WORK_ENV: &str = "MANYTALK_SUPERVISED_HOST_WORK";
+
+/// Waits while the file is there that [`HOST_WORK_ENV`] names.
+#[cfg(debug_assertions)]
+fn held_host_work() {
+    let Some(file) = std::env::var_os(HOST_WORK_ENV).map(std::path::PathBuf::from) else {
+        return;
+    };
+    let until = Instant::now() + IGNORED_STOP_LIFE;
+    if file.exists() {
+        errln!("manytalk: the host's work goes on while the test's file is there");
+    }
+    while file.exists() && Instant::now() < until {
+        std::thread::sleep(Duration::from_millis(20));
+    }
+}
+
 /// Runs `f` as host work ([`HOST_WORK`]).
 pub(crate) fn host_work<T>(f: impl FnOnce() -> T) -> T {
     struct Done;
@@ -278,6 +302,8 @@ pub(crate) fn host_work<T>(f: impl FnOnce() -> T) -> T {
     }
     HOST_WORK.fetch_add(1, Ordering::AcqRel);
     let _done = Done;
+    #[cfg(debug_assertions)]
+    held_host_work();
     f()
 }
 
@@ -1007,6 +1033,8 @@ pub(crate) struct Watch {
     since_slice: Option<Duration>,
     round: bool,
     host_work: bool,
+    /// When a line last said that a collection or the host's own work was under way.
+    busy_at: Option<Instant>,
 }
 
 impl Watch {
@@ -1018,6 +1046,7 @@ impl Watch {
             since_slice: None,
             round: false,
             host_work: false,
+            busy_at: None,
         }
     }
 
@@ -1037,6 +1066,14 @@ impl Watch {
             .map(Duration::from_millis);
         self.round = matches!(line.get("round"), Some(Value::Bool(true)));
         self.host_work = matches!(line.get("hostWork"), Some(Value::Bool(true)));
+        if self.busy() {
+            self.busy_at = Some(now);
+        }
+    }
+
+    /// Whether a collection or the host's own work is under way, which may hold a slice up.
+    fn busy(&self) -> bool {
+        self.round || self.host_work
     }
 
     /// Whether the child serves: the deadlines of the requests run.
@@ -1056,8 +1093,7 @@ impl Watch {
         if self.phase == Phase::Serving
             && let Some(since) = self.since_slice
         {
-            let busy = self.round || self.host_work;
-            let limit = if busy {
+            let limit = if self.busy() {
                 self.limits.round
             } else {
                 self.limits.slice
@@ -1077,6 +1113,35 @@ impl Watch {
             }
         }
         None
+    }
+
+    /// Why a serving child is hung that accepts no connection, if it is (m8): `oldest` is since when
+    /// the oldest one waits, `last_accept` when the child last took one.
+    ///
+    /// Inside a slice that a collection or the host's own work holds up the image accepts nothing,
+    /// so [`Limits::accept`] counts from the last line that named such work — not from its end,
+    /// which the next line tells before the image has taken the connections that wait. All of it
+    /// together is bounded by [`Limits::round`], as a slice is.
+    fn refusal(
+        &self,
+        oldest: Option<Instant>,
+        last_accept: Option<Instant>,
+        now: Instant,
+    ) -> Option<String> {
+        if !self.serving() {
+            return None;
+        }
+        let waits = oldest?.max(last_accept.unwrap_or(oldest?));
+        let idle = self.busy_at.map_or(waits, |at| at.max(waits));
+        let longest = self.limits.round.max(self.limits.accept);
+        let passed = |since: Instant, limit: Duration| {
+            (now.saturating_duration_since(since) > limit).then_some(limit)
+        };
+        let limit = passed(waits, longest).or_else(|| passed(idle, self.limits.accept))?;
+        Some(format!(
+            "it accepted no connection for {} s while one waited",
+            limit.as_secs()
+        ))
     }
 }
 
@@ -2663,17 +2728,9 @@ pub(crate) fn serve_http(
             let serving = parent.watch.serving();
             let check = proxy.update(|state| {
                 // m8: a connection waited for the child to accept it while it accepted none.
-                if serving
-                    && let Some(oldest) = state.waiting.values().min()
-                    && now.saturating_duration_since(*oldest) > limits.accept
-                    && state
-                        .last_accept
-                        .is_none_or(|at| now.saturating_duration_since(at) > limits.accept)
-                {
-                    return Check::Hung(format!(
-                        "it accepted no connection for {} s while one waited",
-                        limits.accept.as_secs()
-                    ));
+                let oldest = state.waiting.values().min().copied();
+                if let Some(why) = parent.watch.refusal(oldest, state.last_accept, now) {
+                    return Check::Hung(why);
                 }
                 // Over HTTP the questions travel on their calls' streams, which the tracker does
                 // not read (`restart_http`): it holds none, and drops none to withdraw.
@@ -4102,6 +4159,54 @@ mod tests {
             t0,
         );
         assert_eq!(watch.verdict(t0), None, "no slice deadline while it builds");
+    }
+
+    #[test]
+    fn a_waiting_connection_does_not_count_the_hosts_work_against_the_image() {
+        let t0 = Instant::now();
+        let limits = limits();
+        let second = Duration::from_secs(1);
+        let line = |watch: &mut Watch, round: bool, host: bool, at: Instant| {
+            watch.health(
+                &Value::object([
+                    ("phase", Value::str("serving")),
+                    ("round", Value::Bool(round)),
+                    ("hostWork", Value::Bool(host)),
+                ]),
+                at,
+            );
+        };
+        let late = t0 + limits.accept + second;
+        let mut watch = Watch::new(limits, t0);
+        line(&mut watch, false, false, t0);
+        assert_eq!(watch.refusal(None, None, late), None, "nobody waits");
+        assert_eq!(watch.refusal(Some(t0), None, t0 + limits.accept), None);
+        assert!(watch.refusal(Some(t0), None, late).is_some());
+        assert!(watch.refusal(Some(t0), Some(t0), late).is_some());
+        assert_eq!(
+            watch.refusal(Some(t0), Some(t0 + second * 2), late),
+            None,
+            "it took another one since"
+        );
+        for (round, host) in [(true, false), (false, true)] {
+            let mut watch = Watch::new(limits, t0);
+            line(&mut watch, round, host, late);
+            assert_eq!(watch.refusal(Some(t0), None, late), None, "work under way");
+            // The work has ended, and the image has not yet taken the connection.
+            line(&mut watch, false, false, late + second);
+            assert_eq!(watch.refusal(Some(t0), None, late + second), None);
+            assert!(
+                watch
+                    .refusal(Some(t0), None, late + limits.accept + second)
+                    .is_some(),
+                "it has had its time after the work"
+            );
+            // Work without an end, or again and again, is bounded.
+            let bound = t0 + limits.round;
+            line(&mut watch, round, host, bound + second);
+            assert_eq!(watch.refusal(Some(t0), None, bound), None);
+            assert!(watch.refusal(Some(t0), None, bound + second).is_some());
+        }
     }
 
     #[test]

@@ -5385,6 +5385,14 @@ fixed before the batch; the seam with WS-MV5 prepared for the batch's merge. Beg
   connects again when the child closed it unanswered, and moves to the next child when the route
   changes — no genuine connection is dropped; a connection waiting `accept` while the child accepted
   none is a hang. `many_connections_at_once_are_all_served` (64 at once).
+  *Amended 2026-12-27*: not while the host works or a collection runs. The start's snapshot syncs
+  every source file inside one slice, about 5 ms a file, and the image accepts nothing meanwhile.
+  With 8,080 files and a connection every second the parent ended the image after 30 s, each new
+  one began its snapshot again, and after three restarts `serve` ended, exit 1. `accept` now counts
+  from the last health line that named such work (`Watch::refusal`), not from the work's end, which
+  the next line tells before the image has taken who waits; `round` bounds the whole, as it does a
+  slice. So a snapshot longer than `round` still ends in a restart, until it leaves the slice.
+  `a_connection_that_waits_for_the_hosts_work_restarts_nothing`.
 - **m9, the gate**: the parent tracks and answers a captured `POST /mcp` only when the image would
   take it — `Host` the held port, `Origin` absent or the server's own, the MCP token presented
   (compared in constant time) —, so a request the image refuses 401 or 403 gets no answer of the
