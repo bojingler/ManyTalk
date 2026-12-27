@@ -2461,6 +2461,63 @@ fn a_connection_that_waits_for_the_hosts_work_restarts_nothing() {
     );
 }
 
+/// A call that waits while the host's work goes on, for longer than the call's limit and the ping's
+/// together, is no sign of a hang either: under `mcp` `initialize` is such a call, so that no client
+/// got past the start of a project whose snapshot took over a minute. Both commands at once, their
+/// work held up by the test's file as above; then both answer, `mcp` its client's `initialize` and
+/// `serve` the calls, neither restarted.
+#[test]
+fn a_call_that_waits_for_the_hosts_work_restarts_nothing() {
+    if !cfg!(debug_assertions) {
+        println!("skipped: MANYTALK_SUPERVISED_HOST_WORK is a debug build's");
+        return;
+    }
+    let (Some(stdio), Some(http)) = (shapes("work-stdio"), shapes("work-http")) else {
+        return;
+    };
+    let work = stdio.with_file_name("work");
+    std::fs::write(&work, "").unwrap();
+    let limits = "call=4,probe=4";
+    let mut command = manytalk();
+    command
+        .env("MANYTALK_SUPERVISOR_LIMITS", limits)
+        .env("MANYTALK_SUPERVISED_HOST_WORK", &work);
+    let mut mcp = Mcp::spawn_with(command, &project_args(&stdio));
+    mcp.send(INITIALIZE);
+    let variables = [("MANYTALK_SUPERVISED_HOST_WORK", work.as_path())];
+    let served = Served::start_with(&http, Some(limits), None, &variables);
+    // Sent before the work begins, so that the listener takes them and their time runs.
+    let calls: Vec<_> = (0..3)
+        .map(|id| {
+            let (port, token) = (served.port, served.token.clone());
+            std::thread::spawn(move || modern_call(port, &token, id, "image_info", "{}"))
+        })
+        .collect();
+    mcp.stderr_until("the host's work goes on");
+    let deadline = Instant::now() + PATIENCE;
+    while !served.errors().contains("the host's work goes on") {
+        assert!(Instant::now() < deadline, "{}", served.errors());
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    // Longer than both limits: a slower machine only waits longer.
+    std::thread::sleep(Duration::from_secs(12));
+    std::fs::remove_file(&work).unwrap();
+    let answer = mcp.response(0);
+    let answers: Vec<_> = calls.into_iter().map(|t| t.join().unwrap()).collect();
+    mcp.close();
+    let (status, _, errors) = mcp.exit_within(PATIENCE);
+    assert!(answer.contains("\"protocolVersion\""), "{answer}\n{errors}");
+    assert!(!errors.contains("restarting"), "{errors}");
+    assert!(status.success(), "{errors}");
+    let (status, errors) = served.stop();
+    for (code, answer) in answers {
+        assert_eq!(code, 200, "{answer}\n{errors}");
+        assert!(answer.contains("\"isError\":false"), "{answer}\n{errors}");
+    }
+    assert!(!errors.contains("restarting"), "{errors}");
+    assert!(status.success(), "{errors}");
+}
+
 /// The re-check's M: silent connections to the private port at a steady rate — four a second, each
 /// left open without a byte — neither slow a genuine request through the held port beyond two
 /// seconds (its latency alone is a tenth of one; the bound stated in turns: a silent connection

@@ -5456,6 +5456,29 @@ none failed.
 
 ### After the re-check (2026-11-24)
 
+**Every limit that can end the image, and what it asks** (2026-12-27). The deadlines of calls had
+forgotten the host's work as `accept` had, and the endpoint's ping with them: at a start the client's
+`initialize` waits for the snapshot, so under `mcp` a snapshot of more than a minute ended every
+image. Both forgot a long collection too. Now each such stretch holds them, `round` at most
+(`Watch::answers`), and a ping's time is held with the calls'. A new limit answers these three
+questions here.
+
+| Limit | While it starts, builds or loads | During a collection | During the host's own work |
+|---|---|---|---|
+| `silence` (5 s) | counts: the lines come from a thread of their own | counts, for the same reason | counts, for the same reason |
+| `slice` (10 s) | does not count | `round` (120 s) instead | `round` instead |
+| `call`; `evaluate`'s and `run_tests`' time and `margin` | held | held, `round` at most a stretch | held, `round` at most a stretch |
+| `probe` (30 s), the ping after them | held | held, as they are | held, as they are |
+| `accept` (30 s; `serve`) | does not count | does not count, `round` in all | does not count, `round` in all |
+| `stop` (5 s; `mcp`, an idle image after the end of the input) | does not count | does not count | does not count |
+| `progress` (5 s; `mcp`, a signal after the end of the input) | does not count | starts it again | starts it again |
+| The stop after the end of the input (6 s; `mcp`) | begins with the stop itself | counts: the image's own limit is a second shorter | counts, for the same reason |
+| The stop after a signal (0.5 s; `mcp`) | begins once the image serves | counts: a signal waits for nothing | counts: a signal waits for nothing |
+
+`hold` withdraws a question and `restarts` counts restarts; neither ends an image. A first start that
+is found hung is not restarted, whichever limit found it.
+`a_call_that_waits_for_the_hosts_work_restarts_nothing`.
+
 The re-check passed M1 to M4 and the rest, with one new major and one note, both fixed:
 
 - **M, a stall by silent connections** (confirmed by the re-check: two silent connections a

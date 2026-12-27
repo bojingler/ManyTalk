@@ -76,12 +76,15 @@ with one of these names is refused when its image is built: give it another name
 
 ### Fixed
 
-- **`manytalk serve` comes up with a large project whose sources take long to store** (ADR-035 J.6). The first
-  start of a project stores a copy of every source file, and until that is done the image takes no connection.
-  With some thousand files, or fewer on a busy disk, that took longer than 30 s. If a page or a client connected
-  meanwhile, `serve` took the image for hung (`it accepted no connection for 30 s while one waited`), started it
-  again from the beginning, and gave up after three restarts. Now the time of such work does not count, up to
-  120 s. In 0.8 to 0.10.0 start such a project once with `MANYTALK_SUPERVISOR_LIMITS=accept=120`.
+- **`manytalk serve` and `manytalk mcp` come up with a large project whose sources take long to store** (ADR-035
+  J.6). The first start of a project stores a copy of every source file, and until that is done the image answers
+  nobody. With some thousand files, or fewer on a busy disk, `serve` took it for hung after 30 s if somebody
+  connected meanwhile, and both commands after about a minute if a call was waiting; under `mcp` the client's
+  `initialize` always is. The image was started again, began to store from the first file, and after three
+  restarts the command gave up. Now the time of such work, and of a long garbage collection, does not count, up
+  to 120 s. In 0.10.0 and 0.9.2 start such a project once with
+  `MANYTALK_SUPERVISOR_LIMITS=accept=120,call=120`; that start can take over a minute, and later ones do not
+  need it.
 
 ## [0.10.0] - 2026-12-27
 

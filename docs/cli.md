@@ -1584,7 +1584,7 @@ variable sets):
 | `silence` | 5 s | the child writes five health lines a second from a thread of its own |
 | `slice` | 10 s | a slice is 20 ms under `mcp`, 100 ms under `serve` |
 | `round` | 120 s | a full collection of a large heap; hashing a large sources root |
-| `call` | 30 s | J.6's browsing call |
+| `call` | 30 s | J.6's browsing call; while a collection or the host's own work is under way, such as the start's snapshot of the sources, neither this nor `margin` nor `probe` counts, up to `round` a stretch |
 | `margin` | 30 s | over `evaluate`'s and `run_tests`' own limits |
 | `probe` | 30 s | a browsing call's: the endpoint's answer to the ping |
 | `accept` | 30 s | `serve`: a connection waiting while the image accepts none; the time of a collection or of the host's own work, such as the start's snapshot of the sources, does not count, up to `round` in all |

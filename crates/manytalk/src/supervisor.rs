@@ -36,8 +36,9 @@
 //! under way ([`Limits::round`] with something); and ([`Tracker::check`]) when a request passed its
 //! own deadline — [`Limits::call`] for a browsing call, `evaluate`'s `timeoutSeconds` and
 //! [`Limits::margin`], `run_tests`' cap and the margin, a call naming a workspace counted from the
-//! moment the workspace begins it (C.4), every deadline held while the child builds or loads and
-//! while a request of the server's to the client is unanswered — **and** the endpoint then answered
+//! moment the workspace begins it (C.4), every deadline held while the child builds or loads,
+//! while a collection or the host's own work is under way ([`Watch::answers`]) and while a request
+//! of the server's to the client is unanswered — **and** the endpoint then answered
 //! no ping within [`Limits::probe`]: a passed deadline is a question to the endpoint, which answers
 //! whatever a call waits for. A cancelled request leaves the tracker. The limits are
 //! [`LIMITS_ENV`]'s.
@@ -1035,6 +1036,8 @@ pub(crate) struct Watch {
     host_work: bool,
     /// When a line last said that a collection or the host's own work was under way.
     busy_at: Option<Instant>,
+    /// Since when every line has said so; `None` after one that did not.
+    busy_since: Option<Instant>,
 }
 
 impl Watch {
@@ -1047,6 +1050,7 @@ impl Watch {
             round: false,
             host_work: false,
             busy_at: None,
+            busy_since: None,
         }
     }
 
@@ -1068,6 +1072,9 @@ impl Watch {
         self.host_work = matches!(line.get("hostWork"), Some(Value::Bool(true)));
         if self.busy() {
             self.busy_at = Some(now);
+            self.busy_since.get_or_insert(now);
+        } else {
+            self.busy_since = None;
         }
     }
 
@@ -1079,6 +1086,16 @@ impl Watch {
     /// Whether the child serves: the deadlines of the requests run.
     fn serving(&self) -> bool {
         self.phase == Phase::Serving
+    }
+
+    /// Whether the child can answer now, so that the deadlines of requests and of a ping run: it
+    /// serves, and neither a collection nor the host's own work holds its slice up. One stretch of
+    /// such work holds the deadlines for [`Limits::round`] at most, as it may hold a slice.
+    fn answers(&self, now: Instant) -> bool {
+        self.serving()
+            && self
+                .busy_since
+                .is_none_or(|since| now.saturating_duration_since(since) > self.limits.round)
     }
 
     /// Why the child is hung, if it is (the module documentation).
@@ -1449,15 +1466,16 @@ impl Tracker {
         true
     }
 
-    /// Holds or releases the deadlines: held while the child does not serve or a request of the
-    /// server's waits for the client, the time held added back when they run again. A request of
+    /// Holds or releases the deadlines, a ping's among them: held while the child cannot answer
+    /// ([`Watch::answers`]) or a request of the server's waits for the client, the time held added
+    /// back when they run again. A request of
     /// the server's open for [`Limits::hold`], neither answered nor withdrawn by the image, holds
     /// nothing from then on: answers the ids, as JSON text, of those it dropped now, which the
     /// parent withdraws toward the client as at a restart ([`withdrawal_line`]) and answers to the
     /// image with the supervisor's mark ([`withdrawn_answer_line`]; slice WS-K47, WS-MV9's
     /// re-check n3); the client's every later answer to one is taken for no question
     /// ([`Tracker::client_line`]).
-    fn hold(&mut self, serving: bool, now: Instant) -> Vec<String> {
+    fn hold(&mut self, answers: bool, now: Instant) -> Vec<String> {
         let bound = self.limits.hold;
         let dropped: Vec<String> = self
             .server_requests
@@ -1469,7 +1487,7 @@ impl Tracker {
             self.server_requests.remove(id);
             self.withdrawn.insert(id.clone());
         }
-        let held = !serving || !self.server_requests.is_empty();
+        let held = !answers || !self.server_requests.is_empty();
         match (held, self.held_since) {
             (true, None) => self.held_since = Some(now),
             (false, Some(since)) => {
@@ -1478,6 +1496,9 @@ impl Tracker {
                     if let Some(started) = &mut request.started {
                         *started += paused;
                     }
+                }
+                if let Some((_, sent, _)) = &mut self.probe {
+                    *sent += paused;
                 }
                 self.held_since = None;
             }
@@ -2303,7 +2324,7 @@ impl Parent {
             }
             self.poll_floor(running, now);
             let bound = self.limits.hold.as_secs_f64();
-            for id in self.tracker.hold(self.watch.serving(), now) {
+            for id in self.tracker.hold(self.watch.answers(now), now) {
                 // Slice WS-K47 (WS-MV9's re-check, n3): a question of the image's that nobody
                 // answered or withdrew within the bound is withdrawn toward the client, as at a
                 // restart, so that the client's dialog for it may close, and answered to the image
@@ -2725,7 +2746,7 @@ pub(crate) fn serve_http(
             hung = Some(why);
         }
         if hung.is_none() && !stop_sent && running.ready {
-            let serving = parent.watch.serving();
+            let answers = parent.watch.answers(now);
             let check = proxy.update(|state| {
                 // m8: a connection waited for the child to accept it while it accepted none.
                 let oldest = state.waiting.values().min().copied();
@@ -2734,7 +2755,7 @@ pub(crate) fn serve_http(
                 }
                 // Over HTTP the questions travel on their calls' streams, which the tracker does
                 // not read (`restart_http`): it holds none, and drops none to withdraw.
-                let _ = state.tracker.hold(serving, now);
+                let _ = state.tracker.hold(answers, now);
                 state.tracker.check(now)
             });
             // ADR-032 E.10 (slice WS-K92): the `POST /mcp` requests the child owes an answer.
@@ -4206,6 +4227,55 @@ mod tests {
             line(&mut watch, round, host, bound + second);
             assert_eq!(watch.refusal(Some(t0), None, bound), None);
             assert!(watch.refusal(Some(t0), None, bound + second).is_some());
+        }
+    }
+
+    #[test]
+    fn a_collection_and_the_hosts_work_hold_the_deadlines_of_a_call_and_of_a_ping() {
+        let limits = Limits::parse("call=2,probe=3,round=10").unwrap();
+        for (round, host) in [(true, false), (false, true)] {
+            let t0 = Instant::now();
+            let at = |seconds: f64| t0 + Duration::from_secs_f64(seconds);
+            let mut watch = Watch::new(limits, t0);
+            let mut tracker = Tracker::new(limits, Duration::from_secs(1500));
+            tracker.client_line(
+                &line(r#"{"jsonrpc":"2.0","id":0,"method":"initialize","params":{}}"#),
+                1,
+                t0,
+            );
+            let mut says = |tracker: &mut Tracker, busy: bool, now: Instant| {
+                watch.health(
+                    &Value::object([
+                        ("phase", Value::str("serving")),
+                        ("round", Value::Bool(round && busy)),
+                        ("hostWork", Value::Bool(host && busy)),
+                    ]),
+                    now,
+                );
+                tracker.hold(watch.answers(now), now);
+            };
+            says(&mut tracker, false, t0);
+            // Eight seconds of work: the call's two seconds do not run.
+            says(&mut tracker, true, at(1.0));
+            says(&mut tracker, true, at(8.0));
+            assert_eq!(tracker.check(at(8.0)), Check::Fine);
+            says(&mut tracker, false, at(9.0));
+            assert_eq!(tracker.check(at(9.0)), Check::Fine);
+            let Check::Probe(why) = tracker.check(at(10.5)) else {
+                panic!("the call has had its time beside the work");
+            };
+            // Seven more, begun while the ping waits: its three seconds do not run either.
+            tracker.probe_sent("ping".to_string(), at(10.5), why);
+            says(&mut tracker, true, at(11.0));
+            assert_eq!(tracker.check(at(17.0)), Check::Fine);
+            says(&mut tracker, false, at(18.0));
+            assert_eq!(tracker.check(at(18.0)), Check::Fine);
+            // Work without an end holds nothing for longer than `round`.
+            says(&mut tracker, true, at(19.0));
+            says(&mut tracker, true, at(28.0));
+            assert_eq!(tracker.check(at(28.0)), Check::Fine);
+            says(&mut tracker, true, at(30.0));
+            assert!(matches!(tracker.check(at(33.0)), Check::Hung(_)));
         }
     }
 
