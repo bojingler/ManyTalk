@@ -472,6 +472,8 @@ The rules of §1.1 do not depend on which operand receives the message. The four
 | `~~` | Protected. The negation of `==` | Protected. The negation of `==` |
 | `~=` | Protected. The negation of `=` | Derived from `=`, and defined by no class. `true` for a value argument. Between two identity objects, the negation of what the `=` method of the receiver’s class answers |
 
+Where an operand of `=` or `~=`, or the receiver of `hash`, is a stand-in, §1.12 decides, and no method of a class does.
+
 A protected operation runs no application method. Ordinary code modification cannot define `==`, `~~`, `~=`, or `identityHash` in any class: the attempt is rejected before effect, as a definition of `=` or `hash` in a value class is (§1.10, §28.3).
 
 **Negated comparisons:** `~~` and `~=` are not operations of their own.
@@ -492,7 +494,7 @@ A class that needs an inequality other than the negation of its equality offers 
 |---|---|
 | A value | `false`. No method of the receiver’s class is activated |
 | A stand-in, or any identity object where the receiver is a stand-in | `a == b`. No `=` method is activated (§1.12) |
-| An identity object | The `=` method that the receiver’s class defines or inherits is activated with `b`. The default of `IdentityObject` answers `a == b` |
+| Any other identity object | The `=` method that the receiver’s class defines or inherits is activated with `b`. The default of `IdentityObject` answers `a == b` |
 
 The check:
 
@@ -524,7 +526,7 @@ With `wrapper` an instance of `Wrapper`:
 
 Comparison across the branches is thus symmetric by enforcement, whatever an identity class defines. An identity object cannot be made equal to a value. A wrapper, a proxy, or a mutable builder that is to compare by content offers a selector of its own, or answers a value that is then compared.
 
-**Within the identity branch:** Between two identity objects the runtime enforces nothing about `=`. Reflexivity, symmetry, transitivity, stability, and consistency with `hash` hold for an identity class only by that class’s own contract. A collection that hashes by `=` and `hash` relies on that contract for its identity elements, and on the enforced rules for its values and for every comparison across the branches.
+**Within the identity branch:** Between two identity objects, neither of them a stand-in (§1.12), the runtime enforces nothing about `=`. Reflexivity, symmetry, transitivity, stability, and consistency with `hash` hold for an identity class only by that class’s own contract. A collection that hashes by `=` and `hash` relies on that contract for its identity elements, and on the enforced rules for its values and for every comparison across the branches.
 
 An implementation may make the check at the send or at the entry of each `=` method that an identity class installs. The default of `IdentityObject` needs none, because an identity object is never `==` to a value.
 
@@ -571,7 +573,7 @@ For the six selectors this gives:
 |---|---|---|---|
 | `==`, `~~`, `~=`, `identityHash`, in every class | Yes | No | None |
 | `=`, `hash`, in a value class | Yes | No | None |
-| `=`, `hash`, in an identity class | Yes | Where the class has a method of its own. `IdentityObject` has the two defaults | The method that a send between two identity objects would activate |
+| `=`, `hash`, in an identity class | Yes | Where the class has a method of its own. `IdentityObject` has the two defaults | The method that a send between two identity objects other than stand-ins would activate |
 
 The consequences are these:
 
@@ -869,7 +871,7 @@ The branches share no class below `Object`. An exception class is therefore neve
 
 ### 1.12 Stand-ins
 
-A stand-in answers some messages itself, and nothing is sent for them: `==`, `~~`, `identityHash`, a comparison with a value, `class`, and those that the corpus names. It passes every other message to the home of its object.
+A stand-in answers some messages itself, and nothing is sent for them: `==`, `~~`, `=`, `~=`, `hash`, `identityHash`, `class`, and those that the corpus names. It passes every other message to the home of its object.
 
 Outside a transaction, a message so passed is a strict query (TESSERA §1.1.4). It changes no object: one that would is refused, and nothing has changed. Only a keyed request changes an object of a home.
 
