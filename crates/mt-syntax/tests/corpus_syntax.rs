@@ -267,6 +267,12 @@ fn every_corpus_method_parses() {
         let is_web = dir_name.starts_with("Web-");
         seen_dirs.insert(dir.clone());
 
+        if path.ends_with("Kernel-Objects/runtime-layout.st") {
+            if let Err(error) = mt_syntax::tonel::parse_runtime_layout(path, &text) {
+                problems.push(error.to_string());
+            }
+            continue;
+        }
         if file_name == "package.st" {
             packages += 1;
             let i = skip_whitespace(&text, 0);

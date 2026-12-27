@@ -894,7 +894,8 @@ Transaction-local grants know their family (ADR-020 I.1, I.3, I.5, I.7, D.3; WS-
   lease.
 - **Shared storage.** A transaction-local exclusive grant over a storage takes the local form
   (`EXCLUSIVE_ACTIVE`, orecs left `Unlocked`, returned without a version change), so its holder
-  reads and writes through TL2. One lent on from another exclusive grant leaves the marks as they
+  reads and writes through TL2. One over a part marks its cells `Lent(v)` instead, which TL2 takes for
+  `Unlocked(v)`. One lent on from another exclusive grant leaves the marks as they
   are when it returns: they are the outer grant's. Over a shared region's footprint
   `establish_local_grant` advances the shared epoch (I.7).
 
@@ -905,10 +906,13 @@ Transaction-local grants know their family (ADR-020 I.1, I.3, I.5, I.7, D.3; WS-
   footprint until its re-executed access has its verdict (the `ReExecute` step runs the
   instruction itself; a re-issued `Resend` primitive releases it after). An access whose grant
   returned between its look and its registration has none: it stays registered and is issued again. A
-  storage has one count, in which a queued access is registered with its slot;
+  storage has one count, in which a queued access is registered with its slot, and it holds back the
+  loans that cover that slot alone. Whoever waits for the return of a loan of a part is counted at that
+  part's footprint;
 - a doomed transaction's registration, made with its age, holds back every younger one's until the
   transaction ends;
-- an establishment held back retries and waits for the count (`RetryWait::Pending`);
+- an establishment held back retries and waits for the count (`RetryWait::Pending`), as long as somebody
+  in it waits for a slot of the footprint it wanted;
 - a sequential regrant asks `pending_regrant` instead, since its transaction keeps its other grants
   while the next member waits: an older transaction's registration dooms its transaction, and an
   ordinary waiter is waited for only if no live transaction-local grant, whoever's it is, keeps it

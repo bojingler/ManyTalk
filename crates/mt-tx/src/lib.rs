@@ -461,12 +461,13 @@ mod tests {
         // the scope's other rows are. `identityEqual` and `identityHash` are gone (§1.7.4): the send
         // of `==` or `identityHash` is the runtime's own. The registration of a shared storage's
         // ranges and its end (§4.14.1, three rows) are forbidden, as every change of an authority;
-        // `sharedStorageRegisteredFootprints`, an observation, is transactional.
+        // `sharedStorageRegisteredFootprints`, `footprintTarget` and `footprintMembers`, observations,
+        // are transactional.
         let registry = registry();
         let entries: Vec<&PrimitiveEntry> = (0..registry.len())
             .map(|i| registry.entry(i as u16))
             .collect();
-        assert_eq!(entries.len(), 381);
+        assert_eq!(entries.len(), 383);
         let mut classes = BTreeMap::new();
         for entry in &entries {
             *classes.entry(entry.tx.symbol()).or_insert(0) += 1;
@@ -476,7 +477,7 @@ mod tests {
             BTreeMap::from([
                 ("diagnostic", 50),
                 ("forbidden", 132),
-                ("transactional", 199),
+                ("transactional", 201),
             ])
         );
         let mut exceptions: Vec<(&str, TxClass)> = entries

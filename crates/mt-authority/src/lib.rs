@@ -311,7 +311,7 @@ pub use mode::{AccessMode, ModeFault, Plain};
 pub use mt_ledger::GrantClass;
 pub use orecs::{StripeCountError, StripeTable};
 pub use quiesce::{Quiescer, SingleWorker};
-pub use shared_tables::{SessionWeakPolicy, SharedTables, TagCredit, TagReissue};
+pub use shared_tables::{Retired, SessionWeakPolicy, SharedTables, TagCredit, TagReissue};
 pub use tables::{
     AuthorityTables, Domain, Endpoint, EndpointId, EndpointState, FootprintId, FootprintKind,
     FootprintRecord, LeaseKind, NO_REGION, Principal, Region, RegionId, RestoreError, RetiredKind,

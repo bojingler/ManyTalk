@@ -1102,7 +1102,7 @@ impl Process {
                 NativeKind::AtomicBoundary {
                     phase:
                         AtomicPhase::Retry {
-                            wait: RetryWait::Pending { key },
+                            wait: RetryWait::Pending { key, .. },
                             ..
                         },
                 } => {
@@ -1164,7 +1164,7 @@ impl Process {
                 FrameKind::Native(NativeKind::AtomicBoundary {
                     phase:
                         AtomicPhase::Retry {
-                            wait: RetryWait::Pending { key },
+                            wait: RetryWait::Pending { key, .. },
                             ..
                         },
                 }) => exit.leave_count(key, Pid(self.pid)),
@@ -4039,6 +4039,7 @@ mod tests {
         p.push_native_fresh(
             retrying(RetryWait::Pending {
                 key: PendingKey::Storage(int(9)),
+                footprint: mt_authority::FootprintId(4),
             }),
             Marker::None,
             int(1),
@@ -4080,7 +4081,10 @@ mod tests {
         p.push_native_fresh(
             NativeKind::AtomicBoundary {
                 phase: AtomicPhase::Retry {
-                    wait: RetryWait::Pending { key },
+                    wait: RetryWait::Pending {
+                        key,
+                        footprint: mt_authority::FootprintId(4),
+                    },
                     age: AttemptId(3),
                     retries: 1,
                     discards: 1,
@@ -4420,7 +4424,10 @@ mod tests {
         p.push_native_fresh(
             NativeKind::AtomicBoundary {
                 phase: AtomicPhase::Retry {
-                    wait: RetryWait::Pending { key },
+                    wait: RetryWait::Pending {
+                        key,
+                        footprint: mt_authority::FootprintId(4),
+                    },
                     age: AttemptId(3),
                     retries: 1,
                     discards: 1,

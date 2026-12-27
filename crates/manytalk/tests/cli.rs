@@ -93,7 +93,8 @@ fn build_inspect_verify_the_corpus() {
     // the three classes of the restart offers (ADR-041 M);
     // version 15, with image format 4 (ADR-T01 D.1, slice tessera-hood-standin): H0.6 marks a
     // stand-in, and the well-known classes 80-81 are RemoteObject and RemoteStandIn;
-    // version 16 (§4.14.1): slots for the registered ranges of a shared storage.
+    // version 16, with image format 4 (§4.14.1, §4.11.2): slots for the registered ranges of a shared
+    // storage, and another one for what a footprint's descriptor covers.
     assert!(
         out.contains("well-known classes: 82 of 82 present"),
         "{out}"
@@ -144,8 +145,10 @@ fn build_inspect_verify_the_corpus() {
 
     // ADR-039 G, D201 (1) (slice WS-S1): an image of another image format is refused by every
     // command that reads one, the message naming the image and the remedy: one of format 3, 0.10's,
-    // and one of the first format. By the same field 0.10's binary refuses an image of today, in
-    // which it would take a stand-in for an ordinary object (ADR-005's note on layout 15).
+    // whose kernel reads the slots of a footprint's descriptor as the runtime filled them then
+    // (ADR-005's note on layout 16), and one of the first format. By the same
+    // field 0.10's binary refuses an image of today, in which it would take a stand-in for an ordinary
+    // object (ADR-005's note on layout 15).
     let other = dir.join("other.mtimage");
     let mut bytes = std::fs::read(&image).unwrap();
     assert_eq!(
@@ -205,34 +208,85 @@ fn build_inspect_verify_the_corpus() {
     );
     std::fs::remove_file(&other).unwrap();
 
-    // ADR-023 D.2, G.8 (slice WS-W2.1): an image of another runtime layout than this build's — 14,
-    // the same image with the flags' low sixteen bits saying 14 — is refused by `verify` with the
-    // mismatch, which names both versions, while `inspect` still reads it and notes the version
-    // this build expects.
-    let old = dir.join("layout14.mtimage");
-    let mut bytes = std::fs::read(&image).unwrap();
-    let flags_at = 8 + 8 + 8 + 8 + 32;
-    let flags = u64::from_le_bytes(bytes[flags_at..flags_at + 8].try_into().unwrap());
-    assert_eq!(flags & 0xFFFF, 16, "the image records runtime layout 16");
-    bytes[flags_at..flags_at + 8].copy_from_slice(&((flags & !0xFFFF) | 11).to_le_bytes());
-    std::fs::write(&old, &bytes).unwrap();
-    let verified = manytalk(&["verify", corpus_text, old.to_str().unwrap()]);
-    assert_eq!(verified.status.code(), Some(1));
-    let out = stdout(&verified);
-    assert!(
-        out.contains("layout version:   image 11, this build 16"),
-        "{out}"
+    // ADR-023 D.2, G.8 (slice WS-W2.1, and as amended): an image of another runtime layout than
+    // this build's — an older one, 15, and a newer one, 17: the same image with the flags' low
+    // sixteen bits saying so — or of another bytecode version is refused by every command that
+    // would run it, with the remedy, as one of another format is; by `verify` with the mismatch,
+    // which names both versions; and `inspect` still reads it and notes the versions this build
+    // expects.
+    let old = dir.join("versions.mtimage");
+    let old_text = old.to_str().unwrap();
+    let fresh = std::fs::read(&image).unwrap();
+    let (bytecode_at, flags_at) = (8 + 8, 8 + 8 + 8 + 8 + 32);
+    assert_eq!(
+        (
+            fresh[bytecode_at..][..2].to_vec(),
+            fresh[flags_at..][..2].to_vec()
+        ),
+        (vec![2, 0], vec![16, 0]),
+        "the image records bytecode version 2 and runtime layout 16"
     );
-    assert!(out.contains("mismatch: runtime layout version"), "{out}");
-    assert!(out.contains("verify failed"), "{out}");
-    let inspected = manytalk(&["inspect", old.to_str().unwrap()]);
-    assert!(inspected.status.success(), "{}", stderr(&inspected));
-    let out = stdout(&inspected);
-    assert!(out.contains("layout version:   14"), "{out}");
-    assert!(
-        out.contains("note: this build expects bytecode version 2 and layout version 16"),
-        "{out}"
-    );
+    for (at, number, refusal, reads, compares, mismatch) in [
+        (
+            flags_at,
+            15u8,
+            "unsupported runtime layout version 15: this ManyTalk has runtime layout 16",
+            "layout version:   15",
+            "layout version:   image 15, this build 16",
+            "mismatch: runtime layout version",
+        ),
+        (
+            flags_at,
+            17,
+            "unsupported runtime layout version 17: this ManyTalk has runtime layout 16",
+            "layout version:   17",
+            "layout version:   image 17, this build 16",
+            "mismatch: runtime layout version",
+        ),
+        (
+            bytecode_at,
+            3,
+            "unsupported bytecode version 3: this ManyTalk has bytecode version 2",
+            "bytecode version: 3",
+            "bytecode version: image 3, this build 2",
+            "mismatch: bytecode version",
+        ),
+    ] {
+        let mut bytes = fresh.clone();
+        bytes[at] = number;
+        std::fs::write(&old, &bytes).unwrap();
+        for args in [
+            &["run", "--image", old_text, "--eval", "3 + 4"][..],
+            &["test", "--image", old_text, "--filter", "RuntimeTables"],
+            &["serve", "--image", old_text, "--port", "0"],
+            &["mcp", "--image", old_text, "--list-tools"],
+        ] {
+            let refused = manytalk(args);
+            let err = stderr(&refused);
+            assert!(!refused.status.success(), "{refusal}, {args:?}: {err}");
+            assert!(
+                err.contains(&format!(
+                    "{old_text}: {refusal}; rebuild it with `manytalk build` (or `build --project`)"
+                )),
+                "{args:?}: {err}"
+            );
+            assert!(!err.contains("panicked"), "{err}");
+        }
+        let verified = manytalk(&["verify", corpus_text, old_text]);
+        assert_eq!(verified.status.code(), Some(1));
+        let out = stdout(&verified);
+        assert!(out.contains(compares), "{out}");
+        assert!(out.contains(mismatch), "{out}");
+        assert!(out.contains("verify failed"), "{out}");
+        let inspected = manytalk(&["inspect", old_text]);
+        assert!(inspected.status.success(), "{}", stderr(&inspected));
+        let out = stdout(&inspected);
+        assert!(out.contains(reads), "{out}");
+        assert!(
+            out.contains("note: this build expects bytecode version 2 and layout version 16"),
+            "{out}"
+        );
+    }
     std::fs::remove_file(&old).unwrap();
 
     // Without sources the image is smaller and says so.
@@ -609,6 +663,41 @@ fn a_build_whose_boot_phase_leaves_a_shared_region_writes_no_image() {
     let err = stderr(&built);
     assert!(
         err.contains("cannot save the image: a shared region is live"),
+        "{err}"
+    );
+    assert!(!image.exists());
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// The runtime writes the slots of a `StructuredFailure` by position (`structured_failure` in
+/// `mt_core::layout`): a kernel that has them in another order compiles, and is refused by the build
+/// instead of by the first scope that fails.
+#[test]
+fn a_kernel_whose_structured_failure_has_other_slots_is_not_built() {
+    let corpus = corpus_dir();
+    if !corpus.is_dir() {
+        println!("skipped: no corpus directory");
+        return;
+    }
+    let dir = temp_dir("structured-failure");
+    let edited = dir.join("corpus");
+    copy_dir(&corpus, &edited);
+    let class = edited.join("Kernel-Structured/StructuredFailure.class.st");
+    let text = std::fs::read_to_string(&class).unwrap();
+    let swapped = text.replace("'omitted', 'truncated'", "'truncated', 'omitted'");
+    assert_ne!(text, swapped);
+    std::fs::write(&class, swapped).unwrap();
+    let image = dir.join("kernel.mtimage");
+    let built = manytalk(&[
+        "build",
+        edited.to_str().unwrap(),
+        "-o",
+        image.to_str().unwrap(),
+    ]);
+    assert_eq!(built.status.code(), Some(1), "{}", stdout(&built));
+    let err = stderr(&built);
+    assert!(
+        err.contains("StructuredFailure has no instance variable omitted at position 8"),
         "{err}"
     );
     assert!(!image.exists());

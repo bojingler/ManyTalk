@@ -320,8 +320,8 @@ fn weak_store_refusal(
 
 /// Number of indexed slots of `oop` as Smalltalk sees them (0 for immediates and objects
 /// without indexed part; `basicResize:` may have shrunk the count below the physical one). A
-/// `FootprintDescriptor`'s last one is not among them: it holds a shared storage's object, which
-/// no program sees (`footprint_descriptor_object::STORAGE`).
+/// `FootprintDescriptor`'s last one is not among them: it holds what the footprint covers
+/// (`footprint_descriptor_object::COVERED`).
 pub(super) fn indexed_size(interp: &Interpreter, heap: &Heap, oop: Oop) -> usize {
     if !oop.is_reference() {
         return 0;

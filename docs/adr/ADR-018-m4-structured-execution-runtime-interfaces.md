@@ -472,6 +472,10 @@ B.3 and B.6 say. `boundary` gains (with M4.0's interim verdicts, A.7):
 
 #### B.5 Shared-storage borrows (§4.14.1, §4.15.2)
 
+*Since:* a storage is lent in parts as well (the amendments on its ranges and on the loans of a part), a
+transaction lends parts too, and what the descriptor tells is in the amendment on what a footprint's
+descriptor holds. What follows is the loan of the whole.
+
 `SharedStorageControl >> footprint` (corpus choice) answers a `FootprintDescriptor` of kind
 `#sharedStorage` covering every cell; only the manager may issue a borrow over it (§4.15.2). A
 read-only lease increments `STATE`'s `readonly_count`: every write through any `SharedReference`
@@ -1969,8 +1973,8 @@ Questions with defaults that need no decision unless a stream raises them:
 
 7. **Cell ranges of shared storage** (B.5): whole storage only; per-cell `Granted` orecs make ranges
    a registration change, not a layout change.
-   *Closed:* whole storage only, as built. *Open again since 2026-12-26 (D247):* the specification means a
-   part of the storage too (§4.14.1, §20.13.2); built in 0.11, a known deviation until then.
+   *Closed:* whole storage only, as built. *Opened again* with §4.14.1's ranges: see the amendments
+   on the ranges of a shared storage and on the loans of a part.
 8. **Endpoint capacity and transfer collections** (F.5): one endpoint record per position;
    compacting them like invocations if a use needs more than `--ledger-endpoints`.
    *Closed:* one record per position, as built.
@@ -5505,7 +5509,10 @@ creation of an actor judges for sharing.
 testWhatADescriptorIsMadeOfDoesNotChange` and `testAUnionIsWhatItsRecordSays`;
 `ConformanceDisjointPlanTest >> testAPlanKeepsTheFootprintsItWasMadeWith`; `argument_arrays.rs`'s
 `a_union_is_formed_of_the_footprints_that_were_checked`. What stays as it was is in
-`testFootprintsCollectedOneByOneFormAUnion` and `testABorrowerAsksItsFootprintForItsPartsAlone`.
+`testFootprintsCollectedOneByOneFormAUnion` and `testABorrowerAsksItsFootprintForItsParts`.
+
+*Changed since:* the amendment on what a descriptor holds, at the end, makes the Array of a union read-only
+(1, 2) and answers the members of a subregion to whoever may reach them.
 
 ## Amendment (C.4, C.8: what a lease allocated is a member of the region's root subdivision, 2026-12-26)
 
@@ -5621,11 +5628,13 @@ lies in a third hidden slot, `STORAGE`, also for the whole storage's footprint; 
 is read from there. No program may get hold of that object. So `basicAt:` refuses the slot, and
 `basicSize` does not count it: whoever walks an object from 1 to `basicSize` meets it nowhere. The walk
 that judges what crosses a boundary leaves it out too (`BoundaryKinds::set_descriptor`), so a descriptor
-crosses as it did. The two hidden slots before it hold integers and stay readable;
+crosses as it did. (Since the amendment on what a descriptor holds the slot is called `COVERED`, has the
+object of a range and the members of a subregion as well, and is emptied when the registration ends.) The
+two hidden slots before it hold integers and stay readable;
 `FootprintDescriptor >> isTemporary` reads one. A descriptor is known by the class that the session found
 under the global `FootprintDescriptor` when it began (`Interpreter::descriptor_class`), for reflection as for
-a borrow, so a program that binds the name to something else changes neither. `footprint target` of a whole storage still answers its
-read-only reference.
+a borrow, so a program that binds the name to something else changes neither. `footprint target` of a
+whole storage still answers its read-only reference.
 
 **The control's list** is a region's (slots 2 and 3), so both share the code that reads it. It begins
 with the first registration. When it is full, the ranges that were unregistered are left out of the new
@@ -5633,20 +5642,21 @@ one, so a storage whose ranges come and go does not grow.
 
 **In an image** no registration lives on (ADR-017 H). The session marks carry the number of footprints
 issued, and the restore issues none below it. They are saved by a session that had an actor or had
-issued a footprint. A descriptor of an earlier layout is known by its size and is invalid.
+issued a footprint. An image of an earlier layout has another format and is refused (ADR-005's note on
+layout 16).
 
 **Tests.** `ConformanceSharedStorageRangesTest` (F-34.3-853), `SharedStorageRangeTest`,
 `ConformanceExhaustionTest >> testAdmissionFailureBeforeARangeIsRegisteredEstablishesNothing`; in
 mt-authority the tests of `tables.rs`, `shared_tables.rs`, `grants.rs` and `boundary.rs`; in mt-interp's `executor.rs`
-`the_footprints_of_a_storage_retire_with_its_manager`, `registrations_end_with_the_image` and
-`what_an_image_of_layout_14_holds_is_read`.
+`the_footprints_of_a_storage_retire_with_its_manager` and `registrations_end_with_the_image`.
 
 ## Amendment: the loans of a part of a shared storage (2026-12-26)
 
 The manager lends the ranges it has registered (§4.14.1, §4.15.2), as it lends the whole storage, and the
 holder of an exclusive loan that permits it lends a range within its own on. B.5 marks a loan in the
 storage's `STATE` word, which is right for every cell or for none. This amendment gives a cell a mark of
-its own. A transaction doesn't lend a part yet (`InvalidFootprint`, `PART_IN_TRANSACTION`).
+its own. A transaction lends parts in the same way; whom its loans wait for is in ADR-020's amendment on
+the loans of a part.
 
 **The coverage** is `Coverage::SharedCells { storage, hash, cells }` for both, `cells` being a
 `shared::CellRange { first, len, whole }`. Two of them overlap where they have a cell of one storage in
@@ -5666,7 +5676,7 @@ the read-only loans gives up its top bit for it (ADR-005's note on layout 16).
 |---|---|---|
 | Read-only | the count in `STATE` | its cells `Lent(v)`, and `PARTS_LENT` |
 | Exclusive, ordinary | `EXCLUSIVE_ACTIVE`, every cell `Granted(lease)` | its cells `Granted(lease)`, and `PARTS_LENT` |
-| Exclusive, of a transaction | `EXCLUSIVE_ACTIVE` | (its cells `Lent(v)`, and `PARTS_LENT`) |
+| Exclusive, of a transaction | `EXCLUSIVE_ACTIVE` | its cells `Lent(v)`, and `PARTS_LENT` |
 
 `Lent(v)` keeps the cell's version. A read, a validation and the extension of a view take it as
 `Unlocked(v)`, since nobody writes the cell meanwhile: a read-only loan discards no transaction that only
@@ -5697,8 +5707,14 @@ changed. The transactions waiting at their retry point are woken whatever their 
 
 **What a loan costs a transaction.** The versions of the grants stay one pair for each storage (ADR-019's
 amendment "Refusals and grants in an attempt's view"). An attempt that has written slot 5 is discarded when
-slot 1 is lent or comes back, once for each such event. Reads aren't affected. One version for each slot would
-cost every transactional write an entry more.
+slot 1 is lent or comes back, once for each such event. Reads aren't affected. This holds for ordinary loans
+only: a loan within another transaction suspends nobody, who meets it waits, so it is no event of the
+versions (`install_grants`) and costs an attempt at another slot nothing. That is a discard whose cause
+lies in the runtime, which §16.8 permits as long as the transaction completes, and it does: after 16 discards
+whoever lends that storage is held back until it has committed (ADR-019's amendment on the bound of the
+discards). `ConformanceProgressTest` has a manager that lends slot 2 in every attempt of a transaction
+that has written slot 1 (`testALoanOfAnotherSlotIsHeldBack`). One version for each slot would spare that attempt,
+and would cost every transactional write an entry more.
 
 **An unregistration** finds the loans over a storage too (`lenders_of`), and a registration asks for the
 loans of its own slots alone (`cells_lent_by`). A range that was unregistered is `InvalidFootprint` for the
@@ -5708,7 +5724,94 @@ manager (§4.13.4), so the manager is read from the descriptor's storage and not
 
 **Tests.** `ConformanceSharedStorageLoansTest` (F-34.3-434, F-34.3-854 to F-34.3-858) and
 `SharedStorageLoanTest`: which loans go together, unions, a sequential loan, 300 loans in one plan,
-transactions and loans beside writers. In mt-authority `random_loans_of_parts_admit_and_mark_as_the_model_says`
+transactions and loans beside writers. `SharedStorageLocalLoanTest` has the loans within a transaction,
+and the fixture of §20.13.2's counterexample is a `SharedStorage` of two slots. In mt-authority `random_loans_of_parts_admit_and_mark_as_the_model_says`
 compares the tables and the marks with a model that knows only who lent which cells to whom, and
 `random_runs_wake_whoever_the_order_of_each_slot_gives_the_turn` lends ranges;
 `a_lent_cell_is_read_and_validated_as_a_free_one_and_fails_the_commit_that_writes_it` is a transaction's.
+
+## Amendment: what a footprint's descriptor holds, and whom it tells (2026-12-26)
+
+A descriptor identifies storage and grants nothing (§4.11.2). So it may cross every boundary (§7.5), a
+failure's summary includes it (§19.12.3), and it holds nothing of what it designates (§4.12.4). As built,
+the descriptor of a range had the object in a named slot, that of a subregion an Array of its members, and
+that of a whole shared storage a read-only reference to it. The first two crossed no boundary, since the
+objects are a process's. The third crossed, and a range of a shared region's object did: whoever got the
+descriptor read every slot of the storage or the object by `footprint target`. A union crossed nowhere,
+because of the Array of its parts.
+
+**What it covers lies in the hidden slot** (`footprint_descriptor_object::COVERED`, which was `STORAGE`): the
+object of a range, an Array of the runtime's own with the members of a subregion, or the storage object.
+Reflection does not show the slot, and the boundary walk leaves it out, so every kind crosses and comes
+back as the same object. The named slot `TARGET` is nil but for a temporary footprint, which keeps its object
+there and so crosses no boundary, being bound to its lease (§4.23.6). `PARTS` is a union's alone, a read-only
+Array of descriptors. No named slot has moved, but the accessors in the kernel of an earlier layout read
+`TARGET` and `PARTS` and would answer nil: such an image is refused by its format (ADR-005's note on layout 16).
+
+**Whom it tells.** `target` and `parts` are primitives now (`footprintTarget`, `footprintMembers`):
+
+| Asked | The owner of the region, the manager of the shared region or storage; the holder of a live loan that covers the footprint | Anybody else |
+|---|---|---|
+| `target` of a range | the object | `OwnershipError` |
+| `target` of a whole shared storage | a read-only `SharedReference`, made anew | `OwnershipError` |
+| `target` of a range of a shared storage | nil: a reference would reach the slots beside it | nil |
+| `parts` of a subregion | a fresh Array of the members | `OwnershipError` |
+| `parts` of a union | a fresh Array of the descriptors | the same |
+
+The owner is told while the footprint is lent, too. A loan counts whatever its mode and its delegation
+(`AuthorityTables::reaches_footprint`). An error and not nil, because nil says that there is no object.
+
+The owner may end the registration on another worker while a process asks. `told` therefore reads the slot
+once and asks about the very object that it answers; a coverage that no longer names it answers nil. And what
+an ended registration covers, `Coverage::ENDED`, lies in no loan. Nothing lies in everything, by the letter,
+so a borrower of something else in the region would have been let in at that moment. Lending on asks
+for the authority first and for the registration under the same lock right after it, so the reason there stays
+`InvalidFootprint` (`may_lend_on`).
+
+**What it holds.** The slot is an ordinary reference, and the runtime empties it when the registration ends:
+at `unregister:`, at a `basicResize:` that cuts the range, and when the owner has ended. As long as the
+registration stands, the list in the region's control holds the descriptor and with it the storage, and the
+control is a root while the region has not retired. So a program that keeps nothing but a descriptor goes on
+working, and somebody else's descriptor keeps nothing alive that the owner's list does not. A live loan
+prevents the unregistration, so a borrower's `target` stays. After the end `target` answers nil at once and to
+everybody. A weak slot would have answered the object until some collection, and the heap knows weakness
+only as the format of a whole object.
+
+*The owner's end.* The regions of ended processes and actors retire in batches (G.3). `AuthorityTables::retire`
+answers the controls of the regions it retires, and the batch empties the descriptors in their lists before
+the next safepoint (`Interpreter::release_ended_registrations`). A batch was due at 256 ended processes at the
+earliest, so a few owners' storages stayed as long as the session. Now whoever asks for a collection of the
+whole heap runs a batch first (`retire_before_collection`: `collectGarbage`, `collectGarbageCompacting`, the
+idle collection and the test runner's). **This adds work to a requested collection's pause**, a pass over the
+live regions and over the registrations of those that end. It has not been measured. Any other collection,
+one that an allocation began, `collectCodeGarbage` or the one for a full table of actors, runs no batch and
+makes none due. It did at first, and then the live regions that `RuntimeDiagnostics ledgerCounts` answers
+could become fewer between two readings, wherever the heap happened to be full. So the storage of a few
+ended owners stays until somebody asks for a collection, the image is idle, or a batch is due (G.3), as their
+regions do.
+
+*A shared storage* has no list that is sure to be there: only the program holds its control. The session
+records the descriptors of storages weakly (`World::storage_descriptors`, an `IdentitySet` as the
+non-resumable exceptions have), and the batch empties those whose manager has ended.
+
+> **Known limit.** The descriptor of a shared storage's footprint, whole or a range, holds the storage until its
+> manager has ended. A supervisor that keeps an old offer whose summary has such a descriptor keeps the
+> storage as long, though §4.12.4 says that a descriptor holds nothing. The summary has the descriptor itself
+> and no copy with a weaker hold, since F-34.3-706 wants it `==` to the original. A weak hold for all of them
+> would end `(SharedStorage managedSize: 1 initial: 7) footprint`, kept alone, at some collection.
+
+A shared region never retires, so its registrations stand and hold their storage when its manager has ended.
+
+*An image* ends every registration. A save empties nothing, since that session goes on, so an opened session
+empties the descriptors it finds (`Interpreter::release_saved_descriptors`). It walks once over the image for
+that, and only over one whose session had issued footprints (`session_marks::FOOTPRINT_COUNT`). What the walk
+costs an opening has not been measured.
+
+**An unregistered range of a storage** names no storage any more, so its manager can't be read from it: a
+borrow of it is `InvalidFootprint` for whoever asks, and no longer `OwnershipError` for a stranger.
+
+**Tests.** `FootprintDescriptorTest`: who is told what, also while the registration ends on another worker,
+every kind across a boundary, a union that its borrower lends on, a transfer beside a kept descriptor, the end of a registration, and what is held, by an
+object that is held weakly and lies in the described storage. `ConformanceRestartOfferTest` has the
+summary's descriptors, and `executor.rs` in mt-interp an image
+(`a_descriptor_holds_nothing_in_an_image`).

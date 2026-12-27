@@ -90,7 +90,7 @@ pub(crate) enum Refusal {
     /// which an ordinary waiter or an older transaction holds: an internal conflict of the
     /// admitting attempt, which retries and waits for the count (`RetryWait::Pending`); a member
     /// that would wait dooms its transaction instead (I.4).
-    Pending(mt_authority::PendingKey),
+    Pending(mt_authority::PendingKey, mt_authority::FootprintId),
     /// No refusal either (§4.14.2, §16.3; ADR-019's amendment "Refusals and grants in an attempt's
     /// view"): the admitting attempt has read something that no longer holds where the plan is
     /// refused, and begins again.
@@ -121,7 +121,7 @@ impl From<GrantRefusal> for Refusal {
             // count (ADR-020 I.5) holds a transaction-local request alone — a plan admitted
             // inside a transaction (slice WS-A10.2).
             Some(LocalConflict::Grant(lease)) => Refusal::Coordinate(lease),
-            Some(LocalConflict::Pending(key)) => Refusal::Pending(key),
+            Some(LocalConflict::Pending(key, footprint)) => Refusal::Pending(key, footprint),
             None => Refusal::Category(refusal.category, refusal.reason),
         }
     }
@@ -166,10 +166,13 @@ pub(crate) fn signal_refusal(
         Refusal::HeldBack(mark) => Ok(interp.park_held_back(process, mark)),
         // ADR-020 I.5: only a transaction-local request meets a count, and only inside an attempt,
         // which retries and waits for it — a member dooms its transaction (`retry_attempt_for`).
-        Refusal::Pending(key) if process.attempt.is_some() => Ok(PrimResult::Control(
-            interp.retry_attempt(heap, process, mt_process::RetryWait::Pending { key }),
-        )),
-        Refusal::Pending(_) => interp.signal_from_primitive(
+        Refusal::Pending(key, footprint) if process.attempt.is_some() => {
+            let wait = mt_process::RetryWait::Pending { key, footprint };
+            Ok(PrimResult::Control(
+                interp.retry_attempt(heap, process, wait),
+            ))
+        }
+        Refusal::Pending(..) => interp.signal_from_primitive(
             heap,
             process,
             call,

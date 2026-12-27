@@ -57,13 +57,15 @@ BorrowTest >> testSharedStorageFootprintIsTheManagersOverEveryCell [
 { #category : #tests }
 BorrowTest >> testFootprintsGrantNothingAndCrossBoundaries [
 	"§4.11.2, §7.5: a descriptor identifies storage and grants nothing, so it crosses into a
-	child; the region it names stays its owner's."
+	child; the region it names stays its owner's. The reference that a storage's footprint has for its
+	manager is refused to the child: control readOnly is what to pass."
 	| region footprint storageFootprint |
 	region := OwnedRegion create.
 	footprint := region control wholeRegionFootprint.
 	storageFootprint := (SharedStorage managedSize: 1 initial: 7) footprint.
 	self assert: #region equals: [ footprint kind ] future value.
-	self assert: 7 equals: [ storageFootprint target at: 1 ] future value.
+	self assert: 7 equals: (storageFootprint target at: 1).
+	self assert: #refused equals: [ [ storageFootprint target at: 1 ] on: OwnershipError do: [ :e | e return: #refused ] ] future value.
 	self assert: [ storageFootprint isValid ] future value
 ]
 

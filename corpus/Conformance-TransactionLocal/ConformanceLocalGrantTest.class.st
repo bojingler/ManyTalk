@@ -701,13 +701,18 @@ ConformanceLocalGrantTest >> testALentRangeNeverJoinsAnEarlierRead [
 	the transaction is held between its read and its operation while the other one commits. The
 	attempt that read the old datum is discarded, and a child that goes on after its reads of the
 	range has found the datum's state in it, under a read-only and an exclusive grant; the second
-	attempt has both new."
-	{ [ :footprint | BorrowRequest readOnly: footprint ]. [ :footprint | BorrowRequest exclusive: footprint ] } do: [ :request |
+	attempt has both new. So with a registered range of the storage's slots as with the whole of it
+	(§4.14.1)."
+	{
+		[ :control | BorrowRequest readOnly: (control registerRangeFrom: 1 length: 2) ].
+		[ :control | BorrowRequest exclusive: (control registerRangeFrom: 1 length: 2) ].
+		[ :control | BorrowRequest readOnly: control footprint ].
+		[ :control | BorrowRequest exclusive: control footprint ] } do: [ :request |
 		| control range datum plan script pairs |
-		control := SharedStorage managedSize: 2 initial: 0.
+		control := SharedStorage managedSize: 3 initial: 0.
 		range := control readWrite.
 		datum := self newCell: 0.
-		plan := request value: control footprint.
+		plan := request value: control.
 		script := ScheduleScript named: #lendAfterAPublication.
 		script checkpoint: #datumRead428 for: 'lender428' occurrence: 1.
 		script checkpoint: #publisherBegins428 for: 'publisher428' occurrence: 1.

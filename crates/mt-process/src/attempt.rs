@@ -386,8 +386,11 @@ pub enum RetryWait {
     /// for before it.
     Pending {
         /// The pending count waited for: a storage — its object a root while the frame waits —
-        /// or a region's footprint.
+        /// or a footprint of a region or of a part of a storage.
         key: PendingKey,
+        /// The footprint that the refused establishment names: in a storage's count, whoever waits
+        /// for another slot holds it back no more than anybody else.
+        footprint: FootprintId,
     },
 }
 
@@ -396,7 +399,7 @@ impl RetryWait {
     pub fn trace(&mut self, visitor: &mut dyn FnMut(&mut Oop)) {
         match self {
             RetryWait::Grants { storage, .. } => visitor(storage),
-            RetryWait::Pending { key } => key.trace(visitor),
+            RetryWait::Pending { key, .. } => key.trace(visitor),
             RetryWait::None | RetryWait::Lease { .. } => {}
         }
     }
@@ -2173,12 +2176,14 @@ mod tests {
         assert_eq!(seen, [int(20), int(21), int(22)]);
         let mut wait = RetryWait::Pending {
             key: PendingKey::Storage(int(23)),
+            footprint: mt_authority::FootprintId(4),
         };
         seen.clear();
         wait.trace(&mut |o| seen.push(*o));
         assert_eq!(seen, [int(23)]);
         RetryWait::Pending {
             key: PendingKey::Footprint(mt_authority::FootprintId(1)),
+            footprint: mt_authority::FootprintId(4),
         }
         .trace(&mut |_| panic!("a footprint's key holds no oop"));
     }

@@ -40,6 +40,7 @@ use mt_heap::{AllocRequest, Heap};
 use mt_ledger::{ActorInit, ActorState, Admission};
 
 use crate::actors::read_actor_id;
+use crate::placeholders::global_names;
 use crate::runtime::{rt_bytes, rt_int, rt_set_slot, rt_slot, small};
 use crate::{Interpreter, VmError};
 
@@ -226,6 +227,27 @@ impl Interpreter {
         Ok(())
     }
 
+    /// Takes from every footprint descriptor of an opened image what it covered: the registrations have
+    /// ended with the saved session, so whoever has kept a descriptor holds nothing by it (§4.12.4;
+    /// ADR-018's amendment on what a descriptor holds). Not at the save, since that session goes on.
+    /// Walks the image once; [`restore_actors`](Self::restore_actors) asks for it only if the saved
+    /// session had issued footprints. Allocates nothing.
+    fn release_saved_descriptors(&self, heap: &Heap) {
+        let Some(class) = self.global_class(heap, global_names::FOOTPRINT_DESCRIPTOR) else {
+            return;
+        };
+        for chunk in heap.chunks() {
+            let mut at = chunk.start;
+            while at < chunk.top {
+                let object = Oop::from_address(heap.base() + 8 * at as u64);
+                at += heap.object_words(object);
+                if heap.class_index(object) == class {
+                    crate::primitives::release_saved(heap.shared(), object);
+                }
+            }
+        }
+    }
+
     /// Restores the actors of an opened image from its persisted roots (see the module
     /// documentation) into this interpreter's fresh ledger and authority tables: the saved
     /// region ids retired, every actor region recreated with its root tag (ascending), the
@@ -244,7 +266,7 @@ impl Interpreter {
         }
         if !table.is_reference()
             || !marks.is_reference()
-            || heap.len(marks) < session_marks::EARLIER_SLOT_COUNT
+            || heap.len(marks) < session_marks::SLOT_COUNT
         {
             return Err(bad("roots 1 and 2"));
         }
@@ -258,14 +280,8 @@ impl Interpreter {
         if !slots.is_reference() {
             return Err(bad("the actor slots"));
         }
-        // An image of an earlier layout has no such mark, and its descriptors are known by their
-        // size.
-        let footprints = if heap.len(marks) < session_marks::SLOT_COUNT {
-            0
-        } else {
-            u32::try_from(int(marks, session_marks::FOOTPRINT_COUNT)?)
-                .map_err(|_| bad("the footprint count"))?
-        };
+        let footprints = u32::try_from(int(marks, session_marks::FOOTPRINT_COUNT)?)
+            .map_err(|_| bad("the footprint count"))?;
         let mut slot_marks = Vec::with_capacity(heap.len(slots));
         for k in 0..heap.len(slots) {
             let mark = rt_slot(heap, slots, k).map_err(|_| bad("an actor slot"))?;
@@ -304,6 +320,9 @@ impl Interpreter {
         }
         self.authority.retire_regions(regions);
         self.authority.retire_footprints(footprints);
+        if footprints > 0 {
+            self.release_saved_descriptors(heap);
+        }
         by_tag.sort_unstable();
         let mut restored: Vec<Vec<(u32, u32)>> = vec![Vec::new(); count];
         for (tag, i) in by_tag {

@@ -149,6 +149,18 @@ impl Default for SharedTables {
     }
 }
 
+/// What [`SharedTables::retire_owners`] retired.
+#[derive(Debug)]
+pub struct Retired {
+    /// How many regions.
+    pub regions: usize,
+    /// The controls of those that had one ([`AuthorityTables::retire`]), roots of nothing any more:
+    /// for the caller to use before its next safepoint.
+    pub controls: Vec<Oop>,
+    /// The ended managers of shared storages, whose footprints went.
+    pub managers: Vec<Domain>,
+}
+
 impl SharedTables {
     /// Tables holding only the boot-created `Shared` region ([`AuthorityTables::new`]).
     pub fn new() -> SharedTables {
@@ -393,12 +405,12 @@ impl SharedTables {
     /// escaped retires with them. Those whose records the workers' batches hold and never
     /// escaped retire under the read lock (ADR-021 E.4 f,
     /// [`AuthorityTables::retire_batched_defaults`]); the write lock is taken for the rest only
-    /// when there is some. Answers the number of regions retired.
+    /// when there is some.
     pub fn retire_owners(
         &self,
         pids: &[u64],
         actor_gone: Option<&dyn Fn(ActorId) -> bool>,
-    ) -> usize {
+    ) -> Retired {
         if !pids.is_empty() {
             let write = {
                 let tables = self.read();
@@ -423,7 +435,8 @@ impl SharedTables {
         };
         // The footprints of the shared storages that the owners managed (§4.14.4), which are in no
         // region that could retire.
-        for manager in managers.into_iter().filter(|&manager| ended(manager)) {
+        let managers: Vec<Domain> = managers.into_iter().filter(|&m| ended(m)).collect();
+        for &manager in &managers {
             self.write().retire_storage_footprints(manager);
         }
         let confirmed: Vec<RegionId> = candidates
@@ -431,10 +444,15 @@ impl SharedTables {
             .filter(|&(_, domain)| ended(domain))
             .map(|(region, _)| region)
             .collect();
-        if confirmed.is_empty() {
-            return 0;
+        let mut retired = Retired {
+            regions: 0,
+            controls: Vec::new(),
+            managers,
+        };
+        if !confirmed.is_empty() {
+            retired.regions = (self.write()).retire(&confirmed, &mut retired.controls);
         }
-        self.write().retire(&confirmed)
+        retired
     }
 
     /// [`AuthorityTables::region`] (a copy).
@@ -1021,12 +1039,16 @@ mod tests {
         let q = t.try_create_region(Domain::Process(8)).unwrap().0;
         let g = t.try_create_region(Domain::Actor(gone)).unwrap().0;
         let l = t.try_create_region(Domain::Actor(live)).unwrap().0;
-        assert_eq!(t.retire_owners(&[7], None), 1);
+        assert_eq!(t.retire_owners(&[7], None).regions, 1);
         assert!(t.region(p).is_none() && t.region(q).is_some());
         let judge = |actor: ActorId| actor == gone && t.region_count() > 0;
-        assert_eq!(t.retire_owners(&[], Some(&judge)), 1);
+        assert_eq!(t.retire_owners(&[], Some(&judge)).regions, 1);
         assert!(t.region(g).is_none() && t.region(l).is_some());
-        assert_eq!(t.retire_owners(&[7, 9], Some(&judge)), 0, "nothing left");
+        assert_eq!(
+            t.retire_owners(&[7, 9], Some(&judge)).regions,
+            0,
+            "nothing left"
+        );
         // The footprints of shared storages, by their managers in the same way (§4.14.4).
         let of = |manager| t.shared_storage_footprint(0x50, manager);
         let managed = [
@@ -1056,8 +1078,8 @@ mod tests {
             let unit = w.seal(10, escrowed).unwrap();
             w.publish_escrow(escrowed, unit, 10, EndpointId(1)).unwrap();
         }
-        assert_eq!(t.retire_owners(&[], None), 1, "the discard");
-        assert_eq!(t.retire_owners(&[10], None), 1, "the sealed region");
+        assert_eq!(t.retire_owners(&[], None).regions, 1, "the discard");
+        assert_eq!(t.retire_owners(&[10], None).regions, 1, "the sealed region");
         assert!(t.region(escrowed).is_some());
         assert_eq!(
             [sealed, discard, escrowed].map(|r| t.region_is_sealed(r)),
@@ -1129,7 +1151,7 @@ mod tests {
         heap.collect(&mut [&mut roots]);
         assert_eq!(heap.stats().censuses, 0);
         let epoch = tables.shared_epoch();
-        assert_eq!(tables.retire_owners(&[5], None), 2);
+        assert_eq!(tables.retire_owners(&[5], None).regions, 2);
         heap.collect(&mut [&mut roots]);
         assert_eq!(heap.stats().censuses, 1);
         let budget = tables.tag_budget();

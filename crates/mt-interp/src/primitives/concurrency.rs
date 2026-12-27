@@ -899,6 +899,7 @@ pub fn collect_garbage(
     process: &mut Process,
     _: &PrimCall,
 ) -> Out {
+    interp.retire_before_collection();
     {
         let mut roots: [&mut dyn Roots; 2] = [process, interp];
         heap.collect(&mut roots);
@@ -941,6 +942,7 @@ pub fn collect_garbage_compacting(
     process: &mut Process,
     _: &PrimCall,
 ) -> Out {
+    interp.retire_before_collection();
     {
         let mut roots: [&mut dyn Roots; 2] = [process, interp];
         heap.collect_compacting(&mut roots);

@@ -50,17 +50,18 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use mt_boot::{
-    BootOptions, ImageView, InspectError, LiveError, LiveWarning, OpenedImage,
-    compile_doit_into_image, doit_warnings_in_image, image_flags, plan_corpus,
+    BootOptions, ImageView, InspectError, LiveError, LiveWarning, OpenedImage, VERSIONS_BYTES,
+    check_runnable, compile_doit_into_image, doit_warnings_in_image, image_flags, plan_corpus,
 };
 use mt_bytecode::EffectCategory;
-use mt_core::layout::special_objects;
+use mt_core::layout::{RUNTIME_LAYOUT_VERSION, special_objects};
 use mt_core::{Format, Oop, Pid, WorkerId};
 use mt_heap::{Heap, Roots, SharedHeap};
 use mt_interp::{Interpreter, PrimitiveRegistry, Run, Step, VmError};
 use mt_ledger::{Capacities, Ledger};
 use mt_process::Process;
 use mt_sched::{Clock, DEFAULT_QUANTUM, DEFAULT_WEIGHTS, Mode, Scheduler};
+use mt_syntax::tonel::{kernel_root_package, read_project, read_runtime_layout};
 use mt_values::Values;
 
 use crate::host::{CliHost, HostSettings, NetPool, ReportSink};
@@ -1465,6 +1466,109 @@ impl From<Run> for Outcome {
     }
 }
 
+/// Refuses to build the kernel's sources under `root` unless they name this binary's runtime layout
+/// (`corpus/Kernel-Objects/runtime-layout.st`; ADR-005's note on runtime layout 16). A kernel of
+/// another layout compiles without an error, and its image then reads slots that have another
+/// meaning: an old `corpus/` in the working directory and a new binary are enough. A root without the
+/// kernel's root package is no kernel, and is not refused. Every command that builds a kernel, and
+/// `verify`, asks here before it plans; `lint`, `convert` and `inspect` only read sources and don't.
+///
+/// The message names the folder and leads to the right one, since "rebuild it with `manytalk
+/// build`", which an old image is refused with, may be how its reader came here. `next` is the
+/// corpus that a search which found `root` comes to when `root` is gone, `None` for a folder that
+/// the command line names: only where `next` is this binary's own does moving `root` away help.
+/// `line` makes the command to run instead from the right corpus, in its quotes: the refused
+/// command's own, so that the image it was to write or to compare is the same. `None` stands for a
+/// command with `--project`, which takes `--kernel`.
+pub fn check_kernel_layout(
+    root: &Path,
+    next: Option<PathBuf>,
+    line: Option<&dyn Fn(&str) -> String>,
+) -> Result<(), String> {
+    let Some(package) = kernel_root_package(root) else {
+        return Ok(());
+    };
+    let layout = read_runtime_layout(&package).map_err(|error| error.to_string())?;
+    if layout == Some(RUNTIME_LAYOUT_VERSION) {
+        return Ok(());
+    }
+    let own = own_kernel();
+    let moving_helps = own.is_some() && own == next;
+    Err(wrong_kernel_layout(
+        root,
+        layout,
+        own.as_deref(),
+        moving_helps,
+        line,
+    ))
+}
+
+/// [`own_corpus`] where its kernel is of this binary's runtime layout, which a binary exchanged
+/// alone does not have beside it.
+fn own_kernel() -> Option<PathBuf> {
+    own_corpus().filter(|corpus| {
+        kernel_root_package(corpus).is_some_and(|package| {
+            matches!(read_runtime_layout(&package), Ok(Some(l)) if l == RUNTIME_LAYOUT_VERSION)
+        })
+    })
+}
+
+/// `path` for a command that can be pasted into a shell: in double quotes, which `sh`, PowerShell and
+/// `cmd` know, and the default image as it is.
+pub fn quoted(path: &Path) -> String {
+    if path == Path::new(DEFAULT_IMAGE) {
+        DEFAULT_IMAGE.to_string()
+    } else {
+        format!("\"{}\"", path.display())
+    }
+}
+
+/// The corpus that came with this binary: the one next to the executable, or its cargo checkout's.
+/// It is also where [`find_corpus`] goes on to when the working directory has none.
+pub fn own_corpus() -> Option<PathBuf> {
+    find_corpus_from(Path::new(""), executable_dir().as_deref()).map(|(corpus, _)| corpus)
+}
+
+/// The refusal of [`check_kernel_layout`]: `layout` is what the sources under `root` name, `own` the
+/// corpus that belongs to this binary, when there is one beside it, and `moving_helps` says that the
+/// same command takes `own` once `root` is gone.
+fn wrong_kernel_layout(
+    root: &Path,
+    layout: Option<u16>,
+    own: Option<&Path>,
+    moving_helps: bool,
+    line: Option<&dyn Fn(&str) -> String>,
+) -> String {
+    let theirs = match layout {
+        Some(layout) => format!("are written for runtime layout {layout}"),
+        None => "name no runtime layout, so they are older than layout 16".to_string(),
+    };
+    let (place, corpus) = match own {
+        Some(own) => ("take this binary's own", quoted(own)),
+        None => (
+            "take the corpus/ that came with this binary, with its path for path/to/corpus",
+            quoted(Path::new("path/to/corpus")),
+        ),
+    };
+    let instead = match line {
+        Some(line) => format!(
+            "`{}`, or with `--project` add `--kernel {corpus}`",
+            line(&corpus)
+        ),
+        None => format!("add `--kernel {corpus}`"),
+    };
+    let root = std::path::absolute(root).unwrap_or_else(|_| root.to_path_buf());
+    let root = root.display();
+    let moved = if moving_helps {
+        format!("; or move {root} away, and this command finds this binary's own")
+    } else {
+        String::new()
+    };
+    format!(
+        "the kernel's sources in {root} belong to another version of ManyTalk: they {theirs}, and this binary has runtime layout {RUNTIME_LAYOUT_VERSION}; {place}: {instead}{moved}"
+    )
+}
+
 /// Resolves the image path in the order ADR-021 G.1 fixes (slice H1.1): `--image` (which must
 /// exist), then `$MANYTALK_IMAGE` (which must exist), then [`DEFAULT_IMAGE`] in the working
 /// directory, then [`BUNDLED_IMAGE`] next to the executable — the archive's layout. When none is
@@ -1473,12 +1577,13 @@ impl From<Run> for Outcome {
 /// checkout's that [`find_corpus`] finds for a project (slice WS-CC3, its review's m1): a
 /// checkout's binary, which has no `kernel.mtimage` beside it, would then write
 /// `build/kernel.mtimage` into any directory it runs in, where a release binary takes the image
-/// beside it and writes nothing; it fails here instead, naming the places it looked. A default
-/// image of another image format is refused with the remedy ([`default_image_readable`]).
+/// beside it and writes nothing; it fails here instead, naming the places it looked. An image that
+/// this binary does not run is refused with the remedy ([`image_to_run`]), and so is a corpus of
+/// another runtime layout ([`check_kernel_layout`]).
 pub fn ensure_image(image: Option<&Path>, command: &str) -> Result<PathBuf, String> {
     if let Some(path) = image {
         return if path.is_file() {
-            Ok(path.to_path_buf())
+            image_to_run(path.to_path_buf(), ImageFrom::Option)
         } else {
             Err(format!("{} does not exist", path.display()))
         };
@@ -1486,7 +1591,7 @@ pub fn ensure_image(image: Option<&Path>, command: &str) -> Result<PathBuf, Stri
     if let Some(value) = std::env::var_os(IMAGE_ENV).filter(|value| !value.is_empty()) {
         let path = PathBuf::from(value);
         return if path.is_file() {
-            Ok(path)
+            image_to_run(path, ImageFrom::Environment)
         } else {
             Err(format!(
                 "${IMAGE_ENV} names {}, which does not exist",
@@ -1496,12 +1601,12 @@ pub fn ensure_image(image: Option<&Path>, command: &str) -> Result<PathBuf, Stri
     }
     let path = PathBuf::from(DEFAULT_IMAGE);
     if path.is_file() {
-        return default_image_readable(&path).map(|()| path);
+        return image_to_run(path, ImageFrom::WorkingDirectory);
     }
     if let Some(bundled) = executable_dir().map(|dir| dir.join(BUNDLED_IMAGE))
         && bundled.is_file()
     {
-        return Ok(bundled);
+        return image_to_run(bundled, ImageFrom::Executable);
     }
     let corpus = [PathBuf::from(DEFAULT_CORPUS)]
         .into_iter()
@@ -1513,6 +1618,11 @@ pub fn ensure_image(image: Option<&Path>, command: &str) -> Result<PathBuf, Stri
                 IMAGE_ENV, DEFAULT_IMAGE, BUNDLED_IMAGE, DEFAULT_CORPUS
             )
         })?;
+    check_kernel_layout(
+        &corpus,
+        executable_dir().map(|dir| dir.join(DEFAULT_CORPUS)),
+        Some(&|corpus| format!("manytalk build {corpus} -o {DEFAULT_IMAGE}")),
+    )?;
     errln!(
         "manytalk {command}: {} does not exist; building it from {}/",
         path.display(),
@@ -1544,34 +1654,102 @@ pub fn ensure_image(image: Option<&Path>, command: &str) -> Result<PathBuf, Stri
     Ok(path)
 }
 
-/// Whether the working directory's default image at `path` is of the image format this binary
-/// reads (ADR-039 G; slice WS-S1): an older one is refused by every loader (the administrator's
-/// decision D201 (1)), and here with the reason it was chosen — it takes precedence over the image
-/// next to the executable, so that a release unpacked into an old checkout meets the checkout's.
-/// It is never rebuilt behind the user's back. Any other fault of the file is the load's to
-/// report.
-fn default_image_readable(path: &Path) -> Result<(), String> {
+/// Which of the places [`ensure_image`] looks in gave the image.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum ImageFrom {
+    /// `--image`.
+    Option,
+    /// [`IMAGE_ENV`].
+    Environment,
+    /// [`DEFAULT_IMAGE`] in the working directory.
+    WorkingDirectory,
+    /// [`BUNDLED_IMAGE`] next to the executable.
+    Executable,
+}
+
+/// The image at `path`, unless this binary does not run it: one of another image format, runtime
+/// layout or bytecode version (`mt_boot::check_runnable`; ADR-039 G, slice WS-S1; ADR-023 G.8).
+/// Every loader refuses such an image (the administrator's decision D201 (1)); here the refusal also
+/// says how the command came to it and gives the command that rebuilds it where it lies
+/// ([`rebuild_line`]), so that the same command runs afterwards. The working directory's takes
+/// precedence over the image next to the executable, so that a release unpacked into an old
+/// checkout meets the checkout's. No image is rebuilt behind the user's back. Any other fault of the
+/// file is the load's to report.
+fn image_to_run(path: PathBuf, from: ImageFrom) -> Result<PathBuf, String> {
     use std::io::Read;
     let mut head = Vec::new();
-    let read = std::fs::File::open(path).and_then(|file| file.take(16).read_to_end(&mut head));
-    if read.is_err() || head.len() < 16 || head[..8] != mt_heap::MAGIC {
-        return Ok(());
+    let read = std::fs::File::open(&path)
+        .and_then(|file| file.take(VERSIONS_BYTES as u64).read_to_end(&mut head));
+    if read.is_err() {
+        return Ok(path);
     }
-    let version = u64::from_le_bytes(head[8..].try_into().expect("eight bytes"));
-    if version == mt_heap::FORMAT_VERSION {
-        return Ok(());
-    }
-    let error = mt_heap::ImageError::UnsupportedVersion(version);
+    let error = match check_runnable(&head) {
+        Err(
+            error @ (InspectError::Image(mt_heap::ImageError::UnsupportedVersion(_))
+            | InspectError::RuntimeLayout(_)
+            | InspectError::BytecodeVersion(_)),
+        ) => error,
+        _ => return Ok(path),
+    };
     let bundled = executable_dir()
         .map(|dir| dir.join(BUNDLED_IMAGE))
-        .filter(|bundled| bundled.is_file())
-        .map_or(String::new(), |bundled| {
+        .filter(|bundled| bundled.is_file());
+    let named = if from == ImageFrom::Environment {
+        format!("${IMAGE_ENV} names ")
+    } else {
+        String::new()
+    };
+    let precedence = if from == ImageFrom::WorkingDirectory {
+        let over = bundled.as_ref().map_or(String::new(), |bundled| {
             format!(" over {}", bundled.display())
         });
+        format!("; the working directory's image takes precedence{over}: rebuild or remove it")
+    } else {
+        String::new()
+    };
+    // The archive's own image is no place to write to: the working directory's comes before it
+    // where the search found it, and nothing helps where it was named.
+    let archives = bundled.is_some_and(
+        |bundled| matches!((bundled.canonicalize(), path.canonicalize()), (Ok(a), Ok(b)) if a == b),
+    );
+    let line = match (archives, from) {
+        (false, _) => rebuild_line(&path, own_kernel().as_deref()),
+        (true, ImageFrom::Executable) => {
+            rebuild_line(Path::new(DEFAULT_IMAGE), own_kernel().as_deref())
+        }
+        (true, _) => String::new(),
+    };
     Err(format!(
-        "{}: {error}; the working directory's image takes precedence{bundled}: rebuild or remove it",
+        "{named}{}: {error}{line}{precedence}",
         path.display()
     ))
+}
+
+/// The whole command that builds the image at `path` anew, for its refusal. An application
+/// project's image, `<dir>/build/<name>.mtimage` beside its `project.st`, is the project's to build.
+/// Of any other the message says that the command builds the kernel alone, since an image of an
+/// application may have been written there. `own` is this binary's corpus, when it has one.
+fn rebuild_line(path: &Path, own: Option<&Path>) -> String {
+    let project = std::path::absolute(path).ok().and_then(|path| {
+        let dir = path.parent()?.parent()?;
+        let project = read_project(dir).ok()?;
+        (project.image_path() == path).then(|| dir.to_path_buf())
+    });
+    if let Some(dir) = project {
+        return format!("; here: `manytalk build --project {}`", quoted(&dir));
+    }
+    let (with, corpus) = match own {
+        Some(own) => ("", own),
+        None => (
+            ", with the path of the corpus/ that came with this binary for path/to/corpus",
+            Path::new("path/to/corpus"),
+        ),
+    };
+    format!(
+        "; for the kernel alone{with}: `manytalk build {} -o {}`",
+        quoted(corpus),
+        quoted(path)
+    )
 }
 
 /// The default ceiling in words this process's system granted after refusing a larger one, 0 until
@@ -2299,6 +2477,7 @@ impl Session {
         // ADR-031 I.1 (measuring build `gc-log`; slice WS-P8.0d): recorded as the runner's.
         #[cfg(feature = "gc-log")]
         let _label = mt_heap::gc_log::Label::set("runner");
+        self.interp.retire_before_collection();
         let mut roots: [&mut dyn Roots; 1] = [&mut self.interp];
         self.heap.collect(&mut roots);
     }
@@ -2485,6 +2664,122 @@ use mt_interp::Executor;
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// ADR-005's note on runtime layout 16: the kernel's sources of this checkout name the layout of
+    /// this checkout's binary, so that no binary of another layout builds them without a word.
+    #[test]
+    fn the_kernels_sources_name_the_runtime_layout() {
+        let corpus = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../corpus");
+        let package = kernel_root_package(&corpus).expect("corpus/ holds the kernel");
+        assert_eq!(
+            read_runtime_layout(&package).unwrap(),
+            Some(RUNTIME_LAYOUT_VERSION),
+            "corpus/Kernel-Objects/runtime-layout.st must have the number of \
+             mt_core::layout::RUNTIME_LAYOUT_VERSION. Whoever changes the runtime layout writes the \
+             new number there in the same commit (ADR-005's note on runtime layout 16); a merge of \
+             two layouts gives both places the number of the merged one"
+        );
+        assert_eq!(check_kernel_layout(&corpus, None, None), Ok(()));
+    }
+
+    /// The refusal leads on: the folder, both numbers, where the right sources are, and that moving
+    /// the folder away helps, where it does. No placeholder that a shell would read as a redirection.
+    #[test]
+    fn a_kernel_of_another_layout_is_refused_with_the_way_out() {
+        let old = std::env::temp_dir().join("old/corpus");
+        let own = Path::new("/opt/many talk/corpus");
+        let line = |corpus: &str| format!("manytalk build {corpus} -o build/kernel.mtimage");
+        let alone = wrong_kernel_layout(&old, None, None, false, Some(&line));
+        let named = wrong_kernel_layout(&old, Some(14), Some(own), false, Some(&line));
+        let found = wrong_kernel_layout(&old, Some(14), Some(own), true, Some(&line));
+        let project = wrong_kernel_layout(&old, Some(14), Some(own), false, None);
+        assert!(project.contains("add `--kernel \"/opt/many talk/corpus\"`"));
+        assert!(!project.contains("manytalk build"), "{project}");
+        for part in [
+            &*format!("the kernel's sources in {} belong to", old.display()),
+            "name no runtime layout, so they are older than layout 16",
+            &format!("this binary has runtime layout {RUNTIME_LAYOUT_VERSION}"),
+            "take the corpus/ that came with this binary",
+            "`manytalk build \"path/to/corpus\" -o build/kernel.mtimage`",
+            "`--kernel \"path/to/corpus\"`",
+        ] {
+            assert!(alone.contains(part), "{part}: {alone}");
+        }
+        for part in [
+            "are written for runtime layout 14",
+            "`manytalk build \"/opt/many talk/corpus\" -o build/kernel.mtimage`",
+            "`--kernel \"/opt/many talk/corpus\"`",
+        ] {
+            assert!(named.contains(part), "{part}: {named}");
+            assert!(found.contains(part), "{part}: {found}");
+        }
+        let moved = format!("move {} away", old.display());
+        assert!(found.contains(&moved), "{found}");
+        for err in [&alone, &named] {
+            assert!(!err.contains("move "), "{err}");
+        }
+        for err in [alone, named, found] {
+            assert!(!err.contains(['<', '>']), "{err}");
+        }
+    }
+
+    /// The command that rebuilds a refused image: where it lies, a project's by the project, and
+    /// any other as the kernel's alone.
+    #[test]
+    fn a_refused_image_has_the_command_that_rebuilds_it() {
+        let own = Path::new("/opt/many talk/corpus");
+        assert_eq!(
+            rebuild_line(Path::new("my images/a.mtimage"), Some(own)),
+            "; for the kernel alone: `manytalk build \"/opt/many talk/corpus\" -o \"my images/a.mtimage\"`"
+        );
+        assert_eq!(
+            rebuild_line(Path::new(DEFAULT_IMAGE), None),
+            "; for the kernel alone, with the path of the corpus/ that came with this binary for \
+             path/to/corpus: `manytalk build \"path/to/corpus\" -o build/kernel.mtimage`"
+        );
+        let app = std::env::temp_dir().join(format!("manytalk-rebuild-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&app);
+        std::fs::create_dir_all(app.join("src")).unwrap();
+        std::fs::write(app.join("project.st"), "Project { #name : 'App' }").unwrap();
+        assert_eq!(
+            rebuild_line(&app.join("build/App.mtimage"), Some(own)),
+            format!("; here: `manytalk build --project \"{}\"`", app.display())
+        );
+        let other = rebuild_line(&app.join("build/other.mtimage"), Some(own));
+        assert!(other.contains("for the kernel alone"), "{other}");
+        let _ = std::fs::remove_dir_all(&app);
+    }
+
+    /// The kernel is found by its root package's `#name`, as the reader finds it, and not by the
+    /// name of a folder.
+    #[test]
+    fn a_kernel_is_known_by_the_name_of_its_package() {
+        let root = std::env::temp_dir().join(format!("manytalk-kernel-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let write = |path: &str, text: &str| {
+            let path = root.join(path);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, text).unwrap();
+        };
+        write(
+            "other/Kernel-Objects/package.st",
+            "Package { #name : #App }",
+        );
+        assert_eq!(check_kernel_layout(&root.join("other"), None, None), Ok(()));
+        let kernel = root.join("kernel");
+        write(
+            "kernel/Renamed/package.st",
+            "Package { #name : #'Kernel-Objects' }",
+        );
+        let err = check_kernel_layout(&kernel, None, None).unwrap_err();
+        assert!(err.contains("name no runtime layout"), "{err}");
+        write(
+            "kernel/Renamed/runtime-layout.st",
+            &format!("RuntimeLayout {{ #version : {RUNTIME_LAYOUT_VERSION} }}"),
+        );
+        assert_eq!(check_kernel_layout(&kernel, None, None), Ok(()));
+        let _ = std::fs::remove_dir_all(&root);
+    }
 
     /// Slice WS-J1c (the re-review of ae6551b6): `MANYTALK_GC_STRESS` takes a whole number, and
     /// what is none — `10k`, `1e4`, a sign, nothing — is refused, so that the session reports it

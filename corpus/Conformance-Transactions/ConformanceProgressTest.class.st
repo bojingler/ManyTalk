@@ -351,6 +351,45 @@ ConformanceProgressTest >> testABorrowIsHeldBack [
 	self assert: 1 equals: (storage at: 1)
 ]
 
+{ #category : #rounds }
+ConformanceProgressTest >> publishesBesideLoansOfAnotherSlot: aSelector [
+	"A transaction writes slot 1 of a storage, and in every attempt slot 2 is lent and given back before
+	it commits, by the request that aSelector makes. Answer the number of the attempt that published."
+	| control storage other done transaction |
+	control := SharedStorage managedSize: 2 initial: 0.
+	storage := control readWrite.
+	other := control registerRangeFrom: 2 length: 1.
+	done := self newFlag.
+	transaction := self start: [ | published |
+		published := Transaction atomic: [ | k |
+			storage awaitAt: 1 put: 1.
+			ConformanceProgressTest note: #attempt.
+			k := ConformanceProgressTest passesOf: #attempt.
+			ConformanceProgressTest awaitChange: k.
+			k ].
+		done at: 1 put: 1.
+		published ].
+	ConformanceProgressTest disturb: done with: [ :k |
+		TaskScope run: [ :scope |
+			scope fork: [ nil ] under: (BorrowRequest perform: aSelector with: other) ] ].
+	self assert: 1 equals: (storage at: 1).
+	^ transaction observation value
+]
+
+{ #category : #tests }
+ConformanceProgressTest >> testALoanOfAnotherSlotIsHeldBack [
+	"§16.8.2, §4.14.1: a loan of one slot costs a transaction that has written another slot of the storage
+	an attempt, since the runtime notes for the storage as a whole when it was lent. Whoever lends the
+	other slot in every attempt waits in the end, and the transaction publishes."
+	self assert: (self publishesBesideLoansOfAnotherSlot: #exclusive:) >= 18
+]
+
+{ #category : #tests }
+ConformanceProgressTest >> testAReadOnlyLoanOfAnotherSlotIsHeldBack [
+	"The same for a loan that lets everybody read."
+	self assert: (self publishesBesideLoansOfAnotherSlot: #readOnly:) >= 18
+]
+
 { #category : #tasks }
 ConformanceProgressTest class >> lendOnTwice: aFootprint beside: anotherFootprint inOrder: isInOrder awaiting: aBoolean [
 	"Inside a transaction: lend both footprints to one member, which lends aFootprint on two times, to

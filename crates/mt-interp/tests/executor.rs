@@ -14,6 +14,7 @@ use mt_boot::{
     BootOptions, ValuesCompleter, build_image_bytes, compile_doit_into_image, open_image_bytes,
     plan_corpus,
 };
+use mt_core::layout::footprint_descriptor_object as fd;
 use mt_core::layout::{special_objects, symbol_table, well_known_classes};
 use mt_core::{ActorId, Oop, Pid, ServiceId};
 use mt_heap::symbols::SymbolCounts;
@@ -1884,6 +1885,43 @@ fn registrations_end_with_the_image() {
     assert_eq!(s.interp.ledger.actor_count(), 0);
 }
 
+/// §4.12.4, ADR-018's amendment on what a descriptor holds: an image ends the registrations, so a
+/// descriptor that an actor has kept in it holds nothing of what it described. The actor has registered the
+/// footprint itself, of a storage, or a task that had ended before the save.
+#[test]
+fn a_descriptor_holds_nothing_in_an_image() {
+    let own = ["storage", "slots"].map(|kind| (kind, "me"));
+    let others = ["range", "subregion", "union", "shared", "storage", "slots"];
+    let others = others.map(|kind| (kind, "another"));
+    for (kind, by) in own.into_iter().chain(others) {
+        let mut s = Session::open(1, None);
+        let keep = format!(
+            "((Actor spawn: SharedStorageManagerFixture) reference \
+                request: #keepOnlyTheDescriptorOf:by: with: #{kind} with: #{by}) value"
+        );
+        assert_eq!(s.int(&keep), 1, "{kind} by {by}: registered");
+        s.drain();
+        let ids = s.interp.ledger.actor_ids();
+        let [keeper] = ids[..] else {
+            panic!("one actor: {ids:?}")
+        };
+        let bytes = s.save();
+        let mut s = Session::open_bytes(&bytes, 1, None);
+        let ask = |s: &mut Session| {
+            let method = s.compile("(self request: #holdsTheMark) value");
+            let actor = s.interp.ledger.with_actor(keeper, |r| r.reference).unwrap();
+            let process = s.interp.spawn(&mut s.heap, actor, method, &[]).unwrap();
+            let mut executor = Executor::new(&mut s.interp, &mut s.heap);
+            let pid = executor.admit(process).expect("admitted");
+            match executor.run_until(pid, Some(50_000_000), None) {
+                Run::Done(v) => v.small_integer_value().expect("a SmallInteger"),
+                other => panic!("{kind} by {by}: {other:?}"),
+            }
+        };
+        assert_eq!(ask(&mut s), 0, "{kind} by {by}: in the image");
+    }
+}
+
 /// ADR-018 G.3, §4.14.4: the records of a shared storage's footprints, whole and ranges, go with the
 /// process that managed it, and `isValid` answers as before.
 #[test]
@@ -1924,81 +1962,6 @@ fn an_image_in_which_a_name_of_the_runtimes_was_changed_has_the_kernels_class() 
     let found = s.interp.global_class(&s.heap, "RegionDescriptor");
     assert!(found.is_some() && found == kernels);
     assert_eq!(s.int(create), 2);
-}
-
-/// ADR-005's note "runtime layout version 16": what an image of layout 14 has is read. A control of
-/// two slots gives its references and has no room for registrations; a descriptor of eight slots is
-/// invalid, whatever is registered under its number; marks without the number of footprints restore.
-#[test]
-fn what_an_image_of_layout_14_holds_is_read() {
-    use mt_core::layout::{
-        footprint_descriptor_object as fd, session_marks, shared_storage_control as sc,
-    };
-    let mut s = Session::open(1, None);
-    let small = |n: i64| Oop::small_integer(n).unwrap();
-    // Nothing here collects: the heap is far from full.
-    let object = |s: &mut Session, class: &str, tag: mt_core::Tag, slots: &[Oop]| {
-        let class = s.interp.global(&s.heap, class).expect("the class");
-        let class = s.interp.class_index_of_class(&s.heap, class).unwrap();
-        let request = mt_heap::AllocRequest::pointers(class, slots.len()).with_tag(tag);
-        let worker = mt_core::WorkerId(0);
-        let oop = s.heap.alloc(worker, &mut s.interp, request).expect("room");
-        for (i, &value) in slots.iter().enumerate() {
-            s.heap.set_slot(oop, i, value);
-        }
-        oop
-    };
-    let send = |s: &mut Session, receiver: Oop, source: &str| {
-        s.interp.pinned().push(receiver);
-        let method = s.compile(source);
-        let receiver = s.interp.pinned().pop().expect("pushed above");
-        let process = s.interp.spawn(&mut s.heap, receiver, method, &[]).unwrap();
-        let mut executor = Executor::new(&mut s.interp, &mut s.heap);
-        let pid = executor.admit(process).expect("admitted");
-        match executor.run_until(pid, Some(50_000_000), None) {
-            Run::Done(v) => v.small_integer_value().expect("a SmallInteger"),
-            other => panic!("{source}: {other:?}"),
-        }
-    };
-    let (run, pid) = s.eval("SharedStorage managedSize: 3 initial: 0");
-    let Run::Done(control) = run else {
-        panic!("{run:?}")
-    };
-    let next = small(pid.0 as i64 + 1);
-    let fields = [s.heap.slot(control, sc::STORAGE), next];
-    let old = object(
-        &mut s,
-        "SharedStorageControl",
-        mt_core::Tag::RUNTIME,
-        &fields,
-    );
-    let answers = "| refused | refused := [ self registerRangeFrom: 1 length: 1. 0 ]
-             on: InvalidFootprint do: [ :e | e return: 1 ].
-         refused * 100 + (self registeredFootprints size * 10) + self readOnly size";
-    assert_eq!(send(&mut s, old, answers), 103);
-
-    let registered = "(SharedStorage managedSize: 1 initial: 0) registerRangeFrom: 1 length: 1";
-    let Run::Done(valid) = s.eval(registered).0 else {
-        panic!("registered")
-    };
-    let asks = "self isValid ifTrue: [ 1 ] ifFalse: [ 0 ]";
-    let fields: Vec<Oop> = (0..fd::STORAGE).map(|i| s.heap.slot(valid, i)).collect();
-    let old = object(&mut s, "FootprintDescriptor", mt_core::Tag::VALUE, &fields);
-    s.interp.pinned().push(valid);
-    assert_eq!(send(&mut s, old, asks), 0);
-    let valid = s.interp.pinned().pop().expect("pushed above");
-    assert_eq!(send(&mut s, valid, asks), 1);
-
-    let [table, marks] = s.interp.persist_actors(&mut s.heap).unwrap().unwrap();
-    s.interp.pinned().push(table);
-    let fields: Vec<Oop> = (0..session_marks::EARLIER_SLOT_COUNT)
-        .map(|i| s.heap.slot(marks, i))
-        .collect();
-    let earlier = object(&mut s, "Array", mt_core::Tag::RUNTIME, &fields);
-    let table = s.interp.pinned().pop().expect("pushed above");
-    let bytes = s.save_roots(&[table, earlier]);
-    let s = Session::open_bytes(&bytes, 1, None);
-    assert_eq!(s.interp.authority.next_footprint_id(), 0);
 }
 
 /// ADR-017 amendment "M4 slice 0": a terminated actor's record is reclaimed once its last turn
@@ -2749,12 +2712,12 @@ fn plans_are_resolved_by_assignment_and_sequential_lending_reuses_one_record() {
     let write = s.compile("self at: 1 put: 5. self at: 1");
     let mut granted: Vec<mt_core::LeaseIdx> = Vec::new();
     for turn in 0..2u32 {
-        // y, from fb's descriptor (its parts), from the sequential request of the third plan.
+        // y, from fb's descriptor (its members), from the sequential request of the third plan.
         let y = {
             let plan = temps_of_class(&s, owner_pid, "CapturePlan")[2];
             let request = slot_of(&s, slot_of(&s, plan, 1), 1);
             let fb = slot_of(&s, request, 1);
-            slot_of(&s, slot_of(&s, fb, 5), 0)
+            slot_of(&s, slot_of(&s, fb, fd::COVERED), 0)
         };
         let mut holder = s.interp.spawn(&mut s.heap, y, write, &[]).unwrap();
         let pid = Pid(holder.pid);
@@ -3160,7 +3123,7 @@ fn lent_across_workers(stress: Option<u32>) {
     s.interp.pinned().push(work);
     let mut pids = Vec::new();
     for i in 0..HOLDERS {
-        let array = slot_of(&s, slot_of(&s, descriptor(&s, i), 5), 0);
+        let array = slot_of(&s, slot_of(&s, descriptor(&s, i), fd::COVERED), 0);
         let work = *s.interp.pinned().last().unwrap();
         let holder = s.interp.spawn(&mut s.heap, array, work, &[]).unwrap();
         pids.push(Pid(holder.pid));

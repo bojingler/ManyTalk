@@ -2477,10 +2477,9 @@ ADR-020 R.1 and S marked:
   administrator decided on 2026-10-22: the rows unchanged, each test keeping its construction and
   asserting the error it meets — `OwnershipError` naming §4.21.2 at the admission, and for R.1's 084
   `OwnershipError` for the issuer's authority (§4.15.2) — at once and before effect (R.2; WS-A10.2's
-  departure 8). R-20.13.2-01's 'read-write shared reference' would be a SharedStorage's
-  `SharedReference`, which lends only whole (ADR-018 B.5, question 7 closed), so its fixture's two
-  slots are a shared region's Array's, with registered singleton ranges. (Since 2026-12-26 a known
-  deviation: the specification means the storage's own slots, D247.)
+  departure 8). R-20.13.2-01's 'read-write shared reference' is a `SharedStorage`'s
+  `SharedReference`, whose two slots the fixture registers as singleton ranges (§4.14.1). Until
+  0.10.0 a storage was lent only whole, and the fixture took two slots of a shared region's Array.
 - **The slices a test names** (departures from S's table): F-34.3-102 names WS-A10.2 beside
   WS-F4.1, its plan lending slots and an explicit allocation lease inside the transaction (H.2,
   H.5); F-34.3-168 and F-34.3-169 name WS-F4.1 as the table does, where M6.0's E-33.6-15 skeleton
@@ -3616,7 +3615,10 @@ only by spending it between two full collections — a parallel callback or a fu
 spends one tag, about 1.3 hours of such callbacks on 15 workers without a collection (14 on one),
 while such a workload collects about every half second; compute-only callbacks and futures spend
 none, the stage-6 soak about 8 500 tags a seed.* A lineage whose tags are spent refuses its next
-region creation with `ResourceExhausted` before any effect.
+region creation with `ResourceExhausted` before any effect. And: *the descriptor of a shared storage's
+footprint, whole or a range, holds the storage until its manager has ended, though a descriptor holds
+nothing (§4.12.4)*, so a supervisor that keeps an old offer with one in its summary keeps the storage as
+long (ADR-018's amendment on what a footprint's descriptor holds).
 
 **Where the statement lives.** This section is the normative text. `README.md` carries a pointer.
 The image carries its own copy as data, the read-only value `StagedConformance current`

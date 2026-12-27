@@ -68,6 +68,9 @@ into an image and `manytalk verify` proves the image matches them.
   keeps every class-side variable of the package a mutable cell that is never sealed (ADR-014
   §6); the default `#immutable` applies to every package of the corpus for both (`manytalk
   inspect corpus` lists the policies).
+- `Kernel-Objects/runtime-layout.st` names the runtime layout the kernel's sources are written for
+  (`mt_core::layout::RUNTIME_LAYOUT_VERSION`). A binary of another layout refuses to build them.
+  Whoever changes the layout changes the number in the same commit (ADR-005).
 - One class per file `<Name>.class.st`: the class comment first (a double-quoted string; `""` is
   an embedded quote), then the header dictionary, then the methods. Extensions live in
   `<Name>.extension.st` and start with `Extension { #name : #Name }`.

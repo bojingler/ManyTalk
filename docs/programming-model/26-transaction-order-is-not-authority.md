@@ -24,17 +24,22 @@ to one transaction and both hold references to the same shared storage.
 
 `ExampleTwoSlotStorage new` creates, outside any transaction, what §20.13.2 lists:
 
-- `storage`: two shared reference slots — slots 1 and 2 of an `Array` in a fresh `SharedRegion`,
-  read and written with `at:` and `at:put:`, one shared access each (§4.14.5);
-- `slotFootprints`: the registered singleton footprints of slots 1 and 2;
+- `storage`: the read-write shared reference to a `SharedStorage` of two slots, read and written
+  with `at:` and `at:put:`, one shared access each (§4.14.3);
+- `slotFootprints`: the registered singleton footprints of slots 1 and 2, by the storage's control
+  (`registerDisjointRanges:`, §4.14.1);
 - `disjointPlan`: the complete disjoint plan, `BorrowRequest exclusiveEach: slotFootprints` — slot
   1 exclusively to C0, slot 2 exclusively to C1.
 
-The specification calls the storage "a read-write shared reference"; ManyTalk's `SharedStorage`
-lends only its whole footprint, so the fixture takes two slots of a shared region's object, whose
-registered ranges a plan lends one by one. The conformance test has a fixture of its own,
-`ConformanceAuthorityPlanFixture`, built the same way: the example depends on no conformance
-package.
+```smalltalk
+control := SharedStorage managedSize: 2 initial: nil.
+storage := control readWrite.
+slotFootprints := control registerDisjointRanges: #( #(1 1) #(2 1) ).      "first slot, length"
+disjointPlan := BorrowRequest exclusiveEach: slotFootprints.
+```
+
+The conformance test has a fixture of its own, `ConformanceAuthorityPlanFixture`, built the same way:
+the example depends on no conformance package.
 
 ## The counterexample
 

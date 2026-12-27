@@ -1,9 +1,10 @@
-"Fixture of SharedStorageRangeTest: an actor behaviour that makes a shared storage in one turn and
-manages it in the turns after (§4.14.4)."
+"Fixture of SharedStorageRangeTest and FootprintDescriptorTest: an actor behaviour that makes a shared
+storage in one turn and manages it in the turns after (§4.14.4), or registers any footprint and keeps the
+descriptor."
 Class {
 	#name : #SharedStorageManagerFixture,
 	#superclass : #IdentityObject,
-	#instVars : [ 'control', 'ranges' ],
+	#instVars : [ 'control', 'ranges', 'weakMark', 'lookAlike' ],
 	#category : 'Kernel-Tests'
 }
 
@@ -49,4 +50,34 @@ SharedStorageManagerFixture >> unregisterFirst [
 SharedStorageManagerFixture >> firstIsValid [
 	"Whether the first range that registerTwo answered last is still registered."
 	^ ranges first isValid
+]
+
+{ #category : #turns }
+SharedStorageManagerFixture >> register: aKind in: aStorage [
+	"FootprintDescriptorTest class >> register:markedIn:, in a turn of mine."
+	ranges := FootprintDescriptorTest register: aKind markedIn: aStorage.
+	^ ranges kind
+]
+
+{ #category : #turns }
+SharedStorageManagerFixture >> keepOnlyTheDescriptorOf: aKind by: aSymbol [
+	"Keep the descriptor of a footprint over storage with a new mark and, weakly, the mark. I have
+	registered it myself for #me, or a task that has ended for #another. Beside it I keep an instance of
+	the class that is no descriptor, made by basicNew."
+	| cells |
+	cells := SharedStorage size: 2 initial: nil.
+	aSymbol == #me
+		ifTrue: [ FootprintDescriptorTest register: aKind markedIn: cells ]
+		ifFalse: [ (Task execute: [ FootprintDescriptorTest register: aKind markedIn: cells ]) awaitOutcome ].
+	ranges := cells at: 1.
+	weakMark := WeakArray with: (cells at: 2).
+	lookAlike := FootprintDescriptor basicNew.
+	^ 1
+]
+
+{ #category : #turns }
+SharedStorageManagerFixture >> holdsTheMark [
+	"1 as long as the mark is there after a few collections, 0 when it is gone."
+	3 timesRepeat: [ RuntimeDiagnostics collectGarbage ].
+	^ weakMark first isNil ifTrue: [ 0 ] ifFalse: [ 1 ]
 ]

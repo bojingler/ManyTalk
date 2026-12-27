@@ -27,10 +27,12 @@ pub const MAGIC: [u8; 8] = *b"MTIMAGE\0";
 /// artefact its sources rebuild (§33, decision D2). 2 since 0.9.0's first batch: the symbol table
 /// hashed (ADR-038 B; slice WS-S1) and every method dictionary (ADR-039 B; slice WS-M1). 3 since
 /// array literals are values (ADR-042 B; spec §1.11): the file's structure is format 2's, but the
-/// literal frames of an image of format 2 hold read-only `Array`s, whose meaning has gone. 4 since
-/// TESSERA was merged (runtime layout 15; ADR-005's note on it): the structure is format 3's, but a
-/// binary that reads format 3 knows nothing of the header bit of a stand-in, and would take one for
-/// an ordinary object of its class.
+/// literal frames of an image of format 2 hold read-only `Array`s, whose meaning has gone. 4 has
+/// format 3's structure and two reasons. Since TESSERA was merged (runtime layout 15; ADR-005's note on
+/// it) there is the header bit of a stand-in, which a binary that reads format 3 does not know: it would
+/// take one for an ordinary object of its class. And the runtime fills the slots of a
+/// `FootprintDescriptor` otherwise (runtime layout 16; ADR-005's note on it): the kernel in an image of
+/// format 3 reads the object of a range from a slot that is `nil` now.
 pub const FORMAT_VERSION: u64 = 4;
 const SEGMENT_METADATA: u64 = 1;
 const SEGMENT_HEAP: u64 = 2;

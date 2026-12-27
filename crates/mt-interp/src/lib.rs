@@ -580,6 +580,10 @@ pub struct World {
     /// takes no entry: its class is of the boundary kind (`exceptionResume`), so the reservation
     /// every attempt's entry keeps is delivered without allocating.
     boundary_non_resumable: IdentitySet,
+    /// The descriptors of the footprints of shared storages, whole or a range, held weakly: what the end
+    /// of a manager has to find, since no list of its registrations is sure to be left
+    /// (`retirement`).
+    storage_descriptors: IdentitySet,
     /// The governor `faultInject` installed for the running block.
     fault_scope: Mutex<Option<Arc<CountingGovernor>>>,
     /// The retirement batches of the session (ADR-018 G.3; [`retirement`]).
@@ -710,6 +714,7 @@ impl World {
             pending_count: AtomicUsize::new(0),
             non_resumable: IdentitySet::new(),
             boundary_non_resumable: IdentitySet::new(),
+            storage_descriptors: IdentitySet::new(),
             fault_scope: Mutex::new(None),
             retirement: retirement::RetirementState::default(),
             sequential: Mutex::new(HashMap::new()),
@@ -1037,6 +1042,7 @@ impl World {
         // among them (ADR-036 B.2; slice WS-J1b).
         self.non_resumable.trace(visitor);
         self.boundary_non_resumable.trace(visitor);
+        self.storage_descriptors.trace(visitor);
         let mut methods = Oop::from_raw(self.jit_methods.load(Ordering::Acquire));
         if !methods.is_null() {
             visitor(&mut methods);

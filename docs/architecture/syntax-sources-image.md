@@ -296,9 +296,17 @@ The image format carries:
 - the heap, the symbol table among its objects: special object 5, `{ SYMBOLS. SIZE. TOMBSTONES }`,
   hashed ([part 4](processes-and-scheduler.md#hand-overs-shared-state-and-code-modification)).
 
-**Image format 4**, with runtime layout 15 (ADR-005's note on it), is format 3 with the stand-ins of
-remote objects, byte objects under a header bit that a binary of format 3 does not know: it refuses
-such an image instead of taking a stand-in for an ordinary object.
+**Image format 4** has two reasons. Since runtime layout 15 (ADR-005's note on it) it is format 3
+with the stand-ins of remote objects, byte objects under a header bit that a binary of format 3 does
+not know: it refuses such an image instead of taking a stand-in for an ordinary object.
+
+Since runtime layout 16 (ADR-005's note on it) it has another use of two slots, too: the object of a
+range's footprint and the members of a subregion's lie in a slot that the kernel of an older image
+does not read, so an image of format 3 is refused. So is an image of this format with another
+runtime layout or bytecode version, by every command that would run it
+(`mt_boot::open_image_bytes_with`). The kernel's sources name their runtime layout too, in
+`corpus/Kernel-Objects/runtime-layout.st`, and a binary of another layout does not build them
+(`session::check_kernel_layout`): they would compile, and read the wrong slots.
 
 **Image format 3**, with runtime layout 14 (ADR-042 B), is format 2 with other literals: an array
 literal, a capture plan's names and an array literal among a pragma's arguments are completed

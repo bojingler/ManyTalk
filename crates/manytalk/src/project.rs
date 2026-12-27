@@ -39,7 +39,9 @@ use std::path::{Path, PathBuf};
 use mt_boot::{BootOptions, BootPlan, plan_roots};
 use mt_syntax::tonel::{Project, package_names, read_project};
 
-use crate::session::{CorpusFound, DEFAULT_CORPUS, find_corpus, primitive_effects};
+use crate::session::{
+    CorpusFound, DEFAULT_CORPUS, check_kernel_layout, find_corpus, own_corpus, primitive_effects,
+};
 
 /// `--project <dir>` and `--kernel <dir>` as a command parsed them.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -119,6 +121,13 @@ impl ResolvedProject {
     /// ADR-T01 F row H12, TESSERA's decision T28).
     pub fn image_in(&self, dir: &Path) -> PathBuf {
         dir.join(format!("{}.mtimage", self.project.name()))
+    }
+
+    /// Refuses a kernel of another runtime layout ([`check_kernel_layout`]). Without `--kernel` the
+    /// search goes on to the binary's own corpus when the working directory's is gone.
+    pub fn check_kernel(&self) -> Result<(), String> {
+        let next = self.kernel_found.and_then(|_| own_corpus());
+        check_kernel_layout(&self.kernel, next, None)
     }
 
     /// Plans both roots as `build` plans them, with this binary's primitive table.
@@ -238,12 +247,14 @@ pub fn remove_gone_readonly_images(build: &Path, is_gone: impl Fn(u32) -> bool) 
     removed
 }
 
-/// [`build_for`] into the image at `image` (a read-only process's own, [`readonly_image`]).
+/// [`build_for`] into the image at `image` (a read-only process's own, [`readonly_image`]). A kernel
+/// of another runtime layout is refused ([`ResolvedProject::check_kernel`]).
 pub fn build_for_at(
     resolved: &ResolvedProject,
     command: &str,
     image: &Path,
 ) -> Result<PathBuf, String> {
+    resolved.check_kernel()?;
     let options = BootOptions {
         primitive_effects: primitive_effects(),
         ..BootOptions::default()

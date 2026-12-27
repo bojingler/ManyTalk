@@ -169,6 +169,15 @@ impl IdentitySet {
         *taken = live;
     }
 
+    /// Calls `f` for every entry that no collection has cleared.
+    pub(crate) fn for_each(&self, heap: &SharedHeap, f: impl FnMut(Oop)) {
+        let _taken = self.write();
+        let table = self.table();
+        if !table.is_null() {
+            entries(heap, table).for_each(f);
+        }
+    }
+
     /// How many entries no collection has cleared.
     fn live(&self, heap: &SharedHeap) -> usize {
         let _taken = self.write();
@@ -291,17 +300,29 @@ impl Interpreter {
         if !exception.is_reference() {
             return Ok(exception);
         }
-        let mut exception = exception;
-        while let Err(places) = self
-            .non_resumable_set(kind)
-            .insert(&self.shared_heap, exception)
-        {
+        self.record_weakly(heap, process, exception, |interp| {
+            interp.non_resumable_set(kind)
+        })
+    }
+
+    /// Records `object`, a reference, in the weak set that `set` answers. A table without room is
+    /// replaced, which allocates in `process`'s context: a GC point, across which `object` is rooted;
+    /// answers its current oop.
+    pub(crate) fn record_weakly(
+        &mut self,
+        heap: &mut Heap,
+        process: &mut Process,
+        object: Oop,
+        set: impl Fn(&Interpreter) -> &IdentitySet,
+    ) -> Result<Oop, VmError> {
+        let mut object = object;
+        while let Err(places) = set(self).insert(&self.shared_heap, object) {
             // No lock is held across the allocation: a collection waits for every worker, one that
             // waits for the lock among them. The table is the session's, so inside a transaction's
             // attempt it is allocated outside the attempt's chunks (ADR-019 C.6): an abort's discard
             // must not take it away.
             let mark = self.scratch.len();
-            self.scratch.push(exception);
+            self.scratch.push(object);
             let table = self
                 .require_class(well_known_classes::ARRAY)
                 .and_then(|array| {
@@ -310,12 +331,11 @@ impl Interpreter {
                         .outside_attempt();
                     self.alloc(heap, process, request)
                 });
-            exception = self.scratch[mark];
+            object = self.scratch[mark];
             self.scratch.truncate(mark);
-            self.non_resumable_set(kind)
-                .replace(&self.shared_heap, table?);
+            set(self).replace(&self.shared_heap, table?);
         }
-        Ok(exception)
+        Ok(object)
     }
 
     /// What `exception` was reconstructed at, when it is recorded as having no resumption

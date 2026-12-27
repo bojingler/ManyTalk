@@ -211,31 +211,18 @@ ConformanceOwnershipTest >> testWhatADescriptorIsMadeOfDoesNotChange [
 
 { #category : #tests }
 ConformanceOwnershipTest >> testAUnionIsWhatItsRecordSays [
-	"§4.13.1, §28.2: a program that reaches the Array in a union by reflection and stores something else
-	into it has a union that describes nothing. It is formed into no other union and lent to nobody:
-	InvalidFootprint, whether the thing is no footprint, the union itself, which has no end, or a
-	footprint that its owner could not lend."
-	| region elsewhere storage |
+	"§4.13.1, §28.2: a program that reaches the Array in a union by reflection can store nothing into it
+	(ImmutableError), so the union stays what it was formed of: a part of another union, and lent."
+	| region range union |
 	region := OwnedRegion create.
-	elsewhere := [ OwnedRegion create control wholeRegionFootprint ] future value.
-	storage := [ (SharedStorage managedSize: 1 initial: 0) footprint ] future value.
-	#(immediate nothing itself elsewhere storage) do: [ :kind |
-		| union thing lent |
-		union := FootprintDescriptor unionOf: {
-			region registerRangeOf: (region allocateDuring: [ Array new: 1 ]) from: 1 length: 1 }.
-		thing := kind == #immediate
-			ifTrue: [ 7 ]
-			ifFalse: [ kind == #itself
-				ifTrue: [ union ]
-				ifFalse: [ kind == #elsewhere ifTrue: [ elsewhere ] ifFalse: [ kind == #storage ifTrue: [ storage ] ifFalse: [ nil ] ] ] ].
-		(union instVarAt: 6) at: 1 put: thing.
-		self assert: (union parts at: 1) == thing.
-		self should: [ FootprintDescriptor unionOf: { union } ] raise: InvalidFootprint.
-		lent := TaskScope run: [ :scope |
-			[ scope fork: [ 0 ] under: (BorrowRequest exclusive: union). #lent ]
-				on: InvalidFootprint
-				do: [ :e | e return: #InvalidFootprint ] ].
-		self assert: #InvalidFootprint equals: lent ]
+	range := region registerRangeOf: (region allocateDuring: [ Array new: 1 ]) from: 1 length: 1.
+	union := FootprintDescriptor unionOf: { range }.
+	{ 7. nil. union } do: [ :thing |
+		self should: [ (union instVarAt: 6) at: 1 put: thing ] raise: ImmutableError ].
+	self assert: (union parts at: 1) == range.
+	self assert: (FootprintDescriptor unionOf: { union }) isValid.
+	self assert: 0 equals: (TaskScope run: [ :scope |
+		(scope fork: [ 0 ] under: (BorrowRequest exclusive: union)) value ])
 ]
 
 { #category : #tests }
@@ -273,29 +260,26 @@ ConformanceOwnershipTest >> testFootprintsCollectedOneByOneFormAUnion [
 ]
 
 { #category : #tests }
-ConformanceOwnershipTest >> testABorrowerAsksItsFootprintForItsPartsAlone [
-	"§4.11.2, §4.15.6: the footprint of a child's own lease tells it how many parts it has. The parts lie
-	in the owner's storage, which the child is not lent: reading one is OwnershipError, and so is a
-	store."
+ConformanceOwnershipTest >> testABorrowerAsksItsFootprintForItsParts [
+	"§4.11.2, §4.15.6: the footprint of a child's own lease tells it its parts, a union's ranges and a
+	subregion's members, in an Array of its own. The members and what the ranges cover are what the child
+	is lent: it writes them."
 	| region |
 	region := OwnedRegion create.
 	#(union subregion) do: [ :kind |
-		| member footprint seen |
+		| member footprint |
 		member := region allocateDuring: [ Array new: 2 ].
 		footprint := kind == #subregion
 			ifTrue: [ region registerSubregionContaining: { member } ]
 			ifFalse: [ FootprintDescriptor unionOf: { region registerRangeOf: member from: 1 length: 1 } ].
-		seen := SharedStorage size: 3 initial: nil.
 		TaskScope run: [ :scope |
 			scope
-				fork: [ :authority | | parts |
+				fork: [ :authority | | parts mine |
 					parts := authority leases first footprint parts.
-					seen at: 1 put: parts size.
-					seen at: 2 put: ([ parts at: 1. #read ] on: OwnershipError do: [ :e | e return: #OwnershipError ]).
-					seen at: 3 put: ([ parts at: 1 put: 7. #written ] on: OwnershipError do: [ :e | e return: #OwnershipError ]) ]
+					mine := kind == #subregion ifTrue: [ parts first ] ifFalse: [ parts first target ].
+					parts at: 1 put: 7.
+					mine at: 1 put: authority leases first footprint parts size ]
 				under: (BorrowRequest exclusive: footprint).
 			scope join ].
-		self assert: 1 equals: (seen at: 1).
-		self assert: #OwnershipError equals: (seen at: 2).
-		self assert: #OwnershipError equals: (seen at: 3) ]
+		self assert: 1 equals: (member at: 1) ]
 ]

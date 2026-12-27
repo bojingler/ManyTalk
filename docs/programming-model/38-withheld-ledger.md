@@ -47,6 +47,5 @@ an `AllocationRequest` does not either: it describes an operation that somebody 
 In all three cases the restarts are on offer and the failure itself is complete. A class without an
 escape schema makes an offer, too; its summary is a fallback.
 
-**In this version** the descriptor of a range or a subregion counts as an object of its process, because it
-holds the object that it covers: a summary leaves it out as it does the ledger. The descriptor of a whole
-region stays.
+The descriptor of a footprint stays, whether it is a region's, a range's or a subregion's: it says which
+storage is meant, and gives nobody but its owner the object.

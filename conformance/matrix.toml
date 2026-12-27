@@ -7625,8 +7625,8 @@ source = "spec/foundation_specification.md:15438"
 class = "B"
 stage = 10
 awaits = "footprint descriptors in a failure summary"
-tests = []
-status = "missing"
+tests = ["Conformance-Schemas.ConformanceRestartOfferTest>>testASummaryKeepsTheDescriptorsOfWhatIsRegistered"]
+status = "planned"
 
 [[requirement]]
 id = "F-34.3-707"

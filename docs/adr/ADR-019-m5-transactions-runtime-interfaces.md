@@ -6351,7 +6351,8 @@ again.
 
 **The pending count** (ADR-020 I.5) stays one for each storage. A ticket's registration names its slot
 (`PendingRegistration::slot`). As long as a storage is lent as a whole, a transaction-local grant covers
-the slot of every waiter, and the count holds back what it held back before.
+the slot of every waiter, and the count holds back what it held back before. (Since a transaction lends
+parts, a registration holds back the loans of its own slot: ADR-020's amendment on the loans of a part.)
 
 **A denied allocation.** The room for a ticket, for its queue, and for its registration in the pending
 count is secured before anything is entered (§27.6.2). When it is denied the access signals
@@ -6364,7 +6365,8 @@ queued), or the turn of its slot stays with it.
 
 **What it does not do.** A grant covers a whole storage still, so the verdict on an access does not
 depend on its slot. The row F-34.3-434 needs a part that is lent while another has come back. It waits
-for the lending of a part, and passes through this order then.
+for the lending of a part, and passes through this order then. *Changed* with the loans of a part (ADR-018's
+amendment): the verdict is the slot's, and the row has its test in `ConformanceSharedStorageLoansTest`.
 
 **Cost.** Counted in accesses that are judged, each of which goes through the shared-storage grants of
 the session: a return judges each waiting access at most once, for each slot those up to the first whose
