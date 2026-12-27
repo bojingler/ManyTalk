@@ -438,8 +438,6 @@ fn usage_and_unimplemented_commands() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// Runs `manytalk args` with its standard output a pipe whose read end is closed after the first
-/// line, as `| head -1` closes it: the first line, the exit status and standard error.
 /// Every allocation is followed by a collection that moves what may move, the kernel's symbols too
 /// (`--gc-frozen-code off`), so that a reference the runtime holds across an allocation without a
 /// root points nowhere: under both executors, the tests of the stand-ins that take a second or two
@@ -497,6 +495,8 @@ fn a_send_to_a_stand_in_survives_a_collection_at_every_allocation() {
     std::fs::remove_dir_all(&dir).unwrap();
 }
 
+/// Runs `manytalk args` with its standard output a pipe whose read end is closed after the first
+/// line, as `| head -1` closes it: the first line, the exit status and standard error.
 fn first_line_then_close(args: &[&str]) -> (String, ExitStatus, String) {
     let mut child = common::manytalk_command()
         .args(args)
