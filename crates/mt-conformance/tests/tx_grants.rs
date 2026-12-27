@@ -3155,15 +3155,12 @@ fn transaction_local_grants_over_regions_on_reissued_tags_wait_and_return() {
         assert!(is_symbol(&s, outcome, "committed"), "{executors:?}");
         await_no_registrations(&mut s);
         for region in regions {
-            // The owner has ended, so its region may have retired since the last collection.
-            if tables.region(region).is_some() {
-                let root = tables.root_tag(region);
-                assert_eq!(
-                    tables.subdivision(root).map(|r| r.range_grants),
-                    Some(0),
-                    "{executors:?}: a fresh record"
-                );
-            }
+            let root = tables.root_tag(region);
+            assert_eq!(
+                tables.subdivision(root).map(|r| r.range_grants),
+                Some(0),
+                "{executors:?}: a fresh record"
+            );
         }
         s.interp.pinned().pop();
     }

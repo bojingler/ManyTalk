@@ -698,7 +698,8 @@ A7.1):
   record is gone, freeing their footprint records in one pass. It takes from the descriptors of their
   registrations what these covered, for the shared storages of ended managers too, so that nobody who has
   kept one holds the storage. Therefore whoever asks for a collection of the whole heap runs a batch
-  first (`retire_before_collection`), and any other collection makes one due.
+  first (`retire_before_collection`), and so does the idle collection; any other neither runs one nor
+  makes one due.
 - One batch runs at a time, and one more per threshold the pending pids pass beyond the first, so a
   batch whose worker the system deschedules holds the next back by a threshold at most (G.3 as
   amended at M4's close). A forced batch runs alone.

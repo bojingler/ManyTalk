@@ -39,9 +39,10 @@
 //! is registered (`footprint_descriptor_object::COVERED`). The batch takes it from the descriptors of the
 //! regions it retires and of the storages whose managers have ended, so that a descriptor somebody has kept
 //! holds nothing of an ended owner's (§4.12.4). Whoever asks for a collection of the whole heap therefore
-//! runs a batch first ([`Interpreter::retire_before_collection`]), as the idle collection does, and a
-//! collection that an allocation began makes a batch due at the next scheduling decision, for the
-//! collection after it: a small number of owners alone would never reach a threshold.
+//! runs a batch first ([`Interpreter::retire_before_collection`]), as the idle collection does: a small
+//! number of owners alone would never reach a threshold. A collection that an allocation begins makes none
+//! due, so that `ledgerCounts`' `regions` changes where somebody asks for it or a threshold is reached, and
+//! not wherever the heap is full.
 //!
 //! **Unobservable.** A retired tag keeps its region's kind — a process's, an actor's, a
 //! discard's — and whether it was sealed, and a retired region id whether it was sealed, so the
@@ -87,8 +88,6 @@ pub struct RetirementState {
     actor_threshold: AtomicU64,
     /// The ledger's reclaim count when actor regions were last scanned.
     scanned_reclaims: AtomicU64,
-    /// The heap's collections when the last batch began.
-    collections: AtomicU64,
     /// Regions retired in this session.
     retired: AtomicU64,
     /// Batches run in this session.
@@ -107,7 +106,6 @@ impl Default for RetirementState {
             process_threshold: AtomicUsize::new(PROCESS_BATCH),
             actor_threshold: AtomicU64::new(ACTOR_BATCH),
             scanned_reclaims: AtomicU64::new(0),
-            collections: AtomicU64::new(0),
             retired: AtomicU64::new(0),
             batches: AtomicU64::new(0),
             running: AtomicUsize::new(0),
@@ -168,8 +166,6 @@ impl Interpreter {
         } else {
             pending >= state.process_threshold.load(Ordering::Relaxed)
                 || reclaims >= state.actor_threshold.load(Ordering::Relaxed)
-                || (pending > 0 || reclaims > 0)
-                    && self.shared_heap.collections() != state.collections.load(Ordering::Relaxed)
         };
         if !due {
             return 0;
@@ -221,9 +217,6 @@ impl Interpreter {
         // The tags this batch retires await a census (ADR-022 J row 5).
         self.install_tag_census();
         let state = &self.world.retirement;
-        state
-            .collections
-            .store(self.shared_heap.collections(), Ordering::Relaxed);
         let mut pids = Vec::with_capacity(pending);
         self.sched.take_forgotten(&mut pids);
         pids.sort_unstable();
