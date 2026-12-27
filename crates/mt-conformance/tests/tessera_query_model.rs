@@ -1,6 +1,6 @@
 //! The executable model of TESSERA §7.8's queries with declared dependencies (L2839) and of the
 //! joined query after a publication (L2840), with the deliberate faults of §7.8 that concern them,
-//! on `stateright` (slice tessera-query-model; TM5, the branch's decision T27), beside the staging
+//! on `stateright` (slice tessera-query-model; TM5, TESSERA's decision T27), beside the staging
 //! model `tessera_staging_model.rs`, whose header leaves these cases to this one. Written from the
 //! specification alone, never from the implementation.
 //!

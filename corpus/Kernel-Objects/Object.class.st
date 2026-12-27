@@ -1,6 +1,5 @@
 "I am the abstract root of the class hierarchy (spec §1). My only direct subclasses are
-ValueObject and IdentityObject and, on the branch TESSERA, the third root RemoteObject (ADR-T01
-B.1, the decision T10; §1's wording for it is the administrator's); every application-visible
+ValueObject, IdentityObject and the third root RemoteObject (ADR-T01 B.1, the decision T10; §1's wording for it is the administrator's); every application-visible
 object belongs to exactly one branch and ordinary subclass creation cannot create another one.
 
 Every object understands ==, ~~, =, ~=, hash and identityHash, and I define none of them (§1.7.4).
@@ -32,7 +31,7 @@ that keeps sharing and cycles (DeepCopies, deepCopyIn:, deepCopyInto:, deepCopyS
 caller's allocation domain, the whole graph read in one moment: inside one transaction once it
 reaches an object another execution may write. Values, read-only objects, runtime-protected
 storage and the protocol objects and facilities are their own deep copies. A stand-in of a remote
-object it meets goes to its class's route (branch TESSERA, ADR-T01 D.11): a deeply immutable
+object it meets goes to its class's route (ADR-T01 D.11): a deeply immutable
 remote object is copied in, a mutable one refused with DeepCopyRefused, which deepCopyIfRefused:
 answers with its block. instVarNamed: and instVarNamed:put: are instVarAt: and instVarAt:put: by
 name; assert: and assert:description: signal AssertionFailure outside SUnit.
@@ -474,7 +473,7 @@ Object >> deepCopy [
 { #category : #copying }
 Object >> deepCopyIfRefused: aBlock [
 	"The receiver's deepCopy, or, when a remote object it reaches cannot be copied as deepCopy
-	promises (DeepCopyRefused; branch TESSERA, ADR-T01 D.11, the decisions T56 and T57), the value
+	promises (DeepCopyRefused; ADR-T01 D.11, the decisions T56 and T57), the value
 	of aBlock, given the refusal when it takes an argument. A graph without stand-ins is never
 	refused."
 	^ [ self deepCopy ] on: DeepCopyRefused do: [ :refusal | refusal return: (aBlock cull: refusal) ]

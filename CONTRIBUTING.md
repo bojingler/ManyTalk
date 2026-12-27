@@ -244,7 +244,7 @@ Foundation, image format 3 and a full baseline of its own):
   sealed class-side state — constants, or one of the forms `var`, `local`, `dynamic` and `once`
   (ADR-021 F.1) — and system services (ADR-014).
 - A class is a subclass of `IdentityObject` or `ValueObject`, never of `Object` (Foundation §1:
-  the two roots; ADR-021 F.7) — or, on the branch TESSERA, of the third root `RemoteObject`, for
+  the two roots; ADR-021 F.7) — or, of the third root `RemoteObject`, for
   a remote object of TESSERA's, resident in one home and a stand-in outside it (ADR-T01 B.1, D;
   the decision T10). A class with mutable state, or a class-side-only class whose
   protocol is external effects or mutation of its arguments, is an identity class; a class whose
@@ -252,8 +252,8 @@ Foundation, image format 3 and a full baseline of its own):
   `#fields`, factories over `basicNew` and `complete`, no `=`, `hash` or `new` of its own); a
   class-side-only helper with a pure protocol is an abstract value class (`#superclass :
   #ValueObject, #kind : #abstract`). Row `R-1-01` (`Conformance-Execution.ObjectBranchesTest`)
-  asserts in the image that `Object subclasses` is exactly the roots (three on the branch
-  TESSERA) and that a class defined at run time under `Object` is refused before effect.
+  asserts in the image that `Object subclasses` is exactly the roots (three)
+  and that a class defined at run time under `Object` is refused before effect.
 - Commit messages: imperative subject line, body explaining the why, references to spec sections
   (`§4.16.3`) and conformance IDs (`F-34.3-017`) where relevant. A commit that changes a module
   of a part of the architecture (its `**Modules:**` paragraph) changes that part or carries a line

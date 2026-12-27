@@ -928,7 +928,7 @@ its selector — and writes nothing it could not read back, the image keeping th
 (`SourcesWriter >> text:readsBackAs:only:`). A build that meets an unreadable file still fails,
 naming the file and now the definition whose body did not end.
 
-*Amendment (ADR-T01 F row H5; slice tessera-hood-data, on the branch TESSERA, 2026-12-01): a third
+*Amendment (ADR-T01 F row H5; slice tessera-hood-data, 2026-12-01): a third
 grant of file access, beside D.6's.* `manytalk run --data-dir <dir>`, and `manytalk test` with a
 scratch directory of each run's own, grant the image one data directory, for TESSERA's file store,
 through seven primitives of their own (`dataAppend`, `dataRead`, `dataSize`, `dataList`,

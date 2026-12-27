@@ -1,7 +1,7 @@
 "Conformance test of the roots of Object (spec §1: ""Object is abstract. Its only direct
 subclasses are ValueObject and IdentityObject. Ordinary subclass creation and reflective
 modification must preserve this division. Every application-visible object belongs to exactly one
-branch.""; ADR-021 F.7; row R-1-01, a hand-selected R- row of stage 1). On the branch TESSERA the
+branch.""; ADR-021 F.7; row R-1-01, a hand-selected R- row of stage 1). The
 roots are three (ADR-T01 B.1, the decision T10; slice tessera-hood-standin): RemoteObject is the
 third, its instances identity objects physically and remote objects by the hierarchy, and §1's
 wording for it is the administrator's. The first leg, testObjectHasExactlyTheThreeRoots, asserts

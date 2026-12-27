@@ -1,5 +1,5 @@
 //! Private keys and secrets by name, in two directories of their user's alone (TESSERA §6.5.3
-//! "Keys are not home state"; the branch TESSERA's decision T69).
+//! "Keys are not home state"; TESSERA's decision T69).
 //!
 //! [`KeyPairs`] is the directory of the key pairs, [`Secrets`] the directory of the enrollment
 //! secrets and of an issuer's master secret. They are two so that a deployment may keep them where

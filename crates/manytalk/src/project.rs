@@ -25,7 +25,7 @@
 //! each load a whole image, the same bytes. `run --build-dir <build-dir>` builds it into
 //! `<build-dir>/<name>.mtimage` instead ([`ResolvedProject::image_in`]) and writes nothing under
 //! `<dir>/build/`, so that processes started together on one project — the nodes of TESSERA's
-//! TM3 — each build and load an image of their own (ADR-T01 F row H12, the branch's decision
+//! TM3 — each build and load an image of their own (ADR-T01 F row H12, TESSERA's decision
 //! T28).
 //!
 //! **The corpus hash of a project image** is [`mt_boot::BootPlan::corpus_hash`] over the packages
@@ -116,7 +116,7 @@ impl ResolvedProject {
     /// The project's image in the build directory `dir` instead of `<project>/build/`:
     /// `<dir>/<name>.mtimage` (`manytalk run --project … --build-dir <dir>`, so that
     /// processes started together on one project each build and load an image of their own;
-    /// ADR-T01 F row H12, the branch's decision T28).
+    /// ADR-T01 F row H12, TESSERA's decision T28).
     pub fn image_in(&self, dir: &Path) -> PathBuf {
         dir.join(format!("{}.mtimage", self.project.name()))
     }

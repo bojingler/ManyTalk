@@ -137,10 +137,10 @@ object write), no SharedStorage cell (its storage has no application-visible bac
 no class whose class-side var slot was written, no object the transaction allocated itself, and
 an empty Array outside a transaction. A retry starts the list afresh; inside atomicNested: it
 holds the enclosing attempt's writes and the layer's, and a member of a transaction-compatible
-collection lists its own. TESSERA's turns read it (ADR-T01 C.1, C.5, F row H2; the branch's
+collection lists its own. TESSERA's turns read it (ADR-T01 C.1, C.5, F row H2; TESSERA's
 decision T11).
 
-Owned reads (ADR-019 C.12 as amended for ADR-T01 H14, on the branch TESSERA). recordReads, inside
+Owned reads (ADR-019 C.12 as amended for ADR-T01 H14). recordReads, inside
 a transaction, makes its attempt record from then on the distinct objects whose contents its code
 reads in the process's own storage — slots, bytes and words, by bytecode and by primitives —, and
 readObjects answers them as a fresh Array, each once, in the order of its first read. Left out are
@@ -154,7 +154,7 @@ is refused with TransactionEffectError; so is recordReads inside such a member. 
 transaction recordReads does nothing and readObjects answers an empty Array. TESSERA's turns
 read it as their dependency set's reads (TESSERA v1.6 §1.3).
 
-Step limits (ADR-019 B.12 as amended for ADR-T01 H3, on the branch TESSERA). stepLimit: aCount
+Step limits (ADR-019 B.12 as amended for ADR-T01 H3). stepLimit: aCount
 during: aBlock evaluates aBlock inside a transaction with at most aCount further steps of the
 process: at the limit the transaction ends at once, without a retry and without running the
 ensure: and ifCurtailed: blocks inside — a cleanup could pass the limit, and all it could do is

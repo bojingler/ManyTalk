@@ -1,8 +1,8 @@
 "A listening TCP socket on 127.0.0.1, identified by the small integer handle mt-net hands out: on: binds loopback alone (ADR-008). accept answers a NetSocket per connection. Every primitive is described in PRIMITIVES.md; a failed primitive falls through to the method body, which signals NetError.
 
-On the branch TESSERA (ADR-T01 F row H7; slice tessera-carrier; TESSERA §6.5.4) pendingPlaces:deadlineMillis: bounds the connections that have not opened yet: each one I accept holds one of so many places until NetSocket >> opened or close gives it back, none is accepted while no place is free, and the pool closes one that has not opened at its deadline by itself. One rule holds for all listeners of the process that take one.
+For TESSERA (ADR-T01 F row H7; slice tessera-carrier; TESSERA §6.5.4) pendingPlaces:deadlineMillis: bounds the connections that have not opened yet: each one I accept holds one of so many places until NetSocket >> opened or close gives it back, none is accepted while no place is free, and the pool closes one that has not opened at its deadline by itself. One rule holds for all listeners of the process that take one.
 
-There too (its decision T70; slice tessera-network) onAddress:port: listens on another address of the machine, where manytalk run --listen granted it. What such a listener accepts carries no byte before it is secured (NetSocket secureAs:): a read or a write before that fails and closes the connection."
+For TESSERA too (its decision T70; slice tessera-network) onAddress:port: listens on another address of the machine, where manytalk run --listen granted it. What such a listener accepts carries no byte before it is secured (NetSocket secureAs:): a read or a write before that fails and closes the connection."
 Class {
 	#name : #NetListener,
 	#superclass : #IdentityObject,
@@ -20,7 +20,7 @@ NetListener class >> on: aPort [
 
 { #category : #'instance creation' }
 NetListener class >> onAddress: aString port: aPort [
-	"Listen on the address aString of this machine at aPort: a literal IPv4 or IPv6 address, '192.0.2.7' or '2001:db8::7'. One of loopback needs no grant, and there aPort may be 0; any other must be named, with the port, by manytalk run --listen (the branch TESSERA's decision T70)."
+	"Listen on the address aString of this machine at aPort: a literal IPv4 or IPv6 address, '192.0.2.7' or '2001:db8::7'. One of loopback needs no grant, and there aPort may be 0; any other must be named, with the port, by manytalk run --listen (TESSERA's decision T70)."
 	| handle |
 	handle := self primListen: aString port: aPort.
 	^ self basicNew setHandle: handle port: (self primLocalPort: handle)

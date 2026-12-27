@@ -679,7 +679,7 @@ pub(super) fn child(args: &TestArgs, shard: u32) -> ExitCode {
             return ExitCode::from(1);
         }
     };
-    // ADR-T01 F row H5 (on the branch TESSERA): a scratch data directory of the child's own, as a
+    // ADR-T01 F row H5: a scratch data directory of the child's own, as a
     // run of one job has one, so that sessions side by side never meet in a test's files; made
     // before the session so that it is removed after it, and removed too when the parent's end
     // ends the child below, which skips every guard's drop.

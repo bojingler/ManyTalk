@@ -16,7 +16,7 @@ data I am rejected (§6.8.11) unless converted first with asSafeCallable or asSa
 (a CapturePlan naming the var cells to snapshot, ADR-013), which construct a SafeCallable (§6.9)
 and reject a lexical non-local return anywhere in my body.
 
-I am clean (branch TESSERA, ADR-T01 F row H10; decision T18) when nothing but my captured values
+I am clean (ADR-T01 F row H10; decision T18) when nothing but my captured values
 ties me to my home activation: my code and every block nested in it refer to no self, super,
 instance or class-side variable and no thisContext, capture no var cell of an outer scope and
 make no non-local return; cleanRefusal names the first reason that holds, or answers nil, and

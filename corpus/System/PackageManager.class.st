@@ -1845,7 +1845,7 @@ PackageManager >> classificationOf: aDefinition package: aPackageNameOrNil comme
 { #category : #classifying }
 PackageManager >> classifySuperclass: aNameOrNil refused: refused changing: changing reasons: reasons [
 	"A changed superclass: Object itself is refused (§1's roots, F.7: ValueObject, IdentityObject
-	and, on the branch TESSERA, RemoteObject, ADR-T01's decision T10), a name bound to no class
+	and RemoteObject, ADR-T01's decision T10), a name bound to no class
 	refused, any other class descriptor-changing."
 	aNameOrNil == #Object ifTrue: [
 		refused add: #superclass.

@@ -1,4 +1,4 @@
-//! `Dir` on real files (on the branch TESSERA: ADR-T01 F row H5, its decision T48; slice
+//! `Dir` on real files (ADR-T01 F row H5, TESSERA's decision T48; slice
 //! tessera-hood-nofollow): what is opened through an open directory is an entry of that very
 //! directory, and no link is followed, at whatever moment it is put there.
 

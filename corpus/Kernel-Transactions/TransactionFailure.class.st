@@ -43,7 +43,7 @@ exceptions reach me; WS-X1.2 makes every read of shared storage the export makes
 attempt's (L.3) — projected payloads, a region-0 exception's fields, the references they hold —:
 its own tentative writes first, a reference into its discarded allocations making the delivery
 descriptive, and a read that cannot be made consistent retrying the transaction instead of
-delivering me. On the branch TESSERA, slice tessera-hood-steplimit (ADR-T01 F row H3) delivers
+delivering me. For TESSERA, slice tessera-hood-steplimit (ADR-T01 F row H3) delivers
 the reserved instance when a step limit ends a transaction: reason #stepLimit, the packed minimal
 record of reason code 7, no description (isStepLimit)."
 Class {

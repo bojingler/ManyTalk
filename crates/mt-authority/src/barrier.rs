@@ -19,7 +19,7 @@
 //! and words are read plainly, as before, and their writes go through `write_owned`; since WS-A9.4
 //! a shared region's slots and units go to the mode as region 0's do (J.3).
 //!
-//! **Owned reads are told to the mode** on the branch TESSERA (ADR-T01 F row H14; ADR-019 C.12 as
+//! **Owned reads are told to the mode** for TESSERA (ADR-T01 F row H14; ADR-019 C.12 as
 //! amended; slice tessera-hood-readset): before every load of a read the dispatch admits as owned
 //! — [`read_slot`], [`read_byte`], [`read_word`], [`read_bytes`] — and for a whole-object read
 //! [`resolve_object_in`] admits as owned, the barrier calls [`AccessMode::read_owned`] with the
@@ -1971,7 +1971,7 @@ pub fn write_owned_byte_trusted<M: AccessMode>(
 }
 
 /// [`write_owned_byte_trusted`] for the bytes `index .. index + bytes.len()` of a byte object at
-/// once (ADR-019 C.2, C.11; branch TESSERA, ADR-T01 F row H11, slice tessera-hood-bytes): `mode`
+/// once (ADR-019 C.2, C.11; ADR-T01 F row H11, slice tessera-hood-bytes): `mode`
 /// is told of every 64-bit unit the range touches — inside an attempt each unit's old contents
 /// join the undo log, once, unless the attempt allocated the object, the entry a byte store makes
 /// ([`Location::byte_unit`]), so the log's record is unchanged and a range of `n` bytes logs at

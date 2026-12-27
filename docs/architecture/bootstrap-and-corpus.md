@@ -125,7 +125,7 @@ end of the table, so that no row's index moves.
 `Random` (xoshiro128**, SmallInteger arithmetic only) binds `entropyBytes` itself;
 `schedulerSeed` answers a LargeInteger past the SmallIntegers.
 
-**The third root** (branch TESSERA; ADR-T01 B.1, D.1–D.5, D.11; the decisions T10 and T53 to
+**The third root** (ADR-T01 B.1, D.1–D.5, D.11; the decisions T10 and T53 to
 T57). `Kernel-Objects` adds `RemoteObject`, a third root under `Object`, which the boot planner
 admits (`mt_boot::plan`, F.7), and `RemoteStandIn`, the stand-ins' protocol; `basicNew` refuses
 both and `isAbstract` answers true for both. `Object` itself stays refused as a superclass, by
@@ -237,11 +237,11 @@ to 64 slots ascending and a larger table in seven lanes, slots 1, 8, 15 and so o
   `ToolSession` the eighteen operation names of D.1, D.3, D.5 and D.7 (`diag.workers` and
   `lifecycle.actors` cut, D37).
 
-**The branch TESSERA's rows** (ADR-T01 F; `corpus/PRIMITIVES.md`,
+**TESSERA's rows** (ADR-T01 F; `corpus/PRIMITIVES.md`,
 `corpus/Web-Server/PRIMITIVES.md`). Beside the stand-in's three (above) and the transactions' seven
 ([part 6](transactions.md#the-attempt-record-and-its-vocabulary)), the kernel table gains:
 
-- **A Float's bytes** (H9; E.2, the branch's decision T12): `floatIeeeBytes` and
+- **A Float's bytes** (H9; E.2, TESSERA's decision T12): `floatIeeeBytes` and
   `floatFromIeeeBytes`, `Float >> ieeeBytes` and `Float class >> fromIeeeBytes:`, eight IEEE 754
   bytes most significant first over `mt_values::float_ieee_bytes`, every NaN the canonical one.
 - **SHA-384** (H6): `sha384Digest`, `Sha384 class >> digest:` and `hexDigest:` in `Kernel-Text`,

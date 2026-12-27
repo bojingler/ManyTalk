@@ -306,7 +306,7 @@ fn clocks_advance_and_sleep_suspends() {
 
 #[test]
 fn the_continuous_clock_advances_through_the_pool() {
-    // ADR-T01 F row H13 (on the branch TESSERA): `clockContinuousMicros` delivered by the pool
+    // ADR-T01 F row H13: `clockContinuousMicros` delivered by the pool
     // as the monotonic clock is, synchronously and submitted. Windows' interrupt time moves at
     // each clock tick, at most 15.625 ms.
     let tick = if cfg!(windows) { 16_000 } else { 1_000 };

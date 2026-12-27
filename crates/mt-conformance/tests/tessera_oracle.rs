@@ -1,5 +1,5 @@
 //! The oracle of TESSERA §7.2 on fixtures, and on a directory of gate histories (slice
-//! tessera-checker; the branch's decision T27).
+//! tessera-checker; TESSERA's decision T27).
 //!
 //! Each fixture under `tests/fixtures/tessera/` is a small history in the format of
 //! `tessera/docs/history-format.md`, written for one case of §7.2's oracle paragraph (L2146–L2162)

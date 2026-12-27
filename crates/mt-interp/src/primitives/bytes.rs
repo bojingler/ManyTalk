@@ -1,4 +1,4 @@
-//! Bulk byte copies (`corpus/PRIMITIVES.md` "Text, symbols, bytes, characters"; branch TESSERA,
+//! Bulk byte copies (`corpus/PRIMITIVES.md` "Text, symbols, bytes, characters";
 //! ADR-T01 F row H11; slice tessera-hood-bytes).
 //!
 //! The kernel copied bytes through image loops: `SequenceableCollection >>
@@ -277,7 +277,7 @@ pub fn byte_buffer_replace_from<M: Mode>(
         Err(refusal) => return Ok(refused(interp, heap, process, call, refusal)),
     }
     // Write includes Read: the receiver, owner-only storage, is read with plain loads in every
-    // mode (ADR-019 C.1). On the branch TESSERA (ADR-T01 H14; C.12 as amended) the mode is told of
+    // mode (ADR-019 C.1). For TESSERA (ADR-T01 H14; C.12 as amended) the mode is told of
     // that read, so an attempt that records its owned reads sees it.
     if read.is_none() {
         let told = mt_authority::read_owned_trusted(

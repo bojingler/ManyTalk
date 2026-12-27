@@ -1,5 +1,5 @@
 //! `trustVerify`: a signature of TESSERA's trust suite checked by a public key
-//! (`corpus/Web-Server/PRIMITIVES.md`; TESSERA §6.5.1; branch TESSERA, ADR-T01 F row H8; slice
+//! (`corpus/Web-Server/PRIMITIVES.md`; TESSERA §6.5.1; ADR-T01 F row H8; slice
 //! tessera-hood-trust).
 //!
 //! The one row of the suite that touches no key of this process: a pure function of five completed

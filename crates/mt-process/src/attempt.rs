@@ -62,12 +62,12 @@
 //! them with the chunks it discards; a member's failure is encoded under a report label of its own
 //! ([`Attempt::report`]), which its hand-in moves into the contribution.
 //!
-//! **TESSERA's slice tessera-hood-tx-float** (branch `TESSERA`; ADR-T01 F row H2, decision T11)
+//! **TESSERA's slice tessera-hood-tx-float** (ADR-T01 F row H2, decision T11)
 //! reads the logs as the attempt's write set: [`Attempt::written_objects`] lists the distinct
 //! targets of the undo log and the redo buffer, without runtime-protected objects, `var` bindings
 //! or the attempt's own allocations, for `Transaction writtenObjects`. It changes no log.
 //!
-//! **TESSERA's slice tessera-hood-steplimit** (branch `TESSERA`; ADR-T01 F row H3, ADR-019 B.3
+//! **TESSERA's slice tessera-hood-steplimit** (ADR-T01 F row H3, ADR-019 B.3
 //! and B.12 as amended) adds [`Attempt::meters`], the live step limits of `Transaction
 //! stepLimit:during:` ([`StepMeter`]), dropped with the record by a retry or an abort, so every
 //! attempt starts without one. `crate::Process::step_limit` reads
@@ -1951,7 +1951,7 @@ impl Attempt {
     }
 
     /// Appends to `out` the distinct objects this attempt has written (ADR-T01 F row H2, C.1,
-    /// C.5; the branch's decision T11; slice tessera-hood-tx-float), read from what the record
+    /// C.5; TESSERA's decision T11; slice tessera-hood-tx-float), read from what the record
     /// keeps for its rollback (ADR-019 C.2, D.4; ADR-006): the targets of the undo log — owned
     /// writes, in logging order — and then those of the redo buffer — shared writes, in buffering
     /// order —, each object once whatever its count of writes, the first entry naming it deciding
@@ -2002,7 +2002,7 @@ impl Attempt {
     /// handed-in members' records among them — and, for an outer attempt, its transaction
     /// root's wait. A member's link to its family is not traced: the family is its parent's
     /// to trace, once. Stripe entries and the chunks' ranges hold none; the undo filter is
-    /// cleared. On the branch TESSERA (slice tessera-hood-stepcharge) the step meters' and
+    /// cleared. For TESSERA (slice tessera-hood-stepcharge) the step meters' and
     /// pauses' keys too, and (slice tessera-hood-readset) the owned reads.
     pub fn trace(&mut self, visitor: &mut dyn FnMut(&mut Oop)) {
         self.undo.trace(visitor);

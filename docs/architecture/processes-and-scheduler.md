@@ -120,7 +120,7 @@ signal that is passed decides (`Process::signal_passed_by`).
 nothing, raises the entry's count by a logged store, and unwinds to the restart as a handler's choice
 does, or resumes the signal.
 
-**Step limits** (branch TESSERA; ADR-T01 F row H3; ADR-019 B.12 as amended, the branch's decision
+**Step limits** (ADR-T01 F row H3; ADR-019 B.12 as amended, TESSERA's decision
 T47). `Process.steps`, the count a quantum spends, also bounds a transaction's attempt.
 `Process::step_limit` answers the least limit of the attempt record's live meters that count —
 one load and one compare without a meter —, dropping those whose activations are gone;
@@ -293,7 +293,7 @@ The admission ledger (§27.6) holds slabs of `ChildRecord` (in sixteen shards), 
 - **Fault injection.** Every allocation carries an `AllocationClass` (Application, Admission,
   Settlement, Reporting).
 - **Reasons.** The minimal failure's reason codes (§27.6.4, a minimum) are `mt_ledger::Reason`'s
-  seven, `VmFault` the runtime's own; on the branch TESSERA an eighth, `StepLimit` (7), is the
+  seven, `VmFault` the runtime's own; for TESSERA an eighth, `StepLimit` (7), is the
   failure a transaction's attempt is delivered when its step limit is reached (ADR-019 B.12 and
   L.7 as amended for ADR-T01 H3).
 
@@ -532,8 +532,8 @@ definition (WS-E8.2). It writes through `mt-net`'s `fileWrite`, which the host c
 package directories' Tonel files (`mt_net::sources`; ADR-021 D.6). A removal is a warning naming
 what to delete by hand.
 
-**Outgoing connections, the data directory and the keys** (branch TESSERA; ADR-T01 F rows H4, H5
-and H8; ADR-008's and ADR-021's amendments; the branch's decisions T32, T48, T69 and T70). More of the
+**Outgoing connections, the data directory and the keys** (ADR-T01 F rows H4, H5
+and H8; ADR-008's and ADR-021's amendments; TESSERA's decisions T32, T48, T69 and T70). More of the
 host's grants ([part 1](layers.md#the-crates)) reach `mt-net`'s blocking-service pool beside `fileRead`
 and `fileWrite`, all external effects refused inside a transaction:
 
@@ -565,7 +565,7 @@ and `fileWrite`, all external effects refused inside a transaction:
   process, is no operation of the pool: it is a pure row of the interpreter, whose algorithms the
   host lends through `Host::trust_verify`, and runs where it is sent, in a transaction too.
 
-**Secured connections, one wait for many, pending places** (branch TESSERA; ADR-T01 F rows H7 and H8,
+**Secured connections, one wait for many, pending places** (ADR-T01 F rows H7 and H8,
 slice tessera-carrier; ADR-008's amendments). Seven operations more on the handle table's connections:
 
 - **The line** (`mt-net`'s `pool/secured.rs`). A connection is plain until `netSecure` gives it a

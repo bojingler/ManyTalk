@@ -1978,7 +1978,7 @@ pub fn prim_transaction_is_active(
     Ok(PrimResult::Return(interp.boolean(process.txn.is_some())))
 }
 
-/// `Transaction class >> writtenObjects` (ADR-T01 F row H2, C.1, C.5; the branch's decision T11;
+/// `Transaction class >> writtenObjects` (ADR-T01 F row H2, C.1, C.5; TESSERA's decision T11;
 /// slice tessera-hood-tx-float): a fresh `Array` of the distinct objects the running attempt has
 /// written, read from the logs its rollback keeps (`mt_process::Attempt::written_objects`: the
 /// undo log's targets, then the redo buffer's, each once; no runtime-protected object, no `var`

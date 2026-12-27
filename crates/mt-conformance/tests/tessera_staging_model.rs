@@ -1,6 +1,6 @@
 //! The executable model of TESSERA §7.8's staging progress (L2821–L2842) and of the deliberate
 //! faults of §7.8 that concern staging (L2852 on), on `stateright` (slice tessera-staging-model;
-//! TM5, the branch's decision T27), beside the 0a model `tessera_model.rs`. Written from the
+//! TM5, TESSERA's decision T27), beside the 0a model `tessera_model.rs`. Written from the
 //! specification alone, never from the implementation.
 //!
 //! # What is modelled

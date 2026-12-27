@@ -2516,8 +2516,8 @@ fn a_compiled_body_passes_as_many_quantum_ends_as_an_interpreted_one_of_its_time
 }
 
 /// Slice WS-J6: the quantum's scale is the executor's `run_quanta` alone — every budget below it
-/// counts steps. So a step limit that clamps what it gives `run_for` or `run_in_attempt` (the
-/// TESSERA branch's `Transaction stepLimit:during:`, its `run_metered`) is unaffected: under the
+/// counts steps. So a step limit that clamps what it gives `run_for` or `run_in_attempt` (TESSERA's
+/// `Transaction stepLimit:during:`, its `run_metered`) is unaffected: under the
 /// JIT a quantum of `run_for` that yields has spent its budget in steps, plus at most one
 /// straight-line run to the next poll (B.3), outside an attempt and inside one, and the process
 /// counts the interpreter's steps in all.

@@ -68,8 +68,8 @@
 //! spawned (`Ledger::close_idle_actors_since`, ADR-017's amendment "M4 slice 0", kept by D18),
 //! reachable ones included, a clean-up that stood in for the weak references it now relies on.
 //!
-//! Every run has a scratch data directory of its own (ADR-T01 F row H5; slice tessera-hood-data,
-//! on the branch TESSERA): made fresh in the system's temporary directory before the session opens
+//! Every run has a scratch data directory of its own (ADR-T01 F row H5; slice tessera-hood-data):
+//! made fresh in the system's temporary directory before the session opens
 //! ([`crate::host::ScratchData`]), granted to the image as `run --data-dir` grants one, and removed
 //! with its files when the run ends — also when a reader of the run's output that went away ends
 //! the process early (slice WS-K7's hook). The run's tests and seeds share it, as they share the
@@ -2204,7 +2204,7 @@ impl Runner<'_> {
         self.transcript
             .append(&mut self.session.reports.transcript.borrow_mut());
         let fresh = Session::open_with(self.image, false, &options).map_err(|e| e.to_string())?;
-        // ADR-T01 F row H5 (on the branch TESSERA): the fresh session is granted the run's scratch
+        // ADR-T01 F row H5: the fresh session is granted the run's scratch
         // data directory, as the one it replaces was; the files the run's tests left stay there.
         let data_root = self.session.settings.data_root.borrow().clone();
         *fresh.settings.data_root.borrow_mut() = data_root;

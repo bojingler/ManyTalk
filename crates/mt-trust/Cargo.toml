@@ -10,7 +10,7 @@ description = "TESSERA's trust suite TS-1: its signatures and codes, the private
 [lints]
 workspace = true
 
-# ADR-007, the amendment of slice tessera-hood-trust (the branch TESSERA's decisions T67, T68):
+# ADR-007, the amendment of slice tessera-hood-trust (TESSERA's decisions T67, T68):
 # the first third-party crates of the shipped program, and the only crate that names any. Every
 # feature is chosen, `default-features` always off: no `getrandom` (entropy is `mt_net::entropy`'s),
 # no `ring` and no `aws-lc-rs` (no C code), no TLS 1.2, no logging, no PKCS#8 of our own use. The

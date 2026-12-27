@@ -1,7 +1,7 @@
 //! The checker of TESSERA's gate histories, which `tessera_oracle.rs` runs (slice tessera-checker),
 //! written from the specification (`spec/TESSERA_foundation_specification.md`, edition 18's
 //! `spec/TESSERA-A1-edition-18.md`) and the history format (`tessera/docs/history-format.md`)
-//! alone, never from the implementation (the branch's decision T27; TESSERA §7.1: "a checker
+//! alone, never from the implementation (TESSERA's decision T27; TESSERA §7.1: "a checker
 //! written independently of the implementation"). `tessera/docs/checker.md` says what it checks,
 //! on what assumptions, and how to run it on a directory of histories.
 //!

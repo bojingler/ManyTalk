@@ -320,7 +320,7 @@ fn value_classes_can_be_declared_at_run_time() {
 /// definition without one, and `PackageManager` refuses a header declaring `#superclass : nil`
 /// as a new class, as a new version and as a header change, each before effect. A guard in
 /// Rust, since a corpus test would change the image. `Object` has three subclasses, the roots
-/// `ValueObject`, `IdentityObject` and, on the branch TESSERA, `RemoteObject` (§1 as the
+/// `ValueObject`, `IdentityObject` and `RemoteObject` (§1 as the
 /// administrator revised it; ADR-T01 B.1, F row H1).
 #[test]
 fn no_run_time_definition_makes_a_class_without_a_superclass() {
@@ -717,7 +717,7 @@ fn the_session_counts_its_copy_threads_up_at_its_start() {
     let _ = std::fs::remove_dir_all(Path::new(image).parent().unwrap());
 }
 
-/// ADR-T01 F row H12 (the branch's decision T28): `--no-step-limit` lifts the step budget and
+/// ADR-T01 F row H12 (TESSERA's decision T28): `--no-step-limit` lifts the step budget and
 /// changes nothing else about `run` — an answer printed as before under either executor, the
 /// Transcript first, an unhandled exception and a deadlock reported with exit status 1. That an
 /// evaluation now runs past 200 million steps of its own is the parser's and `run`'s pass-through
@@ -850,7 +850,7 @@ fn a_serving_evaluation_runs_until_a_signal_stops_it() {
     let _ = std::fs::remove_dir_all(image.parent().unwrap());
 }
 
-/// The branch's decision T32: `netConnect` reaches the ports of the image's own open listeners and
+/// TESSERA's decision T32: `netConnect` reaches the ports of the image's own open listeners and
 /// the ports `run --connect` grants, nothing else. Another program's listener — here the test's —
 /// is refused before any attempt with a `NetError` that names the rule, and it never sees a
 /// connection; granted, it is reached. A granted port nothing listens on answers `nil`, as before
@@ -953,7 +953,7 @@ fn a_connect_reaches_own_listeners_and_granted_ports_alone() {
     let _ = std::fs::remove_dir_all(image.parent().unwrap());
 }
 
-/// The branch's decision T70, cases M1-01 and M1-02 at the command: a refused form of an address
+/// TESSERA's decision T70, cases M1-01 and M1-02 at the command: a refused form of an address
 /// given to `run --listen` or `--connect` ends it with exit status 2 and one sentence, before the
 /// image loads — there is none here — and every other command refuses both options.
 #[test]
@@ -1019,7 +1019,7 @@ fn an_address_that_names_no_one_machine_ends_run_before_the_image_loads() {
     }
 }
 
-/// The branch's decision T70, case M1-03: a grant is for one address and one port, whatever the
+/// TESSERA's decision T70, case M1-03: a grant is for one address and one port, whatever the
 /// spelling; anything else is refused before a packet leaves, so the listener here, on the IPv6
 /// loopback address, never sees it. A connection that is begun (`netConnectBegin`) keeps the same
 /// rule, is there at once, and says when it is made and when nobody took it.
@@ -1180,7 +1180,7 @@ fn plain_use(
     (stdout(&output), received)
 }
 
-/// The branch's decision T70, cases M1-04 and M1-05: a plain write, a plain read, and both, on a
+/// TESSERA's decision T70, cases M1-04 and M1-05: a plain write, a plain read, and both, on a
 /// connection that was not secured, whether the image made it or accepted it. On loopback the bytes
 /// pass, which shows that the case sees them. On an address of a network
 /// ([`common::network_address`]) each fails, the peer receives nothing, and the connection is
@@ -1218,7 +1218,7 @@ fn a_plain_byte_passes_on_loopback_and_nowhere_else() {
     let _ = std::fs::remove_dir_all(image.parent().unwrap());
 }
 
-/// The branch's decision T70, case M1-06: a listener listens on the one address it was given. Nobody
+/// TESSERA's decision T70, case M1-06: a listener listens on the one address it was given. Nobody
 /// takes a connection to its port on the machine's other addresses: shown between the two loopback
 /// addresses, and between an address of a network ([`common::network_address`]) and loopback.
 #[test]
@@ -1539,7 +1539,7 @@ fn key_directories_are_granted_by_name_and_outlive_the_process() {
     let _ = std::fs::remove_dir_all(image.parent().unwrap());
 }
 
-/// The branch TESSERA's decision T48 (ADR-T01 F row H5): a data directory is one process's. While
+/// TESSERA's decision T48 (ADR-T01 F row H5): a data directory is one process's. While
 /// a `run` holds it, a second `run --data-dir` over it is refused before the image loads (exit 1,
 /// "in use by another process"), by whatever path it is named; once the holder is killed — no
 /// cleanup, the operating system drops the lock — the next `run` takes it. The lock file is no

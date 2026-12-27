@@ -1,5 +1,5 @@
 "I am signalled when a deep copy that reaches a remote object cannot be made as deepCopy promises
-(branch TESSERA, ADR-T01 D.11; the decisions T53 to T57): a deep copy keeps nothing remote, and a
+(ADR-T01 D.11; the decisions T53 to T57): a deep copy keeps nothing remote, and a
 remote object's state is read from one snapshot at its home at one revision. Where that cannot
 hold, the copy is refused rather than made otherwise. A graph without stand-ins is never refused.
 

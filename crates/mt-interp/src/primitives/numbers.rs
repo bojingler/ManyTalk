@@ -417,7 +417,7 @@ pub fn float_print_string(
     Ok(PrimResult::Return(interp.new_string(heap, process, &text)?))
 }
 
-/// `Float >> ieeeBytes` (ADR-T01 E.2, F row H9; the branch's decision T12; slice
+/// `Float >> ieeeBytes` (ADR-T01 E.2, F row H9; TESSERA's decision T12; slice
 /// tessera-hood-tx-float): the receiver's eight IEEE 754 binary64 bytes, most significant first,
 /// as a fresh completed `ByteArray` ([`mt_values::float_ieee_bytes`]) — TESSERA's float item,
 /// CBOR's binary64. A Float holds the canonical NaN for every NaN, whose bytes are

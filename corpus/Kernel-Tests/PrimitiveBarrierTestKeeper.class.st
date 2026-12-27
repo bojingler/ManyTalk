@@ -1,4 +1,4 @@
-"Fixture of PrimitiveBarrierTest, and of ByteCopyTest's refused buffer (branch TESSERA, ADR-T01
+"Fixture of PrimitiveBarrierTest, and of ByteCopyTest's refused buffer (ADR-T01
 F row H11): an actor behaviour that keeps the root of the transfer envelope it receives. The
 unit is the actor's from the envelope's acceptance on (ADR-017 B.4, §15.2), so the sender's
 retained alias of the root grants nothing. In later turns the keeper answers

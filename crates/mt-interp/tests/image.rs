@@ -548,7 +548,7 @@ fn arithmetic_text_and_floats_from_the_kernel_image() {
 
 #[test]
 fn a_floats_ieee_bytes_round_trip_through_the_kernel_image() {
-    // ADR-T01 E.2, F row H9 (the branch's decision T12; slice tessera-hood-tx-float):
+    // ADR-T01 E.2, F row H9 (TESSERA's decision T12; slice tessera-hood-tx-float):
     // `Float >> ieeeBytes` answers a fresh completed ByteArray of the binary64 most significant
     // byte first, and `Float class >> fromIeeeBytes:` builds the Float back, bit for bit; the
     // canonical NaN's bytes are 7ff8000000000000, and the bytes of a negative signalling NaN with
@@ -2208,7 +2208,7 @@ fn a_send_finds_what_the_lookup_finds_at_every_size_of_the_method_cache() {
             };
             let roots = s.interp.pinned_roots();
             let (class, selector) = (roots[class], roots[selector]);
-            // ADR-T01 D.2 (branch TESSERA): the stand-ins' protocol inherits nothing, so what is
+            // ADR-T01 D.2: the stand-ins' protocol inherits nothing, so what is
             // cached under `RemoteStandIn`'s class index is its own method or none, where the
             // uncached lookup walks to `Object`.
             let protocol = s

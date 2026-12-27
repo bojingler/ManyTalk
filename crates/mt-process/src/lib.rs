@@ -1989,8 +1989,8 @@ impl Process {
         if !self.reserved_exhaustion.is_null() {
             visitor(&mut self.reserved_exhaustion);
         }
-        // ADR-019 M: the attempt record with its logs and copies, and the reserved failure. On the
-        // branch TESSERA (B.3 as amended again for ADR-T01 H3, T47) the dead step meters and
+        // ADR-019 M: the attempt record with its logs and copies, and the reserved failure. For TESSERA
+        // (B.3 as amended again for ADR-T01 H3, T47) the dead step meters and
         // pauses go first, so that only live keys are traced.
         self.prune_step_records();
         if let Some(attempt) = &mut self.attempt {

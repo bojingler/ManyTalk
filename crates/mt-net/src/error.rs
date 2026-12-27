@@ -14,7 +14,7 @@ pub enum NetErrorKind {
     /// was asked for (ADR-008; [`crate::address`]).
     RemoteBindingRefused,
     /// A connection that goes beyond loopback was read, written or shut down before it was secured
-    /// (ADR-008; the branch TESSERA's decision T70); it is closed.
+    /// (ADR-008; TESSERA's decision T70); it is closed.
     NotSecured,
     /// The handle is unknown, already closed, or of the wrong kind for the operation.
     InvalidHandle,
@@ -24,7 +24,7 @@ pub enum NetErrorKind {
     TimedOut,
     /// The peer closed the connection before the operation could complete.
     ConnectionClosed,
-    /// The connection's secure carrier failed (ADR-T01 F row H8, on the branch TESSERA): its
+    /// The connection's secure carrier failed (ADR-T01 F row H8): its
     /// handshake, a record that is not the peer's, or an alert of the peer.
     Carrier,
     /// The pool refused the submission because its pending queue is full (§27.1: bounded).

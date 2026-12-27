@@ -1,5 +1,5 @@
-//! The executable model of TESSERA §7.8's session reclamation on `stateright` (TM6's slice 6l, the
-//! branch's decision T27), beside the 0a model `tessera_model.rs`, the staging model and the query
+//! The executable model of TESSERA §7.8's session reclamation on `stateright` (TM6's slice 6l, TESSERA's
+//! decision T27), beside the 0a model `tessera_model.rs`, the staging model and the query
 //! model: retirement, session lifetime and closure, the compaction delay, compaction to markers, to
 //! retired ranges and to a horizon, checkpoints with verified inclusion as an event apart from
 //! commit, and the commit of an entry as an event apart from its proposal (L2805); the cases

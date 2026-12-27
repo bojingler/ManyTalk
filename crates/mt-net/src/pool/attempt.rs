@@ -1,6 +1,5 @@
 //! A connection to another place, waited for (`netConnect`) or begun and answered at once
-//! (`netConnectBegin`): ADR-T01 F row H4 and its amendment (slice tessera-network, on the branch
-//! TESSERA).
+//! (`netConnectBegin`): ADR-T01 F row H4 and its amendment (slice tessera-network).
 //!
 //! `netConnect` waits for the connection. Over loopback it has it at once; over a network it takes a
 //! round trip, and where nobody answers its whole time. A loop that keeps connections to several

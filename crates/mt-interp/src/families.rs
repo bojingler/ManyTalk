@@ -199,7 +199,7 @@ const ARRIVAL_DOOMED: u8 = 3;
 /// WS-F4.1): the transactional admission of a parallel collection's family — `#collectTransfer`
 /// refused with §11.9.6's message before its empty-input path (H.7). Without an attempt record —
 /// the rest of the step that ended an attempt, a `Process.txn` a test set by hand — the send is
-/// ordinary execution's: the row's ordinary function. On the branch TESSERA (ADR-019 B.12 as
+/// ordinary execution's: the row's ordinary function. For TESSERA (ADR-019 B.12 as
 /// amended for ADR-T01 H3) refused before effect while a step limit is live
 /// (`refuse_family_under_step_limit`), and (C.12 as amended for ADR-T01 H14) while the attempt
 /// records its owned reads (`refuse_family_while_recording_reads`).

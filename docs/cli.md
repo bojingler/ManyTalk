@@ -937,10 +937,10 @@ fresh process and prints the result's `printString` from inside that process. `m
 | `--build-dir <dir>` | With `--project`: builds the project's image into `<dir>/<name>.mtimage`, the directory made when it is missing, instead of `<project>/build/<name>.mtimage`; with `--image` or without `--project` a usage error ([ADR-T01 F row H12](adr/ADR-T01-tessera-remote-objects.md)) |
 | `--no-step-limit` | Runs the evaluation without the step budget: it ends when it answers, fails or deadlocks, or when the process is stopped ([below](#a-long-running-process)) |
 | `--connect <port>` | Grants `netConnect` the loopback port `<port>`, 1 to 65535; repeatable. Without a grant the image connects only to the ports its own open listeners are bound to, and every other port signals `NetError` before any attempt; any other value is a usage error, and no other command takes the option ([below](#connecting-out)) |
-| `--connect <address>:<port>` | On the branch TESSERA: grants a connection to `<port>` at the address of another machine; repeatable. The address is a literal IPv4 or IPv6 one, `192.0.2.7:7401` or `[2001:db8::7]:7401`; anything else is a usage error before the image loads ([below](#beyond-loopback)) |
-| `--listen <address>:<port>` | On the branch TESSERA: grants a listener on `<port>` of one address of this machine, written as for `--connect`; repeatable. Without it the image listens on loopback alone. No other command takes it ([below](#beyond-loopback)) |
-| `--data-dir <dir>` | Grants the image the directory `<dir>` to read and write files in, through `SystemData`, on the branch TESSERA: made when it is missing, opened when the process starts and held open, and locked for the process: one process per directory (T48); at most once, and given twice or empty a usage error; a path that cannot be a directory, or one another process holds, exits 1 before the image loads ([below](#a-data-directory)) |
-| `--keys-dir <dir>` | Grants the image the directory `<dir>` of private keys, which it makes, uses and destroys by name through `SystemTrust` and never reads, on the branch TESSERA: made when it is missing, for its user alone, and locked for the process; at most once, and given twice or empty a usage error; a directory that others may enter, another user's, one another process holds, the secrets' own, or one in or around the data directory exits 1 before the image loads ([below](#keys-and-secrets)) |
+| `--connect <address>:<port>` | Grants a connection to `<port>` at the address of another machine; repeatable. The address is a literal IPv4 or IPv6 one, `192.0.2.7:7401` or `[2001:db8::7]:7401`; anything else is a usage error before the image loads ([below](#beyond-loopback)) |
+| `--listen <address>:<port>` | Grants a listener on `<port>` of one address of this machine, written as for `--connect`; repeatable. Without it the image listens on loopback alone. No other command takes it ([below](#beyond-loopback)) |
+| `--data-dir <dir>` | Grants the image the directory `<dir>` to read and write files in, through `SystemData`: made when it is missing, opened when the process starts and held open, and locked for the process: one process per directory (T48); at most once, and given twice or empty a usage error; a path that cannot be a directory, or one another process holds, exits 1 before the image loads ([below](#a-data-directory)) |
+| `--keys-dir <dir>` | Grants the image the directory `<dir>` of private keys, which it makes, uses and destroys by name through `SystemTrust` and never reads: made when it is missing, for its user alone, and locked for the process; at most once, and given twice or empty a usage error; a directory that others may enter, another user's, one another process holds, the secrets' own, or one in or around the data directory exits 1 before the image loads ([below](#keys-and-secrets)) |
 | `--secrets-dir <dir>` | Grants the image the directory `<dir>` of enrollment secrets, under the same rules |
 | runtime options | The session's ([section 2](#2-the-runtime-options)), but `--seeds` and `--timeout`, `test`'s alone: usage errors here |
 
@@ -956,7 +956,7 @@ exits 2. On a pre-boot image `run` warns that global services are uninitialised.
 #### A long-running process
 
 A process whose evaluation serves until it is stopped — a node of TESSERA's TM3 — is started with
-both options ([ADR-T01 F row H12](adr/ADR-T01-tessera-remote-objects.md), the branch's decision
+both options ([ADR-T01 F row H12](adr/ADR-T01-tessera-remote-objects.md), TESSERA's decision
 T28):
 
 ```
@@ -986,8 +986,8 @@ manytalk run --project <dir> --kernel <corpus> --build-dir <node-dir> --no-step-
 
 #### Connecting out
 
-`netConnect` (`NetSocket class >> connectToPort:timeoutMillis:`, on the branch TESSERA) connects
-to `127.0.0.1` alone, and there only to a port it is granted (the branch's decision T32): a port
+`netConnect` (`NetSocket class >> connectToPort:timeoutMillis:`) connects
+to `127.0.0.1` alone, and there only to a port it is granted (TESSERA's decision T32): a port
 one of the image's own open listeners is bound to — whichever of its processes bound it, from the
 `netListen` until its close —, and the ports `--connect <port>` names, given once per port: a
 node's peers, a caller's server. A listener closed since no longer counts: another program may
@@ -1006,8 +1006,8 @@ manytalk run --project <dir> --kernel <corpus> --build-dir <caller-dir>/build \
 
 #### Beyond loopback
 
-On the branch TESSERA (its decision T70; [ADR-008](adr/ADR-008-web-protocol-and-security.md)'s last
-amendment) `run`, and no other command, can be granted addresses besides loopback:
+`run`, and no other command, can (TESSERA's decision T70;
+[ADR-008](adr/ADR-008-web-protocol-and-security.md)'s last amendment) be granted addresses besides loopback:
 
 - **`--listen <address>:<port>`** lets the image listen on that port of that address of this machine
   (`NetListener class >> onAddress:port:`). Its listeners on loopback need no grant, and one on a
@@ -1033,8 +1033,8 @@ setting of it.
 
 #### A data directory
 
-`--data-dir <dir>` (on the branch TESSERA;
-[ADR-T01 F row H5](adr/ADR-T01-tessera-remote-objects.md)) grants the image one directory to keep
+`--data-dir <dir>`
+([ADR-T01 F row H5](adr/ADR-T01-tessera-remote-objects.md)) grants the image one directory to keep
 files in, through `SystemData`'s class side: a node keeps its log, its term-and-vote record and its
 checkpoints there. The directory is made, with its
 parents, when it is missing, opened when the process starts and held open: the process keeps to
@@ -1050,7 +1050,7 @@ it, synced, renamed over it, the directory synced) and `truncate:to:`
 has no data directory and every operation signals `SystemDataError` naming it; `test` grants a
 scratch one of its own ([below](#test)), and no other command grants any.
 
-The directory is **one process's** (the branch TESSERA's decision T48): two processes over one
+The directory is **one process's** (TESSERA's decision T48): two processes over one
 node's log and vote could vote twice in a term. `run` takes the directory's exclusive lock before
 the image is built or loaded, and a second `run` over it, by whatever path, exits 1 with
 `--data-dir <dir>: in use by another process`. The lock is the operating system's file lock on
@@ -1062,8 +1062,8 @@ these locks hold between processes.
 
 #### Keys and secrets
 
-`--keys-dir <dir>` and `--secrets-dir <dir>` (on the branch TESSERA;
-[ADR-T01 F row H8](adr/ADR-T01-tessera-remote-objects.md), the branch's decision T69) grant the
+`--keys-dir <dir>` and `--secrets-dir <dir>`
+([ADR-T01 F row H8](adr/ADR-T01-tessera-remote-objects.md), TESSERA's decision T69) grant the
 image a directory of private keys and one of enrollment secrets, for TESSERA's trust suite. The
 image names a key and never sees one: `SystemTrust`'s class side makes a pair and answers its public
 key (`generateKey:scheme:`, `publicKeyOf:`), signs with it (`sign:context:with:`), makes and derives
@@ -1134,7 +1134,7 @@ It prints one line per test, `Package.Class>>selector ... ok | FAIL: message | E
 (under `--seeds` ending with the seeds run and the test's wall time, `ok [1000 seeds, 12.345 s]`),
 then a summary; exit 1 when a test failed or errored, or when no test matches. Every run
 grants the image a scratch data directory of its own, as `run --data-dir` grants one
-([above](#a-data-directory); on the branch TESSERA): `manytalk-data-<pid>-<n>` in the system's
+([above](#a-data-directory)): `manytalk-data-<pid>-<n>` in the system's
 temporary directory (`TMPDIR` on Unix, `TEMP` on Windows), made owner-only when the run starts and
 removed with its files when it ends, also when a reader of its output that went away ends it early
 (exit 141); a run stopped by a signal leaves it behind. The run's tests and seeds share it, as they

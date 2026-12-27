@@ -14,7 +14,7 @@
 //! write, look (`netCarrier`) and wait (`netReady`) on the connection takes the handshake as far as
 //! the bytes that arrived take it, and sends what an earlier operation could not.
 //!
-//! **Beyond loopback nothing is plain** (the branch TESSERA's decision T70; ADR-008). A line whose
+//! **Beyond loopback nothing is plain** (TESSERA's decision T70; ADR-008). A line whose
 //! connection goes beyond loopback has no plain use at all ([`Line::plain`]): it takes a carrier,
 //! or the first plain operation on it closes the connection. Every plain read, write and shutdown
 //! asks the line first, so the rule stands in one place.

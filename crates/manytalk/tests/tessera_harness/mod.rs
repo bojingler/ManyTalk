@@ -31,7 +31,7 @@ pub use keys::case_ends;
 /// The tag of the identity authority's lines (the nodes' are 1 to 3, the caller's 0).
 pub const AUTHORITY: usize = 4;
 
-/// A gate run's scaled lease in milliseconds (the branch's decision T39): 20 s, a margin of 10 s.
+/// A gate run's scaled lease in milliseconds (TESSERA's decision T39): 20 s, a margin of 10 s.
 pub const LEASE_MILLIS: u64 = 20_000;
 
 /// The tag of the non-production journal's lines (TM6's slice 6k2).

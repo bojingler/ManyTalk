@@ -1,4 +1,4 @@
-//! An executable model of TESSERA's machine trust on `stateright` (TM7's slice 7k, the branch's
+//! An executable model of TESSERA's machine trust on `stateright` (TM7's slice 7k, TESSERA's
 //! decision T27; slice 7o for the tenth draft, slice 7r for the eleventh and the twelfth): the
 //! credential floor, enrollment and key rotation of §6.5.3, with the opening and the ending of a
 //! secure channel of §6.5.4, as far as they have interleavings. §7.8 leaves machine trust out of

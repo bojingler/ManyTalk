@@ -1,4 +1,4 @@
-"The bulk byte copies of the branch TESSERA (ADR-T01 F row H11, slice tessera-hood-bytes):
+"The bulk byte copies (ADR-T01 F row H11, slice tessera-hood-bytes):
 ByteBuffer >> replaceFrom:to:with:startingAt: and ByteArray >> copyFrom:to: as primitives. Each
 result is compared with the inherited loop's, spelled out here with an explicit to:do: over
 at:put: (loop:from:to:with:startingAt:, bufferOf:): every range of a 13-byte buffer, which ends

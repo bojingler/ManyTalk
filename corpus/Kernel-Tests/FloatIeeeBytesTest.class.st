@@ -1,4 +1,4 @@
-"A Float's eight IEEE 754 bytes (ADR-T01 E.2, F row H9; the branch's decision T12; slice
+"A Float's eight IEEE 754 bytes (ADR-T01 E.2, F row H9; TESSERA's decision T12; slice
 tessera-hood-tx-float): Float >> ieeeBytes answers the binary64 most significant byte first, as
 CBOR's binary64 item carries it in TESSERA's encoding, and Float class >> fromIeeeBytes: builds
 the Float back. Round trips for 0.0, -0.0, 1.5, the largest and the smallest normal, the smallest

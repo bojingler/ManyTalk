@@ -771,7 +771,7 @@ impl Interpreter {
         // walk begins at that handler each time, which is live: a plan is asked in a cleanup of an exit
         // too, and what lies below it may have ended with the exit (`Process::live_frames_below`).
         //
-        // On the branch TESSERA (ADR-019 B.12 as amended again for ADR-T01 H3, T47): the search
+        // For TESSERA (ADR-019 B.12 as amended again for ADR-T01 H3, T47): the search
         // ends every pause of a step meter whose activation it moves below — to ask a handler, to
         // end at a boundary or at the bottom —, as an unwinding through it would, so that nothing
         // outside the pause runs uncounted; the step then answers `Step::ModeSwitch`, so that the
@@ -856,7 +856,7 @@ impl Interpreter {
             }
             (cursor, pass, from) = (handler, passed, handler);
         };
-        // The plans of the scopes around an ending body come first (§19.12.4). On the branch TESSERA they
+        // The plans of the scopes around an ending body come first (§19.12.4). For TESSERA they
         // are asked before a pause ends, as those of flattened blocks are: what one resumes goes on
         // inside the pause.
         if process.frames[i].marker == Marker::ScopeBoundary

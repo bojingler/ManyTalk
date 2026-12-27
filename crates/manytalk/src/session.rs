@@ -1908,8 +1908,8 @@ impl Session {
         self.net.admit_listens(&self.sched, rule);
     }
 
-    /// Grants the image the addresses of `reach` to listen on and to connect to (the branch
-    /// TESSERA's decisions T32 and T70; [`mt_net::ServicePool::grant`]): `manytalk run`'s, before
+    /// Grants the image the addresses of `reach` to listen on and to connect to (TESSERA's
+    /// decisions T32 and T70; [`mt_net::ServicePool::grant`]): `manytalk run`'s, before
     /// anything runs.
     pub fn grant_network(&self, reach: mt_net::Reach) {
         self.net.grant(&self.sched, reach);
@@ -2070,7 +2070,7 @@ impl Session {
 
     /// [`run_own_bounded`](Self::run_own_bounded) without the step budget: `pid` runs until it
     /// settles, every process is parked (a deadlock) or the process is stopped (`manytalk run
-    /// --no-step-limit`, the evaluation of a long-running node; ADR-T01 F row H12, the branch's
+    /// --no-step-limit`, the evaluation of a long-running node; ADR-T01 F row H12, TESSERA's
     /// decision T28).
     pub fn run_own_unbounded(&mut self, pid: Pid) -> Outcome {
         self.executor().run_until_own(pid, None, None).into()

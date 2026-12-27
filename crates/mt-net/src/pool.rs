@@ -32,7 +32,7 @@
 //! A refusal — nothing listens on the port, or the attempt is reset, as macOS resets some attempts
 //! on a listener whose backlog is full — and an attempt not made in time are outcomes, not errors:
 //! a peer that is down is normal, and the caller tries again. Which ports a connect may reach is
-//! the host's policy, as which files a read may is: the CLI's grant (the branch TESSERA's decision
+//! the host's policy, as which files a read may is: the CLI's grant (TESSERA's decision
 //! T32) admits the ports the pool's own open listeners are bound to, which
 //! [`ServicePool::listens_on`] answers, and the ports granted when the process started.
 //!
@@ -40,7 +40,7 @@
 //! module `attempt`) is for a loop that keeps connections to several machines and can wait for none
 //! of them: its handle is waited for with the others (`netReady`).
 //!
-//! Beyond loopback (the branch TESSERA's decision T70; ADR-008): a connection whose own or peer
+//! Beyond loopback (TESSERA's decision T70; ADR-008): a connection whose own or peer
 //! address is not a loopback address is one that strangers may read, so it carries no plain byte. It
 //! is secured first, or the first plain operation on it fails and closes it. What reads a
 //! connection before its accept answers it — an admission, an adopted listener's handshake — is
@@ -71,19 +71,19 @@
 //! limits reads to the assets directory and to the Tonel files of the sources directory, writes to
 //! those files: [`crate::sources`]).
 //!
-//! The data directory (ADR-T01 F row H5; slice tessera-hood-data, on the branch TESSERA):
+//! The data directory (ADR-T01 F row H5; slice tessera-hood-data):
 //! [`Operation::Data`] appends to, reads a range of, sizes, lists, deletes, atomically replaces or
 //! truncates a file or a directory inside the one directory the host granted, under the rules of
 //! [`crate::data`] — the path checked before submission, each component looked at without
 //! following it during the operation. TESSERA's file store keeps its log and checkpoints there.
 //!
 //! Operations of a crate above this one ([`Operation::Hosted`]; ADR-T01 F row H8, slice
-//! tessera-hood-trust, on the branch TESSERA): the trust suite's signing and its keys by name need
+//! tessera-hood-trust): the trust suite's signing and its keys by name need
 //! a pool thread — a root signature takes a quarter of a second — and third-party code, which this
 //! crate has none of (ADR-007). The host hands them in as a function to run.
 //!
 //! Secured connections, one wait for many, and pending places (ADR-T01 F rows H7 and H8, slice
-//! tessera-carrier, on the branch TESSERA; TESSERA §6.5.4): a connection can carry its bytes through
+//! tessera-carrier; TESSERA §6.5.4): a connection can carry its bytes through
 //! a [`Carrier`](crate::Carrier) the host's maker gives ([`Operation::Secure`]; the module
 //! `secured`); one operation waits for the first of up to [`MAX_READY_HANDLES`] connections and
 //! listeners ([`Operation::Ready`]; the module `ready`), where the system tells which without a
@@ -238,7 +238,7 @@ pub enum Operation {
     /// `clockMonotonicMillis`.
     MonotonicMillis,
     /// `clockContinuousMicros` — microseconds since the machine's boot on a clock that counts
-    /// while the machine sleeps (ADR-T01 F row H13, on the branch TESSERA;
+    /// while the machine sleeps (ADR-T01 F row H13;
     /// [`clock::continuous_micros`]).
     ContinuousMicros,
     /// `clockWallMillis`.
@@ -272,17 +272,17 @@ pub enum Operation {
     },
     /// `dataAppend`, `dataRead`, `dataSize`, `dataList`, `dataDelete`, `dataReplace` and
     /// `dataTruncate` — a file or a directory of the data directory the host granted (an external
-    /// effect, §30.1; ADR-T01 F row H5, slice tessera-hood-data, on the branch TESSERA), under the
+    /// effect, §30.1; ADR-T01 F row H5, slice tessera-hood-data), under the
     /// rules of [`crate::data`]: a path relative to the granted directory, no symbolic link
     /// followed.
     Data(DataOperation),
     /// An operation of a crate above this one, which the pool runs and does not know:
     /// `trustKeyGenerate` to `trustSecretDerive`, `mt-trust`'s (ADR-T01 F row H8, slice
-    /// tessera-hood-trust, on the branch TESSERA).
+    /// tessera-hood-trust).
     Hosted(HostedOperation),
     /// `netSecure` — carry every byte of the connection from now on through a carrier of the host's
-    /// maker ([`ServicePool::carry_with`]; ADR-T01 F row H8, slice tessera-carrier, on the branch
-    /// TESSERA). It answers at once: the handshake goes on with every later operation on the
+    /// maker ([`ServicePool::carry_with`]; ADR-T01 F row H8, slice tessera-carrier).
+    /// It answers at once: the handshake goes on with every later operation on the
     /// connection. Refused once a byte of the connection was read or written, and a second time.
     Secure {
         /// The connection.
@@ -663,8 +663,8 @@ impl CompletionQueue {
 
 struct ListenerEntry {
     listener: Arc<TcpListener>,
-    /// The address it is bound to, which [`ServicePool::listens_on`] compares (the branch
-    /// TESSERA's decision T32).
+    /// The address it is bound to, which [`ServicePool::listens_on`] compares (TESSERA's
+    /// decision T32).
     local: SocketAddr,
     closed: Arc<AtomicBool>,
     /// What a connection passes before its accept answers it, if anything.
@@ -1063,14 +1063,14 @@ impl ServicePool {
     }
 
     /// Makes `carriers` the maker of the carriers `netSecure` gives a connection (ADR-T01 F row H8,
-    /// slice tessera-carrier, on the branch TESSERA; [`crate::carrier`]). A pool without one
+    /// slice tessera-carrier; [`crate::carrier`]). A pool without one
     /// secures nothing ([`NetErrorKind::Unsupported`]).
     pub fn carry_with(&self, carriers: Arc<dyn Carriers>) {
         *lock(&self.shared.carriers) = Some(carriers);
     }
 
-    /// Grants the image the addresses of `reach`, in place of what was granted before (the branch
-    /// TESSERA's decision T70; ADR-008): beyond loopback it listens on those of `reach.listen` and
+    /// Grants the image the addresses of `reach`, in place of what was granted before (TESSERA's
+    /// decision T70; ADR-008): beyond loopback it listens on those of `reach.listen` and
     /// connects to those of `reach.connect`, each with its port, and to no other. Until a host
     /// grants some there is none. Loopback needs no grant here: which of its ports a connect may
     /// reach is the host's to decide ([`listens_on`](Self::listens_on),
@@ -1104,7 +1104,7 @@ impl ServicePool {
     /// adopted ([`adopt_listener`](Self::adopt_listener)), from the completion that announced it
     /// until the `Close` of it or the pool's [`shutdown`](Self::shutdown), whichever process of
     /// the image holds it. The whole address is compared, so a listener on `::1` is not one on
-    /// `127.0.0.1` at the same port. A host's grant of `netConnect` asks it (the branch TESSERA's
+    /// `127.0.0.1` at the same port. A host's grant of `netConnect` asks it (TESSERA's
     /// decision T32: a process connects to the ports its own listeners are bound to and to those
     /// granted when it starts); the pool itself refuses no port.
     pub fn listens_on(&self, addr: SocketAddr) -> bool {

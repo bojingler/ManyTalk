@@ -53,7 +53,7 @@
 //! layer's discard in the enclosing label; and the reservation is armed only when
 //! [`export::reconstruct`] delivers it, with the `mt_interp::Arming` [`export::export`] answered.
 //!
-//! # TESSERA's slice tessera-hood-tx-float (ADR-T01 F row H2; the branch's decision T11)
+//! # TESSERA's slice tessera-hood-tx-float (ADR-T01 F row H2; TESSERA's decision T11)
 //!
 //! [`PRIMITIVES`] registers `transactionWrittenObjects` (`Transaction class >> writtenObjects`),
 //! process state and transactional: the distinct objects the running attempt has written, read
@@ -402,7 +402,7 @@ mod tests {
         // (ADR-011's amendment): the six rows of a process's events — `sharedWatchCell`,
         // `sharedUnwatchCell`, `processUnwatchAll`, `processEventCount`, `futureWatch` (process
         // state) and `processAwaitEvent` (a suspension) —, every one forbidden.
-        // On the branch TESSERA, slice tessera-hood-tx-float (ADR-T01 F rows H2, H9):
+        // For TESSERA, slice tessera-hood-tx-float (ADR-T01 F rows H2, H9):
         // `transactionWrittenObjects`, process state, and `floatIeeeBytes` and
         // `floatFromIeeeBytes`, pure — all three transactional —, the two of H9 in the kernel
         // table's third column; slice tessera-hood-standin (ADR-T01 D.1-D.3): `standInNew`,

@@ -1733,7 +1733,7 @@ impl Interpreter {
     /// [`transactions::Level0Chain`] while it has an open chain — the dispatch inside
     /// `run_level0`; the flag-off branch is unchanged.
     ///
-    /// On the branch TESSERA (slice tessera-hood-steplimit; ADR-019 B.12 as amended for ADR-T01
+    /// For TESSERA (slice tessera-hood-steplimit; ADR-019 B.12 as amended for ADR-T01
     /// H3) the `InAttempt` arm first reads the step limit in force (`Process::step_limit`: one
     /// load and one compare without a meter) and, under one, runs the attempt's steps clamped to
     /// it (`run_metered`), the abort coming at the limit and the rest of the quantum after it.
@@ -1836,7 +1836,7 @@ impl Interpreter {
 
     /// The steps of a process inside a transaction's attempt ([`transactions::InAttempt`]; ADR-019
     /// C.1), at most `left` of them, giving back in `left` what they left unspent — `run_mode`'s
-    /// shape, so that a caller that clamps the attempt's budget (the TESSERA branch's
+    /// shape, so that a caller that clamps the attempt's budget (TESSERA's
     /// `Transaction stepLimit:during:`, ADR-036 D.3) calls it where it called `run_mode` —:
     /// with the session's JIT on and outside Level 0 (D.4 (b)), through `run_jit::<InAttempt>`,
     /// compiled `InAttempt` code where it can (ADR-036 D.3; slices WS-J3b1 on arm64, WS-J3b2 on
@@ -1845,7 +1845,7 @@ impl Interpreter {
     /// is, so that `run_for`'s loop keeps its layout (the review's note 9). A step whose
     /// `Process.txn` a test set without a record runs interpreted.
     ///
-    /// On the branch TESSERA (slice tessera-hood-readset; ADR-019 C.12 as amended for ADR-T01
+    /// For TESSERA (slice tessera-hood-readset; ADR-019 C.12 as amended for ADR-T01
     /// H14) an attempt that records its owned reads (`Transaction recordReads`) runs interpreted
     /// too, on both backends: compiled `InAttempt` code loads owned slots inline, past the mode's
     /// hook, so no compiled code is entered while the record is on — `recordReads` answers

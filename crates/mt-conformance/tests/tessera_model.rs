@@ -1,5 +1,5 @@
-//! The executable model of TESSERA §7.8 for Phase 0a on `stateright` (slice tessera-checker; the
-//! branch's decision T27): one home in one group of three voters (or one), the operation
+//! The executable model of TESSERA §7.8 for Phase 0a on `stateright` (slice tessera-checker; TESSERA's
+//! decision T27): one home in one group of three voters (or one), the operation
 //! specification `stock-1` of `tessera/docs/history-format.md`, `maxBatch` a parameter. Written
 //! from the specification alone, never from the implementation.
 //!

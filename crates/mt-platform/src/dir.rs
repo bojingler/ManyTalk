@@ -1,5 +1,5 @@
-//! Files reached from an open directory, one name at a time, never through a link (on the branch
-//! TESSERA: ADR-T01 F row H5, its decision T48; ADR-007's note of slice tessera-hood-nofollow).
+//! Files reached from an open directory, one name at a time, never through a link
+//! (ADR-T01 F row H5, TESSERA's decision T48; ADR-007's note of slice tessera-hood-nofollow).
 //!
 //! `std` opens a file by its whole path, and each component of it is looked up afresh: a directory
 //! that is looked at and found to be no link can be one when the file below it is opened. A

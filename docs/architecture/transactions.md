@@ -150,7 +150,7 @@ answers whether the attempt allocated an object; every owned write inside an att
 - **Compiled code** inlines the common path — the stamp's compare and the hint's range — and calls
   the test out of line otherwise ([part 1](layers.md#inside-a-transactions-attempt)).
 
-**The write set and the owned reads** (branch TESSERA; ADR-T01 F rows H2 and H14, C.1, C.5;
+**The write set and the owned reads** (ADR-T01 F rows H2 and H14, C.1, C.5;
 ADR-019's note of H2 and C.12 as amended). Owned storage still takes no read-set entry and no
 validation; an attempt can list what it touched, for a turn's dependency set.
 `Transaction writtenObjects` reads the logs the rollback keeps: the undo log's targets, then the
@@ -194,7 +194,7 @@ See: ADR-019 A and its "Implementation notes (M5.0)".
 - **`mt-tx`:** `mt_tx::PRIMITIVES` and `mt_tx::install`.
 - **The corpus:** the `Kernel-Transactions` package, `AccessSuspended`, `SharedRegion` and
   `awaitAt:`.
-- **On the branch TESSERA** (ADR-019 B.3 and O as amended for ADR-T01 F rows H2, H3 and H14): the
+- **For TESSERA** (ADR-019 B.3 and O as amended for ADR-T01 F rows H2, H3 and H14): the
   record also keeps its step meters (`StepMeter`: the limited block's activation, its limit, its
   key, its pauses and the least counting limit at or below it), their pauses (`StepPause`) and its
   owned reads (`OwnedReads`), whose keys and objects are its only new oops, traced with it.
@@ -293,7 +293,7 @@ instantiation, so ordinary execution pays nothing (ADR-019 H, L.1, B.10, N; WS-T
   backward jump, its reads of sealed bindings and class-side slots — and at the commit and at the
   export, each a retry.
 - The diagnostics read the records and retry points of the processes in their scheduler slots.
-- On the branch TESSERA `collectionRun` and `reductionRun` refuse with `TransactionEffectError`
+- For TESSERA `collectionRun` and `reductionRun` refuse with `TransactionEffectError`
   before effect while a step limit is live or the attempt records its owned reads
   (`mt_interp::families`; ADR-019 B.12 and C.12 as amended): a member runs in a process of its
   own, whose steps the limit does not count and whose reads the record does not see.
@@ -350,8 +350,8 @@ has it next. One that waits there for anything else, a borrow say, keeps nobody 
 While no pause stands, an ordinary write to shared storage, a commit that writes, a quantum's end and
 a park pay one relaxed load and a branch each.
 
-**A step limit** (branch TESSERA; ADR-T01 F row H3, G item 3; ADR-019 B.12 as amended twice, the
-branch's decision T47) ends an attempt without a retry. `Transaction stepLimit: aCount during:
+**A step limit** (ADR-T01 F row H3, G item 3; ADR-019 B.12 as amended twice, TESSERA's
+decision T47) ends an attempt without a retry. `Transaction stepLimit: aCount during:
 aBlock` records a meter — the block's activation and the step count at which the attempt ends —,
 live while that activation is; an inner limit only lowers an outer one, and the dispatch clamps the
 attempt's steps to the least ([part 1](layers.md#inside-a-transactions-attempt)). At the limit the

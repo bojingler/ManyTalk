@@ -1,5 +1,5 @@
 //! The executable model of TESSERA's outbox lifecycle under §7.8 on `stateright` (TM6's slice 6l;
-//! the branch's decision T27), beside the 0a model `tessera_model.rs`, the staging model and the
+//! TESSERA's decision T27), beside the 0a model `tessera_model.rs`, the staging model and the
 //! query model: the quotas, an item's life from its enqueue to its compaction, the test journal and
 //! the test recipient with their faults, reconciliation, and the deliberate faults of §7.8 that
 //! concern them. Written from the specification alone (v1.6, its ninth draft), never from the

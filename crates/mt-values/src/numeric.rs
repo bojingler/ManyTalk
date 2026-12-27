@@ -324,7 +324,7 @@ pub fn canonical_float_bits(f: f64) -> u64 {
 }
 
 /// The eight IEEE 754 binary64 bytes of a Float, most significant first (`floatIeeeBytes`;
-/// ADR-T01 E.2, F row H9; the branch's decision T12): the sign bit, the eleven exponent bits,
+/// ADR-T01 E.2, F row H9; TESSERA's decision T12): the sign bit, the eleven exponent bits,
 /// the 52 fraction bits, as TESSERA's float item — CBOR's binary64, major type 7, additional
 /// information 27 — carries them. Every NaN has the canonical NaN's bytes, `7ff8000000000000`
 /// ([`canonical_float_bits`], T12's NaN); `-0.0` keeps its sign bit.
@@ -1077,7 +1077,7 @@ mod tests {
 
     #[test]
     fn a_floats_ieee_bytes_are_big_endian_and_every_nan_is_the_canonical_one() {
-        // ADR-T01 E.2, F row H9 (the branch's decision T12): the bytes of 0.0, -0.0, 1.5, the
+        // ADR-T01 E.2, F row H9 (TESSERA's decision T12): the bytes of 0.0, -0.0, 1.5, the
         // largest and the smallest normal, the smallest subnormal and both infinities, most
         // significant first, and each back to its datum; T12's one NaN is 7ff8000000000000, and
         // the bytes of every other NaN build it.

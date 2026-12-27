@@ -222,7 +222,7 @@ store's value is no plain local object (RV-Y2's (d)). Compiled code under the sw
 (a span of four spaces) and, on arm64, tests (ii) inline from the context's owner table and running
 domain, since WS-Y4 the holder's escaped bit too for an LX entry (`JitView::local_escaped`).
 
-**A stand-in's header** (branch TESSERA; ADR-T01 D.1, the decision T10; ADR-001's amendment).
+**A stand-in's header** (ADR-T01 D.1, the decision T10; ADR-001's amendment).
 `SharedHeap::seal_stand_in`, the `standInNew` primitive's last step, sets H0's `REMOTE` on a fresh
 identity byte object of the stand-in's size and writes its H1 with the OID's hash and tag 1,
 before any other worker reaches it; `SharedHeap::is_remote` reads the bit. Nothing clears it: a

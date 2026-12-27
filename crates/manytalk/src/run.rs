@@ -20,7 +20,7 @@
 //! answers. An endless loop of the doit's own ends at the budget ("step budget exhausted"); one in
 //! a process it waits for runs until the command is stopped.
 //!
-//! # Long-running processes (ADR-T01 F row H12; the branch's decision T28)
+//! # Long-running processes (ADR-T01 F row H12; TESSERA's decision T28)
 //!
 //! A node of TESSERA's TM3 is a `run --project … --eval …` whose evaluation serves until the
 //! process is stopped. Two options of `run` make that possible; everything else stays as it is:
@@ -40,13 +40,13 @@
 //!   file, `.<name>.mtimage.writing-<pid>-<n>`, is beside the image and renamed over it. Given
 //!   without `--project` (with `--image`, or with neither), it is a usage error.
 //!
-//! **Connecting** (the branch's decision T32). `netConnect` reaches a loopback port only when one
+//! **Connecting** (TESSERA's decision T32). `netConnect` reaches a loopback port only when one
 //! of the image's own open listeners is bound to it or when the port was granted at the start:
 //! **`--connect <port>`**, repeatable, a port from 1 to 65535 — a node's peers, a caller's server.
 //! Every other port is refused with a `NetError` before any attempt. No other command takes the
 //! option, so their images reach their own listeners alone.
 //!
-//! **Beyond loopback** (the branch's decision T70; ADR-008's amendment of slice tessera-network).
+//! **Beyond loopback** (TESSERA's decision T70; ADR-008's amendment of slice tessera-network).
 //! `--connect <address>:<port>` grants an address of another machine. **`--listen <address>:<port>`**,
 //! repeatable too, grants one of this machine's that the image may listen on. An address is literal,
 //! an IPv6 one in brackets ([`mt_net::address`]). Without `--listen` an image listens on loopback
@@ -61,12 +61,12 @@
 //! [`crate::host::HostSettings::data_root`]), and every path the image names stays inside it —
 //! relative, at most four plain names, no symbolic link followed. Without the option the image has
 //! no data directory, and every `data*` primitive fails. A node keeps its log, its term-and-vote
-//! record and its checkpoints there. The directory is **one process's** (the branch's decision
+//! record and its checkpoints there. The directory is **one process's** (TESSERA's decision
 //! T48): `run` takes its exclusive lock before the image is built or loaded and holds it until
 //! the process ends ([`crate::host::lock_data_directory`]; its lock file `.manytalk+lock`, a name
 //! the image cannot hold), and a second `run` over it, by whatever path, is refused (exit 1).
 //!
-//! **Keys** (ADR-T01 F row H8; slice tessera-hood-trust; the branch's decision T69).
+//! **Keys** (ADR-T01 F row H8; slice tessera-hood-trust; TESSERA's decision T69).
 //! **`--keys-dir <dir>`** and **`--secrets-dir <dir>`**, each at most once, grant the image a
 //! directory of key pairs and one of enrollment secrets, which it uses by name through `SystemTrust`
 //! and never reads ([`crate::trust`]). Each is made when it is missing, for its user alone; an
@@ -106,14 +106,14 @@ pub struct RunArgs {
     pub project: crate::project::ProjectArgs,
     /// The runtime flags (`--seed`, ...).
     pub runtime: RuntimeOptions,
-    /// `--no-step-limit` (ADR-T01 F row H12, the branch's decision T28): the evaluation runs
+    /// `--no-step-limit` (ADR-T01 F row H12, TESSERA's decision T28): the evaluation runs
     /// without [`STEP_BUDGET`](crate::session::STEP_BUDGET), until it answers or the process is
     /// stopped.
     pub no_step_limit: bool,
     /// `--build-dir <dir>` (H12, T28): under `--project`, the directory the project's image is
     /// built into instead of `<project>/build/`.
     pub build_dir: Option<PathBuf>,
-    /// `--connect <port>` or `--connect <address>:<port>`, repeatable (the branch's decisions T32 and
+    /// `--connect <port>` or `--connect <address>:<port>`, repeatable (TESSERA's decisions T32 and
     /// T70): what `netConnect` may reach besides the ports of the image's own listeners, a bare port
     /// `127.0.0.1`'s, in the order given.
     pub connect: Vec<SocketAddr>,
@@ -142,7 +142,7 @@ pub fn run(args: &RunArgs) -> ExitCode {
             return ExitCode::from(1);
         }
     };
-    // The branch TESSERA's decision T48: the data directory locked for this process, held until
+    // TESSERA's decision T48: the data directory locked for this process, held until
     // `run` returns or the process ends, and refused before the image is built or loaded when
     // another process holds it.
     let _data_lock = match (data_root.as_ref(), args.data_dir.as_deref()) {

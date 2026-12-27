@@ -1,4 +1,4 @@
-//! The data directory (ADR-T01 F row H5; slice tessera-hood-data, on the branch TESSERA): the files
+//! The data directory (ADR-T01 F row H5; slice tessera-hood-data): the files
 //! a process may read and write inside the one directory its host grants it — `manytalk run
 //! --data-dir <dir>`, and under `manytalk test` a scratch directory of the run's own —, for
 //! TESSERA's file store: its Raft log, its term-and-vote record and its checkpoints, every read
@@ -20,7 +20,7 @@
 //! The host opens the directory once, when it grants it ([`DataRoot`]), and holds it open for the
 //! process's life; every operation starts from that handle, not from a path. A component is a plain
 //! name, so a path could leave the directory only through a link, and none is followed
-//! ([`mt_platform::Dir`]; slice tessera-hood-nofollow, the branch's decision T48): each directory
+//! ([`mt_platform::Dir`]; slice tessera-hood-nofollow, TESSERA's decision T48): each directory
 //! of the path is opened in the one before it, and the file in the last, so that what a look found
 //! is what the operation uses, however the names change meanwhile. A symbolic link — on Windows a
 //! junction too — is refused wherever it stands on the path, whether it leads out or not, as is a

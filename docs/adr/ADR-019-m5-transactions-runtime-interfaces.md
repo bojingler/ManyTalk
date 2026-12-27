@@ -4714,10 +4714,10 @@ gone. B.3's attempt record, whose `chunks` the collector keeps current (C.2), ne
 causes. A discarded chunk's objects are never marked and a reference to one is cleared, as the copy
 clears it.
 
-## Note (ADR-T01 H2, branch `TESSERA`, slice tessera-hood-tx-float: the write set read from the logs, 2026-11-24)
+## Note (ADR-T01 H2, slice tessera-hood-tx-float: the write set read from the logs, 2026-11-24)
 
 `Transaction class >> writtenObjects` (primitive `transactionWrittenObjects`, process state,
-transactional; ADR-T01 F row H2, the branch's decision T11) reads B.3's record and changes
+transactional; ADR-T01 F row H2, TESSERA's decision T11) reads B.3's record and changes
 nothing of this design: the distinct targets of the undo log (C.2, C.3) in logging order, then
 those of the redo buffer (D.4) in buffering order, each object once (`Attempt::written_objects`).
 It leaves out every object of tag 0 — an older frame's `Context` (C.3: a store into an outer

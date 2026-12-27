@@ -72,7 +72,7 @@ pub static PRIMITIVES: &[(&str, PrimitiveEffect)] = &[
     ("netListen", PrimitiveEffect::ExternalEffect),
     ("netLocalPort", PrimitiveEffect::ExternalEffect),
     ("netAccept", PrimitiveEffect::ExternalEffect),
-    // ADR-T01 F row H4 (slice tessera-hood-connect, branch TESSERA): an outgoing connection to a
+    // ADR-T01 F row H4 (slice tessera-hood-connect): an outgoing connection to a
     // loopback port, the listener's rule held (ADR-008).
     ("netConnect", PrimitiveEffect::ExternalEffect),
     // Row H4's amendment (slice tessera-network): the same, begun and answered at once.
@@ -82,7 +82,7 @@ pub static PRIMITIVES: &[(&str, PrimitiveEffect)] = &[
     ("netShutdown", PrimitiveEffect::ExternalEffect),
     ("netClose", PrimitiveEffect::ExternalEffect),
     ("clockMonotonicMillis", PrimitiveEffect::ExternalEffect),
-    // ADR-T01 F row H13 (slice tessera-hood-clock, branch TESSERA; T43, T46): microseconds since
+    // ADR-T01 F row H13 (slice tessera-hood-clock; T43, T46): microseconds since
     // the machine's boot on a clock that counts through sleep — an external input, as the
     // monotonic clock is.
     ("clockContinuousMicros", PrimitiveEffect::ExternalEffect),
@@ -93,7 +93,7 @@ pub static PRIMITIVES: &[(&str, PrimitiveEffect)] = &[
     // ADR-021 D.6 (slice WS-E8.4): the whole-file write `manytalk serve --sources-dir` grants —
     // an external effect, refused inside a transaction before effect like every one (§30, §16.6).
     ("fileWrite", PrimitiveEffect::ExternalEffect),
-    // ADR-T01 F row H5 (slice tessera-hood-data, branch TESSERA): the data directory `manytalk run
+    // ADR-T01 F row H5 (slice tessera-hood-data): the data directory `manytalk run
     // --data-dir` grants, and `manytalk test` with a scratch directory of the run's own — external
     // effects, refused inside a transaction before effect as `fileWrite` is (§30, §16.6).
     ("dataAppend", PrimitiveEffect::ExternalEffect),
@@ -103,7 +103,7 @@ pub static PRIMITIVES: &[(&str, PrimitiveEffect)] = &[
     ("dataDelete", PrimitiveEffect::ExternalEffect),
     ("dataReplace", PrimitiveEffect::ExternalEffect),
     ("dataTruncate", PrimitiveEffect::ExternalEffect),
-    // ADR-T01 F row H8 (slice tessera-hood-trust, branch TESSERA): the key and secret directories
+    // ADR-T01 F row H8 (slice tessera-hood-trust): the key and secret directories
     // `manytalk run --keys-dir` and `--secrets-dir` grant, and `manytalk test` with scratch ones —
     // external effects, run on the pool by `mt-trust` (`Operation::Hosted`). The suite's tenth,
     // `trustVerify`, is a pure row of the interpreter's own table, as `sha384Digest` is.
@@ -116,7 +116,7 @@ pub static PRIMITIVES: &[(&str, PrimitiveEffect)] = &[
     ("trustMacMatches", PrimitiveEffect::ExternalEffect),
     ("trustSecretGenerate", PrimitiveEffect::ExternalEffect),
     ("trustSecretDerive", PrimitiveEffect::ExternalEffect),
-    // ADR-T01 F rows H8 and H7 (slice tessera-carrier, branch TESSERA): a connection's secure
+    // ADR-T01 F rows H8 and H7 (slice tessera-carrier): a connection's secure
     // carrier, one wait for many connections, and the pending places of a listener.
     ("netSecure", PrimitiveEffect::ExternalEffect),
     ("netCarrier", PrimitiveEffect::ExternalEffect),

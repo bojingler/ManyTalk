@@ -705,7 +705,7 @@ fn a_submitted_connect_completes_with_a_connection_the_table_holds() {
 
 #[test]
 fn the_pool_knows_the_addresses_its_open_listeners_are_bound_to() {
-    // The branch TESSERA's decision T32: a host admits a connect to the ports the pool's own
+    // TESSERA's decision T32: a host admits a connect to the ports the pool's own
     // listeners are bound to — one bound or adopted, while it is open — and the pool answers
     // which they are. A listener outside the pool, another address at the port, or a listener
     // closed since is none of them.
@@ -732,7 +732,7 @@ fn the_pool_knows_the_addresses_its_open_listeners_are_bound_to() {
     assert!(!pool.listens_on(outside_addr), "closed since");
 }
 
-/// ADR-T01 F row H8 (slice tessera-hood-trust, on the branch TESSERA): an operation of the host's
+/// ADR-T01 F row H8 (slice tessera-hood-trust): an operation of the host's
 /// own runs on a service thread and completes with its outcome or its error; it holds no handle,
 /// and its text shows its primitive's name and nothing it was given.
 #[test]

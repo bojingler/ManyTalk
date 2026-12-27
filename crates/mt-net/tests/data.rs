@@ -1,5 +1,5 @@
-//! The data directory's operations on real files (ADR-T01 F row H5; slice tessera-hood-data, on
-//! the branch TESSERA): through the synchronous façade and a submission to the pool, as a host
+//! The data directory's operations on real files (ADR-T01 F row H5; slice tessera-hood-data):
+//! through the synchronous façade and a submission to the pool, as a host
 //! runs them, against a canonical directory of the test's own.
 
 use std::fs;
@@ -411,7 +411,7 @@ fn a_symbolic_link_is_never_followed() {
     let _ = fs::remove_dir_all(&outside);
 }
 
-/// ADR-T01 F row H5, the branch's decision T48: the granted directory is the one that was opened.
+/// ADR-T01 F row H5, TESSERA's decision T48: the granted directory is the one that was opened.
 /// Its path given to a link afterwards, or a directory of a file's path swapped for one, leads no
 /// operation elsewhere.
 #[cfg(unix)]

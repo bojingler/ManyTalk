@@ -66,7 +66,7 @@
 //! `NetError`); a wrong argument type `HostError::Unsupported`; an unknown name
 //! `HostError::Unsupported`.
 //!
-//! `netConnect` and `netConnectBegin` reach only what they are granted (the branch TESSERA's
+//! `netConnect` and `netConnectBegin` reach only what they are granted (TESSERA's
 //! decisions T32 and T70; [`connectable`]): on loopback a port one of the image's own open listeners
 //! is bound to; and every address and port `manytalk run --connect` names, a bare port `127.0.0.1`'s
 //! ([`NetPool::grant`]). Any other fails the primitive before an attempt, with
@@ -85,7 +85,7 @@
 //! absolute path under the sources root is read under those rules, any other under the assets
 //! root's. Without a root every read and every write fails, and the corpus signals an `Error`.
 //!
-//! The data directory (ADR-T01 F row H5; slice tessera-hood-data, on the branch TESSERA) is a third
+//! The data directory (ADR-T01 F row H5; slice tessera-hood-data) is a third
 //! grant, apart from both: `manytalk run --data-dir <dir>` — the directory made when it is
 //! missing — and `manytalk test`, with a scratch directory of the run's own ([`ScratchData`]), set
 //! [`HostSettings::data_root`] to the directory, opened at the start and held, and the host then
@@ -93,9 +93,9 @@
 //! directory of at most four plain names, checked before any I/O, each opened in the one before it
 //! and no symbolic link followed. Every other command grants none, and every `data*` primitive then fails with
 //! [`DATA_NOT_GRANTED`]. `run` also locks its directory for the process
-//! ([`lock_data_directory`], the branch TESSERA's decision T48): one process per data directory.
+//! ([`lock_data_directory`], TESSERA's decision T48): one process per data directory.
 //!
-//! The key directories (ADR-T01 F row H8; slice tessera-hood-trust, on the branch TESSERA) are a
+//! The key directories (ADR-T01 F row H8; slice tessera-hood-trust) are a
 //! fourth, `manytalk run`'s and `manytalk test`'s alone too: [`crate::trust`]. `trust_verify`, the
 //! check of a signature by a public key, needs no grant and is every command's.
 //!
@@ -175,7 +175,7 @@ use mt_values::Values;
 const POOL_THREADS: usize = 4;
 
 /// The primitives of secured connections, of one wait for many handles and of pending places
-/// (ADR-T01 F rows H7 and H8, slice tessera-carrier, on the branch TESSERA).
+/// (ADR-T01 F rows H7 and H8, slice tessera-carrier).
 const CARRIER_OPERATIONS: [&str; 7] = [
     "netSecure",
     "netCarrier",
@@ -347,13 +347,13 @@ pub struct HostSettings {
     /// review's M1; [`NetOwners`]): every net primitive on a handle is refused to any other caller.
     pub net_owners: Shared<NetOwners>,
     /// The data directory the `data*` primitives reach (ADR-T01 F row H5; slice
-    /// tessera-hood-data, on the branch TESSERA), opened when the process starts and held:
+    /// tessera-hood-data), opened when the process starts and held:
     /// granted by `manytalk run --data-dir <dir>` ([`data_directory`]) and by `manytalk test`, a
     /// scratch directory of the run's own ([`ScratchData`]); `None` (the default) under every
     /// other command, which refuses them all with [`DATA_NOT_GRANTED`].
     pub data_root: Shared<Option<DataRoot>>,
     /// The directories of private keys and of secrets the `trust*` primitives use (ADR-T01 F row
-    /// H8; slice tessera-hood-trust, on the branch TESSERA; [`crate::trust`]): granted by `manytalk
+    /// H8; slice tessera-hood-trust; [`crate::trust`]): granted by `manytalk
     /// run --keys-dir <dir>` and `--secrets-dir <dir>` and by `manytalk test`, scratch ones of the
     /// run's own ([`ScratchData`]); `None` (the default) under every other command.
     pub trust: Shared<Option<Arc<crate::trust::Grant>>>,
@@ -474,7 +474,7 @@ impl HostSettings {
     }
 }
 
-/// `addr` when `netConnect` may connect to it (the branch TESSERA's decisions T32 and T70), decided
+/// `addr` when `netConnect` may connect to it (TESSERA's decisions T32 and T70), decided
 /// before any attempt: when it is among the addresses granted when the process started
 /// ([`NetPool::grant`]), or a loopback one to which a listener of `pool` is bound now (a listener
 /// this process holds, whichever process of the image bound it —
@@ -496,7 +496,7 @@ pub fn connectable(addr: SocketAddr, pool: &ServicePool) -> Result<SocketAddr, H
     }
 }
 
-/// Why `netConnect` refuses an address (the branch TESSERA's decisions T32 and T70): the primitive
+/// Why `netConnect` refuses an address (TESSERA's decisions T32 and T70): the primitive
 /// fails, and `NetSocket class`'s body signals `NetError` naming the same rule.
 pub const CONNECT_NOT_GRANTED: &str = "connecting to this address and port is not granted to this image: it connects to the loopback ports its own open listeners are bound to and to what manytalk run --connect grants";
 
@@ -519,7 +519,7 @@ pub fn data_directory(dir: &Path) -> Result<DataRoot, String> {
     DataRoot::open(&canonical).map_err(|error| refuse(error.message))
 }
 
-/// The name of a data directory's lock file (the branch TESSERA's decision T48; ADR-T01 F row
+/// The name of a data directory's lock file (TESSERA's decision T48; ADR-T01 F row
 /// H5). `+` is no character of the image's data paths (`[A-Za-z0-9._-]`), so the image can never
 /// name the file — read, replace or delete it — and `dataList` leaves it out.
 pub const DATA_LOCK_NAME: &str = ".manytalk+lock";
@@ -537,7 +537,7 @@ impl Drop for DataLock {
 }
 
 /// Takes the exclusive lock of the data directory `root`, as [`data_directory`] opened it, for
-/// this process (the branch TESSERA's decision T48): two processes over one voter's state could
+/// this process (TESSERA's decision T48): two processes over one voter's state could
 /// vote twice in one term (TESSERA §2.1). The lock file ([`DATA_LOCK_NAME`]) is an entry of the
 /// open directory, made when it is missing and opened for reading and writing, since Windows locks
 /// no file opened for append alone. It is locked without waiting, by `File::try_lock`: `flock` with
@@ -749,7 +749,7 @@ impl NetPool {
         self.get(sched).pool().admit_listens(rule);
     }
 
-    /// Grants the image the addresses of `reach` (the branch TESSERA's decisions T32 and T70;
+    /// Grants the image the addresses of `reach` (TESSERA's decisions T32 and T70;
     /// [`mt_net::ServicePool::grant`]): `manytalk run`'s `--listen` and `--connect`, before anything
     /// runs.
     pub fn grant(&self, sched: &Arc<Scheduler>, reach: Reach) {
@@ -1797,7 +1797,7 @@ impl Host for CliHost {
                 }
             }
             "clockMonotonicMillis" => small(self.net().monotonic_millis().map_err(io)?),
-            // ADR-T01 F row H13 (on the branch TESSERA; T43, T46): the clock that counts through
+            // ADR-T01 F row H13 (T43, T46): the clock that counts through
             // sleep, from the machine's boot; none on the platform fails the primitive.
             "clockContinuousMicros" => small(self.net().continuous_micros().map_err(io)?),
             "clockWallMillis" => small(self.net().wall_millis().map_err(io)?),
@@ -2111,7 +2111,7 @@ mod tests {
 
     #[test]
     fn a_connect_reaches_its_own_listeners_and_granted_ports_alone() {
-        // The branch TESSERA's decision T32: before any attempt, a port of an open listener of
+        // TESSERA's decision T32: before any attempt, a port of an open listener of
         // the process's pool, or a port granted when it started (`run --connect`); any other —
         // another program's listener, a port nothing listens on, an own listener closed since —
         // is refused with the rule's error, never `nil`.
@@ -2349,7 +2349,7 @@ mod tests {
         std::fs::write(dir.join("file"), b"").unwrap();
         assert!(data_directory(&dir.join("file")).is_err());
         assert!(data_directory(&dir.join("file").join("below")).is_err());
-        // The branch TESSERA's decision T48: one holder at a time. Two handles conflict within one
+        // TESSERA's decision T48: one holder at a time. Two handles conflict within one
         // process as across processes (`flock` on two opens, `LockFileEx` on two handles), and a
         // dropped one gives the lock back. The lock file is no name of the image's.
         let given = dir.join("node-1").join("data");

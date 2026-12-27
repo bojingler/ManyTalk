@@ -513,7 +513,7 @@ impl WaitList {
 // ---------------------------------------------------------------------------------------------
 
 /// The reason codes of the minimal failure representation (§27.6.4, ADR-011 C.3). §27.6.4 lists
-/// its codes as a minimum, so the runtime adds its own: `VmFault`, and on the branch TESSERA
+/// its codes as a minimum, so the runtime adds its own: `VmFault`, and for TESSERA
 /// `StepLimit` (ADR-019 B.12 and L.7 as amended for ADR-T01 H3), the failure a transaction's
 /// attempt is delivered when its step limit is reached. Every match over `Reason` and every
 /// enumeration of [`Reason::ALL`] names all eight.

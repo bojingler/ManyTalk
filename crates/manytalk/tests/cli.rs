@@ -91,7 +91,7 @@ fn build_inspect_verify_the_corpus() {
     // version 12 (ADR-038 B, slice WS-S1): the symbol table hashed, its tombstones counted;
     // version 14, with image format 3 (ADR-042 B): LiteralArray, the class of array literals, and
     // the three classes of the restart offers (ADR-041 M);
-    // version 15 (branch TESSERA, ADR-T01 D.1, slice tessera-hood-standin): H0.6 marks a
+    // version 15 (ADR-T01 D.1, slice tessera-hood-standin): H0.6 marks a
     // stand-in, and the well-known classes 80-81 are RemoteObject and RemoteStandIn.
     assert!(
         out.contains("well-known classes: 82 of 82 present"),
@@ -326,7 +326,7 @@ fn usage_and_unimplemented_commands() {
     }
     // ADR-021 G.2 (slice M7.0): the release version with the image format, bytecode and runtime
     // layout versions beside it, from `version` and from `--version` alike (runtime layout 15
-    // since slice tessera-hood-standin, ADR-T01 D.1, on the branch TESSERA).
+    // since slice tessera-hood-standin, ADR-T01 D.1).
     let version = manytalk(&["version"]);
     assert!(version.status.success());
     assert_eq!(

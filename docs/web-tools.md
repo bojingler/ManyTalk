@@ -348,8 +348,8 @@ comment to replace); Save defines it (`code.defineClass`) and selects it.
 #### Editing packages
 
 **New package…** in the packages' menu opens a small pane — the name, the packages it requires
-(prefilled with `Kernel-Objects`, the package of the roots `IdentityObject` and `ValueObject` —
-and, on the branch TESSERA, `RemoteObject`; any packages the image's registry holds, separated by
+(prefilled with `Kernel-Objects`, the package of the roots `IdentityObject`, `ValueObject`
+and `RemoteObject` —; any packages the image's registry holds, separated by
 spaces or commas), the comment —, and
 **Define** defines it (`code.definePackage`); it is listed at once, without a class.
 

@@ -1,5 +1,5 @@
-"The SHA-384 digest of a ByteArray (FIPS 180-4; ADR-T01 F row H6, slice tessera-hood-sha384 of
-the branch TESSERA): Sha384 digest: answers a fresh read-only ByteArray of 48 bytes and
+"The SHA-384 digest of a ByteArray (FIPS 180-4; ADR-T01 F row H6, slice tessera-hood-sha384
+): Sha384 digest: answers a fresh read-only ByteArray of 48 bytes and
 hexDigest: its 96 lowercase hexadecimal digits. FIPS 180-4's examples — the empty message, abc,
 the 896-bit two-block message, one million a's —, the padding's boundaries at 111, 112, 127, 128,
 239 and 240 bytes and a mebibyte of zeros against a second implementation's digests (Python's

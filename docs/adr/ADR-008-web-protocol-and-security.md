@@ -62,7 +62,7 @@ server is by design a remote-code-execution endpoint for whoever can reach it.
   survived only as an internal parameter of `mt-net`'s listen operation that no caller passed;
   it was removed on 2026-10-18 at the administrator's request, so `mt-net` refuses every address
   other than loopback unconditionally (SECURITY.md); remote use returns with the TLS question below.
-  (Amended 2026-12-24, on the branch TESSERA: `serve` and `mcp` bind loopback alone, as ever. `run`
+  (Amended 2026-12-24: `serve` and `mcp` bind loopback alone, as ever. `run`
   may be granted other addresses, whose connections carry no plain byte: the last amendment.)
   (Amended 2026-10-17: the original text carried the token in the URL fragment, which the server
   never sees; moving it to the query lets the server gate the page as well.)
@@ -1476,7 +1476,7 @@ amendment above); the MCP session over stdio has no token. Unchanged: the loopba
 listener, the tokens' making and checking, `Host` and `Origin`, the bound of a body. The process
 model, the watchdog and the tests are ADR-035's implementation notes of slice WS-RJ2.
 
-## Amendment (ADR-T01 F row H4; slice tessera-hood-connect, branch TESSERA, 2026-12-01): outgoing connections, loopback only
+## Amendment (ADR-T01 F row H4; slice tessera-hood-connect, 2026-12-01): outgoing connections, loopback only
 
 The image makes **outgoing** TCP connections too, under the rule that binds its listeners: to
 `127.0.0.1` only. `netConnect` (`NetSocket class >> connectToPort:timeoutMillis:`) takes a port, 1
@@ -1492,7 +1492,7 @@ as processes on one machine and talk over loopback (ADR-T01, milestone TM3).
   resets, answers `nil`, and so does an attempt not made within the caller's time limit or,
   without one, the operating system's own; any other failure signals `NetError`. The messages
   name no address, as every `mt-net` message.
-- **A port must be granted** (the branch's decision T32, 2026-12-01; slice tessera-hood-grant,
+- **A port must be granted** (TESSERA's decision T32, 2026-12-01; slice tessera-hood-grant,
   which amends this amendment). Before any attempt the host admits a port only when one of the
   image's own open listeners is bound to it — whichever of its processes bound it, from the
   `netListen` until its close; one closed since no longer counts, since another program may bind
@@ -1511,7 +1511,7 @@ Unchanged: the loopback binding of every listener, the tokens, `Host` and `Origi
 request. The rest is ADR-T01's implementation notes of slices tessera-hood-connect and
 tessera-hood-grant.
 
-## Amendment (ADR-T01 F rows H7 and H8; slice tessera-carrier, branch TESSERA, 2026-12-24): secured connections and pending places, still loopback only
+## Amendment (ADR-T01 F rows H7 and H8; slice tessera-carrier, 2026-12-24): secured connections and pending places, still loopback only
 
 A connection of the image can carry TLS 1.3. Nothing else about where it may come from or go to
 changes: every listener and every outgoing connection stays on `127.0.0.1`, and no command, option or
@@ -1544,9 +1544,9 @@ primitive of this slice allows another address (T70's addresses are a slice of t
 
 The rest is ADR-T01's implementation notes of slice 7c.
 
-## Amendment (ADR-T01 F row H8; slice tessera-network, branch TESSERA, 2026-12-24): what may listen where
+## Amendment (ADR-T01 F row H8; slice tessera-network, 2026-12-24): what may listen where
 
-`manytalk run` can be told of addresses beyond loopback, one by one (the branch's decision T70). This
+`manytalk run` can be told of addresses beyond loopback, one by one (TESSERA's decision T70). This
 amends the two amendments above, "loopback only", for `run` alone.
 
 | | listens on | connects to |

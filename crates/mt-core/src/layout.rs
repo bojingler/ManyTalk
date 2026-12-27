@@ -135,11 +135,10 @@ use crate::Format;
 /// [`failure_description::ORIGIN`], two after [`exception_escape_schema::CAUSAL_LIMIT`], and two
 /// fields of the value class `CapturePlan`.
 ///
-/// 15 since main's changes to the Foundation were merged into the branch `TESSERA`: the stand-in of a
-/// remote object
+/// 15 since TESSERA was merged: the stand-in of a remote object
 /// (slice tessera-hood-standin; ADR-T01 B.1, D.1–D.4, F row H1; the decision T10; ADR-001's and
-/// ADR-005's notes "runtime layout version 15"; the branch's own versions 11 and 13 until then,
-/// the first a number that main gave the resized objects, the second not used by main): H0 bit 6
+/// ADR-005's notes "runtime layout version 15"; versions 11 and 13 of TESSERA's own before that,
+/// the first a number that is the resized objects' here, the second not used): H0 bit 6
 /// is `REMOTE` (`crate::Header0::REMOTE`) — an object of a `RemoteObject` subclass's class,
 /// identity branch, `Bytes` of the [`stand_in`] layout, tag 1 —, which a binary of layout 14 would
 /// read as a reserved bit set and send to as an ordinary object of that class, reading a byte body
@@ -368,7 +367,7 @@ pub mod well_known_classes {
     pub const LIVE_OFFER: usize = 78;
     /// `AnswerPlan` (ADR-041 F; §19.12.6): answers decided in advance ([`super::answer_plan`]).
     pub const ANSWER_PLAN: usize = 79;
-    /// `RemoteObject` (ADR-T01 B.1, the decision T10; positions 80–81 are the branch TESSERA's,
+    /// `RemoteObject` (ADR-T01 B.1, the decision T10; positions 80–81 came with
     /// layout version 15): the third root under `Object`, abstract — `basicNew` refuses it — and
     /// the class a stand-in's class must inherit from (`standInNew`).
     pub const REMOTE_OBJECT: usize = 80;
@@ -1955,7 +1954,7 @@ mod tests {
         assert_eq!(NAMES[OFFER_DESCRIPTION], "OfferDescription");
         assert_eq!(NAMES[LIVE_OFFER], "LiveOffer");
         assert_eq!(NAMES[ANSWER_PLAN], "AnswerPlan");
-        // Layout version 15 (branch TESSERA; ADR-T01 F row H1) appended the third root and the
+        // Layout version 15 (ADR-T01 F row H1) appended the third root and the
         // stand-ins' protocol.
         assert_eq!(REMOTE_OBJECT, ANSWER_PLAN + 1);
         assert_eq!(NAMES[REMOTE_OBJECT], "RemoteObject");

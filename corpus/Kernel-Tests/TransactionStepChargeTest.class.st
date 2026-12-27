@@ -1,5 +1,5 @@
 "A key, a pause and a charge on a step limit (ADR-019 B.12 as amended again for ADR-T01 H3, the
-decision T47; the branch TESSERA's slice tessera-hood-stepcharge): Transaction stepLimit: aCount
+decision T47; TESSERA's slice tessera-hood-stepcharge): Transaction stepLimit: aCount
 key: aKey during: aBlock opens a limit only the holder of aKey can pause or charge; uncounted:
 aBlock key: aKey runs aBlock without the limits carrying aKey counting its steps, and they count
 again from where they stood when it ends, by a return, a non-local return, an unwinding or a

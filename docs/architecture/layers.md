@@ -33,7 +33,7 @@ mt-values         descriptors, equality domains, completion, semantic =/hash,
                   == as representation identity, the numeric domain's total order
                   (integers, fractions, scaled decimals, floats; §1.8.4); comparisons
                   bounded in time, storage and native stack (part 2); the size of a value;
-                  on the branch TESSERA a Float's eight IEEE 754 bytes (ADR-T01 E.2, F row H9)
+                  for TESSERA a Float's eight IEEE 754 bytes (ADR-T01 E.2, F row H9)
 mt-heap           shared heap, worker handles + TLABs, chunks, moving GC, safepoint handshake,
                   IdTable, image I/O; the hashed method dictionaries (`method_dictionary`,
                   ADR-039); the parallel copy and its copy threads, the heap rule,
@@ -42,7 +42,7 @@ mt-heap           shared heap, worker handles + TLABs, chunks, moving GC, safepo
                   and the Symbols' hash (`symbols`, `hash`; ADR-022 J row 5, ADR-023, ADR-038)
 mt-core           Oop tagging, header layout, IDs, error categories; the stacks' type
 mt-syntax → mt-compiler → mt-bytecode      (compiler side; mt-bytecode is shared with the runtime)
-mt-trust          on the branch TESSERA the trust suite TS-1: composite and root signatures,
+mt-trust          for TESSERA the trust suite TS-1: composite and root signatures,
                   enrollment codes, keys by name in two directories, TLS's one configuration;
                   the one crate that links third-party ones (ADR-T01 F row H8, ADR-007)
 mt-net            external effects: sockets, files, clock, entropy
@@ -88,7 +88,7 @@ the one writer of code modification (parts [7](syntax-sources-image.md) and
 [10](web-tools-and-mcp.md)), and the web tools with their server
 ([part 10](web-tools-and-mcp.md)).
 
-**The command's grants on the branch TESSERA** (ADR-T01 F rows H4, H5, H8 and H12; the branch's
+**The command's grants** (ADR-T01 F rows H4, H5, H8 and H12; TESSERA's
 decisions T28, T32, T48, T69 and T70). `manytalk run` takes seven options for a node that serves
 until it is stopped. `--no-step-limit` runs the evaluation without the step budget
 (`Session::run_own_unbounded`) until it answers, fails, deadlocks or a signal's default action stops
@@ -177,7 +177,7 @@ layout and every change of one are `mt_heap::method_dictionary`'s
 4. A return pops its frame and jumps to its caller's continuation, which the worker finds in its
    own table by the send site the caller's record names.
 
-**A send to a stand-in** (branch TESSERA; ADR-T01 D.2, the decision T10; ADR-036's amendment of
+**A send to a stand-in** (ADR-T01 D.2, the decision T10; ADR-036's amendment of
 2026-12-03). `send_prelude` reads a receiver's H0 once, for its class index and its `REMOTE` bit. A
 stand-in's selector is looked up in `RemoteStandIn`'s own method dictionary, and a miss is sent to
 the stand-in's class as `remoteForward:arguments:to:` (`Interpreter::remote_forward`), in the
@@ -208,7 +208,7 @@ Code inside a transaction's attempt is compiled too (D.3; WS-J3b1 on arm64, WS-J
   the interpreter's store, undo entry included.
 - **Both architectures** use the same templates; x86-64's compares `rax` with the context's words
   where arm64 loads them into registers.
-- **Step limits and recorded reads** (branch TESSERA; ADR-019 B.12 and C.12 as amended for
+- **Step limits and recorded reads** (ADR-019 B.12 and C.12 as amended for
   ADR-T01 F rows H3 and H14). `run_for` reads the least live step limit of an attempt before each
   dispatch — one load and one compare without one — and hands the attempt's mode at most the
   steps left under it, keeping the rest of the quantum (`run_metered`); compiled code given that
@@ -381,8 +381,8 @@ it did.
 
 ### Foreign calls
 
-Windows' foreign calls live in one crate, `mt-platform`, behind five safe
-wrappers (seven on the branch TESSERA, with the continuous clock's and the many sockets' below), so
+Windows' foreign calls live in one crate, `mt-platform`, behind seven safe
+wrappers (the continuous clock's and the many sockets' below among them), so
 that `mt-net`, `mt-heap`, `mt-sched` and the CLI hold no Windows `unsafe` (ADR-007, D52):
 
 | Wrapper for | Windows call |
@@ -392,10 +392,10 @@ that `mt-net`, `mt-heap`, `mt-sched` and the CLI hold no Windows `unsafe` (ADR-0
 | a socket's readability | `WSAPoll` |
 | a reservation of address space | `VirtualAlloc`, `VirtualFree` |
 | a high-resolution timer | `HighResolutionTimer`, a waitable timer and an event (ADR-026 B.4) |
-| the continuous clock (branch TESSERA) | `QueryInterruptTime`, from an api set |
-| one wait for many sockets (branch TESSERA) | `WSAPoll` |
+| the continuous clock | `QueryInterruptTime`, from an api set |
+| one wait for many sockets | `WSAPoll` |
 
-**The continuous clock** (branch TESSERA; ADR-T01 F row H13, the branch's decisions T43 and T46;
+**The continuous clock** (ADR-T01 F row H13, TESSERA's decisions T43 and T46;
 ADR-007's amendment of 2026-12-03). `mt_platform::continuous_micros` answers microseconds since the
 machine's boot on a clock that keeps counting while it sleeps, a lease holder's timer, which
 `Instant` is not on macOS or Linux: `clock_gettime` with `CLOCK_MONOTONIC` on macOS, with
@@ -405,7 +405,7 @@ and where the call fails, it answers `None`, and the primitive fails, so no leas
 that is not there. `mt-net` reads it for `clockContinuousMicros`, never answering below a reading
 the process answered before, and so depends on `mt-platform` on every platform.
 
-**Files from an open directory** (branch TESSERA; ADR-T01 F row H5, the branch's decision T48;
+**Files from an open directory** (ADR-T01 F row H5, TESSERA's decision T48;
 ADR-007's amendment of 2026-12-24). `mt_platform::Dir` is an open directory whose entries are
 opened, made, renamed, removed and listed one name at a time and never through a link, which `std`
 offers by whole paths alone: `openat` with `O_NOFOLLOW`, `mkdirat`, `renameat`, `unlinkat` and
@@ -415,13 +415,13 @@ directory and `mt-trust`'s key directories, which also ask it whose the open dir
 may enter it (`Dir::standing`: owner and mode on Unix, by `geteuid` and `fstat`; not told on
 Windows) and for files their owner alone may read (`FileAccess::CreatePrivate`).
 
-**One wait for many sockets** (branch TESSERA; ADR-T01 F row H7; ADR-007's amendment of slice
+**One wait for many sockets** (ADR-T01 F row H7; ADR-007's amendment of slice
 tessera-carrier). `mt_platform::SocketSet` borrows connections and listeners, asks the system about
 all of them in one call — `poll` on the Unixes, `WSAPoll` on Windows — and tells which can be read
 from or written to. Nothing is registered with the system, so nothing has to be kept in step with
 `mt-net`'s handle table, and the cost grows with the table, which `mt-net` bounds.
 
-**The trust suite** (branch TESSERA; ADR-T01 F row H8, the branch's decisions T67 to T69; ADR-007).
+**The trust suite** (ADR-T01 F row H8, TESSERA's decisions T67 to T69; ADR-007).
 `mt-trust` holds every algorithm of TESSERA's suite TS-1 and every private key. `verify` is a pure
 function; `keys::KeyPairs` and `keys::Secrets` are the two directories, each locked for its process,
 whose keys are read for one operation and zeroized after it; `carrier::Initiator` and
@@ -481,7 +481,7 @@ atomics the macOS suites run (ADR-024 A.4, D.4).
 
 `mt-platform` serves macOS and Linux too (D94; ADR-032 D.8; WS-R1P.4): the
 machine's memory for the heap's ceiling, its cores by L3 slice for the copy threads' count-up,
-the copy threads' placement and the pages a heap gives back, and on the branch TESSERA the
+the copy threads' placement and the pages a heap gives back, and the
 continuous clock and the files of an open directory ([above](#foreign-calls)). Each foreign function
 sits behind a safe wrapper with its `std`-only fallback (ADR-007's note of 2026-11-12), but for the
 open directory's, whose failure is the operation's.

@@ -7,7 +7,7 @@ reads my compiled form for the bootstrap fixpoint (Recompiler, B.4): bytecodes, 
 temps and disassembly (my instructions alone, mt_bytecode::disassemble_code), each a fresh copy.
 cleanRefusal and isClean say whether a closure of mine can be taken apart into its captured values
 and rebuilt from them (BlockClosure >> cleanParts, CompiledMethod >> cleanBlockAt:copying:;
-branch TESSERA, ADR-T01 F row H10)."
+ADR-T01 F row H10)."
 Class {
 	#name : #CompiledBlock,
 	#superclass : #IdentityObject,

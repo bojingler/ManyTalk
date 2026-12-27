@@ -948,7 +948,7 @@ the interpreter's. J3 therefore makes the ownership test cheap first, a change t
 interpreter too, and then compiles the mode with the test inline (*the first part built by slice
 WS-J3a*, its notes below: an attempt's own cost on `Plain` counted down from +38 % to +2.5 %). How
 much of real programs' time runs inside attempts is not read (the ten tests and the two programs run
-outside them). A step limit inside an attempt (the TESSERA branch's `Transaction stepLimit:during:`,
+outside them). A step limit inside an attempt (TESSERA's `Transaction stepLimit:during:`,
 its H3) clamps the budget `run_for` gives the mode; J3 takes the attempt's budget as clamped, a
 budget of zero or less at entry included, and ends as B.3's quantum does, at the first poll past it,
 never past a poll: such a limit is exact under the interpreter and at most one straight-line run
@@ -959,7 +959,7 @@ late in compiled code (the integrator's answer to TESSERA, 2026-12-02).
 each mode with its own index; bit 31 of a frame's code field and of the running code's flush word
 the mode's (B.10 as amended), so that no stamp joins code of two modes. `run_for`'s attempts' arm
 calls `run_in_attempt`, `run_mode`'s shape — `(heap, process, &mut left) -> Step`, the unspent
-budget given back, 0 after an overshoot, never a wrapped value —, so that the TESSERA branch's
+budget given back, 0 after an overshoot, never a wrapped value —, so that TESSERA's
 clamp calls it where it called `run_mode::<InAttempt>`; it runs `run_jit::<InAttempt>` with the
 session's JIT on, outside Level 0 and where the templates compile the mode (arm64; x86-64 from
 WS-J3b2), else the attempt's own interpreter. `InAttempt` code compares the session's code epoch
@@ -3075,7 +3075,7 @@ is looked up again.
 `send_for_jit::<M>` are generic over the mode, `Mode::JIT` naming the compiled one (`None` for
 Level 0's modes). `run_for`'s attempts' arm calls `run_in_attempt` — out of line as
 `run_speculative` is (the review's note 9), `run_mode`'s shape `(heap, process, &mut u32) -> Step`
-with the unspent budget given back, so that the TESSERA branch's clamp (`run_metered`) calls it
+with the unspent budget given back, so that TESSERA's clamp (`run_metered`) calls it
 where it called `run_mode::<InAttempt>` (the integrator's Q5/Q6) —, which runs
 `run_jit::<InAttempt>` with the session's JIT on, outside Level 0 (D.4 (b): `Process.txn` is tested
 before `World::level0`) and where `mt_jit::COMPILES_IN_ATTEMPT` (arm64; x86-64's attempts take
@@ -3905,7 +3905,7 @@ safepoints unaffected), fixed in the slice:
     the constant; the lever should the hold read G.5 below 8×.
   - Compiled steps discounted against `run_jit`'s budget (the budget × 8 at an entry, the steps
     consumed ÷ 8 after): finer, interpreted steps keeping 1, but the budget then counts no steps,
-    and a caller that clamps it to a step limit — the TESSERA branch's `run_metered`, which gives
+    and a caller that clamps it to a step limit — TESSERA's `run_metered`, which gives
     `run_in_attempt` the steps under `Transaction stepLimit:during:`'s limit — would run eight
     times past it.
   - An invocation run inline for more than one quantum (G.4's fast path widened): ADR-018's

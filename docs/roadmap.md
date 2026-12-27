@@ -166,7 +166,7 @@ administrator's word.
 | Order | Item | Design record | Status | What decides it |
 |---|---|---|---|---|
 | 1 | The JIT's next slices: the cost per entry into compiled code and per callback | ADR-036 B.3 and its notes of WS-J6 and WS-J6b | J6 and J6b done; the three §34.4 checks bind with the JIT on since 0.9.0 (D206) and hold | the slice's readings |
-| 2 | Round L, the everyday library: L1a (objects, reflection, exceptions, numbers, printing, `assert`, `Random`, `ScaledDecimal`, `Point`), then L1c (`Bag`, `SortedCollection`, `Stack`, collections, strings, streams), L1b (`allInstances` within what the caller may see), L3 (date and time), L6 (encodings, Markdown); files and a network client after the TESSERA branch's merge | [library-audit.md](library-audit.md); an ADR for `allInstances`, one for files | L0, L1a (with `ScaledDecimal`) and L1c done; L1b next, an ADR first | the TESSERA branch's merge for files, the network and moving `SystemClock` |
+| 2 | Round L, the everyday library: L1a (objects, reflection, exceptions, numbers, printing, `assert`, `Random`, `ScaledDecimal`, `Point`), then L1c (`Bag`, `SortedCollection`, `Stack`, collections, strings, streams), L1b (`allInstances` within what the caller may see), L3 (date and time), L6 (encodings, Markdown); files and a network client after TESSERA's merge | [library-audit.md](library-audit.md); an ADR for `allInstances`, one for files | L0, L1a (with `ScaledDecimal`) and L1c done; L1b next, an ADR first | TESSERA's merge for files, the network and moving `SystemClock` |
 | 3 | Waiting workers beside the copy | ADR-032 B.3, B.4 | read on the x86-64 machines; nothing built | the administrator's word, any look bounded (D75) |
 | 4 | The tuning after the collector and the JIT, D38's 5× among it, an open target bound to no release (D208, D242; an iteration inside a transaction costs what it did at 0.7.0, D172) | the engine plan, section 4 | after J5 | readings after both (D82) |
 | 5 | Level 0 inside transactions | ADR-028 M rows 1d and 2 | after the JIT's first release | whether it pays, which depends on the floor |
@@ -217,10 +217,10 @@ administrator's word.
   - L1a and L1c are done, `ScaledDecimal` with them (D175, D176);
   - L1b, next: `allInstances` within what the caller may see (§28.4), an ADR first;
   - L3, `Date`, `Time`, `DateAndTime` and `Duration` as values, ISO 8601, fixed offsets, reading the
-    clock's primitives (`SystemClock` moves out of `Web-Server` only after the TESSERA branch's
+    clock's primitives (`SystemClock` moves out of `Web-Server` only after TESSERA's
     merge, which changes that package);
   - L6, the encodings in a library package, and Markdown;
-  - L4, files, and L5, a network client, after the TESSERA branch's merge, on its primitives.
+  - L4, files, and L5, a network client, after TESSERA's merge, on its primitives.
 - **Its rules:** the corpus's (ADR-009 P8 to P11, D9). Everything the round adds sees only what the
   caller may see. Each slice reports the image's growth and the check's added time.
 
@@ -326,8 +326,8 @@ Each is recorded in the documents for the stream that next works there:
   two modes, about 226 to 257 ms and 275 to 318 ms, in every build read, so a median of a few runs
   moves by 15 % by chance; no stop and no sleep is in the row. The cause is unknown; until then
   read the row's modes, not its median.
-- **No reserved bit is left in the object header once the TESSERA branch merges** (ADR-006's note of
-  slice WS-PF6): main took bit 7 (D205), that branch bit 6; a later barrier needs another place.
+- **No reserved bit is left in the object header** (ADR-006's note of slice WS-PF6): the resized
+  objects took bit 7 (D205), TESSERA's stand-ins bit 6; a later barrier needs another place.
 - **The size audit's slices** ([size-sensitivity-audit.md](size-sensitivity-audit.md), section
   9; the administrator, 2026-12-08: test runs are not to be trusted to find size edge cases, and
   applications will add many classes and methods), in D179's order after 0.8.1:

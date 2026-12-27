@@ -11,14 +11,14 @@ control of the image and of everything the VM process can do on the host.
 The baseline protections, as implemented in milestones M1 to M9:
 
 - **Loopback only.** The server binds `127.0.0.1` on the configured port (default 8765), and `mcp`
-  too: no switch, flag or parameter makes either bind another address (ADR-008). On the branch
-  TESSERA the image also connects out (`netConnect`, ADR-T01 F row H4), and only to a port it is
-  granted (the branch's decision T32): one its own open listeners are bound to, or one
+  too: no switch, flag or parameter makes either bind another address (ADR-008). For TESSERA
+  the image also connects out (`netConnect`, ADR-T01 F row H4), and only to a port it is
+  granted (TESSERA's decision T32): one its own open listeners are bound to, or one
   `manytalk run --connect <port>` names when the process starts. Every other port — another local
   service's — is refused before any attempt, and every command but `run` grants none. So code
   running in the image reaches no loopback service it was not pointed at (ADR-008's amendment of
   slice tessera-hood-connect, and its grant of slice tessera-hood-grant).
-- **Beyond loopback, address by address and never in the clear** (on the branch TESSERA; its decision
+- **Beyond loopback, address by address and never in the clear** (TESSERA's decision
   T70; ADR-008's amendment of slice tessera-network). `manytalk run --listen <address>:<port>` and
   `--connect <address>:<port>` grant a process one address of the machine to listen on, or one of
   another machine to connect to. Nothing else does, and no other command takes them.
@@ -104,11 +104,11 @@ The baseline protections, as implemented in milestones M1 to M9:
   `fileWrite` primitives, which the CLI refuses unless `manytalk serve --assets-dir <dir>` (reads)
   or `--sources-dir <dir>` (reads and writes) was given; under `--assets-dir` it reads files inside
   that directory only (paths are canonicalised and must stay under it), and only the nine asset
-  files of the page (ten request paths) are ever mapped to files. On the branch TESSERA also through
+  files of the page (ten request paths) are ever mapped to files. For TESSERA also through
   the data directory's seven primitives, which `manytalk run --data-dir <dir>` and `manytalk test`
   grant one directory each, and through the key directories' nine, which never answer what a file
   holds (both below).
-- **One data directory, on request** (on the branch TESSERA; ADR-T01 F row H5, slice
+- **One data directory, on request** (ADR-T01 F row H5, slice
   tessera-hood-data). `manytalk run --data-dir <dir>` grants the image one directory to read and
   write files in (`SystemData`: append, with a sync when asked, ranged reads of at most 16 MiB a
   call, sizes, listings, deletes of files, atomic replaces and truncates), for TESSERA's file store;
@@ -125,7 +125,7 @@ The baseline protections, as implemented in milestones M1 to M9:
   every process of the image, as `fileWrite`'s is: point `--data-dir` at a directory the node
   owns, never at one holding other files, which code in the image could then read, replace or
   delete.
-- **Private keys in files, by name, on request** (on the branch TESSERA; ADR-T01 F row H8, its
+- **Private keys in files, by name, on request** (ADR-T01 F row H8, TESSERA's
   decision T69, slice tessera-hood-trust). `manytalk run --keys-dir <dir>` grants the image a
   directory of private keys and `--secrets-dir <dir>` one of enrollment secrets; `manytalk test`
   grants every run scratch ones, removed at its end; `serve`, `mcp` and every other command grant
@@ -147,13 +147,13 @@ The baseline protections, as implemented in milestones M1 to M9:
     it can sign with a key by its name, make and destroy keys, though it cannot read or copy one. A
     key directory may not lie in the data directory or hold it, where the image could.
   - *Destroying a key* removes its file; what the device keeps of it is not overwritten.
-- **Third-party cryptography** (on the branch TESSERA; ADR-007's amendment of 2026-12-24). The
+- **Third-party cryptography** (ADR-007's amendment of 2026-12-24). The
   algorithms are those of RustCrypto and dalek and TLS is `rustls`, 59 crates at most per platform,
   with exact versions, listed in [THIRD-PARTY-NOTICES.txt](THIRD-PARTY-NOTICES.txt). The
   post-quantum ones (`ml-kem`, `ml-dsa`, `slh-dsa`) were never independently audited, by their own
   statement; machine signatures and the key exchange pair each with a classical algorithm, and both
   must hold. A fix of a crate reaches you as a release of ManyTalk.
-- **Secured connections, when the image asks for them** (on the branch TESSERA; ADR-T01 F row H8,
+- **Secured connections, when the image asks for them** (ADR-T01 F row H8,
   slice tessera-carrier; ADR-008's amendment). Code in the image can carry a connection of its own
   over TLS 1.3 (`NetSocket >> secureAs:`), one version, one key exchange (X25519MLKEM768), one cipher
   suite; beyond loopback it must. Neither `serve` nor `mcp` does.
@@ -166,7 +166,7 @@ The baseline protections, as implemented in milestones M1 to M9:
     one. There is no resumption, no ticket and no early data.
   - *An end is told from a cut.* A connection that ends without its peer's closing word fails the
     read, once what came before is read; the peer's own end answers an empty one.
-- **A bound on connections that have not opened yet** (on the branch TESSERA; ADR-T01 F row H7, slice
+- **A bound on connections that have not opened yet** (ADR-T01 F row H7, slice
   tessera-carrier). An image can hold its listeners to a rule (`NetListener >>
   pendingPlaces:deadlineMillis:`): so many connections pending at a time, each closed by the process
   at its deadline unless the image said that it opened. Who only connects, stops in the middle of a
@@ -670,7 +670,7 @@ The baseline protections, as implemented in milestones M1 to M9:
   `never` where the heap holds more than `never` from the start would, take more copy threads than
   the bound, or read anything new. By the administrator's decision D120 they stay open to the
   image's code, documented here, the run-time count bounded; no capability guards them.
-- **No TLS** in the baseline: the traffic never leaves the machine. What the branch TESSERA adds
+- **No TLS** in the baseline: the traffic never leaves the machine. What TESSERA adds
   is for connections the image secures itself (above), not for the server's.
 
 Known limits (ADR-008 implementation notes): an authenticated user can spawn as many tasks as the

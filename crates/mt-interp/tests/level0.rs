@@ -1629,7 +1629,7 @@ fn the_contract_states_every_rows_third_column() {
     );
     // 70 since WS-L1.1; slice WS-K76's `globalBoundClasses` (built), `linkedClassesByName` and
     // `linkedClassNamed` (shared); without `identityEqual` and `identityHash`, operations of the
-    // runtime (§1.7.4); `numberAsFloat` (shared); on the branch TESSERA, slice tessera-hood-tx-float's
+    // runtime (§1.7.4); `numberAsFloat` (shared); slice tessera-hood-tx-float's
     // `floatIeeeBytes` and `floatFromIeeeBytes` (ADR-T01 F row H9) and slice
     // tessera-hood-sha384's `sha384Digest` (F row H6) are shared, and of slice
     // tessera-hood-bytes' (F row H11) `byteArrayCopyFrom` is shared and `byteBufferReplaceFrom`

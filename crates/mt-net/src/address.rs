@@ -1,5 +1,5 @@
-//! Addresses beyond loopback (ADR-008's amendment of slice tessera-network, on the branch TESSERA;
-//! its decision T70): how one is written, and which of them a host grants its image.
+//! Addresses beyond loopback (ADR-008's amendment of slice tessera-network;
+//! TESSERA's decision T70): how one is written, and which of them a host grants its image.
 //!
 //! **Written.** An address is a literal IPv4 or IPv6 address, an address with a port that and the
 //! port behind a colon, the IPv6 address in brackets: `192.0.2.7:7411`, `[2001:db8::7]:7411`. No

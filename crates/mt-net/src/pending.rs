@@ -1,5 +1,5 @@
-//! The places of connections that have not opened yet (ADR-T01 F row H7, slice tessera-carrier, on
-//! the branch TESSERA; TESSERA §6.5.4, "Opening limits").
+//! The places of connections that have not opened yet (ADR-T01 F row H7, slice tessera-carrier;
+//! TESSERA §6.5.4, "Opening limits").
 //!
 //! An image that opens its connections with a handshake and proofs of its own holds, until a
 //! connection has proved itself, whatever anyone who can reach the port sends it. So it holds a

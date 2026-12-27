@@ -1,4 +1,4 @@
-"I am the map of a level1 copy (ADR-T01 D.11, the decision T54; branch TESSERA): RemoteObject >>
+"I am the map of a level1 copy (ADR-T01 D.11, the decision T54): RemoteObject >>
 level1Copy walks a resident's graph with me as deepCopy walks with RemoteDeepCopies (D180), and
 RemoteStandIn >> level1Copy hands me to its class's route. I hold myself under myself as #level1,
 the mark RemoteStandIn >> deepCopyIn: reads to keep a stand-in as itself, with no route asked, and

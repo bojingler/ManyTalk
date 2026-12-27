@@ -21,7 +21,7 @@ Two 64-bit header words precede every heap object.
 
 | Word, bits | Field | Notes |
 |---|---|---|
-| H0 0–2, 6, 7 | GC mark, FORWARDED, PINNED, REMOTE, RESIZED | the forwarding pointer overlays H0 during a copy; a sliding compaction forwards from side tables (ADR-034 A.3); RESIZED (bit 7, since slice WS-PF6 and D205, the amendment below) marks an object `basicResize:` shrank; REMOTE (bit 6, branch TESSERA, the amendment of slice tessera-hood-standin below) marks a remote object's stand-in; no bit is left reserved for ADR-006's barriers |
+| H0 0–2, 6, 7 | GC mark, FORWARDED, PINNED, REMOTE, RESIZED | the forwarding pointer overlays H0 during a copy; a sliding compaction forwards from side tables (ADR-034 A.3); RESIZED (bit 7, since slice WS-PF6 and D205, the amendment below) marks an object `basicResize:` shrank; REMOTE (bit 6, the amendment of slice tessera-hood-standin below) marks a remote object's stand-in; no bit is left reserved for ADR-006's barriers |
 | H0 3 | BRANCH | 0 identity, 1 value |
 | H0 4 | COMPLETED | construction storage vs completed value (§1.3) |
 | H0 5 | HAS_ID | an object ID exists in the side table |
@@ -463,7 +463,7 @@ set there is HAS_ID (`objectId`), with its `IdTable` entry, carried over by ever
 unchanged since the key never moves (G.3). The identity hash, fixed at allocation, and the lazy ID
 are as before; the runtime layout version stays 10 and the image format 1.
 
-## Amendment (ADR-T01 H1: H0 bit 6 is `REMOTE`, the stand-in, branch TESSERA, slice tessera-hood-standin, 2026-11-24)
+## Amendment (ADR-T01 H1: H0 bit 6 is `REMOTE`, the stand-in, slice tessera-hood-standin, 2026-11-24)
 
 ADR-T01 (TESSERA on ManyTalk, remote objects; Accepted by the administrator on 2026-11-24, its
 decision T10: "Root + stand-in bit") takes the first of ADR-006 hook 2's two reserved bits:
@@ -555,7 +555,7 @@ then pays no lock or hash at all, where weak entries could only filter it approx
 - **The bit.** H0 bit 7 is RESIZED (`Header0::RESIZED`): `basicResize:` shrank the object below its
   physical element count, which SIZE (or the length word) keeps. On main bit 6 stayed reserved for
   the transaction and Level 0 barriers (ADR-006 hook 2); with the TESSERA branch it is `REMOTE`. The slice was built and measured with the two the other way round; the integrator
-  exchanged them at the merge (2026-12-22), since the TESSERA branch's stand-ins have carried bit 6
+  exchanged them at the merge (2026-12-22), since TESSERA's stand-ins have carried bit 6
   (`REMOTE`) since November and are read by its compiled code.
 - **The length in the tail.** The logical length is written into the dropped tail, which is at least
   one element: an oop object's last physical slot as a SmallInteger (the collector reads an

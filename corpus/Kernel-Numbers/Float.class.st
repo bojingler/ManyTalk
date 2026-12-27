@@ -15,7 +15,7 @@ class-side constants computed from them.
 ieeeBytes answers my eight IEEE 754 binary64 bytes, most significant first, as a ByteArray, and
 Float fromIeeeBytes: builds the Float of eight such bytes: the bytes of any NaN build the one
 canonical NaN, whose bytes are 7FF8000000000000, and 0.0 and -0.0 keep their own. They are the
-float data type of TESSERA's encoding, CBOR's binary64 item (ADR-T01 E.2, F row H9; the branch's
+float data type of TESSERA's encoding, CBOR's binary64 item (ADR-T01 E.2, F row H9; TESSERA's
 decision T12)."
 Class {
 	#name : #Float,

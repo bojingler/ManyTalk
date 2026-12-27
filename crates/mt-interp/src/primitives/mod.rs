@@ -19,8 +19,8 @@
 //! each the `InAttempt` instantiation of a function generic over `transactions::Mode` (C.5); since
 //! WS-T1.2 the facilities' `sharedAt` and `sharedAtPut` (TL2); since WS-T1.3 the observations
 //! `processName`, `processPriority` and `processIsTerminated`, which refuse another process
-//! (H.1), and `mt-tx`'s `afterCommit`, which registers inside an attempt (H.4); on the branch
-//! TESSERA the bulk replace of a `ByteBuffer`'s bytes, `byteBufferReplaceFrom` (ADR-T01 F row H11),
+//! (H.1), and `mt-tx`'s `afterCommit`, which registers inside an attempt (H.4); for TESSERA
+//! the bulk replace of a `ByteBuffer`'s bytes, `byteBufferReplaceFrom` (ADR-T01 F row H11),
 //! a store as the builder's appends are.
 //!
 //! **The effect gate** (H.1; slice WS-T1.3): `Interpreter::send_in::<InAttempt>` refuses a
@@ -370,7 +370,7 @@ impl L0Class {
     /// tessera-hood-tx-float gave it to two more, `floatIeeeBytes` and `floatFromIeeeBytes`,
     /// slice tessera-hood-sha384 to `sha384Digest`, slice tessera-hood-bytes to
     /// `byteBufferReplaceFrom` and `byteArrayCopyFrom` and slice tessera-hood-trust to
-    /// `trustVerify` (79 on the branch).
+    /// `trustVerify`.
     pub fn of_entry(entry: &PrimitiveEntry) -> L0Class {
         if entry.name == "objectId" || entry.fun_speculative.is_none() {
             L0Class::Guard
@@ -786,7 +786,7 @@ pub static PRIMITIVES: &[PrimitiveEntry] = &[
     // lazy numeric object ID of §2.1 (D.3; ADR-001's side table), built by WS-A11.1.
     // ADR-021 D.3 (slice WS-A11.1): the lazy ID observed, reserved on first observation (§2.5).
     entry("objectId", E::ImmutableRead, system::object_id),
-    // ADR-T01 D.1–D.3 (the decision T10; slice tessera-hood-standin, branch TESSERA): the
+    // ADR-T01 D.1–D.3 (the decision T10; slice tessera-hood-standin): the
     // stand-in of a remote object, made by its one maker and read by the stand-ins' protocol.
     // No third column: inside a speculative attempt each is a guard (ADR-022 C.4).
     entry("standInNew", E::ManagedReadWrite, remote::stand_in_new).safe(),
@@ -918,13 +918,13 @@ pub static PRIMITIVES: &[PrimitiveEntry] = &[
     )
     .speculative(text::byte_buffer_as_byte_array)
     .safe(),
-    // ADR-T01 F row H6 (slice tessera-hood-sha384, branch TESSERA): SHA-384 of a completed
+    // ADR-T01 F row H6 (slice tessera-hood-sha384): SHA-384 of a completed
     // ByteArray, TESSERA's digest `H`; pure and storage-free (a completed ByteArray's bytes are
     // immutable), so admitted in a speculative attempt as it is.
     entry("sha384Digest", E::Pure, sha384::sha384_digest)
         .speculative(sha384::sha384_digest)
         .safe(),
-    // ADR-T01 F row H11 (slice tessera-hood-bytes, branch TESSERA): the bulk byte copies. The
+    // ADR-T01 F row H11 (slice tessera-hood-bytes): the bulk byte copies. The
     // replace stores through the mode as the reflective and builder stores do (ADR-019 C.5):
     // inside an attempt each 64-bit unit older than it is undo-logged once, before the first
     // store; inside a speculative attempt it writes the attempt's own buffers alone, through the
@@ -1130,8 +1130,8 @@ pub static PRIMITIVES: &[PrimitiveEntry] = &[
         E::ImmutableRead,
         blocks::safe_callable_capture_names,
     ),
-    // ADR-T01 F row H10 (the branch's decision T18; slice tessera-hood-blocks, branch
-    // TESSERA): a clean block described as its home method, its index and its captured values,
+    // ADR-T01 F row H10 (TESSERA's decision T18; slice tessera-hood-blocks):
+    // a clean block described as its home method, its index and its captured values,
     // and rebuilt from them. No third column: inside a speculative attempt each is a guard
     // (ADR-022 C.4).
     entry(
@@ -1445,14 +1445,14 @@ pub static PRIMITIVES: &[PrimitiveEntry] = &[
         system::method_cache_stats,
     ),
     // Web-* host primitives (corpus/Web-Server/PRIMITIVES.md), served by `Host::net_operation`.
-    // ADR-T01 F row H13 (slice tessera-hood-clock, branch TESSERA; T43, T46): microseconds since
+    // ADR-T01 F row H13 (slice tessera-hood-clock; T43, T46): microseconds since
     // the machine's boot on a clock that counts through sleep; an external effect, as the
     // monotonic clock's row is.
     entry("clockContinuousMicros", E::External, system::host_operation).safe(),
     entry("clockMonotonicMillis", E::External, system::host_operation).safe(),
     entry("clockSleepMillis", E::Suspension, system::clock_sleep).safe(),
     entry("clockWallMillis", E::External, system::host_operation).safe(),
-    // ADR-T01 F row H5 (slice tessera-hood-data, branch TESSERA): the data directory `manytalk run
+    // ADR-T01 F row H5 (slice tessera-hood-data): the data directory `manytalk run
     // --data-dir` grants (a scratch one under `manytalk test`), each submitted to the blocking pool
     // as `fileRead` is; external effects, forbidden in a transaction.
     entry("dataAppend", E::External, system::host_service),
@@ -1462,7 +1462,7 @@ pub static PRIMITIVES: &[PrimitiveEntry] = &[
     entry("dataReplace", E::External, system::host_service),
     entry("dataSize", E::External, system::host_service),
     entry("dataTruncate", E::External, system::host_service),
-    // ADR-T01 F row H8 (slice tessera-hood-trust, branch TESSERA): TESSERA's trust suite. The nine
+    // ADR-T01 F row H8 (slice tessera-hood-trust): TESSERA's trust suite. The nine
     // on a key or a secret by name, each submitted to the blocking pool as `fileRead` is: external
     // effects, forbidden in a transaction; and the check of a signature, pure over completed
     // ByteArrays, admitted in a speculative attempt as it is, as `sha384Digest` is.
@@ -1485,14 +1485,14 @@ pub static PRIMITIVES: &[PrimitiveEntry] = &[
     entry("fileWrite", E::External, system::host_service),
     entry("netAccept", E::Suspension, system::host_service),
     entry("netClose", E::External, system::host_operation),
-    // ADR-T01 F row H4 (slice tessera-hood-connect, branch TESSERA): an outgoing connection to a
+    // ADR-T01 F row H4 (slice tessera-hood-connect): an outgoing connection to a
     // loopback port, submitted as `netAccept` is; an external effect, forbidden in a transaction.
     entry("netConnect", E::External, system::host_service),
     // Its row's amendment (slice tessera-network): the same, begun and answered at once.
     entry("netConnectBegin", E::External, system::host_service),
     entry("netListen", E::External, system::host_operation),
     entry("netLocalPort", E::External, system::host_operation),
-    // ADR-T01 F rows H7 and H8 (slice tessera-carrier, branch TESSERA): a connection's secure
+    // ADR-T01 F rows H7 and H8 (slice tessera-carrier): a connection's secure
     // carrier, one wait for many connections and listeners, and a listener's pending places; each
     // submitted as `netConnect` is, external effects, forbidden in a transaction.
     entry("netCarrier", E::External, system::host_service),
@@ -2451,8 +2451,8 @@ mod tests {
             assert_eq!(L0Class::of_entry(entry), expected, "{}", entry.name);
         }
         // 70 since WS-L1.1; slice WS-K76's three reads of the globals and the class list; without
-        // `identityEqual` and `identityHash`, which the runtime answers itself (§1.7.4); and
-        // `numberAsFloat`; on the branch TESSERA, H9's two, H6's one, H11's two and H8's one.
+        // `identityEqual` and `identityHash`, which the runtime answers itself (§1.7.4);
+        // `numberAsFloat`; and of TESSERA's (ADR-T01 F) H9's two, H6's one, H11's two and H8's one.
         assert_eq!(with_column, 78, "the third column of the kernel table");
         let object_id = PRIMITIVES
             .iter()
@@ -2710,7 +2710,7 @@ mod tests {
         // (§18.3, ADR-040 G); `numberAsFloat`, the nearest Float of a Fraction or a ScaledDecimal;
         // `behaviorFieldConstraintsOf`, the constraints of a value class's fields (§1.9.2);
         // without `identityEqual` and `identityHash`, operations of the runtime (§1.7.4).
-        // On the branch TESSERA: slice tessera-hood-tx-float's two of a Float's IEEE bytes
+        // And TESSERA's: slice tessera-hood-tx-float's two of a Float's IEEE bytes
         // (ADR-T01 F row H9), `floatIeeeBytes` and `floatFromIeeeBytes`; slice
         // tessera-hood-standin's three of the stand-in (ADR-T01 D.1-D.3), `standInNew`,
         // `standInOid` and `standInTimeline`; slice tessera-hood-blocks' three of a clean block
@@ -2872,8 +2872,8 @@ mod tests {
         // second function, their `InAttempt` instantiation, which the attempt's send calls; H.1
         // and L.1 (slice WS-T1.3): so do the observations of another process and `outer`; C.5,
         // C.11 (slice WS-T1.4): the reflective reads, the completion of construction storage,
-        // the signal's store of its context and `Smalltalk at:`'s read of a binding; on the
-        // branch TESSERA (ADR-T01 F row H11, slice tessera-hood-bytes) the bulk replace of a
+        // the signal's store of its context and `Smalltalk at:`'s read of a binding; for TESSERA
+        // (ADR-T01 F row H11, slice tessera-hood-bytes) the bulk replace of a
         // ByteBuffer's bytes.
         let exceptions: Vec<(&str, TxClass)> = PRIMITIVES
             .iter()
@@ -2932,7 +2932,7 @@ mod tests {
     /// external effect fails here until somebody has decided which of the two it does.
     #[test]
     fn every_primitive_that_asks_the_host_parks_or_lets_the_worker_count_as_away() {
-        // The branch TESSERA's data directory, keys and connections park as `fileRead` does
+        // TESSERA's data directory, keys and connections park as `fileRead` does
         // (ADR-T01 F rows H4, H5, H7 and H8).
         let parks = [
             "dataAppend",

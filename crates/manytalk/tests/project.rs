@@ -12,7 +12,7 @@
 //! selectors announce in the running image (ADR-035 K.9, slice WS-MV1), the binary Cargo built
 //! finding the checkout's corpus with no `--kernel` (B.2's note, slice WS-CC3), `run --project`
 //! processes started together with build directories of their own and without the step limit
-//! (ADR-T01 F row H12, the branch's decision T28), the usage rules of `--project`, `--kernel`
+//! (ADR-T01 F row H12, TESSERA's decision T28), the usage rules of `--project`, `--kernel`
 //! and `--build-dir`, and generated applications at size: 4 000 classes built and the boot's
 //! steps a class bounded (the size audit's F22 and F23, slice WS-K94). The
 //! browser's write-back under `serve --project` is `serve.rs`'s. Standard library only (ADR-007).
@@ -480,7 +480,7 @@ fn the_load_step_announces_nothing_and_the_primitives_own_selectors_do() {
 }
 
 /// `run --project … --build-dir <dir>` processes started at once on one project, each with its own
-/// directory (ADR-T01 F row H12, the branch's decision T28).
+/// directory (ADR-T01 F row H12, TESSERA's decision T28).
 fn start_in_build_dir(project: &Path, kernel: &Path, dir: &Path, more: &[&str]) -> Child {
     manytalk()
         .args([
@@ -509,7 +509,7 @@ fn entries(dir: &Path) -> Vec<String> {
     names
 }
 
-/// ADR-T01 F row H12 (the branch's decision T28): two `run --project … --build-dir` processes
+/// ADR-T01 F row H12 (TESSERA's decision T28): two `run --project … --build-dir` processes
 /// started at once on one project each build the project's image into their own directory — one
 /// made by the build, one that exists — and answer from it; nothing lands in the project's
 /// `build/`, and each directory holds its image alone, the atomic write's temporary file renamed.

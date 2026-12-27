@@ -1,5 +1,5 @@
 //! What a connection can be made to carry its bytes through (ADR-T01 F row H8, slice
-//! tessera-carrier, on the branch TESSERA; TESSERA §6.5.4): the interface between the pool, which
+//! tessera-carrier; TESSERA §6.5.4): the interface between the pool, which
 //! has the sockets, and a secure carrier, which has the keys.
 //!
 //! A [`Carrier`] is one end of one connection without the connection. It does no input or output of

@@ -71,17 +71,17 @@
 //!   the SID `whoami /user` prints; a file system without ACLs (FAT, exFAT) answered
 //!   [`Access::Unprotected`].
 //! - [`continuous_micros`]: microseconds since the machine's boot on a monotonic clock that keeps
-//!   counting while the machine sleeps, the timer of a lease holder (on the branch TESSERA:
-//!   ADR-T01 F row H13, its decisions T43 and T46) — `clock_gettime` with `CLOCK_MONOTONIC` on
+//!   counting while the machine sleeps, the timer of a lease holder
+//!   (ADR-T01 F row H13, TESSERA's decisions T43 and T46) — `clock_gettime` with `CLOCK_MONOTONIC` on
 //!   macOS, with `CLOCK_BOOTTIME` on 64-bit Linux, `QueryInterruptTime` on Windows; `None`
 //!   elsewhere and where the call fails, the primitive then failing.
 //! - [`Dir`]: an open directory, whose entries are opened, made, renamed, removed and listed one
-//!   name at a time and never through a link — the data directory's files (on the branch TESSERA:
-//!   ADR-T01 F row H5, its decision T48) — `openat`, `mkdirat`, `renameat`, `unlinkat`,
+//!   name at a time and never through a link — the data directory's files
+//!   (ADR-T01 F row H5, TESSERA's decision T48) — `openat`, `mkdirat`, `renameat`, `unlinkat`,
 //!   `fdopendir`, `readdir` and `closedir` on macOS and 64-bit Linux; on Windows no foreign
 //!   function: directories held open so that none is renamed.
 //! - [`SocketSet`]: one wait for the first of many sockets, up to a thousand and more on one thread
-//!   (on the branch TESSERA: ADR-T01 F row H7, slice tessera-carrier) — `poll` on macOS, Linux and
+//!   (ADR-T01 F row H7, slice tessera-carrier) — `poll` on macOS, Linux and
 //!   the other Unixes, `WSAPoll` on Windows.
 //!
 //! On Windows (ADR-024 B; D52):
@@ -180,17 +180,17 @@ pub use signals::{
 };
 pub use topology::{Core, Placement, Processor, Slice, Topology, current_processor, topology};
 
-// On the branch TESSERA (ADR-T01 F row H13; T43, T46): a clock that counts through sleep, in a
+// For TESSERA (ADR-T01 F row H13; T43, T46): a clock that counts through sleep, in a
 // module of its own.
 mod clock;
 pub use clock::continuous_micros;
 
-// On the branch TESSERA (ADR-T01 F row H5; T48): files reached from an open directory, never
+// For TESSERA (ADR-T01 F row H5; T48): files reached from an open directory, never
 // through a link, in a module of its own.
 mod dir;
 pub use dir::{Dir, DirError, EntryKind, FileAccess, Standing};
 
-// On the branch TESSERA (ADR-T01 F row H7; slice tessera-carrier): one wait for many sockets.
+// For TESSERA (ADR-T01 F row H7; slice tessera-carrier): one wait for many sockets.
 mod sockets;
 pub use sockets::SocketSet;
 

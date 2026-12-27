@@ -1,5 +1,5 @@
 "I am the map of copies of one deep copy and its walk, as DeepCopies is (Object >> deepCopy, D180;
-slice WS-K75), extended on the branch TESSERA for the stand-ins of remote objects (ADR-T01 D.11, the
+slice WS-K75), extended for the stand-ins of remote objects (ADR-T01 D.11, the
 decisions T53 to T57): a deep copy that meets one walks with me (LocalDeepCopies, with which each
 begins), a level1 copy with my subclass RemoteLevel1Copies.
 

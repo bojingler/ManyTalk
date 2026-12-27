@@ -39,7 +39,7 @@ is an actor, and every connection is a task of its own
 - **No privilege.** Editing adds none: whoever holds the session token can evaluate code, which
   already grants everything (ADR-021 D.8; `SECURITY.md`).
 
-**Host services beside the server** (branch TESSERA; ADR-T01 F rows H4, H5, H7, H8 and H13;
+**Host services beside the server** (ADR-T01 F rows H4, H5, H7, H8 and H13;
 ADR-008's amendments). `corpus/Web-Server` also wraps five services for TESSERA's nodes, each an
 external effect refused inside a transaction, but for the check of a signature:
 

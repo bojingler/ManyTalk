@@ -5,7 +5,7 @@ on every platform.
 
 The ``manytalk`` executable carries the Rust standard library, the crates the standard library is
 built from and core's Unicode data, and since TESSERA's slice 7a (ADR-007's amendment of 2026-12-24;
-its decisions T67 and T68) the crates.io crates of ``crates/mt-trust``, the trust suite. All of them
+TESSERA's decisions T67 and T68) the crates.io crates of ``crates/mt-trust``, the trust suite. All of them
 ask for their notices to travel with copies. (``Cargo.lock`` names more: those of
 ``mt-conformance``'s tests and benches, which are never packaged.) This tool writes that notice,
 ``THIRD-PARTY-NOTICES.txt``, which ``scripts/package.sh`` stages beside ``LICENSE``:

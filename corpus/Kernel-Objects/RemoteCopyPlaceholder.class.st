@@ -1,5 +1,5 @@
 "I stand for a stand-in of a remote object in a collection a deep copy rebuilds, until the walk is
-complete (RemoteDeepCopies, branch TESSERA; ADR-T01 D.11): a member of a Set, IdentitySet,
+complete (RemoteDeepCopies; ADR-T01 D.11): a member of a Set, IdentitySet,
 WeakIdentitySet or Bag, or a key of a dictionary. I am equal to nothing but myself and hash as
 myself (Object >> =, Object >> hash for an identity object), so that the rebuild sends the stand-in
 neither hash nor =, which it would forward to its home; afterWalk puts the stand-in's copy in my

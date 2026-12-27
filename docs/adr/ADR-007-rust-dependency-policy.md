@@ -11,8 +11,8 @@ function added (the note of 2026-11-24) —, and `mmap` and `munmap` by D130 (AD
 2026-11-21); and its amendment for ADR-036 by D164 (1) and (5) — a fourth crate that may hold
 `unsafe`, `mt-jit`, `mt-core`'s stack type and `mt-platform`'s executable memory on macOS — built by
 slice WS-J1a (the note of 2026-12-02), and on Windows by slice WS-J2a (the note of 2026-12-04);
-and, on the branch TESSERA, its amendment for the first third-party crates of the shipped program,
-those of the tooling crate `mt-trust`, by the branch's decisions T67 and T68 (2026-12-24)
+and, its amendment for the first third-party crates of the shipped program,
+those of the tooling crate `mt-trust`, by TESSERA's decisions T67 and T68 (2026-12-24)
 Date: 2026-10-17
 
 ## Context
@@ -506,7 +506,7 @@ taken from `mt_platform::Mapping`, the semispaces' own since the administrator's
 (slice WS-K30), and Rust code in `mt-heap`: no crate and no foreign function is added. Windows'
 arm (slice WS-FC2) will take the reservation the semispaces take there (ADR-024 B.6).
 
-## Amendment (the branch TESSERA's decisions T67 and T68; slice tessera-hood-trust, 2026-12-24): the trust suite's crates
+## Amendment (TESSERA's decisions T67 and T68; slice tessera-hood-trust, 2026-12-24): the trust suite's crates
 
 TESSERA's security layer (its §6.5, suite `TS-1`; ADR-T01 F row H8) needs post-quantum and classical
 signatures, a hybrid key exchange, authenticated encryption and TLS 1.3. Writing these ourselves would

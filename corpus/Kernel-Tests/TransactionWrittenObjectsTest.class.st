@@ -1,4 +1,4 @@
-"Transaction writtenObjects (ADR-T01 F row H2, C.1, C.5; the branch's decision T11; slice
+"Transaction writtenObjects (ADR-T01 F row H2, C.1, C.5; TESSERA's decision T11; slice
 tessera-hood-tx-float): inside a transaction, a fresh Array of the distinct objects the running
 attempt has written, read from what it keeps for its rollback — the owned objects of its undo log
 in the order of their first write, then the shared objects of its redo buffer —, each once

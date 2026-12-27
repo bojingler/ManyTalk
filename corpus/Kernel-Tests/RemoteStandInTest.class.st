@@ -1,5 +1,5 @@
 "The stand-in of a remote object (ADR-T01 B.1, D.1-D.4, F row H1; the decision T10; slice
-tessera-hood-standin on the branch TESSERA): an object of the remote object's own class marked by
+tessera-hood-standin): an object of the remote object's own class marked by
 the header bit H0.6, which the virtual machine dispatches into RemoteStandIn's own protocol and
 otherwise forwards to its class's remoteForward:arguments:to:, without a Message and without
 doesNotUnderstand:. The fixture RemoteStandInFixture answers every forward with the read-only

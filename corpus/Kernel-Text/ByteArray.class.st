@@ -73,9 +73,9 @@ ByteArray >> , aSequence [
 	"A ByteArray of my bytes followed by aSequence's. Two ByteArrays are joined into a ByteBuffer
 	of the joint size, byte by byte through the indexed-slot primitives, and an empty side answers
 	the other (slice WS-K68 in WS-L1c: 16 interpreter steps a byte, where ValueSequence's , took
-	118; no primitive copies bytes between two byte objects on main yet, so a constant
-	cost waits for the ByteBuffer copy primitives on the TESSERA branch). Any other sequence of
-	bytes joins as ValueSequence joins it."
+	118; ByteBuffer's replaceFrom:to:with:startingAt:, one primitive since TESSERA's slice
+	tessera-hood-bytes, would make the cost constant). Any other sequence of bytes joins as
+	ValueSequence joins it."
 	| size buffer |
 	aSequence class == ByteArray ifFalse: [ ^ super , aSequence ].
 	aSequence isEmpty ifTrue: [ ^ self ].

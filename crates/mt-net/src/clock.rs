@@ -2,8 +2,8 @@
 //!
 //! Observing a clock is an external input (§30.1 external effect; §32 replay records it), so
 //! the primitives `clockMonotonicMillis` and `clockWallMillis` are tagged as external effects
-//! in [`PRIMITIVES`](crate::PRIMITIVES), and so is `clockContinuousMicros` (on the branch
-//! TESSERA: ADR-T01 F row H13, its decisions T43 and T46). The functions here are the direct
+//! in [`PRIMITIVES`](crate::PRIMITIVES), and so is `clockContinuousMicros`
+//! (ADR-T01 F row H13, TESSERA's decisions T43 and T46). The functions here are the direct
 //! implementations; the pool wraps them for uniform delivery through the completion queue.
 //!
 //! The monotonic clock is `Instant`, which stops while the machine sleeps on macOS

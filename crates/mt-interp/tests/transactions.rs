@@ -2203,7 +2203,7 @@ fn a_family_join_hold_ended_by_the_owners_cancellation_leaves_the_hold_list() {
 
 #[test]
 fn written_objects_answers_the_logs_targets_each_once_and_no_runtime_storage() {
-    // ADR-T01 F row H2 (the branch's decision T11; slice tessera-hood-tx-float): inside an
+    // ADR-T01 F row H2 (TESSERA's decision T11; slice tessera-hood-tx-float): inside an
     // attempt `Transaction writtenObjects` answers the undo log's targets in the order of their
     // first write, then the redo buffer's — two owned Arrays, one written twice, then a shared
     // region's object written twice —, and leaves out the SharedStorage cell's storage object

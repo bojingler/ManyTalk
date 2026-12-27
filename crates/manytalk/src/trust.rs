@@ -1,5 +1,5 @@
 //! The trust suite's keys under the command's grant (TESSERA §6.5.3 "Keys are not home state";
-//! ADR-T01 F row H8, slice tessera-hood-trust, on the branch TESSERA; its decision T69).
+//! ADR-T01 F row H8, slice tessera-hood-trust; TESSERA's decision T69).
 //!
 //! The image names a key and never sees one. `manytalk run --keys-dir <dir>` grants it a directory
 //! of key pairs and `--secrets-dir <dir>` one of enrollment secrets — two options, so that a

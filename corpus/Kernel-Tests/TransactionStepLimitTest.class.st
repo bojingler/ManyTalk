@@ -1,5 +1,5 @@
-"Transaction stepLimit: aCount during: aBlock (ADR-019 B.12 as amended for ADR-T01 H3; the
-branch TESSERA's slice tessera-hood-steplimit): inside a transaction, aBlock runs with at most
+"Transaction stepLimit: aCount during: aBlock (ADR-019 B.12 as amended for ADR-T01 H3; TESSERA's
+slice tessera-hood-steplimit): inside a transaction, aBlock runs with at most
 aCount further steps of the process. A limit not reached answers the block's value and ends with
 it; a limit reached ends the whole transaction — no retry, every write rolled back, no handler,
 ensure: or ifCurtailed: block inside run, the afterCommit: registrations dropped — and the

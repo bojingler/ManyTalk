@@ -1,5 +1,5 @@
-//! A clock that keeps counting while the machine sleeps (ADR-T01 F row H13, on the branch
-//! TESSERA; its decisions T43 and T46; ADR-007's note of slice tessera-hood-clock): the reading
+//! A clock that keeps counting while the machine sleeps (ADR-T01 F row H13;
+//! TESSERA's decisions T43 and T46; ADR-007's note of slice tessera-hood-clock): the reading
 //! a lease holder's timer takes, so that the time its machine spent suspended counts against the
 //! lease (TESSERA's Appendix A: "on a timer that keeps counting while its machine is suspended";
 //! §6.4.3).

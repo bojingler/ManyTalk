@@ -1,5 +1,5 @@
-//! The clock that keeps counting while the machine sleeps (ADR-T01 F row H13, on the branch
-//! TESSERA; its decisions T43 and T46): `continuous_micros` advances, never goes back, keeps
+//! The clock that keeps counting while the machine sleeps (ADR-T01 F row H13;
+//! TESSERA's decisions T43 and T46): `continuous_micros` advances, never goes back, keeps
 //! `Instant`'s pace while the machine is awake, and counts from the machine's boot rather than
 //! from the process's first reading — a second process reads between two readings of the first,
 //! and on macOS and Linux the reading is the system's own uptime (`kern.boottime`,

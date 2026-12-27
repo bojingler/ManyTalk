@@ -1,5 +1,5 @@
 //! SHA-384 of a completed `ByteArray` (`corpus/PRIMITIVES.md` "Text, symbols, bytes,
-//! characters"; branch TESSERA, ADR-T01 F row H6; slice tessera-hood-sha384).
+//! characters"; ADR-T01 F row H6; slice tessera-hood-sha384).
 //!
 //! TESSERA's digest `H` is SHA-384 (TESSERA edition 18 R0, trust suite TS-1): a request's block
 //! form hashes its method's disassembly (ADR-T01 D.10), and receipts, bindings, digests and

@@ -23,7 +23,7 @@ format) and the administrator's decision D205 (the resized mark; slice WS-PF6);
 | H0 3 | BRANCH | 0 identity, 1 value (§1) |
 | H0 4 | COMPLETED | construction storage vs completed value (§1.3) |
 | H0 5 | HAS_ID | a 64-bit object ID exists in the side table |
-| H0 6 | REMOTE | a stand-in of a remote object (branch TESSERA; ADR-T01 D.1, the decision T10; runtime layout version 15): the remote object's class in CLASS_INDEX, identity branch, `Bytes` of 24 — the OID and the timeline —, tag 1; set by `standInNew` alone, refused by the loader on any other shape |
+| H0 6 | REMOTE | a stand-in of a remote object (ADR-T01 D.1, the decision T10; runtime layout version 15): the remote object's class in CLASS_INDEX, identity branch, `Bytes` of 24 — the OID and the timeline —, tag 1; set by `standInNew` alone, refused by the loader on any other shape |
 | H0 7 | RESIZED | `basicResize:` shrank the object; its logical length is in its dropped tail (see below) |
 | H0 8–13 | FORMAT: the kind | see [Formats](#formats) |
 | H0 14 | FORMAT: reference-free | a completed value with no identity reference at any depth |
@@ -104,7 +104,7 @@ format:
   (`Header0::live_format`), the formats' own code. The loader validates every kind exactly
   (`Header0::format`).
 
-**Stand-ins** (branch TESSERA; ADR-T01 B.1, D.1–D.4; runtime layout version 15). `Object` has a
+**Stand-ins** (ADR-T01 B.1, D.1–D.4; runtime layout version 15). `Object` has a
 third root, `RemoteObject` (well-known class 80), whose residents are identity objects of their
 home's region; outside its home a remote object is a stand-in, an object with H0's `REMOTE` whose
 body is its own 24 bytes, the OID and the big-endian timeline (`mt_core::layout::stand_in`), whose
@@ -172,7 +172,7 @@ shared and may nest as deep as memory allows, so the walk goes one of two ways, 
   looks than parts, each part counted once however many paths reach it, and working storage in
   proportion; the native stack does not grow.
 
-On the branch TESSERA a pair of two stand-ins is alike when their bodies are equal, in either walk
+For TESSERA a pair of two stand-ins is alike when their bodies are equal, in either walk
 and for both relations (ADR-T01 D.4); any other pair with an identity object in it is not.
 
 **The size of a value** (§1.4: its representation size) needs no pairs. `Representations`

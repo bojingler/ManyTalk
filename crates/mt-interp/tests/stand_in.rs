@@ -1,5 +1,5 @@
 //! The stand-in of a remote object at the interpreter's level (ADR-T01 D.1–D.4, F row H1; the
-//! decision T10; slice tessera-hood-standin on the branch `TESSERA`), over the kernel image built
+//! decision T10; slice tessera-hood-standin), over the kernel image built
 //! from `corpus/` and booted: `standInNew`'s object — the fixture's class in its header with H0's
 //! `REMOTE`, identity branch, `Bytes` of 24, tag 1, the OID's hash, the OID and the big-endian
 //! timeline its body — and the send path's two outcomes in every mode a doit reaches: ordinary

@@ -1,5 +1,5 @@
-//! Stand-ins in the heap (ADR-T01 D.1, the decision T10; slice tessera-hood-standin on the branch
-//! `TESSERA`): an identity byte object of the stand-in's 24 bytes — a `Bytes` body whatever its
+//! Stand-ins in the heap (ADR-T01 D.1, the decision T10; slice tessera-hood-standin):
+//! an identity byte object of the stand-in's 24 bytes — a `Bytes` body whatever its
 //! class's format — sealed by [`crate::SharedHeap::seal_stand_in`] keeps H0's `REMOTE`, its
 //! hash, its tag 1 and its body through a copying collection, a sliding compaction, the heap
 //! verifier after each, and an image's save and load; the loader and the verifier refuse the

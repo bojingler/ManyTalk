@@ -1,4 +1,4 @@
-//! One wait for the first of many sockets (on the branch TESSERA: ADR-T01 F row H7; ADR-007's
+//! One wait for the first of many sockets (ADR-T01 F row H7; ADR-007's
 //! amendment of slice tessera-carrier): which of up to a thousand connections and listeners can be
 //! read from, or take bytes, without a thread for each.
 //!

@@ -810,7 +810,7 @@ Behavior >> isMeta [
 
 { #category : #testing }
 Behavior >> describesRemoteObjects [
-	"Whether my instances are remote objects, RemoteObject's subclasses' (branch TESSERA, ADR-T01
+	"Whether my instances are remote objects, RemoteObject's subclasses' (ADR-T01
 	B.1): false; RemoteObject's class side answers true. A deep copy asks it of a referent's class,
 	so that it sends isRemote to remote objects alone (RemoteDeepCopies >> defersCopyOf:)."
 	^ false

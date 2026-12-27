@@ -622,7 +622,7 @@ pub trait Host {
         op: &str,
         args: &[Oop],
     ) -> Result<Oop, HostError>;
-    /// `trustVerify` (ADR-T01 F row H8, slice tessera-hood-trust, on the branch TESSERA): whether
+    /// `trustVerify` (ADR-T01 F row H8, slice tessera-hood-trust): whether
     /// `signature` is one of `message` with `context` under `public_key`, by the scheme `kind`
     /// names (1 the suite's composite, 2 its root scheme); anything malformed is no signature. A
     /// pure function of its arguments, the one of the host's an attempt may call: it reads and

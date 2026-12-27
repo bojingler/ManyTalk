@@ -1,4 +1,4 @@
-//! What holds beyond loopback (ADR-008's amendment of slice tessera-network; the branch TESSERA's
+//! What holds beyond loopback (ADR-008's amendment of slice tessera-network; TESSERA's
 //! decision T70; TESSERA §6.5.4): an address is reached only where the host granted it, and a
 //! connection that goes there carries no plain byte.
 //!

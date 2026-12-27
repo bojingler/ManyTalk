@@ -1,4 +1,4 @@
-//! TESSERA across processes, milestone TM3's harness (the branch's decision T30; ADR-T01's TM3
+//! TESSERA across processes, milestone TM3's harness (TESSERA's decision T30; ADR-T01's TM3
 //! notes): `manytalk` processes started as a deployment's are — `run --project tessera --kernel
 //! corpus --build-dir <dir> --data-dir <dir> --keys-dir <dir> --no-step-limit --eval …` (H12, T28),
 //! or `run --image` over an image so built — that talk over loopback connections (H4), every one a
@@ -24,7 +24,7 @@
 //! leader over loopback and open the example's home on it, under the leases of fencing mechanism
 //! 3 (§6.4.3; TM4's slice 4f4) that a fourth process, the identity authority's
 //! (`TesseraAuthorityMain`), grants them: every node builds its home's configuration from the
-//! deployment's facts the authority answers and holds its voter's lease from it (20 s, the branch's
+//! deployment's facts the authority answers and holds its voter's lease from it (20 s, TESSERA's
 //! decision T39). A caller in a fifth process (`TesseraNodeCaller`), its sessions from the
 //! authority, runs two phases, and the harness kills and restarts nodes on its lines:
 //! - phase 1: a request under one key commits at the leader, whose process is killed
@@ -40,7 +40,7 @@
 //! and asking for a session every 2 s, while the harness kills the authority for 5 s, for 30 s,
 //! and with every node, the nodes started again from the deployment's facts they keep.
 //!
-//! The last case is TM5's staging across processes (slice 5i3, the branch's decision T52): a
+//! The last case is TM5's staging across processes (slice 5i3, TESSERA's decision T52): a
 //! deployment of two homes in one group, a replica of each on each of the three nodes; requests
 //! at the second home that declare for reading an object of the first, unpublished there, or of a
 //! home never issued are staged on the leader's node (fetched, observed, looked up at the
@@ -63,7 +63,7 @@
 //! The caller writes the run as a history in the format of `tessera/docs/history-format.md`: its
 //! invocations, replies and lost replies in the order it saw them, then the group's committed
 //! log as a node gives it. The checker written apart from the implementation
-//! (`crates/mt-conformance/tests/tessera_support`, the branch's decision T27) must accept it. A
+//! (`crates/mt-conformance/tests/tessera_support`, TESSERA's decision T27) must accept it. A
 //! node gives the log because the harness starts it so (`givesEvidence: true`).
 //! Standard library only (ADR-007). Unix only: the processes are stopped by signals.
 
@@ -152,7 +152,7 @@ fn two_processes_exchange_a_request() {
             "TesseraNodeExample exchangeWithNode: 'node-1' port: {client} \
              authorityPort: {authority}"
         );
-        // The caller is granted the two ports (the branch's decision T32): without the grants its
+        // The caller is granted the two ports (TESSERA's decision T32): without the grants its
         // connects would be refused, the ports being no listeners of its own.
         let caller = output_of(&mut built(
             "caller",

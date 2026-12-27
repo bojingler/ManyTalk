@@ -1325,7 +1325,7 @@ fn once(slot: &mut Option<PathBuf>, flag: &str, dir: &str) -> Result<(), String>
     Ok(())
 }
 
-/// What `run --connect` grants (the branch's decisions T32 and T70): a port from 1 to 65535, as `mcp
+/// What `run --connect` grants (TESSERA's decisions T32 and T70): a port from 1 to 65535, as `mcp
 /// header --port` takes one, which is `127.0.0.1`'s, or an address with its port; anything else is a
 /// usage error.
 fn connect_address(text: &str) -> Result<SocketAddr, String> {
@@ -1479,7 +1479,7 @@ fn parse_run(args: &[&String], runtime: RuntimeOptions) -> Result<Command, Strin
         match args[i].as_str() {
             "--eval" | "-e" => run.eval = Some(value(args, &mut i, "--eval")?),
             "--image" => run.image = Some(PathBuf::from(value(args, &mut i, "--image")?)),
-            // ADR-T01 F row H12 (the branch's decision T28): a long-running node's two options.
+            // ADR-T01 F row H12 (TESSERA's decision T28): a long-running node's two options.
             "--no-step-limit" => run.no_step_limit = true,
             "--build-dir" => {
                 let dir = value(args, &mut i, "--build-dir")?;
@@ -1488,7 +1488,7 @@ fn parse_run(args: &[&String], runtime: RuntimeOptions) -> Result<Command, Strin
                 }
                 run.build_dir = Some(PathBuf::from(dir));
             }
-            // The branch's decisions T32 and T70: what `netConnect` may reach, repeatable, and
+            // TESSERA's decisions T32 and T70: what `netConnect` may reach, repeatable, and
             // where the image may listen beyond loopback.
             "--connect" => {
                 let text = value(args, &mut i, "--connect")?;
@@ -2457,7 +2457,7 @@ mod tests {
         );
     }
 
-    /// ADR-T01 F row H12 (the branch's decision T28): `--no-step-limit` with or without a
+    /// ADR-T01 F row H12 (TESSERA's decision T28): `--no-step-limit` with or without a
     /// project, `--build-dir <dir>` under `--project` alone, carried into the command's
     /// arguments; without them the step budget holds and the image goes to `<project>/build/`.
     /// `--build-dir` with `--image` or without `--project` is a usage error, and so is a second
@@ -2575,7 +2575,7 @@ mod tests {
         assert!(RUN_USAGE.contains("--no-step-limit") && RUN_USAGE.contains("--build-dir <dir>"));
     }
 
-    /// The branch's decision T32: `run --connect <port>`, repeatable, grants `netConnect` a
+    /// TESSERA's decision T32: `run --connect <port>`, repeatable, grants `netConnect` a
     /// loopback port of 1 to 65535, carried into the command's arguments in the order given;
     /// without it nothing is granted. Any other value, a missing one, or the option on another
     /// command is a usage error.
@@ -2656,7 +2656,7 @@ mod tests {
         assert!(RUN_USAGE.contains("--connect <port>"));
     }
 
-    /// The branch's decision T70, the cases M1-01 and M1-02: `run --listen <address>:<port>` and
+    /// TESSERA's decision T70, the cases M1-01 and M1-02: `run --listen <address>:<port>` and
     /// `run --connect <address>:<port>`, repeatable, literal addresses alone; every other form is a
     /// usage error of one sentence that names the option, and no other command knows either.
     #[test]

@@ -1,6 +1,6 @@
 //! Stand-ins of remote objects (`corpus/PRIMITIVES.md` "Objects and reflection", the rows
 //! `standInNew`, `standInOid` and `standInTimeline`; ADR-T01 B.1, D.1–D.4, F row H1; the
-//! decision T10; slice tessera-hood-standin on the branch `TESSERA`).
+//! decision T10; slice tessera-hood-standin).
 //!
 //! A **stand-in** is the form a remote object has outside its home: an object whose header names
 //! the remote object's own class (`CLASS_INDEX`, a subclass of `RemoteObject`) and has H0's

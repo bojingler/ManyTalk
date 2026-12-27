@@ -781,9 +781,9 @@ ancestor of its class. The boot's and the load step's lowering give every method
 `CLASS`, so an image holds no other. **Bytecode version 2, image format 1 and runtime layout version
 10 are unchanged**; ADR-021 C.2's install records the refusal beside `ProtectedSemanticsError`.
 
-## Implementation notes (runtime layout version 15: the stand-in, branch TESSERA, slice tessera-hood-standin, 2026-11-24)
+## Implementation notes (runtime layout version 15: the stand-in, slice tessera-hood-standin, 2026-11-24)
 
-On the branch `TESSERA`, ADR-T01's item H1 (B.1, D.1–D.4; the administrator's decision T10):
+For TESSERA, ADR-T01's item H1 (B.1, D.1–D.4; the administrator's decision T10):
 `mt_core::layout::RUNTIME_LAYOUT_VERSION` is **15** since the merge of main's changes to the
 Foundation (2026-12-25). It was the branch's own 13 from the merge of main's 0.9.0 (2026-12-22) and
 its own 11 before that; main gave 11 to the resized objects (D205), 12 to the hashed symbol table and
@@ -813,7 +813,7 @@ bytecode version stays 2 and the image format is main's 3.
   send; `send_at` decides by the receiver's header (ADR-T01 D.2). The kernel table gains
   `standInNew`, `standInOid` and `standInTimeline` (`corpus/PRIMITIVES.md`).
 
-## Amendment (branch TESSERA, ADR-T01 H10 and T18: a clean block described and rebuilt, 2026-11-25)
+## Amendment (ADR-T01 H10 and T18: a clean block described and rebuilt, 2026-11-25)
 
 By slice tessera-hood-blocks.
 

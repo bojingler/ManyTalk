@@ -15,7 +15,7 @@ primitiveName. category }), temps (one { name. kind } per temporary slot, the ki
 #temporary or #binding) and disassembly (the Rust disassembler's text, with every block). Every
 one is a fresh copy; none exposes an address (§31).
 
-My blocks (branch TESSERA, ADR-T01 F row H10; decision T18) are the CompiledBlocks of my literal
+My blocks (ADR-T01 F row H10; decision T18) are the CompiledBlocks of my literal
 frame and of theirs, counted from 1 depth first in literal order, a block before the blocks
 nested in it — the order disassembly lists them; a literal block of an inlined form (ifTrue:, a
 binding block, a loop body) compiled to control flow and is none. blocks answers them, blockCount

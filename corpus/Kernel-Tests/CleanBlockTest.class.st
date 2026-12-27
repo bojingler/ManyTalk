@@ -1,4 +1,4 @@
-"A clean block described and rebuilt (branch TESSERA, ADR-T01 F row H10; the branch's decision
+"A clean block described and rebuilt (ADR-T01 F row H10; TESSERA's decision
 T18; slice tessera-hood-blocks): BlockClosure >> cleanParts takes a clean closure apart
 into its home method, its block's index and its captured values, and CompiledMethod >>
 cleanBlockAt:copying: makes an equal closure from them — in this process, inside a transaction,

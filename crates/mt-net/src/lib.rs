@@ -24,7 +24,7 @@
 //!
 //! - A listener binds a loopback address, and a connection (`netConnect`, ADR-T01 F row H4) is made
 //!   to one, unless the host granted another address with its port ([`ServicePool::grant`],
-//!   [`Reach`]; the branch TESSERA's decision T70): any other is refused with
+//!   [`Reach`]; TESSERA's decision T70): any other is refused with
 //!   [`NetErrorKind::RemoteBindingRefused`] before anything is bound or sent (ADR-008). A connection
 //!   made is held in the handle table as an accepted one is. Which loopback ports an image may
 //!   connect to is its host's grant (T32: the CLI admits the ports of the pool's own open
@@ -47,7 +47,7 @@
 //!   request, and at most [`AdmissionRule::pending`] wait for theirs, each at most
 //!   [`AdmissionRule::first_request`] (ADR-035 C.5, D.3; slice WS-RJ3; [`admission`]).
 //! - Of the connections a listener accepts under a [`PendingRule`] (`netPending`; ADR-T01 F row H7,
-//!   slice tessera-carrier, on the branch TESSERA) at most so many have not opened yet, over all
+//!   slice tessera-carrier) at most so many have not opened yet, over all
 //!   such listeners, and the pool closes one that has not at its deadline, whatever the image does
 //!   ([`pending`]).
 //! - A secured connection (`netSecure`; ADR-T01 F row H8) carries no plain byte, gives none before
@@ -63,7 +63,7 @@
 //!   Tonel files, under the rules of [`sources`] (canonical paths, exactly
 //!   `<Package>/<Class>.class.st`, `<Package>/<Class>.extension.st` and `<Package>/package.st`
 //!   inside the granted directory).
-//! - The data directory (ADR-T01 F row H5; slice tessera-hood-data, on the branch TESSERA):
+//! - The data directory (ADR-T01 F row H5; slice tessera-hood-data):
 //!   [`Operation::Data`] (`dataAppend`, `dataRead`, `dataSize`, `dataList`, `dataDelete`,
 //!   `dataReplace`, `dataTruncate`) appends with or without a sync, reads a range of at most
 //!   [`data::MAX_READ_BYTES`], sizes, lists, deletes, atomically replaces or truncates a file

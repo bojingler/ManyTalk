@@ -1,5 +1,5 @@
 "I am the map and the walk with which every deep copy begins (IdentityObject >> deepCopy, RemoteObject
->> deepCopy; branch TESSERA, ADR-T01 D.11): DeepCopies' own, which asks nothing about stand-ins of
+>> deepCopy; ADR-T01 D.11): DeepCopies' own, which asks nothing about stand-ins of
 remote objects, so that a program without them pays nothing for them. Where the walk meets one, the
 stand-in finds me as the map it is copied into (RemoteStandIn >> deepCopyIn:) and tells me
 (meetStandIn). The walk is abandoned then, as one outside a transaction is at an object another
