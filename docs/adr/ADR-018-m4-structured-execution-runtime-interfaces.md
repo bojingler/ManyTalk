@@ -5770,8 +5770,11 @@ at `unregister:`, at a `basicResize:` that cuts the range, and when the owner ha
 registration stands, the list in the region's control holds the descriptor and with it the storage, and the
 control is a root while the region has not retired. So a program that keeps nothing but a descriptor goes on
 working, and somebody else's descriptor keeps nothing alive that the owner's list does not. A live loan
-prevents the unregistration, so a borrower's `target` stays. After the end `target` answers nil at once and to
-everybody. A weak slot would have answered the object until some collection, and the heap knows weakness
+prevents the unregistration, so a borrower's `target` stays. That holds however deep the registration lies in
+unions of unions: `AuthorityTables::lenders_of` looked one union deep, and `unregister:` ended a registration
+that was lent in a union within a union. The loan itself went on, since its coverage decides about access, but
+the descriptor would have been emptied under it. It asks what the union is made of now (the amendment on
+that). After the end `target` answers nil at once and to everybody. A weak slot would have answered the object until some collection, and the heap knows weakness
 only as the format of a whole object.
 
 *The owner's end.* The regions of ended processes and actors retire in batches (G.3). `AuthorityTables::retire`
@@ -5805,8 +5808,9 @@ costs an opening has not been measured.
 borrow of it is `InvalidFootprint` for whoever asks, and no longer `OwnershipError` for a stranger.
 
 **Tests.** `FootprintDescriptorTest`: who is told what, also while the registration ends on another worker,
-every kind across a boundary, a union that its borrower lends on, a transfer beside a kept descriptor, the end of a registration, and what is held, by an
-object that is held weakly and lies in the described storage. `ConformanceRestartOfferTest` has the
+every kind across a boundary, a union that its borrower lends on, a transfer beside a kept descriptor, the
+end of a registration, none while it is lent in one to four unions, and what is held, by an object that is held
+weakly and lies in the described storage. `ConformanceRestartOfferTest` has the
 summary's descriptors, and `executor.rs` in mt-interp an image
 (`a_descriptor_holds_nothing_in_an_image`).
 

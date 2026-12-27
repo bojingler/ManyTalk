@@ -626,6 +626,11 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
 
 ### Fixed
 
+- **A registration that is lent in a union of unions is not unregistered** (§4.13.5; ADR-018's amendment on
+  what a descriptor holds). `region control unregister: r` was accepted while a child had borrowed
+  `FootprintDescriptor unionOf: { FootprintDescriptor unionOf: { r } }`. The loan went on and nobody else got
+  access, but `r isValid` answered false under it. It signals `BorrowConflict` now, as for one union, until the
+  loan has been returned. In 0.10.0 and before too.
 - **An actor manages the shared storages it has made in every turn** (§4.14.4). Their control answered
   `readWrite`, `readOnly` and `footprint` only in the turn that had made the storage, and
   `OwnershipError` in every later one.
