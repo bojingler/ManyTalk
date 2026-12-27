@@ -1976,6 +1976,34 @@ in the service's turn. And `Actor class >> privateSpawn:spec:` spawned an evalua
   carrier. What stays, as for the code-modifying classes: a method an evaluation adds to `Actor
   class`.
 
+## Amendment (E.1: the specification of an actor is read once, 2026-12-26)
+
+`actorSpawn` read the fields of its `ActorSpec` with `rt_slot`, the runtime's own read, which asks for no
+authority. It judged the name, the reporter and the arguments, and it read each of the three again after
+the allocations. E.1 calls the spec a value, but nothing makes a program complete it: `ActorSpec basicNew
+setName: … arguments: …` spawned an actor as well. Such a spec is ordinary storage of its creator, which can
+lend one slot of it (§4.23.3). A child that held `arguments` exclusively could put an Array of its creator
+there between the check and the second read, and the actor held a reference that §15.1 refuses it. The
+barrier refused every access to what it referred to. A name could become any object in the same way, after
+which the reference could not be printed. And the creator read a slot at all that it had lent exclusively
+(§4.15.6).
+
+**Rule.** The primitive reads the seven fields once, through the barrier with the caller's authority
+(`primitives::read_arguments`), before it judges anything. The copy is what it judges and what the actor
+gets. It lies in `Interpreter::scratch` across the collection for a full actor table and every allocation.
+A field that is lent exclusively is `AccessSuspended`, and one that the caller may not read
+`OwnershipError`, before any effect. An envelope of a send needs none of this, since only the runtime makes
+one and it is read-only.
+
+A spec need not be completed: §15.12.1 says what a creation request fixes, not by which object, and
+refusing one would stop programs that work. For the same reason the primitive doesn't complete it on the
+creator's behalf.
+
+**Tests.** `ActorCreationTest >> testALentFieldOfASpecificationIsNotRead`, on both executors and without a
+race, and `testASpecificationThatIsNotCompletedCreatesAnActor`; `mt-facilities`'s
+`an_actor_gets_what_was_judged_of_its_specification`, where another worker writes the name, the reporter or
+the arguments at each stop from before the primitive to after its last allocation.
+
 ## Open questions (answered at the acceptance review, 2026-10-18)
 
 1. **Admission behaviour per send?** Default: declared per mailbox (`ActorSpec admission:`,

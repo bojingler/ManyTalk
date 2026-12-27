@@ -58,6 +58,9 @@
 //! - `a_borrow_establishment_a_registration_and_an_unregistration_wait`: the owner's
 //!   `fork:under:` parks before acceptance, `registerSubregionContaining:` and `unregister:` before
 //!   any effect, and all three succeed after the return;
+//! - `a_registration_waits_for_the_array_it_is_given`: so does a registration whose argument, the
+//!   Array of the members or of the ranges, is what the attempt holds (§4.16.6; ADR-018's amendment
+//!   to B.3 and C.8);
 //! - `a_cancelled_wait_leaves_the_operation_unperformed`: a waiting write and a waiting bytecode
 //!   access cancelled while the grant lives end cancelled, unperformed, nothing registered, the
 //!   grant unaffected;
@@ -1417,6 +1420,61 @@ fn a_verdict_cached_before_the_grant_does_not_survive_it() {
         assert!(is_symbol(&s, outcome, "committed"), "{executors:?}");
         await_no_registrations(&mut s);
         s.interp.pinned().pop();
+    }
+}
+
+#[test]
+fn a_registration_waits_for_the_array_it_is_given() {
+    // §4.13.2, §4.13.3, §4.16.6: the owner reads the Array of the members, or of the ranges, by its
+    // own authority. Under another attempt's exclusive transaction-local grant over that Array the
+    // read waits, before any effect, and is made after the return. The four nils it finds are no
+    // members and no ranges.
+    for executors in BOTH {
+        for registration in ["registerSubregionContaining:", "registerDisjointRanges:"] {
+            let mut s = ExecSession::open(executors);
+            let leg = open_region_leg_from(
+                &mut s,
+                &region_doit_lending(
+                    "#idle",
+                    "[ (ProcessLocal default: nil) \
+                        value: (region control registerSubregionContaining: { array }). \
+                        #subregion ] value",
+                    &format!("region control {registration} array. #registered"),
+                ),
+            );
+            let descriptor = process_local_footprint(&s, leg.owner_two);
+            let lease = grant_local_over(
+                &mut s,
+                leg.holder,
+                Some(leg.owner_two),
+                LeaseKind::Exclusive,
+                descriptor,
+            )
+            .expect("the grant over the Array is accepted");
+            s.eval("Checkpoint reach: #tlOwnersGo. 0");
+            let WaitReason::Access(queue) = await_wait(&mut s, leg.owner_two, "access") else {
+                unreachable!()
+            };
+            assert_eq!(
+                s.interp.authority.read().access_queues().lease(queue),
+                Some(lease),
+                "{executors:?}: waiting for the Array, {registration}"
+            );
+            let (top, _) = top_frames(&s, leg.owner_two);
+            assert!(
+                matches!(top, Some(NativeKind::Resend { .. })),
+                "{executors:?}: parked before any effect: {top:?}"
+            );
+            assert_eq!(small(cell_at(&s, leg.pin, 3)), 0, "{executors:?}");
+            s.eval("Checkpoint reach: #tlRelease. 0");
+            let refused = await_set(&mut s, leg.pin, 3);
+            assert!(
+                is_symbol(&s, refused, "InvalidFootprint"),
+                "{executors:?}: read after the return, {registration}"
+            );
+            await_no_registrations(&mut s);
+            s.interp.pinned().pop();
+        }
     }
 }
 

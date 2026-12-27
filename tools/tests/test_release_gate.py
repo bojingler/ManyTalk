@@ -7,7 +7,7 @@ reading its results, step 1c the stage-8 gate after both, reading theirs, and st
 collector's checks after them, at the machine's counts —, every one with its real command and its
 limit, and runs nothing; --with-benches, --no-browser and --no-build change what J.1 says they
 change; step 3 runs the statement without the flag and under either form; step 1d's selections
-are the stage-6 gate's; step 8 expects the release's version, 0.9.3 (ADR-021 G.2, D217), of Cargo.toml,
+are the stage-6 gate's; step 8 expects the release's version, 0.10.0 (ADR-021 G.2, D241), of Cargo.toml,
 the binary and the CHANGELOG, which its shell checks against stand-ins; since slice WS-J5a, the JIT on by
 default under the parallel executor, four runs state --jit off and step 3's check of the default,
 whose shell is run against stand-ins, fails when the default compiled nothing where the JIT
@@ -64,7 +64,7 @@ RUN_ORDER = ["0", "8", "3", "5", "2", "6", "4", "1", "1b", "1c", "1d", "7", "9"]
 # the fault-injection soak's among them.
 JIT_OFF_RUNS = {("1", "stage6-soak-jit-off"), ("1", "stage6-soak-fi-jit-off"), ("2", "fixpoint-jit-off"),
                 ("3", "statement-parallel-jit-off")}
-RELEASE_VERSION = "0.9.3"
+RELEASE_VERSION = "0.10.0"
 STAGE6 = REPO / "scripts" / "stage6-gate.sh"
 
 
@@ -141,7 +141,7 @@ class ReleaseGateScriptTests(unittest.TestCase):
         for part in ("ADR-021 J.1", "ADR-022 K.4", "tools/browser_legs.py", "tools/baseline_check.py",
                      "scripts/quickstart-check.sh", "scripts/package.sh --out DIR/package --no-build", "token=… redacted",
                      "scripts/stage7-gate.sh --seeds N --out", "--skip-stage6 --stage6-out DIR/stage6", RELEASE_VERSION, "D94", "ADR-034 F.3", "ADR-033 H.3", "ADR-035 I", "ADR-036 F", "D181", "D182", "D198",
-                     "D204", "D206", "D207", "D208", "D213", "D215", "D217",
+                     "D204", "D206", "D207", "D208", "D213", "D215", "D217", "D241",
                      "stage6-soak-jit-off", "stage6-soak-fi-jit-off", "fixpoint-jit-off", "statement-parallel-jit-off",
                      "jit-default",
                      "scripts/stage8-gate.sh --seeds N --out", "--skip-stage7 --stage7-out DIR/stage7", "ADR-028 N.4",
@@ -192,12 +192,12 @@ class ReleaseGateScriptTests(unittest.TestCase):
             ("0", "build-verify"): (3600, "cargo build --release --features barrier-verify,heap-verify,frozen-verify "
                                           "-p manytalk --target-dir target/barrier-verify"),
             ("0", "image"): (600, f"./target/release/manytalk build corpus -o {image}"),
-            ("1", "stage6-runs"): (3600 + 12 * 7, f"scripts/stage6-gate.sh --seeds 7 --out {out}/stage6 --no-build"
+            ("1", "stage6-runs"): (3600 + 24 * 7, f"scripts/stage6-gate.sh --seeds 7 --out {out}/stage6 --no-build"
                                                   f"{threads} --dry-run --part runs --memory-token {token}"),
-            ("1b", "stage7-runs"): (3600 + 18 * 7, f"scripts/stage7-gate.sh --seeds 7 --out {out}/stage7 --no-build "
+            ("1b", "stage7-runs"): (3600 + 32 * 7, f"scripts/stage7-gate.sh --seeds 7 --out {out}/stage7 --no-build "
                                                    f"--skip-stage6 --stage6-out {out}/stage6{threads} --dry-run "
                                                    f"--part runs --memory-token {token}"),
-            ("1c", "stage8-runs"): (3600 + 18 * 7, f"scripts/stage8-gate.sh --seeds 7 --out {out}/stage8 --no-build "
+            ("1c", "stage8-runs"): (3600 + 32 * 7, f"scripts/stage8-gate.sh --seeds 7 --out {out}/stage8 --no-build "
                                                    f"--skip-stage7 --stage7-out {out}/stage7 --stage6-out {out}/stage6"
                                                    f"{threads} --dry-run --part runs --memory-token {token}"),
             ("1", "stage6-judge"): (600, f"scripts/stage6-gate.sh --seeds 7 --out {out}/stage6 --no-build"
@@ -448,7 +448,7 @@ class ReleaseGateScriptTests(unittest.TestCase):
                 self.assertEqual(command_of(steps, "1d", name), (1200, stress + rest))
         self.assertLess(text.index("run_step 0 build-verify"), text.index("run_step 0 image"))
         limit, command = command_of(steps, "1d", "gc-oversubscribed")
-        self.assertEqual(limit, 1800 + 12 * 7)
+        self.assertEqual(limit, 1800 + 60 * 7)
         self.assertTrue(command.startswith(f"env MANYTALK_GC_STRESS=2000 MANYTALK_GC_EAGER=1 {release} test --image "
                                            f"{image} --parallel --gc-threads {counts.oversubscribed} --seeds 1..7 "
                                            f"--test-budget 100 --filter Conformance- "), command)
@@ -520,7 +520,7 @@ class ReleaseGateScriptTests(unittest.TestCase):
         self.assertEqual(filters_of("jit_off_fi_soak_filters"), filters_of("fi_soak_filters", STAGE6))
 
     def test_step_8_expects_the_release_version_of_cargo_the_binary_and_the_changelog(self):
-        # 0.9.3, the 0.9 series' third patch release (the administrator's decision D217); the shell
+        # 0.10.0, the changes to the Foundation (the administrator's decision D241); the shell
         # checks all three, in a scratch tree.
         self.assertIn(f"release_version={RELEASE_VERSION}", script_text())
         program = re.search(r"^version_sh='\n(.*?)\n'$", script_text(), re.MULTILINE | re.DOTALL).group(1)
@@ -536,21 +536,21 @@ class ReleaseGateScriptTests(unittest.TestCase):
                 argv = [BASH, "-c", program, "release-gate-version", str(binary), RELEASE_VERSION]
                 return subprocess.run(proctree.args(argv), capture_output=True, text=True, cwd=root)
 
-            good = "manytalk 0.9.3 (image format 2, bytecode 2, runtime layout 12)"
-            result = attempt("0.9.3", good, "## [0.9.3] - 2026-12-XX")
+            good = "manytalk 0.10.0 (image format 3, bytecode 2, runtime layout 14)"
+            result = attempt("0.10.0", good, "## [0.10.0] - 2026-12-XX")
             self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-            for part in ("workspace version 0.9.3 in Cargo.toml is the release version", "version line matches 0.9.3",
-                         "CHANGELOG.md has ## [0.9.3]"):
+            for part in ("workspace version 0.10.0 in Cargo.toml is the release version", "version line matches 0.10.0",
+                         "CHANGELOG.md has ## [0.10.0]"):
                 self.assertIn(part, result.stdout)
-            result = attempt("0.1.0", good, "## [0.9.3] - 2026-12-XX")
+            result = attempt("0.1.0", good, "## [0.10.0] - 2026-12-XX")
             self.assertEqual(result.returncode, 1)
-            self.assertIn("the workspace version in Cargo.toml is 0.1.0, not the release version 0.9.3", result.stderr)
-            result = attempt("0.9.3", "manytalk 0.1.0 (image format 2, bytecode 2, runtime layout 12)", "## [0.9.3]")
+            self.assertIn("the workspace version in Cargo.toml is 0.1.0, not the release version 0.10.0", result.stderr)
+            result = attempt("0.10.0", "manytalk 0.1.0 (image format 3, bytecode 2, runtime layout 14)", "## [0.10.0]")
             self.assertEqual(result.returncode, 1)
             self.assertIn("the version line is not", result.stderr)
-            result = attempt("0.9.3", good, "## [0.9.2] - 2026-12-24")
+            result = attempt("0.10.0", good, "## [0.9.3] - 2026-12-25")
             self.assertEqual(result.returncode, 1)
-            self.assertIn("CHANGELOG.md has no ## [0.9.3] heading", result.stderr)
+            self.assertIn("CHANGELOG.md has no ## [0.10.0] heading", result.stderr)
 
     def test_step_3_checks_the_jits_default_as_it_ships(self):
         # Slice WS-J5a (ADR-036 F, D164 (2)): the shell runs a stand-in binary under the parallel
@@ -676,10 +676,10 @@ class ReleaseGateScriptTests(unittest.TestCase):
             "none disagreeing with the oracle",
             "    level0_diff: DISAGREEMENT P.C>>testX: the oracle passed (results.json), under the flag failed: boom (x.json)",
             "fixpoint: 5953 methods, 6672 blocks, 0 differences",
-            "workspace version 0.9.3 in Cargo.toml is the release version (ADR-021 G.2, D217)",
-            "release-gate: the workspace version in Cargo.toml is 0.1.0, not the release version 0.9.3 (the round sets it, ADR-021 G.2, "
-            "D217)",
-            "release-gate: CHANGELOG.md has no ## [0.1.0] heading (the round cuts the section, ADR-021 G.6; D217)",
+            "workspace version 0.10.0 in Cargo.toml is the release version (ADR-021 G.2, D241)",
+            "release-gate: the workspace version in Cargo.toml is 0.1.0, not the release version 0.10.0 (the round sets it, ADR-021 G.2, "
+            "D241)",
+            "release-gate: CHANGELOG.md has no ## [0.1.0] heading (the round cuts the section, ADR-021 G.6; D241)",
             "jit-default: parallel (run --parallel): exit 0, answer #(4501500 4501500), compiled=12 entries=40 "
             "attempt_entries=3",
             "jit-default: the JIT is on by default under the parallel executor and compiles on aarch64-apple-darwin, "

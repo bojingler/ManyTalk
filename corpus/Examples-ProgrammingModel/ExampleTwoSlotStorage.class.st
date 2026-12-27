@@ -15,7 +15,7 @@ process:
   2, explicit sequential lending of the slot.
 
 The specification's storage is 'a read-write shared reference'; a SharedStorage, ManyTalk's
-shared reference, lends only its whole footprint (SharedStorageControl >> footprint), so the
+shared reference, lends only its whole footprint so far (SharedStorageControl >> footprint), so the
 fixture takes two slots of a shared region's object, whose registered ranges a plan lends one by
 one. The conformance test of the same counterexample (R-20.13.2-01) has a fixture of its own,
 ConformanceAuthorityPlanFixture, built the same way: the example depends on no conformance

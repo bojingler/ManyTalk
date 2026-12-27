@@ -384,6 +384,71 @@ ConformanceRestartTest >> testTheFirstSignalStaysResumableWhileTheSecondIsHandle
 ]
 
 { #category : #'tests - two signals' }
+ConformanceRestartTest >> testACompletionDuringASecondSignalIsOfTheHandlersOwn [
+	"§5.5.5: 'defined relative to the handler that performs them'. The handler signals its exception again. The
+	default action of that signal runs and signals a Notification, whose handler sends to the first exception. The
+	one handler of it that runs has the first signal: pass and resignalAs: give that one the value, and the handler
+	does not go on. resume: and the restart go by the signal that the exception is in, the second: outer says so of
+	itself, 'while it lasts, it is the signal of the exception', and it is 'a signal in every respect'."
+	#(#signal #outer) do: [ :again |
+		{ [ :e | e pass ] -> 7.
+		[ :e | e return: 3 ] -> 3.
+		[ :e | e retryUsing: [ 4 ] ] -> 4.
+		[ :e | e resignalAs: Notification new ] -> nil.
+		[ :e | e outer ] -> #wentOn.
+		[ :e | self resume: e with: 5 by: #resume ] -> #wentOn.
+		[ :e | self resume: e with: 5 by: #restart ] -> #wentOn } do: [ :row |
+			self
+				assert: row value
+				equals: ([ (ConformanceChosenException resumable: true defaultAction: [ Notification signal. 7 ]) signal ]
+					on: ConformanceChosenException
+					do: [ :e |
+						[ e perform: again ] on: Notification do: [ :n | row key value: e ].
+						#wentOn ]) ] ]
+]
+
+{ #category : #'tests - two signals' }
+ConformanceRestartTest >> testAResumptionAfterAPassDuringASecondSignalIsOfTheFirst [
+	"§5.5.5: nobody takes what the handler has passed, the first signal, and the default action runs for that one. It
+	signals a Notification again. The handler of that resumes the first exception: the signal it is in now is the
+	one that was passed, and not the second, which has not ended."
+	self waysToResume do: [ :way | | var kept |
+		self
+			assert: 8 -> #first
+			equals: ([ [ (ConformanceChosenException resumable: true defaultAction: [ Notification signal. 7 ]) signal -> #first ]
+				on: ConformanceChosenException
+				do: [ :e |
+					kept := e.
+					[ e signal ] on: Notification do: [ :n | e pass ].
+					#wentOn ] ]
+						on: Notification
+						do: [ :n | self resume: kept with: 8 by: way ]) ]
+]
+
+{ #category : #'tests - two signals' }
+ConformanceRestartTest >> testADefaultActionThatPassesHasItsOwnSignal [
+	"The text has no sentence on it. The default action sends pass, itself or in a handler that it has set up, while
+	a handler of the first signal runs further out. No code of that handler lies between, and the signal of the
+	action, the second, lasts (§5.5.6): it goes on and has the value, and the handler continues with that. Where no
+	handler of the exception runs, there is nothing to pass."
+	{ [ :e | e pass ]. [ :e | [ Notification signal ] on: Notification do: [ :n | e pass ] ] } do: [ :passing |
+		| var runs log exception |
+		runs := 0.
+		log := OrderedCollection new.
+		exception := ConformanceChosenException resumable: true defaultAction: [ :e |
+			runs := runs + 1.
+			runs = 1 ifTrue: [ passing value: e. log add: #late ].
+			7 ].
+		self
+			assert: #wentOn
+			equals: ([ exception signal ] on: ConformanceChosenException do: [ :e | log add: e signal. #wentOn ]).
+		self assert: { 2. 7 } equals: { runs. log first }.
+		self assert: 1 equals: log size.
+		runs := 0.
+		self assert: #CannotReturn equals: (self faultOf: [ exception signal ]) ]
+]
+
+{ #category : #'tests - two signals' }
 ConformanceRestartTest >> testWhichHandlersASignalOfAHandlerBlockReaches [
 	"What this version does, and no rule of the text (the open question 7 of ADR-040): the search of a
 	signal that a handler block raises also asks the handlers between the first signal point and the

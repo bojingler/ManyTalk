@@ -53,7 +53,9 @@ struct Again {
 }
 
 /// Adds to `causes` the child failures that the exception behind `exception`, when it is a
-/// structured operation's, retains as descriptions. Answers whether the export leaves any out.
+/// structured operation's, retains as descriptions. Answers whether the export leaves any out. The
+/// fields are the program's to write (`instVarNamed:put:`): a list of children that is no Array, or that
+/// the execution may not read (§19.11.5), is left out as a whole.
 pub(crate) fn child_failures(
     interp: &mut Interpreter,
     heap: &mut Heap,
@@ -67,24 +69,56 @@ pub(crate) fn child_failures(
     if !is_kind_of(interp, heap, structured, w::STRUCTURED_FAILURE)? {
         return Ok(Ok(false));
     }
-    let omitted = rt_slot(heap, structured, structured_failure::OMITTED)?;
-    let truncated = rt_slot(heap, structured, structured_failure::TRUNCATED)?;
-    let mut cut =
-        omitted.small_integer_value().is_some_and(|n| n > 0) || truncated == interp.true_object();
-    let failures = rt_slot(heap, structured, structured_failure::FAILURES)?;
+    // Nothing is allocated until the children are held.
+    let omitted = encoder.field(
+        interp,
+        heap,
+        process,
+        structured,
+        structured_failure::OMITTED,
+    )?;
+    let truncated = encoder.field(
+        interp,
+        heap,
+        process,
+        structured,
+        structured_failure::TRUNCATED,
+    )?;
+    let mut cut = omitted
+        .and_then(Oop::small_integer_value)
+        .is_some_and(|n| n > 0)
+        || truncated == Some(interp.true_object());
+    let failures = encoder.field(
+        interp,
+        heap,
+        process,
+        structured,
+        structured_failure::FAILURES,
+    )?;
     let mut children = Vec::new();
-    if !is_nil(interp, failures) && failures.is_reference() {
-        for k in 0..heap.len(failures) {
-            let child = rt_slot(heap, failures, k)?;
-            if is_well_known(interp, heap, child, w::FAILURE_DESCRIPTION)
-                && heap.tag(child) == Tag::VALUE
-            {
-                children.push(pins.hold(interp, child));
-            } else {
-                // A minimal record (§27.6.4) stays the exception's alone.
-                cut = true;
+    match failures {
+        Some(failures) if is_nil(interp, failures) => {}
+        Some(failures)
+            if interp.is_array(heap, failures)
+                && encoder.readable(interp, heap, process, failures) =>
+        {
+            for k in 0..heap.len(failures) {
+                let child = encoder.field(interp, heap, process, failures, k)?;
+                if let Some(child) = child
+                    && is_well_known(interp, heap, child, w::FAILURE_DESCRIPTION)
+                    && heap.tag(child) == Tag::VALUE
+                {
+                    children.push(pins.hold(interp, child));
+                } else {
+                    // A minimal record (§27.6.4) stays the exception's alone.
+                    cut = true;
+                }
             }
         }
+        _ => cut = true,
+    }
+    if encoder.conflict.is_some() {
+        return Ok(Ok(cut));
     }
     let mut copies: Vec<Again> = Vec::new();
     for child in children {

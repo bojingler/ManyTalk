@@ -1536,3 +1536,141 @@ fn a_waiting_access_whose_revalidation_fails_passes_the_turn_on() {
     );
     s.interp.pinned().pop();
 }
+
+// ----- The specification of an actor (§15.12.1, §15.1; ADR-017's amendment to E.1) -----
+
+/// Another worker of the heap: parks at every stop, and at the `after`-th one writes the second
+/// element of the Array `pair` into field `field` of the specification that is its first. Answers
+/// whether it has written when it is asked to end.
+fn write_into_a_specification(mut heap: Heap, pair: Oop, field: usize, after: usize) -> bool {
+    let mut roots = mt_heap::RootSet::new();
+    roots.push(pair);
+    let mut stops = 0;
+    while !heap.worker_slot().stop_requested() {
+        if heap.attention() == 0 {
+            std::hint::spin_loop();
+            continue;
+        }
+        if stops == after {
+            let (spec, thing) = (heap.slot(roots[0], 0), heap.slot(roots[0], 1));
+            heap.set_slot(spec, field, thing);
+        }
+        stops += 1;
+        heap.safepoint(&mut [&mut roots]);
+    }
+    stops > after
+}
+
+/// Creates an actor from a specification that is not completed while a worker writes `thing` into its
+/// field `field` at the `after`-th stop. Answers whether it was written and whether the creation was
+/// refused; an actor has what the program had put there.
+fn create_while_a_field_changes(thing: &str, field: usize, after: usize) -> (bool, bool) {
+    use mt_core::layout::{actor_control, actor_spec};
+    let mut s = Session::open(61);
+    let mut process = s.interp.new_process(&mut s.heap).expect("a process");
+    let pair = s.build_in(
+        &mut process,
+        &format!(
+            "| reporter | reporter := (Actor spawn: ActorTestRecorder) reference.
+            {{ ActorSpec basicNew setName: 'given' capacity: nil admission: nil pool: nil
+                priority: nil reporter: reporter arguments: nil; yourself. {thing}. reporter }}"
+        ),
+    );
+    let method = s.compile(
+        "^ [ Actor spawn: ActorTestRecorder with: (self at: 1) ]
+            on: InvalidArgument, BoundaryViolation do: [ :e | e return: nil ]",
+    );
+    let shared = Arc::clone(s.heap.shared());
+    shared.ensure_workers(2);
+    let heap = shared.attach(mt_core::WorkerId(1));
+    let receiver = s.pin(pair);
+    let worker =
+        std::thread::spawn(move || write_into_a_specification(heap, receiver, field, after));
+    s.interp
+        .continue_with(&s.heap, &mut process, receiver, method, &[])
+        .expect("the doit activates");
+    s.heap.set_gc_stress_every(1);
+    let mut executor = Executor::new(&mut s.interp, &mut s.heap);
+    let pid = executor.admit(process).expect("admitted");
+    let run = executor.run_until(pid, Some(50_000_000), None);
+    s.heap.set_gc_stress_every(0);
+    let slot = shared
+        .worker_slot_of(mt_core::WorkerId(1))
+        .expect("the worker");
+    slot.request_stop();
+    let written = worker.join().expect("the worker ends");
+    let Run::Done(control) = run else {
+        panic!("{thing} into {field} at {after}: {run:?}");
+    };
+    if control == s.interp.nil() {
+        return (written, true);
+    }
+    let what = format!("{thing} into {field} at {after}");
+    let reference = s.heap.slot(control, actor_control::REFERENCE);
+    let aid = s
+        .interp
+        .actor_of_reference(&s.heap, reference)
+        .expect("an actor");
+    s.interp.pinned().push(reference);
+    let reference = s.interp.pinned_roots().len() - 1;
+    // The init turn has run once a request is answered.
+    let method = s.compile("(self request: #yourself) value");
+    let receiver = s.pin(reference);
+    let process = s
+        .interp
+        .spawn(&mut s.heap, receiver, method, &[])
+        .expect("spawn");
+    let mut executor = Executor::new(&mut s.interp, &mut s.heap);
+    let pid = executor.admit(process).expect("admitted");
+    let run = executor.run_until(pid, Some(50_000_000), None);
+    assert!(matches!(run, Run::Done(_)), "{what}: {run:?}");
+    let (name, reporter, behaviour) = s
+        .interp
+        .ledger
+        .with_actor(aid, |r| (r.name, r.reporter, r.behaviour))
+        .expect("its record");
+    let arguments = s.heap.slot(behaviour, 0);
+    let found = [
+        (
+            actor_spec::NAME,
+            name.is_reference() && s.text(name) == "given",
+        ),
+        (
+            actor_spec::REPORTER,
+            reporter == s.heap.slot(s.pin(pair), 2),
+        ),
+        (actor_spec::ARGUMENTS, arguments == s.interp.nil()),
+    ];
+    for (index, is_what_was_judged) in found {
+        assert!(is_what_was_judged, "{what}: field {index} of the actor");
+    }
+    (written, false)
+}
+
+/// §15.12.1: what the creation request supplies is validated, and what was validated is what the actor
+/// gets, whatever changes in the specification while the primitive runs. Every allocation collects, so
+/// the moments run from before the primitive to after its last allocation.
+#[test]
+fn an_actor_gets_what_was_judged_of_its_specification() {
+    use mt_core::layout::actor_spec::{ARGUMENTS, NAME, REPORTER};
+    for (thing, field) in [
+        ("Array with: 41", ARGUMENTS),
+        ("41", NAME),
+        ("41", REPORTER),
+    ] {
+        let outcomes: Vec<(bool, bool)> = std::thread::scope(|scope| {
+            let runs: Vec<_> = (0..24)
+                .map(|after| scope.spawn(move || create_while_a_field_changes(thing, field, after)))
+                .collect();
+            runs.into_iter()
+                .map(|run| run.join().unwrap_or_else(|e| std::panic::resume_unwind(e)))
+                .collect()
+        });
+        // Written before the reading it is refused, and written afterwards it has no effect.
+        assert_eq!(outcomes[0], (true, true), "{thing} into {field}: early");
+        assert!(
+            outcomes.contains(&(true, false)),
+            "{thing} into {field}: late, {outcomes:?}"
+        );
+    }
+}

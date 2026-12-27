@@ -9,7 +9,8 @@ and may be lent beside whatever surrounds it, but not twice in one mutable parti
 §4.16.3). A structural mutation that cannot preserve a registration invalidates its descriptor
 atomically; using an invalid descriptor fails with InvalidFootprint (§4.13.4), and isValid
 reports the current state. I am an immutable-content identity object created by the runtime (or,
-for a union, by unionOf:); I grant nothing (§4.11.2), so I cross boundaries, and a BorrowRequest
+for a union, by unionOf:); parts answers a fresh Array each time, and storing into it changes nothing
+in me. I grant nothing (§4.11.2), so I cross boundaries, and a BorrowRequest
 over me is what an operation's plan lends.
 
 An allocation lease's holder describes slots of an object in its fresh storage with temporary
@@ -34,9 +35,13 @@ FootprintDescriptor class >> new [
 { #category : #'instance creation' }
 FootprintDescriptor class >> unionOf: footprints [
 	"A union footprint over the given nonoverlapping footprints of one region; InvalidFootprint
-	when they overlap, belong to different regions or are invalid."
+	when they overlap, belong to different regions or are invalid. footprints is an Array, read once,
+	as at: reads it: AccessSuspended while it is lent exclusively. A union can be collected footprint
+	by footprint, FootprintDescriptor unionOf: { union. next }; one within which unions lie more than
+	eight deep is valid but not lent (InvalidFootprint). For many footprints make one union of all: each union
+	keeps a list of what it is made of."
 	<primitive: #footprintUnion>
-	^ InvalidFootprint signal: 'cannot form a union of ', footprints printString
+	^ InvalidFootprint signal: 'cannot form a union: it takes an Array of valid footprints of one region that do not overlap'
 ]
 
 { #category : #accessing }
@@ -68,8 +73,19 @@ FootprintDescriptor >> length [
 
 { #category : #accessing }
 FootprintDescriptor >> parts [
-	"The component footprints of a union; nil otherwise."
-	^ parts
+	"The component footprints of a union, or the members of a subregion as they were registered, in a
+	fresh Array each time, made in the process's own region whatever allocation domain is selected:
+	storing into it changes nothing in me. A process that may not read them, such as a child that is
+	lent me, can ask the answer for its size alone. nil otherwise."
+	parts isNil ifTrue: [ ^ nil ].
+	AllocationDomain current isNil ifFalse: [ ^ AllocationDomain select: nil during: [ self partsForCaller ] ].
+	^ self partsForCaller
+]
+
+{ #category : #private }
+FootprintDescriptor >> partsForCaller [
+	"A copy of my Array, or the Array itself for a process that may neither read nor write it."
+	^ [ parts copy ] on: OwnershipError do: [ :e | e return: parts ]
 ]
 
 { #category : #testing }

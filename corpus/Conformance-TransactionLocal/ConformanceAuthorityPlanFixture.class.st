@@ -16,9 +16,9 @@ The specification names the storage 'a read-write shared reference', ManyTalk's 
 a SharedStorage; but a SharedStorage lends only its whole footprint (SharedStorageControl >>
 footprint; ADR-018 B.5, its question 7 closed 'whole storage only') and no slice of ADR-020 S
 registers a cell of one, so the fixture takes the two slots of a shared region's object, whose
-registered ranges a plan lends as it would a storage's cells (the plan's stance in
-conformance/stage6-plan.toml). Should a SharedStorage gain singleton footprints, only the
-fixture's constructor changes, not the test's body."
+registered ranges a plan lends as it would a storage's cells. The specification means a storage's own slots (§4.14.1, the
+administrator's decision D247), so R-20.13.2-01 waits for them as a known deviation. Once a
+SharedStorage has singleton footprints, only the fixture's constructor changes, not the test's body."
 Class {
 	#name : #ConformanceAuthorityPlanFixture,
 	#superclass : #IdentityObject,

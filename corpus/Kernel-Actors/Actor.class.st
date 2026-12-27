@@ -42,8 +42,10 @@ Actor class >> spawn: aBehaviourClass with: anActorSpec [
 	"Spawn an actor described by anActorSpec (name, mailbox capacity and admission, pool,
 	priority, reporter, the arguments of newActorBehaviour:); answers its ActorControl. A spec
 	without a reporter (or no spec) gets the default reporter (defaultReporter). An argument that
-	is not deeply shareable signals BoundaryViolation, an invalid field InvalidArgument, before
-	anything exists. Since slice WS-MV3b (ADR-035 K.4 item 6) an actor an evaluation spawns —
+	is not deeply shareable signals BoundaryViolation, an invalid field InvalidArgument, and a
+	field of the spec that is lent exclusively AccessSuspended, before anything exists. The spec is
+	read once: what was checked is what the actor gets.
+	Since slice WS-MV3b (ADR-035 K.4 item 6) an actor an evaluation spawns —
 	a browser tab's or an MCP workspace's (ChangeJournal isEvaluation) — carries the
 	evaluation's writer and workspace into every turn, so that the code it changes is the
 	evaluation's and checked as the evaluation's is: its init turn runs through System's

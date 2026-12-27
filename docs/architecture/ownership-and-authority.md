@@ -33,7 +33,23 @@ Runtime-protected structures reference each other by id, never by address:
 under the lease writes its id into H1, so the footprint grows only by fresh allocation. It is
 parented under the issuing lease's subdivision at creation, so a return consolidates by ending
 (ADR-018 C.4). A `Default` subdivision is a structured child's default allocation lease, created
-at its first allocation (ADR-018 A9.1).
+at its first allocation (ADR-018 A9.1). It has no entry in the grant table, so a check that asks who
+may touch an object's storage asks for it apart: the barrier by the walk over the subdivisions
+(`live_fresh_holder`), the registration of a range by `ordinary_lease_over`, and what concerns the
+whole region by the count of the region's default leases (`default_lease_count`).
+
+**An Array as an argument.** Another process may write it while a primitive runs: the borrower of a slot,
+or anyone where it lies in a shared region. A registration therefore reads its Array once, through the
+barrier with the caller's authority (`primitives::read_arguments`), and checks, registers and retags
+from that copy, which is rooted in `Interpreter::scratch` (ADR-018's amendment to B.3 and C.8).
+
+**What a union is.** Its record names the ids of its parts, and the descriptor's `PARTS` holds their
+descriptors, since the tables hold no objects. Whoever walks over the parts goes through `union_parts`, which
+compares the two, and looks at each part once, however often it is named. The record also keeps the
+registrations that the union is made of, through all unions within it, each once. The tables ask these
+(`AuthorityTables::registrations`), so no question to them recurses or allocates; `lenders_of` finds
+by them who has borrowed a registration in whatever union. Unions nest as deep as a
+program makes them; one that is lent is at most eight deep (ADR-018's amendments to B.3 and G.3).
 
 **Another process's block.** A block reached through storage is checked at its activation, and only
 where the process of its outer context is another (`Interpreter::admit_foreign`, §6.8.11): refused

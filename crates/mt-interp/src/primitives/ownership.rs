@@ -31,6 +31,8 @@
 //! execution and a cached shared verdict must not outlive the install; `basicResize:` refuses a
 //! shared region's object, and `transferUnitDefine` (`mt-facilities`) the region itself.
 
+use std::collections::HashSet;
+
 use mt_authority::precedence::Mark;
 use mt_authority::shared as cells;
 use mt_authority::tm::Decided;
@@ -49,7 +51,7 @@ use mt_ledger::{GrantClass, Holder, Issuer, LeaseInit, LeaseKind, Reservation, R
 use mt_process::{FaultCompletion, FrameKind, Marker, NativeKind, Process, WaitReason};
 
 use super::objects::{indexed_size, instance_size};
-use super::{PrimCall, PrimResult, fault, int_arg};
+use super::{PrimCall, PrimResult, fault, int_arg, read_arguments};
 use crate::placeholders::{
     footprint_descriptor_object as fd, global_names, owned_region_object,
     region_control_object as rc, region_descriptor_object,
@@ -639,6 +641,32 @@ pub(super) fn lent_storage_conflict(
     Some(fault(interp, heap, process, call, AccessFault::Ownership))
 }
 
+/// The refusal of a registration that names `target`, by the manager of its region: `BorrowConflict`
+/// while a live ordinary allocation lease covers the object (ADR-018 C.8, §4.21.5), an explicit one or
+/// a child's default lease, which has no grant that [`lent_storage_conflict`] could find; then what
+/// that answers for the live borrows, and for the leases of another execution's open transaction,
+/// which the registration waits for. Before any effect.
+fn registration_conflict(
+    interp: &mut Interpreter,
+    heap: &mut Heap,
+    process: &mut Process,
+    call: &PrimCall,
+    target: Oop,
+) -> Option<PrimResult> {
+    let tag = heap.tag(target);
+    let leased = (interp.authority.read()).ordinary_lease_over(&process.authority, tag);
+    if leased {
+        return Some(signal_borrow_conflict(
+            interp,
+            heap,
+            process,
+            call,
+            "a live allocation lease covers the object: only its holder reaches it until the lease returns (§4.21.5)",
+        ));
+    }
+    lent_storage_conflict(interp, heap, process, call, target)
+}
+
 /// What a structural operation of the owner answers that would invalidate a registration lent as
 /// `lent` says (§4.13.4: the registration stays valid until the grant returns), before any
 /// effect: `BorrowConflict` for an ordinary grant, the wait for another transaction's (§4.16.6),
@@ -911,6 +939,47 @@ fn new_descriptor(
     Ok(descriptor)
 }
 
+/// The `PARTS` of a descriptor: an Array of what is rooted at `interp.scratch[mark..mark + count]`.
+/// `FootprintDescriptor >> parts` answers copies of it; only reflection reaches the Array itself, so
+/// whoever follows a union's asks [`union_parts`].
+fn parts_array(
+    interp: &mut Interpreter,
+    heap: &mut Heap,
+    process: &mut Process,
+    mark: usize,
+    count: usize,
+) -> Result<Oop, VmError> {
+    let parts = interp.new_runtime_array(heap, process, count)?;
+    for i in 0..count {
+        rt_set_slot(heap, parts, i, interp.scratch[mark + i])?;
+    }
+    Ok(parts)
+}
+
+/// The parts of the union `descriptor`, whose record names `ids`: the descriptors its `PARTS` holds,
+/// if each is the one the record names there, else `None`: a program has reached the Array by
+/// reflection and stored into it. The record says what a union is; the descriptor adds the objects,
+/// which the tables do not hold. A part's record is older than the union's, so no union lies within
+/// itself.
+fn union_parts(
+    interp: &Interpreter,
+    heap: &Heap,
+    descriptor: Oop,
+    ids: &[FootprintId],
+) -> Option<Vec<Oop>> {
+    let parts = rt_slot(heap, descriptor, fd::PLACEHOLDER_PARTS).ok()?;
+    if !interp.is_array(heap, parts) || heap.len(parts) != ids.len() {
+        return None;
+    }
+    ids.iter()
+        .enumerate()
+        .map(|(i, &id)| {
+            let part = rt_slot(heap, parts, i).ok()?;
+            (footprint_of(interp, heap, part) == Some(id)).then_some(part)
+        })
+        .collect()
+}
+
 /// Appends `descriptor` to `control`'s registration list.
 fn append_registration(
     interp: &mut Interpreter,
@@ -986,7 +1055,7 @@ pub fn region_register_range(
     {
         return Ok(PrimResult::Fail);
     }
-    if let Some(out) = lent_storage_conflict(interp, heap, process, call, target) {
+    if let Some(out) = registration_conflict(interp, heap, process, call, target) {
         return Ok(out);
     }
     let size = indexed_size(interp, heap, target) as u32;
@@ -1025,6 +1094,11 @@ pub fn region_register_range(
 /// `RegionControl >> registerDisjointRanges:` (§4.13.3): every `{object. first. count}`
 /// specification is validated (kinds, membership, bounds, overlap with existing registrations
 /// and pairwise disjointness) before anything is registered; then all are, in order.
+///
+/// The argument and each specification are read once, by the caller's authority
+/// ([`read_arguments`]: `AccessSuspended` where one is lent): another process may write them while
+/// this one runs — the borrower of a slot, or anyone in a shared region. What was read is what is
+/// validated and registered.
 pub fn region_register_disjoint_ranges(
     interp: &mut Interpreter,
     heap: &mut Heap,
@@ -1046,17 +1120,23 @@ pub fn region_register_disjoint_ranges(
         return Ok(PrimResult::Fail);
     }
     let count = interp.logical_len(heap, specs);
+    let specs = match read_arguments(interp, heap, process, specs, count) {
+        Ok(specs) => specs,
+        Err(f) => return Ok(fault(interp, heap, process, call, f)),
+    };
     let mut parsed: Vec<(Oop, i64, i64)> = Vec::with_capacity(count);
-    for i in 0..count {
-        let spec = rt_slot(heap, specs, i)?;
-        if !interp.is_array(heap, spec) || heap.len(spec) != 3 {
+    for spec in specs {
+        if !interp.is_array(heap, spec) || interp.logical_len(heap, spec) != 3 {
             return Ok(PrimResult::Fail);
         }
-        let target = rt_slot(heap, spec, 0)?;
-        let (Some(first), Some(len)) = (
-            rt_slot(heap, spec, 1)?.small_integer_value(),
-            rt_slot(heap, spec, 2)?.small_integer_value(),
-        ) else {
+        let spec = match read_arguments(interp, heap, process, spec, 3) {
+            Ok(spec) => spec,
+            Err(f) => return Ok(fault(interp, heap, process, call, f)),
+        };
+        let target = spec[0];
+        let (Some(first), Some(len)) =
+            (spec[1].small_integer_value(), spec[2].small_integer_value())
+        else {
             return Ok(PrimResult::Fail);
         };
         if !range_spec_ok(interp, heap, region, target, first, len)
@@ -1070,20 +1150,41 @@ pub fn region_register_disjoint_ranges(
         parsed.push((target, first, len));
     }
     for &(target, _, _) in &parsed {
-        if let Some(out) = lent_storage_conflict(interp, heap, process, call, target) {
+        if let Some(out) = registration_conflict(interp, heap, process, call, target) {
             return Ok(out);
         }
     }
+    // The targets as they were validated, rooted across the allocations of the registration.
+    let mark = interp.scratch.len();
+    interp
+        .scratch
+        .extend(parsed.iter().map(|&(target, ..)| target));
+    let spans: Vec<(i64, i64)> = parsed.iter().map(|&(_, first, len)| (first, len)).collect();
+    let out = register_ranges(interp, heap, process, call, region, mark, &spans);
+    interp.scratch.truncate(mark);
+    out
+}
+
+/// The registration of the validated ranges of [`region_register_disjoint_ranges`], in order: range
+/// `i` is `spans[i]`, `(first, count)`, of the object rooted at `interp.scratch[targets + i]`. The
+/// caller takes the targets off the holder, and what an allocation that fails leaves above them.
+fn register_ranges(
+    interp: &mut Interpreter,
+    heap: &mut Heap,
+    process: &mut Process,
+    call: &PrimCall,
+    region: RegionId,
+    targets: usize,
+    spans: &[(i64, i64)],
+) -> Out {
     // The answer holds descriptors of the caller's own storage: a runtime-made result of the
     // registration protocol, in the home region whatever is selected (ADR-018 C.2), so that a
     // registration under an allocation lease never fails after its effect.
-    let results = interp.new_runtime_array(heap, process, count)?;
+    let results = interp.new_runtime_array(heap, process, spans.len())?;
     let mark = interp.scratch.len();
     interp.scratch.push(results);
-    for (i, &(_, first, len)) in parsed.iter().enumerate() {
-        let specs = call.arg(process, 0);
-        let spec = rt_slot(heap, specs, i)?;
-        let target = rt_slot(heap, spec, 0)?;
+    for (i, &(first, len)) in spans.iter().enumerate() {
+        let target = interp.scratch[targets + i];
         let size = indexed_size(interp, heap, target) as u32;
         let id = interp
             .authority
@@ -1116,14 +1217,16 @@ pub fn region_register_disjoint_ranges(
         let results = interp.scratch[mark];
         rt_set_slot(heap, results, i, descriptor)?;
     }
-    let results = interp.scratch[mark];
-    interp.scratch.truncate(mark);
-    Ok(PrimResult::Return(results))
+    Ok(PrimResult::Return(interp.scratch[mark]))
 }
 
 /// `RegionControl >> registerSubregionContaining:` (§4.13.2): distinct direct members of the
 /// region's root subdivision move to a fresh child subdivision (their H1 tag is rewritten under
 /// the quiescence handshake, a no-op with one worker).
+///
+/// The argument is read once, by the caller's authority, as in
+/// [`region_register_disjoint_ranges`]; the members that were checked are the ones that move, across
+/// a quiescence round too.
 pub fn region_register_subregion(
     interp: &mut Interpreter,
     heap: &mut Heap,
@@ -1146,30 +1249,63 @@ pub fn region_register_subregion(
     }
     let root = interp.authority.root_tag(region);
     let count = interp.logical_len(heap, members);
-    let mut seen: Vec<Oop> = Vec::with_capacity(count);
-    for i in 0..count {
-        let member = rt_slot(heap, members, i)?;
-        if !member.is_reference() || heap.tag(member) != root || seen.contains(&member) {
+    let members = match read_arguments(interp, heap, process, members, count) {
+        Ok(members) => members,
+        Err(f) => return Ok(fault(interp, heap, process, call, f)),
+    };
+    for (i, &member) in members.iter().enumerate() {
+        if !member.is_reference() || heap.tag(member) != root || members[..i].contains(&member) {
             return Ok(PrimResult::Fail);
         }
-        seen.push(member);
     }
     // Moving members into a subregion relocates their logical membership (§4.13.2, §4.13.4).
-    for member in seen {
+    for &member in &members {
         if let Some(out) = lent_storage_conflict(interp, heap, process, call, member) {
             return Ok(out);
         }
     }
+    let mark = interp.scratch.len();
+    interp.scratch.extend_from_slice(&members);
+    let out = register_subregion(interp, heap, process, call, region, mark, count);
+    interp.scratch.truncate(mark);
+    out
+}
+
+/// The registration of the validated members of [`region_register_subregion`], rooted at
+/// `interp.scratch[mark..mark + count]`, and its descriptor. The caller takes the members off the
+/// holder, and what an allocation that fails leaves above them.
+fn register_subregion(
+    interp: &mut Interpreter,
+    heap: &mut Heap,
+    process: &mut Process,
+    call: &PrimCall,
+    region: RegionId,
+    mark: usize,
+    count: usize,
+) -> Out {
     // The registration and the retag of its members as one step. Over a shared region of ordinary
     // objects any process may be accessing the members under a verdict cached for the root's tag,
     // so both happen inside a quiescence round that flushes every authority cache in it (ADR-019
-    // J.6): the round is a GC point, after which the members are read and checked again.
+    // J.6): the round is a GC point, after which the members, rooted meanwhile, are checked again.
+    let root = interp.authority.root_tag(region);
     let registered = if interp.authority.is_shared_region(region) {
         interp.install_in_round(heap, process, |interp, heap, process| {
-            register_members(interp, heap, call.arg(process, 0), count, root, process)
-        })?
+            register_members(
+                interp,
+                heap,
+                &interp.scratch[mark..mark + count],
+                root,
+                process,
+            )
+        })
     } else {
-        register_members(interp, heap, members, count, root, process)?
+        register_members(
+            interp,
+            heap,
+            &interp.scratch[mark..mark + count],
+            root,
+            process,
+        )
     };
     let id = match registered {
         Some(Ok((_, id))) => id,
@@ -1186,8 +1322,7 @@ pub fn region_register_subregion(
         }
         Some(Err(_)) | None => return Ok(PrimResult::Fail),
     };
-    let members = call.arg(process, 0);
-    let parts = interp.copy_runtime_array(heap, process, members, count)?;
+    let parts = parts_array(interp, heap, process, mark, count)?;
     let descriptor = new_descriptor(
         interp,
         heap,
@@ -1214,36 +1349,33 @@ pub fn region_register_subregion(
 /// refusal.
 type Registration = Result<(SubdivisionId, FootprintId), mt_core::ErrorCategory>;
 
-/// The registration of `registerSubregionContaining:` (§4.13.2): the `count` members of
-/// `members` — still direct members of the root subdivision tagged `root` — move into a fresh
-/// child subregion, the tables' record and every member's H1 tag in one step. `None` when a
-/// member no longer is one (checked again after a quiescence round's GC point); the tables'
-/// refusal otherwise (`ResourceFailure` for a spent tag budget).
+/// The registration of `registerSubregionContaining:` (§4.13.2): `members` — still direct members
+/// of the root subdivision tagged `root` — move into a fresh child subregion, the tables' record and
+/// every member's H1 tag in one step. `None` when a member no longer is one (checked again after a
+/// quiescence round's GC point); the tables' refusal otherwise (`ResourceFailure` for a spent tag
+/// budget). `members` is the primitive's own copy, which nobody else writes.
 fn register_members(
     interp: &Interpreter,
     heap: &Heap,
-    members: Oop,
-    count: usize,
+    members: &[Oop],
     root: Tag,
     process: &Process,
-) -> Result<Option<Registration>, VmError> {
-    for i in 0..count {
-        if heap.tag(rt_slot(heap, members, i)?) != root {
-            return Ok(None);
-        }
+) -> Option<Registration> {
+    if members.iter().any(|&member| heap.tag(member) != root) {
+        return None;
     }
     let registered = interp
         .authority
         .register_subregion(&process.authority, SubdivisionId(root.0));
     if let Ok((subdivision, _)) = registered {
-        if count == 0 {
+        if members.is_empty() {
             interp.authority.note_memberless(subdivision);
         }
-        for i in 0..count {
-            heap.set_tag(rt_slot(heap, members, i)?, subdivision.tag());
+        for &member in members {
+            heap.set_tag(member, subdivision.tag());
         }
     }
-    Ok(Some(registered))
+    Some(registered)
 }
 
 /// `RegionControl >> unregister:` (§4.13.5).
@@ -1361,40 +1493,50 @@ enum Leaf {
     Whole,
 }
 
+/// The leaves of `descriptor`, a union's by the parts its record names ([`union_parts`]), into `out`;
+/// `false` for anything that has none in a region. A union may lie within unions as deep as a program
+/// has nested them, one more with each footprint it collects, so the walk keeps the parts it has still
+/// to look at in a list of its own. It looks at each once: what a union names twice are empty
+/// registrations or unions of these, and following each path to them would take twice as long with
+/// every union around it.
 fn leaves(
     interp: &Interpreter,
     heap: &Heap,
     descriptor: Oop,
     out: &mut Vec<Leaf>,
 ) -> Result<bool, VmError> {
-    let Some(id) = footprint_of(interp, heap, descriptor) else {
-        return Ok(false);
-    };
-    let Some(record) = interp.authority.footprint(id) else {
-        return Ok(false);
-    };
-    match &record.kind {
-        FootprintKind::Range { .. } => {
-            if let Some((t, f, l)) = range_of(heap, descriptor)?
-                && l > 0
-            {
-                out.push(Leaf::Range(t, f, l));
-            }
+    let mut seen = HashSet::new();
+    let mut pending = vec![descriptor];
+    while let Some(descriptor) = pending.pop() {
+        let Some(id) = footprint_of(interp, heap, descriptor) else {
+            return Ok(false);
+        };
+        if !seen.insert(id) {
+            continue;
         }
-        FootprintKind::Subregion(sub) => {
-            if !interp.authority.read().is_memberless(*sub) {
-                out.push(Leaf::Subregion(sub.tag()));
-            }
-        }
-        FootprintKind::WholeRegion(_) => out.push(Leaf::Whole),
-        FootprintKind::SharedStorage { .. } => return Ok(false),
-        FootprintKind::Union(_) => {
-            let parts = rt_slot(heap, descriptor, fd::PLACEHOLDER_PARTS)?;
-            for i in 0..heap.len(parts) {
-                let part = rt_slot(heap, parts, i)?;
-                if !leaves(interp, heap, part, out)? {
-                    return Ok(false);
+        let Some(record) = interp.authority.footprint(id) else {
+            return Ok(false);
+        };
+        match &record.kind {
+            FootprintKind::Range { .. } => {
+                if let Some((t, f, l)) = range_of(heap, descriptor)?
+                    && l > 0
+                {
+                    out.push(Leaf::Range(t, f, l));
                 }
+            }
+            FootprintKind::Subregion(sub) => {
+                if !interp.authority.read().is_memberless(*sub) {
+                    out.push(Leaf::Subregion(sub.tag()));
+                }
+            }
+            FootprintKind::WholeRegion(_) => out.push(Leaf::Whole),
+            FootprintKind::SharedStorage { .. } => return Ok(false),
+            FootprintKind::Union(ids) => {
+                let Some(parts) = union_parts(interp, heap, descriptor, ids) else {
+                    return Ok(false);
+                };
+                pending.extend(parts);
             }
         }
     }
@@ -1414,7 +1556,8 @@ fn disjoint(heap: &Heap, a: Leaf, b: Leaf) -> bool {
 }
 
 /// `FootprintDescriptor class >> unionOf:` (§4.13.1): a union over valid, pairwise disjoint
-/// footprints of one region. Unions are descriptors, not registrations.
+/// footprints of one region. Unions are descriptors, not registrations. The argument is read once, by
+/// the caller's authority, as in [`region_register_disjoint_ranges`].
 pub fn footprint_union(
     interp: &mut Interpreter,
     heap: &mut Heap,
@@ -1425,11 +1568,15 @@ pub fn footprint_union(
     if !interp.is_array(heap, footprints) || interp.logical_len(heap, footprints) == 0 {
         return Ok(PrimResult::Fail);
     }
+    let count = interp.logical_len(heap, footprints);
+    let footprints = match read_arguments(interp, heap, process, footprints, count) {
+        Ok(footprints) => footprints,
+        Err(f) => return Ok(fault(interp, heap, process, call, f)),
+    };
     let mut ids = Vec::new();
     let mut all_leaves = Vec::new();
     let mut region = None;
-    for i in 0..interp.logical_len(heap, footprints) {
-        let d = rt_slot(heap, footprints, i)?;
+    for &d in &footprints {
         let Some(id) = footprint_of(interp, heap, d) else {
             return Ok(PrimResult::Fail);
         };
@@ -1456,21 +1603,33 @@ pub fn footprint_union(
     let Some(region) = region else {
         return Ok(PrimResult::Fail);
     };
-    let control = interp.authority.region_control(region);
-    if control.is_null() {
+    if interp.authority.region_control(region).is_null() {
         return Ok(PrimResult::Fail);
     }
     let Ok(id) = interp.authority.create_union(region, &ids) else {
         return Ok(PrimResult::Fail);
     };
-    let parts = interp.copy_runtime_array(
-        heap,
-        process,
-        footprints,
-        interp.logical_len(heap, footprints),
-    )?;
+    let mark = interp.scratch.len();
+    interp.scratch.extend_from_slice(&footprints);
+    let descriptor = union_descriptor(interp, heap, process, region, id, mark, count);
+    interp.scratch.truncate(mark);
+    Ok(PrimResult::Return(descriptor?))
+}
+
+/// The descriptor of the union `id` over the footprints rooted at
+/// `interp.scratch[mark..mark + count]`; the caller takes them off the holder.
+fn union_descriptor(
+    interp: &mut Interpreter,
+    heap: &mut Heap,
+    process: &mut Process,
+    region: RegionId,
+    id: FootprintId,
+    mark: usize,
+    count: usize,
+) -> Result<Oop, VmError> {
+    let parts = parts_array(interp, heap, process, mark, count)?;
     let control = interp.authority.region_control(region);
-    let descriptor = new_descriptor(
+    new_descriptor(
         interp,
         heap,
         process,
@@ -1483,8 +1642,7 @@ pub fn footprint_union(
             parts,
             id,
         },
-    )?;
-    Ok(PrimResult::Return(descriptor))
+    )
 }
 
 /// `Object >> basicResize:` (§4.13.4): shrinks an owned, writable indexed identity object to
@@ -1703,7 +1861,16 @@ impl Interpreter {
             .and_then(|r| rt_int(heap, r, region_descriptor_object::PLACEHOLDER_REGION_ID).ok())
             .and_then(|id| u32::try_from(id).ok())
             .map(RegionId);
-        let coverage = self.descriptor_coverage(heap, descriptor, 0)?;
+        let mut parts = Vec::new();
+        self.collect_coverage(heap, descriptor, 0, &mut HashSet::new(), &mut parts)?;
+        let coverage = match self
+            .authority
+            .footprint(footprint)
+            .map(|record| record.kind)
+        {
+            Some(FootprintKind::Union(_)) => Coverage::Union(parts),
+            _ => parts.pop()?,
+        };
         let manager = match coverage {
             Coverage::SharedCells { storage } => rt_int(
                 heap,
@@ -1722,13 +1889,27 @@ impl Interpreter {
         })
     }
 
-    /// The coverage of one descriptor (a union's parts recursively, to a bounded depth).
-    fn descriptor_coverage(&self, heap: &Heap, descriptor: Oop, depth: usize) -> Option<Coverage> {
+    /// Adds to `out` what `descriptor` covers, a union's parts through the unions among them, to a
+    /// bounded depth. What `seen` has already is passed over: no two parts of a union overlap, so a
+    /// footprint named again covers nothing.
+    fn collect_coverage(
+        &self,
+        heap: &Heap,
+        descriptor: Oop,
+        depth: usize,
+        seen: &mut HashSet<FootprintId>,
+        out: &mut Vec<Coverage>,
+    ) -> Option<()> {
         let id = footprint_of(self, heap, descriptor)?;
+        if !seen.insert(id) {
+            return Some(());
+        }
+        let ended = Coverage::Union(Vec::new());
         let Some(record) = self.authority.footprint(id) else {
-            return Some(Coverage::Union(Vec::new()));
+            out.push(ended);
+            return Some(());
         };
-        Some(match record.kind {
+        out.push(match record.kind {
             FootprintKind::Subregion(sub) | FootprintKind::WholeRegion(sub) => {
                 Coverage::Subtree(sub)
             }
@@ -1739,16 +1920,17 @@ impl Interpreter {
                 ..
             } => {
                 let target = rt_slot(heap, descriptor, fd::PLACEHOLDER_TARGET).ok()?;
-                if !target.is_reference() {
-                    return Some(Coverage::Union(Vec::new()));
-                }
-                Coverage::Range {
-                    target,
-                    hash: heap.ident_hash(target),
-                    first,
-                    len,
-                    layout: layout_ver,
-                    sub: SubdivisionId(heap.tag(target).0),
+                if target.is_reference() {
+                    Coverage::Range {
+                        target,
+                        hash: heap.ident_hash(target),
+                        first,
+                        len,
+                        layout: layout_ver,
+                        sub: SubdivisionId(heap.tag(target).0),
+                    }
+                } else {
+                    ended
                 }
             }
             FootprintKind::SharedStorage { storage_hash } => {
@@ -1759,22 +1941,20 @@ impl Interpreter {
                     .filter(|s| s.is_reference() && heap.ident_hash(*s) == storage_hash);
                 match storage {
                     Some(storage) => Coverage::SharedCells { storage },
-                    None => Coverage::Union(Vec::new()),
+                    None => ended,
                 }
             }
-            FootprintKind::Union(_) => {
+            FootprintKind::Union(ids) => {
                 if depth > 8 {
                     return None;
                 }
-                let parts = rt_slot(heap, descriptor, fd::PLACEHOLDER_PARTS).ok()?;
-                let mut coverages = Vec::with_capacity(heap.len(parts));
-                for i in 0..heap.len(parts) {
-                    let part = rt_slot(heap, parts, i).ok()?;
-                    coverages.push(self.descriptor_coverage(heap, part, depth + 1)?);
+                for part in union_parts(self, heap, descriptor, &ids)? {
+                    self.collect_coverage(heap, part, depth + 1, seen, out)?;
                 }
-                Coverage::Union(coverages)
+                return Some(());
             }
-        })
+        });
+        Some(())
     }
 
     /// Step 1 of a compound acceptance (ADR-018 B.3): validates a plan's resolved borrow
