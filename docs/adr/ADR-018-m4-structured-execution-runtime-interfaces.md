@@ -5924,6 +5924,38 @@ The answer is the same, the first request that clashes with an earlier one. `mt-
 `a_small_plan_of_large_unions_is_refused_where_the_pairwise_loop_refuses_it` compares the two on random
 plans of every kind of footprint, and `two_large_unions_are_checked_without_a_look_at_every_pair` counts.
 
+## Amendment: what a verdict rests on once the lock is released (2026-12-27)
+
+A verdict is made under the lock of the tables, and what it allows happens after the lock has been released.
+Nothing new, but it stood in several places and nowhere as a whole:
+
+1. **A grant over the cells of a shared storage, or over a shared region, appears only in a stop of the
+   world.** One over an owned region appears without a stop, but it changes the verdicts of its issuer alone: who
+   else reaches the storage does so by a loan, and a grant that would take something from that one is refused.
+   The issuer accepts it itself and empties its own caches.
+2. **No safepoint lies between a verdict and the access that goes by it.** So no stop of the world, and no new
+   grant, can fall between the two. Where a process has to wait there, it asks anew.
+3. **A return can come at any moment, and it makes the accesses of all others freer.** A verdict that admits
+   stays right, and one that refuses was right when it was made. Who loses something is the holder, who returns
+   the loan itself or has ended, and is in no access then.
+
+What rests on them:
+
+| What outlives the lock | Rests on | Where |
+|---|---|---|
+| The access to a cell, in ordinary execution or in an attempt | 1, 2, 3 | `access_in`, `ordinary_in_attempt` and `await_in_attempt` in mt-facilities' `shared.rs` |
+| The access to an object of which a range is lent, which the barrier decides each time | 1, 2, 3 | `barrier_miss` |
+| "This cell is not lent", without the lock at all | 1, 2; a return restores the cells before it clears `STATE` | `shared::cell_is_lent` |
+| A process's verdicts by tag, and the inline check of compiled code, which reads the same caches | 1, with the caches emptied at the acceptance: the issuer's, or everybody's in the round of a shared region (ADR-019 J.6) | `AuthorityContext`, `Interpreter::install_in_round` |
+| The members and loans of a subregion that is registered in a shared region: judged before the round, the members again in it | 1, and that only the manager could lend them meanwhile, which is the process that registers | `region_register_subregion`, `register_members` |
+| What `target` and `parts` answer | 3, and that the object is read once, before the question | `told` |
+| The note of a verdict in a member's witness | nothing: it is made under the lock and decides nothing by itself (ADR-020 D.3) | `verdict_subject` |
+| The turn of a waiting access | nothing: whoever is woken asks anew under the lock | `turns`, `further_turns` |
+
+**So whoever adds** a grant over shared storage that appears without a stop, a safepoint between a verdict and
+its access (an allocation in the heap, a send, a wait that goes on where it stopped), or a return that takes
+something from somebody else has to look at every row. A new place that keeps a verdict belongs in the table.
+
 ## Amendment: the members of an ended registration (2026-12-27)
 
 A member of a subregion kept the subdivision of the registration after `unregister:`, and no other subregion
