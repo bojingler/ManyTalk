@@ -2315,6 +2315,40 @@ fn a_session_goes_on_from_the_counts_of_its_image() {
     }
 }
 
+/// ADR-017 H: an image is restored into a session that has given out nothing yet, so a second restore is
+/// refused, and one into a session with a region of its own. The regions of an image have no records (ADR-018
+/// G.3): without an actor, the next number alone says that one has been restored.
+#[test]
+fn an_image_is_restored_into_a_fresh_session_only() {
+    for (actors, spawn) in [
+        (0, ""),
+        (
+            1,
+            "(Actor spawn: ActorTestRecorder) reference send: #note: with: 1.",
+        ),
+    ] {
+        let mut s = Session::open(1, None);
+        let valid = s.int(&format!(
+            "| region array | {spawn}
+             region := OwnedRegion create.
+             array := region allocateDuring: [ Array new: 2 ].
+             (region registerRangeOf: array from: 1 length: 1) isValid ifTrue: [ 1 ] ifFalse: [ 0 ]"
+        ));
+        assert_eq!(valid, 1);
+        s.drain();
+        let roots = s.interp.persist_actors(&mut s.heap).unwrap().unwrap();
+        let roots = [s.interp.nil(), roots[0], roots[1]];
+        let refused = Err("actors are restored into a fresh session only".to_owned());
+        let mut opened = Interpreter::new(&s.heap);
+        assert_eq!(opened.restore_actors(&s.heap, &roots), Ok(actors));
+        assert_eq!(opened.authority.region_count(), 1 + actors);
+        assert_eq!(opened.restore_actors(&s.heap, &roots), refused);
+        let mut begun = Interpreter::new(&s.heap);
+        (begun.authority.write()).create_region(mt_authority::Domain::Process(1));
+        assert_eq!(begun.restore_actors(&s.heap, &roots), refused);
+    }
+}
+
 /// ADR-018 G.3: a descriptor holds its number in a slot, a SmallInteger, from which every operation reads
 /// it. A program does all of them here on an image whose numbers are beyond 32 bits.
 #[cfg(debug_assertions)]
