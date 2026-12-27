@@ -11,7 +11,8 @@
 #                       edit not yet committed
 #   --fresh-cargo-home  a fresh CARGO_HOME in the scratch directory with the network allowed, G.5's
 #                       alternative: cargo then reads the crates.io index once (about 3.4 MB of
-#                       metadata, no crate downloaded) to resolve the test-only stateright
+#                       metadata) and downloads the crates of the trust suite, which the shipped
+#                       program links (crates/mt-trust; ADR-007), about 8 MB
 #   --keep              keep the scratch directory and print where it is
 #
 # The steps:
@@ -20,7 +21,8 @@
 #   2. the documented prerequisites asserted: rustup, cargo and python3 exist; rustc --version is
 #      recorded in the clone, where rust-toolchain.toml chooses the toolchain;
 #   3. the environment of the recommended form: CARGO_HOME the developer's ($CARGO_HOME or
-#      ~/.cargo), read-only — CARGO_NET_OFFLINE=true, CARGO_CACHE_AUTO_CLEAN_FREQUENCY=never, and
+#      ~/.cargo), read-only — CARGO_NET_OFFLINE=true, CARGO_CACHE_AUTO_CLEAN_FREQUENCY=never, so
+#      that it has to hold the trust suite's crates before (cargo fetch --locked), and
 #      afterwards no crate downloaded into or unpacked under it (registry/cache, registry/src, git/)
 #      —; CARGO_TARGET_DIR the clone's own target/, fresh; MANYTALK_IMAGE and RUSTFLAGS unset;
 #      credentials are never read;

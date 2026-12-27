@@ -29,7 +29,11 @@ command to run, `manytalk build`; and 0.10 refuses an image of this version.
   own, `tessera`, stands beside `manytalk`.
 
 What it needed under the hood is part of ManyTalk (the design record
-[ADR-T01](docs/adr/ADR-T01-tessera-remote-objects.md), whose table F names each item):
+[ADR-T01](docs/adr/ADR-T01-tessera-remote-objects.md), whose table F names each item). It brings new classes
+into the kernel: `RemoteObject`, `RemoteStandIn`, `RemoteRouteMissing`, `DeepCopyRefused`, `CleanBlockError`,
+`LocalDeepCopies`, `RemoteDeepCopies`, `RemoteLevel1Copies`, `RemoteCopyPlaceholder`, `Sha384`, `SystemData`,
+`SystemDataError`, `SystemTrust` and `SystemTrustError`, and the classes of their tests. An application's class
+with one of these names is refused when its image is built: give it another name.
 
 - **`RemoteObject`, a third root under `Object`** beside `ValueObject` and `IdentityObject` (§1; H1). Its
   instances are identity objects of their home. Anywhere else a remote object is a *stand-in*: a small

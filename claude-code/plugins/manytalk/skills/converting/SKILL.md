@@ -13,7 +13,7 @@ description: >-
 # Converting classic Smalltalk to ManyTalk
 
 ManyTalk keeps Smalltalk's syntax and the well-known class names, but some semantics differ on
-purpose: temporaries are bound once, class-side state is sealed, `Object` has two subclasses, and
+purpose: temporaries are bound once, class-side state is sealed, no class goes directly below `Object`, and
 the kernel is a library of its own, not a port of a classic one. Converting a package is mostly
 mechanical: lay it out as a project, get it compiling under the classic policies, let
 `manytalk convert` mark what must stay mutable, fix by hand what no tool can see, and prove the
@@ -81,8 +81,8 @@ Then fix what the policies do not cover, until `manytalk build --project .` writ
 
 - every `#superclass : #Object`: `IdentityObject` for anything with state (the safe default),
   `ValueObject` with `#kind : #abstract` for a class-side-only helper that computes. The build
-  says: "`Basket` is a direct subclass of `Object`; §1 allows only `ValueObject` and
-  `IdentityObject`".
+  says: "`Basket` is a direct subclass of `Object`; §1 allows only `ValueObject`, `IdentityObject`
+  and `RemoteObject`"; the last is for TESSERA's remote objects.
 - what the compiler refuses outright: a statement after `^`, an undeclared global such as
   `Semaphore`, `Delay`, `Date`, `Time` or `Random`, which the kernel does not define
   ([references/classic-differences.md](references/classic-differences.md)).

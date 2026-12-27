@@ -47,8 +47,8 @@ The detail, with more examples:
 
 ## 1. Two roots: IdentityObject and ValueObject
 
-`Object` is abstract and has exactly two direct subclasses (spec §1). Every class descends from
-one of them:
+`Object` is abstract, and an application's class descends from one of two of its direct subclasses
+(spec §1). The third, `RemoteObject`, is for TESSERA's remote objects alone (below):
 
 - **`IdentityObject`**: objects with identity and, usually, state that changes: an account, a
   connection, a builder, a cache, a test fixture. `new` answers `self basicNew initialize`, as in
@@ -67,9 +67,10 @@ one of them:
 Choose a value when the fields never change after construction and two objects with the same
 contents should be equal; choose an identity object when anything about it changes or its identity
 matters. Values cross process boundaries freely; an identity object belongs to the process or
-actor that made it (`manytalk:concurrency`). `isValue` tells them apart. For TESSERA a
-third root, `RemoteObject`, is the root of TESSERA's remote objects — resident in one home, a
-stand-in outside it (ADR-T01) —, for the extension's classes, not an ordinary application's.
+actor that made it (`manytalk:concurrency`). `isValue` tells them apart.
+
+`RemoteObject` is the root of the remote objects of TESSERA, an extension: objects that several machines
+keep, each at one home and a *stand-in* anywhere else. Without that extension no class goes there.
 
 ```smalltalk run
 Object subclasses
