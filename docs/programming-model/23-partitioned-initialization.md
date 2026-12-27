@@ -85,3 +85,28 @@ buffer at: partition last + 1 put: #intruder.     "OwnershipError"
 The write is refused before it happens (§4.23.5: overlapping sibling access is prohibited; the
 borrower receives only its designated footprint), the callback goes on with its own range, every
 callback completes, and the buffer equals the input.
+
+## When a lent part pays
+
+While a part of an object is lent, no access to that object can be decided once and remembered. Each
+one asks which loan covers its slot, under a lock that the whole program shares (ADR-018 B.4 step 4).
+The same holds for the parts of a `SharedStorage` (`SharedStorageControl >> registerDisjointRanges:`,
+§4.14.1). The callbacks run beside each other in everything else they do, but they pass this lock one
+after the other.
+
+- **Lend a part** where a callback computes much and touches its slots seldom: it writes each result
+  once, in its place, and nobody has to put the results together.
+- **Work on a copy** where a callback goes over its slots again and again. Fourteen callbacks that each
+  read and write a thousand lent slots many times are slower together than one after the other. Let each
+  one work in an object of its own, which it reaches without the lock, and store the finished values
+  once, or answer them and let the parent put them together.
+
+```smalltalk
+#(1 5)
+    parallelDo: [ :first |
+        | own |
+        own := Array new: 4 withAll: 0.
+        1000 timesRepeat: [ 1 to: 4 do: [ :i | own at: i put: (own at: i) + i ] ].
+        1 to: 4 do: [ :i | buffer at: first + i - 1 put: (own at: i) ] ]
+    under: (BorrowRequest exclusiveEach: ranges).
+```
