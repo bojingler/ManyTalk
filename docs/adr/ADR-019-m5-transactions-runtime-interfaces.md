@@ -1622,6 +1622,10 @@ typed schema lets it cross later boundaries. The specification names the class a
 carries, not its protocol: the accessors `description`, `tag`, `reason`, `minimal`, `origin` and
 `isDescriptive` are corpus choices.
 
+*Amended 2026-12-27:* at a further boundary the new `TransactionFailure` has the tag and the origin of the one
+that crosses, each as the interned Symbol of the same characters (`Interpreter::interned_symbol`), whoever made
+the Symbol. Where one of them is no completed Symbol, both are said as for any other exception.
+
 Its `origin` is `#error` when the exception that crossed was an `Error` and `#nonError`
 otherwise, decided by the class test the scope boundary uses (`Interpreter::is_error`), since
 extraction may run no application method (§19.11.5), `isResumable` included. Its `defaultAction`

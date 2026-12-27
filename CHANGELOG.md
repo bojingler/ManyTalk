@@ -7,6 +7,13 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
 
 ## [Unreleased]
 
+## [0.10.1]
+
+### Fixed
+
+- **The tag and the origin of a `TransactionFailure` that leaves a further transaction are the image's own
+  Symbols** (§1.1, §19.11.5; ADR-019 L.6), whoever made those of the failure that leaves.
+
 ## [0.10.0] - 2026-12-27
 
 ManyTalk 0.10.0 is the first release on the new Foundation Specification of 2026-12-24, which it ships
