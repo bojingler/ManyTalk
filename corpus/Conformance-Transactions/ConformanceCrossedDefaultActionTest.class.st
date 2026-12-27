@@ -140,6 +140,93 @@ ConformanceCrossedDefaultActionTest >> testAnActionThatIsLeftLosesNothing [
 ]
 
 { #category : #tests }
+ConformanceCrossedDefaultActionTest >> testAPassDuringOrAfterASecondSignalLosesItToo [
+	"§5.5.5, §18.2: the handler signals the exception again, and then passes it: in a cleanup block, when a failing
+	task scope has ended that signal with its handler; or in a handler of what the default action of that signal
+	signals. The pass is of the first signal, by which the exception has left the transaction, and nobody takes
+	that one."
+	| inCleanup inHandler |
+	inCleanup := [ :e | TaskScope run: [ :scope |
+		[ e signal ] on: e class do: [ :again | [ KeyNotFound signal ] ensure: [ e pass ] ] ] ].
+	inHandler := [ :e | [ e signal ] on: Notification do: [ :other | e pass ] ].
+	{ Notification -> inCleanup.
+	Warning -> inCleanup.
+	ConformanceSignallingException -> inCleanup.
+	ConformanceSignallingException -> inHandler } do: [ :row | | cell failure |
+		cell := SharedStorage size: 1 initial: 0.
+		failure := [
+			[ Transaction atomic: [
+				cell at: 1 put: 1.
+				ConformanceCrossedDefaultActionTest forward: row key new inLayers: 0 ] ]
+				on: row key
+				do: [ :e | row value value: e. #wentOn ] ]
+					on: TransactionFailure
+					do: [ :e | e return: e ].
+		self assert: TransactionFailure equals: failure class.
+		self assert: { #defaultActionReturned. row key } equals: { failure reason. failure cause class }.
+		self assert: 0 equals: (cell at: 1) ]
+]
+
+{ #category : #tests }
+ConformanceCrossedDefaultActionTest >> testAPassInACleanupBlockOfTheExceptionsOwnSignal [
+	"The same by a handler that the class establishes in its signal. With 'signals' the cleanup block signals the
+	exception anew: a signal of its own, which loses nothing, and the handler takes the exception then. Where another
+	handler has forwarded it out of the transaction, the pass does not ask what that one has set up around, but the
+	new signal does (§18.5)."
+	| run |
+	run := [ :text | ConformanceInsistingSignal signal: text. 5 ].
+	#('passes' 'signals') do: [ :text | | answers |
+		answers := {
+			[ Transaction atomic: [ run value: text ] ].
+			[ [ run value: text ]
+				on: ConformanceInsistingSignal
+				do: [ :e | e return: ([ Transaction atomic: [ e pass ] ]
+					on: ConformanceInsistingSignal
+					do: [ :between | between return: #between ]) ] ] }
+				collect: [ :each | each on: TransactionFailure do: [ :e | e return: e tag ] ].
+		self
+			assert: (text = 'passes'
+				ifTrue: [ { #ConformanceInsistingSignal. #ConformanceInsistingSignal } ]
+				ifFalse: [ { #taken. #between } ])
+			equals: answers ]
+]
+
+{ #category : #tests }
+ConformanceCrossedDefaultActionTest >> testASecondSignalOfTheHandlerLosesNothing [
+	"§5.5.5: the handler has taken the exception and signals it again. The value of the default action is that of this
+	signal, and the handler goes on, also after a pass by the second handler: at once, or in a cleanup block of its
+	block, where a return: that leaves no failing scope ends no handler."
+	{ [ :e | e signal ].
+	[ :e | [ e signal ] on: Notification do: [ :again | again pass ] ].
+	[ :e | [ e signal ] on: Notification do: [ :again | [ again return: 1 ] ensure: [ e pass ] ] ].
+	[ :e | [ TaskScope run: [ :scope |
+		[ e signal ] on: Notification do: [ :again | [ KeyNotFound signal ] ensure: [ e signal ] ] ] ]
+			on: ScopeFailure
+			do: [ :failure | failure return: nil ] ] } do: [ :again |
+				self assert: #wentOn equals: ([
+					Transaction atomic: [ ConformanceCrossedDefaultActionTest forward: Notification new inLayers: 0 ] ]
+						on: Notification
+						do: [ :e | again value: e. e return: #wentOn ]) ]
+]
+
+{ #category : #tests }
+ConformanceCrossedDefaultActionTest >> testANewSignalAfterTheEndOfTheFirstStaysInTheTransaction [
+	"§18.1, §18.4: the exception has left the nested transaction, and its handler fails. That ends its signal with all
+	else in the transaction. In a cleanup block the exception is signalled anew, the only signal that is live there.
+	It is none that has left a transaction: its default action runs inside, and the failure goes on."
+	| failure |
+	failure := [
+		Transaction atomic: [
+			[ Transaction atomicNested: [ ConformanceCrossedDefaultActionTest forward: Notification new inLayers: 0 ] ]
+				on: Notification
+				do: [ :e | [ KeyNotFound signal: 'the first' ] ensure: [ self class note: #anew. e signal. self class note: #after ] ] ] ]
+					on: Exception
+					do: [ :e | e return: e ].
+	self assert: KeyNotFound equals: failure class.
+	self assert: { 1. 1 } equals: { self arrivalsAt: #anew. self arrivalsAt: #after }
+]
+
+{ #category : #tests }
 ConformanceCrossedDefaultActionTest >> testTheFailureAcrossAProcess [
 	"§19.8: the outcome of a future has the exception among the causes. Whoever asks for the value receives a
 	failure whose tag names it; as with every exception, the reconstruction has no cause."

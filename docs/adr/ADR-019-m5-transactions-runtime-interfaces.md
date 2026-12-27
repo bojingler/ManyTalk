@@ -1514,6 +1514,9 @@ decision on open question 9 added to the Foundation (roadmap D33) and their deci
   The frame below the reconstruction's signal says what has happened: `NativeKind::Crossed`, or
   `Forwarded` where a handler has entered the scope. When the action of the delivering signal has
   returned, that is noted there (`Process::lose_crossed`), and what comes back to such a frame is lost.
+  A `pass` of that signal is the same signal, also while its handler's second one lasts or after an exit has
+  ended that (`Process::goes_on_with`; ADR-040 B, C). Counted by their frames the two were one too many: the
+  lost transaction answered the value of the action (*corrected on 2026-12-27, before 0.11.0*).
   Without the note the value is that of a handler in the exception's own method `signal`, which has
   accepted it, and it stays the value of the send. *Rejected:* to note it as the action begins. A
   completion or a restart can leave the action for such a handler, and the note would have to be taken

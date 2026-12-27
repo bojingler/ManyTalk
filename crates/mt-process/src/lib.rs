@@ -2822,12 +2822,14 @@ mod tests {
                 let passes = signal == SearchBy::Pass;
                 assert_eq!(p.signal_of(e), Some(if passes { first } else { next }));
                 assert_eq!(p.goes_on_with(delivery, next, e), passes);
+                assert_eq!(p.delivers(next, e), passes);
                 assert_eq!(p.signal_passed_by(first_handler, next + 1), Some(first));
                 p.drop_frames_above(height - 1);
             }
             // Its default action, or the handler that gets it and what that one passes on.
             let action = default_action(&mut p, RunsFor::PassedSignal);
             assert_eq!(p.signal_of(e), Some(first));
+            assert!(p.delivers(action, e) && !p.delivers(second, e));
             p.drop_frames_above(action - 1);
             handled(&mut p, outer, RunsFor::PassedSignal);
             assert_eq!([p.signal_of(e), p.signal_handled(e)], [Some(first); 2]);
