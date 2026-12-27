@@ -5922,6 +5922,30 @@ that it is delegated from are left out before that comparison now and not after 
 `what_a_holder_of_many_parts_may_lend_on_is_found_as_by_a_comparison_with_each` compares the two ways on random
 loans.
 
+**Forming a union** (§4.13.1, G.3). `unionOf:` holds no lock, but it is one primitive, and a stop of the
+world waits for its end. It compared each leaf of a part with those of all parts before, n²/2 for n
+footprints. They are sorted now (`parts_are_disjoint`). And it walked through what is beneath each part anew:
+a graph of unions, each of all w unions of the level below, took w³ steps for every level. One list for the
+whole call says now under which part a footprint was met first (`Leaves`). What a later part names again overlaps
+itself if it is not empty, and is looked at once more, since a union of empty ones may be named again. So the walk
+takes at most twice the size of the graph.
+
+| Footprints of one union | Comparisons before | Leaves sorted now |
+|---|---|---|
+| 100 | 4,950 | 100 |
+| 1,000 | 499,500 | 1,000 |
+| 3,000 | 4,498,500 | 3,000 |
+
+| Graph over empty ranges, wide × deep | Steps before | after |
+|---|---|---|
+| 10 × 4 | 4,210 | 1,010 |
+| 40 × 4 | 259,240 | 16,040 |
+| 120 × 4 | 6,940,920 | 144,120 |
+| 120 × 8 | 13,852,920 | 374,520 |
+
+`the_parts_of_a_union_are_disjoint_where_a_comparison_of_each_with_each_says_so` compares the sorting with
+the old comparison.
+
 **A part and its number** (B.2, B.4 step 4; ADR-022 J row 4). A node of the range index names its part by a
 number. That was counted by going through the loan's unions (`nth_slots`), at each hit, and who needed the
 part went through the loan once more. So whatever met n parts of a loan of n parts took n² steps: lending on a union

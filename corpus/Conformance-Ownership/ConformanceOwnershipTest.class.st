@@ -263,8 +263,9 @@ ConformanceOwnershipTest >> testFootprintsCollectedOneByOneFormAUnion [
 ConformanceOwnershipTest >> testAnEmptyFootprintIsNamedInAUnionAgainAndAgain [
 	"§4.13.4 'Empty footprints': an empty range overlaps nothing, itself included, so a union names it, or a
 	union of it, twice. Forty such unions, one within the other, name it more often than anybody could count,
-	and nine that name the one within them a hundred times are lent. Each of them is looked at once."
-	| region buffer none one var union |
+	and nine that name the one within them a hundred times are lent. Each of them is looked at once, or twice
+	where a later part names it again: what is not empty overlaps itself there, however deep it lies."
+	| region buffer none one both var union |
 	region := OwnedRegion create.
 	buffer := region allocateDuring: [ Array new: 2 ].
 	none := region registerRangeOf: buffer from: 1 length: 0.
@@ -274,6 +275,10 @@ ConformanceOwnershipTest >> testAnEmptyFootprintIsNamedInAUnionAgainAndAgain [
 	self assert: union isValid.
 	self assert: (FootprintDescriptor unionOf: { union. one. union }) isValid.
 	self should: [ FootprintDescriptor unionOf: { one. union. one } ] raise: InvalidFootprint.
+	both := FootprintDescriptor unionOf: { union. one }.
+	self assert: (FootprintDescriptor unionOf: { union. none. both. union }) isValid.
+	{ { union. both. FootprintDescriptor unionOf: { both } }. { FootprintDescriptor unionOf: { union. both }. none. one } }
+		do: [ :parts | self should: [ FootprintDescriptor unionOf: parts ] raise: InvalidFootprint ].
 	union := none.
 	1 to: 8 do: [ :i | union := FootprintDescriptor unionOf: (Array new: 100 withAll: union) ].
 	union := FootprintDescriptor unionOf: { union. one }.

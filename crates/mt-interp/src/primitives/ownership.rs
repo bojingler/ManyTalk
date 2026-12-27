@@ -31,7 +31,7 @@
 //! execution and a cached shared verdict must not outlive the install; `basicResize:` refuses a
 //! shared region's object, and `transferUnitDefine` (`mt-facilities`) the region itself.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 use mt_authority::precedence::Mark;
 use mt_authority::shared::{self as cells, CellRange};
@@ -1818,14 +1818,14 @@ fn refuse_stranger(
 
 /// A leaf of a footprint tree, for disjointness checks. An empty footprint — a zero-length range,
 /// a subregion without a member — is none: it is disjoint from every footprint (§4.13.4).
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Leaf {
-    Range(Oop, i64, i64),
+    /// Slots of an object, or cells of a shared storage, which lies in no region: the first, and one
+    /// past the last.
+    Slots(Oop, i64, i64),
     Subregion(Tag),
     /// The whole region (`wholeRegionFootprint`): it overlaps every footprint of its region.
     Whole,
-    /// Cells of the one shared storage that a union has its parts of.
-    Cells(CellRange),
 }
 
 /// The shared storage that `descriptor` names and the cells of it that its record `kind` covers: a
@@ -1879,76 +1879,121 @@ fn descriptor_storage(heap: &Heap, descriptor: Oop) -> Option<Oop> {
     }
 }
 
-/// The leaves of `descriptor`, a union's by the parts its record names ([`union_parts`]), into `out`;
-/// `false` for anything that is no footprint. A union may lie within unions as deep as a program
-/// has nested them, one more with each footprint it collects, so the walk keeps the parts it has still
-/// to look at in a list of its own. It looks at each once: what a union names twice are empty
-/// registrations or unions of these, and following each path to them would take twice as long with
-/// every union around it.
-fn leaves(
-    interp: &Interpreter,
-    heap: &Heap,
-    descriptor: Oop,
-    out: &mut Vec<Leaf>,
-) -> Result<bool, VmError> {
-    let mut seen = HashSet::new();
-    let mut pending = vec![descriptor];
-    while let Some(descriptor) = pending.pop() {
-        let Some(id) = footprint_of(interp, heap, descriptor) else {
-            return Ok(false);
-        };
-        if !seen.insert(id) {
-            continue;
-        }
-        let Some(record) = interp.authority.footprint(id) else {
-            return Ok(false);
-        };
-        match &record.kind {
-            FootprintKind::Range { .. } => {
-                if let Some((t, f, l)) = range_of(heap, descriptor)?
-                    && l > 0
-                {
-                    out.push(Leaf::Range(t, f, l));
-                }
-            }
-            FootprintKind::Subregion(sub) => {
-                if !interp.authority.read().is_memberless(*sub) {
-                    out.push(Leaf::Subregion(sub.tag()));
-                }
-            }
-            FootprintKind::WholeRegion(_) => out.push(Leaf::Whole),
-            FootprintKind::SharedStorage { .. } | FootprintKind::StorageRange { .. } => {
-                match storage_cells(heap, descriptor, &record.kind) {
-                    Some((_, cells)) if cells.len > 0 => out.push(Leaf::Cells(cells)),
-                    Some(_) => {}
-                    None => return Ok(false),
-                }
-            }
-            FootprintKind::Union(ids) => {
+/// What a union to be is made of: every footprint that its parts name, through the unions among them.
+#[derive(Default)]
+struct Leaves {
+    /// The leaves, each with the number of the part that names it.
+    found: Vec<(u32, Leaf)>,
+    /// Every footprint met: the first part that names it, and whether it is a leaf of `found`.
+    met: HashMap<FootprintId, (u32, bool)>,
+    /// Those that a later part names again.
+    again: HashSet<FootprintId>,
+}
+
+impl Leaves {
+    /// Adds what `descriptor` names, a union's by the parts its record has ([`union_parts`]), as the
+    /// part `part`; `false` for anything that is no footprint, and where the part names something that is
+    /// not empty and that an earlier part names too: it overlaps itself.
+    ///
+    /// A union may lie within unions as deep as a program has nested them, one more with each footprint
+    /// it collects, so the walk keeps the parts it has still to look at in a list of its own. It looks at
+    /// each once, and a second time where a later part names it again: what may be named twice are empty
+    /// registrations or unions of these, and following each path to them would take twice as long with
+    /// every union around it.
+    fn add(
+        &mut self,
+        interp: &Interpreter,
+        heap: &Heap,
+        part: u32,
+        descriptor: Oop,
+    ) -> Result<bool, VmError> {
+        let mut pending = vec![descriptor];
+        while let Some(descriptor) = pending.pop() {
+            let Some(id) = footprint_of(interp, heap, descriptor) else {
+                return Ok(false);
+            };
+            let first = match self.met.get(&id) {
+                None => true,
+                Some(&(by, _)) if by == part => continue,
+                Some((_, true)) => return Ok(false),
+                Some((_, false)) if !self.again.insert(id) => continue,
+                Some((_, false)) => false,
+            };
+            let Some(record) = interp.authority.footprint(id) else {
+                return Ok(false);
+            };
+            if let FootprintKind::Union(ids) = &record.kind {
                 let Some(parts) = union_parts(interp, heap, descriptor, ids) else {
                     return Ok(false);
                 };
                 pending.extend(parts);
             }
+            if !first {
+                continue;
+            }
+            let leaf = match &record.kind {
+                FootprintKind::Range { .. } => range_of(heap, descriptor)?
+                    .filter(|&(_, _, len)| len > 0)
+                    .map(|(target, first, len)| Leaf::Slots(target, first, first + len)),
+                FootprintKind::Subregion(sub) => (!interp.authority.read().is_memberless(*sub))
+                    .then_some(Leaf::Subregion(sub.tag())),
+                FootprintKind::WholeRegion(_) => Some(Leaf::Whole),
+                FootprintKind::SharedStorage { .. } | FootprintKind::StorageRange { .. } => {
+                    let Some((storage, cells)) = storage_cells(heap, descriptor, &record.kind)
+                    else {
+                        return Ok(false);
+                    };
+                    let first = i64::from(cells.first);
+                    (cells.len > 0)
+                        .then(|| Leaf::Slots(storage, first, first + i64::from(cells.len)))
+                }
+                FootprintKind::Union(_) => None,
+            };
+            self.met.insert(id, (part, leaf.is_some()));
+            self.found.extend(leaf.map(|leaf| (part, leaf)));
         }
+        Ok(true)
     }
-    Ok(true)
 }
 
-fn disjoint(heap: &Heap, a: Leaf, b: Leaf) -> bool {
-    match (a, b) {
-        (Leaf::Whole, _) | (_, Leaf::Whole) => false,
-        (Leaf::Range(t1, f1, l1), Leaf::Range(t2, f2, l2)) => {
-            t1 != t2 || !ranges_overlap(f1, l1, f2, l2)
-        }
-        (Leaf::Range(t, _, _), Leaf::Subregion(tag))
-        | (Leaf::Subregion(tag), Leaf::Range(t, _, _)) => heap.tag(t) != tag,
-        (Leaf::Subregion(x), Leaf::Subregion(y)) => x != y,
-        // One storage's, as the caller has checked.
-        (Leaf::Cells(a), Leaf::Cells(b)) => !a.overlaps(b),
-        // A storage lies in no region.
-        (Leaf::Cells(_), _) | (_, Leaf::Cells(_)) => true,
+/// Whether no two leaves of different parts overlap (§4.13.4), each given with the number of its part;
+/// `tag_of` is an object's tag. By sorting, since a program may name as many footprints as it has
+/// registered: a comparison of each with each would hold up every stop of the world for as long.
+fn parts_are_disjoint(leaves: &[(u32, Leaf)], tag_of: impl Fn(Oop) -> Tag) -> bool {
+    let whole = leaves.iter().find(|(_, leaf)| *leaf == Leaf::Whole);
+    if let Some((whole, _)) = whole {
+        return leaves.iter().all(|(part, _)| part == whole);
     }
+    let mut subregions = Vec::new();
+    let mut slots = Vec::new();
+    for &(part, leaf) in leaves {
+        match leaf {
+            Leaf::Slots(object, first, end) => slots.push((object, first, end, part)),
+            Leaf::Subregion(tag) => subregions.push((tag.0, part)),
+            Leaf::Whole => {}
+        }
+    }
+    subregions.sort_unstable();
+    slots.sort_unstable();
+    if (subregions.windows(2)).any(|two| two[0].0 == two[1].0 && two[0].1 != two[1].1) {
+        return false;
+    }
+    // Of the object at hand: how far the slots before reach, and the part that does. Whatever else reaches
+    // over a slot from another part has overlapped that one.
+    let mut reached: Option<(Oop, u32, i64)> = None;
+    for &(object, first, end, part) in &slots {
+        let tag = tag_of(object).0;
+        let at = subregions.partition_point(|&(sub, _)| sub < tag);
+        if (subregions.get(at)).is_some_and(|&(sub, by)| sub == tag && by != part) {
+            return false;
+        }
+        reached = match reached.filter(|r| r.0 == object) {
+            Some((_, by, furthest)) if first < furthest && by != part => return false,
+            Some(before) if before.2 >= end => Some(before),
+            _ => Some((object, part, end)),
+        };
+    }
+    true
 }
 
 /// `FootprintDescriptor class >> unionOf:` (§4.13.1): a union over valid, pairwise disjoint
@@ -1969,10 +2014,10 @@ pub fn footprint_union(
     };
     let count = footprints.len();
     let mut ids = Vec::new();
-    let mut all_leaves = Vec::new();
+    let mut leaves = Leaves::default();
     // The region and the storage of the first one, which the others share.
     let mut within = None;
-    for &d in &footprints {
+    for (part, &d) in (0..).zip(&footprints) {
         let Some(id) = footprint_of(interp, heap, d) else {
             return Ok(PrimResult::Fail);
         };
@@ -1984,18 +2029,13 @@ pub fn footprint_union(
             return Ok(PrimResult::Fail);
         }
         within = Some(lies_in);
-        let mut mine = Vec::new();
-        if !leaves(interp, heap, d, &mut mine)? {
+        if !leaves.add(interp, heap, part, d)? {
             return Ok(PrimResult::Fail);
         }
-        if mine
-            .iter()
-            .any(|&m| all_leaves.iter().any(|&o| !disjoint(heap, m, o)))
-        {
-            return Ok(PrimResult::Fail);
-        }
-        all_leaves.extend(mine);
         ids.push(id);
+    }
+    if !parts_are_disjoint(&leaves.found, |object| heap.tag(object)) {
+        return Ok(PrimResult::Fail);
     }
     let Some((region, storage)) = within else {
         return Ok(PrimResult::Fail);
@@ -4511,6 +4551,55 @@ mod tests {
     use mt_core::{ChildIdx, ClassIndex, Format, WorkerId};
     use mt_heap::{HeapConfig, RootSet};
     use mt_ledger::LeaseKind;
+
+    /// Whether two leaves of a region, or of a storage, overlap (§4.13.4).
+    fn overlap(tag_of: impl Fn(Oop) -> Tag, a: Leaf, b: Leaf) -> bool {
+        match (a, b) {
+            (Leaf::Whole, _) | (_, Leaf::Whole) => true,
+            (Leaf::Slots(t1, f1, e1), Leaf::Slots(t2, f2, e2)) => {
+                t1 == t2 && ranges_overlap(f1, e1 - f1, f2, e2 - f2)
+            }
+            (Leaf::Slots(t, ..), Leaf::Subregion(tag))
+            | (Leaf::Subregion(tag), Leaf::Slots(t, ..)) => tag_of(t) == tag,
+            (Leaf::Subregion(x), Leaf::Subregion(y)) => x == y,
+        }
+    }
+
+    #[test]
+    fn the_parts_of_a_union_are_disjoint_where_a_comparison_of_each_with_each_says_so() {
+        // §4.13.1, §4.13.4: over random parts of up to four leaves: ranges of six objects, two of which
+        // lie in each of three subregions, the subregions themselves and rarely the whole region. What
+        // one part names twice is no overlap, since it is one footprint or was empty.
+        let tag_of = |object: Oop| Tag(40 + object.small_integer_value().unwrap() as u32 / 2);
+        let mut state = 0x5EED_u64;
+        let mut draw = |n: u64| {
+            state = state
+                .wrapping_mul(6_364_136_223_846_793_005)
+                .wrapping_add(1_442_695_040_888_963_407);
+            (state >> 33) % n
+        };
+        let mut said = [0; 2];
+        for _ in 0..40_000 {
+            let mut leaves = Vec::new();
+            for part in 0..1 + draw(6) as u32 {
+                for _ in 0..draw(5) {
+                    let first = 1 + draw(40) as i64;
+                    let object = Oop::small_integer(draw(6) as i64).unwrap();
+                    leaves.push(match draw(60) {
+                        0 => (part, Leaf::Whole),
+                        1..=6 => (part, Leaf::Subregion(Tag(40 + draw(5) as u32))),
+                        _ => (part, Leaf::Slots(object, first, first + 1 + draw(6) as i64)),
+                    });
+                }
+            }
+            let disjoint = leaves.iter().enumerate().all(|(i, &(part, leaf))| {
+                (leaves[..i].iter()).all(|&(by, other)| by == part || !overlap(tag_of, leaf, other))
+            });
+            assert_eq!(parts_are_disjoint(&leaves, tag_of), disjoint, "{leaves:?}");
+            said[usize::from(disjoint)] += 1;
+        }
+        assert!(said.iter().all(|&n| n > 8_000), "{said:?}");
+    }
 
     /// The pid of the holder of the `i`-th grant [`lent_storage`] installs.
     fn holder(i: usize) -> u64 {
