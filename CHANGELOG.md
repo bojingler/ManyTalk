@@ -69,6 +69,26 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
   `MANYTALK_SUPERVISOR_LIMITS=accept=120,call=120`; that start can take over a minute, and later ones do not
   need it.
 
+### Known limits
+
+- **Source text that nests very deep, or chains very long, ends the whole program**, with a stack overflow in the
+  compiler and not with a `CompilationError`: when a worker compiles it, from somewhere above 700 nested
+  parentheses or 2,000 binary messages in one expression (`a , b , c …`); on the main thread, from somewhere above
+  2,000 and 5,000. `mcp` and `serve --project … --mcp` start their image again, but what lived in the image alone is
+  lost, and every workspace is closed; any other `serve` ends. No text written by hand comes near it; text that a
+  program generates can. Split such an expression into several statements. In 0.10.0 too; 0.11 will refuse such a
+  text.
+- **`on:do:` with something that is no exception class,** such as `nil` or a number, searches for ever as soon as
+  an exception is signaled in its block. The process goes on until it is cancelled; the others go on beside it, but
+  with a single worker (`--parallel --workers 1`) they wait longer and longer. In 0.10.0 too; 0.11 will settle what
+  such a handler does.
+- **Other processes can read the name that a process gives itself in a transaction before the transaction has
+  ended** (`Process >> name`). An abort gives the process its old name back. Whoever has read the new one by then
+  keeps it as a String of its own. 0.11 decides whether that stays.
+- **A session numbers its network connections up to 4,294,967,295** and then begins again at the first ones, which
+  a server's own listener still has: it may stop answering or be closed then. Start a server again before that; at
+  1,000 connections a second it takes 49 days. In 0.10.0 too; 0.11 has larger numbers.
+
 ## [0.10.0] - 2026-12-27
 
 ManyTalk 0.10.0 is the first release on the new Foundation Specification of 2026-12-24, which it ships
