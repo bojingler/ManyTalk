@@ -515,6 +515,16 @@ pub(crate) fn special(heap: &Heap, interp: &Interpreter, index: usize) -> Result
     rt_slot(heap, interp.special, index)
 }
 
+/// Why no byte value was completed of `bytes`: they are no text, which is the program's error whose
+/// bytes they are ([`VmError::NotText`]), or the heap is not as it should be.
+fn refused_bytes(bytes: &[u8]) -> VmError {
+    if std::str::from_utf8(bytes).is_err() {
+        VmError::NotText
+    } else {
+        VmError::Layout("completion of a fresh byte value")
+    }
+}
+
 /// The interned Symbol spelled `name`, if any: a probe of the hashed symbol table (ADR-038 B;
 /// `mt_heap::symbols`) under the heap's symbol lock (`SharedHeap::symbols_lock`; another worker
 /// may be inserting), held for the few slots it reads. The table is the image's of `heap`, whose
@@ -850,7 +860,8 @@ impl Interpreter {
         self.new_runtime_object(heap, process, well_known_classes::ARRAY, len)
     }
 
-    /// A completed byte value (String, Symbol, ByteArray) of well-known class `position`.
+    /// A completed byte value (String, Symbol, ByteArray) of well-known class `position`. A String or a
+    /// Symbol holds UTF-8: with other bytes it is [`VmError::NotText`], which a primitive passes on.
     pub fn new_byte_value(
         &mut self,
         heap: &mut Heap,
@@ -908,9 +919,9 @@ impl Interpreter {
         }
         let oop = self.alloc(heap, process, request)?;
         heap.set_bytes(oop, bytes);
-        self.values
-            .complete_bytes(heap, oop)
-            .map_err(|_| VmError::Layout("completion of a fresh byte value"))?;
+        if self.values.complete_bytes(heap, oop).is_err() {
+            return Err(refused_bytes(bytes));
+        }
         Ok(oop)
     }
 
@@ -1063,7 +1074,7 @@ impl Interpreter {
         heap.set_bytes(symbol, name);
         // What `mt_values` checks before it completes a Symbol (§1.8): its bytes are UTF-8.
         if std::str::from_utf8(name).is_err() || heap.complete_value(symbol, hash).is_err() {
-            return Err(VmError::Layout("completion of a fresh byte value"));
+            return Err(refused_bytes(name));
         }
         Ok(symbol)
     }

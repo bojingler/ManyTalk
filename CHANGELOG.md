@@ -27,6 +27,13 @@ full entry, `git show vX.Y.Z:CHANGELOG.md`.
   is `InvalidArgument`, a String still under construction too, and the process keeps the name it had; it was
   `OwnershipError`, or taken. The copy is made outside the running transaction, and an abort gives the process its
   old name back as before. Where the heap has no room for the copy, the process gets `ResourceExhausted`.
+- **A String or a Symbol made of bytes that are no text is an error that a program can handle** (§1.9.1,
+  §19.11.6). A String that `basicNew:` has made can hold any bytes until it is completed. Where such bytes
+  were no UTF-8, `asSymbol` ended the whole run with a "fatal interpreter error", and no handler and no
+  `ensure:` ran. So did `asString` and `printString` of a Symbol made in the same way. Now they signal
+  `ValueConstructionError`, as `complete` does, in the process that asks. A failure that holds a
+  `StringBuilder` with such bytes had the same end when it left a transaction. It is delivered now, and its
+  description of the builder lists no fields. In 0.10.0 and 0.9.3.
 
 ## [0.10.0] - 2026-12-27
 

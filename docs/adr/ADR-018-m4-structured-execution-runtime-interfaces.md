@@ -2605,7 +2605,10 @@ departures are listed per slice.
   A refused fill ends the primitive with `VmError::FillRefused`, which the send signals as
   `BoundaryViolation` (`Interpreter::primitive_error`: receiver and arguments dropped, the
   resumption value the send's value; an error after the primitive pushed frames stays fatal) —
-  the path A8.3 extends to allocation faults.
+  the path A8.3 extends to allocation faults. Bytes that are no UTF-8 take it as well (2026-12-27):
+  where a primitive is to make a String or a Symbol of them, `Interpreter::new_byte_value` and
+  `intern` answer `VmError::NotText`, and the send signals `ValueConstructionError`, as `complete`
+  does for the object that holds them (§1.9.1).
 - *Verification.* Rust tests: fresh verdicts for the holder, the owner, a sibling and a stranger,
   consolidation into the region at removal, the acceptance's refusals in order, whole-region
   grants live and in the plan, a turn issuing into its actor's region, the tag credit spent per
