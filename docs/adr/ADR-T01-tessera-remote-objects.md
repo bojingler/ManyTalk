@@ -384,7 +384,13 @@ transition and never run the method again (§1.3, §2.1). TESSERA defines its ow
 6. **The router keeps the homes of the image** in a `SharedDictionary` behind a sealed class-side
    constant, holding its `SharedReference` (ADR-014's pattern; spike (b): it is bound by the
    class-side `initialize` in the project's load step, and an actor spawned there survives the
-   build).
+   build). *Amended 2026-12-28:* a home does not survive one. Two systems started from one image went
+   on with the home in it, and gave out the same OIDs (TESSERA §1.1.1, §2.1, §6.4.3; Foundation
+   §28.7.4). The home, its log, the identity authority and the simulated world, which owns its
+   voters' stores and the journals, each hold a region that an image cannot carry
+   (`TesseraImageGuard`; ADR-017 H), so `manytalk build`, which alone saves an image, ends with an
+   error that names the actor. A session issued while an image is built names an authority that the
+   image does not carry.
 7. **Bit H0.7 was left reserved** for a later use on evidence — marking residents, so that the
    boundary engine itself substitutes a resident by its stand-in on the way out of its home — and
    is main's `RESIZED` since the merge of its 0.9.0 (D205): no bit of H0 is left, so such a mark

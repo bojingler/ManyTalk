@@ -8,8 +8,8 @@ Class {
 
 { #category : #'instance creation' }
 TesseraHome class >> newActorBehaviour: anArray [
-	"anArray is { a TesseraHomeConfiguration. the ActorReference of the home's log }."
-	^ self new setConfiguration: anArray first log: (anArray at: 2)
+	"anArray is { a TesseraHomeConfiguration. the ActorReference of the home's log }. No image carries a home (TesseraImageGuard)."
+	^ TesseraImageGuard standIn: (self new setConfiguration: anArray first log: (anArray at: 2))
 ]
 
 { #category : #'instance creation' }

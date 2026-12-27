@@ -13,8 +13,9 @@
 //! finding the checkout's corpus with no `--kernel` (B.2's note, slice WS-CC3), `run --project`
 //! processes started together with build directories of their own and without the step limit
 //! (ADR-T01 F row H12, TESSERA's decision T28), the usage rules of `--project`, `--kernel`
-//! and `--build-dir`, and generated applications at size: 4 000 classes built and the boot's
-//! steps a class bounded (the size audit's F22 and F23, slice WS-K94). The
+//! and `--build-dir`, generated applications at size: 4 000 classes built and the boot's
+//! steps a class bounded (the size audit's F22 and F23, slice WS-K94), and the refusal of an image
+//! with a TESSERA home in it (ADR-T01 D.6). The
 //! browser's write-back under `serve --project` is `serve.rs`'s. Standard library only (ADR-007).
 
 mod common;
@@ -985,4 +986,93 @@ fn the_boots_steps_grow_linearly_with_the_applications_classes() {
         high * 4 <= low * 5 && low * 4 <= high * 5,
         "{low} and {high} steps a class: the cost of a class grew with the application"
     );
+}
+
+/// ADR-T01 D.6 as amended: no image holds a TESSERA home, so no two systems go on with one and give
+/// out the same OIDs. A copy of `tessera/` gets a class whose class-side `initialize`, which the
+/// load step runs, starts one of the actors that serve a deployment — the identity authority, a
+/// home's log, a home whose authority has ended, a simulated group — and the build is refused each
+/// time with the actor's name, no image written (`TesseraImageGuard`). The same class without an
+/// actor builds.
+#[test]
+fn no_image_carries_a_home_its_log_or_its_authority() {
+    let Some(kernel) = kernel() else { return };
+    let project = scratch("home-in-image").join("tessera");
+    copy_tree(&repo_root().join("tessera/src"), &project.join("src"));
+    write(
+        &project,
+        &[
+            ("project.st", "Project { #name : 'Homes' }"),
+            (
+                "src/Case-Homes/package.st",
+                "\"A case of project.rs.\"\nPackage { #name : #'Case-Homes', \
+                 #requires : [ #'Tessera-Examples', #'Tessera-Simulation' ] }",
+            ),
+        ],
+    );
+    // Each case keeps what it starts: an actor that nothing reaches is reclaimed before the save.
+    let spawned = "(Actor spawn: TesseraAuthority with: (ActorSpec build: [ :spec | \
+                   spec name: 'case authority'; arguments: 'deployment' utf8Encoded ]))";
+    let authority = format!("Kept := {spawned} reference");
+    let log = "Kept := (Actor spawn: TesseraLocalLog with: (ActorSpec build: [ :spec | \
+               spec name: 'case log'; arguments: 'group' utf8Encoded ])) reference";
+    let home = format!(
+        "| control authority |\n\tcontrol := {spawned}.\n\tauthority := control reference.\n\t\
+         Kept := TesseraHome spawnWith: \
+         (TesseraHomeConfiguration home: (authority request: #createHome) observation value \
+         timeline: 1 group: 'group' utf8Encoded root: #TesseraStock classes: #(#TesseraStock) \
+         serials: #(1 9) effects: #(1 9) manifest: #[] \
+         credential: (authority request: #credentialBytes) observation value \
+         floor: (authority request: #floorBytes) observation value) log: authority.\n\tcontrol close"
+    );
+    let cases = [
+        (
+            authority.as_str(),
+            Some("actor 'case authority' holds a region"),
+        ),
+        (log, Some("actor 'case log' holds a region")),
+        (home.as_str(), Some("actor 'tessera home 1' holds a region")),
+        (
+            "Kept := TesseraWorld spawnSeed: 1 voters: 3",
+            Some("actor 'tessera world' holds a region"),
+        ),
+        ("Kept := nil", None),
+    ];
+    let image = project.join("homes.mtimage");
+    for (starts, refusal) in cases {
+        write(
+            &project,
+            &[(
+                "src/Case-Homes/CaseHomes.class.st",
+                &format!(
+                    "\"A case of project.rs.\"\nClass {{\n\t#name : #CaseHomes,\n\t#superclass : \
+                     #IdentityObject,\n\t#classVars : [ 'Kept' ],\n\t#category : 'Case-Homes'\n}}\n\n\
+                     {{ #category : #'class initialization' }}\nCaseHomes class >> initialize [\n\t\
+                     {starts}\n]\n"
+                ),
+            )],
+        );
+        let built = run(&[
+            "build",
+            "--project",
+            project.to_str().unwrap(),
+            "--kernel",
+            kernel.to_str().unwrap(),
+            "-o",
+            image.to_str().unwrap(),
+        ]);
+        let err = text(&built.stderr);
+        match refusal {
+            Some(refusal) => {
+                assert_eq!(built.status.code(), Some(1), "{starts}: {err}");
+                assert!(err.contains(refusal), "{starts}: {err}");
+                assert!(!image.exists(), "{starts}: an image was written");
+            }
+            None => {
+                assert!(built.status.success(), "{starts}: {err}");
+                assert!(image.exists());
+            }
+        }
+    }
+    let _ = std::fs::remove_dir_all(project.parent().unwrap());
 }

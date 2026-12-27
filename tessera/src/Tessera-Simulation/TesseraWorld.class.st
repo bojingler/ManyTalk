@@ -28,13 +28,13 @@ Class {
 
 { #category : #'instance creation' }
 TesseraWorld class >> newActorBehaviour: anArray [
-	"anArray is { seed. voters. timing. delays }, or { seed. voters. timing. delays. groups } for several groups of that many voters each (TM5's slice 5c): timing { electionMin. electionMax. heartbeat. batch } and delays { min. max }, in simulated ticks."
-	^ self new
+	"anArray is { seed. voters. timing. delays }, or { seed. voters. timing. delays. groups } for several groups of that many voters each (TM5's slice 5c): timing { electionMin. electionMax. heartbeat. batch } and delays { min. max }, in simulated ticks. My voters' stores and the journals are mine, so no image carries me (TesseraImageGuard)."
+	^ TesseraImageGuard standIn: (self new
 		setSeed: anArray first
 		groups: (anArray size > 4 ifTrue: [ anArray at: 5 ] ifFalse: [ 1 ])
 		voters: (anArray at: 2)
 		timing: (anArray at: 3)
-		delays: (anArray at: 4)
+		delays: (anArray at: 4))
 ]
 
 { #category : #'instance creation' }

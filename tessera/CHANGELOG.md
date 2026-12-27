@@ -40,6 +40,10 @@ hood slice, and the decisions T1 onward. What comes next is [ROADMAP.md](ROADMAP
   committed, but no replica could make the object from the entry: the home answered nobody again, after a restart
   neither. Such a request is recorded as rejected now (`#notPersistable`), and a home whose root's class is not named
   does not open ([docs/modelling.md](docs/modelling.md)).
+- **No image carries a home.** A home that a class-side `initialize` of a project opened, while its image was built,
+  was in the image; two systems started from it both went on with it and gave out the same OIDs and the same sessions.
+  `manytalk build` ends with an error now that names the actor: a home, its log, the identity authority or a simulated
+  group. A home is opened by the program that a system runs ([docs/deploying.md](docs/deploying.md)).
 
 ### With the merge into main (2026-12-27)
 

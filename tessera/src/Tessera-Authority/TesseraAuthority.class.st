@@ -18,7 +18,8 @@ Class {
 
 { #category : #'instance creation' }
 TesseraAuthority class >> newActorBehaviour: aDeployment [
-	^ self new setDeployment: aDeployment
+	"No image carries an identity authority (TesseraImageGuard)."
+	^ TesseraImageGuard standIn: (self new setDeployment: aDeployment)
 ]
 
 { #category : #homes }

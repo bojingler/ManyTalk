@@ -30,6 +30,13 @@ callers are served beside it, so that whatever a caller does, the voter goes on.
 on whichever node leads first, and every node answers callers once its replica holds the home's
 root.
 
+**An image holds no home.** `manytalk build` ends with an error that names the actor (`cannot save the
+image: actor 'tessera home 1' holds a region …`) where a class-side `initialize` of a project has
+started a home, its log, an identity authority or a simulated group: every system started from such an
+image would go on with it, and all of them would give out the same object IDs (§1.1.1, §6.4.3). Start
+them from the program that a process runs, as `TesseraNodeMain` and `TesseraAuthorityMain` do and
+`TesseraExampleDeployment` does in one image; what they knew before comes back from the data directory.
+
 ## The identity authority
 
 Phase 0's single identity authority (§6.4.1) is a process of its own, started by

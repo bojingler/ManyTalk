@@ -8,7 +8,8 @@ Class {
 
 { #category : #'instance creation' }
 TesseraLocalLog class >> newActorBehaviour: aGroupIdentity [
-	^ self new setGroup: aGroupIdentity
+	"No image carries a home's log (TesseraImageGuard)."
+	^ TesseraImageGuard standIn: (self new setGroup: aGroupIdentity)
 ]
 
 { #category : #faults }
