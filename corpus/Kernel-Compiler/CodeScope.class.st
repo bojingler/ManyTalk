@@ -192,8 +192,13 @@ CodeScope >> declareName: aSymbol slot: anInteger [
 
 { #category : #captures }
 CodeScope >> captureLevel: aLevel slot: aSlot kind: aKind [
-	"Record that my code (or a nested block's) uses the slot aSlot of the scope aLevel levels out."
-	captures at: aLevel * 65536 + aSlot put: (Array with: aLevel with: aSlot with: aKind)
+	"Record that my code (or a nested block's) uses the slot aSlot of the scope aLevel levels out;
+	answer whether that is new."
+	| key |
+	key := aLevel * 65536 + aSlot.
+	(captures includesKey: key) ifTrue: [ ^ false ].
+	captures at: key put: (Array with: aLevel with: aSlot with: aKind).
+	^ true
 ]
 
 { #category : #captures }

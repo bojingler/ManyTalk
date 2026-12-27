@@ -44,7 +44,7 @@ the generator's own errors: an undeclared variable (#undeclaredVariable), a dupl
 (#duplicateVariable), a malformed primitive pragma (#invalidPragma: an unknown keyword, a wrong
 argument, an unknown effect category, two primitives, a category that contradicts the primitive
 table's — ScopeAnalyser primitiveEffectOf:, the VM's registry, which is also where a declaration
-without effect: gets its category), a resource limit (#limit: 65535 slots or literals, a jump beyond 65535 bytes), a
+without effect: gets its category), a resource limit (#limit: 65535 slots or literals, a jump beyond 65535 bytes, maxCaptures), a
 literal the Rust lowering refuses (#unsupportedLiteral: a scaled decimal written with a radix or
 with a scale above 1000, refused with the lowering's words), and the verifier's rejection of the generated code (#verifier, a defect
 of mine). After a method compiled, the first binding violation of ADR-012 §2 is reported (BindingRules
@@ -65,7 +65,7 @@ it). Built by slice WS-B6.2; the forms' desugaring by WS-B6.3."
 Class {
 	#name : #CodeGenerator,
 	#superclass : #IdentityObject,
-	#instVars : [ 'context', 'className', 'selector', 'policy', 'analysis', 'scopes', 'source', 'bindsFacilities', 'inlineForms' ],
+	#instVars : [ 'context', 'className', 'selector', 'policy', 'analysis', 'scopes', 'source', 'bindsFacilities', 'inlineForms', 'captureCount' ],
 	#category : 'Kernel-Compiler'
 }
 
@@ -94,6 +94,15 @@ CodeGenerator class >> maxSlots [
 	^ 65535
 ]
 
+{ #category : #constants }
+CodeGenerator class >> maxCaptures [
+	"The most entries that the manifests of a method have together for its variables (codegen's
+	MAX_CAPTURES). A variable has an entry in every block between its use and its scope (§6.8.3), so
+	blocks one in another, whose innermost uses the variables of all of them, have as many as the
+	square of the depth."
+	^ 1048576
+]
+
 { #category : #initialization }
 CodeGenerator >> setContext: aScopeAnalyser policy: aSymbol [
 	context := aScopeAnalyser.
@@ -101,7 +110,8 @@ CodeGenerator >> setContext: aScopeAnalyser policy: aSymbol [
 	policy := aSymbol.
 	scopes := OrderedCollection new.
 	bindsFacilities := false.
-	inlineForms := Array with: IdentityDictionary new with: IdentityDictionary new
+	inlineForms := Array with: IdentityDictionary new with: IdentityDictionary new.
+	captureCount := 0
 ]
 
 { #category : #constants }
@@ -723,13 +733,25 @@ CodeGenerator >> resolve: aVariableNode [
 			| declaration level |
 			declaration := (scopes at: owner) temps at: slot + 1.
 			level := innermost - owner.
-			innermost to: owner + 1 by: -1 do: [ :i |
-				(scopes at: i) captureLevel: level - (innermost - i) slot: slot kind: declaration captureKind ].
+			self captureLevel: level slot: slot kind: declaration captureKind at: aVariableNode.
 			^ Array with: #temp with: level with: slot with: declaration kind ] ].
 	(context indexOfInstanceVariable: name) ifNotNil: [ :index | ^ Array with: #instVar with: index ].
 	(context classVariableNamed: name) ifNotNil: [ :reference | ^ Array with: #global with: reference ].
 	(context isGlobal: name) ifTrue: [ ^ Array with: #global with: (BindingReference global: name) ].
 	^ self compileError: #undeclaredVariable problem: 'undeclared variable ' , name asString at: aVariableNode
+]
+
+{ #category : #variables }
+CodeGenerator >> captureLevel: aLevel slot: aSlot kind: aKind at: aVariableNode [
+	"Every block between the use and the owner, aLevel levels out, depends on the slot (§6.8.3). Where
+	one does already, so do those around it."
+	aLevel to: 1 by: -1 do: [ :level |
+		((scopes at: scopes size - aLevel + level) captureLevel: level slot: aSlot kind: aKind) ifFalse: [ ^ self ].
+		captureCount := captureCount + 1 ].
+	captureCount > self class maxCaptures ifTrue: [
+		^ self compileError: #limit
+			problem: 'too many captured variables (at most ' , self class maxCaptures printString , ', each counted in every block that captures it)'
+			at: aVariableNode ]
 ]
 
 { #category : #forms }

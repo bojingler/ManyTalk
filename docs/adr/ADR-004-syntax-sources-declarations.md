@@ -778,6 +778,15 @@ above everything that the stacks of 0.10.0 held; the most was 16,500 levels, lit
 thread. Blocks have a bound of their own because a block's manifest names what the blocks in it
 use of the scopes around it (§6.8.3), so that all manifests together grow with the square of the depth.
 
+**The captures.** They grow with the number of the variables too: 4,096 blocks of 8 arguments each, whose
+innermost uses all of them, are half a megabyte of source and took 12.7 GB. So the manifests of a method
+have 1,048,576 entries for variables together at most (`MAX_CAPTURES`, `CodeGenerator class >>
+maxCaptures`). One more is the error "too many captured variables" at the variable, of the kind of "too
+many literals", from both compilers. An entry is one variable in one block that captures it. The method of
+the corpus with the most has 65. 1,448 blocks one in another whose innermost uses one argument of each
+are within the bound, and 512 with eight. That is the one thing refused that some thread of 0.10.0
+compiled: its main thread held 2,700 such blocks, a worker 640.
+
 **The stack.** The parser counts the height of what it builds. Up to 64 levels are read, compiled and
 dropped on the stack the caller has, which is every method that a person writes. A higher source is read
 again from its start on a thread with a stack of its own, and what walks its tree afterwards does so
@@ -822,5 +831,6 @@ error, and a drop has none at all; a walk without the check would be found by a 
 small fixed bound, which refuses sources that compiled.
 
 Tests: `crates/mt-compiler/tests/nesting.rs` (every way to nest, at the bound and beyond it, each walk);
+`a_limit_on_the_captures_of_a_method` in its `policy.rs`, and `CodeGeneratorTest` for the image's compiler;
 the tests with small stacks in `mt-bytecode`; `DeepSourceTest` in `Kernel-Compiler-Tests` under every
 executor.

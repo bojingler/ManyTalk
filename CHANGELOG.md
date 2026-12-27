@@ -379,9 +379,10 @@ with one of these names is refused when its image is built: give it another name
   gone: from about 550 levels on a worker, and from about 2,200 on the main thread, a chain of messages from 2,400
   and 10,000. It took one `Compiler evaluate:`, from a page or over MCP too. Now such a source compiles and runs. More
   than 32,768 levels, or 4,096 blocks one in another, is a `CompilationError` with its position, "nested too deep",
-  and a compile error of `manytalk build`; both are more than any stack held before. The same holds for a
-  `MethodModel` whose literals nest, and for the text of `disassembly`. A header in a source file nests at most 256
-  arrays and dictionaries.
+  and a compile error of `manytalk build`; both are more than any stack held before. "Too many captured variables" is
+  one too: the blocks of a method capture at most 1,048,576 together, each variable counted in every block that captures
+  it, for half a megabyte of source could take 12 GB. A `MethodModel` whose literals nest compiles as well, and
+  `disassembly` shows it. A header in a source file nests at most 256 arrays and dictionaries.
 - **Loops one in another compile in time.** The compiler, and the one in the image, looked through the body of an
   inlined loop two or three times, and at each level again: 20 loops with a temporary each took 12 seconds, two more
   took a minute and a half, and collections waited as long. Now 1,000 take a tenth of a second.

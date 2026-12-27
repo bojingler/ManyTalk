@@ -451,6 +451,29 @@ CodeGeneratorTest >> testTheCaptureAnalysisKeepsWhatItDecided [
 ]
 
 { #category : #tests }
+CodeGeneratorTest >> testTheCapturesOfAMethodAreBounded [
+	"A variable counts in every block between its use and its scope, once: 25 arguments used four blocks
+	further in, twice each, are 100. The bound is that of the Rust compiler, whose error is the same
+	(DeepSourceTest)."
+	| names compile |
+	names := (1 to: 25) collect: [ :i | 'a' , i printString ].
+	compile := [ :blocks | | stream |
+		stream := WriteStream on: String new.
+		stream nextPutAll: 'foo ^ ['.
+		names do: [ :each | stream nextPutAll: ' :'; nextPutAll: each ].
+		stream nextPutAll: ' |'; lf.
+		blocks timesRepeat: [ stream nextPutAll: '[ ' ].
+		2 timesRepeat: [ names do: [ :each | stream nextPutAll: each; nextPutAll: '. ' ] ].
+		blocks + 1 timesRepeat: [ stream nextPutAll: ']' ].
+		(CodeGeneratorCounter context: self pointContext policy: #immutable) compileMethod: (Parser parseMethod: stream contents) ].
+	compile value: 4.
+	self assert: CodeGenerator maxCaptures equals: 1048576.
+	self
+		assert: '2:102: too many captured variables (at most 100, each counted in every block that captures it)'
+		equals: ([ compile value: 5 ] on: CompileError do: [ :error | error return: error messageText ])
+]
+
+{ #category : #tests }
 CodeGeneratorTest >> testInlinedCellsAreResetBeforeInitialisersRun [
 	"semantics.rs inlined_cells_are_reset_before_initialisers_run (ADR-012 §3): in an inlined block
 	every temporary without an initialiser is reset before any initialiser runs."

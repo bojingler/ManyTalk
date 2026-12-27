@@ -119,6 +119,24 @@ DeepSourceTest >> testRefusesWhatNestsBeyondTheBound [
 ]
 
 { #category : #tests }
+DeepSourceTest >> testBoundsTheCapturesOfAMethod [
+	"Blocks one in another, each with 32 arguments, whose innermost uses all of them: the manifests of
+	257 would name 1052672 variables together, a megabyte of source would take gigabytes."
+	| arguments stream |
+	arguments := [ :block | (1 to: 32) collect: [ :i | 'a' , block printString , 'x' , i printString ] ].
+	stream := WriteStream on: String new.
+	1 to: 257 do: [ :block |
+		stream nextPutAll: '[ '.
+		(arguments value: block) do: [ :each | stream nextPutAll: ':'; nextPutAll: each; nextPutAll: ' ' ].
+		stream nextPutAll: '| ' ].
+	1 to: 257 do: [ :block | (arguments value: block) do: [ :each | stream nextPutAll: each; nextPutAll: '. ' ] ].
+	257 timesRepeat: [ stream nextPutAll: ']' ].
+	self
+		assert: ((self class errorTextOf: [ Compiler evaluate: stream contents ]) copyAfter: $ )
+		equals: 'too many captured variables (at most 1048576, each counted in every block that captures it)'
+]
+
+{ #category : #tests }
 DeepSourceTest >> testNamesAndErrorsInADeepSourceAreThoseOfAnyOther [
 	"Globals, a class's variables and an undeclared name are found from any depth."
 	| deep |

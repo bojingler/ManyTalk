@@ -127,6 +127,11 @@ const MAX_SLOTS: usize = u16::MAX as usize;
 const MAX_LITERALS: usize = u16::MAX as usize;
 const MAX_JUMP: usize = u16::MAX as usize;
 
+/// The most entries that the manifests of a method have together for its variables. A variable has
+/// an entry in every block between its use and its scope (§6.8.3), so blocks one in another, whose
+/// innermost uses the variables of all of them, have as many as the square of the depth.
+const MAX_CAPTURES: usize = 1 << 20;
+
 /// Whether an expression left one value on the stack or control never continues past it
 /// (every path returned or loops forever).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -303,6 +308,8 @@ pub(crate) struct Compiler<'a> {
     selector: String,
     scopes: Vec<Scope>,
     policy: TemporariesPolicy,
+    /// How many entries the unit's manifests have so far ([`MAX_CAPTURES`]).
+    captures: usize,
     /// The ADR-012 analysis of the unit being compiled.
     analysis: BindingAnalysis,
     /// What [`Self::inline_form`] decided for the unit's sends.
@@ -536,6 +543,7 @@ impl<'a> Compiler<'a> {
             selector: selector.to_string(),
             scopes: Vec::new(),
             policy,
+            captures: 0,
             analysis: BindingAnalysis::default(),
             inlined: RefCell::default(),
             record_findings: false,
@@ -552,6 +560,7 @@ impl<'a> Compiler<'a> {
         self.check_identity_definition(node)?;
         self.analysis = analyse_method(node, self.policy);
         self.inlined.get_mut().clear();
+        self.captures = 0;
         let method = self.method(node)?;
         self.check_bindings()?;
         Ok(method)
@@ -627,6 +636,7 @@ impl<'a> Compiler<'a> {
     pub(crate) fn compile_doit(&mut self, node: &DoItNode) -> Result<CompiledMethod> {
         self.analysis = analyse_doit(node, self.policy);
         self.inlined.get_mut().clear();
+        self.captures = 0;
         let method = self.doit(node)?;
         self.check_bindings()?;
         Ok(method)
@@ -1039,11 +1049,28 @@ impl<'a> Compiler<'a> {
             };
             let kind = self.scopes[owner].temps[usize::from(slot)].kind;
             let level = (innermost - owner) as u16;
-            // Every block between the use and the owner depends on the slot (§6.8.3).
+            // Every block between the use and the owner depends on the slot (§6.8.3). Where one
+            // does already, so do those around it.
             for (distance, scope) in self.scopes[owner + 1..].iter_mut().rev().enumerate() {
-                scope
+                let captured = (level - distance as u16, slot);
+                if scope
                     .captures
-                    .insert((level - distance as u16, slot), kind.capture_kind());
+                    .insert(captured, kind.capture_kind())
+                    .is_some()
+                {
+                    break;
+                }
+                self.captures += 1;
+            }
+            if self.captures > MAX_CAPTURES {
+                return Err(CompileError::new(
+                    CompileErrorKind::Limit,
+                    format!(
+                        "too many captured variables (at most {MAX_CAPTURES}, each counted in \
+                         every block that captures it)"
+                    ),
+                    variable.span,
+                ));
             }
             return Ok(Binding::Temp { level, slot, kind });
         }

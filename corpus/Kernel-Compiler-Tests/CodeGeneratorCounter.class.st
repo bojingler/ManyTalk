@@ -1,5 +1,5 @@
-"A CodeGenerator that counts how many expressions its capture analysis looks at, for
-CodeGeneratorTest >> testTheCaptureAnalysisKeepsWhatItDecided."
+"A CodeGenerator that counts how many expressions its capture analysis looks at, and that allows a
+method few captures, for CodeGeneratorTest."
 Class {
 	#name : #CodeGeneratorCounter,
 	#superclass : #CodeGenerator,
@@ -14,6 +14,11 @@ CodeGeneratorCounter class >> lookedAtFor: aString in: aScopeAnalyser [
 	generator := self context: aScopeAnalyser policy: #immutable.
 	generator compileMethod: (Parser parseMethod: aString).
 	^ generator lookedAt
+]
+
+{ #category : #constants }
+CodeGeneratorCounter class >> maxCaptures [
+	^ 100
 ]
 
 { #category : #initialization }

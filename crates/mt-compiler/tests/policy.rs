@@ -424,6 +424,43 @@ fn limits_on_literals_and_jumps() {
     assert!(text.contains("pushLiteral 299"), "{text}");
 }
 
+/// A variable has an entry in the manifest of every block between its use and its scope, so blocks one
+/// in another whose innermost uses the variables of all of them have as many as the square of the
+/// depth. Their sum is bounded, not the depth alone.
+#[test]
+fn a_limit_on_the_captures_of_a_method() {
+    let source = |blocks: usize| {
+        let names = |block: usize| (0..32).map(move |i| format!("a{block}x{i}"));
+        let mut source = "foo ^ ".to_string();
+        for block in 0..blocks {
+            source += "[ ";
+            source.extend(names(block).map(|name| format!(":{name} ")));
+            source += "| ";
+        }
+        source.extend((0..blocks).flat_map(names).map(|name| name + ". "));
+        source + &"] ".repeat(blocks)
+    };
+    // Block k of n uses the 32 arguments of each of the k - 1 around it.
+    let entries = |blocks: usize| 32 * blocks * (blocks - 1) / 2;
+    assert!(entries(256) <= 1 << 20 && 1 << 20 < entries(257));
+    let method = compile_method_source(&source(256), &class(), &PermissiveGlobals).unwrap();
+    assert_eq!(method.blocks().len(), 256);
+    let used_twice = source(256).replace("a0x0. ", "a0x0. a0x0. ");
+    compile_method_source(&used_twice, &class(), &PermissiveGlobals).unwrap();
+
+    let source = source(257);
+    let error = compile_method_source(&source, &class(), &PermissiveGlobals).unwrap_err();
+    assert_eq!(error.kind, CompileErrorKind::Limit);
+    assert_eq!(
+        error.message,
+        "too many captured variables (at most 1048576, each counted in every block that captures it)"
+    );
+    // The arguments of the 128 outermost blocks are far more than half of them; the last one that has
+    // room is in block 240.
+    let name = &source[error.span.start..error.span.end];
+    assert!(name.starts_with("a24"), "{name}");
+}
+
 /// ADR-012 §2: each rule with its error kind, the span it points at and the fix it names.
 #[test]
 fn immutable_binding_rules() {
